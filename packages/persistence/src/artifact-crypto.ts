@@ -14,6 +14,7 @@ import type {
   TimelineId,
   WorldId,
 } from "@clockgrove/contracts";
+import { arrayBufferBytes } from "./buffer-source.js";
 
 const FORMAT_V1 = 0x01;
 const NONCE_BYTES = 12;
@@ -102,7 +103,10 @@ export async function sealArtifactWithNonce(
   nonce: Uint8Array,
 ): Promise<Uint8Array> {
   if (nonce.length !== NONCE_BYTES) throw new RangeError("nonce must be 12 bytes");
-  return frame(nonce, await crypto.subtle.encrypt(gcm(nonce, aad), dataKey, plaintext));
+  return frame(
+    nonce,
+    await crypto.subtle.encrypt(gcm(nonce, aad), dataKey, arrayBufferBytes(plaintext)),
+  );
 }
 
 /** Opens a v1 envelope, or throws `ArtifactDecryptionError` and returns no bytes. */
@@ -113,7 +117,9 @@ export async function openArtifact(
 ): Promise<Uint8Array> {
   const [nonce, body] = unframe(envelope, ARTIFACT_ENVELOPE_OVERHEAD);
   try {
-    return new Uint8Array(await crypto.subtle.decrypt(gcm(nonce, aad), dataKey, body));
+    return new Uint8Array(
+      await crypto.subtle.decrypt(gcm(nonce, aad), dataKey, arrayBufferBytes(body)),
+    );
   } catch {
     throw new ArtifactDecryptionError();
   }
@@ -208,7 +214,7 @@ export class WebCryptoKeyring implements KeyEncryptionKeys {
     try {
       return await crypto.subtle.unwrapKey(
         "raw",
-        body,
+        arrayBufferBytes(body),
         kek,
         gcm(nonce, aad),
         "AES-GCM",

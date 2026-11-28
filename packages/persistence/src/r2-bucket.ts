@@ -1,3 +1,5 @@
+import { arrayBufferBytes } from "./buffer-source.js";
+
 /**
  * Adapter-local structural boundary for blob storage: the `put`/`get` subset of the Workers R2
  * binding. R2 refuses a `put` whose bytes do not match the `sha256` option, so a corrupted upload is
@@ -19,5 +21,7 @@ export function lowercaseHex(bytes: Uint8Array): string {
 
 /** Lowercase hex SHA-256 through WebCrypto, available in Node and Workers. */
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  return lowercaseHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+  return lowercaseHex(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", arrayBufferBytes(bytes))),
+  );
 }
