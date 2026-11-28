@@ -6,7 +6,7 @@ export function canonicalSerialize(value: unknown): string {
 }
 
 /** SHA-256 consumers hash these exact UTF-8 bytes outside the pure kernel boundary. */
-export function canonicalBytes(value: unknown): Uint8Array {
+export function canonicalBytes(value: unknown): Uint8Array<ArrayBuffer> {
   return new TextEncoder().encode(canonicalSerialize(value));
 }
 
