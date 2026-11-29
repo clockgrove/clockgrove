@@ -389,9 +389,19 @@ fixture binds a `step` event (`move`, every 400 ms, the `fixture-footstep` set) 
 
 The asset build copies the binding, the clips' playback facts and the world's per-tier voice and
 decoded-memory budgets into the reviewed output's `audio.json`, which the browser reads beside
-`atlases.json` from `CLOCKGROVE_WORLD_ASSETS`. The journal carries no audio: a sound is an ephemeral reaction, never state. Browser
-playback of this index, and the projection of the actor facts its triggers read, are not built yet;
-they are the second part of issue 474.
+`atlases.json` from `CLOCKGROVE_WORLD_ASSETS`. The journal carries no audio: a sound is an ephemeral
+reaction, never state.
+
+The runtime resolves the installed pack's binding against each projected actor's committed state
+into the scene projection's optional `audio` field ([realtime projection](realtime-projection.md#snapshots-and-ordered-patches)):
+the soundtrack and one cue per actor and event whose trigger holds, carrying the simulated moment it
+began and, for a repeating `move` event, its interval and end. The browser
+([web scene, world audio](../../apps/web/docs/scene.md#world-audio-474)) plays every cue moment that
+falls between two committed projections it applied, so a replay of the same projections plays the
+same sounds at the same simulated moments, whatever patches carried them. It reads only the
+index's clips, variant sets and tier budgets; which pack is installed, and an actor's selected
+action, stay in the runtime. A world whose reviewed output has no `audio.json` plays nothing and
+shows no mute control. The text path is unchanged.
 
 ## Runtime inputs
 

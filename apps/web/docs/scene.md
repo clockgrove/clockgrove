@@ -638,6 +638,48 @@ occluder ("the fixture canopy").
 Deterministic captures change with grounding. They are re-approved through the capture review
 workflow (`tests/visual/approved-captures.json`), not by CI.
 
+## World audio (#474)
+
+`src/world-audio.ts` plays a world's audio through Web Audio; the HUD's `SoundControl` drives it
+from the committed projection, on the canvas and the text path alike, and never changes state. It
+fetches the reviewed output's `audio.json` once
+([pipeline](../../../packages/assets/docs/pipeline.md#audio)); a missing or malformed index means
+no audio and no control.
+
+- **Start.** No `AudioContext` exists until the viewer's first `pointerdown`, `keydown` or
+  `touchend` anywhere on the page (browser autoplay rules); nothing plays before it. The context is
+  then created and resumed, clips are decoded and the soundtrack starts.
+- **Renditions.** Each clip plays its Ogg Opus rendition where `canPlayType("audio/ogg;
+  codecs=opus")` answers, else its AAC-LC `.m4a`; the master WAV never ships. Loop points are
+  master frames: `loopStart`/`loopEnd` are `frame / masterRate + paddingStartFrames / renditionRate`
+  seconds, the frames rescaled to the rendition's rate and offset by its encoder padding, and every
+  source starts at `paddingStartFrames / renditionRate`, so the loop stays sample-accurate in
+  either rendition. The fixture soundtrack loops 0.5 s to 2.5 s.
+- **Buses.** The soundtrack loops on the music bus; one-shots play on the effects bus, each through
+  an equal-power `PannerNode` at its actor's committed pose (audio X east, Y up, Z south, in metres;
+  inverse distance, full level within 2 m, a decision), with the listener at the mean position of the
+  projected entities. Both buses feed a master gain.
+- **Cues.** Between two applied projections it plays every cue moment `t` of the newer projection's
+  `audio` with `previous < t <= next` simulated time: a cue's `since` and, with `everyMs`, each
+  later step before its `until`. The first projection is a baseline and plays nothing. A variant
+  set picks the member `FNV-1a(objectId, event, t) mod n` (a decision) among the members other than
+  the actor's previous pick for that event, so it never repeats immediately and a replay picks the
+  same members.
+- **Budgets.** The renderer's quality tier (`low` until it reports one) selects `audio.json`'s
+  `tiers` budget. Clips are decoded soundtrack first, then by the highest priority a current cue
+  gives them; one whose estimated decoded size (duration × rendition rate × channels × 4 bytes)
+  would pass `decodedBytes` is not decoded. The soundtrack holds one of the `voices`; a one-shot
+  over the voice budget stops the lowest-priority playing one-shot below its own priority, else it
+  is dropped. A sound dropped either way is counted (`droppedSounds`); one whose clip is still
+  decoding is skipped.
+- **Mute.** The HUD's **Mute sound** toggle (`aria-pressed`) sets the master gain to 0 and plays no
+  one-shots; the choice is kept in `localStorage` under `clockgrove.audio.muted` for the viewer's
+  browser profile.
+
+`apps/web/test/world-audio.journey.contract.test.ts` follows a walking, then eating actor from the
+runtime's cues through the patch reducer to a recording Web Audio double; the dev-world Chromium
+journey checks the gesture start, the decoded Opus loop points and mute surviving a reload.
+
 ## Budgets (§9.3)
 
 [`scene-budgets.json`](../scene-budgets.json) records each limit with its source or decision.

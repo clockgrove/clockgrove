@@ -217,7 +217,9 @@ selected-action kinds (`stay`, `seek-food`, `seek-shelter`, `seek-water`) the ev
 `move` only an optional repeat interval of at least 50 simulated milliseconds from the movement's
 start, and a drop `priority` from 0 to 100 (higher
 survives; the soundtrack ranks above every event). Sounds are presentation only: never simulation
-state, never journaled. Pack conformance validates it
+state, never journaled. The runtime fires the events into the scene projection's `audio` cues
+([realtime projection](realtime-projection.md#snapshots-and-ordered-patches)) and the browser plays
+them ([world audio](world-presentation.md#world-audio-474)). Pack conformance validates it
 ([presentation-bindings](../../packages/simulator/docs/conformance.md#checks)), and the asset pipeline
 ([pipeline](../../packages/assets/docs/pipeline.md)) builds, renders and uploads through it.
 
