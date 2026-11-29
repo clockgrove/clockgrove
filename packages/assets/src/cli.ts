@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import {
+  decodeAudioAssetManifest,
   decodeModelAssetManifest,
   type ModelImageSet,
   type ModelTierImages,
@@ -19,6 +20,7 @@ import { assetDeployRefusals, decodeAssetManifest } from "@clockgrove/contracts/
 import { ImageUtils } from "@gltf-transform/core";
 import { approverRefusal, readApprovers } from "./approval.js";
 import { atlasLocationProblems, buildAtlases, packAtlas, reviewedFiles } from "./atlas.js";
+import { type AudioManifestFile, reviewedAudio, validateAudio } from "./audio.js";
 import { loadKtx2Encoder } from "./ktx2.js";
 import { licenseReport } from "./license-report.js";
 import { inspectModel, sideImageUris, validateModel } from "./model.js";
@@ -30,6 +32,8 @@ import {
   type ModelManifestFile,
   type PackScene,
   readAssetStyleProfile,
+  readAudioManifests,
+  readAudioTargetProfile,
   readGolden,
   readJson,
   readManifests,
@@ -38,6 +42,7 @@ import {
   readModelLevelSources,
   readModelManifests,
   readModelTargetProfile,
+  readPackPresentations,
   readPackScenes,
   repositoryRoot,
 } from "./repository.js";
@@ -108,6 +113,7 @@ function* assetsCli(argv: readonly string[]): Generator<void, AssetsCliResult, v
     "run `pnpm --filter @clockgrove/assets run update-golden` and get it approved by a listed person or a delegated agent";
   let files: ManifestFile[] = [];
   let models: ModelManifestFile[] = [];
+  let audios: AudioManifestFile[] = [];
   let deployable: ManifestFile[] = [];
   let layout: ManifestFile["manifest"][] = [];
   let buildProfile: ReturnType<typeof readAssetStyleProfile> | undefined;
@@ -115,11 +121,12 @@ function* assetsCli(argv: readonly string[]): Generator<void, AssetsCliResult, v
   function preflight(): string[] {
     files = readManifests(root, assetRoot);
     models = readModelManifests(root, assetRoot);
+    audios = readAudioManifests(root, assetRoot);
     deployable = files.filter((f) => assetDeployRefusals(f.manifest).length === 0);
     layout = files.map((f) => f.manifest);
     // A world with no manifests would otherwise pass while checking nothing (wrong directory,
     // or assets kept elsewhere while presentation metadata binds them).
-    if (files.length + models.length === 0)
+    if (files.length + models.length + audios.length === 0)
       return [`ASSETS_REQUIRED: no asset manifests under ${join(root, assetRoot, "manifests")}`];
     const modelProblems = models.length
       ? models.flatMap((f) =>
@@ -132,6 +139,10 @@ function* assetsCli(argv: readonly string[]): Generator<void, AssetsCliResult, v
         )
       : [];
     if (modelProblems.length) return modelProblems;
+    const audioProblems = audios.length
+      ? validateAudio(join(root, worldRoot), audios, readAudioTargetProfile(root, referenceRoot))
+      : [];
+    if (audioProblems.length) return audioProblems;
     if (!files.length) return [];
     const profile = readAssetStyleProfile(root, referenceRoot);
     buildProfile = profile;
@@ -213,6 +224,14 @@ function* assetsCli(argv: readonly string[]): Generator<void, AssetsCliResult, v
       }
       result.set("models.json", Buffer.from(`${JSON.stringify(index)}\n`));
     }
+    const presentations = readPackPresentations(root, worldRoot);
+    for (const [name, bytes] of reviewedAudio(
+      join(root, worldRoot),
+      audios,
+      presentations,
+      audios.length ? readAudioTargetProfile(root, referenceRoot) : undefined,
+    ))
+      result.set(name, bytes);
     return result;
   }
 
@@ -238,7 +257,7 @@ function* assetsCli(argv: readonly string[]): Generator<void, AssetsCliResult, v
 
   function check(): string[] {
     const problems: string[] = external
-      ? [...files, ...models].flatMap((f) =>
+      ? [...files, ...models, ...audios].flatMap((f) =>
           assetDeployRefusals(f.manifest).map((r) => `${r.code} ${r.asset}: ${r.detail}`),
         )
       : [];
@@ -294,7 +313,13 @@ function* assetsCli(argv: readonly string[]): Generator<void, AssetsCliResult, v
     if (
       !same(
         read(reportPath),
-        Buffer.from(licenseReport([...layout, ...models.map((f) => f.manifest)])),
+        Buffer.from(
+          licenseReport([
+            ...layout,
+            ...models.map((f) => f.manifest),
+            ...audios.map((f) => f.manifest),
+          ]),
+        ),
       )
     )
       problems.push(`${assetRoot}/license-report.md: stale, run the asset build command`);
@@ -341,7 +366,14 @@ function* assetsCli(argv: readonly string[]): Generator<void, AssetsCliResult, v
     rmSync(reviewedDir, { recursive: true, force: true });
     if (expected.size > 0) mkdirSync(reviewedDir, { recursive: true });
     for (const [name, bytes] of expected) writeFileSync(join(reviewedDir, name), bytes);
-    writeFileSync(reportPath, licenseReport([...layout, ...models.map((f) => f.manifest)]));
+    writeFileSync(
+      reportPath,
+      licenseReport([
+        ...layout,
+        ...models.map((f) => f.manifest),
+        ...audios.map((f) => f.manifest),
+      ]),
+    );
   }
 
   function updateGolden(): void {
@@ -380,6 +412,21 @@ function* assetsCli(argv: readonly string[]): Generator<void, AssetsCliResult, v
     if (!existsSync(absolute) || !statSync(absolute).isFile())
       throw new UsageError(`ASSET_MANIFEST_REQUIRED: ${absolute} is not a file`);
     const json = readJson(absolute);
+    if (json.kind === "audio") {
+      const manifest = decodeAs("ASSET_MANIFEST_INVALID", () =>
+        decodeAudioAssetManifest(json, path),
+      );
+      return [
+        ...validateAudio(
+          join(root, worldRoot),
+          [{ path, manifest }],
+          readAudioTargetProfile(root, referenceRoot),
+        ).filter((problem) => !problem.startsWith("AUDIO_VARIANT_SET_MISMATCH")),
+        ...assetDeployRefusals(manifest)
+          .filter((r) => r.code !== "REVIEW_NOT_APPROVED")
+          .map((r) => `${r.code} ${r.asset}: ${r.detail}`),
+      ];
+    }
     if (json.kind === "model") {
       const manifest = decodeAs("ASSET_MANIFEST_INVALID", () =>
         decodeModelAssetManifest(json, path),

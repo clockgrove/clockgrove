@@ -43,6 +43,8 @@ it.each(["pixel", "cartoon", "painterly"])(
         { ...presentation.bindings[0], assetId: "fixture-critter", animationFamily: "idle" },
       ];
       presentation.effects = [];
+      // The fixture's audio binding names audio assets this world does not ship.
+      delete presentation.audio;
       writeFileSync(presentationPath, JSON.stringify(presentation));
       const profilePath = join(world, "reference/asset-style.json");
       const profile = JSON.parse(readFileSync(profilePath, "utf8"));

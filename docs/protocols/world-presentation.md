@@ -371,6 +371,28 @@ draw the same picture. The scene reader loads the installed behaviour policy onl
 presentation binds surfaces. The reference fixture binds its cedar bark, fence path, porch boards
 and garden bed in `presentation.json` and `runtime.json`.
 
+## World audio (#474)
+
+A world's audio is presentation data, like its art: a looped soundtrack and character sounds tied to
+what its actors do. Each clip is an audio asset manifest validated by the asset pipeline
+([audio](../../packages/assets/docs/pipeline.md#audio)), which ships only Ogg Opus and AAC-LC
+renditions. The pack's presentation binds them through its optional `audio` field
+([pack presentation](shared-contracts.md#asset-manifests-and-pack-presentation)): a `soundtrack` and
+pack-declared actor `events`, each fired by the actor's committed state rather than by its art:
+`move` while its movement is active, optionally repeating every `everyMs` simulated milliseconds from
+the movement's start, or `arrive` once as it comes to stand at its selected action's target, either
+optionally limited to selected-action kinds (`actions`, for example `["seek-food"]`). Each plays a
+sound or a variant set with a drop `priority`. An actor makes its sounds whether or not its world's
+atlas holds a `walk` or `eat` strip for it. Nothing in the binding names a species or world. The
+fixture binds a `step` event (`move`, every 400 ms, the `fixture-footstep` set) and an `eat` event
+(`arrive` on `seek-food`, `fixture-eat`).
+
+The asset build copies the binding, the clips' playback facts and the world's per-tier voice and
+decoded-memory budgets into the reviewed output's `audio.json`, which the browser reads beside
+`atlases.json` from `CLOCKGROVE_WORLD_ASSETS`. The journal carries no audio: a sound is an ephemeral reaction, never state. Browser
+playback of this index, and the projection of the actor facts its triggers read, are not built yet;
+they are the second part of issue 474.
+
 ## Runtime inputs
 
 The runtime composition binds `WORLD_PRESENTATION` to a JSON array of presentation records.

@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "ceilings": {"integratedLufs": -14, "truePeakDbtp": -1},
+  "tiers": {
+    "low": {"voices": 4, "decodedBytes": 4194304},
+    "medium": {"voices": 8, "decodedBytes": 8388608},
+    "high": {"voices": 16, "decodedBytes": 16777216}
+  }
+}

@@ -146,3 +146,11 @@ Asset presentation is separate from simulation content. Declare
 World-location validation, atlas builds and golden review use the
 [external asset commands](../../assets/docs/pipeline.md#external-world-commands)
 from a pinned Clockgrove checkout; no world npm package is needed.
+
+Audio is presentation data too (issue 474). A world declares `reference/audio-target.json` beside
+`reference/presentation.json` and its clips as `kind: "audio"` asset manifests; the presentation's
+optional `audio` field binds a soundtrack and the pack's actor events (a name, the trigger in the
+actor's committed state that fires it, `move` or `arrive`, optionally limited to selected-action
+kinds, an optional repeat interval, a sound or variant set and a drop priority) to them,
+per the [pack presentation contract](../../../docs/protocols/shared-contracts.md#asset-manifests-and-pack-presentation).
+None of it is pack source: changing it changes no pack content hash, state hash or golden.

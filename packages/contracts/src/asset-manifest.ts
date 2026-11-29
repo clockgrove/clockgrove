@@ -1,3 +1,4 @@
+import { decodePackAudioPresentation, type PackAudioPresentation } from "./audio-asset.js";
 import { decodeOpaqueId, type ObjectId } from "./ids.js";
 import { type AssetMaterial, decodeAssetMaterial } from "./material.js";
 import { decodeScenePresentationBinding, type ScenePresentationBinding } from "./scene-protocol.js";
@@ -370,9 +371,9 @@ export interface AssetDeployRefusal {
  */
 export function assetDeployRefusals(
   manifest: Pick<AssetManifest, "assetId" | "source" | "license" | "provenance" | "review"> &
-    ({ readonly animationFamily: AssetAnimationFamily } | { readonly kind: "model" }),
+    ({ readonly animationFamily: AssetAnimationFamily } | { readonly kind: "model" | "audio" }),
 ): readonly AssetDeployRefusal[] {
-  const asset = `${manifest.assetId}/${"animationFamily" in manifest ? manifest.animationFamily : "model"}`;
+  const asset = `${manifest.assetId}/${"animationFamily" in manifest ? manifest.animationFamily : manifest.kind}`;
   const refusals: AssetDeployRefusal[] = [];
   if (manifest.review.status !== "approved")
     refusals.push({
@@ -479,6 +480,8 @@ export interface PackPresentation {
   readonly effects: readonly PackPresentationEffect[];
   /** How the pack's graded surfaces look (issue 267); absent when the pack binds none. */
   readonly surfaces?: PackSurfacePresentation;
+  /** The pack's soundtrack and actor-event sounds (issue 474); absent when the pack plays none. */
+  readonly audio?: PackAudioPresentation;
 }
 
 export function decodePackPresentation(value: unknown, path = "presentation"): PackPresentation {
@@ -486,7 +489,7 @@ export function decodePackPresentation(value: unknown, path = "presentation"): P
   exactKeys(
     v,
     ["presentationVersion", "assetManifestVersion", "pack", "bindings", "effects"],
-    ["surfaces"],
+    ["surfaces", "audio"],
     path,
   );
   literalVersion(v.presentationVersion, PACK_PRESENTATION_VERSION, `${path}.presentationVersion`);
@@ -534,6 +537,9 @@ export function decodePackPresentation(value: unknown, path = "presentation"): P
     ...(v.surfaces === undefined
       ? {}
       : { surfaces: deepFreeze(decodePackSurfacePresentation(v.surfaces, `${path}.surfaces`)) }),
+    ...(v.audio === undefined
+      ? {}
+      : { audio: decodePackAudioPresentation(v.audio, `${path}.audio`) }),
   });
 }
 

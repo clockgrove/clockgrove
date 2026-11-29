@@ -15,10 +15,11 @@ const files = readdirSync(join(root, manifests))
     readdirSync(join(root, manifests, assetId))
       .filter((name) => name.endsWith(".json"))
       .sort()
-      .map((name) => {
+      .flatMap((name) => {
         const path = `${manifests}/${assetId}/${name}`;
         const value = JSON.parse(readFileSync(join(root, path), "utf8"));
-        return { path, manifest: decodeAssetManifest(value, path) };
+        if (value.kind === "audio" || value.kind === "model") return [];
+        return [{ path, manifest: decodeAssetManifest(value, path) }];
       }),
   );
 const placements = packAtlas(files.map((file) => file.manifest));
