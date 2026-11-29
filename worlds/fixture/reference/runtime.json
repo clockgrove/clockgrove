@@ -279,6 +279,27 @@
               }
             }
           ]
+        },
+        "audio": {
+          "soundtrack": {
+            "assetId": "fixture-soundtrack"
+          },
+          "events": [
+            {
+              "event": "step",
+              "on": "move",
+              "everyMs": 400,
+              "variantSet": "fixture-footstep",
+              "priority": 10
+            },
+            {
+              "event": "eat",
+              "on": "arrive",
+              "actions": ["seek-food"],
+              "assetId": "fixture-eat",
+              "priority": 20
+            }
+          ]
         }
       },
       "drawable": [

@@ -6,10 +6,12 @@ import {
   type LivingSpatialFrame,
   type ObjectId,
   type PackPresentation,
+  type SceneAudio,
   type SceneEffect,
   type SceneLighting,
   type SceneMaterialDelivery,
   type ScenePresentationBinding,
+  type SceneSoundCue,
   type SceneSurfaceHost,
   type SceneSurfaces,
   type SceneSurfaceZone,
@@ -142,6 +144,55 @@ export function scenePresentationBindings(
       const { material: _defaultMaterial, ...base } = binding;
       return { ...base, animationFamily, ...(material === undefined ? {} : { material }) };
     });
+}
+
+/**
+ * The installed pack's sound cues for the projected scene, from committed state only: a `move`
+ * event cues every projected actor with a movement from its start (until it ended), an `arrive`
+ * event every actor whose movement completed and who stands at its selected action's target. Cues
+ * follow binding order, then entity order. Undefined when the presentation binds no audio.
+ */
+export function sceneAudio(
+  pack: { readonly packId?: string },
+  entities: readonly WorldEntity[],
+  projected: ReadonlySet<ObjectId>,
+  inputs: readonly ScenePresentationInput[] = [],
+): SceneAudio | undefined {
+  const audio = inputs.find((item) => item.presentation.pack.id === pack.packId)?.presentation
+    .audio;
+  if (audio === undefined) return undefined;
+  const byId = new Map(entities.map((entity) => [entity.objectId, entity]));
+  const cues: SceneSoundCue[] = [];
+  for (const binding of audio.events) {
+    const sound =
+      binding.assetId === undefined
+        ? { variantSet: binding.variantSet as string }
+        : { assetId: binding.assetId };
+    for (const entity of entities) {
+      const { movement, selectedAction: action } = entity;
+      if (movement === undefined || !projected.has(entity.objectId)) continue;
+      if (binding.actions !== undefined && !(action && binding.actions.includes(action.kind)))
+        continue;
+      const base = { objectId: entity.objectId, event: binding.event, ...sound };
+      if (binding.on === "move") {
+        cues.push({
+          ...base,
+          priority: binding.priority,
+          since: movement.segment.startTime,
+          ...(binding.everyMs === undefined ? {} : { everyMs: binding.everyMs }),
+          ...(movement.endedAt === undefined ? {} : { until: movement.endedAt }),
+        });
+      } else if (
+        movement.status === "completed" &&
+        movement.endedAt !== undefined &&
+        action?.targetObjectId !== undefined &&
+        atTarget(entity, byId.get(action.targetObjectId))
+      ) {
+        cues.push({ ...base, priority: binding.priority, since: movement.endedAt });
+      }
+    }
+  }
+  return { ...(audio.soundtrack === undefined ? {} : { soundtrack: audio.soundtrack }), cues };
 }
 
 /** Floor of (a + b) / 2: the arithmetic shift floors, where bigint division truncates toward zero. */

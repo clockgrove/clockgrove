@@ -280,6 +280,7 @@ export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): Scen
   let lighting = scene.lighting;
   let movements = scene.movements;
   let surfaces = scene.surfaces;
+  let audio = scene.audio;
   for (const operation of patch.operations) {
     switch (operation.op) {
       case "upsert_entity":
@@ -339,6 +340,9 @@ export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): Scen
       case "set_surfaces":
         surfaces = operation.surfaces ?? undefined;
         break;
+      case "set_audio":
+        audio = operation.audio ?? undefined;
+        break;
     }
   }
   const {
@@ -347,6 +351,7 @@ export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): Scen
     lighting: _lighting,
     movements: _movements,
     surfaces: _surfaces,
+    audio: _audio,
     ...rest
   } = scene;
   const moving = movements?.filter((movement) => entities.has(movement.objectId));
@@ -358,6 +363,9 @@ export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): Scen
     ...(effects && { effects }),
     ...(lighting && { lighting }),
     ...(moving && moving.length > 0 && { movements: moving }),
+    ...(audio && {
+      audio: { ...audio, cues: audio.cues.filter((cue) => entities.has(cue.objectId)) },
+    }),
     // A zone on an object the patch removed leaves the scene with it; a removed marker is unnamed,
     // in its marks and in the sentence.
     ...(surfaces && {

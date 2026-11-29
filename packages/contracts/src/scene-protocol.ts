@@ -566,6 +566,81 @@ export function decodeSceneMovement(value: unknown, path = "movement"): SceneMov
   };
 }
 /**
+ * One pack-declared actor event's sound for a projected actor (issue 474), resolved by the runtime
+ * from the actor's committed state and the installed presentation's `audio` binding: presentation
+ * only, never state and never journaled. It fires at `since` and, with `everyMs`, again every
+ * `everyMs` simulated milliseconds from `since` while it lasts: before `until` when present.
+ */
+export interface SceneSoundCue {
+  readonly objectId: ObjectId;
+  /** The pack's event name, unique in its presentation. */
+  readonly event: string;
+  /** Exactly one of `assetId` and `variantSet`, as the pack binds the event. */
+  readonly assetId?: string;
+  readonly variantSet?: string;
+  /** Higher survives: over a budget, the lowest-priority sound is dropped. */
+  readonly priority: number;
+  /** The simulated moment the trigger began: a movement's start, or its end on arrival. */
+  readonly since: bigint;
+  readonly everyMs?: number;
+  /** The simulated moment a repeating trigger ended; absent while it lasts. */
+  readonly until?: bigint;
+}
+/** The installed presentation's audio for the projected scene: its soundtrack and live cues. */
+export interface SceneAudio {
+  readonly soundtrack?: { readonly assetId: string };
+  readonly cues: readonly SceneSoundCue[];
+}
+export function decodeSceneSoundCue(value: unknown, path = "cue"): SceneSoundCue {
+  const v = record(value, path);
+  exactKeys(
+    v,
+    ["objectId", "event", "priority", "since"],
+    ["assetId", "variantSet", "everyMs", "until"],
+    path,
+  );
+  if ((v.assetId === undefined) === (v.variantSet === undefined))
+    throw new ContractDecodeError(path, "expected exactly one of assetId and variantSet");
+  const since = unsignedDecimal(v.since, `${path}.since`);
+  const until = v.until === undefined ? undefined : unsignedDecimal(v.until, `${path}.until`);
+  if (until !== undefined && until < since)
+    throw new ContractDecodeError(`${path}.until`, "expected no earlier than since");
+  const everyMs = v.everyMs === undefined ? undefined : integer(v.everyMs, `${path}.everyMs`);
+  if (everyMs !== undefined && everyMs < 1)
+    throw new ContractDecodeError(`${path}.everyMs`, "expected a positive integer");
+  return {
+    objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`),
+    event: string(v.event, `${path}.event`),
+    ...(v.assetId === undefined ? {} : { assetId: string(v.assetId, `${path}.assetId`) }),
+    ...(v.variantSet === undefined
+      ? {}
+      : { variantSet: string(v.variantSet, `${path}.variantSet`) }),
+    priority: nonNegativeInteger(v.priority, `${path}.priority`),
+    since,
+    ...(everyMs === undefined ? {} : { everyMs }),
+    ...(until === undefined ? {} : { until }),
+  };
+}
+export function decodeSceneAudio(value: unknown, path = "audio"): SceneAudio {
+  const v = record(value, path);
+  exactKeys(v, ["cues"], ["soundtrack"], path);
+  let soundtrack: SceneAudio["soundtrack"];
+  if (v.soundtrack !== undefined) {
+    const track = record(v.soundtrack, `${path}.soundtrack`);
+    exactKeys(track, ["assetId"], [], `${path}.soundtrack`);
+    soundtrack = { assetId: string(track.assetId, `${path}.soundtrack.assetId`) };
+  }
+  const seen = new Set<string>();
+  const cues = array(v.cues, `${path}.cues`, (item, p) => {
+    const cue = decodeSceneSoundCue(item, p);
+    const key = `${cue.objectId}\0${cue.event}`;
+    if (seen.has(key)) throw new ContractDecodeError(p, "duplicate actor event");
+    seen.add(key);
+    return cue;
+  });
+  return { ...(soundtrack === undefined ? {} : { soundtrack }), cues };
+}
+/**
  * A projected actor's scripted belief or memory about another object: relationship-private, so it is
  * present only in an audience whose ceiling allows `private_cognition`.
  */
@@ -629,6 +704,8 @@ export interface SceneProjection extends BrowserScope {
   readonly movements?: readonly SceneMovement[];
   /** Absent when the installed presentation binds no surface (issue 267). */
   readonly surfaces?: SceneSurfaces;
+  /** Absent when the installed presentation declares no audio (issue 474). */
+  readonly audio?: SceneAudio;
 }
 export function decodeVisibleSpace(value: unknown, path = "space"): VisibleSpace {
   const v = record(value, path);
@@ -729,7 +806,7 @@ export function decodeSceneProjection(value: unknown, path = "projection"): Scen
       "feedCursor",
       "audienceHash",
     ],
-    ["privateCognition", "effects", "lighting", "movements", "surfaces"],
+    ["privateCognition", "effects", "lighting", "movements", "surfaces", "audio"],
     path,
   );
   if (compatibility.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION && v.effects !== undefined)
@@ -749,6 +826,8 @@ export function decodeSceneProjection(value: unknown, path = "projection"): Scen
     v.surfaces !== undefined
   )
     throw new ContractDecodeError(`${path}.surfaces`, "absent from projection version 1");
+  if (compatibility.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION && v.audio !== undefined)
+    throw new ContractDecodeError(`${path}.audio`, "absent from projection version 1");
   const revision = unsignedDecimal(v.revision, `${path}.revision`);
   const simulationTime = unsignedDecimal(v.simulationTime, `${path}.simulationTime`);
   const living = decodeLivingScene({
@@ -825,7 +904,24 @@ export function decodeSceneProjection(value: unknown, path = "projection"): Scen
             new Set(living.entities.map((entity) => entity.objectId)),
           ),
         }),
+    ...(v.audio === undefined
+      ? {}
+      : { audio: decodeProjectedAudio(v.audio, living.entities, path) }),
   };
+}
+/** A projection's audio: every cue's actor is projected, never a hidden one. */
+function decodeProjectedAudio(
+  value: unknown,
+  entities: readonly SceneProjectedEntity[],
+  path: string,
+): SceneAudio {
+  const audio = decodeSceneAudio(value, `${path}.audio`);
+  const projected = new Set(entities.map((entity) => entity.objectId));
+  audio.cues.forEach((cue, index) => {
+    if (!projected.has(cue.objectId))
+      throw new ContractDecodeError(`${path}.audio.cues[${index}]`, "entity is not projected");
+  });
+  return audio;
 }
 export type ScenePatchOperation =
   | { readonly op: "upsert_entity"; readonly entity: SceneProjectedEntity }
@@ -849,6 +945,7 @@ export type ScenePatchOperation =
   | { readonly op: "set_effects"; readonly effects: readonly SceneEffect[] }
   | { readonly op: "set_movements"; readonly movements: readonly SceneMovement[] }
   | { readonly op: "set_surfaces"; readonly surfaces: SceneSurfaces | null }
+  | { readonly op: "set_audio"; readonly audio: SceneAudio | null }
   | { readonly op: "set_lighting"; readonly lighting: SceneLighting | null };
 export interface ScenePatch {
   readonly fromRevision: bigint;
@@ -934,6 +1031,12 @@ export function decodeScenePatchOperation(value: unknown, path = "operation"): S
         op: v.op,
         surfaces: v.surfaces === null ? null : decodeSceneSurfaces(v.surfaces, `${path}.surfaces`),
       };
+    case "set_audio":
+      exactKeys(v, ["op", "audio"], [], path);
+      return {
+        op: v.op,
+        audio: v.audio === null ? null : decodeSceneAudio(v.audio, `${path}.audio`),
+      };
     default:
       throw new ContractDecodeError(`${path}.op`, "unknown operation");
   }
@@ -980,7 +1083,8 @@ export function decodeScenePatch(value: unknown, path = "patch"): ScenePatch {
         operation.op === "set_effects" ||
         operation.op === "set_lighting" ||
         operation.op === "set_movements" ||
-        operation.op === "set_surfaces"
+        operation.op === "set_surfaces" ||
+        operation.op === "set_audio"
       )
         throw new ContractDecodeError(
           `${path}.operations[${index}].op`,
