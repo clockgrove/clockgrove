@@ -23,11 +23,16 @@ export interface AudioAsset {
   readonly variantSet?: string;
   readonly renditions: readonly AudioRendition[];
 }
-/** The reviewed `audio.json`, reduced to what playback reads; `presentations` is ignored. */
+/** The reviewed `audio.json`, reduced to what playback reads. */
 export interface AudioIndex {
   readonly tiers: Record<AudioTier, { readonly voices: number; readonly decodedBytes: number }>;
   readonly assets: Readonly<Record<string, AudioAsset>>;
   readonly variantSets: Readonly<Record<string, readonly string[]>>;
+  /**
+   * Each asset's highest declared priority across the index's `presentations`: an event's
+   * priority for its clip or variant-set members, +Infinity for a soundtrack. Orders decoding.
+   */
+  readonly priorities: Readonly<Record<string, number>>;
 }
 /** One cue firing resolved to a concrete asset at a simulated moment. */
 export interface FiredSound {
@@ -116,7 +121,32 @@ export function decodeAudioIndex(value: unknown): AudioIndex {
       return id;
     });
   }
-  return { tiers, assets, variantSets };
+  const priorities: Record<string, number> = {};
+  const raise = (id: string, priority: number) => {
+    if (id in assets) priorities[id] = Math.max(priorities[id] ?? -Infinity, priority);
+  };
+  const presentations = root.presentations ?? [];
+  if (!Array.isArray(presentations)) throw new Error("audio index: presentations must be a list");
+  presentations.forEach((raw, i) => {
+    const p = obj(raw, `presentations[${i}]`);
+    if (p.soundtrack !== undefined)
+      raise(
+        str(obj(p.soundtrack, `presentations[${i}].soundtrack`).assetId, "soundtrack"),
+        Infinity,
+      );
+    const events = p.events ?? [];
+    if (!Array.isArray(events)) throw new Error(`audio index: presentations[${i}].events`);
+    events.forEach((rawEvent, j) => {
+      const path = `presentations[${i}].events[${j}]`;
+      const e = obj(rawEvent, path);
+      const priority = num(e.priority, `${path}.priority`, -Infinity);
+      if (e.assetId !== undefined) raise(str(e.assetId, `${path}.assetId`), priority);
+      if (e.variantSet !== undefined)
+        for (const id of variantSets[str(e.variantSet, `${path}.variantSet`)] ?? [])
+          raise(id, priority);
+    });
+  });
+  return { tiers, assets, variantSets, priorities };
 }
 
 /** Fetches `/audio.json`; undefined (no audio) when it is missing, not OK, or not an audio index. */
@@ -243,18 +273,52 @@ export function browserAudioHost(): AudioHost {
   };
 }
 
-/** Calls `start` on the first pointerdown, keydown or touchend (browser autoplay rules); returns a detach. */
-export function attachFirstGesture(target: EventTarget, start: () => void): () => void {
-  const events = ["pointerdown", "keydown", "touchend"];
+/**
+ * Calls `onGesture` on each user-activation event (HTML's activation-triggering input: pointerup,
+ * touchend, click, and keydown other than Escape; pointerdown activates only for a mouse, so it is
+ * not used) until it returns true, meaning the audio is running; returns a detach. Browser autoplay
+ * rules, iOS Safari's included, let a context resume only inside such an event, so each one retries.
+ */
+export function attachFirstGesture(target: EventTarget, onGesture: () => boolean): () => void {
+  const events = ["pointerup", "touchend", "click", "keydown"];
   const detach = () => {
-    for (const e of events) target.removeEventListener(e, onGesture, { capture: true });
+    for (const e of events) target.removeEventListener(e, handle, { capture: true });
   };
-  function onGesture() {
-    detach();
-    start();
+  function handle(event: Event) {
+    if (event.type === "keydown" && (event as KeyboardEvent).key === "Escape") return;
+    if (onGesture()) detach();
   }
-  for (const e of events) target.addEventListener(e, onGesture, { capture: true });
+  for (const e of events) target.addEventListener(e, handle, { capture: true });
   return detach;
+}
+
+/** Decision: an interval's sounds are spread over at most 1 s of audio time, so a late projection stays prompt. */
+const MAX_SPREAD_S = 1;
+/** Decision: firings more than 1 s of simulated time before the projection are not replayed. */
+const CATCH_UP_MS = 1000n;
+
+interface Point {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+/** Each projected entity's position in Web Audio space (x east, y up, z = -north), in metres. */
+function spots(projection: SceneProjection): Map<string, Point> {
+  const frames = new Map(projection.frames.map((f) => [f.frameId, f]));
+  const out = new Map<string, Point>();
+  for (const e of projection.entities) {
+    const at = poseMetres(frames, e.pose);
+    if (at) out.set(e.objectId as string, { x: at.x, y: at.elevation, z: -at.y });
+  }
+  return out;
+}
+function mean(points: readonly Point[]): Point {
+  if (points.length === 0) return { x: 0, y: 0, z: 0 };
+  const sum = (k: keyof Point) => points.reduce((s, p) => s + p[k], 0) / points.length;
+  return { x: sum("x"), y: sum("y"), z: sum("z") };
+}
+function lerp(a: Point, b: Point, f: number): Point {
+  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f };
 }
 
 interface Voice {
@@ -276,6 +340,10 @@ export class WorldAudio {
   private previous: SceneProjection | undefined;
   private readonly lastPick = new Map<string, string>();
   private readonly buffers = new Map<string, AudioBuffer>();
+  /** The clips the current tier's budget keeps, by priority; anything else is evicted or discarded. */
+  private desired = new Set<string>();
+  /** The audio clock when the previous projection was presented; spreads the next interval's sounds. */
+  private presentedAt: number | undefined;
   private readonly pending = new Set<string>();
   private readonly failed = new Set<string>();
   private decodedBytes = 0;
@@ -312,6 +380,7 @@ export class WorldAudio {
     };
   }
 
+  /** Downgrading evicts the lowest-priority clips until the new tier's decoded budget holds. */
   setTier(tier: AudioTier): void {
     this.tier = tier;
     if (this.context) this.decodePass();
@@ -322,8 +391,24 @@ export class WorldAudio {
     try {
       this.host.storage?.setItem(AUDIO_MUTED_KEY, muted ? "1" : "0");
     } catch {}
+    // Decision: a 10 ms time constant (gone to under 1% within 50 ms) silences at once without
+    // the click a step change of gain makes mid-waveform.
     if (this.master && this.context)
       this.master.gain.setTargetAtTime(muted ? 0 : 1, this.context.currentTime, 0.01);
+  }
+
+  /**
+   * One user-activation event: starts the engine on the first, and asks a context that is still not
+   * running to resume on each later one. True once the context runs, so the caller stops listening.
+   */
+  gesture(): boolean {
+    if (this.destroyed) return true;
+    if (!this.context) {
+      void this.start();
+    } else if (this.context.state !== "running") {
+      void Promise.resolve(this.context.resume()).catch(() => undefined);
+    }
+    return this.context?.state === "running";
   }
 
   /** Called by the first user gesture: builds the graph, decodes within budget, starts the soundtrack. */
@@ -344,17 +429,42 @@ export class WorldAudio {
     this.startSoundtrack();
   }
 
-  /** Presents a committed projection: plays the sounds that fired since the previous one. */
+  /**
+   * Presents a committed projection: plays the sounds that fired since the previous one, each
+   * delayed by its moment's place in the interval, spread over the audio-clock time since the
+   * previous projection was presented (at most MAX_SPREAD_S), and positioned where the actor was at
+   * that moment. Firings older than CATCH_UP_MS of simulated time are not played (a reconnect or a
+   * hidden tab does not replay a burst). Variant picks advance on every projection, before the first
+   * gesture and while muted too, so the members heard depend on the committed projections alone.
+   */
   present(projection: SceneProjection): void {
     const previous = this.previous;
     this.previous = projection;
     this.latest = projection;
-    if (!this.context) return;
+    const sounds = soundsBetween(previous, projection, this.index, this.lastPick);
+    const { context } = this;
+    if (!context) return;
+    const now = context.currentTime;
+    const since = this.presentedAt;
+    this.presentedAt = now;
     this.decodePass();
     this.startSoundtrack();
-    if (this.isMuted) return;
-    for (const sound of soundsBetween(previous, projection, this.index, this.lastPick))
-      this.play(sound, projection);
+    if (this.isMuted || !previous || sounds.length === 0) return;
+    const span = Number(projection.simulationTime - previous.simulationTime);
+    const spread = since === undefined ? 0 : Math.min(Math.max(now - since, 0), MAX_SPREAD_S);
+    const before = spots(previous);
+    const after = spots(projection);
+    const listener = mean([...after.values()]);
+    this.placeListener(context.listener, listener);
+    const oldest = projection.simulationTime - CATCH_UP_MS;
+    for (const sound of sounds) {
+      if (sound.at <= oldest) continue;
+      const f = span > 0 ? Number(sound.at - previous.simulationTime) / span : 1;
+      const a = before.get(sound.objectId);
+      const b = after.get(sound.objectId) ?? a;
+      const emitter = b ? (a ? lerp(a, b, f) : b) : listener;
+      this.play(sound, emitter, now + f * spread);
+    }
   }
 
   destroy(): void {
@@ -375,11 +485,16 @@ export class WorldAudio {
     return asset && chooseRendition(asset, (m) => this.host.canPlayType(m));
   }
 
-  /** Decodes, in priority order, the assets the soundtrack and current cues need, within the tier budget. */
+  /**
+   * Keeps, greedily by priority (the soundtrack first, then the highest of a live cue's and the
+   * index's declared event priorities, then id), the clips that fit the tier's `decodedBytes`;
+   * decodes the kept ones not yet decoded and evicts decoded ones that no longer fit. Clips bound
+   * to no event come last.
+   */
   private decodePass(): Promise<void>[] {
-    const wanted = new Map<string, number>();
-    const want = (id: string, priority: number) =>
-      wanted.set(id, Math.max(wanted.get(id) ?? -1, priority));
+    const priority = new Map<string, number>(Object.entries(this.index.priorities));
+    const want = (id: string, p: number) =>
+      priority.set(id, Math.max(priority.get(id) ?? -Infinity, p));
     const audio = this.latest?.audio;
     for (const cue of audio?.cues ?? []) {
       const ids = cue.assetId
@@ -387,24 +502,36 @@ export class WorldAudio {
         : (this.index.variantSets[cue.variantSet ?? ""] ?? []);
       for (const id of ids) want(id, cue.priority);
     }
-    const order = [...wanted]
-      .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
-      .map(([id]) => id);
     if (audio?.soundtrack) {
       this.soundtrackId = audio.soundtrack.assetId;
-      order.unshift(this.soundtrackId);
+      want(this.soundtrackId, Infinity);
     }
-    // An arrival clip has no live cue until the actor arrives; decoding then would miss it.
-    order.push(...Object.keys(this.index.assets).sort());
+    const rank = (id: string) => priority.get(id) ?? -Infinity;
+    const order = Object.keys(this.index.assets).sort((a, b) =>
+      rank(a) === rank(b) ? (a < b ? -1 : 1) : rank(b) > rank(a) ? 1 : -1,
+    );
     const budget = this.index.tiers[this.tier].decodedBytes;
+    const desired = new Set<string>();
+    let kept = 0;
+    for (const id of order) {
+      if (this.failed.has(id)) continue;
+      const bytes = this.sizeOf(id);
+      if (bytes === undefined || kept + bytes > budget) continue;
+      desired.add(id);
+      kept += bytes;
+    }
+    this.desired = desired;
+    for (const id of [...this.buffers.keys()])
+      if (!desired.has(id)) {
+        this.buffers.delete(id);
+        this.decodedBytes -= this.bytesOf.get(id) ?? 0;
+      }
     const started: Promise<void>[] = [];
-    for (const id of new Set(order)) {
-      if (this.buffers.has(id) || this.pending.has(id) || this.failed.has(id)) continue;
-      const asset = this.index.assets[id];
+    for (const id of desired) {
+      if (this.buffers.has(id) || this.pending.has(id)) continue;
       const rendition = this.rendition(id);
-      if (!asset || !rendition) continue;
-      const bytes = asset.durationS * rendition.sampleRate * rendition.channels * 4;
-      if (this.decodedBytes + bytes > budget) continue;
+      const bytes = this.sizeOf(id);
+      if (!rendition || bytes === undefined) continue;
       this.decodedBytes += bytes;
       this.bytesOf.set(id, bytes);
       this.pending.add(id);
@@ -413,11 +540,21 @@ export class WorldAudio {
     return started;
   }
 
+  /** Estimated decoded size: duration × the chosen rendition's rate × channels × 4-byte floats. */
+  private sizeOf(id: string): number | undefined {
+    const asset = this.index.assets[id];
+    const rendition = this.rendition(id);
+    return asset && rendition
+      ? asset.durationS * rendition.sampleRate * rendition.channels * 4
+      : undefined;
+  }
+
   private async decode(id: string, rendition: AudioRendition): Promise<void> {
     try {
       const data = await this.host.fetch(rendition.path);
       const buffer = await this.context?.decodeAudioData(data);
-      if (buffer && !this.destroyed) this.buffers.set(id, buffer);
+      if (buffer && !this.destroyed && this.desired.has(id)) this.buffers.set(id, buffer);
+      else this.decodedBytes -= this.bytesOf.get(id) ?? 0;
     } catch {
       this.failed.add(id);
       this.decodedBytes -= this.bytesOf.get(id) ?? 0;
@@ -454,12 +591,12 @@ export class WorldAudio {
   }
 
   /** Decision: a sound needs a voice; a full budget steals the lowest-priority lower one-shot, else drops. */
-  private play(sound: FiredSound, projection: SceneProjection): void {
+  private play(sound: FiredSound, at: Point, when: number): void {
     const { context, effects } = this;
     const buffer = this.buffers.get(sound.assetId);
     const rendition = this.rendition(sound.assetId);
     if (!context || !effects || !rendition) return;
-    // A clip still decoding is skipped; one the decoded-memory budget left undecoded is a drop.
+    // A clip still decoding is skipped; one the decoded-memory budget left out is a drop.
     if (!buffer) {
       if (!this.pending.has(sound.assetId)) this.droppedSounds++;
       return;
@@ -481,35 +618,23 @@ export class WorldAudio {
       victim.source.onended = null;
       victim.source.stop();
     }
-    const frames = new Map(projection.frames.map((f) => [f.frameId, f]));
-    const spots = projection.entities.flatMap((e) => {
-      const at = poseMetres(frames, e.pose);
-      return at ? [{ id: e.objectId as string, x: at.x, y: at.elevation, z: -at.y }] : [];
-    });
-    const listener = spots.length
-      ? {
-          x: spots.reduce((s, p) => s + p.x, 0) / spots.length,
-          y: spots.reduce((s, p) => s + p.y, 0) / spots.length,
-          z: spots.reduce((s, p) => s + p.z, 0) / spots.length,
-        }
-      : { x: 0, y: 0, z: 0 };
-    const emitter = spots.find((p) => p.id === sound.objectId) ?? listener;
-    this.placeListener(context.listener, listener);
     const panner = context.createPanner();
     panner.panningModel = "equalpower";
     panner.distanceModel = "inverse";
     panner.refDistance = 2; // Decision: full level within 2 m of the listener.
+    // Decision: the Web Audio default rolloff, so the inverse model halves the level (-6 dB) each
+    // time the distance doubles beyond 2 m, the free-field point-source law.
     panner.rolloffFactor = 1;
-    this.placePanner(panner, emitter);
+    this.placePanner(panner, at);
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(panner);
     panner.connect(effects);
     this.track({ source, priority: sound.priority, soundtrack: false });
-    source.start(context.currentTime, startOffset(rendition));
+    source.start(when, startOffset(rendition));
   }
 
-  private placeListener(l: AudioListener, p: { x: number; y: number; z: number }): void {
+  private placeListener(l: AudioListener, p: Point): void {
     if (l.positionX) {
       l.positionX.value = p.x;
       l.positionY.value = p.y;
@@ -517,7 +642,7 @@ export class WorldAudio {
     } else l.setPosition(p.x, p.y, p.z);
   }
 
-  private placePanner(n: PannerNode, p: { x: number; y: number; z: number }): void {
+  private placePanner(n: PannerNode, p: Point): void {
     if (n.positionX) {
       n.positionX.value = p.x;
       n.positionY.value = p.y;

@@ -141,11 +141,20 @@ const param = (): Param => ({
   },
 });
 
-function rig(options: { index?: unknown; opus?: boolean; store?: Map<string, string> } = {}) {
+function rig(
+  options: {
+    index?: unknown;
+    opus?: boolean;
+    store?: Map<string, string>;
+    /** How many resume() calls the context needs before it runs (a phone may refuse the first). */
+    resumesNeeded?: number;
+  } = {},
+) {
   const nodes: Fake[] = [];
   const fetched: string[] = [];
   const paths = new Map<ArrayBuffer, string>();
   let contexts = 0;
+  let resumes = 0;
   const make = (kind: string): Fake => {
     const node: Fake = {
       kind,
@@ -175,6 +184,7 @@ function rig(options: { index?: unknown; opus?: boolean; store?: Map<string, str
   const destination = make("destination");
   const context = {
     currentTime: 0,
+    state: "suspended",
     destination,
     listener: { positionX: param(), positionY: param(), positionZ: param() },
     createGain: () => make("gain"),
@@ -187,7 +197,11 @@ function rig(options: { index?: unknown; opus?: boolean; store?: Map<string, str
       numberOfChannels: 1,
       sampleRate: 48000,
     }),
-    resume: async () => {},
+    resume() {
+      resumes++;
+      if (resumes >= (options.resumesNeeded ?? 1)) this.state = "running";
+      return Promise.resolve();
+    },
     close: async () => {},
   };
   const store = options.store ?? new Map<string, string>();
@@ -213,10 +227,15 @@ function rig(options: { index?: unknown; opus?: boolean; store?: Map<string, str
     store,
     destination,
     contexts: () => contexts,
+    resumes: () => resumes,
+    clock: (seconds: number) => {
+      context.currentTime = seconds;
+    },
     gains: () => kind("gain"),
     soundtrack: () => kind("source").find((n) => n.loop),
     shots,
     heardAssets: () => shots().map((s) => s.buffer?.path.split(".")[0]),
+    startTimes: () => shots().map((s) => s.started?.[0]),
     at: (s: Fake) =>
       ["positionX", "positionY", "positionZ"].map((k) => s.targets[0]?.[k as "positionX"].value),
     finishClips: () => {
@@ -232,18 +251,35 @@ it("plays nothing before the first gesture and starts once on it", async () => {
   expect(r.contexts()).toBe(0);
   expect(r.audio.state).toEqual({ started: false, muted: false, droppedSounds: 0, voices: 0 });
   const target = new EventTarget();
-  let starts: Promise<void> | undefined;
   let count = 0;
   attachFirstGesture(target, () => {
     count++;
-    starts = r.audio.start();
+    return r.audio.gesture();
   });
   target.dispatchEvent(new Event("pointerdown"));
-  target.dispatchEvent(new Event("pointerdown"));
-  await starts;
+  target.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+  expect([count, r.contexts()]).toEqual([0, 0]);
+  target.dispatchEvent(new Event("pointerup"));
+  target.dispatchEvent(new Event("click"));
   expect(count).toBe(1);
   expect(r.contexts()).toBe(1);
   expect(r.shots()).toEqual([]);
+});
+
+it("resumes a context the first touch left suspended on the next gesture, then stops listening", () => {
+  const r = rig({ resumesNeeded: 2 });
+  const target = new EventTarget();
+  let count = 0;
+  attachFirstGesture(target, () => {
+    count++;
+    return r.audio.gesture();
+  });
+  target.dispatchEvent(new Event("touchend"));
+  expect([count, r.contexts(), r.resumes()]).toEqual([1, 1, 1]);
+  target.dispatchEvent(Object.assign(new Event("keydown"), { key: "a" }));
+  expect([count, r.contexts(), r.resumes()]).toEqual([2, 1, 2]);
+  target.dispatchEvent(new Event("touchend"));
+  expect([count, r.contexts(), r.resumes()]).toEqual([2, 1, 2]);
 });
 
 it("loops the soundtrack from the rendition the browser decodes, padded for m4a", async () => {
@@ -287,9 +323,12 @@ it("plays footsteps on the 400 ms grid at the walker, then the eat sound once on
   await r.audio.start();
   let received = steps[0] as SceneProjection;
   const counts: number[] = [];
-  for (const next of steps.slice(1)) {
+  // Each projection arrives on the audio clock as many seconds later as it is simulated ms later.
+  const arrivals = [10, 10.8, 11.1, 11.5];
+  for (const [i, next] of steps.slice(1).entries()) {
     received = viaPatch(received, next);
     expect(received).toEqual(next);
+    r.clock(arrivals[i] as number);
     r.audio.present(received);
     r.finishClips();
     counts.push(r.shots().length);
@@ -302,10 +341,17 @@ it("plays footsteps on the 400 ms grid at the walker, then the eat sound once on
   expect(ids[1]).not.toBe(ids[2]);
   expect(ids[3]).toBe("fixture-eat");
   const [first, second, third, eat] = r.shots();
-  expect(r.at(first as Fake)).toEqual([1.25, 0, -2]);
-  expect(r.at(second as Fake)).toEqual([3.25, 0, -2]);
-  expect(r.at(third as Fake)).toEqual([3.25, 0, -2]);
+  // Where the keeper was at T0 + 400, 800, 1200 and 1600: 2.5 mm per ms.
+  expect(r.at(first as Fake)).toEqual([1, 0, -2]);
+  expect(r.at(second as Fake)).toEqual([2, 0, -2]);
+  expect(r.at(third as Fake)).toEqual([3, 0, -2]);
   expect(r.at(eat as Fake)).toEqual([4, 0, -2]);
+  // The first interval has no earlier arrival to spread over; the next keep their 400 ms spacing.
+  const times = r.startTimes();
+  expect(times[0]).toBe(10);
+  expect(times[1]).toBeCloseTo(11.1, 9);
+  expect(times[2]).toBeCloseTo(11.5, 9);
+  expect(times[3]).toBeCloseTo(11.4, 9);
   expect(first?.targets[0]?.targets).toEqual([r.gains()[2]]);
 });
 
@@ -322,6 +368,66 @@ it("hears the same sounds however the committed projections are grouped", () => 
     [T0 + 1600n, "eat"],
   ]);
   expect(heard(grouped)).toEqual(all);
+});
+
+it("plays no burst after a long gap: moments over 1 s of simulated time old are skipped", async () => {
+  const r = rig();
+  r.audio.present(projection(0n));
+  await r.audio.start();
+  r.clock(60);
+  r.audio.present(projection(2000n));
+  const all = heard([projection(0n), projection(2000n)]).map(([, , asset]) => asset);
+  expect(r.heardAssets()).toEqual(all.slice(2));
+  expect(r.heardAssets()[1]).toBe("fixture-eat");
+  expect(r.audio.droppedSounds).toBe(0);
+});
+
+it("picks the same variants at the same moments whenever the gesture or unmute comes", async () => {
+  // A first gesture or an unmute at T0 + 900 hears the walk's later steps as a replay from T0 does.
+  const steps = [0n, 900n, 1300n, 1600n, 2000n].map((ms) => projection(ms));
+  const all = heard(steps).map(([, , asset]) => asset);
+  const late = rig();
+  late.audio.present(steps[0] as SceneProjection);
+  late.audio.present(steps[1] as SceneProjection);
+  await late.audio.start();
+  for (const next of steps.slice(2)) late.audio.present(next);
+  expect(late.heardAssets()).toEqual(all.slice(2));
+
+  const muted = rig({ store: new Map([[AUDIO_MUTED_KEY, "1"]]) });
+  muted.audio.present(steps[0] as SceneProjection);
+  await muted.audio.start();
+  muted.audio.present(steps[1] as SceneProjection);
+  muted.audio.setMuted(false);
+  for (const next of steps.slice(2)) muted.audio.present(next);
+  expect(muted.heardAssets()).toEqual(all.slice(2));
+});
+
+it("decodes by declared event priority and evicts on a tier downgrade", async () => {
+  // Soundtrack 576 000 B + eat 57 600 B as Opus at 48 kHz mono float; a footstep is 23 040 B.
+  const ranked = rig({
+    index: withIndex((i) => {
+      i.tiers.low.decodedBytes = 633_600;
+      i.presentations[0].events[0].priority = 30;
+    }),
+  });
+  ranked.audio.present(projection(0n));
+  await ranked.audio.start();
+  expect(ranked.fetched.filter((p) => p.startsWith("fixture-footstep-")).length).toBe(2);
+  expect(ranked.fetched.some((p) => p.startsWith("fixture-eat"))).toBe(false);
+
+  const tiers = rig({
+    index: withIndex((i) => {
+      i.tiers.low.decodedBytes = 600_000;
+    }),
+  });
+  tiers.audio.setTier("high");
+  tiers.audio.present(projection(1300n));
+  await tiers.audio.start();
+  expect(tiers.fetched.some((p) => p.startsWith("fixture-eat"))).toBe(true);
+  tiers.audio.setTier("low");
+  tiers.audio.present(projection(1600n));
+  expect(tiers.heardAssets()).toEqual([]);
+  expect(tiers.audio.droppedSounds).toBe(1);
 });
 
 it("drops or steals sounds over the voice budget and drops clips the memory budget left undecoded", async () => {

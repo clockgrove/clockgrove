@@ -98,7 +98,7 @@ export function SoundControl({ projection }: { readonly projection: SceneProject
       if (!active || index === undefined) return;
       const engine = new WorldAudio(index, browserAudioHost());
       created = engine;
-      detach = attachFirstGesture(globalThis, () => void engine.start());
+      detach = attachFirstGesture(globalThis, () => engine.gesture());
       setMuted(engine.muted);
       setAudio(engine);
     });

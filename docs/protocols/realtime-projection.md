@@ -153,7 +153,8 @@ the installed presentation declares no audio and is projection version 2 like `e
 `set_audio` replaces it whole (`null` removes it); a patch carries it only when the projection has
 the field or had it, and a client applying a patch drops the cues of an entity the patch removed.
 A cue is presentation only: nothing journals it, and the same committed state projects the same
-cues, live or in a flashback.
+cues. The web shell plays the live projection's cues only; its flashback is silent
+([scene](../../apps/web/docs/scene.md#world-audio-474)).
 
 A successor patch carries `fromRevision`, `toRevision`, ordered closed operations, authorized
 source event IDs and audience hash. Revisions must advance. Operations name the public snapshot
