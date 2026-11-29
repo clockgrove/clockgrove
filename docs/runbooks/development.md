@@ -233,6 +233,18 @@ unchanged release-age and supply-chain policy. Its closure is `fast-sha256` 1.3.
 Issue 329 added `cloudevents` 10.0.0 (Apache-2.0, the CloudEvents JavaScript SDK) as a development dependency of `packages/contracts` only, so the usage forwarding test validates the mapped event
 against the official SDK in strict mode. It was resolved on `2026-11-24` by `pnpm add -D --ignore-scripts` under the unchanged policy.
 
+Issue 474 added [music-metadata](https://registry.npmjs.org/music-metadata) `13.0.2` (MIT, published
+`2026-11-27T15:32:54.441Z`, the newest stable release) to `packages/assets`, which reads audio masters' and
+renditions' container headers in a child process (`packages/assets/src/inspect-audio.mjs`). It was locked on
+`2026-11-29T04:34Z`, about 37 hours after publication, past the unchanged 1440-minute
+cutoff, under the unchanged supply-chain policy. Official npm metadata, read on `2026-11-29T05:04Z`, gives its
+closure, each the newest stable release: `strtok3` 10.8.0 (`2026-11-13T15:25:36.985Z`), `token-types` 6.2.0
+(`2026-11-02T09:41:18.706Z`), `@borewit/text-codec` 0.2.3 (`2026-10-28T20:10:23.703Z`), `content-type` 3.1.1
+(`2026-09-17T17:22:57.746Z`), `media-typer` 2.0.0 (`2026-05-27T21:49:57.356Z`), `win-guid` 0.2.1
+(`2026-01-29T08:51:23.452Z`), `@tokenizer/token` 0.3.0 (`2021-07-12T18:56:47.869Z`), all MIT, and `ieee754`
+1.2.1 (`2020-10-27T23:06:07.424Z`, BSD-3-Clause); `debug` and `ms` were already locked. None declares a
+`preinstall`, `install` or `postinstall` script.
+
 Issue 16 added `ai` 7.0.163 and `@ai-sdk/anthropic` 4.0.97 to `packages/model-gateway`, with `zod` 4.6.6
 (already pinned) as a direct dependency. Their closure added `@ai-sdk/gateway` 4.0.136,
 `@ai-sdk/provider` 4.0.36, `@ai-sdk/provider-utils` 5.0.75, `@vercel/oidc` 3.2.0, `@workflow/serde` 4.1.0,

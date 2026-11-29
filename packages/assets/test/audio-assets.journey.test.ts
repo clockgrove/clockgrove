@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { runAssetsCli } from "../src/cli.js";
 import { repositoryRoot } from "../src/index.js";
 
+const FLAC_MASTER = join(import.meta.dirname, "fixtures/eat.flac");
+
 // Issue 474: the fixture world's audio entries pass the asset checks, ship only browser renditions,
 // and a tampered entry is refused with a stable code.
 let world: string;
@@ -67,12 +69,18 @@ it("accepts the fixture world's audio and ships its renditions with the binding"
       events: [
         {
           event: "step",
-          family: "walk",
+          on: "move",
           everyMs: 400,
           variantSet: "fixture-footstep",
           priority: 10,
         },
-        { event: "eat", family: "eat", assetId: "fixture-eat", priority: 20 },
+        {
+          event: "eat",
+          on: "arrive",
+          actions: ["seek-food"],
+          assetId: "fixture-eat",
+          priority: 20,
+        },
       ],
     },
   ]);
@@ -128,5 +136,70 @@ it("refuses a tampered audio entry with a stable code", () => {
   expect(refusal("fixture-soundtrack")).toEqual([
     1,
     "AUDIO_TRUE_PEAK_EXCEEDED fixture-soundtrack/audio output.loudness.truePeakDbtp",
+  ]);
+});
+
+// Every refusal code and field of one asset's validation, in order.
+const refusals = (assetId: string) =>
+  run("validate", manifestPath(assetId))
+    .stderr.split("\n")
+    .filter(Boolean)
+    .map((line) => line.split(":")[0]);
+
+it("reads a FLAC master's frames and refuses its duration and loop when they disagree", () => {
+  // The fixture's eat sound, its master swapped for the same 14 400 frames as FLAC.
+  const flac = join(world, "assets/source/fixture-eat/master.flac");
+  cpSync(FLAC_MASTER, flac);
+  const eat = manifestPath("fixture-eat");
+  edit(eat, (json) => {
+    json.source.path = json.output.path = "assets/source/fixture-eat/master.flac";
+    json.output.mediaType = "audio/flac";
+    json.output.sha256 = sha256(flac);
+  });
+  expect(run("validate", eat)).toMatchObject({ status: 0, stderr: "" });
+  edit(eat, (json) => {
+    json.output.durationS = 99;
+    json.output.loop = { startFrame: 0, endFrame: 9000000 };
+  });
+  expect(refusals("fixture-eat")).toEqual(
+    expect.arrayContaining([
+      "AUDIO_DURATION_MISMATCH fixture-eat/audio output.durationS",
+      "AUDIO_LOOP_OUT_OF_RANGE fixture-eat/audio output.loop.endFrame",
+    ]),
+  );
+  expect(run("build").status).toBe(1);
+});
+
+it("refuses a rendition shorter than the master its loop points fall outside", () => {
+  // Cut the soundtrack's 3 s Opus rendition to its first third: its last page then ends near 1 s.
+  const opus = join(world, "assets/source/fixture-soundtrack/opus.ogg");
+  const bytes = readFileSync(opus);
+  const cut = bytes.subarray(0, bytes.indexOf("OggS", Math.floor(bytes.length / 3)));
+  writeFileSync(opus, cut);
+  edit(manifestPath("fixture-soundtrack"), (json) => {
+    json.output.renditions[0].sha256 = sha256(opus);
+  });
+  expect(refusals("fixture-soundtrack")).toEqual([
+    "AUDIO_DURATION_MISMATCH fixture-soundtrack/audio output.renditions.0.path",
+    "AUDIO_LOOP_OUT_OF_RANGE fixture-soundtrack/audio output.renditions.0.path",
+  ]);
+});
+
+it("refuses an .m4a rendition whose MPEG-4 audio is not AAC-LC", () => {
+  // Rewrite the AudioSpecificConfig's object type from 2 (AAC-LC) to 1 (AAC Main).
+  const m4a = join(world, "assets/source/fixture-soundtrack/aac.m4a");
+  const bytes = readFileSync(m4a);
+  const config = bytes.indexOf(
+    Buffer.from([0x05, 0x80, 0x80, 0x80, 0x05, 0x12]),
+    bytes.indexOf("esds"),
+  );
+  expect(config).toBeGreaterThan(0);
+  bytes.writeUInt8(0x0a, config + 5);
+  writeFileSync(m4a, bytes);
+  edit(manifestPath("fixture-soundtrack"), (json) => {
+    json.output.renditions[1].sha256 = sha256(m4a);
+  });
+  expect(refusals("fixture-soundtrack")).toEqual([
+    "AUDIO_FORMAT_MISMATCH fixture-soundtrack/audio output.renditions.1.mediaType",
   ]);
 });

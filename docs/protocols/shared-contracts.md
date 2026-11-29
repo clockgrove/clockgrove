@@ -209,10 +209,13 @@ at most once. A binding with `sway: true` declares that its object sways in the 
 object stands still, whatever its asset is named (the renderer reads nothing else). Its `effects` bind the scene roles `path`, `rain`, `puddle`, `lantern`, `window` and
 `selection` to manifests, optionally at an object. Its optional `audio` (issue 474) binds the pack's
 sounds: an optional `soundtrack` `{assetId}` and `events`, each a pack-declared actor event
-`{event, family, everyMs?, assetId | variantSet, priority}` with a unique kebab-case `event` name,
-exactly one of a sound's `assetId` and a variant set's `subject`, the actor animation `family` it
-follows (`idle`, `walk`, `sniff`, `eat`, `play` or `shelter`), an optional repeat interval of at least
-50 simulated milliseconds while that family holds, and a drop `priority` from 0 to 100 (higher
+`{event, on, actions?, everyMs?, assetId | variantSet, priority}` with a unique kebab-case `event` name,
+exactly one of a sound's `assetId` and a variant set's `subject`, the trigger `on` read from the
+actor's committed state and never from its art (`move` while its movement is active; `arrive` once as
+it comes to stand at its selected action's target), an optional non-empty `actions` list of
+selected-action kinds (`stay`, `seek-food`, `seek-shelter`, `seek-water`) the event is limited to, for
+`move` only an optional repeat interval of at least 50 simulated milliseconds from the movement's
+start, and a drop `priority` from 0 to 100 (higher
 survives; the soundtrack ranks above every event). Sounds are presentation only: never simulation
 state, never journaled. Pack conformance validates it
 ([presentation-bindings](../../packages/simulator/docs/conformance.md#checks)), and the asset pipeline
@@ -308,11 +311,11 @@ names its code, `<assetId>/audio` and the manifest field:
 | Code | Reason |
 | --- | --- |
 | `AUDIO_SOURCE_REQUIRED` | A declared master or rendition file is missing |
-| `AUDIO_DECODE_FAILED` | A file is not readable audio |
+| `AUDIO_DECODE_FAILED` | A file is not readable audio, its container gives no frame count, or inspection did not finish |
 | `AUDIO_HASH_MISMATCH` | A file's bytes do not match its `sha256` |
-| `AUDIO_FORMAT_MISMATCH` | Its codec, sample rate or channel count differs from the declaration |
-| `AUDIO_DURATION_MISMATCH` | The master's frames over its rate differ from `durationS` by more than 1 ms (`AUDIO_DURATION_TOLERANCE_S`) |
-| `AUDIO_LOOP_OUT_OF_RANGE` | `loop.endFrame` lies past the master's last frame |
+| `AUDIO_FORMAT_MISMATCH` | Its codec, sample rate or channel count differs from the declaration; an `.m4a` reports `mp4a.40.2` only when its AudioSpecificConfig's object type is 2 (AAC-LC) |
+| `AUDIO_DURATION_MISMATCH` | The master's frames over its rate differ from `durationS` by more than 1 ms (`AUDIO_DURATION_TOLERANCE_S`); or a rendition, after its `paddingStartFrames`, holds fewer frames than `durationS` at its rate less 1 ms, or more than that plus 1 ms and 2048 frames (`AUDIO_RENDITION_TAIL_FRAMES`: AAC priming and final-packet padding) |
+| `AUDIO_LOOP_OUT_OF_RANGE` | `loop.endFrame` lies past the master's last frame, or, rescaled to a rendition's rate and offset by its `paddingStartFrames`, past that rendition's last frame |
 | `AUDIO_LOUDNESS_EXCEEDED` | `integratedLufs` is above the world's ceiling |
 | `AUDIO_TRUE_PEAK_EXCEEDED` | `truePeakDbtp` is above the world's ceiling |
 | `AUDIO_VARIANT_SET_MISMATCH` | A listed member is not a manifest declaring the same set and members |

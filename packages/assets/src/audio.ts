@@ -20,6 +20,13 @@ export interface AudioManifestFile {
 /** The reviewed output's audio index, which the browser reads beside `atlases.json`. */
 export const AUDIO_INDEX = "audio.json";
 
+/**
+ * The inspection child's output allowance per file (decision: one entry is a 64-character hash, a
+ * media type the child caps at 64 characters and three integers, well under 1 KiB), so the
+ * allowance grows with the world's audio instead of capping how many files a world may ship.
+ */
+const INSPECTION_ENTRY_BYTES = 1024;
+
 const declaredPaths = (manifest: AudioAssetManifest) => [
   manifest.output.path,
   ...manifest.output.renditions.map((rendition) => rendition.path),
@@ -46,12 +53,19 @@ export function inspectAudioFiles(
   const result = spawnSync(
     process.execPath,
     [fileURLToPath(new URL("./inspect-audio.mjs", import.meta.url))],
-    { input: JSON.stringify(absolute), encoding: "utf8", timeout: 60_000, maxBuffer: 1024 * 1024 },
+    {
+      input: JSON.stringify(absolute),
+      encoding: "utf8",
+      timeout: 60_000,
+      maxBuffer: INSPECTION_ENTRY_BYTES * (absolute.length + 1),
+    },
   );
-  if (result.status !== 0)
+  if (result.error)
     throw new Error(
-      `AUDIO_DECODE_FAILED: audio inspection failed: ${result.stderr || result.error}`,
+      `AUDIO_DECODE_FAILED: audio inspection did not finish: ${result.error.message}`,
     );
+  if (result.status !== 0)
+    throw new Error(`AUDIO_DECODE_FAILED: audio inspection failed: ${result.stderr}`);
   const facts = JSON.parse(result.stdout) as (InspectedAudio | null)[];
   return new Map(
     paths.flatMap((path, index) => {

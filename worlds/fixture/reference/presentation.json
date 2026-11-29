@@ -283,14 +283,15 @@
     "events": [
       {
         "event": "step",
-        "family": "walk",
+        "on": "move",
         "everyMs": 400,
         "variantSet": "fixture-footstep",
         "priority": 10
       },
       {
         "event": "eat",
-        "family": "eat",
+        "on": "arrive",
+        "actions": ["seek-food"],
         "assetId": "fixture-eat",
         "priority": 20
       }

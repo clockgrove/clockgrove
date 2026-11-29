@@ -500,11 +500,17 @@ A world may put `kind: "audio"` version-2 manifests in `assets/manifests/<assetI
 These are the fixture's own decisions, not platform defaults. `validate`, `check` and `build` read
 each declared master and rendition with the pinned [music-metadata](https://github.com/Borewit/music-metadata)
 reader in a child process under the same 60-second deadline as model inspection, and refuse with the
-`AUDIO_*` codes: the hash of every file, its codec, sample rate and channels, the master's duration
-(its frame count over its rate, within 1 ms), loop points inside the master, the declared loudness
+`AUDIO_*` codes: the hash of every file, its codec, sample rate and channels, the duration of the
+master (its frame count over its rate, within 1 ms) and of every rendition, loop points inside the
+master and, rescaled and offset, inside every rendition, the declared loudness
 and true peak against the world's ceilings, and every variant set across the world (`validate` of one
 manifest skips the variant-set check, which needs the others). Files outside the world are refused
-with `ASSET_PATH_INVALID`.
+with `ASSET_PATH_INVALID`. A file's frames are its header's sample count, else its container's
+duration at its sample rate (FLAC's STREAMINFO and MP4's media header give a duration only); a file
+whose container gives neither is refused `AUDIO_DECODE_FAILED`. An `.m4a` is AAC-LC only when the
+AudioSpecificConfig in its `esds` box names object type 2, which the inspector reads itself, since
+music-metadata reports any `mp4a` entry (MP3 in MP4, AAC Main) as AAC. The inspection child's output
+allowance grows with the number of files (1 KiB each), so it never caps how much audio a world ships.
 
 `build` ships only the renditions of deployable audio manifests, as `<assetId>.<sha256>.<ogg|m4a>`,
 never the master, so a world needs no WAV at runtime. It writes `audio.json`: `version: 1`, the
