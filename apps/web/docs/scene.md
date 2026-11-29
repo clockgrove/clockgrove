@@ -666,8 +666,9 @@ no audio and no control.
   the actor's previous pick for that event, so it never repeats immediately and a replay picks the
   same members.
 - **Budgets.** The renderer's quality tier (`low` until it reports one) selects `audio.json`'s
-  `tiers` budget. Clips are decoded soundtrack first, then by the highest priority a current cue
-  gives them; one whose estimated decoded size (duration × rendition rate × channels × 4 bytes)
+  `tiers` budget. Clips are decoded on the first gesture and as cues appear: the soundtrack first,
+  then by the highest priority a current cue gives them, then the index's other clips by id (an
+  arrival's clip has no cue until the actor arrives); one whose estimated decoded size (duration × rendition rate × channels × 4 bytes)
   would pass `decodedBytes` is not decoded. The soundtrack holds one of the `voices`; a one-shot
   over the voice budget stops the lowest-priority playing one-shot below its own priority, else it
   is dropped. A sound dropped either way is counted (`droppedSounds`); one whose clip is still

@@ -247,13 +247,13 @@ export function browserAudioHost(): AudioHost {
 export function attachFirstGesture(target: EventTarget, start: () => void): () => void {
   const events = ["pointerdown", "keydown", "touchend"];
   const detach = () => {
-    for (const e of events) target.removeEventListener(e, onGesture, true);
+    for (const e of events) target.removeEventListener(e, onGesture, { capture: true });
   };
   function onGesture() {
     detach();
     start();
   }
-  for (const e of events) target.addEventListener(e, onGesture, true);
+  for (const e of events) target.addEventListener(e, onGesture, { capture: true });
   return detach;
 }
 
@@ -394,6 +394,8 @@ export class WorldAudio {
       this.soundtrackId = audio.soundtrack.assetId;
       order.unshift(this.soundtrackId);
     }
+    // An arrival clip has no live cue until the actor arrives; decoding then would miss it.
+    order.push(...Object.keys(this.index.assets).sort());
     const budget = this.index.tiers[this.tier].decodedBytes;
     const started: Promise<void>[] = [];
     for (const id of new Set(order)) {
