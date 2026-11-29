@@ -85,7 +85,7 @@ it("refuses a tampered audio entry with a stable code", () => {
   };
   const tampered = join(world, "assets/source/fixture-footstep-2/opus.ogg");
   const bytes = readFileSync(tampered);
-  bytes[bytes.length - 1] ^= 0xff;
+  bytes.writeUInt8(bytes.readUInt8(bytes.length - 1) ^ 0xff, bytes.length - 1);
   writeFileSync(tampered, bytes);
   expect(refusal("fixture-footstep-2")).toEqual([
     1,

@@ -207,7 +207,14 @@ redistributable Creative Commons licenses). The committed negative fixtures
 version. Its `bindings` have the wire `ScenePresentationBinding` shape and bind each stable object ID
 at most once. A binding with `sway: true` declares that its object sways in the wind; without it the
 object stands still, whatever its asset is named (the renderer reads nothing else). Its `effects` bind the scene roles `path`, `rain`, `puddle`, `lantern`, `window` and
-`selection` to manifests, optionally at an object. Pack conformance validates it
+`selection` to manifests, optionally at an object. Its optional `audio` (issue 474) binds the pack's
+sounds: an optional `soundtrack` `{assetId}` and `events`, each a pack-declared actor event
+`{event, family, everyMs?, assetId | variantSet, priority}` with a unique kebab-case `event` name,
+exactly one of a sound's `assetId` and a variant set's `subject`, the actor animation `family` it
+follows (`idle`, `walk`, `sniff`, `eat`, `play` or `shelter`), an optional repeat interval of at least
+50 simulated milliseconds while that family holds, and a drop `priority` from 0 to 100 (higher
+survives; the soundtrack ranks above every event). Sounds are presentation only: never simulation
+state, never journaled. Pack conformance validates it
 ([presentation-bindings](../../packages/simulator/docs/conformance.md#checks)), and the asset pipeline
 ([pipeline](../../packages/assets/docs/pipeline.md)) builds, renders and uploads through it.
 
@@ -271,6 +278,50 @@ path has one `sha256` wherever it is declared, and no side image is the model it
 `tiers.low.textures.baseColor`) and tier. The `.glb` refers to each image by a `uri` relative to
 its own directory; validation is described in the asset pipeline's
 [glTF models](../../packages/assets/docs/pipeline.md#gltf-models) section.
+
+### Audio assets
+
+`AudioAssetManifest` (`packages/contracts/src/audio-asset.ts`, issue 474) adds `kind: "audio"` at
+asset-manifest version 2; `decodeAnyAssetManifest` dispatches it. Audio shares `assetId`, `source`,
+`license`, `provenance`, `review`, `semantic` and `accessibilityLabel` with strips and models, and the
+same `assetDeployRefusals` gate, which names it `<assetId>/audio`. Its `output` carries the field
+names of Assetgrove's audio hand-off ([assetgrove#553](https://github.com/clockgrove/assetgrove/issues/553)):
+
+| Field | Contract |
+| --- | --- |
+| `path`, `mediaType`, `sha256` | The master: a safe world-relative `.wav` (`audio/wav`) or `.flac` (`audio/flac`), equal to `source.path`. Validated, never shipped |
+| `sampleRate`, `channels`, `durationS` | The master's rate and channel count (positive integers) and its length in seconds |
+| `loudness` | `integratedLufs` and `truePeakDbtp`, finite numbers as Assetgrove measured them |
+| `loop` | Optional `startFrame` and `endFrame` in master sample frames (`startFrame < endFrame`), with optional `bpm`, `bars` and `beatsPerBar` |
+| `variantSet` | Optional `subject` (kebab-case) and `members`: every member's master path, distinct, this clip's own included |
+| `renditions` | One or more, at most one per media type: `audio/ogg; codecs=opus` (`.ogg`) or `audio/mp4; codecs=mp4a.40.2` (AAC-LC, `.m4a`), each with `path`, `sha256`, `sampleRate`, `channels` and `paddingStartFrames`, the frames its decoded output carries before the master's frame 0 |
+
+`decodeAudioTargetProfile` reads a world's `reference/audio-target.json` (`version: 1`): the loudness
+`ceilings` (`integratedLufs`, `truePeakDbtp`) and, for each quality tier `low`, `medium` and `high`,
+the playback budget `{voices, decodedBytes}`: the most sounds playing at once, the soundtrack
+included, and the most decoded PCM bytes held (float32, frames × channels × 4).
+
+`audioAssetRefusals(manifest, files, target)` compares a decoded manifest with what was read from its
+files and with the ceilings; `audioVariantSetRefusals` checks the sets across a world. Each refusal
+names its code, `<assetId>/audio` and the manifest field:
+
+| Code | Reason |
+| --- | --- |
+| `AUDIO_SOURCE_REQUIRED` | A declared master or rendition file is missing |
+| `AUDIO_DECODE_FAILED` | A file is not readable audio |
+| `AUDIO_HASH_MISMATCH` | A file's bytes do not match its `sha256` |
+| `AUDIO_FORMAT_MISMATCH` | Its codec, sample rate or channel count differs from the declaration |
+| `AUDIO_DURATION_MISMATCH` | The master's frames over its rate differ from `durationS` by more than 1 ms (`AUDIO_DURATION_TOLERANCE_S`) |
+| `AUDIO_LOOP_OUT_OF_RANGE` | `loop.endFrame` lies past the master's last frame |
+| `AUDIO_LOUDNESS_EXCEEDED` | `integratedLufs` is above the world's ceiling |
+| `AUDIO_TRUE_PEAK_EXCEEDED` | `truePeakDbtp` is above the world's ceiling |
+| `AUDIO_VARIANT_SET_MISMATCH` | A listed member is not a manifest declaring the same set and members |
+| `AUDIO_PROFILE_REQUIRED`, `AUDIO_PROFILE_INVALID` | The world's audio target profile is missing or malformed |
+| `AUDIO_MANIFEST_PATH` | The manifest is not `assets/manifests/<assetId>/audio.json` |
+| `AUDIO_BINDING_UNKNOWN` | A presentation's audio binding names no deployable sound or variant set |
+
+Loudness is checked as declared; the pipeline does not re-measure it. The pipeline's use of these is
+described in its [audio](../../packages/assets/docs/pipeline.md#audio) section.
 
 ### World asset style profile
 

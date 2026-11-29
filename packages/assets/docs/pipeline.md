@@ -29,6 +29,9 @@ Manifest and presentation shapes are owned by the
 | `worlds/fixture/assets/license-report.md` | generated table of every manifest |
 | `worlds/fixture/assets/goldens/fixture-reference.scene.png`, `.scene.json` | golden scene image and record |
 | `worlds/fixture/reference/presentation.json` | pack presentation metadata |
+| `worlds/fixture/assets/manifests/<assetId>/audio.json` | one manifest per audio clip |
+| `worlds/fixture/assets/reviewed/<assetId>.<sha256>.<ogg\|m4a>`, `audio.json` | build output: audio renditions and their index |
+| `worlds/fixture/reference/audio-target.json` | the world's loudness ceilings and per-tier audio budgets |
 
 ## Validator rules
 
@@ -474,3 +477,45 @@ The existing world-content renderer loader loads these GLBs and their animation
 clips. A retained browser journey generates a throwaway rigged idle fixture,
 validates its bytes through the CLI, then loads it through that live renderer
 seam. No binary model fixture is committed.
+
+## Audio
+
+A world may put `kind: "audio"` version-2 manifests in `assets/manifests/<assetId>/audio.json`
+(issue 474; shapes and refusal codes in the
+[shared contract](../../../docs/protocols/shared-contracts.md#audio-assets)) and declares
+`reference/audio-target.json`, for example the fixture's:
+
+```json
+{
+  "version": 1,
+  "ceilings": {"integratedLufs": -14, "truePeakDbtp": -1},
+  "tiers": {
+    "low": {"voices": 4, "decodedBytes": 4194304},
+    "medium": {"voices": 8, "decodedBytes": 8388608},
+    "high": {"voices": 16, "decodedBytes": 16777216}
+  }
+}
+```
+
+These are the fixture's own decisions, not platform defaults. `validate`, `check` and `build` read
+each declared master and rendition with the pinned [music-metadata](https://github.com/Borewit/music-metadata)
+reader in a child process under the same 60-second deadline as model inspection, and refuse with the
+`AUDIO_*` codes: the hash of every file, its codec, sample rate and channels, the master's duration
+(its frame count over its rate, within 1 ms), loop points inside the master, the declared loudness
+and true peak against the world's ceilings, and every variant set across the world (`validate` of one
+manifest skips the variant-set check, which needs the others). Files outside the world are refused
+with `ASSET_PATH_INVALID`.
+
+`build` ships only the renditions of deployable audio manifests, as `<assetId>.<sha256>.<ogg|m4a>`,
+never the master, so a world needs no WAV at runtime. It writes `audio.json`: `version: 1`, the
+profile's `tiers`, each asset's rate, channels, duration, loudness, loop, variant-set subject,
+accessibility label and renditions (paths rewritten to their reviewed names), `variantSets` (each
+subject's member asset ids in declared order) and `presentations`, each pack presentation's `audio`
+binding with its `pack`. A binding naming no deployable sound or set is refused with
+`AUDIO_BINDING_UNKNOWN`. `check` compares those bytes like the rest of `reviewed/`, and the licence
+report lists audio with family `audio`.
+
+The fixture's clips are generated test tones (`worlds/fixture/tools/generate-audio.mjs`, ffmpeg with
+libopus and its AAC-LC encoder): a 3 s soundtrack looping between frames 24000 and 120000, three
+0.12 s footsteps in the `fixture-footstep` variant set and a 0.3 s eat sound. Their integrated
+loudness is the ebur128 measurement, which reads −70 LUFS for clips shorter than its 400 ms gate.
