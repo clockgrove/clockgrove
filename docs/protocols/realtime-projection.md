@@ -84,7 +84,7 @@ refused with `unsupported_projection_version`. A version-1 client therefore refu
 snapshot or patch with that stable code and its recovery surface, instead of a generic field error.
 
 Optional fields and patch operations may be added within a projection version, as `lighting`,
-`movements` (with `set_movements`) and `surfaces` (with `set_surfaces`) were added within version 2; the version is bumped only for a
+`movements` (with `set_movements`), `surfaces` (with `set_surfaces`) and `audio` (with `set_audio`) were added within version 2; the version is bumped only for a
 change an existing field or operation can't absorb, and decoders still accept just the current and
 one prior version. A client built before such an addition refuses a projection that carries the new
 field with a generic decode error rather than `unsupported_projection_version`. This is accepted
@@ -139,6 +139,21 @@ client applying a patch drops a zone whose host object the patch removed, nulls 
 actor and, when that actor left the zone's most recent mark, drops the sentence's closing "most
 recently by" clause, so the applied scene still names only projected entities until the next
 `set_surfaces`.
+
+The optional `audio` field carries the installed pack's sound cues (issue 474): the presentation's
+`soundtrack` (`{assetId}`, when it declares one) and `cues`, one per projected actor and pack event
+whose trigger holds, `{objectId, event, assetId | variantSet, priority, since, everyMs?, until?}`.
+The runtime resolves the pack's binding ([world audio](world-presentation.md#world-audio-474))
+against committed state alone: a `move` event cues an actor with a movement record from its
+segment's start (`since`), repeating every `everyMs` and ending at the movement's end (`until`); an
+`arrive` event cues an actor whose movement completed with it standing at its selected action's
+target, once, at the movement's end. A cue names only a projected actor, at most once per event,
+and carries only the pack's event name, never the actor's selected action. The field is absent when
+the installed presentation declares no audio and is projection version 2 like `effects`.
+`set_audio` replaces it whole (`null` removes it); a patch carries it only when the projection has
+the field or had it, and a client applying a patch drops the cues of an entity the patch removed.
+A cue is presentation only: nothing journals it, and the same committed state projects the same
+cues, live or in a flashback.
 
 A successor patch carries `fromRevision`, `toRevision`, ordered closed operations, authorized
 source event IDs and audience hash. Revisions must advance. Operations name the public snapshot
