@@ -203,3 +203,18 @@ it("refuses an .m4a rendition whose MPEG-4 audio is not AAC-LC", () => {
     "AUDIO_FORMAT_MISMATCH fixture-soundtrack/audio output.renditions.1.mediaType",
   ]);
 });
+
+it("accepts an Opus rendition whose header records a 44.1 kHz input rate", () => {
+  // Opus counts frames in 48 kHz granules whatever input rate its OpusHead records, so a rendition
+  // encoded from a 44.1 kHz master is still a 48 kHz rendition.
+  const opus = join(world, "assets/source/fixture-soundtrack/opus.ogg");
+  const bytes = readFileSync(opus);
+  const head = bytes.indexOf("OpusHead");
+  expect(bytes.readUInt32LE(head + 12)).toBe(48000);
+  bytes.writeUInt32LE(44100, head + 12);
+  writeFileSync(opus, bytes);
+  edit(manifestPath("fixture-soundtrack"), (json) => {
+    json.output.renditions[0].sha256 = sha256(opus);
+  });
+  expect(refusals("fixture-soundtrack")).toEqual([]);
+});

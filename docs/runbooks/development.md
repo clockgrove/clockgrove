@@ -245,6 +245,13 @@ closure, each the newest stable release: `strtok3` 10.8.0 (`2026-11-13T15:25:36.
 1.2.1 (`2020-10-27T23:06:07.424Z`, BSD-3-Clause); `debug` and `ms` were already locked. None declares a
 `preinstall`, `install` or `postinstall` script.
 
+Issue 474 also added [mp4box](https://registry.npmjs.org/mp4box) `2.6.0` (BSD-3-Clause, GPAC's mp4box.js,
+published `2026-11-20T16:09:43.460Z`, the newest stable release) to `packages/assets`, which reads an `.m4a`
+rendition's RFC 6381 codec string (`mp4a.40.2` for AAC-LC) in the same inspection child, because
+music-metadata reports any `mp4a` entry as AAC. It was locked on `2026-11-29T06:00Z` by `pnpm add`
+under the unchanged release-age and supply-chain policy. It has no dependencies and declares no
+`preinstall`, `install` or `postinstall` script.
+
 Issue 16 added `ai` 7.0.163 and `@ai-sdk/anthropic` 4.0.97 to `packages/model-gateway`, with `zod` 4.6.6
 (already pinned) as a direct dependency. Their closure added `@ai-sdk/gateway` 4.0.136,
 `@ai-sdk/provider` 4.0.36, `@ai-sdk/provider-utils` 5.0.75, `@vercel/oidc` 3.2.0, `@workflow/serde` 4.1.0,

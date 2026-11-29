@@ -313,7 +313,7 @@ names its code, `<assetId>/audio` and the manifest field:
 | `AUDIO_SOURCE_REQUIRED` | A declared master or rendition file is missing |
 | `AUDIO_DECODE_FAILED` | A file is not readable audio, its container gives no frame count, or inspection did not finish |
 | `AUDIO_HASH_MISMATCH` | A file's bytes do not match its `sha256` |
-| `AUDIO_FORMAT_MISMATCH` | Its codec, sample rate or channel count differs from the declaration; an `.m4a` reports `mp4a.40.2` only when its AudioSpecificConfig's object type is 2 (AAC-LC) |
+| `AUDIO_FORMAT_MISMATCH` | Its codec, sample rate or channel count differs from the declaration; an `.m4a` reports `mp4a.40.2` only when its AudioSpecificConfig's object type is 2 (AAC-LC); an Ogg Opus file's rate is 48000 whatever its `OpusHead` input rate |
 | `AUDIO_DURATION_MISMATCH` | The master's frames over its rate differ from `durationS` by more than 1 ms (`AUDIO_DURATION_TOLERANCE_S`); or a rendition, after its `paddingStartFrames`, holds fewer frames than `durationS` at its rate less 1 ms, or more than that plus 1 ms and 2048 frames (`AUDIO_RENDITION_TAIL_FRAMES`: AAC priming and final-packet padding) |
 | `AUDIO_LOOP_OUT_OF_RANGE` | `loop.endFrame` lies past the master's last frame, or, rescaled to a rendition's rate and offset by its `paddingStartFrames`, past that rendition's last frame |
 | `AUDIO_LOUDNESS_EXCEEDED` | `integratedLufs` is above the world's ceiling |

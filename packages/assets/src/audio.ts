@@ -33,7 +33,8 @@ const declaredPaths = (manifest: AudioAssetManifest) => [
 ];
 
 /**
- * Reads every declared master and rendition of `files` in one child process with music-metadata,
+ * Reads every declared master and rendition of `files` in one child process with music-metadata
+ * (and mp4box.js for an MP4's codec),
  * under the same 60-second deadline as model inspection. A path outside the world is refused.
  */
 export function inspectAudioFiles(
