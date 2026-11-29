@@ -133,6 +133,24 @@ it("serves the living hall it prints and removes it on Ctrl-C", async () => {
       at.step = "browser signs in and the scene arrives";
       browser = await chromium.launch({ headless: true });
       const page = await browser.newPage();
+      // Issue 474: count audio contexts and record each looping source the shell starts.
+      await page.addInitScript(() => {
+        const audio = { contexts: 0, loops: [] };
+        globalThis.__audio = audio;
+        const Native = globalThis.AudioContext;
+        globalThis.AudioContext = class extends Native {
+          constructor(...options) {
+            super(...options);
+            audio.contexts += 1;
+          }
+        };
+        const start = AudioBufferSourceNode.prototype.start;
+        AudioBufferSourceNode.prototype.start = function (...options) {
+          if (this.loop)
+            audio.loops.push([this.loopStart, this.loopEnd, this.buffer.duration > 2.5]);
+          return start.apply(this, options);
+        };
+      });
       await page.goto(url.toString());
       // Issue 327: ordinary play asks no owner read; only `?debugger` asks for the world debugger,
       // and the observer lacks runtime:world-inspect, so it is refused and nothing renders.
@@ -147,6 +165,20 @@ it("serves the living hall it prints and removes it on Ctrl-C", async () => {
         "Arrival: scene ready at revision 0.",
       );
       expect(ownerReads).toEqual([]);
+      at.step = "audio waits for a gesture, loops the soundtrack and remembers mute";
+      const mute = page.getByRole("button", { name: "Mute sound", exact: true });
+      await mute.waitFor();
+      expect(await page.evaluate(() => globalThis.__audio)).toEqual({ contexts: 0, loops: [] });
+      await page.locator("#rw-arrival-status").click();
+      // The fixture soundtrack (Ogg Opus, Chromium's pick) loops between frames 24000 and 120000 of 48 kHz.
+      await expect
+        .poll(() => page.evaluate(() => globalThis.__audio), { timeout: 60_000 })
+        .toEqual({ contexts: 1, loops: [[0.5, 2.5, true]] });
+      await mute.click();
+      expect([
+        await mute.getAttribute("aria-pressed"),
+        await page.evaluate(() => localStorage.getItem("clockgrove.audio.muted")),
+      ]).toEqual(["true", "1"]);
       const asked = new URL(url);
       asked.searchParams.set("debugger", "");
       await page.goto(asked.toString());
@@ -156,6 +188,8 @@ it("serves the living hall it prints and removes it on Ctrl-C", async () => {
       await page.getByLabel("Local session credential").fill(credential);
       await page.getByRole("button", { name: "Sign in", exact: true }).click();
       await page.getByText(/^Arrival: (text )?scene ready at revision /u).waitFor();
+      // The viewer's mute choice survives the reload.
+      expect(await mute.getAttribute("aria-pressed", { timeout: 60_000 })).toBe("true");
       expect([
         (await gate).status(),
         await page.locator("summary", { hasText: /^World debugger$/u }).count(),

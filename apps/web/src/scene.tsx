@@ -4,7 +4,7 @@ import type { BrowserAuthenticationPort } from "./api.js";
 import { OperatorEffects } from "./conversations/operator-effects.js";
 import { FlashbackPanel } from "./flashback.js";
 import { useFocusRecovery } from "./focus.js";
-import { MaterialFeed, WorldClockHud } from "./hud.js";
+import { MaterialFeed, SoundControl, WorldClockHud } from "./hud.js";
 import { McpCapabilities } from "./mcp-capabilities.js";
 import { clientMeasurements, measure, measurePoint } from "./measurements.js";
 import { PlaygroundPack, playgroundHosted } from "./playground-pack.js";
@@ -493,6 +493,9 @@ export function WorldApp({
         </div>
         {scene && shown && <WorldClockHud status={status} scene={scene} />}
         <div className="rw-hud-end">
+          {scene && shown && entry && (
+            <SoundControl key={worldRoutePath(entry)} projection={state.projection} />
+          )}
           {signedIn && entry && (
             <button
               type="button"

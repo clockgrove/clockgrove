@@ -1,15 +1,18 @@
 import type {
   LivingScene,
+  SceneProjection,
   WorldClock,
   WorldFeedCategory,
   WorldModeState,
   WorldStatus,
 } from "@clockgrove/contracts";
+import { useEffect, useState } from "react";
 import { flashbackOpener } from "./flashback.js";
 import { Portrait } from "./portrait.js";
 import type { SceneSession } from "./scene-api.js";
-import { useEntityRail, useFeedSheet, useSceneView } from "./scene-state.js";
+import { useEntityRail, useFeedSheet, useLiveTier, useSceneView } from "./scene-state.js";
 import { whyOpener } from "./why.js";
+import { attachFirstGesture, browserAudioHost, loadAudioIndex, WorldAudio } from "./world-audio.js";
 
 /** A time of day on a 24-hour face, scaled from the pack's day length. */
 function clockFace(timeOfDayMs: string, dayLengthMs: string): string {
@@ -75,6 +78,55 @@ export function WorldClockHud({
         {weatherText(scene)}
       </span>
     </section>
+  );
+}
+
+/**
+ * Issue 474: the world's audio follows the committed projection, canvas or text path alike, and
+ * starts on the viewer's first gesture; the visible toggle mutes it, remembered in browser storage.
+ * A world whose reviewed output has no `audio.json` shows no control.
+ */
+export function SoundControl({ projection }: { readonly projection: SceneProjection | undefined }) {
+  const [audio, setAudio] = useState<WorldAudio | undefined>(undefined);
+  const [muted, setMuted] = useState(false);
+  const tier = useLiveTier((live) => live.tier);
+  useEffect(() => {
+    let active = true;
+    let created: WorldAudio | undefined;
+    let detach = () => {};
+    void loadAudioIndex().then((index) => {
+      if (!active || index === undefined) return;
+      const engine = new WorldAudio(index, browserAudioHost());
+      created = engine;
+      detach = attachFirstGesture(globalThis, () => engine.gesture());
+      setMuted(engine.muted);
+      setAudio(engine);
+    });
+    return () => {
+      active = false;
+      detach();
+      created?.destroy();
+    };
+  }, []);
+  useEffect(() => {
+    if (audio && tier) audio.setTier(tier);
+  }, [audio, tier]);
+  useEffect(() => {
+    if (audio && projection) audio.present(projection);
+  }, [audio, projection]);
+  if (!audio) return null;
+  return (
+    <button
+      type="button"
+      className="rw-sound"
+      aria-pressed={muted}
+      onClick={() => {
+        audio.setMuted(!muted);
+        setMuted(!muted);
+      }}
+    >
+      Mute sound
+    </button>
   );
 }
 

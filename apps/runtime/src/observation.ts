@@ -73,6 +73,7 @@ import {
   materialSceneLighting,
   presentsSurfaces,
   type ScenePresentationInput,
+  sceneAudio,
   sceneEffects,
   scenePresentationBindings,
   sceneSurfaces,
@@ -593,6 +594,7 @@ export function sceneProjectionOf(
     (objectId) => labels.get(objectId) ?? objectId,
     presentations,
   );
+  const audio = sceneAudio(stored, state.entities, projected, presentations);
   return decodeSceneProjection({
     tenantId: scene.tenantId,
     worldId: scene.worldId,
@@ -623,6 +625,7 @@ export function sceneProjectionOf(
     ...(effects.length === 0 ? {} : { effects }),
     ...(movements.length === 0 ? {} : { movements }),
     ...(surfaces === undefined ? {} : { surfaces }),
+    ...(audio === undefined ? {} : { audio }),
   });
 }
 

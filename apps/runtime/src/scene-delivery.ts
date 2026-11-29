@@ -141,6 +141,10 @@ export function scenePatchOperations(
             surfaces: projection.surfaces ?? null,
           } satisfies ScenePatchOperation,
         ]),
+    // Like surfaces: only a projection that has, or had, audio carries the operation.
+    ...(projection.audio === undefined && previous?.audio === undefined
+      ? []
+      : [{ op: "set_audio", audio: projection.audio ?? null } satisfies ScenePatchOperation]),
     { op: "set_feed_cursor", feedCursor: projection.feedCursor },
     { op: "set_compatibility", compatibility: projection.compatibility },
     ...(projection.privateCognition === undefined
