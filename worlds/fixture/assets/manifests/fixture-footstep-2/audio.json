@@ -1,0 +1,66 @@
+{
+  "kind": "audio",
+  "assetManifestVersion": 2,
+  "assetId": "fixture-footstep-2",
+  "source": {
+    "kind": "authored",
+    "path": "assets/source/fixture-footstep-2/master.wav",
+    "creator": "Clockgrove test fixture",
+    "tool": "ffmpeg test-tone generator (worlds/fixture/tools/generate-audio.mjs)"
+  },
+  "license": "MIT",
+  "provenance": {
+    "prompt": "Synthetic test tone: 0.12 s bandpassed (800-3000 Hz) noise burst; no world audio.",
+    "references": []
+  },
+  "review": {
+    "status": "approved",
+    "reviewer": "fixture-reviewer",
+    "reviewedAt": "2026-11-28T00:00:00Z",
+    "notes": "Synthetic approval record for a generated test tone; not human audio approval."
+  },
+  "semantic": {
+    "role": "effect",
+    "entity": null,
+    "archetype": null
+  },
+  "accessibilityLabel": "A footstep",
+  "output": {
+    "path": "assets/source/fixture-footstep-2/master.wav",
+    "mediaType": "audio/wav",
+    "sha256": "6774dc5fd8fef5506f4f87b9a729a8071cd139ffd11cd061554bbc2f7a6c9d4c",
+    "sampleRate": 48000,
+    "channels": 1,
+    "durationS": 0.12,
+    "loudness": {
+      "integratedLufs": -70,
+      "truePeakDbtp": -15
+    },
+    "variantSet": {
+      "subject": "fixture-footstep",
+      "members": [
+        "assets/source/fixture-footstep-1/master.wav",
+        "assets/source/fixture-footstep-2/master.wav",
+        "assets/source/fixture-footstep-3/master.wav"
+      ]
+    },
+    "renditions": [
+      {
+        "path": "assets/source/fixture-footstep-2/opus.ogg",
+        "mediaType": "audio/ogg; codecs=opus",
+        "sha256": "51a88a695bbcc8095e75482aca4bf1184da58f1a80547a2a35e5f324b065d084",
+        "sampleRate": 48000,
+        "channels": 1,
+        "paddingStartFrames": 0
+      },
+      {
+        "path": "assets/source/fixture-footstep-2/aac.m4a",
+        "mediaType": "audio/mp4; codecs=mp4a.40.2",
+        "sha256": "137562737e334e9cf77dd7f3879118cc9779a4de1c28db75ef8ea927cdfa9332",
+        "sampleRate": 44100,
+        "channels": 1,
+        "paddingStartFrames": 0
+      }
+    ]
+  }
+}

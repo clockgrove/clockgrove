@@ -1,11 +1,13 @@
-import type { AssetManifest, ModelAssetManifest } from "@clockgrove/contracts";
+import type { AssetManifest, AudioAssetManifest, ModelAssetManifest } from "@clockgrove/contracts";
 
 const cell = (s: string): string => s.replaceAll("|", "\\|");
 
-export function licenseReport(manifests: readonly (AssetManifest | ModelAssetManifest)[]): string {
+export function licenseReport(
+  manifests: readonly (AssetManifest | ModelAssetManifest | AudioAssetManifest)[],
+): string {
   const sorted = [...manifests].sort((a, b) =>
-    `${a.assetId}/${"output" in a ? "model" : a.animationFamily}` <
-    `${b.assetId}/${"output" in b ? "model" : b.animationFamily}`
+    `${a.assetId}/${"kind" in a ? a.kind : a.animationFamily}` <
+    `${b.assetId}/${"kind" in b ? b.kind : b.animationFamily}`
       ? -1
       : 1,
   );
@@ -24,7 +26,7 @@ export function licenseReport(manifests: readonly (AssetManifest | ModelAssetMan
       (m) =>
         `| ${[
           m.assetId,
-          "output" in m ? "model" : m.animationFamily,
+          "kind" in m ? m.kind : m.animationFamily,
           m.license,
           m.source.creator,
           m.source.tool ?? "-",
@@ -46,7 +48,7 @@ export function licenseReport(manifests: readonly (AssetManifest | ModelAssetMan
           "",
           ...credits.map(
             (m) =>
-              `${m.assetId}/${"output" in m ? "model" : m.animationFamily}: ${m.provenance.outputGrant?.attribution}`,
+              `${m.assetId}/${"kind" in m ? m.kind : m.animationFamily}: ${m.provenance.outputGrant?.attribution}`,
           ),
         ]),
     "",

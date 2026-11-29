@@ -2,7 +2,10 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  type AudioTargetProfile,
   ContractDecodeError,
+  decodeAudioAssetManifest,
+  decodeAudioTargetProfile,
   decodeModelAssetManifest,
   decodeModelTargetProfile,
   type ModelAssetManifest,
@@ -21,6 +24,7 @@ import {
 } from "@clockgrove/contracts/asset-style-profile";
 import type { GoldenApprover } from "./approval.js";
 import type { AssetEntry } from "./atlas.js";
+import type { AudioManifestFile } from "./audio.js";
 import type { SceneCamera } from "./scene.js";
 
 export const repositoryRoot = resolve(fileURLToPath(import.meta.url), "../../../..");
@@ -106,7 +110,7 @@ export function readManifests(root: string, assetRoot = "assets"): ManifestFile[
     for (const name of names(join(base, assetId), ".json")) {
       const path = `${assetRoot}/manifests/${assetId}/${name}`;
       const json = readJson(join(root, path));
-      if (json.kind === "model") continue;
+      if (json.kind === "model" || json.kind === "audio") continue;
       const manifest: AssetManifest = decodeAs("ASSET_MANIFEST_INVALID", () =>
         decodeAssetManifest(json, path),
       );
@@ -124,7 +128,8 @@ export function readManifests(root: string, assetRoot = "assets"): ManifestFile[
   return files;
 }
 
-export function readPackScenes(root: string, worldRoot = "worlds"): PackScene[] {
+/** Every pack directory under `worldRoot` holding a `presentation.json`. */
+function presentationDirectories(root: string, worldRoot: string): string[] {
   const directories: string[] = [];
   function visit(directory: string): void {
     if (!existsSync(directory)) return;
@@ -134,6 +139,20 @@ export function readPackScenes(root: string, worldRoot = "worlds"): PackScene[] 
         visit(join(directory, entry.name));
   }
   visit(join(root, worldRoot));
+  return directories;
+}
+/** The decoded `presentation.json` of every pack under `worldRoot`, without its scene placements. */
+export function readPackPresentations(root: string, worldRoot = "worlds"): PackPresentation[] {
+  return presentationDirectories(root, worldRoot)
+    .sort()
+    .map((pack) => {
+      const file = join(pack, "presentation.json");
+      return decodeAs("PRESENTATION_INVALID", () => decodePackPresentation(readJson(file), file));
+    });
+}
+
+export function readPackScenes(root: string, worldRoot = "worlds"): PackScene[] {
+  const directories = presentationDirectories(root, worldRoot);
   const sceneBase =
     worldRoot === "worlds" || worldRoot.startsWith("worlds/")
       ? join(root, "worlds")
@@ -276,6 +295,32 @@ export function readModelManifests(root: string, assetRoot = "assets"): ModelMan
         bytes: readModelBytes(join(root, dirname(assetRoot)), manifest),
         levelSources: readModelLevelSources(join(root, dirname(assetRoot)), manifest),
       });
+    }
+  return files;
+}
+
+export function readAudioTargetProfile(root: string, packDir: string): AudioTargetProfile {
+  const path = join(root, packDir, "audio-target.json");
+  if (!existsSync(path)) throw new Error(`AUDIO_PROFILE_REQUIRED: ${path}`);
+  return decodeAs("AUDIO_PROFILE_INVALID", () => decodeAudioTargetProfile(readJson(path), path));
+}
+/** Every `kind: "audio"` manifest, at `assets/manifests/<assetId>/audio.json`. */
+export function readAudioManifests(root: string, assetRoot = "assets"): AudioManifestFile[] {
+  const base = join(root, assetRoot, "manifests");
+  const files: AudioManifestFile[] = [];
+  for (const assetId of existsSync(base) ? readdirSync(base).sort() : [])
+    for (const name of names(join(base, assetId), ".json")) {
+      const path = `${assetRoot}/manifests/${assetId}/${name}`;
+      const json = readJson(join(root, path));
+      if (json.kind !== "audio") continue;
+      const manifest = decodeAs("ASSET_MANIFEST_INVALID", () =>
+        decodeAudioAssetManifest(json, path),
+      );
+      if (name !== "audio.json" || assetId !== manifest.assetId)
+        throw new Error(
+          `AUDIO_MANIFEST_PATH: expected assets/manifests/${manifest.assetId}/audio.json`,
+        );
+      files.push({ path, manifest });
     }
   return files;
 }

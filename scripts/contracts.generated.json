@@ -2,9 +2,11 @@
   "files": {
     "actor-address.ts": "fa2e9ba9deac63a651203c3049ca455c57370c7d3b021bca019e05839c3d0814",
 
-    "asset-manifest.ts": "2a8ee2f9ee7bf9bb83092b34ed10ce5c202888b7887de9c4517639627aa0efd2",
+    "asset-manifest.ts": "d8518af68d095bb0b336e92240b73868abc576e2730feb93b2878ec44a42d9d8",
 
     "asset-style-profile.ts": "a46acfbe662b7c21474f42e452a24f36681000746339e39c3afc4a903dc6f61e",
+
+    "audio-asset.ts": "bd493dcaccf144ac505ddae20c7f36efb463960d9f26ce8fdea0bb724d0db91b",
 
     "browser-protocol.ts": "1b0a727b6cdc2f497e20d13f982ece62b5e6621f1643e7388449e56903fa089f",
 
@@ -24,13 +26,13 @@
 
     "ids.ts": "9169d66a2fc1c396180a72952d25243c15134e5225d0821a453a04c51a5c4559",
 
-    "index.ts": "36d407f869bf6386c36623ecdeb8ffe18ff5674d1c7489db441d2e712159d323",
+    "index.ts": "06cdf334aa8bafcb575f773a84aaa6af4803486400bedd8995f6b634c44c3b3f",
 
     "journal-records.ts": "025e8d7cbd49e52ebc86774612437350b31e78c8868bc035c9138cfa9d1dd9c7",
 
     "material.ts": "2840d7a6d9b4f5b09fd55d6ca7f06f6a06fdbf78260e9cc825b69dd3dab3cab6",
 
-    "model-asset.ts": "daabc42f23cfe7fe48cea5ae066f90519d480bbb6976b077a93af7d9cf063652",
+    "model-asset.ts": "3bc5db95431aac8b874f3f39121a984b8ee8ae13f5337f3682a1bce90dc5e8f8",
 
     "offers.ts": "e5ea4b0cb165121d91ae9d7530465391b9afaefc560322668d3d2bcf74f165dd",
 

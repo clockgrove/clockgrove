@@ -3,6 +3,7 @@ import {
   type AssetOutputGrant,
   decodeAssetManifest,
 } from "./asset-manifest.js";
+import { type AudioAssetManifest, decodeAudioAssetManifest } from "./audio-asset.js";
 import {
   array,
   ContractDecodeError,
@@ -514,8 +515,11 @@ function decodeImageSet(value: unknown, path: string, depth: number): ModelImage
 export function decodeAnyAssetManifest(
   value: unknown,
   path = "manifest",
-): AssetManifest | ModelAssetManifest {
-  return record(value, path).kind === "model"
+): AssetManifest | ModelAssetManifest | AudioAssetManifest {
+  const kind = record(value, path).kind;
+  return kind === "model"
     ? decodeModelAssetManifest(value, path)
-    : decodeAssetManifest(value, path);
+    : kind === "audio"
+      ? decodeAudioAssetManifest(value, path)
+      : decodeAssetManifest(value, path);
 }

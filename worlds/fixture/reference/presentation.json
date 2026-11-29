@@ -275,5 +275,25 @@
         }
       }
     ]
+  },
+  "audio": {
+    "soundtrack": {
+      "assetId": "fixture-soundtrack"
+    },
+    "events": [
+      {
+        "event": "step",
+        "family": "walk",
+        "everyMs": 400,
+        "variantSet": "fixture-footstep",
+        "priority": 10
+      },
+      {
+        "event": "eat",
+        "family": "eat",
+        "assetId": "fixture-eat",
+        "priority": 20
+      }
+    ]
   }
 }

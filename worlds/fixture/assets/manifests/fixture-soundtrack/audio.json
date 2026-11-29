@@ -1,0 +1,65 @@
+{
+  "kind": "audio",
+  "assetManifestVersion": 2,
+  "assetId": "fixture-soundtrack",
+  "source": {
+    "kind": "authored",
+    "path": "assets/source/fixture-soundtrack/master.wav",
+    "creator": "Clockgrove test fixture",
+    "tool": "ffmpeg test-tone generator (worlds/fixture/tools/generate-audio.mjs)"
+  },
+  "license": "MIT",
+  "provenance": {
+    "prompt": "Synthetic test tone: 3.0 s two-sine chord (220 Hz + 330 Hz); no world audio.",
+    "references": []
+  },
+  "review": {
+    "status": "approved",
+    "reviewer": "fixture-reviewer",
+    "reviewedAt": "2026-11-28T00:00:00Z",
+    "notes": "Synthetic approval record for a generated test tone; not human audio approval."
+  },
+  "semantic": {
+    "role": "effect",
+    "entity": null,
+    "archetype": null
+  },
+  "accessibilityLabel": "The fixture soundtrack",
+  "output": {
+    "path": "assets/source/fixture-soundtrack/master.wav",
+    "mediaType": "audio/wav",
+    "sha256": "9b946e41ebd8bfeeb70bc45f98f8f7f80b2fc8ea6e3932bf9321be7f6a6d62df",
+    "sampleRate": 48000,
+    "channels": 1,
+    "durationS": 3,
+    "loudness": {
+      "integratedLufs": -32.7,
+      "truePeakDbtp": -26.5
+    },
+    "loop": {
+      "startFrame": 24000,
+      "endFrame": 120000,
+      "bpm": 120,
+      "bars": 1,
+      "beatsPerBar": 4
+    },
+    "renditions": [
+      {
+        "path": "assets/source/fixture-soundtrack/opus.ogg",
+        "mediaType": "audio/ogg; codecs=opus",
+        "sha256": "9eea7dc26f70c415aacc67a9374cd0fb1977cf9a5c0bdefb84d0bce304a43c99",
+        "sampleRate": 48000,
+        "channels": 1,
+        "paddingStartFrames": 0
+      },
+      {
+        "path": "assets/source/fixture-soundtrack/aac.m4a",
+        "mediaType": "audio/mp4; codecs=mp4a.40.2",
+        "sha256": "65794da7cb4b02a8969d78da24a4fc696d0805f3a4a0ccc5c412ba7cdd0ef1a1",
+        "sampleRate": 44100,
+        "channels": 1,
+        "paddingStartFrames": 0
+      }
+    ]
+  }
+}
