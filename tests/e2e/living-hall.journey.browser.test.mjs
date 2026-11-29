@@ -2617,6 +2617,11 @@ const observeHall = async (backend) => {
           await observableLabels(),
         );
         expect(await selector.inputValue()).toBe(routeOf(auth.scope));
+        // The renderer loads its reviewed atlas before presenting; its outcome lands before the
+        // destination's presentation is made to fail, so only the destination's boots are read.
+        await expect
+          .poll(() => page.evaluate(() => globalThis.hallBoots.at(-1)?.[0].terminal === true))
+          .toBe(true);
         await page.evaluate(() => {
           globalThis.replacedObserver = globalThis.hallSession.observation;
           globalThis.replacedMessage = globalThis.replacedObserver.socket.onmessage;
