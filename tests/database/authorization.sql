@@ -99,6 +99,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'cognitive_events', 'journal_append'),
   ('clockgrove', 'partition_cognition', 'journal_append'),
   ('clockgrove', 'snapshot_cognition', 'journal_append'),
+  ('clockgrove', 'decision_cognition_reads', 'journal_append'),
   ('clockgrove', 'event_dispatches', 'journal_append'),
   ('clockgrove', 'artifact_references', 'journal_append'),
   ('clockgrove', 'artifact_data_keys', 'key_rewrap'),
@@ -302,7 +303,7 @@ BEGIN
       END IF;
       expected_rows := CASE WHEN table_name IN (
         'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.partition_cognition',
-        'clockgrove.snapshot_cognition', 'clockgrove.artifact_references',
+        'clockgrove.snapshot_cognition', 'clockgrove.decision_cognition_reads', 'clockgrove.artifact_references',
         'clockgrove.artifact_data_keys', 'clockgrove.snapshots',
         'clockgrove.delivery_consent', 'clockgrove.deliveries', 'clockgrove.delivery_sink_receipts',
         'clockgrove.channel_bindings', 'clockgrove.conversation_sessions', 'clockgrove.conversation_participants',
@@ -3128,7 +3129,7 @@ END;
 $$;
 ROLLBACK;
 
--- Partition and snapshot cognition (0089): private_cognition rows, readable only under a ceiling
+-- Partition and snapshot cognition (0089) and decision cognition reads (0090): private_cognition rows, readable only under a ceiling
 -- holding that class, insertable only with it and only in the principal's own tenant, never updated
 -- or deleted.
 BEGIN;
@@ -3140,7 +3141,7 @@ DECLARE
   attempt record;
   affected bigint;
 BEGIN
-  FOREACH tbl IN ARRAY ARRAY['partition_cognition', 'snapshot_cognition'] LOOP
+  FOREACH tbl IN ARRAY ARRAY['partition_cognition', 'snapshot_cognition', 'decision_cognition_reads'] LOOP
     PERFORM pg_temp.act_as('tenant-a', 'principal-a', no_cognition);
     EXECUTE format('SELECT count(*) FROM clockgrove.%I', tbl) INTO affected;
     IF affected <> 0 THEN
@@ -3157,6 +3158,35 @@ BEGIN
     END IF;
   END LOOP;
 
+  -- A command this transaction decides, as `begin_command` records one, and the read record its
+  -- decisions write: the one insert the writer policy admits.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
+  INSERT INTO clockgrove.command_receipts
+    SELECT (jsonb_populate_record(NULL::clockgrove.command_receipts, to_jsonb(receipt) ||
+      '{"command_id":"command-fresh","status":"pending","authority_decision_id":null,"committed_at":null,"canonical_event_ids":[]}'::jsonb)).*
+    FROM clockgrove.command_receipts AS receipt
+    WHERE tenant_id = 'tenant-a' AND command_id = 'command-a';
+  INSERT INTO clockgrove.authority_decisions
+    SELECT (jsonb_populate_record(NULL::clockgrove.authority_decisions, to_jsonb(decision) ||
+      '{"authority_decision_id":"authority:command-fresh","command_id":"command-fresh"}'::jsonb)).*
+    FROM clockgrove.authority_decisions AS decision
+    WHERE tenant_id = 'tenant-a' AND command_id = 'command-a';
+  INSERT INTO clockgrove.decision_cognition_reads (tenant_id, timeline_id, partition_id, command_id,
+    draft_index, object_id, simulation_time, privacy_class, document_version, document, reads_hash,
+    principal_id, authority_decision_id)
+  VALUES ('tenant-a', 'timeline-a', 'partition-a', 'command-fresh', 0, 'actor', 0,
+    'private_cognition', 1, '[]', repeat('c', 64), 'principal-a', 'authority:command-fresh');
+  -- Nor may it name another principal than the session's.
+  BEGIN
+    INSERT INTO clockgrove.decision_cognition_reads (tenant_id, timeline_id, partition_id, command_id,
+      draft_index, object_id, simulation_time, privacy_class, document_version, document, reads_hash,
+      principal_id, authority_decision_id)
+    VALUES ('tenant-a', 'timeline-a', 'partition-a', 'command-fresh', 1, 'actor', 0,
+      'private_cognition', 1, '[]', repeat('c', 64), 'principal-b', 'authority:command-fresh');
+    RAISE EXCEPTION 'decision cognition reads inserted for another principal' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
   FOR attempt IN SELECT * FROM (VALUES
     ('partition', full_ceiling, 'tenant-a', 'private_cognition', 'inserted'),
     ('partition', no_cognition, 'tenant-a', 'private_cognition', 'insufficient_privilege'),
@@ -3165,7 +3195,17 @@ BEGIN
     ('snapshot', full_ceiling, 'tenant-a', 'private_cognition', 'inserted'),
     ('snapshot', no_cognition, 'tenant-a', 'private_cognition', 'insufficient_privilege'),
     ('snapshot', full_ceiling, 'tenant-b', 'private_cognition', 'insufficient_privilege'),
-    ('snapshot', full_ceiling, 'tenant-a', 'public_scene', 'check_violation')
+    ('snapshot', full_ceiling, 'tenant-a', 'public_scene', 'check_violation'),
+    -- A read record binds to its command's allowing decision recorded by the same transaction
+    -- (command-fresh, recorded above), so a principal holding private_cognition can neither add one
+    -- to a command another transaction committed (command-a) nor plant one for a command that has
+    -- not run (command-unrun).
+    ('fresh', full_ceiling, 'tenant-a', 'private_cognition', 'inserted'),
+    ('reads', full_ceiling, 'tenant-a', 'private_cognition', 'insufficient_privilege'),
+    ('unrun', full_ceiling, 'tenant-a', 'private_cognition', 'insufficient_privilege'),
+    ('fresh', no_cognition, 'tenant-a', 'private_cognition', 'insufficient_privilege'),
+    ('reads', full_ceiling, 'tenant-b', 'private_cognition', 'insufficient_privilege'),
+    ('fresh', full_ceiling, 'tenant-a', 'public_scene', 'check_violation')
   ) AS t (kind, ceiling, tenant, class, expected) LOOP
     PERFORM pg_temp.act_as('tenant-a', 'principal-a', attempt.ceiling);
     BEGIN
@@ -3177,6 +3217,19 @@ BEGIN
         VALUES (attempt.tenant, CASE attempt.tenant WHEN 'tenant-a' THEN 'timeline-a' ELSE 'timeline-b' END,
           CASE attempt.tenant WHEN 'tenant-a' THEN 'partition-a' ELSE 'partition-b' END,
           attempt.class, 1, '[]', repeat('c', 64));
+      ELSIF attempt.kind IN ('reads', 'unrun', 'fresh') THEN
+        INSERT INTO clockgrove.decision_cognition_reads (tenant_id, timeline_id, partition_id, command_id,
+          draft_index, object_id, simulation_time, privacy_class, document_version, document, reads_hash,
+          principal_id, authority_decision_id)
+        VALUES (attempt.tenant, CASE attempt.tenant WHEN 'tenant-a' THEN 'timeline-a' ELSE 'timeline-b' END,
+          CASE attempt.tenant WHEN 'tenant-a' THEN 'partition-a' ELSE 'partition-b' END,
+          CASE WHEN attempt.kind = 'unrun' THEN 'command-unrun' WHEN attempt.kind = 'fresh' THEN 'command-fresh'
+               WHEN attempt.tenant = 'tenant-a' THEN 'command-a' ELSE 'command-b' END,
+          CASE attempt.kind WHEN 'fresh' THEN 0 ELSE 1 END, 'actor', 0, attempt.class, 1, '[]',
+          repeat('c', 64), 'principal-a',
+          CASE WHEN attempt.kind = 'unrun' THEN 'authority:command-unrun'
+               WHEN attempt.kind = 'fresh' THEN 'authority:command-fresh'
+               WHEN attempt.tenant = 'tenant-a' THEN 'authority:command-a' ELSE 'authority:command-b' END);
       ELSE
         INSERT INTO clockgrove.snapshot_cognition (tenant_id, snapshot_id, privacy_class,
           document_version, document, cognition_hash)
@@ -3210,6 +3263,16 @@ BEGIN
   BEGIN
     DELETE FROM clockgrove.partition_cognition;
     RAISE EXCEPTION 'partition cognition deleted' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE clockgrove.decision_cognition_reads SET reads_hash = repeat('f', 64);
+    RAISE EXCEPTION 'decision cognition reads updated' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    DELETE FROM clockgrove.decision_cognition_reads;
+    RAISE EXCEPTION 'decision cognition reads deleted' USING ERRCODE = 'XX999';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   BEGIN

@@ -39,6 +39,7 @@ import type { JournalFailureStage } from "./postgres-journal.js";
 import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
 import {
   asWorldOwner,
+  insertDecisionCognitionReads,
   insertPartitionCognition,
   readPartitionCognition,
 } from "./postgres-partition-cognition.js";
@@ -341,27 +342,40 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             );
           }
         }
-        // The kernel reads the partition's private cognition whatever the command's ceiling.
-        const cognition = await asWorldOwner(this.client, request.authorization, () =>
-          readPartitionCognition(this.client, key),
-        );
-        const locked = decodeLockedPartitionState(
-          opened.aggregate,
-          schedules,
-          continuation,
-          cognition,
-        );
-        // A state written before issue 483 embeds its cognition: its first command moves it to the
-        // partition's private record, and the state it writes is physical.
-        const embedded = encodePartitionCognition(locked.document.state);
-        if (cognition === undefined && embedded !== undefined)
-          await asWorldOwner(this.client, request.authorization, () =>
-            insertPartitionCognition(this.client, key, embedded),
+        // The kernel reads the partition's private cognition whatever the command's ceiling, and what
+        // its routine decisions read of it is written apart from the receipt; both run under the world
+        // owner's ceiling, which is restored before `append_command` writes the receipt and events.
+        // The step is synchronous and does no I/O.
+        const append = await asWorldOwner(this.client, request.authorization, async () => {
+          const cognition = await readPartitionCognition(this.client, key);
+          const locked = decodeLockedPartitionState(
+            opened.aggregate,
+            schedules,
+            continuation,
+            cognition,
           );
-        const stepStarted = Date.now();
-        const append = step({ ...locked, clockPolicy });
-        idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;
-        if (stage === "after-kernel") throw new WorldCommandFaultInjectedError(stage);
+          // A state written before issue 483 embeds its cognition: its first command moves it to the
+          // partition's private record, and the state it writes is physical.
+          const embedded = encodePartitionCognition(locked.document.state);
+          if (cognition === undefined && embedded !== undefined)
+            await insertPartitionCognition(this.client, key, embedded);
+          const stepStarted = Date.now();
+          const stepped = step({ ...locked, clockPolicy });
+          idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;
+          if (stage === "after-kernel") throw new WorldCommandFaultInjectedError(stage);
+          const reads = stepped.outcome === "committed" ? (stepped.cognitionReads ?? []) : [];
+          await insertDecisionCognitionReads(
+            this.client,
+            key,
+            {
+              commandId: request.command.commandId,
+              principalId: request.authorization.principalId,
+              authorityDecisionId: request.authorityDecision.authorityDecisionId,
+            },
+            reads,
+          );
+          return stepped;
+        });
         const appended = await this.client.query(
           `SELECT clockgrove.append_command($1::jsonb, $2::text) AS result`,
           [encodeAppend(request, append), appendStage],

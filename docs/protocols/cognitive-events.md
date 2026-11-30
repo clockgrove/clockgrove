@@ -66,6 +66,14 @@ A batch is checked as a whole before anything is written. The first refused even
 
 The shared journal applies the class and provenance codes before `cognitive-event-route`, so the same mistake yields the same code on either path. The database repeats the class rule and the whole payload rule, as `clockgrove.cognitive_event_payload_valid` in a CHECK constraint, so a direct insert that bypasses the application is refused too. It checks the type's subject member, exactly the six provenance members, the owner, each source's `{kind, id, revision}`, the acquisition and epistemic lists, and non-empty policy and model versions.
 
+## What a routine decision read
+
+The routine decision keeps the Wave 1 seam: the kernel scores an actor's beliefs and memories (`state.scriptedCognition`) as utility input, and its `DecisionTrace` names the refs it used (`beliefRefs`, `memoryRefs`). The trace is unchanged and stays in the command receipt, which is `public_scene` evidence. The values read are private, so they are not added to it.
+
+Each committed routine decision that read a belief or memory has one read record, `clockgrove.decision_cognition_reads` (migration 0090), class `private_cognition`. It is keyed by the command and the decision's position among the command's retained routine drafts, the index the causal inspector gives it. Its document (`routineCognitionReads`, `packages/application/src/decision-cognition-reads.ts`, kind `clockgrove.decision-cognition-reads`, version 1) holds the actor, the decision's input revision and simulation time, and each ref read with its kind, target, value and effective time. A ref the given cognition does not hold, which a kernel other than the Wave 1 one may name, is recorded by its ref and the kind the trace gives it, with no target, value or effective time. `reads_hash` is the SHA-256 of its canonical bytes. The world owner writes it in the command's transaction, so it commits with the receipt or not at all. Rows are immutable. Reading needs `runtime_can_access(tenant, privacy_class)`. Writing needs that too, and the row must name the session principal and the command's allowing authority decision, recorded by the same transaction.
+
+The physical replay reduces journaled events. It reads no decision record and no cognition row, so a principal without `private_cognition` replays a world whose decisions read beliefs to its live state hash.
+
 ## Telemetry
 
 Logs, metrics and product analytics name cognitive events by opaque IDs and safe categories only: type, class and counts. Raw perception, memory, belief or source text is never interpolated (Wave 6 §19).

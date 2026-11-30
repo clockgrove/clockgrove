@@ -30,6 +30,10 @@ import {
 
 import { allowDecision, isTrustedId, TRUSTED_ID_PREFIX } from "./authority-decision.js";
 import { CanonicalNodeError, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
+import {
+  type EncodedDecisionCognitionReads,
+  routineCognitionReads,
+} from "./decision-cognition-reads.js";
 import { CLOCK_POLICY_CHANGED, JOURNAL_EVENT_REGISTRY } from "./event-registry.js";
 import type {
   JournalAuthorityDecision,
@@ -126,6 +130,11 @@ export interface WorldCommandAppend {
   readonly continuation?: EncodedWorldContinuation | null;
   /** The kernel inputs (scheduled decisions) a committed kernel call dispatched; absent without one. */
   readonly inputs?: number;
+  /**
+   * The private cognition each committed routine decision read (`private_cognition`, written beside
+   * the receipt); absent or empty when none read any.
+   */
+  readonly cognitionReads?: readonly EncodedDecisionCognitionReads[];
 }
 
 /** Runs while the command's locks are held. It must be synchronous and pure: no I/O, no awaiting. */
@@ -572,6 +581,10 @@ function runKernel(
     continuation,
     // The kernel keeps one routine draft per dispatched input, the quantity `maxInputs` bounds.
     inputs: drafts.length,
+    cognitionReads: routineCognitionReads(
+      drafts.map((draft) => draft.decision),
+      locked.document.state.scriptedCognition,
+    ),
   };
 }
 

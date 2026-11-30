@@ -1,11 +1,13 @@
-import type { WorldState } from "@clockgrove/domain";
+import type { DecisionTrace, ScriptedCognitionState, WorldState } from "@clockgrove/domain";
 import type { ScheduleQueue, WorldScheduledPayload } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 
 import {
+  decodeCanonicalNode,
   decodePartitionState,
   encodePartitionState,
   PartitionStateIntegrityError,
+  routineCognitionReads,
   worldStateHash,
 } from "../src/index.js";
 
@@ -70,4 +72,50 @@ it("reports tampered documents, state hashes, revisions and schedule rows", () =
   expect(
     reason({ ...encoded, schedules: [first!, { ...second!, itemHash: "0".repeat(64) }] }),
   ).toBe("schedule-mismatch");
+});
+
+// Only the fields the read records take: the actor, revision, time and the named refs.
+const readTrace = (beliefRefs: string[], memoryRefs: string[]) =>
+  ({
+    objectId: "actor-1",
+    inputRevision: 3n,
+    simulationTime: 2000n,
+    beliefRefs,
+    memoryRefs,
+  }) as unknown as DecisionTrace;
+
+const readCognition = {
+  schemaVersion: 1,
+  source: "scripted",
+  entries: [
+    {
+      ref: "scripted:memory",
+      kind: "memory",
+      actorId: "actor-1",
+      targetObjectId: "target-1",
+      value: 4000,
+      effectiveAt: 1000n,
+    },
+  ],
+} as unknown as ScriptedCognitionState;
+
+it("values the refs the cognition holds and records any other named ref without a value", () => {
+  // A kernel other than the Wave 1 one may name refs the cognition does not hold; its command
+  // still commits, and the record says what the decision named.
+  const records = routineCognitionReads(
+    [readTrace([], []), readTrace(["sentinel:belief"], ["scripted:memory"])],
+    readCognition,
+  );
+  expect(records.map((record) => record.draftIndex)).toEqual([1]);
+  const document = decodeCanonicalNode(records[0]?.document) as { reads: unknown };
+  expect(document.reads).toEqual([
+    {
+      ref: "scripted:memory",
+      kind: "memory",
+      targetObjectId: "target-1",
+      value: 4000,
+      effectiveAt: 1000n,
+    },
+    { ref: "sentinel:belief", kind: "belief" },
+  ]);
 });

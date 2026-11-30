@@ -283,6 +283,16 @@ BEGIN
       ('tenant-a', 'snapshot-a', 'private_cognition', 1, '[]', repeat('a', 64)),
       ('tenant-b', 'snapshot-b', 'private_cognition', 1, '[]', repeat('b', 64));
   END IF;
+  IF to_regclass('clockgrove.decision_cognition_reads') IS NOT NULL THEN
+    INSERT INTO clockgrove.decision_cognition_reads (
+      tenant_id, timeline_id, partition_id, command_id, draft_index, object_id, simulation_time,
+      privacy_class, document_version, document, reads_hash, principal_id, authority_decision_id
+    ) VALUES
+      ('tenant-a', 'timeline-a', 'partition-a', 'command-a', 0, 'actor', 0, 'private_cognition', 1,
+       '[]', repeat('a', 64), 'principal-a', 'authority:command-a'),
+      ('tenant-b', 'timeline-b', 'partition-b', 'command-b', 0, 'actor', 0, 'private_cognition', 1,
+       '[]', repeat('b', 64), 'principal-b', 'authority:command-b');
+  END IF;
 END;
 $$;
 
