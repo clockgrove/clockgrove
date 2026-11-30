@@ -7,14 +7,20 @@ import { encodeCanonicalNode } from "./canonical-node.js";
 export const DECISION_COGNITION_READS_VERSION = 1;
 const READS_KIND = "clockgrove.decision-cognition-reads";
 
-/** One cognition entry a routine decision read, with the value it read. */
-export interface DecisionCognitionRead {
-  readonly ref: string;
-  readonly kind: "belief" | "memory";
-  readonly targetObjectId: string;
-  readonly value: number;
-  readonly effectiveAt: bigint;
-}
+/**
+ * One cognition entry a routine decision read, with the value it read. A ref the given cognition
+ * does not hold (a kernel other than the Wave 1 one may name any) is recorded by ref and the kind
+ * the trace gives it, with no target, value or effective time.
+ */
+export type DecisionCognitionRead =
+  | Readonly<{
+      ref: string;
+      kind: "belief" | "memory";
+      targetObjectId: string;
+      value: number;
+      effectiveAt: bigint;
+    }>
+  | Readonly<{ ref: string; kind: "belief" | "memory" }>;
 
 /**
  * What one committed routine decision read of its actor's private cognition (class
@@ -35,7 +41,7 @@ export interface EncodedDecisionCognitionReads {
 /**
  * The read records of a command's routine decisions: one per decision whose trace names a belief or
  * memory, valued from the cognition the kernel was given (fixed for the command). A decision that
- * read none has no record. A ref the cognition does not hold is a defect.
+ * read none has no record. A ref the cognition does not hold is recorded without a value.
  */
 export function routineCognitionReads(
   traces: readonly DecisionTrace[],
@@ -44,14 +50,14 @@ export function routineCognitionReads(
   const entries = new Map((cognition?.entries ?? []).map((entry) => [entry.ref, entry]));
   const records: EncodedDecisionCognitionReads[] = [];
   traces.forEach((trace, draftIndex) => {
-    const refs = [...trace.beliefRefs, ...trace.memoryRefs].sort((left, right) =>
-      left < right ? -1 : left > right ? 1 : 0,
-    );
-    if (refs.length === 0) return;
-    const reads: DecisionCognitionRead[] = refs.map((ref) => {
+    const named = [
+      ...trace.beliefRefs.map((ref) => ({ ref, kind: "belief" as const })),
+      ...trace.memoryRefs.map((ref) => ({ ref, kind: "memory" as const })),
+    ].sort((left, right) => (left.ref < right.ref ? -1 : left.ref > right.ref ? 1 : 0));
+    if (named.length === 0) return;
+    const reads: DecisionCognitionRead[] = named.map(({ ref, kind }) => {
       const entry = entries.get(ref);
-      if (entry === undefined)
-        throw new TypeError("a routine decision read cognition it was not given");
+      if (entry === undefined) return { ref, kind };
       return {
         ref,
         kind: entry.kind,
