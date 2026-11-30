@@ -364,7 +364,16 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;
           if (stage === "after-kernel") throw new WorldCommandFaultInjectedError(stage);
           const reads = stepped.outcome === "committed" ? (stepped.cognitionReads ?? []) : [];
-          await insertDecisionCognitionReads(this.client, key, request.command.commandId, reads);
+          await insertDecisionCognitionReads(
+            this.client,
+            key,
+            {
+              commandId: request.command.commandId,
+              principalId: request.authorization.principalId,
+              authorityDecisionId: request.authorityDecision.authorityDecisionId,
+            },
+            reads,
+          );
           return stepped;
         });
         const appended = await this.client.query(
