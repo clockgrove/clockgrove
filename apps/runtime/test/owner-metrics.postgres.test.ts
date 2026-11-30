@@ -100,7 +100,9 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
           .map(Number);
         // Transactions and statements are literal: the claim adds 4 and 19 to the first entry. Each
         // kernel transaction reads the partition's private cognition record as the world owner: one
-        // SELECT between two transaction-local set_config calls, 3 statements (issue 483).
+        // SELECT between two transaction-local set_config calls, 3 statements (issue 483). The alarm's
+        // and catch-up step's routine decisions read the scripted memory, so each writes one more
+        // statement there: the decisions' private read records (issue 483, part 3).
         const points = await drain();
         expect(points).toEqual([
           ["owner_initializations", "rehydrated", 1],
@@ -114,11 +116,11 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
           // Each advance completes one decision schedule and puts its next: one input dispatched.
           ...journal("autonomous", alarm!, 2, 1, 1),
           ["alarm_batch_ms", "catch-up", any, 1],
-          ...settled("alarm", 1, 1, alarm!, [12, 92]),
+          ...settled("alarm", 1, 1, alarm!, [12, 93]),
           ["projection_lag_ms", "partition-state", 1_040_000, 1_040_000],
           ...journal("autonomous", step!, 2, 1, 1),
           ["catch_up_step_ms", "continue", any, 1],
-          ...settled("catch-up", 1, 1, step!, [11, 79]),
+          ...settled("catch-up", 1, 1, step!, [11, 80]),
         ]);
         // Delivered after the wall time its plan mapped it to.
         expect(points.find(([name]) => name === "alarm_lateness_ms")?.[2]).toBeGreaterThanOrEqual(
