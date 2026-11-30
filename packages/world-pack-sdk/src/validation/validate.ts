@@ -24,6 +24,7 @@ import {
   CLOCK_POLICY_TYPE,
   type ClockPolicy,
   NAMED_RANDOM_ALGORITHM,
+  PERCEPTION_POLICY_TYPE,
   type RandomStreamEntry,
   type ResolvedDependency,
   type ResourceEntry,
@@ -393,6 +394,65 @@ function checkActorCommandPolicy(
   });
 }
 
+const PERCEPTION_MODALITIES = [
+  "sight",
+  "sound",
+  "smell",
+  "touch",
+  "social",
+  "system",
+  "interpreted",
+];
+const PERCEPTION_OBSERVER_LISTS = ["occlusions", "attention", "access", "subscribers"];
+
+/** Validation only: structural. The kernel audience resolver validates the deep policy at use. */
+function checkPerceptionPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
+  const record = exact(
+    value,
+    ["type", "schemaVersion", "actors", "modality", "modalities", "policy"],
+    [],
+    loc,
+    "INVALID_POLICY",
+  );
+  const bad = (field: string, message: string) =>
+    fail("INVALID_POLICY", `${loc}.${field}`, message);
+  const isModality = (item: unknown) =>
+    typeof item === "string" && PERCEPTION_MODALITIES.includes(item);
+  if (record.schemaVersion !== 1) bad("schemaVersion", "expected schema version 1");
+  if (!Array.isArray(record.actors) || record.actors.length === 0)
+    bad("actors", "expected a non-empty list of actor ids");
+  const seen = new Set<unknown>();
+  (record.actors as unknown[]).forEach((actor, index) => {
+    const at = `actors[${index}]`;
+    if (typeof actor !== "string" || !actorIds.has(actor))
+      bad(at, "expected an actor declared by the pack");
+    if (seen.has(actor)) bad(at, "duplicate actor id");
+    seen.add(actor);
+  });
+  if (!isModality(record.modality))
+    bad("modality", `expected one of ${PERCEPTION_MODALITIES.join(", ")}`);
+  if (!isRecord(record.modalities))
+    bad("modalities", "expected an object of event type to modality");
+  for (const [type, modality] of Object.entries(record.modalities as Record<string, unknown>))
+    if (!isModality(modality))
+      bad(
+        `modalities[${JSON.stringify(type)}]`,
+        `expected one of ${PERCEPTION_MODALITIES.join(", ")}`,
+      );
+  const policy = record.policy;
+  if (!isRecord(policy)) return bad("policy", "expected an audience resolver policy");
+  if (policy.version !== 3) bad("policy.version", "expected audience resolver policy version 3");
+  for (const field of PERCEPTION_OBSERVER_LISTS) {
+    const list = policy[field];
+    if (!Array.isArray(list)) bad(`policy.${field}`, "expected a list");
+    (list as unknown[]).forEach((item, index) => {
+      const observer = isRecord(item) ? item.observerId : undefined;
+      if (typeof observer !== "string" || !actorIds.has(observer))
+        bad(`policy.${field}[${index}].observerId`, "expected an actor declared by the pack");
+    });
+  }
+}
+
 function parseClockPolicy(value: unknown, loc: string): ClockPolicy {
   const record = exact(
     value,
@@ -658,6 +718,8 @@ export async function validateWorldPackSource(
   const clocks: ClockPolicy[] = [];
   const behaviors: WorldBehaviorPolicy[] = [];
   let actorCommandPolicySeen = false;
+  let perceptionPolicySeen = false;
+  const actorIds = new Set(actors.map((item) => item.entry.id));
   policies.forEach((policy) => {
     const decoded = decode(policy);
     if (isRecord(decoded) && decoded.type === ACTOR_COMMAND_POLICY_TYPE) {
@@ -665,6 +727,13 @@ export async function validateWorldPackSource(
         fail("DUPLICATE_POLICY", policy.loc, "at most one actor command policy");
       actorCommandPolicySeen = true;
       checkActorCommandPolicy(decoded, capabilities, policy.loc);
+      return;
+    }
+    if (isRecord(decoded) && decoded.type === PERCEPTION_POLICY_TYPE) {
+      if (perceptionPolicySeen)
+        fail("DUPLICATE_POLICY", policy.loc, "at most one perception policy");
+      perceptionPolicySeen = true;
+      checkPerceptionPolicy(decoded, actorIds, policy.loc);
       return;
     }
     if (isRecord(decoded) && decoded.type === BEHAVIOR_POLICY_TYPE) {
@@ -677,7 +746,7 @@ export async function validateWorldPackSource(
       fail(
         "UNSUPPORTED_POLICY",
         policy.loc,
-        `only ${CLOCK_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE} and ${ACTOR_COMMAND_POLICY_TYPE} policies are supported`,
+        `only ${CLOCK_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE} and ${PERCEPTION_POLICY_TYPE} policies are supported`,
       );
     if (clocks.length > 0) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
     clocks.push(parseClockPolicy(decoded, policy.loc));

@@ -54,6 +54,7 @@ malformed `$bigint` text are `MALFORMED_RESOURCE`. Use `encodeResource` / `decod
   [Migrations](migrations.md)); a schema-1 manifest predates these collections, so a non-empty one is refused there
   with `UNSUPPORTED_CAPABILITY`.
 - At most one `clockgrove.world-behavior-policy` resource is allowed next to the clock policy. So is at most one `clockgrove.actor-command-policy`.
+- At most one `clockgrove.perception-policy` (schema version 1) declares which actors have cognition and how they perceive: `actors` (a non-empty list of unique actor ids the pack declares), `modality` (the default: `sight`, `sound`, `smell`, `touch`, `social`, `system` or `interpreted`), `modalities` (event type to modality; may be empty) and `policy` (an audience resolver policy, `version` 3, with `modalities`, `occlusions`, `attention`, `access`, `subscribers` and `viewers`). A second one is `DUPLICATE_POLICY`; a wrong member set, schema version, unknown actor, bad modality, or a policy that is not version 3 or names an observer that is not a pack actor in `occlusions`, `attention`, `access` or `subscribers` is `INVALID_POLICY` at the offending path. The checks are structural; the kernel resolver validates the deep policy at use.
 - Assets need a media type, exact byte length, SPDX license and provenance, plus four
   required schema-2 keys:
   - `generation`: `null` or `{ provider, model, parametersSha256 }` (64 lowercase hex characters,
