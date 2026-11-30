@@ -1,4 +1,5 @@
 import type {
+  EncodedDecisionCognitionReads,
   EncodedPartitionCognition,
   RuntimeAuthorizationContext,
 } from "@clockgrove/application";
@@ -60,6 +61,44 @@ export async function insertPartitionCognition(
       cognition.documentVersion,
       JSON.stringify(cognition.document),
       cognition.cognitionHash,
+    ],
+  );
+}
+
+/**
+ * Writes the read records of a command's routine decisions (`clockgrove.decision_cognition_reads`,
+ * migration 0090), in the caller's open transaction, in one statement.
+ */
+export async function insertDecisionCognitionReads(
+  client: PostgreSqlClient,
+  key: PartitionCognitionKey,
+  commandId: string,
+  records: readonly EncodedDecisionCognitionReads[],
+): Promise<void> {
+  if (records.length === 0) return;
+  await client.query(
+    `INSERT INTO clockgrove.decision_cognition_reads
+       (tenant_id, timeline_id, partition_id, command_id, draft_index, object_id, simulation_time,
+        privacy_class, document_version, document, reads_hash)
+     SELECT $1, $2, $3, $4, item.draft_index, item.object_id, item.simulation_time::bigint,
+            'private_cognition', item.document_version, item.document, item.reads_hash
+       FROM jsonb_to_recordset($5::jsonb) AS item(draft_index integer, object_id text,
+            simulation_time text, document_version integer, document jsonb, reads_hash text)`,
+    [
+      key.tenantId,
+      key.timelineId,
+      key.partitionId,
+      commandId,
+      JSON.stringify(
+        records.map((record) => ({
+          draft_index: record.draftIndex,
+          object_id: record.objectId,
+          simulation_time: record.simulationTime.toString(),
+          document_version: record.documentVersion,
+          document: record.document,
+          reads_hash: record.readsHash,
+        })),
+      ),
     ],
   );
 }

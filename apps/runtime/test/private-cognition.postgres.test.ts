@@ -5,6 +5,7 @@ import type {
 } from "@clockgrove/application";
 import {
   createPartitionSnapshot,
+  decodeCanonicalNode,
   decodePartitionSnapshot,
   executeWorldCommand,
   JOURNAL_EVENT_REGISTRY,
@@ -14,6 +15,8 @@ import {
   verifyPartitionReplay,
 } from "@clockgrove/application";
 import { decodePrivacyCeiling, type PrivacyCategory } from "@clockgrove/contracts";
+import type { DecisionTrace } from "@clockgrove/domain";
+import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlJournalRangeSource,
@@ -169,5 +172,72 @@ describe("private cognition storage", () => {
         "SELECT (SELECT count(*) FROM clockgrove.snapshots) || '|' || (SELECT count(*) FROM clockgrove.snapshot_cognition)",
       ),
     ).toBe("0|0");
+  });
+
+  it("records what each routine decision read of private cognition in a private record, and replays to the live hash without it", async () => {
+    await execute("command-reads", 600_000n);
+    // The receipt's retained routine drafts keep only the refs; the values read are in the private
+    // record, keyed by the draft's index.
+    const drafts = decodeCanonicalNode(
+      JSON.parse(
+        await truth(
+          "SELECT result->'projectionDelta'->'decisionTraces'->'drafts' FROM clockgrove.command_receipts WHERE command_id = 'command-reads'",
+        ),
+      ),
+    ) as readonly { readonly decision: DecisionTrace }[];
+    const reading = drafts.flatMap(({ decision }, index) =>
+      decision.beliefRefs.length + decision.memoryRefs.length === 0
+        ? []
+        : [`${index}|${decision.objectId}|${decision.simulationTime}`],
+    );
+    expect(reading.length).toBeGreaterThan(0);
+    const rows = (
+      await truth(
+        "SELECT string_agg(draft_index || '|' || object_id || '|' || simulation_time || '|' || privacy_class || '|' || document::text || '|' || reads_hash, E'\\n' ORDER BY draft_index) FROM clockgrove.decision_cognition_reads WHERE command_id = 'command-reads'",
+      )
+    ).split("\n");
+    expect(rows.map((row) => row.split("|").slice(0, 3).join("|"))).toEqual(reading);
+    for (const row of rows) {
+      const [, objectId, simulationTime, privacyClass, document, hash] = row.split("|");
+      const record = decodeCanonicalNode(JSON.parse(document!));
+      expect(privacyClass).toBe("private_cognition");
+      expect(record).toEqual({
+        kind: "clockgrove.decision-cognition-reads",
+        version: 1,
+        objectId,
+        inputRevision: expect.any(BigInt),
+        simulationTime: BigInt(simulationTime!),
+        reads: [
+          {
+            ref: "scripted:cistern-memory",
+            kind: "memory",
+            targetObjectId: "beacon.cistern",
+            value: 4000,
+            effectiveAt: 1000n,
+          },
+        ],
+      });
+      expect(hash).toBe(sha256Hex(canonicalBytes(record)));
+    }
+    expect(
+      await truth(
+        "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id = 'command-reads' AND result::text LIKE '%decision-cognition-reads%'",
+      ),
+    ).toBe("0");
+
+    // The physical replay reads no private cognition row: under a ceiling without
+    // `private_cognition` it reaches the live hash.
+    const publicOnly = ceiling("public_scene");
+    const live = (await new PostgreSqlSnapshotStore(client).readCommitted(publicOnly, scope))!;
+    const replayed = await replayToSequence(
+      publicOnly,
+      scope,
+      live.coveredPartitionSequence,
+      live.packContentHash,
+      portsFor(publicOnly),
+    );
+    expect(replayed.stateHash).toBe(live.stored.stateHash);
+    const verified = await verifyPartitionReplay(publicOnly, scope, "exact", portsFor(publicOnly));
+    expect([verified.verified, verified.mismatches]).toEqual([true, []]);
   });
 });

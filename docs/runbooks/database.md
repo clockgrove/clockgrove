@@ -409,6 +409,14 @@ verifies it by `exact` replay and counts it `legacyHeads`, a direct call throws
 `SnapshotLegacyStateError`): its physical part could
 not replay to the whole-state hash it records.
 
+Migration `0090_decision_cognition_reads.sql` (Issue 483, part 3) adds
+`clockgrove.decision_cognition_reads`: one `private_cognition` row for each committed routine decision
+that read a belief or memory, holding the refs it read and their values, keyed by tenant, command and
+draft index. The world owner writes the rows in the command's transaction, under its own ceiling plus
+`private_cognition`. The table has the same forced RLS, `SELECT` and `INSERT` grants and immutability
+triggers as `partition_cognition`. The receipt's decision traces still hold only the refs. Replay
+reads no row of this table.
+
 `partition_states.document_version` moves to 2: the document holds the world state, the named random
 state and the hash of the schedule queue, so a reader that rebuilds the queue from the pending rows
 detects a dropped, added or changed row (`PartitionStateIntegrityError('schedule-mismatch')`). The

@@ -39,6 +39,7 @@ import type { JournalFailureStage } from "./postgres-journal.js";
 import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
 import {
   asWorldOwner,
+  insertDecisionCognitionReads,
   insertPartitionCognition,
   readPartitionCognition,
 } from "./postgres-partition-cognition.js";
@@ -367,6 +368,12 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           [encodeAppend(request, append), appendStage],
         );
         written = append;
+        // What each routine decision read of private cognition commits with its receipt, apart from it.
+        const reads = append.outcome === "committed" ? (append.cognitionReads ?? []) : [];
+        if (reads.length > 0)
+          await asWorldOwner(this.client, request.authorization, () =>
+            insertDecisionCognitionReads(this.client, key, request.command.commandId, reads),
+          );
         if (append.clockPolicy !== undefined) {
           await this.client.query(
             `UPDATE clockgrove.partition_states SET clock_policy = $4::jsonb
