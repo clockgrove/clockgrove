@@ -406,6 +406,17 @@ export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
     validateLifecyclePolicy(policy.lifecycle, policy.wellbeing);
 }
 
+/**
+ * The physical world state: everything but the actors' private cognition (`scriptedCognition`, class
+ * `private_cognition`). State hashes cover this view, so a reader that cannot read private cognition
+ * still reproduces them by replay (issue 483, Wave 6 §2 amendment).
+ */
+export function physicalWorldState(state: WorldState): WorldState {
+  if (!Object.hasOwn(state, "scriptedCognition")) return state;
+  const { scriptedCognition: _private, ...physical } = state;
+  return physical;
+}
+
 export function validateWorldState(state: WorldState): void {
   requireVersion(state.schemaVersion, "state.schemaVersion");
   for (const key of ["tenantId", "worldId", "timelineId", "partitionId"] as const) {

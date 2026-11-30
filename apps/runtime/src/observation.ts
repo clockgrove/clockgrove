@@ -5,6 +5,7 @@ import {
   JournalRangeReader,
   JournalReadIntegrityError,
   JournalRouteNotFoundError,
+  joinPartitionCognition,
   PartitionStateIntegrityError,
   type RuntimeAuthorizationContext,
   type StoredEvent,
@@ -650,6 +651,26 @@ export class PostgreSqlSceneStreamReader {
     // Decided before serialization: the projection holds only what this audience allows.
     const decision = decideSceneAudience(stored.document.state, attachment.audience, facts);
     const audienceHash = decision.hash;
+    // The state was read under the scene's public ceiling (the trusted context's). An audience
+    // allowed private cognition gets the partition's private record, read under the categories the
+    // decision granted from the principal's current stored ceiling, so row-level security decides.
+    const state = decision.descriptor.privacyCategories.includes("private_cognition")
+      ? joinPartitionCognition(
+          stored.document.state,
+          await new PostgreSqlWorldOwnerReader(this.client).cognition(
+            {
+              tenantId: context.tenantId,
+              principalId: context.principalId,
+              privacyCeiling: {
+                version: 1,
+                allowedCategories: decision.descriptor.privacyCategories,
+              },
+            },
+            attachment.audience,
+            stored.partitionId,
+          ),
+        )
+      : stored.document.state;
     // Only a pack whose presentation binds surfaces needs its installed policy to draw them.
     const policy = presentsSurfaces(stored, this.presentations)
       ? (await new PostgreSqlCommandOwner(this.client).behavior(authorization, attachment.audience))
@@ -657,7 +678,7 @@ export class PostgreSqlSceneStreamReader {
       : undefined;
     const projection = sceneProjectionOf(
       stored,
-      stored.document.state,
+      state,
       scene,
       decision,
       this.presentations,

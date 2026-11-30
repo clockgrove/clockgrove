@@ -1,6 +1,7 @@
 import type {
   ArtifactScope,
   CommittedPartitionState,
+  EncodedPartitionCognition,
   PartitionSnapshotStore,
   RuntimeAuthorizationContext,
   SnapshotCompatibility,
@@ -10,6 +11,11 @@ import type {
 import { SnapshotConflictError, snapshotCompatibility } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCategory } from "@clockgrove/contracts";
 
+import {
+  insertSnapshotCognition,
+  readPartitionCognition,
+  readSnapshotCognition,
+} from "./postgres-partition-cognition.js";
 import { readPendingSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
@@ -122,6 +128,7 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
         if (!Array.isArray(document) || typeof documentVersion !== "number") {
           throw new TypeError("PostgreSQL returned a malformed partition state");
         }
+        const cognition = await readPartitionCognition(this.client, scope);
         return {
           scope: decodeScope(row),
           streamId: decodeOpaqueId(text(row, "stream_id"), "StreamId"),
@@ -138,6 +145,8 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
             schedules: await readPendingSchedules(this.client, scope),
           },
           continuationOpen: row.continuation_open === true,
+          // Row-level security leaves it out unless the reader's ceiling holds private_cognition.
+          ...(cognition === undefined ? {} : { cognition }),
         };
       },
     );
@@ -167,6 +176,26 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
     });
     if (!stored) throw new SnapshotConflictError(ref.snapshotId);
     return ref;
+  }
+
+  async recordCognition(
+    authorization: RuntimeAuthorizationContext,
+    ref: SnapshotRef,
+    cognition: EncodedPartitionCognition,
+  ): Promise<void> {
+    const stored = await this.transaction(authorization, "BEGIN", () =>
+      insertSnapshotCognition(this.client, ref.scope.tenantId, ref.snapshotId, cognition),
+    );
+    if (!stored) throw new SnapshotConflictError(ref.snapshotId);
+  }
+
+  readCognition(
+    authorization: RuntimeAuthorizationContext,
+    ref: SnapshotRef,
+  ): Promise<EncodedPartitionCognition | undefined> {
+    return this.transaction(authorization, "BEGIN", () =>
+      readSnapshotCognition(this.client, ref.scope.tenantId, ref.snapshotId),
+    );
   }
 
   async list(

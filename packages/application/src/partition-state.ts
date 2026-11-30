@@ -1,4 +1,5 @@
-import type { WorldState } from "@clockgrove/domain";
+import type { ScriptedCognitionState, WorldState } from "@clockgrove/domain";
+import { physicalWorldState } from "@clockgrove/domain";
 import type { ScheduledItem, ScheduleQueue, WorldScheduledPayload } from "@clockgrove/kernel";
 import { canonicalBytes, createScheduleQueue, sha256Hex } from "@clockgrove/kernel";
 
@@ -14,7 +15,8 @@ const DOCUMENT_KIND = "clockgrove.partition-state";
 
 /**
  * The live state of one partition: everything the Wave 1 kernel reads and returns. `randomState` is
- * the kernel's serialized named random state.
+ * the kernel's serialized named random state. `state.scriptedCognition`, when present, is the
+ * partition's private cognition record joined in: the stored document never holds it.
  */
 export interface PartitionStateDocument {
   readonly state: WorldState;
@@ -59,7 +61,8 @@ export type PartitionStateIntegrityReason =
   | "document-hash-mismatch"
   | "state-hash-mismatch"
   | "revision-mismatch"
-  | "schedule-mismatch";
+  | "schedule-mismatch"
+  | "cognition-mismatch";
 
 /** A stored partition state does not verify. It is a defect to report, never state to run on. */
 export class PartitionStateIntegrityError extends Error {
@@ -69,9 +72,92 @@ export class PartitionStateIntegrityError extends Error {
   }
 }
 
-/** The state hash the simulator reports for a world state. */
+/**
+ * The state hash the simulator reports for a world state: of its physical part only, without private
+ * cognition, so a replay that cannot read private cognition reaches the live hash.
+ */
 export function worldStateHash(state: WorldState): string {
+  return sha256Hex(canonicalBytes(physicalWorldState(state)));
+}
+
+/**
+ * The hash a state recorded before issue 483 carries: of the whole state, private cognition included.
+ * A partition state written then keeps it until its next command (migration 0089 rewrites no row).
+ */
+export function legacyWorldStateHash(state: WorldState): string {
   return sha256Hex(canonicalBytes(state));
+}
+
+/**
+ * Whether `state` has the recorded hash: its physical hash, or, for a hash recorded before issue 483,
+ * the hash of the whole state when it holds the cognition that hash covered.
+ */
+export function worldStateHashMatches(state: WorldState, recorded: string): boolean {
+  return (
+    worldStateHash(state) === recorded ||
+    (state.scriptedCognition !== undefined && legacyWorldStateHash(state) === recorded)
+  );
+}
+
+export const PARTITION_COGNITION_DOCUMENT_VERSION = 1;
+const COGNITION_KIND = "clockgrove.partition-cognition";
+
+/**
+ * A partition's private cognition record as stored (class `private_cognition`, apart from the
+ * `public_scene` state document): the typed canonical node of the actors' scripted beliefs and
+ * memories, and its hash.
+ */
+export interface EncodedPartitionCognition {
+  readonly documentVersion: number;
+  readonly document: CanonicalNode;
+  /** Lowercase hex SHA-256 of the canonical bytes of the record. */
+  readonly cognitionHash: string;
+}
+
+/** The private cognition record of a state, or `undefined` when it holds none. */
+export function encodePartitionCognition(state: WorldState): EncodedPartitionCognition | undefined {
+  if (state.scriptedCognition === undefined) return undefined;
+  const value = {
+    kind: COGNITION_KIND,
+    version: PARTITION_COGNITION_DOCUMENT_VERSION,
+    scriptedCognition: state.scriptedCognition,
+  };
+  return {
+    documentVersion: PARTITION_COGNITION_DOCUMENT_VERSION,
+    document: encodeCanonicalNode(value),
+    cognitionHash: sha256Hex(canonicalBytes(value)),
+  };
+}
+
+/** A stored cognition record, verified against its hash; any difference is `cognition-mismatch`. */
+function decodePartitionCognition(stored: EncodedPartitionCognition): ScriptedCognitionState {
+  if (stored.documentVersion !== PARTITION_COGNITION_DOCUMENT_VERSION)
+    throw new PartitionStateIntegrityError("cognition-mismatch");
+  let value: unknown;
+  try {
+    value = decodeNode(stored.document);
+  } catch {
+    throw new PartitionStateIntegrityError("cognition-mismatch");
+  }
+  if (
+    !isRecord(value) ||
+    value.kind !== COGNITION_KIND ||
+    value.version !== PARTITION_COGNITION_DOCUMENT_VERSION ||
+    !isRecord(value.scriptedCognition) ||
+    sha256Hex(canonicalBytes(value)) !== stored.cognitionHash
+  )
+    throw new PartitionStateIntegrityError("cognition-mismatch");
+  return value.scriptedCognition as unknown as ScriptedCognitionState;
+}
+
+/** `state` with the partition's private cognition record joined in, when one was read. */
+export function joinPartitionCognition(
+  state: WorldState,
+  cognition: EncodedPartitionCognition | undefined,
+): WorldState {
+  return cognition === undefined
+    ? state
+    : { ...physicalWorldState(state), scriptedCognition: decodePartitionCognition(cognition) };
 }
 
 /** The hash a version-2 document records for its schedule queue. */
@@ -98,11 +184,12 @@ export function encodeScheduleItem(
   };
 }
 
+/** The `public_scene` state document: the physical state only (see `encodePartitionCognition`). */
 export function encodePartitionState(document: PartitionStateDocument): EncodedPartitionState {
   const value = {
     kind: DOCUMENT_KIND,
     version: PARTITION_STATE_DOCUMENT_VERSION,
-    state: document.state,
+    state: physicalWorldState(document.state),
     randomState: document.randomState,
     schedulesHash: scheduleQueueHash(document.schedules),
   };
@@ -171,10 +258,14 @@ function decodeScheduleItem(row: EncodedScheduleItem): ScheduledItem<WorldSchedu
 /**
  * Decodes a stored state document and its schedule rows and verifies them: the document hash over the
  * decoded value, the state hash, the stored revision, each row against its item, and the rebuilt queue
- * against the document's schedule hash (so a dropped, added or changed row is reported). Any
- * difference throws `PartitionStateIntegrityError`.
+ * against the document's schedule hash (so a dropped, added or changed row is reported). The
+ * partition's cognition record, when the reader could read it, is verified and joined into the state; a
+ * document written before issue 483 keeps the cognition it embeds, under its whole-state hash. Any difference throws `PartitionStateIntegrityError`.
  */
-export function decodePartitionState(stored: EncodedPartitionState): PartitionStateDocument {
+export function decodePartitionState(
+  stored: EncodedPartitionState,
+  cognition?: EncodedPartitionCognition,
+): PartitionStateDocument {
   if (stored.documentVersion !== PARTITION_STATE_DOCUMENT_VERSION) {
     throw new PartitionStateIntegrityError("malformed-document");
   }
@@ -193,7 +284,10 @@ export function decodePartitionState(stored: EncodedPartitionState): PartitionSt
     throw new PartitionStateIntegrityError("document-hash-mismatch");
   }
   const state = value.state as unknown as WorldState;
-  if (worldStateHash(state) !== stored.stateHash) {
+  // A document written before issue 483 still embeds the cognition its whole-state hash covers; any
+  // document written since is physical, hashed as such, with its cognition in a separate record.
+  const legacy = state.scriptedCognition !== undefined;
+  if ((legacy ? legacyWorldStateHash(state) : worldStateHash(state)) !== stored.stateHash) {
     throw new PartitionStateIntegrityError("state-hash-mismatch");
   }
   if (state.revision !== stored.revision || state.simulationTime !== stored.simulationTime) {
@@ -210,7 +304,7 @@ export function decodePartitionState(stored: EncodedPartitionState): PartitionSt
     throw new PartitionStateIntegrityError("schedule-mismatch");
   }
   return {
-    state,
+    state: legacy ? state : joinPartitionCognition(state, cognition),
     schedules: plainValue(schedules) as ScheduleQueue<WorldScheduledPayload>,
     randomState: value.randomState,
   };

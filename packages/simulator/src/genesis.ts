@@ -23,6 +23,7 @@ import {
   lifecycleDisagreement,
   lifecycleForKind,
   type NamedRandomState,
+  physicalWorldState,
   plantStageIndex,
   projectEffectiveObjectsToWorldState,
   resolveEffectiveObject,
@@ -936,10 +937,11 @@ export async function seedGenesis(
         schedules: run.schedules.length,
       },
       state: run.state,
-      initialStateHash: await hash(run.initial),
+      // State hashes cover the physical state only, without private cognition (issue 483).
+      initialStateHash: await hash(physicalWorldState(run.initial)),
       seedProjection: { expected: pack.expectedSeedProjectionHash, actual: run.projection },
       randomState: run.randomState,
-      finalStateHash: await hash(run.state),
+      finalStateHash: await hash(physicalWorldState(run.state)),
     };
     const bundle = deepFreeze({
       ...withoutHash,

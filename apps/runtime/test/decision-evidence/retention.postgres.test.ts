@@ -53,8 +53,12 @@ describe("retained decision evidence over authenticated HTTP", () => {
           stateHash: await stateHash(model.state),
         });
         const committed = await owner.durable();
+        // The inspector's public ceiling reads no private cognition (issue 483). The expected
+        // state is the model's own, its cognition key dropped here rather than by the code under test.
+        const { scriptedCognition, ...physical } = model.state;
+        expect(scriptedCognition?.entries.length).toBeGreaterThan(0);
         expect((await inspectNativeWorldOwner(owner)).partition.document).toEqual({
-          state: model.state,
+          state: physical,
           schedules: model.schedules,
           randomState: model.random,
         });

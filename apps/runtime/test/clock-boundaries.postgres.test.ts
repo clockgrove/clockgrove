@@ -18,6 +18,7 @@ import {
   type DatabaseFixture,
   kernelModel,
   provisionTestWorld,
+  publicState,
   pureStep,
   stateHash,
   testWorld,
@@ -48,7 +49,7 @@ it("finishes an immutable accepted continuation after cap reduction without admi
       expect(accepted.value).toMatchObject({ status: "committed", complete: false });
       const before = await owner.reader.hydrate(provisioned.authorization, scope);
       if (before.continuation === undefined) throw new Error("expected accepted continuation");
-      expect(before.document.state).toEqual(expected.state);
+      expect(before.document.state).toEqual(publicState(expected.state));
       expect(before.document.randomState).toEqual(model.random);
       expect(before.continuation.record.continuation).toEqual(expected.continuation);
       expect(before.continuation.record.originCommand).toEqual(origin);
@@ -100,7 +101,7 @@ it("finishes an immutable accepted continuation after cap reduction without admi
         expect(result.commands.map((command) => command.outcome)).toEqual(["committed"]);
         expect(result.commands.map((command) => command.commandId)).toEqual([next.commandId]);
         const afterChunk = await owner.reader.hydrate(provisioned.authorization, scope);
-        expect(afterChunk.document.state).toEqual(expected.state);
+        expect(afterChunk.document.state).toEqual(publicState(expected.state));
         expect(afterChunk.document.randomState).toEqual(model.random);
         expect(afterChunk.continuation?.record.continuation).toEqual(expected.continuation);
         expect(afterChunk.continuation?.record.attribution).toEqual(

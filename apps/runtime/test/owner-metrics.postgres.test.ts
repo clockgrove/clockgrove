@@ -98,25 +98,27 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         )
           .split(",")
           .map(Number);
-        // Transactions and statements are literal: the claim adds 4 and 19 to the first entry.
+        // Transactions and statements are literal: the claim adds 4 and 19 to the first entry. Each
+        // kernel transaction reads the partition's private cognition record as the world owner: one
+        // SELECT between two transaction-local set_config calls, 3 statements (issue 483).
         const points = await drain();
         expect(points).toEqual([
           ["owner_initializations", "rehydrated", 1],
           ...journal("clock", policy!, 0, 0),
-          ...settled("command", 1, 0, policy!, [7, 47]),
+          ...settled("command", 1, 0, policy!, [7, 50]),
           ...journal("clock", resume!, 0, 0),
-          ...settled("command", 1, 0, resume!, [3, 28]),
+          ...settled("command", 1, 0, resume!, [3, 31]),
           ...settled("reconcile-alarm", 0, 0, 0, [1, 7]),
           ["alarm_lateness_ms", "planned", any],
           ["projection_lag_ms", "partition-state", 1_100_000, 1_100_000],
           // Each advance completes one decision schedule and puts its next: one input dispatched.
           ...journal("autonomous", alarm!, 2, 1, 1),
           ["alarm_batch_ms", "catch-up", any, 1],
-          ...settled("alarm", 1, 1, alarm!, [12, 89]),
+          ...settled("alarm", 1, 1, alarm!, [12, 92]),
           ["projection_lag_ms", "partition-state", 1_040_000, 1_040_000],
           ...journal("autonomous", step!, 2, 1, 1),
           ["catch_up_step_ms", "continue", any, 1],
-          ...settled("catch-up", 1, 1, step!, [11, 76]),
+          ...settled("catch-up", 1, 1, step!, [11, 79]),
         ]);
         // Delivered after the wall time its plan mapped it to.
         expect(points.find(([name]) => name === "alarm_lateness_ms")?.[2]).toBeGreaterThanOrEqual(
@@ -150,7 +152,7 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         expect(await drain()).toEqual([
           ["owner_initializations", "rehydrated", 1],
           ...journal("clock", 1, 0, 0),
-          ...settled("command", 1, 0, 1, [7, 47]),
+          ...settled("command", 1, 0, 1, [7, 50]),
         ]);
       });
     },

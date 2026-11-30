@@ -2171,6 +2171,7 @@ export async function sweepPartitionSnapshots(
     const counts = {
       written: 0,
       notQuiescent: 0,
+      legacyHeads: 0,
       verificationFailures: 0,
       partitionFailures: 0,
       deferred: 0,
@@ -2193,6 +2194,7 @@ export async function sweepPartitionSnapshots(
         const outcome = await maintainPartitionSnapshot(authorization, scope, ports, logger);
         if (outcome === "written") counts.written += 1;
         else if (outcome === "not-quiescent") counts.notQuiescent += 1;
+        else if (outcome === "legacy-head") counts.legacyHeads += 1;
         else counts.verificationFailures += 1;
       } catch (error) {
         counts.partitionFailures += 1;

@@ -1,7 +1,7 @@
 import type { WorldState } from "@clockgrove/domain";
 
 import type { JournalExecuteRequest } from "./journal.js";
-import type { EncodedPartitionState } from "./partition-state.js";
+import type { EncodedPartitionCognition, EncodedPartitionState } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type {
   BirthPartition,
@@ -132,6 +132,8 @@ export interface RecordGenesisInput extends CaseScope {
 export interface LiveHandoff {
   readonly partition: BirthPartition;
   readonly state: EncodedPartitionState;
+  /** The partition's private cognition record, written beside the state; absent when it holds none. */
+  readonly cognition?: EncodedPartitionCognition;
 }
 
 export interface BirthScope {

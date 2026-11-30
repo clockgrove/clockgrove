@@ -649,13 +649,16 @@ with its own limits, so a replay cut off at the CPU limit takes no recovery with
   birth, and the latest compatible snapshot below the head plus its suffix, with that read's state
   hash. Only a verified read is snapshotted, at exactly the head it verified
   (`createPartitionSnapshot`, idempotent per head); commands committed meanwhile wait for a later
-  snapshot. A snapshot under another compatibility set is passed over, never loaded or reported.
+  snapshot. A verified head recorded before migration 0089 that still embeds private cognition is
+  counted `legacyHeads` and not snapshotted: a snapshot of its physical part could not replay to its
+  whole-state hash, so it waits for the partition's next command. A snapshot under another
+  compatibility set is passed over, never loaded or reported.
 - **Verification cadence.** Verification runs before each snapshot, so once per partition per 2,000
   events, on the first run after a partition has no compatible snapshot, and again on its turns while
   it keeps failing. A partition whose head does not move and that has a snapshot at its head is not
   re-verified.
 - **Result.** The snapshot trigger's handler returns `snapshots: { written, notQuiescent,
-  verificationFailures, partitionFailures, deferred }`.
+  legacyHeads, verificationFailures, partitionFailures, deferred }`.
 
 How an operator sees a verification failure: a hash mismatch, or a typed integrity error from the
 birth, an event, a snapshot or its artifact, writes one `partition_replay_verification_failed` record

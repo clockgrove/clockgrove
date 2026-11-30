@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
-import { advanceCommand, kernelModel, pureStep, stateHash } from "./world-fixture.js";
+import { advanceCommand, kernelModel, publicState, pureStep, stateHash } from "./world-fixture.js";
 import {
   AutonomousScenarioDriver,
   autonomousQuiescent,
@@ -87,7 +87,7 @@ describe("native one millisecond admission cap", () => {
         let step = pureStep(owner.world, model, origin);
         expect(step.complete).toBe(false);
         expect(pending.document).toEqual({
-          state: model.state,
+          state: publicState(model.state),
           schedules: model.schedules,
           randomState: model.random,
         });
@@ -141,7 +141,7 @@ describe("native one millisecond admission cap", () => {
         step = pureStep(owner.world, model, origin, origin, open.record.continuation);
         const interrupted = (await inspectNativeWorldOwner(owner)).partition;
         expect(interrupted.document).toEqual({
-          state: model.state,
+          state: publicState(model.state),
           schedules: model.schedules,
           randomState: model.random,
         });
@@ -197,7 +197,7 @@ describe("native one millisecond admission cap", () => {
         const finished = (await inspectNativeWorldOwner(owner)).partition;
         expect(finished.continuation).toBeUndefined();
         expect(finished.document).toEqual({
-          state: model.state,
+          state: publicState(model.state),
           schedules: model.schedules,
           randomState: model.random,
         });

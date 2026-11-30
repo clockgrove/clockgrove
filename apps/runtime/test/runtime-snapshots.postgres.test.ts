@@ -99,6 +99,7 @@ describe("runtime snapshots over the R2 artifact store", () => {
         const counts = (written: number, verificationFailures = 0, partitionFailures = 0) => ({
           written,
           notQuiescent: 0,
+          legacyHeads: 0,
           verificationFailures,
           partitionFailures,
           deferred: 0,
