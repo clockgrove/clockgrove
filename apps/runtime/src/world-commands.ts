@@ -9,8 +9,6 @@ import {
   canonicalBytes,
   catchUpWorkflowReference,
   clockEarnedSimulationTime,
-  perceptionPolicyOf,
-  type WorldPerceptionPolicy,
   continueWorldCommand,
   decodeCanonicalNode,
   decodeClockCommand,
@@ -27,6 +25,7 @@ import {
   NO_PRIVACY_CEILING,
   PartitionStateIntegrityError,
   type PartitionStateIntegrityReason,
+  perceptionPolicyOf,
   plainValue,
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationDenial,
@@ -42,6 +41,7 @@ import {
   type WorldCommandResult,
   type WorldCommandValue,
   WorldContinuationPendingError,
+  type WorldPerceptionPolicy,
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
 import type { SimTimeMs } from "@clockgrove/contracts";

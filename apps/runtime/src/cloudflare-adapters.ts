@@ -10,7 +10,6 @@ import {
   type ActorActivation,
   type ActorCommandPolicy,
   type ActorReplyShadowRecord,
-  type JournalExecuteResult,
   AuthenticationRefusedError,
   AuthorizationRefusedError,
   CAPABILITY_REGISTRY,
@@ -26,6 +25,7 @@ import {
   decodeLifecycleWorkflowEnvelope,
   type InternalGrantView,
   JOURNAL_EVENT_TYPES,
+  type JournalExecuteResult,
   type JournalPostCommitNotifier,
   JournalRevisionConflictError,
   type LifecycleWorkflowEnvelope,
@@ -140,8 +140,6 @@ import {
   withWakeTriageClient,
   worldReactionNotifier,
 } from "./cloudflare-entry.js";
-import { withHyperdrivePostgreSqlClient } from "./hyperdrive-postgres.js";
-import { recordCommittedPerceptions } from "./perceptions.js";
 import { analyticsEngineMetrics } from "./cloudflare-metrics.js";
 import {
   CONVERSATION_REFUSAL_STATUS,
@@ -150,6 +148,7 @@ import {
   scriptedConversationReply,
   type TurnOwnerAnswer,
 } from "./conversations.js";
+import { withHyperdrivePostgreSqlClient } from "./hyperdrive-postgres.js";
 import {
   INSPECT_GRANT,
   OBSERVE_GRANT,
@@ -185,6 +184,7 @@ import {
   type OwnerActivationBudget,
 } from "./owner-activation.js";
 import * as owners from "./owners.js";
+import { recordCommittedPerceptions } from "./perceptions.js";
 import { runtimeRouteName } from "./routing.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
 import { SCENE_JOIN_HEADER, verifySceneJoin } from "./scene-connections.js";

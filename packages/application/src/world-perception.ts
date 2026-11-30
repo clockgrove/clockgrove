@@ -1,13 +1,17 @@
 import {
-  type CognitiveEventDraft,
   COGNITIVE_PRIVACY_CLASS,
+  type CognitiveEventDraft,
   decodeOpaqueId,
   PERCEPTION_RECORDED_SCHEMA_VERSION,
   type PerceivedEvent,
   type PerceptionRecordedPayload,
 } from "@clockgrove/contracts";
-import { type HistoricWorldEvent, replayWorldEvents, type WorldState } from "@clockgrove/domain";
-import { worldEventRole } from "@clockgrove/domain";
+import {
+  type HistoricWorldEvent,
+  replayWorldEvents,
+  type WorldState,
+  worldEventRole,
+} from "@clockgrove/domain";
 import {
   type AudienceReason,
   canonicalBytes,
@@ -19,9 +23,9 @@ import {
 import { decodeCanonicalNode } from "./canonical-node.js";
 import { WORLD_KERNEL_EVENT_TYPES } from "./event-registry.js";
 import { computePayloadHash } from "./journal-verification.js";
-import { plainValue } from "./partition-state.js";
 import type { PartitionReplayPorts } from "./partition-replay.js";
 import { replayToSequence } from "./partition-replay.js";
+import { plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
 import type { WorldPartitionScope } from "./world-command.js";
