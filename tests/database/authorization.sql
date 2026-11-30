@@ -3317,18 +3317,35 @@ BEGIN
     END;
   END LOOP;
 
-  -- Only a PerceptionRecorded event rides the perceiver policy.
-  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', full_ceiling);
-  BEGIN
-    INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
-      event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
-      principal_id, command_id, authority_decision_id)
-    VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 3, 'cognitive-new', 'EpisodeRecorded', 1, 3,
-      'private_cognition', (body - 'perceptionId') || '{"episodeId":"episode-new"}', 'hash-new',
-      'system:world:world-a', 'command-public', 'authority:command-public');
-    RAISE EXCEPTION 'episode inserted through the perceiver policy' USING ERRCODE = 'XX999';
-  EXCEPTION WHEN insufficient_privilege THEN NULL;
-  END;
+  -- Episodes (0093): the world's system principal records EpisodeRecorded at version 2 under the same
+  -- rule; an ordinary principal citing the public_scene decision cannot, and no other cognitive type
+  -- rides the world principal's policies.
+  FOR attempt IN SELECT * FROM (VALUES
+    ('world principal', 'system:world:world-a', 'EpisodeRecorded', 'episodeId', 2, 'inserted'),
+    ('ordinary principal', 'principal-a', 'EpisodeRecorded', 'episodeId', 2, 'insufficient_privilege'),
+    ('belief', 'system:world:world-a', 'BeliefRevised', 'beliefId', 1, 'insufficient_privilege')
+  ) AS t (label, principal, event_type, subject, version, expected) LOOP
+    PERFORM pg_temp.act_as('tenant-a', attempt.principal, full_ceiling);
+    BEGIN
+      INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
+        event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
+        principal_id, command_id, authority_decision_id)
+      VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 4, 'cognitive-other', attempt.event_type,
+        attempt.version, 3, 'private_cognition',
+        (body - 'perceptionId') || jsonb_build_object(attempt.subject, 'subject-new'), 'hash-new',
+        attempt.principal, 'command-public', 'authority:command-public');
+      IF attempt.expected = 'inserted' THEN
+        RAISE EXCEPTION 'accepted' USING ERRCODE = 'XX998';
+      END IF;
+      RAISE EXCEPTION 'cognitive event inserted: %', attempt.label USING ERRCODE = 'XX999';
+    EXCEPTION
+      WHEN SQLSTATE 'XX998' THEN NULL;
+      WHEN insufficient_privilege THEN
+        IF attempt.expected <> 'insufficient_privilege' THEN
+          RAISE EXCEPTION 'cognitive insert % refused as insufficient_privilege', attempt.label;
+        END IF;
+    END;
+  END LOOP;
 END;
 $$;
 ROLLBACK;

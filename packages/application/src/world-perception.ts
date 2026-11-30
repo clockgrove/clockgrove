@@ -29,6 +29,7 @@ import { plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
 import type { WorldPartitionScope } from "./world-command.js";
+import { formEpisode } from "./world-episodes.js";
 
 /** The pack policy resource that declares a world's cognitive actors and their perception policy. */
 export const PERCEPTION_POLICY_TYPE = "clockgrove.perception-policy";
@@ -107,7 +108,10 @@ export interface PerceptionSourceEvent {
   readonly kernelEvent: HistoricWorldEvent;
 }
 
-/** A perception draft and the command that wrote the event it perceives. */
+/**
+ * A cognitive draft the perception pass records, a perception or the episode it formed, and the
+ * command that wrote the perceived event.
+ */
 export interface RecordedPerception {
   readonly commandId: string;
   readonly draft: CognitiveEventDraft;
@@ -138,7 +142,8 @@ export interface PerceptionStorePort {
 /**
  * The perceptions of `events`, folded in order into `stateBefore`. Each perceivable event is resolved
  * against the state after it; a declared actor the resolver includes, or excludes as `inattentive`,
- * gets one draft. Pure; a refused or unaddressable event yields none.
+ * gets one perception, followed by the episode it forms when it is salient (`formEpisode`). Pure; a
+ * refused or unaddressable event yields none.
  */
 export function worldPerceptions(
   stateBefore: WorldState,
@@ -202,20 +207,22 @@ export function foldWorldPerceptions(
           (reason.outcome === "included" || reason.code === "inattentive"),
       )
       .sort((left, right) => compareText(left.observerId, right.observerId));
+    const formed: RecordedPerception[] = [];
     for (const reason of reasons) {
-      perceptions.push({
-        commandId: source.commandId,
-        draft: perceptionDraft({
-          source,
-          reason,
-          modality,
-          resolverVersion,
-          revision: state.revision,
-          policyVersion: policy.policyVersion,
-          perceived: { spaceId, regionIds, actorId, targetId },
-        }),
+      const draft = perceptionDraft({
+        source,
+        reason,
+        modality,
+        resolverVersion,
+        revision: state.revision,
+        policyVersion: policy.policyVersion,
+        perceived: { spaceId, regionIds, actorId, targetId },
       });
+      perceptions.push({ commandId: source.commandId, draft });
+      const episode = formEpisode(draft);
+      if (episode !== undefined) formed.push({ commandId: source.commandId, draft: episode });
     }
+    perceptions.push(...formed);
   }
   return { perceptions, state };
 }
@@ -285,6 +292,76 @@ function perceptionDraft(input: {
     payloadHash: computePayloadHash(payload),
     payload: payload as unknown as Readonly<Record<string, unknown>>,
   };
+}
+
+/** The hash of an actor's cognitive stream: SHA-256 of the canonical `[eventId, payloadHash]` list. */
+export function cognitionHash(
+  events: readonly { readonly eventId: string; readonly payloadHash: string }[],
+): string {
+  return `sha256:${sha256Hex(canonicalBytes(events.map((event) => [event.eventId, event.payloadHash])))}`;
+}
+
+/**
+ * Rebuilds one actor's perceptions and episodes from the partition's journal alone: replays from the
+ * partition's birth and folds every kernel event through `through` (a partition sequence, such as the
+ * perception cursor) with `foldWorldPerceptions`, one replay page at a time. Answers the actor's
+ * drafts in the order the passes record them, each once, and their `cognitionHash`.
+ */
+export async function rebuildActorCognition(
+  authorization: RuntimeAuthorizationContext,
+  scope: WorldPartitionScope,
+  policy: WorldPerceptionPolicy,
+  actorId: string,
+  through: bigint,
+  ports: PartitionReplayPorts & PartitionSnapshotPorts,
+): Promise<{ readonly drafts: readonly CognitiveEventDraft[]; readonly cognitionHash: string }> {
+  const committed = await ports.snapshots.readCommitted(authorization, scope);
+  if (committed === undefined) throw new Error("partition has no committed state");
+  const partition = {
+    tenantId: scope.tenantId,
+    timelineId: scope.timelineId,
+    partitionId: scope.partitionId,
+  };
+  let { state } = await replayToSequence(
+    authorization,
+    scope,
+    0n,
+    committed.packContentHash,
+    ports,
+  );
+  const drafts: CognitiveEventDraft[] = [];
+  const seen = new Set<string>();
+  for (let from = 1n; from <= through; from += RECOVERY_PAGE) {
+    const to = from + RECOVERY_PAGE - 1n < through ? from + RECOVERY_PAGE - 1n : through;
+    const page = await ports.events.readPartition(partition, { from, to });
+    const folded = foldWorldPerceptions(state, kernelSources(page), policy);
+    state = folded.state;
+    for (const { draft } of folded.perceptions) {
+      if (draft.actorId !== actorId || seen.has(draft.eventId)) continue;
+      seen.add(draft.eventId);
+      drafts.push(draft);
+    }
+  }
+  return { drafts, cognitionHash: cognitionHash(drafts) };
+}
+
+function kernelSources(
+  page: readonly {
+    readonly eventId: string;
+    readonly commandId: string;
+    readonly type: string;
+    readonly payload: unknown;
+  }[],
+): PerceptionSourceEvent[] {
+  return page
+    .filter((event) => KERNEL_EVENT_TYPES.has(event.type))
+    .map((event) => ({
+      eventId: event.eventId,
+      commandId: event.commandId,
+      kernelEvent: plainValue(
+        decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),
+      ) as HistoricWorldEvent,
+    }));
 }
 
 export type RecordWorldPerceptionsPorts = {
@@ -389,16 +466,7 @@ export async function recordWorldPerceptions(
     ports,
   );
   const page = await ports.events.readPartition(partition, { from: cursor + 1n, to: target });
-  const sources: PerceptionSourceEvent[] = page
-    .filter((event) => KERNEL_EVENT_TYPES.has(event.type))
-    .map((event) => ({
-      eventId: event.eventId,
-      commandId: event.commandId,
-      kernelEvent: plainValue(
-        decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),
-      ) as HistoricWorldEvent,
-    }));
-  const perceptions = worldPerceptions(start.state, sources, policy);
+  const perceptions = worldPerceptions(start.state, kernelSources(page), policy);
   if ((await store.record(authorization, scope, cursor, target, perceptions)) === "moved")
     return settled(false);
   return {

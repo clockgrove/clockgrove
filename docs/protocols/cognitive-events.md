@@ -2,7 +2,7 @@
 
 **Status:** Wave 6 contract freeze (issue 483; Wave 6 §2 amendment, §3, §16, §19)  
 **Package:** `@clockgrove/contracts` (`packages/contracts/src/cognitive-events.ts`)  
-**Schema version:** 1 for every cognitive event type except `PerceptionRecorded`, which is 2  
+**Schema version:** 1 for `EvidenceReferenced` and `BeliefRevised`; 2 for `PerceptionRecorded` and `EpisodeRecorded`  
 **Privacy class:** `private_cognition`, the only class a cognitive event may carry
 
 ## Purpose and boundary
@@ -13,16 +13,16 @@ This document freezes the contract that later Wave 6 Objectives build on (§16).
 
 ## Event types
 
-The journal's event registry (`JOURNAL_EVENT_REGISTRY`, `packages/application/src/event-registry.ts`) holds exactly these cognitive types, each at schema version 1 except `PerceptionRecorded`, which is at 2:
+The journal's event registry (`JOURNAL_EVENT_REGISTRY`, `packages/application/src/event-registry.ts`) holds exactly these cognitive types, `PerceptionRecorded` and `EpisodeRecorded` at schema version 2 and the others at 1:
 
 | Type | Records | Subject member | Schema version | Privacy class |
 |---|---|---|---|---|
 | `PerceptionRecorded` | What the actor was able to observe, hear or receive | `perceptionId` | 2 | `private_cognition` |
-| `EpisodeRecorded` | The actor's attributed memory of an experience | `episodeId` | 1 | `private_cognition` |
+| `EpisodeRecorded` | The actor's attributed memory of an experience | `episodeId` | 2 | `private_cognition` |
 | `EvidenceReferenced` | A typed reference from a belief to the evidence it rests on | `evidenceId` | 1 | `private_cognition` |
 | `BeliefRevised` | A revision of the actor's confidence or context for a proposition | `beliefId` | 1 | `private_cognition` |
 
-A payload carries `provenance` (below) and the type's subject member, a non-empty opaque ID. A producing Objective declares any further body members in a later schema version of its type; `PerceptionRecorded` version 2 is the first. The registry pairs each type with its version, so an older reader refuses a newer version instead of misreading it.
+A payload carries `provenance` (below) and the type's subject member, a non-empty opaque ID. A producing Objective declares any further body members in a later schema version of its type; `PerceptionRecorded` version 2 was the first, `EpisodeRecorded` version 2 the second. The registry pairs each type with its version, so an older reader refuses a newer version instead of misreading it.
 
 `JOURNAL_EVENT_TYPES`, the list an actor may subscribe to, leaves the cognitive types out. Private cognition is never broadcast.
 
@@ -58,7 +58,47 @@ The payload has exactly these members, all JSON-stable:
 | `resolverVersion` | The resolver version, such as `clockgrove-audience-resolver@3` |
 | `perceived` | Present exactly when `detailLevel` is not `none`: `simulationTime` (non-negative integer), `spaceId` and `regionIds`. At `full` it also carries `actorId` and `targetId`, each only when the event has one. At `reduced` both are absent. |
 
-`decodePerceptionRecorded` decodes it, and a malformed version-2 body is refused as `cognitive-provenance-missing`. The world's own system principal records perceptions after a world command commits; see the runtime runbook.
+`decodePerceptionRecorded` decodes it, and a malformed version-2 body is refused as `cognitive-provenance-missing`. The world's own system principal records perceptions, and the episodes they form, after a world command commits; see the runtime runbook. Migration 0093 admits its `EpisodeRecorded` rows under the same rule as its perceptions.
+
+## EpisodeRecorded body (version 2)
+
+An episode is an actor's attributed memory of one experience, formed from the perceptions that matter. The payload has exactly these members:
+
+| Member | Meaning |
+|---|---|
+| `episodeId` | The subject. An episode formed from a world event has ID `episode:` and the SHA-256 of the canonical `["episode", sourceEventId, actorId]`: one per actor and experience. |
+| `provenance` | As above. It cites each perception (`kind: "perception"`) and the source event (`kind: "event"`). |
+| `label` | The episode's epistemic label: `direct`, `hearsay` or `inferred` |
+| `perceptionIds` | One or more of the actor's perceptions it rests on, each a provenance source of kind `perception` |
+| `sourceEventId` | The experienced journal event, a provenance source of kind `event` |
+| `sourceEventType` | Its type |
+| `salience` | `policyVersion`, `score`, `threshold` and `reason` (`participant`, `witness` or `unperceived`) from the salience policy that admitted it |
+| `simulationTime` | When it happened, a non-negative integer |
+| `place` | `spaceId` and `regionIds` |
+| `participants` | The objects it asserts took part: the event's actor and target, as perceived |
+
+`decodeEpisodeRecorded` decodes it; a malformed version-2 body is refused as `cognitive-provenance-missing`.
+
+### Formation and the salience policy
+
+Episodes from structured world events form with no model call (`formEpisode`, `packages/application/src/world-episodes.ts`), in the same pure fold that produces the perceptions, so the live pass, gap recovery and a rebuild form the same episodes. The salience policy `clockgrove-salience@1` (`SALIENCE_POLICY`) scores a perception: its event type's weight (`resource.consumed` 3; `resource.transferred`, `resource.offered`, `object.created` and `object.retired` 2; `containment.*` 1; anything else 0), plus 2 when the actor is the event's actor or direct target (reason `participant`, else `witness`), less 1 at detail `reduced`. A perception at detail `none` scores 0 (reason `unperceived`). At or above the threshold, 4, the perception forms one `direct` episode (acquisition `direct-perception`, `policyVersion` the salience policy's, model version `none`) asserting only what it perceived: its time, place and, at `full`, the event's actor and target. Changing any number is a new policy version.
+
+### The episode validator
+
+Every episode is validated in the transaction that writes it, against the perceptions the store holds (`episodeRefusal`). A refusal throws `EpisodeRefusedError` with its typed code, and nothing is committed:
+
+| Code | When |
+|---|---|
+| `episode-perception-not-held` | A cited perception is not a `PerceptionRecorded` of the episode's own actor |
+| `episode-direct-unsupported` | A `direct` episode's provenance is not `direct-perception`/`direct`, or a cited perception is hearsay or inferred |
+| `episode-assertion-unsupported` | Its source event, time, place (space or a region) or a participant appears in no cited perception; a perception at detail `none` supports nothing |
+| `episode-malformed` | The body does not decode |
+
+A valid episode of an experience the actor already remembers (the same ID, or the same source event) writes nothing: it is linked to the first, whose ID the proposal answers (`PostgreSqlPerceptionStore.proposeEpisode`, status `linked`).
+
+### Rebuild
+
+`rebuildActorCognition` (`packages/application/src/world-perception.ts`) replays a partition's journal from its birth through a sequence, such as the perception cursor, through the same fold, and answers one actor's perceptions and episodes in recorded order with `cognitionHash`, the SHA-256 of the canonical `[eventId, payloadHash]` list. It equals the hash of the actor's stored stream.
 
 ## Storage: the actor's cognitive stream
 

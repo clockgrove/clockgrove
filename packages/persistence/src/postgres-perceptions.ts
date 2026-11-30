@@ -1,5 +1,10 @@
-import type { RuntimeAuthorizationContext } from "@clockgrove/application";
-import { JOURNAL_EVENT_REGISTRY, verifyCognitiveEvents } from "@clockgrove/application";
+import type { HeldPerception, RuntimeAuthorizationContext } from "@clockgrove/application";
+import {
+  EpisodeRefusedError,
+  episodeRefusal,
+  JOURNAL_EVENT_REGISTRY,
+  verifyCognitiveEvents,
+} from "@clockgrove/application";
 import type { CognitiveEventDraft } from "@clockgrove/contracts";
 
 import { asWorldOwner } from "./postgres-partition-cognition.js";
@@ -26,6 +31,12 @@ function coveredSequence(rows: readonly unknown[]): bigint | undefined {
     throw new TypeError("PostgreSQL returned a malformed covered_sequence");
   }
   return BigInt(value);
+}
+
+/** What a proposed episode came to: recorded, or linked to the actor's episode of the experience. */
+export interface EpisodeProposalResult {
+  readonly status: "recorded" | "linked";
+  readonly episodeId: string;
 }
 
 /**
@@ -56,8 +67,9 @@ export class PostgreSqlPerceptionStore {
   /**
    * In one transaction under the world owner's raised ceiling: locks the cursor row (inserting it at 0
    * when absent). When its `covered_sequence` is not `from`, writes nothing and answers "moved".
-   * Otherwise records each perception once, at its actor's next sequence, moves the cursor to `to` and
-   * answers "recorded".
+   * Otherwise records each perception once, at its actor's next sequence, and each episode a
+   * perception formed once, after the episode validator admits it (`EpisodeRefusedError` otherwise,
+   * with nothing committed); moves the cursor to `to` and answers "recorded".
    */
   async record(
     authorization: RuntimeAuthorizationContext,
@@ -88,47 +100,12 @@ export class PostgreSqlPerceptionStore {
         if (coveredSequence(locked.rows) !== from) return "moved";
 
         const lockedActors = new Set<string>();
-        for (const { commandId, draft } of perceptions) {
-          if (!lockedActors.has(draft.actorId)) {
-            lockedActors.add(draft.actorId);
-            await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-              `cognitive:${scope.tenantId}:${scope.worldId}:${scope.timelineId}:${draft.actorId}`,
-            ]);
+        for (const row of perceptions) {
+          if (!lockedActors.has(row.draft.actorId)) {
+            lockedActors.add(row.draft.actorId);
+            await this.lockActor(scope, row.draft.actorId);
           }
-          // Checked first so a repeated perception takes no sequence number.
-          const existing = await this.client.query(
-            "SELECT 1 FROM clockgrove.cognitive_events WHERE tenant_id = $1 AND event_id = $2",
-            [scope.tenantId, draft.eventId],
-          );
-          if (existing.rows.length > 0) continue;
-          await this.client.query(
-            `INSERT INTO clockgrove.cognitive_events (
-               tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type,
-               schema_version, simulation_time, privacy_class, payload, payload_hash, principal_id,
-               command_id, authority_decision_id)
-             SELECT $1, $2, $3, $4, coalesce(max(actor_sequence), 0) + 1, $5, $6, $7, $8::bigint, $9,
-                    $10::jsonb, $11, $12, $13,
-                    (SELECT authority_decision_id FROM clockgrove.authority_decisions
-                      WHERE tenant_id = $1 AND command_id = $13)
-               FROM clockgrove.cognitive_events
-              WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
-             ON CONFLICT (tenant_id, event_id) DO NOTHING`,
-            [
-              scope.tenantId,
-              scope.worldId,
-              scope.timelineId,
-              draft.actorId,
-              draft.eventId,
-              draft.type,
-              draft.schemaVersion,
-              draft.simulationTime.toString(),
-              draft.privacyClass,
-              JSON.stringify(draft.payload),
-              draft.payloadHash,
-              authorization.principalId,
-              commandId,
-            ],
-          );
+          await this.insert(authorization, scope, row);
         }
         await this.client.query(
           `UPDATE clockgrove.perception_cursors
@@ -139,5 +116,116 @@ export class PostgreSqlPerceptionStore {
         return "recorded";
       }),
     );
+  }
+
+  /**
+   * Offers one episode for an actor, in one transaction under the world owner's raised ceiling: the
+   * episode validator runs against the perceptions the actor holds, and a refusal throws
+   * `EpisodeRefusedError` with nothing committed. A valid episode of an experience the actor already
+   * remembers (same ID, or same source event) writes nothing and is `linked` to that one.
+   */
+  async proposeEpisode(
+    authorization: RuntimeAuthorizationContext,
+    scope: PerceptionCursorScope,
+    proposal: RecordedPerceptionRow,
+  ): Promise<EpisodeProposalResult> {
+    if (proposal.draft.type !== "EpisodeRecorded") throw new TypeError("expected an episode");
+    verifyCognitiveEvents([proposal.draft], JOURNAL_EVENT_REGISTRY);
+    return withClientTransaction(this.client, { authorization }, async () =>
+      asWorldOwner(this.client, authorization, async () => {
+        await this.lockActor(scope, proposal.draft.actorId);
+        return this.insert(authorization, scope, proposal);
+      }),
+    ) as Promise<EpisodeProposalResult>;
+  }
+
+  private async lockActor(scope: PerceptionCursorScope, actorId: string): Promise<void> {
+    await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+      `cognitive:${scope.tenantId}:${scope.worldId}:${scope.timelineId}:${actorId}`,
+    ]);
+  }
+
+  /**
+   * Inserts one cognitive event once. An episode is validated first, then links to the actor's
+   * earlier episode of the same experience, if any, instead of being inserted.
+   */
+  private async insert(
+    authorization: RuntimeAuthorizationContext,
+    scope: PerceptionCursorScope,
+    { commandId, draft }: RecordedPerceptionRow,
+  ): Promise<EpisodeProposalResult | undefined> {
+    if (draft.type === "EpisodeRecorded") {
+      const payload = draft.payload as { perceptionIds?: unknown; sourceEventId?: unknown };
+      const cited = Array.isArray(payload.perceptionIds)
+        ? payload.perceptionIds.filter((id): id is string => typeof id === "string")
+        : [];
+      const held = await this.client.query(
+        `SELECT event_id, actor_id, payload FROM clockgrove.cognitive_events
+          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3
+            AND event_type = 'PerceptionRecorded' AND schema_version = 2 AND event_id = ANY($4::text[])`,
+        [scope.tenantId, scope.worldId, scope.timelineId, cited],
+      );
+      const perceptions = new Map<string, HeldPerception>(
+        (held.rows as { event_id: string; actor_id: string; payload: unknown }[]).map((row) => [
+          row.event_id,
+          { actorId: row.actor_id, payload: row.payload },
+        ]),
+      );
+      const refused = episodeRefusal(draft.actorId, draft.payload, perceptions);
+      if (refused !== undefined) throw new EpisodeRefusedError(refused);
+      const linked = await this.client.query(
+        `SELECT event_id FROM clockgrove.cognitive_events
+          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+            AND event_type = 'EpisodeRecorded'
+            AND (event_id = $5 OR payload->>'sourceEventId' = $6)
+          ORDER BY actor_sequence LIMIT 1`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          draft.actorId,
+          draft.eventId,
+          String(payload.sourceEventId),
+        ],
+      );
+      const first = (linked.rows[0] as { event_id?: string } | undefined)?.event_id;
+      if (first !== undefined) return { status: "linked", episodeId: first };
+    } else {
+      // Checked first so a repeated perception takes no sequence number.
+      const existing = await this.client.query(
+        "SELECT 1 FROM clockgrove.cognitive_events WHERE tenant_id = $1 AND event_id = $2",
+        [scope.tenantId, draft.eventId],
+      );
+      if (existing.rows.length > 0) return undefined;
+    }
+    await this.client.query(
+      `INSERT INTO clockgrove.cognitive_events (
+         tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type,
+         schema_version, simulation_time, privacy_class, payload, payload_hash, principal_id,
+         command_id, authority_decision_id)
+       SELECT $1, $2, $3, $4, coalesce(max(actor_sequence), 0) + 1, $5, $6, $7, $8::bigint, $9,
+              $10::jsonb, $11, $12, $13,
+              (SELECT authority_decision_id FROM clockgrove.authority_decisions
+                WHERE tenant_id = $1 AND command_id = $13)
+         FROM clockgrove.cognitive_events
+        WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+       ON CONFLICT (tenant_id, event_id) DO NOTHING`,
+      [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        draft.actorId,
+        draft.eventId,
+        draft.type,
+        draft.schemaVersion,
+        draft.simulationTime.toString(),
+        draft.privacyClass,
+        JSON.stringify(draft.payload),
+        draft.payloadHash,
+        authorization.principalId,
+        commandId,
+      ],
+    );
+    return { status: "recorded", episodeId: draft.eventId };
   }
 }
