@@ -51,6 +51,7 @@ export * from "./wake-triage-cases.js";
 export * from "./world-birth.js";
 export * from "./world-command.js";
 export * from "./world-continuation.js";
+export * from "./world-episodes.js";
 export * from "./world-mcp-admission.js";
 export * from "./world-perception.js";
 export * from "./world-provisioning.js";

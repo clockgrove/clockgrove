@@ -22,6 +22,9 @@ export const COGNITIVE_EVENT_SCHEMA_VERSION = 1;
 /** `PerceptionRecorded` carries a body from version 2. */
 export const PERCEPTION_RECORDED_SCHEMA_VERSION = 2;
 
+/** `EpisodeRecorded` carries a body from version 2. */
+export const EPISODE_RECORDED_SCHEMA_VERSION = 2;
+
 /** The privacy class of every cognitive event. */
 export const COGNITIVE_PRIVACY_CLASS = "private_cognition" satisfies PrivacyCategory;
 
@@ -41,9 +44,9 @@ export const COGNITIVE_EVENT_TYPES: readonly CognitiveEventType[] = Object.freez
 
 /** The schema version a cognitive event type is registered at. */
 export function cognitiveEventSchemaVersion(type: CognitiveEventType): number {
-  return type === "PerceptionRecorded"
-    ? PERCEPTION_RECORDED_SCHEMA_VERSION
-    : COGNITIVE_EVENT_SCHEMA_VERSION;
+  if (type === "PerceptionRecorded") return PERCEPTION_RECORDED_SCHEMA_VERSION;
+  if (type === "EpisodeRecorded") return EPISODE_RECORDED_SCHEMA_VERSION;
+  return COGNITIVE_EVENT_SCHEMA_VERSION;
 }
 
 export function isCognitiveEventType(type: string): type is CognitiveEventType {
@@ -244,12 +247,107 @@ function decodePerceived(
   });
 }
 
+/** Why an episode is salient: the versioned salience policy's score, threshold and reason. */
+export interface EpisodeSalience {
+  readonly policyVersion: string;
+  readonly score: number;
+  readonly threshold: number;
+  readonly reason: string;
+}
+
+/** Where the remembered experience happened. */
+export interface EpisodePlace {
+  readonly spaceId: string;
+  readonly regionIds: readonly string[];
+}
+
+/** The version-2 payload of `EpisodeRecorded`: an actor's attributed memory of one experience. */
+export interface EpisodeRecordedPayload {
+  readonly episodeId: string;
+  readonly provenance: CognitiveProvenance;
+  /** The episode's epistemic label. */
+  readonly label: CognitiveEpistemicLabel;
+  /** The actor's perceptions it rests on; each is a provenance source of kind `perception`. */
+  readonly perceptionIds: readonly string[];
+  /** The experienced journal event; a provenance source of kind `event`. */
+  readonly sourceEventId: string;
+  readonly sourceEventType: string;
+  readonly salience: EpisodeSalience;
+  readonly simulationTime: number;
+  readonly place: EpisodePlace;
+  /** The objects the episode asserts took part: the event's actor and target, as perceived. */
+  readonly participants: readonly string[];
+}
+
+/** Decodes a version-2 `EpisodeRecorded` payload; any breach throws `ContractDecodeError`. */
+export function decodeEpisodeRecorded(payload: unknown, path = "payload"): EpisodeRecordedPayload {
+  const input = record(payload, path);
+  exactKeys(
+    input,
+    [
+      "episodeId",
+      "provenance",
+      "label",
+      "perceptionIds",
+      "sourceEventId",
+      "sourceEventType",
+      "salience",
+      "simulationTime",
+      "place",
+      "participants",
+    ],
+    [],
+    path,
+  );
+  const provenance = decodeCognitiveProvenance(input.provenance, `${path}.provenance`);
+  const perceptionIds = array(input.perceptionIds, `${path}.perceptionIds`, string);
+  if (perceptionIds.length === 0)
+    throw new ContractDecodeError(`${path}.perceptionIds`, "expected a perception");
+  const cites = (kind: CognitiveSource["kind"], id: string) =>
+    provenance.sources.some((source) => source.kind === kind && source.id === id);
+  perceptionIds.forEach((id, index) => {
+    if (!cites("perception", id))
+      throw new ContractDecodeError(
+        `${path}.perceptionIds[${index}]`,
+        "expected a perception provenance source",
+      );
+  });
+  const sourceEventId = string(input.sourceEventId, `${path}.sourceEventId`);
+  if (!cites("event", sourceEventId))
+    throw new ContractDecodeError(`${path}.sourceEventId`, "expected an event provenance source");
+  const salience = record(input.salience, `${path}.salience`);
+  exactKeys(salience, ["policyVersion", "score", "threshold", "reason"], [], `${path}.salience`);
+  const place = record(input.place, `${path}.place`);
+  exactKeys(place, ["spaceId", "regionIds"], [], `${path}.place`);
+  return freeze({
+    episodeId: string(input.episodeId, `${path}.episodeId`),
+    provenance,
+    label: literal(input.label, COGNITIVE_EPISTEMIC_LABELS, `${path}.label`),
+    perceptionIds,
+    sourceEventId,
+    sourceEventType: string(input.sourceEventType, `${path}.sourceEventType`),
+    salience: freeze({
+      policyVersion: string(salience.policyVersion, `${path}.salience.policyVersion`),
+      score: nonNegativeInteger(salience.score, `${path}.salience.score`),
+      threshold: nonNegativeInteger(salience.threshold, `${path}.salience.threshold`),
+      reason: string(salience.reason, `${path}.salience.reason`),
+    }),
+    simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
+    place: freeze({
+      spaceId: string(place.spaceId, `${path}.place.spaceId`),
+      regionIds: array(place.regionIds, `${path}.place.regionIds`, string),
+    }),
+    participants: array(input.participants, `${path}.participants`, string),
+  });
+}
+
 export type CognitiveEventProblem = "cognitive-privacy-class" | "cognitive-provenance-missing";
 
 /**
  * The first contract rule a cognitive event breaks, or `undefined`: its class must be
  * `private_cognition`, and its payload must carry the type's subject ID and decodable provenance
- * owned by `actorId`. A version-2 `PerceptionRecorded` must also decode as its body.
+ * owned by `actorId`. A version-2 `PerceptionRecorded` or `EpisodeRecorded` must also decode as its
+ * body.
  */
 export function cognitiveEventProblem(event: {
   readonly type: CognitiveEventType;
@@ -270,6 +368,8 @@ export function cognitiveEventProblem(event: {
       event.schemaVersion === PERCEPTION_RECORDED_SCHEMA_VERSION
     )
       decodePerceptionRecorded(payload);
+    if (event.type === "EpisodeRecorded" && event.schemaVersion === EPISODE_RECORDED_SCHEMA_VERSION)
+      decodeEpisodeRecorded(payload);
   } catch (error) {
     if (error instanceof ContractDecodeError) return "cognitive-provenance-missing";
     throw error;

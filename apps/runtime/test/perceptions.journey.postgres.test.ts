@@ -1,11 +1,28 @@
-import type { WorldPartitionScope } from "@clockgrove/application";
+import { readFile } from "node:fs/promises";
+import {
+  computePayloadHash,
+  EpisodeRefusedError,
+  JOURNAL_EVENT_REGISTRY,
+  JournalRangeReader,
+  perceptionPolicyOf,
+  rebuildActorCognition,
+  type WorldPartitionScope,
+} from "@clockgrove/application";
 import {
   type CognitiveEventDraft,
   decodeConversationSession,
   decodeOpaqueId,
   decodePrivacyCeiling,
 } from "@clockgrove/contracts";
-import { PostgreSqlPerceptionStore } from "@clockgrove/persistence";
+import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import {
+  PostgreSqlArtifactStore,
+  PostgreSqlJournalRangeSource,
+  PostgreSqlPerceptionStore,
+  PostgreSqlSnapshotStore,
+  PostgreSqlWorldProvisioningStore,
+} from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { advanceCommand, connect } from "./world-fixture.js";
 import {
@@ -62,11 +79,49 @@ const fingerprint = (owner: NativeWorldOwner) =>
      FROM clockgrove.cognitive_events`,
   );
 
+/** The cognitive events of a `WHERE` clause, as the store's rows, in each actor's order. */
+async function storedDrafts(owner: NativeWorldOwner, where: string) {
+  return (
+    JSON.parse(
+      await owner.sql(
+        `SELECT coalesce(json_agg(json_build_object('commandId', command_id, 'actorId', actor_id,
+            'eventId', event_id, 'type', event_type, 'schemaVersion', schema_version,
+            'simulationTime', simulation_time::text, 'privacyClass', privacy_class,
+            'payloadHash', payload_hash, 'payload', payload) ORDER BY actor_id, actor_sequence), '[]')
+           FROM clockgrove.cognitive_events WHERE ${where}`,
+      ),
+    ) as { commandId: string; simulationTime: string }[]
+  ).map((row) => ({
+    commandId: row.commandId,
+    draft: { ...row, simulationTime: BigInt(row.simulationTime) } as unknown as CognitiveEventDraft,
+  }));
+}
+
+/** The world's system principal and the fixture partition, as the perception pass writes. */
+async function worldWriter(owner: NativeWorldOwner) {
+  const worldId = decodeOpaqueId(owner.scope.worldId, "WorldId");
+  const scope: WorldPartitionScope = {
+    tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
+    worldId,
+    timelineId: decodeOpaqueId(owner.scope.timelineId, "TimelineId"),
+    partitionId: decodeOpaqueId(
+      await owner.sql("SELECT partition_id FROM clockgrove.perception_cursors"),
+      "PartitionId",
+    ),
+  };
+  const authorization = {
+    tenantId: scope.tenantId,
+    principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
+    privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["public_scene"] }),
+  };
+  return { scope, authorization };
+}
+
 it.skipIf(!parent)(
   "records perceptions of the fixture world",
   () =>
     runNativeWorldOwnerProcess(FILE, "fixture/reference", {
-      timeoutMs: 240_000,
+      timeoutMs: 480_000,
       // The member configures the keeper's perception activation.
       prepare: async (fixture) => {
         const { truthOf } = await import("./world-fixture.js");
@@ -77,7 +132,7 @@ it.skipIf(!parent)(
         );
       },
     }),
-  300_000,
+  540_000,
 );
 it.skipIf(!parent)(
   "records none in the playground world",
@@ -170,39 +225,8 @@ fixtureIt(
       await settle(owner);
       expect(await fingerprint(owner)).toBe(before);
 
-      const drafts = async (commandId: string) =>
-        (
-          JSON.parse(
-            await owner.sql(
-              `SELECT coalesce(json_agg(json_build_object('commandId', command_id, 'actorId', actor_id,
-                  'eventId', event_id, 'type', event_type, 'schemaVersion', schema_version,
-                  'simulationTime', simulation_time::text, 'privacyClass', privacy_class,
-                  'payloadHash', payload_hash, 'payload', payload) ORDER BY actor_id, actor_sequence), '[]')
-                 FROM clockgrove.cognitive_events WHERE command_id = '${commandId}'`,
-            ),
-          ) as { commandId: string; simulationTime: string }[]
-        ).map((row) => ({
-          commandId: row.commandId,
-          draft: {
-            ...row,
-            simulationTime: BigInt(row.simulationTime),
-          } as unknown as CognitiveEventDraft,
-        }));
-      const worldId = decodeOpaqueId(owner.scope.worldId, "WorldId");
-      const scope: WorldPartitionScope = {
-        tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
-        worldId,
-        timelineId: decodeOpaqueId(owner.scope.timelineId, "TimelineId"),
-        partitionId: decodeOpaqueId(
-          await owner.sql("SELECT partition_id FROM clockgrove.perception_cursors"),
-          "PartitionId",
-        ),
-      };
-      const authorization = {
-        tenantId: scope.tenantId,
-        principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
-        privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["public_scene"] }),
-      };
+      const drafts = (commandId: string) => storedDrafts(owner, `command_id = '${commandId}'`);
+      const { scope, authorization } = await worldWriter(owner);
       const client = connect(owner.fixture.environment);
       try {
         const store = new PostgreSqlPerceptionStore(client);
@@ -386,6 +410,357 @@ fixtureIt(
           { timeout: 60_000 },
         )
         .toBe("t");
+    });
+  },
+  240_000,
+);
+
+// Issue 484 part 4: the perceptions that matter become attributed episodes.
+const KEEPER = "fixture.keeper";
+let meal = { perception: "", source: "" };
+
+/** A row's draft with its payload changed, its hash resealed and its event ID the episode's. */
+function variant(
+  row: { commandId: string; draft: CognitiveEventDraft },
+  change: (payload: Record<string, unknown>) => Record<string, unknown>,
+) {
+  const payload = change(structuredClone(row.draft.payload) as Record<string, unknown>);
+  const subject = (payload.episodeId ?? payload.perceptionId) as string;
+  return {
+    commandId: row.commandId,
+    draft: {
+      ...row.draft,
+      eventId: decodeOpaqueId(subject, "EventId"),
+      payload,
+      payloadHash: computePayloadHash(payload),
+    },
+  };
+}
+
+fixtureIt(
+  "forms one direct episode when the keeper eats from the snack dish, and none below the threshold",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      const ate = () =>
+        owner.sql(
+          `SELECT coalesce(min(event_id), '') FROM clockgrove.cognitive_events
+            WHERE actor_id = '${KEEPER}' AND event_type = 'PerceptionRecorded'
+              AND payload->>'sourceEventType' = 'resource.consumed'
+              AND payload->'perceived'->>'actorId' = '${KEEPER}'
+              AND payload->'perceived'->>'targetId' = 'fixture.snack-dish'`,
+        );
+      // The household fills the dish; the keeper grows hungry and eats.
+      let at = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
+      for (let step = 0; (await ate()) === "" && step < 40; step += 1) {
+        at += 21_600_000n;
+        const advanced = await owner.submit(advanceCommand(owner.world, `eat-${step}`, at, null));
+        expect(advanced.status).toBe(200);
+        await settle(owner);
+      }
+      const perception = await ate();
+      expect(perception).toMatch(/^perception:/u);
+      const source = await owner.sql(
+        `SELECT payload->>'sourceEventId' FROM clockgrove.cognitive_events WHERE event_id = '${perception}'`,
+      );
+      expect(
+        await owner.sql(`SELECT event_type FROM clockgrove.events WHERE event_id = '${source}'`),
+      ).toBe("resource.consumed");
+      meal = { perception, source };
+      const episodes = JSON.parse(
+        await owner.sql(
+          `SELECT coalesce(json_agg(payload ORDER BY actor_sequence), '[]') FROM clockgrove.cognitive_events
+            WHERE actor_id = '${KEEPER}' AND event_type = 'EpisodeRecorded' AND schema_version = 2
+              AND payload->>'sourceEventId' = '${source}'`,
+        ),
+      );
+      expect(episodes).toEqual([
+        expect.objectContaining({
+          label: "direct",
+          perceptionIds: [perception],
+          sourceEventId: source,
+          sourceEventType: "resource.consumed",
+          // resource.consumed weighs 3 and the eater, the event's actor, adds 2: 5, over 4.
+          salience: {
+            policyVersion: "clockgrove-salience@1",
+            score: 5,
+            threshold: 4,
+            reason: "participant",
+          },
+          participants: [KEEPER, "fixture.snack-dish"],
+          provenance: {
+            ownerActorId: KEEPER,
+            sources: [
+              { kind: "perception", id: perception, revision: expect.any(Number) },
+              { kind: "event", id: source, revision: expect.any(Number) },
+            ],
+            acquisition: "direct-perception",
+            epistemic: "direct",
+            policyVersion: "clockgrove-salience@1",
+            modelVersion: "none",
+          },
+        }),
+      ]);
+      // Below the threshold: walking (0, 2 for the walker) and watching another eat (3) form none.
+      expect(
+        await owner.sql(
+          `SELECT (SELECT count(*) > 0 FROM clockgrove.cognitive_events
+                    WHERE actor_id = '${KEEPER}' AND payload->>'sourceEventType' LIKE 'movement.%')
+             || '/' || (SELECT count(*) FROM clockgrove.cognitive_events p
+                    WHERE p.event_type = 'PerceptionRecorded'
+                      AND (p.payload->>'sourceEventType' LIKE 'movement.%' OR p.payload->>'reasonCode' NOT IN ('event-actor', 'direct-target'))
+                      AND EXISTS (SELECT 1 FROM clockgrove.cognitive_events e
+                                   WHERE e.event_type = 'EpisodeRecorded' AND e.payload->'perceptionIds' ? p.event_id))
+             || '/' || (SELECT bool_and((payload->'salience'->>'score')::int >= 4) FROM clockgrove.cognitive_events
+                    WHERE event_type = 'EpisodeRecorded')`,
+        ),
+      ).toBe("true/0/true");
+
+      // A second proposal for the same experience, as stored or under another ID, links to the first.
+      const { scope, authorization } = await worldWriter(owner);
+      const client = connect(owner.fixture.environment);
+      try {
+        const store = new PostgreSqlPerceptionStore(client);
+        const [stored] = await storedDrafts(
+          owner,
+          `event_type = 'EpisodeRecorded' AND payload->>'sourceEventId' = '${source}'`,
+        );
+        if (stored === undefined) throw new Error("episode missing");
+        const count = () => owner.sql("SELECT count(*) FROM clockgrove.cognitive_events");
+        const before = await count();
+        const linked = { status: "linked", episodeId: stored.draft.eventId };
+        expect(await store.proposeEpisode(authorization, scope, stored)).toEqual(linked);
+        expect(
+          await store.proposeEpisode(
+            authorization,
+            scope,
+            variant(stored, (payload) => ({ ...payload, episodeId: "episode:again" })),
+          ),
+        ).toEqual(linked);
+        expect(await count()).toBe(before);
+      } finally {
+        await client.close();
+      }
+    });
+  },
+  240_000,
+);
+
+fixtureIt(
+  "rebuilds the keeper's perceptions and episodes from the journal as they were recorded live",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      const { scope, authorization } = await worldWriter(owner);
+      const live = (await storedDrafts(owner, `actor_id = '${KEEPER}'`)).map(({ draft }) => draft);
+      expect(live.filter((draft) => draft.type === "EpisodeRecorded").length).toBeGreaterThan(0);
+      const [first] = live;
+      if (first === undefined) throw new Error("keeper perceived nothing");
+      const declared = (first.payload.provenance as { policyVersion: string }).policyVersion;
+      const at = declared.lastIndexOf("@");
+      const policy = perceptionPolicyOf([
+        {
+          id: declared.slice(0, at),
+          version: Number(declared.slice(at + 1)),
+          value: JSON.parse(
+            await readFile(
+              new URL(
+                "../../../worlds/fixture/reference/resources/policies/perception.json",
+                import.meta.url,
+              ),
+              "utf8",
+            ),
+          ),
+        },
+      ]);
+      if (policy === undefined) throw new Error("perception policy missing");
+      const client = connect(owner.fixture.environment);
+      try {
+        const rebuilt = await rebuildActorCognition(
+          authorization,
+          scope,
+          policy,
+          KEEPER,
+          BigInt(await owner.sql("SELECT covered_sequence FROM clockgrove.perception_cursors")),
+          {
+            snapshots: new PostgreSqlSnapshotStore(client),
+            artifacts: new PostgreSqlArtifactStore(client),
+            birth: new PostgreSqlWorldProvisioningStore(client),
+            decodeResource,
+            events: new JournalRangeReader(
+              new PostgreSqlJournalRangeSource(client, authorization),
+              JOURNAL_EVENT_REGISTRY,
+            ),
+          },
+        );
+        const shape = (draft: CognitiveEventDraft) => [
+          draft.eventId,
+          draft.type,
+          draft.schemaVersion,
+          draft.simulationTime,
+          draft.payloadHash,
+          draft.payload,
+        ];
+        expect(rebuilt.drafts.map(shape)).toEqual(live.map(shape));
+        expect(rebuilt.cognitionHash).toBe(
+          `sha256:${sha256Hex(canonicalBytes(live.map((draft) => [draft.eventId, draft.payloadHash])))}`,
+        );
+      } finally {
+        await client.close();
+      }
+    });
+  },
+  240_000,
+);
+
+fixtureIt(
+  "refuses an unsupported episode with a typed code and commits nothing",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      const { scope, authorization } = await worldWriter(owner);
+      const client = connect(owner.fixture.environment);
+      try {
+        const store = new PostgreSqlPerceptionStore(client);
+        const [episode] = await storedDrafts(
+          owner,
+          `event_type = 'EpisodeRecorded' AND payload->>'sourceEventId' = '${meal.source}'`,
+        );
+        const [perceived] = await storedDrafts(owner, `event_id = '${meal.perception}'`);
+        if (episode === undefined || perceived === undefined) throw new Error("meal missing");
+        // The keeper is told of the meal: a hearsay perception it holds.
+        const told = variant(perceived, (payload) => ({
+          ...payload,
+          perceptionId: "perception:told",
+          provenance: {
+            ...(payload.provenance as object),
+            acquisition: "testimony",
+            epistemic: "hearsay",
+          },
+        }));
+        const cursor = BigInt(
+          await owner.sql("SELECT covered_sequence FROM clockgrove.perception_cursors"),
+        );
+        expect(await store.record(authorization, scope, cursor, cursor, [told])).toBe("recorded");
+        const other = await owner.sql(
+          `SELECT min(event_id) FROM clockgrove.cognitive_events
+            WHERE actor_id = 'fixture.companion' AND event_type = 'PerceptionRecorded'`,
+        );
+        const citing = (perceptionId: string) => (payload: Record<string, unknown>) => ({
+          ...payload,
+          episodeId: `episode:citing-${perceptionId}`,
+          perceptionIds: [perceptionId],
+          provenance: {
+            ...(payload.provenance as object),
+            sources: [
+              { kind: "perception", id: perceptionId, revision: 1 },
+              { kind: "event", id: meal.source, revision: 1 },
+            ],
+          },
+        });
+        const asserting = (change: object) => (payload: Record<string, unknown>) => ({
+          ...payload,
+          episodeId: "episode:asserting",
+          ...change,
+        });
+        const place = episode.draft.payload.place as { spaceId: string; regionIds: string[] };
+        const time = episode.draft.payload.simulationTime as number;
+        type Source = { kind: string; id: string; revision: number };
+        const sources = (episode.draft.payload.provenance as { sources: Source[] }).sources;
+        // Cites through its provenance as well as its perceptionIds: an extra source is checked too.
+        const sourcing =
+          (extra: Source, perceptionIds?: string[]) => (payload: Record<string, unknown>) => ({
+            ...payload,
+            episodeId: `episode:sourcing-${extra.id}`,
+            ...(perceptionIds === undefined ? {} : { perceptionIds }),
+            provenance: { ...(payload.provenance as object), sources: [...sources, extra] },
+          });
+        // A perception the keeper holds of another event, below the salience threshold.
+        const [low] = await storedDrafts(
+          owner,
+          `actor_id = '${KEEPER}' AND event_type = 'PerceptionRecorded' AND payload ? 'perceived'
+             AND payload->>'sourceEventId' <> '${meal.source}'
+             AND NOT EXISTS (SELECT 1 FROM clockgrove.cognitive_events e
+                              WHERE e.event_type = 'EpisodeRecorded'
+                                AND e.payload->'perceptionIds' ? cognitive_events.event_id)`,
+        );
+        if (low === undefined) throw new Error("no unremembered perception");
+        const lowBody = low.draft.payload as {
+          perceptionId: string;
+          sourceEventId: string;
+          sourceEventType: string;
+          sourceRevision: number;
+          perceived: { simulationTime: number; spaceId: string; regionIds: string[] };
+        };
+        const ofLow = (payload: Record<string, unknown>) => ({
+          ...payload,
+          episodeId: "episode:low",
+          perceptionIds: [lowBody.perceptionId],
+          sourceEventId: lowBody.sourceEventId,
+          sourceEventType: lowBody.sourceEventType,
+          simulationTime: lowBody.perceived.simulationTime,
+          place: { spaceId: lowBody.perceived.spaceId, regionIds: lowBody.perceived.regionIds },
+          participants: [],
+          provenance: {
+            ...(payload.provenance as object),
+            sources: [
+              { kind: "perception", id: lowBody.perceptionId, revision: lowBody.sourceRevision },
+              { kind: "event", id: lowBody.sourceEventId, revision: lowBody.sourceRevision },
+            ],
+          },
+        });
+        const salience = episode.draft.payload.salience as Record<string, unknown>;
+        const refusals = {
+          "episode-perception-not-held": [
+            citing(other),
+            citing("perception:never"),
+            sourcing({ kind: "perception", id: other, revision: 1 }),
+            sourcing({ kind: "perception", id: "perception:never", revision: 1 }),
+            sourcing({ kind: "perception", id: "perception:told", revision: 1 }),
+          ],
+          "episode-direct-unsupported": [
+            citing("perception:told"),
+            sourcing({ kind: "perception", id: "perception:told", revision: 1 }, [
+              meal.perception,
+              "perception:told",
+            ]),
+          ],
+          "episode-assertion-unsupported": [
+            asserting({ participants: [KEEPER, "fixture.snack-dish", "fixture.companion"] }),
+            asserting({ place: { ...place, spaceId: "fixture.elsewhere" } }),
+            asserting({ place: { ...place, regionIds: [...place.regionIds, "nowhere"] } }),
+            asserting({ simulationTime: time + 1 }),
+            asserting({ sourceEventType: "resource.offered" }),
+            sourcing({ kind: "event", id: lowBody.sourceEventId, revision: 1 }),
+            // Two held perceptions of different events: neither supports the other's experience.
+            sourcing({ kind: "perception", id: lowBody.perceptionId, revision: 1 }, [
+              meal.perception,
+              lowBody.perceptionId,
+            ]),
+          ],
+          "episode-salience-unsupported": [
+            asserting({ salience: { ...salience, score: 99 } }),
+            asserting({ salience: { ...salience, reason: "witness" } }),
+            asserting({ salience: { ...salience, threshold: 0 } }),
+            ofLow,
+          ],
+        };
+        const before = await owner.sql(
+          "SELECT count(*) || '/' || max(actor_sequence) FROM clockgrove.cognitive_events",
+        );
+        for (const [code, changes] of Object.entries(refusals))
+          for (const change of changes) {
+            const refused = await store
+              .proposeEpisode(authorization, scope, variant(episode, change))
+              .catch((error: unknown) => error);
+            expect(refused).toBeInstanceOf(EpisodeRefusedError);
+            expect((refused as EpisodeRefusedError).code).toBe(code);
+          }
+        expect(
+          await owner.sql(
+            "SELECT count(*) || '/' || max(actor_sequence) FROM clockgrove.cognitive_events",
+          ),
+        ).toBe(before);
+      } finally {
+        await client.close();
+      }
     });
   },
   240_000,

@@ -1,6 +1,7 @@
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
   computePayloadHash,
+  EpisodeRefusedError,
   JOURNAL_EVENT_REGISTRY,
   JournalDraftRefusedError,
   VerifiedJournal,
@@ -93,6 +94,17 @@ describe("PostgreSqlCognitiveJournal", () => {
           "SELECT string_agg(DISTINCT principal_id || '/' || authority_decision_id, ',') FROM clockgrove.cognitive_events",
         ),
       ).toBe("principal-j-a/authority-cognition-cause");
+
+      // A version-2 episode is refused on this path by its route: only the perception store, which
+      // validates it against the actor's perceptions, writes one.
+      const episode = draft("episode", {
+        type: "EpisodeRecorded",
+        eventId: "event-episode",
+      } as never);
+      const routed = await journal.append(owner, scope, cause, [episode]).catch((e: unknown) => e);
+      expect(routed).toBeInstanceOf(EpisodeRefusedError);
+      expect((routed as EpisodeRefusedError).code).toBe("episode-route");
+      expect(await ids()).toEqual(["event-one", "event-two"]);
 
       const { modelVersion: _omitted, ...incomplete } = provenance;
       const refusals = [

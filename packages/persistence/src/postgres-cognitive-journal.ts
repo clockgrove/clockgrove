@@ -1,6 +1,11 @@
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
-import { JOURNAL_EVENT_REGISTRY, verifyCognitiveEvents } from "@clockgrove/application";
+import {
+  EpisodeRefusedError,
+  JOURNAL_EVENT_REGISTRY,
+  verifyCognitiveEvents,
+} from "@clockgrove/application";
 import type { CognitiveEventDraft, CognitiveEventType } from "@clockgrove/contracts";
+import { EPISODE_RECORDED_SCHEMA_VERSION } from "@clockgrove/contracts";
 
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
@@ -83,13 +88,26 @@ function decode(row: Row): StoredCognitiveEvent {
 export class PostgreSqlCognitiveJournal {
   constructor(private readonly client: PostgreSqlClient) {}
 
-  /** Appends the batch at each actor's next sequence, all or nothing; a refused batch opens no transaction. */
+  /**
+   * Appends the batch at each actor's next sequence, all or nothing; a refused batch opens no
+   * transaction. A version-2 `EpisodeRecorded` is refused here (`EpisodeRefusedError`, code
+   * `episode-route`): an episode is written only through `PostgreSqlPerceptionStore`, which validates
+   * it against the perceptions its actor holds and links a repeated experience to the first.
+   */
   async append(
     authorization: RuntimeAuthorizationContext,
     scope: CognitiveJournalScope,
     cause: CognitiveAppendCause,
     drafts: readonly CognitiveEventDraft[],
   ): Promise<readonly AppendedCognitiveEvent[]> {
+    if (
+      drafts.some(
+        (draft) =>
+          draft.type === "EpisodeRecorded" &&
+          draft.schemaVersion === EPISODE_RECORDED_SCHEMA_VERSION,
+      )
+    )
+      throw new EpisodeRefusedError("episode-route");
     verifyCognitiveEvents(drafts, JOURNAL_EVENT_REGISTRY);
     return withClientTransaction(this.client, { authorization }, async () => {
       const appended: AppendedCognitiveEvent[] = [];
