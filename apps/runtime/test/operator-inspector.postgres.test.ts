@@ -1,4 +1,5 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
+import { COGNITIVE_EVENT_TYPES } from "@clockgrove/contracts";
 import { describe, expect, it } from "vitest";
 import type { RuntimeStateView } from "../src/inspector.js";
 import { advanceCommand } from "./world-fixture.js";
@@ -272,7 +273,7 @@ describe("runtime-state inspector and operator actions", () => {
         // cognition) is absent from the window, and a replay across it is unavailable as a gap.
         type Page = {
           journalHead: string;
-          events: { eventId: string; partitionSequence: string }[];
+          events: { eventId: string; type: string; partitionSequence: string }[];
           replay?: { status: string; to: string; reason?: string; matchesLive?: boolean };
         };
         const page = async (extra: Record<string, string>) => {
@@ -287,9 +288,31 @@ describe("runtime-state inspector and operator actions", () => {
         const covered = await sql(
           `SELECT covered_head_sequence::text FROM clockgrove.partition_states WHERE partition_id='${partitionId}'`,
         );
+        // Issue 483: the world holds a private cognitive event on an actor's cognitive stream. An
+        // operator without private_cognition still replays the head to the live hash and lists none.
+        const provenance = JSON.stringify({
+          ownerActorId: "actor-private",
+          sources: [{ kind: "event", id: "event-source", revision: 1 }],
+          acquisition: "direct-perception",
+          epistemic: "direct",
+          policyVersion: "policy-1",
+          modelVersion: "none",
+        });
+        expect(
+          await sql(
+            `WITH inserted AS (INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash) VALUES ('${scope.tenantId}', '${scope.worldId}', '${scope.timelineId}', 'actor-private', 1, 'event-private-perception', 'PerceptionRecorded', 1, 0, 'private_cognition', jsonb_build_object('perceptionId', 'perception-1', 'provenance', '${provenance}'::jsonb), 'sha256:x') RETURNING event_id) SELECT event_id FROM inserted`,
+          ),
+        ).toBe("event-private-perception");
         const visible = await page({ replayTo: covered });
         expect(visible.replay?.status).toBe("replayed");
         expect(visible.replay?.matchesLive).toBe(true);
+        expect(
+          visible.events.filter(
+            (event) =>
+              event.eventId === "event-private-perception" ||
+              (COGNITIVE_EVENT_TYPES as readonly string[]).includes(event.type),
+          ),
+        ).toEqual([]);
         expect(visible.events.map((event) => event.partitionSequence)).toContain("2");
         const hidden = await sql(
           `UPDATE clockgrove.events SET privacy_class='private_cognition' WHERE partition_id='${partitionId}' AND partition_sequence=2 RETURNING event_id`,
