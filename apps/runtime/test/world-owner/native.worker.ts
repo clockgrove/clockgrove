@@ -682,6 +682,26 @@ export class SpaceDO extends ProductionSpaceDO {
   async sceneHeldTest() {
     return { held: this.sceneReadHeld };
   }
+  private perceptionFault = false;
+  private perceptionsStarted = 0;
+  private perceptionsSettled = 0;
+  async perceptionFaultTest(on: boolean) {
+    this.perceptionFault = on;
+    return { fault: on };
+  }
+  /** Awaits every scheduled pass, then reports how many started and settled. */
+  async perceptionPassesTest() {
+    await this.settledPerceptions();
+    return { started: this.perceptionsStarted, settled: this.perceptionsSettled };
+  }
+  protected override async perceptionPass() {
+    this.perceptionsStarted += 1;
+    try {
+      if (this.perceptionFault) throw new TypeError("native perception fault");
+    } finally {
+      this.perceptionsSettled += 1;
+    }
+  }
   private sceneReads = 0;
   async sceneReadsTest() {
     return { reads: this.sceneReads };
@@ -1094,6 +1114,8 @@ export default {
       pathname === "/scene/release" ||
       pathname === "/scene/held" ||
       pathname === "/scene/reads" ||
+      pathname === "/scene/perception-fault" ||
+      pathname === "/scene/perception-passes" ||
       pathname === "/scene/storage" ||
       pathname === "/scene/restore"
     ) {
@@ -1113,6 +1135,12 @@ export default {
       if (pathname === "/scene/storage") return Response.json(await space.sceneStorageTest());
       if (pathname === "/scene/hold")
         return Response.json(await space.sceneHoldTest(url.searchParams.get("fail") === "true"));
+      if (pathname === "/scene/perception-fault")
+        return Response.json(
+          await space.perceptionFaultTest(url.searchParams.get("on") === "true"),
+        );
+      if (pathname === "/scene/perception-passes")
+        return Response.json(await space.perceptionPassesTest());
       if (pathname === "/scene/release") return Response.json(await space.sceneReleaseTest());
       if (pathname === "/scene/held") return Response.json(await space.sceneHeldTest());
       if (pathname === "/scene/reads") return Response.json(await space.sceneReadsTest());

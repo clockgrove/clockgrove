@@ -10,6 +10,7 @@ import {
   type ActorActivation,
   type ActorCommandPolicy,
   type ActorReplyShadowRecord,
+  type JournalExecuteResult,
   AuthenticationRefusedError,
   AuthorizationRefusedError,
   CAPABILITY_REGISTRY,
@@ -119,10 +120,12 @@ import {
 } from "./actor-model.js";
 import {
   activationHintNotifier,
+  composeArtifactStore,
   composeConversations,
   composeRuntime,
   perceiveListing,
   perceiveScene,
+  queueFailureClass,
   type RuntimeEnvironment,
   readSelfResults,
   reconcileWorldCatchUp,
@@ -137,6 +140,8 @@ import {
   withWakeTriageClient,
   worldReactionNotifier,
 } from "./cloudflare-entry.js";
+import { withHyperdrivePostgreSqlClient } from "./hyperdrive-postgres.js";
+import { recordCommittedPerceptions } from "./perceptions.js";
 import { analyticsEngineMetrics } from "./cloudflare-metrics.js";
 import {
   CONVERSATION_REFUSAL_STATUS,
@@ -1067,9 +1072,53 @@ export class SpaceDO extends OwnerAdapter {
       await Promise.allSettled([
         worldReactionNotifier(this.environment, waitUntil).notify(result),
         activationHintNotifier(this.environment, waitUntil).notify(result),
+        this.schedulePerceptionPass(result),
       ]);
     },
   };
+
+  #perceptions: Promise<void> = Promise.resolve();
+  /**
+   * Passes run one after another per owner, scheduled with `waitUntil` and never awaited by the
+   * command. A failed pass is logged by class and the chain goes on; the cursor stays where it was
+   * and the next pass records the gap.
+   */
+  private async schedulePerceptionPass(result: JournalExecuteResult): Promise<void> {
+    if (result.perceptions === undefined || result.outcome === "rejected") return;
+    const first = result.events[0];
+    if (first === undefined) return;
+    const pass = async () => {
+      try {
+        await this.perceptionPass();
+        await withHyperdrivePostgreSqlClient(
+          this.environment.HYPERDRIVE?.connectionString ?? "",
+          (client) =>
+            recordCommittedPerceptions(
+              client,
+              composeArtifactStore(this.environment, client),
+              result,
+            ),
+        );
+      } catch (error) {
+        this.logger.log(
+          runtimeLogRecord("warn", "perception_pass_failed", {
+            tenantId: first.tenantId,
+            worldId: first.worldId,
+            timelineId: first.timelineId,
+            failureClass: queueFailureClass(error),
+          }),
+        );
+      }
+    };
+    this.#perceptions = this.#perceptions.then(pass);
+    this.state.waitUntil(this.#perceptions);
+  }
+  /** Runs before each perception pass; production has nothing to do, a test owner injects faults. */
+  protected async perceptionPass(): Promise<void> {}
+  /** Resolves once every pass scheduled so far has settled. */
+  protected settledPerceptions(): Promise<void> {
+    return this.#perceptions;
+  }
 
   /** The physical lane (§8): every SpaceDO operation that touches the partition is admitted here. */
   private readonly mailbox = new OwnerMailbox({

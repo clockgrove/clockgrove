@@ -557,6 +557,10 @@ Durable Object names use a versioned, length-framed SHA-256 digest over opaque c
 requests carry explicit routing and authority epochs. The Worker authenticates through the trusted
 composition boundary; decoded request or Queue data never becomes trusted merely by decoding.
 
+### Perceptions
+
+A world whose pack installs a perception policy has each committed command's perceptions recorded by a post-commit pass. The kernel step computes the drafts with the command; after the commit the space owner schedules the pass with `waitUntil`, never awaited by the command, and passes run one after another per owner on their own connection as the world's system principal. The pass records the drafts only when the partition's perception cursor stands just before the command's first event, and advances the cursor in the same transaction. A failed pass logs one `perception_pass_failed` record (opaque tenant, world and timeline IDs and `failureClass`, never payload text) and leaves the cursor where it was; the next pass finds the gap, replays the partition from the cursor (one page per pass), and records what was missed. A lost pass therefore costs latency only.
+
 ### Route-name version policy
 
 `stableRuntimeRouteName` (`apps/runtime/src/routing.ts`) names a `world`, `space` or `actor-agent`
@@ -1009,6 +1013,7 @@ removed or changes meaning, so queries can tell record shapes apart. Filter Work
 | `world_reactions_publication_failed` | the hint or cron publication sweep, per publication it settles `failed` permanently (`too_large`): an alert | `tenantId`, `worldId`, `timelineId`, `messageId`, `channel`, `attempt`, failure class, `disposition: awaiting-repair` |
 | `world_reactions_sweep_failed` | the hint or cron publication sweep, per failed principal | `channel`, `trigger`, failure class, `disposition: recovered-by-cron` |
 | `activation_hint_failed` | the post-commit activation hint, per failed pass over a world timeline | `tenantId`, `worldId`, `timelineId`, failure class, `disposition: recovered-by-poll` |
+| `perception_pass_failed` | the post-commit perception pass, per failed pass over a partition | `tenantId`, `worldId`, `timelineId`, failure class; the cursor stays and the next pass records the gap |
 | `world_provisioning_reconcile_failed` | the cron provisioning reconcile, per failed case | `tenantId`, `runId`, failure class, `disposition: retried-by-cron` |
 | `world_catch_up_reconcile_failed` | the cron catch-up reconcile, per failed case | scope, `runId`, failure class, `disposition: retried-by-cron` |
 | `partition_replay_verification_failed` | the cron snapshot sweep, per mismatch or typed integrity error | `tenantId`, `worldId`, `timelineId`, `partitionId`; `failureClass: integrity`, `integrityCheck`, `disposition: reported-not-repaired`, error for a typed error |
