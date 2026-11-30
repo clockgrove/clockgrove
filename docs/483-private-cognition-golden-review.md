@@ -33,4 +33,6 @@ Every command, event, decision trace, selected action, final state (which still 
 | walk-out-of-den | [worlds/fixture/reference/goldens/walk-out-of-den.json](../worlds/fixture/reference/goldens/walk-out-of-den.json) | State hashes only (see above); bundle hashes recomputed. |
 | weathered-rock (playground) | [worlds/playground/goldens/weathered-rock.json](../worlds/playground/goldens/weathered-rock.json) | State hashes only (see above); bundle hashes recomputed. |
 
-Outside the goldens, a partition state written before this change keeps the whole-state hash it recorded until its next command (migration 0089 rewrites no row); readers accept it in that form (`worldStateHashMatches`). The wave-2 prior-release fixture replays to its recorded hash as before.
+Outside the goldens, the decision-shadow journey's final state hash of a reference-fixture day (`packages/simulator/test/decision-shadow.journey.test.ts`) becomes `bc02a713a91198a92b54e705d43d0d27b96d31168b122d5155c595f1621c073a` (formerly `8134921563bfcc1e5251231833e6077bf97b9c5bfa558e7c5cad0d5dc1697321`, issue 267): it is now the hash of the physical state. Its replay still matches and every other assertion is unchanged, none widened.
+
+A partition state written before this change keeps the whole-state hash it recorded until its next command (migration 0089 rewrites no row); readers accept it in that form (`worldStateHashMatches`). The wave-2 prior-release fixture replays to its recorded hash as before.
