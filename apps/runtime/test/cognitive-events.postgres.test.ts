@@ -24,9 +24,19 @@ const provenance = {
 };
 
 function draft(name: string, overrides: Partial<CognitiveEventDraft> = {}, prov = provenance) {
-  const payload = { perceptionId: name, provenance: prov };
+  const payload = {
+    perceptionId: name,
+    provenance: prov,
+    sourceEventId: "event-source",
+    sourceEventType: "ActorMoved",
+    sourceRevision: 1,
+    reasonCode: "space-contents",
+    detailLevel: "none",
+    modality: "sight",
+    resolverVersion: "clockgrove-audience-resolver@3",
+  };
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     eventId: `event-${name}`,
     type: "PerceptionRecorded",
     actorId,

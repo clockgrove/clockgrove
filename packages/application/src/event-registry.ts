@@ -1,6 +1,6 @@
 import {
-  COGNITIVE_EVENT_SCHEMA_VERSION,
   COGNITIVE_EVENT_TYPES,
+  cognitiveEventSchemaVersion,
   createEventTypeRegistry,
   isCognitiveEventType,
 } from "@clockgrove/contracts";
@@ -43,7 +43,10 @@ export const JOURNAL_EVENT_REGISTRY = createEventTypeRegistry([
     CLOCK_POLICY_CHANGED,
     ...WORLD_KERNEL_EVENT_TYPES,
   ].map((type) => ({ type, schemaVersion: 2 })),
-  ...COGNITIVE_EVENT_TYPES.map((type) => ({ type, schemaVersion: COGNITIVE_EVENT_SCHEMA_VERSION })),
+  ...COGNITIVE_EVENT_TYPES.map((type) => ({
+    type,
+    schemaVersion: cognitiveEventSchemaVersion(type),
+  })),
 ]);
 
 /**

@@ -2,7 +2,7 @@
 
 **Status:** Wave 6 contract freeze (issue 483; Wave 6 §2 amendment, §3, §16, §19)  
 **Package:** `@clockgrove/contracts` (`packages/contracts/src/cognitive-events.ts`)  
-**Schema version:** 1 for every cognitive event type  
+**Schema version:** 1 for every cognitive event type except `PerceptionRecorded`, which is 2  
 **Privacy class:** `private_cognition`, the only class a cognitive event may carry
 
 ## Purpose and boundary
@@ -13,16 +13,16 @@ This document freezes the contract that later Wave 6 Objectives build on (§16).
 
 ## Event types
 
-The journal's event registry (`JOURNAL_EVENT_REGISTRY`, `packages/application/src/event-registry.ts`) holds exactly these cognitive types, each at schema version 1:
+The journal's event registry (`JOURNAL_EVENT_REGISTRY`, `packages/application/src/event-registry.ts`) holds exactly these cognitive types, each at schema version 1 except `PerceptionRecorded`, which is at 2:
 
 | Type | Records | Subject member | Schema version | Privacy class |
 |---|---|---|---|---|
-| `PerceptionRecorded` | What the actor was able to observe, hear or receive | `perceptionId` | 1 | `private_cognition` |
+| `PerceptionRecorded` | What the actor was able to observe, hear or receive | `perceptionId` | 2 | `private_cognition` |
 | `EpisodeRecorded` | The actor's attributed memory of an experience | `episodeId` | 1 | `private_cognition` |
 | `EvidenceReferenced` | A typed reference from a belief to the evidence it rests on | `evidenceId` | 1 | `private_cognition` |
 | `BeliefRevised` | A revision of the actor's confidence or context for a proposition | `beliefId` | 1 | `private_cognition` |
 
-A payload carries `provenance` (below) and the type's subject member, a non-empty opaque ID. A producing Objective declares any further body members in a later schema version of its type. The registry pairs each type with its version, so an older reader refuses a newer version instead of misreading it.
+A payload carries `provenance` (below) and the type's subject member, a non-empty opaque ID. A producing Objective declares any further body members in a later schema version of its type; `PerceptionRecorded` version 2 is the first. The registry pairs each type with its version, so an older reader refuses a newer version instead of misreading it.
 
 `JOURNAL_EVENT_TYPES`, the list an actor may subscribe to, leaves the cognitive types out. Private cognition is never broadcast.
 
@@ -40,6 +40,25 @@ A payload carries `provenance` (below) and the type's subject member, a non-empt
 | `modelVersion` | The version of the model that proposed it, or `none` for a deterministic step |
 
 `decodeCognitiveProvenance` decodes it. `cognitiveEventProblem` names the first rule an event breaks.
+
+## PerceptionRecorded body (version 2)
+
+The payload has exactly these members, all JSON-stable:
+
+| Member | Meaning |
+|---|---|
+| `perceptionId` | The subject, a non-empty opaque ID |
+| `provenance` | As above |
+| `sourceEventId` | The perceived journal event. It equals the `id` of a provenance source of kind `event`. |
+| `sourceEventType` | The perceived event's type |
+| `sourceRevision` | The world revision that event produced, a non-negative integer. It equals that source's `revision`. |
+| `reasonCode` | The audience resolver's reason code, such as `space-contents`, `direct-target` or `inattentive` |
+| `detailLevel` | `full`, `reduced` or `none` |
+| `modality` | `sight`, `sound`, `smell`, `touch`, `social`, `system` or `interpreted` |
+| `resolverVersion` | The resolver version, such as `clockgrove-audience-resolver@3` |
+| `perceived` | Present exactly when `detailLevel` is not `none`: `simulationTime` (non-negative integer), `spaceId` and `regionIds`. At `full` it also carries `actorId` and `targetId`, each only when the event has one. At `reduced` both are absent. |
+
+`decodePerceptionRecorded` decodes it, and a malformed version-2 body is refused as `cognitive-provenance-missing`. The world's own system principal records perceptions after a world command commits; see the runtime runbook.
 
 ## Storage: the actor's cognitive stream
 
