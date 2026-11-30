@@ -21,6 +21,7 @@ export * from "./postgres-approved-effects.js";
 export * from "./postgres-artifacts.js";
 export * from "./postgres-catch-up-workflows.js";
 export * from "./postgres-clock-admissions.js";
+export * from "./postgres-cognitive-journal.js";
 export * from "./postgres-conversations.js";
 export * from "./postgres-deliveries.js";
 export * from "./postgres-dispatches.js";

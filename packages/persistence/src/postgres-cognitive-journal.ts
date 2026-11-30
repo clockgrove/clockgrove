@@ -1,0 +1,138 @@
+import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import { JOURNAL_EVENT_REGISTRY, verifyCognitiveEvents } from "@clockgrove/application";
+import type { CognitiveEventDraft, CognitiveEventType } from "@clockgrove/contracts";
+
+import type { PostgreSqlClient } from "./postgres-transaction.js";
+import { withClientTransaction } from "./postgres-transaction.js";
+
+type Row = Readonly<Record<string, unknown>>;
+
+export interface CognitiveJournalScope {
+  readonly tenantId: string;
+  readonly worldId: string;
+  readonly timelineId: string;
+}
+
+export interface AppendedCognitiveEvent {
+  readonly eventId: string;
+  readonly actorId: string;
+  readonly actorSequence: bigint;
+}
+
+export interface StoredCognitiveEvent extends AppendedCognitiveEvent {
+  readonly type: CognitiveEventType;
+  readonly schemaVersion: number;
+  readonly simulationTime: bigint;
+  readonly privacyClass: string;
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly payloadHash: string;
+}
+
+function text(row: Row, key: string): string {
+  const value = row[key];
+  if (typeof value !== "string") throw new TypeError(`PostgreSQL returned a malformed ${key}`);
+  return value;
+}
+
+function decode(row: Row): StoredCognitiveEvent {
+  const payload = row.payload;
+  const schemaVersion = row.schema_version;
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+    throw new TypeError("PostgreSQL returned a malformed payload");
+  }
+  if (typeof schemaVersion !== "number") {
+    throw new TypeError("PostgreSQL returned a malformed schema_version");
+  }
+  return {
+    eventId: text(row, "event_id"),
+    actorId: text(row, "actor_id"),
+    actorSequence: BigInt(text(row, "actor_sequence")),
+    type: text(row, "event_type") as CognitiveEventType,
+    schemaVersion,
+    simulationTime: BigInt(text(row, "simulation_time")),
+    privacyClass: text(row, "privacy_class"),
+    payload: payload as Readonly<Record<string, unknown>>,
+    payloadHash: text(row, "payload_hash"),
+  };
+}
+
+/**
+ * The private cognitive journal over `clockgrove.cognitive_events` (migration 0088): append-only
+ * streams per actor, written and read under RLS in the caller's authorized transaction. Only opaque
+ * IDs leave this class; payloads are never logged.
+ */
+export class PostgreSqlCognitiveJournal {
+  constructor(private readonly client: PostgreSqlClient) {}
+
+  /** Appends the batch at each actor's next sequence, all or nothing; a refused batch opens no transaction. */
+  async append(
+    authorization: RuntimeAuthorizationContext,
+    scope: CognitiveJournalScope,
+    drafts: readonly CognitiveEventDraft[],
+  ): Promise<readonly AppendedCognitiveEvent[]> {
+    verifyCognitiveEvents(drafts, JOURNAL_EVENT_REGISTRY);
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const appended: AppendedCognitiveEvent[] = [];
+      const locked = new Set<string>();
+      for (const draft of drafts) {
+        if (!locked.has(draft.actorId)) {
+          locked.add(draft.actorId);
+          await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+            `cognitive:${scope.tenantId}:${scope.worldId}:${scope.timelineId}:${draft.actorId}`,
+          ]);
+        }
+        const result = await this.client.query(
+          `INSERT INTO clockgrove.cognitive_events (
+             tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type,
+             schema_version, simulation_time, privacy_class, payload, payload_hash)
+           SELECT $1, $2, $3, $4, coalesce(max(actor_sequence), 0) + 1, $5, $6, $7, $8::bigint, $9,
+                  $10::jsonb, $11
+             FROM clockgrove.cognitive_events
+            WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+           RETURNING event_id, actor_id, actor_sequence::text AS actor_sequence`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            draft.actorId,
+            draft.eventId,
+            draft.type,
+            draft.schemaVersion,
+            draft.simulationTime.toString(),
+            draft.privacyClass,
+            JSON.stringify(draft.payload),
+            draft.payloadHash,
+          ],
+        );
+        const row = result.rows[0] as Row | undefined;
+        if (row === undefined) throw new TypeError("PostgreSQL stored no cognitive event");
+        appended.push({
+          eventId: text(row, "event_id"),
+          actorId: text(row, "actor_id"),
+          actorSequence: BigInt(text(row, "actor_sequence")),
+        });
+      }
+      return appended;
+    });
+  }
+
+  /** The actor's events in sequence order that the caller's ceiling admits. */
+  async readActor(
+    authorization: RuntimeAuthorizationContext,
+    scope: CognitiveJournalScope,
+    actorId: string,
+  ): Promise<readonly StoredCognitiveEvent[]> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT event_id, actor_id, actor_sequence::text AS actor_sequence, event_type,
+                schema_version, simulation_time::text AS simulation_time, privacy_class, payload,
+                payload_hash
+           FROM clockgrove.cognitive_events
+          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+          ORDER BY cognitive_events.actor_sequence`,
+        [scope.tenantId, scope.worldId, scope.timelineId, actorId],
+      );
+      return result.rows.map((row) => decode(row as Row));
+    });
+  }
+}
