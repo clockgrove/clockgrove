@@ -39,8 +39,12 @@ describe("durable clock admission", () => {
           try {
             const migrations = new URL("../../../db/migrations/", import.meta.url);
             for (const name of await readdir(migrations)) {
-              // Birth reads the 0025 Workflow link; no other column of 0016+ is needed.
-              if (name.endsWith(".sql") && (name < "0016" || name.startsWith("0025_"))) {
+              // Birth reads the 0025 Workflow link and writes the partition's 0089 private
+              // cognition record; no other table or column of 0016+ is needed.
+              if (
+                name.endsWith(".sql") &&
+                (name < "0016" || name.startsWith("0025_") || name.startsWith("0089_"))
+              ) {
                 await copyFile(new URL(name, migrations), join(directory, name));
               }
             }

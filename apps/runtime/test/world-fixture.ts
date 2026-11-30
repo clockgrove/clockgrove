@@ -416,14 +416,18 @@ export function pureStep(
 }
 
 /**
- * The state hash the runtime records: of the physical state, without private cognition. The
- * cognition key is dropped here, not by `physicalWorldState`, so the expected side of a test does
- * not share the code under test.
+ * What a reader without `private_cognition` sees of a model state: the state without its actors'
+ * scripted cognition (issue 483). The key is dropped here, not by `physicalWorldState`, so the
+ * expected side of a test does not share the code under test.
  */
-export const stateHash = (state: WorldState): Promise<string> => {
+export function publicState(state: WorldState): WorldState {
   const { scriptedCognition: _private, ...physical } = state;
-  return sha256Hex(canonicalBytes(physical));
-};
+  return physical;
+}
+
+/** The state hash the runtime records: of the physical state, without private cognition. */
+export const stateHash = (state: WorldState): Promise<string> =>
+  sha256Hex(canonicalBytes(publicState(state)));
 
 /** `receipts|decisions|events` of one command. */
 export function commandCounts(

@@ -651,8 +651,9 @@ export class PostgreSqlSceneStreamReader {
     // Decided before serialization: the projection holds only what this audience allows.
     const decision = decideSceneAudience(stored.document.state, attachment.audience, facts);
     const audienceHash = decision.hash;
-    // The state was read under the scene's public ceiling. An audience allowed private cognition gets
-    // the partition's private record, read under the connection's own ceiling.
+    // The state was read under the scene's public ceiling (the trusted context's). An audience
+    // allowed private cognition gets the partition's private record, read under the categories the
+    // decision granted from the principal's current stored ceiling, so row-level security decides.
     const state = decision.descriptor.privacyCategories.includes("private_cognition")
       ? joinPartitionCognition(
           stored.document.state,
@@ -660,7 +661,10 @@ export class PostgreSqlSceneStreamReader {
             {
               tenantId: context.tenantId,
               principalId: context.principalId,
-              privacyCeiling: context.privacyCeiling,
+              privacyCeiling: {
+                version: 1,
+                allowedCategories: decision.descriptor.privacyCategories,
+              },
             },
             attachment.audience,
             stored.partitionId,

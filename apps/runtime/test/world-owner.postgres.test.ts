@@ -14,6 +14,7 @@ import {
   advanceCommand,
   commandCounts,
   kernelModel,
+  publicState,
   pureStep,
   stateHash,
 } from "./world-fixture.js";
@@ -138,7 +139,7 @@ describe("authenticated native physical owner", () => {
         });
         expect(await owner.durable()).toBe(deniedBeforeGrantRetry);
         const initial = await inspect();
-        expect(initial.partition.document.state).toEqual(model.state);
+        expect(initial.partition.document.state).toEqual(publicState(model.state));
         expect(initial.partition.document.randomState).toBe(model.random);
         expect(initial.partition.document.schedules).toEqual(model.schedules);
         expect(initial.worldName).not.toBe(initial.spaceName);
@@ -223,7 +224,7 @@ describe("authenticated native physical owner", () => {
           initial.local.state.projectionRevision,
         );
         expect(afterFirstInspection.partition.document).toEqual({
-          state: model.state,
+          state: publicState(model.state),
           schedules: model.schedules,
           randomState: model.random,
         });
@@ -748,7 +749,7 @@ describe("authenticated native physical owner", () => {
             canonicalBytes(committedInspection.partition),
           );
           expect(recovered.partition.document).toEqual({
-            state: model.state,
+            state: publicState(model.state),
             schedules: model.schedules,
             randomState: model.random,
           });

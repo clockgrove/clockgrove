@@ -284,7 +284,9 @@ it("uses durable schedule boundaries independently of caps, admission grouping a
   }
   expect(outcomes.slice(1)).toEqual([outcomes[0], outcomes[0], outcomes[0]]);
   expect(outcomes[0]).toEqual({
-    hash: "40e0969cadea3eee697d82e43bb5913ac0fee0661d267a8fc6c3d39a76a014ca",
+    // The physical state's hash (issue 483; formerly 40e0969c…, of the state with its scripted
+    // cognition). Revision, time, targets and commands are unchanged.
+    hash: "df7a394ec7db0790e063cb7b550e33e2705edf85423d39bb77825cf0374fbc8b",
     revision: 25n,
     simulationTime: 220000n,
     targets: [100000n, 160000n, 220000n],
