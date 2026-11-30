@@ -405,7 +405,8 @@ no `DELETE` grant on either table. No row is rewritten: a
 partition state written before 0089 (the wave-2 release fixture has one) keeps its embedded cognition
 and full-state hash, which readers accept as recorded, until its next command, when the world owner
 writes the partition's record and a physical document. Such a head is not snapshotted (the sweep
-counts it `notQuiescent`, a direct call throws `SnapshotLegacyStateError`): its physical part could
+verifies it by `exact` replay and counts it `legacyHeads`, a direct call throws
+`SnapshotLegacyStateError`): its physical part could
 not replay to the whole-state hash it records.
 
 `partition_states.document_version` moves to 2: the document holds the world state, the named random

@@ -17,7 +17,11 @@ import {
 } from "./snapshots.js";
 import type { WorldPartitionScope } from "./world-command.js";
 
-export type PartitionMaintenance = "written" | "not-quiescent" | "verification-failed";
+export type PartitionMaintenance =
+  | "written"
+  | "not-quiescent"
+  | "legacy-head"
+  | "verification-failed";
 
 /** The typed error that stopped verification (the hash mismatches are reported, not thrown). */
 type IntegrityFailure = Exclude<PartitionIntegrityCheck, "full-vs-live" | "snapshot-vs-live">;
@@ -33,12 +37,13 @@ function integrityCheck(error: unknown): IntegrityFailure | undefined {
 
 /**
  * One partition's scheduled maintenance, never inside a journal transaction and never writing
- * canonical state. It reads the committed partition once. An open continuation, or a head recorded
- * before issue 483 that still embeds private cognition, is `not-quiescent` before any replay, retried
- * on a later run. Otherwise that read is verified by `exact` replay (full
+ * canonical state. It reads the committed partition once. An open continuation is `not-quiescent`
+ * before any replay, retried on a later run. Otherwise that read is verified by `exact` replay (full
  * replay from birth, and the latest compatible snapshot below the head plus its suffix, against the
  * live hash), and only a verified read is snapshotted, at exactly the head it verified; commands
- * committed meanwhile wait for a later snapshot. A hash mismatch or a typed integrity error is logged
+ * committed meanwhile wait for a later snapshot. A verified head recorded before issue 483 that still
+ * embeds private cognition is `legacy-head` and is not snapshotted (`SnapshotLegacyStateError`): it
+ * waits for its next command to record a physical head. A hash mismatch or a typed integrity error is logged
  * as `partition_replay_verification_failed` with the partition's opaque IDs and writes no snapshot:
  * nothing is repaired, and the partition stays due, so a later run reports it again. Any other error
  * propagates to the caller. Each verification's result goes to `snapshot_verification`.
@@ -78,10 +83,7 @@ export async function maintainPartitionSnapshot(
   try {
     const committed = await ports.snapshots.readCommitted(authorization, scope);
     if (committed === undefined) throw new RangeError("the partition has no committed state");
-    // A head recorded before issue 483 is not snapshotted either (`SnapshotLegacyStateError`): it
-    // waits, unverified, for its next command to record a physical head.
-    if (committed.continuationOpen || embedsLegacyCognition(committed.stored))
-      return "not-quiescent";
+    if (committed.continuationOpen) return "not-quiescent";
     const replay = await verifyPartitionReplay(authorization, scope, "exact", ports, committed);
     if (!replay.verified) {
       verification("mismatch");
@@ -91,6 +93,9 @@ export async function maintainPartitionSnapshot(
     }
     verification("verified");
     verified = true;
+    // A head recorded before issue 483 is verified but not snapshotted (`SnapshotLegacyStateError`):
+    // it waits for its next command to record a physical head.
+    if (embedsLegacyCognition(committed.stored)) return "legacy-head";
     await createPartitionSnapshot(authorization, scope, ports, committed);
     return "written";
   } catch (error) {

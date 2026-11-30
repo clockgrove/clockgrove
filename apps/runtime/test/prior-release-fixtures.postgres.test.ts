@@ -142,7 +142,7 @@ async function snapshotBelowHead(fixture: DatabaseFixture, manifest: PriorReleas
     if (legacy) {
       // A snapshot of the physical part would drop the cognition its whole-state hash covers, and
       // replay from it at the head could not reach that hash: neither the sweep nor a direct call
-      // snapshots it, and replay keeps reaching the recorded hash from birth (`replayOf` below).
+      // snapshots it (the sweep verifies it first), and replay keeps reaching the recorded hash from birth (`replayOf` below).
       const maintenance = {
         ...snapshotPorts,
         birth: new PostgreSqlWorldProvisioningStore(client),
@@ -153,9 +153,11 @@ async function snapshotBelowHead(fixture: DatabaseFixture, manifest: PriorReleas
         decodeResource,
       };
       const logger = new InMemoryRuntimeLogger();
+      // The sweep still verifies such a head by `exact` replay before it withholds the snapshot.
       expect(await maintainPartitionSnapshot(authorization, scope, maintenance, logger)).toBe(
-        "not-quiescent",
+        "legacy-head",
       );
+      expect(logger.records.filter((record) => record.level === "error")).toEqual([]);
       await expect(
         createPartitionSnapshot(authorization, scope, snapshotPorts),
       ).rejects.toBeInstanceOf(SnapshotLegacyStateError);
