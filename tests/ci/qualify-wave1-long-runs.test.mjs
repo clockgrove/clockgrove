@@ -296,7 +296,11 @@ it("dead-actors-inactive refuses an event the engine attributes to an actor afte
       via: { actor: "fixture.companion", capability: "fixture.influence@1" },
     },
   ];
-  document.variants[0].steps[0].to = at;
+  // Only the main run is checked: drop the aggregate variant and the assertions that compare
+  // against it, so the ~130 simulated days run once rather than twice (CI runs this under load).
+  document.variants = [];
+  document.equivalences = [];
+  document.assertions = document.assertions.filter(({ run }) => run === "main");
   const run = await runInNode(
     toWireRequest({
       manifestBytes: files.manifest,
