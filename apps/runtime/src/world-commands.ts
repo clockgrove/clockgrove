@@ -25,6 +25,7 @@ import {
   NO_PRIVACY_CEILING,
   PartitionStateIntegrityError,
   type PartitionStateIntegrityReason,
+  perceptionPolicyOf,
   plainValue,
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationDenial,
@@ -40,6 +41,7 @@ import {
   type WorldCommandResult,
   type WorldCommandValue,
   WorldContinuationPendingError,
+  type WorldPerceptionPolicy,
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
 import type { SimTimeMs } from "@clockgrove/contracts";
@@ -440,7 +442,7 @@ export class PostgreSqlCommandOwner {
           undefined,
           this.metrics,
         ),
-        behavior: { behaviorFor: () => this.behavior(authorization, input.scope) },
+        ...this.behaviorPorts(authorization, input.scope),
       },
     );
   }
@@ -550,7 +552,7 @@ export class PostgreSqlCommandOwner {
           ownerGeneration,
           this.metrics,
         ),
-        behavior: { behaviorFor: () => this.behavior(authorization, input.scope) },
+        ...this.behaviorPorts(authorization, input.scope),
       },
     );
   }
@@ -668,7 +670,7 @@ export class PostgreSqlCommandOwner {
           ownerGeneration,
           this.metrics,
         ),
-        behavior: { behaviorFor: () => this.behavior(authorization, scope) },
+        ...this.behaviorPorts(authorization, scope),
         dueWork: new PostgreSqlDueWorkReader(this.client),
         metrics: this.metrics,
       },
@@ -899,7 +901,7 @@ export class PostgreSqlCommandOwner {
           ownerGeneration,
           this.metrics,
         ),
-        behavior: { behaviorFor: () => this.behavior(authorization, scope) },
+        ...this.behaviorPorts(authorization, scope),
         dueWork: new PostgreSqlDueWorkReader(this.client),
       },
     );
@@ -925,14 +927,35 @@ export class PostgreSqlCommandOwner {
       },
     };
   }
+  /** The behavior pack and perception declaration, both from one installed-resources read. */
+  behaviorPorts(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {
+    let installed:
+      | Promise<{
+          pack: WorldBehaviorPack;
+          perception: WorldPerceptionPolicy | undefined;
+        }>
+      | undefined;
+    const read = () => {
+      installed ??= this.readInstalled(authorization, scope);
+      return installed;
+    };
+    return {
+      behavior: { behaviorFor: async () => (await read()).pack },
+      perception: { policyFor: async () => (await read()).perception },
+    };
+  }
   async behavior(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
   ): Promise<WorldBehaviorPack> {
+    return (await this.readInstalled(authorization, scope)).pack;
+  }
+  private async readInstalled(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {
     const installed = await this.reader.installedResources(authorization, scope);
-    const policies = installed.resources
-      .filter((resource) => resource.kind === "policies")
-      .map((resource) => decodeResource(resource.content, resource.path));
+    const policyResources = installed.resources.filter((resource) => resource.kind === "policies");
+    const policies = policyResources.map((resource) =>
+      decodeResource(resource.content, resource.path),
+    );
     const decoded = policies.find(
       (value) =>
         typeof value === "object" &&
@@ -953,7 +976,16 @@ export class PostgreSqlCommandOwner {
       policy: decoded.policy,
     } as WorldBehaviorPack;
     validateWorldBehaviorPack(pack);
-    return pack;
+    return {
+      pack,
+      perception: perceptionPolicyOf(
+        policyResources.map((resource, index) => ({
+          id: resource.id,
+          version: resource.version,
+          value: policies[index],
+        })),
+      ),
+    };
   }
 }
 

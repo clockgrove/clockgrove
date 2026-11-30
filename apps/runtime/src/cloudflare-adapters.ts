@@ -25,6 +25,7 @@ import {
   decodeLifecycleWorkflowEnvelope,
   type InternalGrantView,
   JOURNAL_EVENT_TYPES,
+  type JournalExecuteResult,
   type JournalPostCommitNotifier,
   JournalRevisionConflictError,
   type LifecycleWorkflowEnvelope,
@@ -123,10 +124,12 @@ import {
   composeRuntime,
   perceiveListing,
   perceiveScene,
+  queueFailureClass,
   type RuntimeEnvironment,
   readSelfResults,
   reconcileWorldCatchUp,
   reconcileWorldProvisioning,
+  recordPerceptionPass,
   runtimeLogger,
   withActivations,
   withActorCapabilityClient,
@@ -1067,9 +1070,49 @@ export class SpaceDO extends OwnerAdapter {
       await Promise.allSettled([
         worldReactionNotifier(this.environment, waitUntil).notify(result),
         activationHintNotifier(this.environment, waitUntil).notify(result),
+        this.schedulePerceptionPass(result),
       ]);
     },
   };
+
+  #perceptions: Promise<void> = Promise.resolve();
+  /**
+   * Passes run one after another per owner, scheduled with `waitUntil` and never awaited by the
+   * command. A failed or timed-out pass is logged by class and the chain goes on; the cursor stays
+   * where it was and the next pass records the gap. A pass that moved the cursor but left it short of
+   * the command's events runs again at once, one page each, so a long gap is caught up without
+   * waiting for another command.
+   */
+  private async schedulePerceptionPass(result: JournalExecuteResult): Promise<void> {
+    if (result.perceptions === undefined || result.outcome === "rejected") return;
+    const first = result.events[0];
+    if (first === undefined) return;
+    const pass = async () => {
+      try {
+        for (;;) {
+          await this.perceptionPass();
+          if (!(await recordPerceptionPass(this.environment, result)).continue) break;
+        }
+      } catch (error) {
+        this.logger.log(
+          runtimeLogRecord("warn", "perception_pass_failed", {
+            tenantId: first.tenantId,
+            worldId: first.worldId,
+            timelineId: first.timelineId,
+            failureClass: queueFailureClass(error),
+          }),
+        );
+      }
+    };
+    this.#perceptions = this.#perceptions.then(pass);
+    this.state.waitUntil(this.#perceptions);
+  }
+  /** Runs before each perception pass; production has nothing to do, a test owner injects faults. */
+  protected async perceptionPass(): Promise<void> {}
+  /** Resolves once every pass scheduled so far has settled. */
+  protected settledPerceptions(): Promise<void> {
+    return this.#perceptions;
+  }
 
   /** The physical lane (§8): every SpaceDO operation that touches the partition is admitted here. */
   private readonly mailbox = new OwnerMailbox({

@@ -1,6 +1,7 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type {
   Journal,
+  JournalExecuteResult,
   JournalOutcomeReader,
   JournalPostCommitNotifier,
   RuntimeAuthorizationContext,
@@ -133,6 +134,7 @@ import {
 } from "./observation.js";
 import type { OwnerActivation } from "./owner-activation.js";
 import type { SpaceDO as PortableSpaceDO } from "./owners.js";
+import { recordCommittedPerceptions } from "./perceptions.js";
 import {
   QueueMessageRefusedError,
   type RuntimeQueueConsumers,
@@ -2290,6 +2292,35 @@ export function worldReactionNotifier(
     };
     waitUntil(sweep());
   });
+}
+
+/**
+ * One post-commit perception pass (issue 484) on its own connection: records the committed command's
+ * perceptions, or one page of the partition's gap, as the world's system principal
+ * (`recordCommittedPerceptions`). A pass that has not settled within `HINT_PASS_DEADLINE_MS` rejects
+ * with `ETIMEDOUT`, so a hung connection never holds back the owner's later passes.
+ */
+export async function recordPerceptionPass(
+  env: RuntimeEnvironment,
+  result: JournalExecuteResult,
+): Promise<{ readonly continue: boolean }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(Object.assign(new Error("perception pass deadline"), { code: "ETIMEDOUT" })),
+      HINT_PASS_DEADLINE_MS,
+    );
+  });
+  try {
+    return await Promise.race([
+      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+        recordCommittedPerceptions(client, composeArtifactStore(env, client), result),
+      ),
+      deadline,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

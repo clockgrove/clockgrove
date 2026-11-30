@@ -67,6 +67,8 @@ import {
 } from "./timeline-clock.js";
 import type { EncodedWorldContinuation, WorldContinuationRecord } from "./world-continuation.js";
 import { continuationCommandId, encodeWorldContinuation } from "./world-continuation.js";
+import type { WorldCommandPerceptions, WorldPerceptionPolicy } from "./world-perception.js";
+import { foldWorldPerceptions } from "./world-perception.js";
 
 /**
  * The deterministic-ID stream of a world command's kernel call. It is the Wave 1 simulator's scenario
@@ -135,6 +137,11 @@ export interface WorldCommandAppend {
    * the receipt); absent or empty when none read any.
    */
   readonly cognitionReads?: readonly EncodedDecisionCognitionReads[];
+  /**
+   * The perceptions the committed events give the world's declared actors; present only for a world
+   * that declares perception. Nothing is written with the command: they are recorded after commit.
+   */
+  readonly perceptions?: WorldCommandPerceptions;
 }
 
 /** Runs while the command's locks are held. It must be synchronous and pure: no I/O, no awaiting. */
@@ -163,9 +170,20 @@ export interface WorldBehaviorSource {
 
 export type WorldKernel = (input: WorldKernelInput) => WorldKernelOutcome;
 
+/** The installed pack's perception declaration for a world. Read before the transaction begins. */
+export interface WorldPerceptionSource {
+  policyFor(scope: {
+    readonly tenantId: TenantId;
+    readonly worldId: WorldId;
+    readonly timelineId: TimelineId;
+  }): Promise<WorldPerceptionPolicy | undefined>;
+}
+
 export interface WorldCommandPorts {
   readonly journal: WorldCommandJournal;
   readonly behavior: WorldBehaviorSource;
+  /** When present and the world declares perception, a committed command computes its perceptions. */
+  readonly perception?: WorldPerceptionSource;
   /** The pure kernel; `executeWorldKernel` unless a test supplies a counting double. */
   readonly kernel?: WorldKernel;
 }
@@ -315,6 +333,14 @@ async function runWorldCommand(
           timelineId: command.target.timelineId,
         })
       : undefined;
+  const perception =
+    behavior !== undefined && ports.perception !== undefined
+      ? await ports.perception.policyFor({
+          tenantId: command.target.tenantId,
+          worldId: command.target.worldId,
+          timelineId: command.target.timelineId,
+        })
+      : undefined;
   const journalRequest: JournalExecuteRequest = {
     authorization,
     command,
@@ -336,7 +362,7 @@ async function runWorldCommand(
       return runClock(journalRequest, request.clockCommand, request.trustedWallTime(), locked);
     }
     if (behavior === undefined) throw new TypeError("a denied command never runs the kernel");
-    return runKernel(journalRequest, behavior, kernel, locked, request.runAt);
+    return runKernel(journalRequest, behavior, kernel, locked, request.runAt, perception);
   });
   return {
     commandId: command.commandId,
@@ -430,6 +456,7 @@ function runKernel(
   kernel: WorldKernel,
   locked: LockedPartitionState,
   runAt?: bigint,
+  perception?: WorldPerceptionPolicy,
 ): WorldCommandAppend {
   if (locked.packContentHash !== behavior.contentHash) {
     throw new WorldBehaviorMismatchError(locked.packContentHash, behavior.contentHash);
@@ -585,7 +612,49 @@ function runKernel(
       drafts.map((draft) => draft.decision),
       locked.document.state.scriptedCognition,
     ),
+    ...(perception === undefined
+      ? {}
+      : {
+          perceptions: commandPerceptions(
+            perception,
+            locked.document.state,
+            result.state,
+            events,
+            command.commandId,
+          ),
+        }),
   };
+}
+
+/**
+ * The perceptions of a command's events, folded from the state the kernel stepped from. A failure, or
+ * a fold that does not reach the kernel's own revision, leaves them absent: a failing cognition path
+ * never refuses a physical command.
+ */
+function commandPerceptions(
+  policy: WorldPerceptionPolicy,
+  before: WorldState,
+  after: WorldState,
+  events: readonly JournalEventDraft[],
+  commandId: CommandId,
+): WorldCommandPerceptions {
+  try {
+    const folded = foldWorldPerceptions(
+      before,
+      events.map((draft) => ({
+        eventId: draft.eventId,
+        commandId,
+        kernelEvent: decodeCanonicalNode(
+          (draft.payload as { kernelEvent: never }).kernelEvent,
+        ) as never,
+      })),
+      policy,
+    );
+    if (folded.state.revision !== after.revision) return { policy };
+    return { policy, perceptions: folded.perceptions };
+  } catch {
+    return { policy };
+  }
 }
 
 /**

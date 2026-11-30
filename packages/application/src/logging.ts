@@ -38,6 +38,9 @@ export type RuntimeLogEvent =
   | "world_reactions_sweep_failed"
   // A post-commit activation hint pass failed; the actors' quiet polls still read its events.
   | "activation_hint_failed"
+  // A post-commit perception pass failed; the partition's perception cursor stays, so the next pass
+  // records the gap.
+  | "perception_pass_failed"
   // Alert signals: a terminal failure no retry recovers, which waits for an operator action.
   | "world_reactions_dead_lettered"
   | "world_reactions_publication_failed"

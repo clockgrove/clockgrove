@@ -40,6 +40,11 @@ BEGIN
     ) VALUES (
       hostile, hostile, hostile, hostile, hostile, 1, 1, 0, 2, '[]', repeat('a', 64), repeat('a', 64)
     );
+    IF to_regclass('clockgrove.perception_cursors') IS NOT NULL THEN
+      INSERT INTO clockgrove.perception_cursors (
+        tenant_id, world_id, timeline_id, partition_id, covered_sequence
+      ) VALUES (hostile, hostile, hostile, hostile, 1);
+    END IF;
     INSERT INTO clockgrove.clock_admissions
       (tenant_id, timeline_id, partition_id, activation_id, policy_version, horizon, admitted)
       VALUES (hostile, hostile, hostile, 'activation-fixture', 1, 100, 100);

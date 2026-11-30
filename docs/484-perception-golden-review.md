@@ -1,0 +1,25 @@
+# Issue 484 part 2: perception declaration golden review
+
+Reviewed the conformance-generated bundles with the [golden review workflow](../packages/simulator/docs/conformance.md#golden-review-workflow) (`pnpm run goldens:regenerate`, 15 goldens rewritten, then the conformance suite passed).
+
+The change: the reference pack declares a `clockgrove.perception-policy` resource (`fixture.perception`, `policies/perception.json`) and lists it in its manifest `policies`. The SDK validates the new type ([source and compatibility](../packages/world-pack-sdk/docs/source-and-compatibility.md)). The added resource changes the pack's resource manifest and content hashes, and so every derived hash that covers the artifact.
+
+Each regenerated golden was compared structurally with its predecessor after decoding the canonical form. The only differing paths are exactly `artifact.contentHash`, `artifact.resourceManifestHash`, `genesis.bundleHash` and the derived `bundleHash`, in every rewritten golden. Every command, event, decision trace, selected action, perception, state hash, final state, material hash and equivalence result is unchanged; no golden gains or loses an event. The fixture (beacon) and playground packs are unchanged and their goldens are not rewritten.
+
+| Scenario | Golden file | Reviewed change |
+| --- | --- | --- |
+| birth-and-parentage | [worlds/fixture/reference/goldens/birth-and-parentage.json](../worlds/fixture/reference/goldens/birth-and-parentage.json) | `artifact.contentHash`, `artifact.resourceManifestHash`, `genesis.bundleHash`; bundle hash recomputed. |
+| boundary-walk | [worlds/fixture/reference/goldens/boundary-walk.json](../worlds/fixture/reference/goldens/boundary-walk.json) | `artifact.contentHash`, `artifact.resourceManifestHash`, `genesis.bundleHash`; bundle hash recomputed. |
+| cedar-growth | [worlds/fixture/reference/goldens/cedar-growth.json](../worlds/fixture/reference/goldens/cedar-growth.json) | `artifact.contentHash`, `artifact.resourceManifestHash`, `genesis.bundleHash`; bundle hash recomputed. |
+| death-and-successor | [worlds/fixture/reference/goldens/death-and-successor.json](../worlds/fixture/reference/goldens/death-and-successor.json) | `artifact.contentHash`, `artifact.resourceManifestHash`, `genesis.bundleHash`; bundle hash recomputed. |
+| differential-perception | [worlds/fixture/reference/goldens/differential-perception.json](../worlds/fixture/reference/goldens/differential-perception.json) | `artifact.contentHash`, `artifact.resourceManifestHash`, `genesis.bundleHash`; bundle hash recomputed. |
+| favorite-snack-house | [worlds/fixture/reference/goldens/favorite-snack-house.json](../worlds/fixture/reference/goldens/favorite-snack-house.json) | `artifact.contentHash`, `artifact.resourceManifestHash`, `genesis.bundleHash`; bundle hash recomputed. |
+| fence-gap-portal | [worlds/fixture/reference/goldens/fence-gap-portal.json](../worlds/fixture/reference/goldens/fence-gap-portal.json) | `artifact.contentHash`, `artifact.resourceManifestHash`, `genesis.bundleHash`; bundle hash recomputed. |
+| food-decay-and-conservation | [worlds/fixture/reference/goldens/food-decay-and-conservation.json](../worlds/fixture/reference/goldens/food-decay-and-conservation.json) | `artifact.contentHash`, `artifact.resourceManifestHash`, `genesis.bundleHash`; bundle hash recomputed. |
+| months-fast-forward | [worlds/fixture/reference/goldens/months-fast-forward.json](../worlds/fixture/reference/goldens/months-fast-forward.json) | `artifact.contentHash`, `artifact.resourceManifestHash`, `genesis.bundleHash`; bundle hash recomputed. |
+| rain-shelter-comfort | [worlds/fixture/reference/goldens/rain-shelter-comfort.json](../worlds/fixture/reference/goldens/rain-shelter-comfort.json) | `artifact.contentHash`, `artifact.resourceManifestHash`, `genesis.bundleHash`; bundle hash recomputed. |
+| social-learning | [worlds/fixture/reference/goldens/social-learning.json](../worlds/fixture/reference/goldens/social-learning.json) | `artifact.contentHash`, `artifact.resourceManifestHash`, `genesis.bundleHash`; bundle hash recomputed. |
+| street-dwell | [worlds/fixture/reference/goldens/street-dwell.json](../worlds/fixture/reference/goldens/street-dwell.json) | `artifact.contentHash`, `artifact.resourceManifestHash`, `genesis.bundleHash`; bundle hash recomputed. |
+| surface-marks | [worlds/fixture/reference/goldens/surface-marks.json](../worlds/fixture/reference/goldens/surface-marks.json) | `artifact.contentHash`, `artifact.resourceManifestHash`, `genesis.bundleHash`; bundle hash recomputed. |
+| walk-crossings | [worlds/fixture/reference/goldens/walk-crossings.json](../worlds/fixture/reference/goldens/walk-crossings.json) | `artifact.contentHash`, `artifact.resourceManifestHash`, `genesis.bundleHash`; bundle hash recomputed. |
+| walk-out-of-den | [worlds/fixture/reference/goldens/walk-out-of-den.json](../worlds/fixture/reference/goldens/walk-out-of-den.json) | `artifact.contentHash`, `artifact.resourceManifestHash`, `genesis.bundleHash`; bundle hash recomputed. |

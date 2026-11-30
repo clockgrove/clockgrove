@@ -7,6 +7,7 @@ import {
   freeze,
   literal,
   nonNegativeInteger,
+  optional,
   record,
   string,
 } from "./validation.js";
@@ -17,6 +18,9 @@ import {
  * `private_cognition`, stored on the actor's cognitive stream, never in a partition's shared sequence.
  */
 export const COGNITIVE_EVENT_SCHEMA_VERSION = 1;
+
+/** `PerceptionRecorded` carries a body from version 2. */
+export const PERCEPTION_RECORDED_SCHEMA_VERSION = 2;
 
 /** The privacy class of every cognitive event. */
 export const COGNITIVE_PRIVACY_CLASS = "private_cognition" satisfies PrivacyCategory;
@@ -34,6 +38,13 @@ export type CognitiveEventType = keyof typeof COGNITIVE_EVENT_SUBJECTS;
 export const COGNITIVE_EVENT_TYPES: readonly CognitiveEventType[] = Object.freeze(
   Object.keys(COGNITIVE_EVENT_SUBJECTS) as CognitiveEventType[],
 );
+
+/** The schema version a cognitive event type is registered at. */
+export function cognitiveEventSchemaVersion(type: CognitiveEventType): number {
+  return type === "PerceptionRecorded"
+    ? PERCEPTION_RECORDED_SCHEMA_VERSION
+    : COGNITIVE_EVENT_SCHEMA_VERSION;
+}
 
 export function isCognitiveEventType(type: string): type is CognitiveEventType {
   return Object.hasOwn(COGNITIVE_EVENT_SUBJECTS, type);
@@ -75,7 +86,7 @@ export interface CognitiveProvenance {
 
 /** One cognitive event as appended to an actor's cognitive stream. */
 export interface CognitiveEventDraft {
-  readonly schemaVersion: typeof COGNITIVE_EVENT_SCHEMA_VERSION;
+  readonly schemaVersion: number;
   readonly eventId: EventId;
   readonly type: CognitiveEventType;
   /** The owning actor; equal to `payload.provenance.ownerActorId`. */
@@ -122,17 +133,129 @@ export function decodeCognitiveProvenance(
   });
 }
 
+export const PERCEPTION_DETAIL_LEVELS = ["full", "reduced", "none"] as const;
+export type PerceptionDetailLevel = (typeof PERCEPTION_DETAIL_LEVELS)[number];
+
+export const PERCEPTION_MODALITIES = [
+  "sight",
+  "sound",
+  "smell",
+  "touch",
+  "social",
+  "system",
+  "interpreted",
+] as const;
+export type PerceptionModality = (typeof PERCEPTION_MODALITIES)[number];
+
+/** What the actor perceived of the event; present unless the detail level is `none`. */
+export interface PerceivedEvent {
+  readonly simulationTime: number;
+  readonly spaceId: string;
+  readonly regionIds: readonly string[];
+  /** Only at `full` detail, and only when the event has one. */
+  readonly actorId?: string;
+  readonly targetId?: string;
+}
+
+/** The version-2 payload of `PerceptionRecorded`. */
+export interface PerceptionRecordedPayload {
+  readonly perceptionId: string;
+  readonly provenance: CognitiveProvenance;
+  readonly sourceEventId: string;
+  readonly sourceEventType: string;
+  readonly sourceRevision: number;
+  readonly reasonCode: string;
+  readonly detailLevel: PerceptionDetailLevel;
+  readonly modality: PerceptionModality;
+  readonly resolverVersion: string;
+  readonly perceived?: PerceivedEvent;
+}
+
+/** Decodes a version-2 `PerceptionRecorded` payload; any breach throws `ContractDecodeError`. */
+export function decodePerceptionRecorded(
+  payload: unknown,
+  path = "payload",
+): PerceptionRecordedPayload {
+  const input = record(payload, path);
+  const detailLevel = literal(input.detailLevel, PERCEPTION_DETAIL_LEVELS, `${path}.detailLevel`);
+  exactKeys(
+    input,
+    [
+      "perceptionId",
+      "provenance",
+      "sourceEventId",
+      "sourceEventType",
+      "sourceRevision",
+      "reasonCode",
+      "detailLevel",
+      "modality",
+      "resolverVersion",
+    ],
+    detailLevel === "none" ? [] : ["perceived"],
+    path,
+  );
+  const provenance = decodeCognitiveProvenance(input.provenance, `${path}.provenance`);
+  const sourceEventId = string(input.sourceEventId, `${path}.sourceEventId`);
+  const sourceRevision = nonNegativeInteger(input.sourceRevision, `${path}.sourceRevision`);
+  const source = provenance.sources.find(
+    (candidate) => candidate.kind === "event" && candidate.id === sourceEventId,
+  );
+  if (source === undefined)
+    throw new ContractDecodeError(`${path}.sourceEventId`, "expected an event provenance source");
+  if (source.revision !== sourceRevision)
+    throw new ContractDecodeError(`${path}.sourceRevision`, "expected the source revision");
+  const perceived =
+    detailLevel === "none" ? undefined : decodePerceived(input.perceived, detailLevel, path);
+  return freeze({
+    perceptionId: string(input.perceptionId, `${path}.perceptionId`),
+    provenance,
+    sourceEventId,
+    sourceEventType: string(input.sourceEventType, `${path}.sourceEventType`),
+    sourceRevision,
+    reasonCode: string(input.reasonCode, `${path}.reasonCode`),
+    detailLevel,
+    modality: literal(input.modality, PERCEPTION_MODALITIES, `${path}.modality`),
+    resolverVersion: string(input.resolverVersion, `${path}.resolverVersion`),
+    ...(perceived === undefined ? {} : { perceived }),
+  });
+}
+
+function decodePerceived(
+  value: unknown,
+  detailLevel: "full" | "reduced",
+  parent: string,
+): PerceivedEvent {
+  const path = `${parent}.perceived`;
+  const input = record(value, path);
+  exactKeys(
+    input,
+    ["simulationTime", "spaceId", "regionIds"],
+    detailLevel === "full" ? ["actorId", "targetId"] : [],
+    path,
+  );
+  const actorId = optional(input, "actorId", string, path);
+  const targetId = optional(input, "targetId", string, path);
+  return freeze({
+    simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
+    spaceId: string(input.spaceId, `${path}.spaceId`),
+    regionIds: array(input.regionIds, `${path}.regionIds`, string),
+    ...(actorId === undefined ? {} : { actorId }),
+    ...(targetId === undefined ? {} : { targetId }),
+  });
+}
+
 export type CognitiveEventProblem = "cognitive-privacy-class" | "cognitive-provenance-missing";
 
 /**
  * The first contract rule a cognitive event breaks, or `undefined`: its class must be
  * `private_cognition`, and its payload must carry the type's subject ID and decodable provenance
- * owned by `actorId`.
+ * owned by `actorId`. A version-2 `PerceptionRecorded` must also decode as its body.
  */
 export function cognitiveEventProblem(event: {
   readonly type: CognitiveEventType;
   readonly privacyClass: string;
   readonly actorId?: string;
+  readonly schemaVersion?: number;
   readonly payload: unknown;
 }): CognitiveEventProblem | undefined {
   if (event.privacyClass !== COGNITIVE_PRIVACY_CLASS) return "cognitive-privacy-class";
@@ -142,6 +265,11 @@ export function cognitiveEventProblem(event: {
     const provenance = decodeCognitiveProvenance(payload.provenance);
     if (event.actorId !== undefined && provenance.ownerActorId !== event.actorId)
       return "cognitive-provenance-missing";
+    if (
+      event.type === "PerceptionRecorded" &&
+      event.schemaVersion === PERCEPTION_RECORDED_SCHEMA_VERSION
+    )
+      decodePerceptionRecorded(payload);
   } catch (error) {
     if (error instanceof ContractDecodeError) return "cognitive-provenance-missing";
     throw error;

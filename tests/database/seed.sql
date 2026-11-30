@@ -85,8 +85,14 @@ BEGIN
       authority_decision_id
     )
     SELECT tenant, world, timeline, 'actor-' || suffix, sequence, 'cognitive-' || suffix || '-' || sequence,
-           'PerceptionRecorded', 1, sequence, 'private_cognition',
+           'PerceptionRecorded', CASE WHEN to_regclass('clockgrove.perception_cursors') IS NULL THEN 1 ELSE 2 END,
+           sequence, 'private_cognition',
            jsonb_build_object('perceptionId', 'perception-' || suffix || '-' || sequence,
+             'sourceEventId', 'event-' || suffix || '-public', 'sourceEventType', 'PublicFixture',
+             'sourceRevision', 1, 'reasonCode', 'in-view', 'detailLevel', 'full', 'modality', 'sight',
+             'resolverVersion', 'clockgrove-audience-resolver@3',
+             'perceived', jsonb_build_object('simulationTime', sequence, 'spaceId', 'space-' || suffix,
+               'regionIds', jsonb_build_array()),
              'provenance', jsonb_build_object(
                'ownerActorId', 'actor-' || suffix,
                'sources', jsonb_build_array(jsonb_build_object(
@@ -266,6 +272,17 @@ INSERT INTO clockgrove.snapshots (
    2, 2, repeat('a', 64), 'artifact-a-public', 'public_scene', '{"codec":1}'),
   ('tenant-b', 'world-b', 'timeline-b', 'partition-b', 'space-b', 'snapshot-b', 'stream-b',
    1, 1, repeat('b', 64), 'artifact-b-public', 'public_scene', '{"codec":1}');
+
+-- The perception cursor of each seeded partition (0091).
+DO $$
+BEGIN
+  IF to_regclass('clockgrove.perception_cursors') IS NOT NULL THEN
+    INSERT INTO clockgrove.perception_cursors (tenant_id, world_id, timeline_id, partition_id, covered_sequence)
+    VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-a', 2),
+           ('tenant-b', 'world-b', 'timeline-b', 'partition-b', 1);
+  END IF;
+END;
+$$;
 
 -- Private cognition records of each seeded partition and snapshot. Some tests apply this seed to an
 -- older schema (before 0089), so the rows are added only when the tables exist.
