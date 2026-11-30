@@ -6,6 +6,7 @@ import {
   VerifiedJournal,
 } from "@clockgrove/application";
 import type { CognitiveEventDraft } from "@clockgrove/contracts";
+import type { CognitiveReadRange } from "@clockgrove/persistence";
 import { PostgreSqlCognitiveJournal, PostgreSqlJournal } from "@clockgrove/persistence";
 import { describe, expect, it } from "vitest";
 
@@ -45,14 +46,43 @@ describe("PostgreSqlCognitiveJournal", () => {
       "private_cognition",
     ]) as unknown as RuntimeAuthorizationContext;
     try {
-      const appended = await journal.append(owner, scope, [draft("one"), draft("two")]);
+      // Each append cites a command and its allowing authority decision for this world. One decided
+      // under a ceiling holding private_cognition may write cognition; one decided without may not.
+      const shared = new PostgreSqlJournal(database.clients[0]!);
+      const ceiling = ["public_scene", "private_cognition"] as const;
+      await run(shared, journalRequest("a", "cognition-cause", "public_scene", [...ceiling]));
+      await run(shared, journalRequest("a", "public-cause", "public_scene", ["public_scene"]));
+      const cause = {
+        commandId: "command-cognition-cause",
+        authorityDecisionId: "authority-cognition-cause",
+      };
+      for (const refused of [
+        { commandId: "command-public-cause", authorityDecisionId: "authority-public-cause" },
+        { commandId: "command-cognition-cause", authorityDecisionId: "authority-unknown" },
+      ]) {
+        const error = await journal
+          .append(owner, scope, refused, [draft("zero")])
+          .catch((e: unknown) => e);
+        expect((error as { code?: string }).code).toBe("42501");
+      }
+
+      const appended = await journal.append(owner, scope, cause, [draft("one"), draft("two")]);
       expect(appended).toEqual([
         { eventId: "event-one", actorId, actorSequence: 1n },
         { eventId: "event-two", actorId, actorSequence: 2n },
       ]);
-      const ids = async () =>
-        (await journal.readActor(owner, scope, actorId)).map((e) => e.eventId);
+      const ids = async (range: CognitiveReadRange = { limit: 2_000 }) =>
+        (await journal.readActor(owner, scope, actorId, range)).map((e) => e.eventId);
       expect(await ids()).toEqual(["event-one", "event-two"]);
+      // A read is bounded: a window after a sequence, at most `limit`, never over the cap.
+      expect(await ids({ limit: 1 })).toEqual(["event-one"]);
+      expect(await ids({ afterSequence: 1n, limit: 1 })).toEqual(["event-two"]);
+      await expect(ids({ limit: 2_001 })).rejects.toBeInstanceOf(RangeError);
+      expect(
+        await database.truth(
+          "SELECT string_agg(DISTINCT principal_id || '/' || authority_decision_id, ',') FROM clockgrove.cognitive_events",
+        ),
+      ).toBe("principal-j-a/authority-cognition-cause");
 
       const { modelVersion: _omitted, ...incomplete } = provenance;
       const refusals = [
@@ -61,17 +91,14 @@ describe("PostgreSqlCognitiveJournal", () => {
       ];
       const reasons = [];
       for (const batch of refusals) {
-        const error = await journal.append(owner, scope, batch).catch((e: unknown) => e);
+        const error = await journal.append(owner, scope, cause, batch).catch((e: unknown) => e);
         expect(error).toBeInstanceOf(JournalDraftRefusedError);
         reasons.push((error as JournalDraftRefusedError).reason);
         expect(await ids()).toEqual(["event-one", "event-two"]);
       }
       // The shared journal refuses the same mistakes by the same codes, and a valid cognitive event
       // by its route: none reaches a partition's sequence.
-      const shared = new VerifiedJournal(
-        new PostgreSqlJournal(database.clients[0]!),
-        JOURNAL_EVENT_REGISTRY,
-      );
+      const verified = new VerifiedJournal(shared, JOURNAL_EVENT_REGISTRY);
       for (const [name, cognitive] of [
         ["public", draft("shared-public", { privacyClass: "public_scene" })],
         ["partial", draft("shared-partial", {}, incomplete as typeof provenance)],
@@ -87,7 +114,7 @@ describe("PostgreSqlCognitiveJournal", () => {
           payload: cognitive.payload,
           payloadHash: cognitive.payloadHash,
         });
-        const error = await run(shared as never, request).catch((e: unknown) => e);
+        const error = await run(verified as never, request).catch((e: unknown) => e);
         reasons.push((error as JournalDraftRefusedError).reason);
       }
       expect(reasons).toEqual([
@@ -97,13 +124,14 @@ describe("PostgreSqlCognitiveJournal", () => {
         "cognitive-provenance-missing",
         "cognitive-event-route",
       ]);
-      expect(await database.truth("SELECT count(*) FROM clockgrove.events")).toBe("0");
+      // Only the two cause commands' public events reached the shared journal.
+      expect(await database.truth("SELECT count(*) FROM clockgrove.events")).toBe("2");
 
       const outsider = authorization("a", [
         "public_scene",
         "conversation",
       ]) as unknown as RuntimeAuthorizationContext;
-      expect(await journal.readActor(outsider, scope, actorId)).toEqual([]);
+      expect(await journal.readActor(outsider, scope, actorId, { limit: 2_000 })).toEqual([]);
     } finally {
       await database.close();
     }

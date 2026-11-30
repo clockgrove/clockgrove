@@ -3026,14 +3026,16 @@ END
 $$;
 ROLLBACK;
 
--- Cognitive events (0088): readable and appendable only under a ceiling holding private_cognition,
--- every row private_cognition with provenance, never updated or deleted.
+-- Cognitive events (0088): readable only under a ceiling holding private_cognition; appendable only
+-- by the session's own principal citing an allowing authority decision for the same world whose
+-- ceiling holds it; every row private_cognition with contract-valid provenance, never updated or
+-- deleted.
 BEGIN;
 DO $$
 DECLARE
   no_cognition text := '{"version":1,"allowedCategories":["public_scene","operator_evidence","conversation"]}';
   full_ceiling text := '{"version":1,"allowedCategories":["public_scene","private_cognition"]}';
-  good jsonb := '{"provenance":{"ownerActorId":"actor-a","sources":["s"],"acquisition":"seen","epistemic":"direct","policyVersion":"p","modelVersion":"m"}}';
+  good jsonb := '{"perceptionId":"perception-new","provenance":{"ownerActorId":"actor-a","sources":[{"kind":"event","id":"event-a-public","revision":1}],"acquisition":"direct-perception","epistemic":"direct","policyVersion":"p","modelVersion":"none"}}';
   attempt record;
   affected bigint;
 BEGIN
@@ -3050,22 +3052,49 @@ BEGIN
   END IF;
 
   FOR attempt IN SELECT * FROM (VALUES
+    ('valid', full_ceiling, 'private_cognition', good, 'inserted'),
     ('no private_cognition', no_cognition, 'private_cognition', good, 'insufficient_privilege'),
     ('public class', full_ceiling, 'public_scene', good, 'check_violation'),
     ('no provenance', full_ceiling, 'private_cognition', '{"perceptionId":"p"}'::jsonb, 'check_violation'),
+    ('no subject', full_ceiling, 'private_cognition', good - 'perceptionId', 'check_violation'),
+    ('wrong subject', full_ceiling, 'private_cognition', (good - 'perceptionId') || '{"beliefId":"b"}', 'check_violation'),
     ('null owner', full_ceiling, 'private_cognition', jsonb_set(good, '{provenance,ownerActorId}', 'null'), 'check_violation'),
     ('foreign owner', full_ceiling, 'private_cognition', jsonb_set(good, '{provenance,ownerActorId}', '"actor-x"'), 'check_violation'),
-    ('foreign tenant', full_ceiling, 'private_cognition', good, 'insufficient_privilege')
+    ('null policy version', full_ceiling, 'private_cognition', jsonb_set(good, '{provenance,policyVersion}', 'null'), 'check_violation'),
+    ('null model version', full_ceiling, 'private_cognition', jsonb_set(good, '{provenance,modelVersion}', 'null'), 'check_violation'),
+    ('empty model version', full_ceiling, 'private_cognition', jsonb_set(good, '{provenance,modelVersion}', '""'), 'check_violation'),
+    ('unknown acquisition', full_ceiling, 'private_cognition', jsonb_set(good, '{provenance,acquisition}', '"seen"'), 'check_violation'),
+    ('bad epistemic', full_ceiling, 'private_cognition', jsonb_set(good, '{provenance,epistemic}', '"rumour"'), 'check_violation'),
+    ('extra provenance member', full_ceiling, 'private_cognition', jsonb_set(good, '{provenance,note}', '"x"'), 'check_violation'),
+    ('no sources', full_ceiling, 'private_cognition', jsonb_set(good, '{provenance,sources}', '[]'), 'check_violation'),
+    ('bare source', full_ceiling, 'private_cognition', jsonb_set(good, '{provenance,sources}', '["s"]'), 'check_violation'),
+    ('source kind', full_ceiling, 'private_cognition', jsonb_set(good, '{provenance,sources,0,kind}', '"rumour"'), 'check_violation'),
+    ('source revision', full_ceiling, 'private_cognition', jsonb_set(good, '{provenance,sources,0,revision}', '-1'), 'check_violation'),
+    ('fractional revision', full_ceiling, 'private_cognition', jsonb_set(good, '{provenance,sources,0,revision}', '1.5'), 'check_violation'),
+    ('extra source member', full_ceiling, 'private_cognition', jsonb_set(good, '{provenance,sources,0,note}', '"x"'), 'check_violation'),
+    ('scalar provenance', full_ceiling, 'private_cognition', jsonb_set(good, '{provenance}', '"p"'), 'check_violation'),
+    ('foreign tenant', full_ceiling, 'private_cognition', good, 'insufficient_privilege'),
+    ('forged principal', full_ceiling, 'private_cognition', good, 'insufficient_privilege'),
+    ('unknown decision', full_ceiling, 'private_cognition', good, 'insufficient_privilege')
   ) AS t (label, ceiling, class, payload, expected) LOOP
     PERFORM pg_temp.act_as('tenant-a', 'principal-a', attempt.ceiling);
     BEGIN
       INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
-        event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash)
+        event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
+        principal_id, command_id, authority_decision_id)
       VALUES (CASE attempt.label WHEN 'foreign tenant' THEN 'tenant-b' ELSE 'tenant-a' END,
         'world-a', 'timeline-a', 'actor-a', 3, 'cognitive-new', 'PerceptionRecorded', 1, 3,
-        attempt.class, attempt.payload, 'hash-new');
+        attempt.class, attempt.payload, 'hash-new',
+        CASE attempt.label WHEN 'forged principal' THEN 'principal-b' ELSE 'principal-a' END,
+        'command-a',
+        CASE attempt.label WHEN 'unknown decision' THEN 'authority:command-x' ELSE 'authority:command-a' END);
+      IF attempt.expected = 'inserted' THEN
+        -- Undo the accepted row so the next attempt reuses its sequence and event ID.
+        RAISE EXCEPTION 'accepted' USING ERRCODE = 'XX998';
+      END IF;
       RAISE EXCEPTION 'cognitive event inserted: %', attempt.label USING ERRCODE = 'XX999';
     EXCEPTION
+      WHEN SQLSTATE 'XX998' THEN NULL;
       WHEN insufficient_privilege THEN
         IF attempt.expected <> 'insufficient_privilege' THEN
           RAISE EXCEPTION 'cognitive insert % refused as insufficient_privilege', attempt.label;

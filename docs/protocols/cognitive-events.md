@@ -45,7 +45,12 @@ A payload carries `provenance` (below) and the type's subject member, a non-empt
 
 Cognitive events append only to the owning actor's cognitive stream, `clockgrove.cognitive_events`, sequenced per actor (`actor_sequence`). They never enter a partition's shared journal sequence (`clockgrove.events`). A row there that a reader's ceiling hides would be a `sequence-gap` to that reader's replay. Keeping private cognition off that sequence lets a principal without `private_cognition` replay the physical world, and the journal debugger list it, without reading a cognitive row.
 
-Each row carries its type, schema version, simulation time, class, payload and `sha256:` payload hash. Rows are immutable: no update, delete or truncate. Row-level security admits a reader or writer only through `runtime_can_access(tenant, privacy_class)`, so only a principal of the tenant whose ceiling holds `private_cognition` reads or appends any.
+Each row carries its type, schema version, simulation time, class, payload and `sha256:` payload hash. Rows are immutable: no update, delete or truncate.
+
+Reading and writing have different authority:
+
+- **Read:** row-level security admits a reader only through `runtime_can_access(tenant, privacy_class)`, so only a principal of the tenant whose ceiling holds `private_cognition` reads any. A read returns a bounded window of one actor's stream: the events after a given `actor_sequence`, at most a limit from 1 to 2,000, the journal debugger's fold cap. A caller pages on from the last sequence it read.
+- **Write:** reading the class is not enough. Each row also records the writing principal, which must be the session's own, and the command and authority decision it belongs to. The insert policy admits the row only when that decision allowed the same world and timeline, and the ceiling it decided under holds `private_cognition`. So a cognitive event is always the effect of an authorized command on that world.
 
 ## Refusals
 
@@ -59,7 +64,7 @@ A batch is checked as a whole before anything is written. The first refused even
 | `unknown-event-type`, `unknown-event-version` | The type or its version is not registered |
 | `payload-not-json-stable`, `payload-hash-mismatch` | As for every journal draft |
 
-The shared journal applies the class and provenance codes before `cognitive-event-route`, so the same mistake yields the same code on either path. The database repeats the class and provenance rules as CHECK constraints, so a direct insert that bypasses the application is refused too.
+The shared journal applies the class and provenance codes before `cognitive-event-route`, so the same mistake yields the same code on either path. The database repeats the class rule and the whole payload rule, as `clockgrove.cognitive_event_payload_valid` in a CHECK constraint, so a direct insert that bypasses the application is refused too. It checks the type's subject member, exactly the six provenance members, the owner, each source's `{kind, id, revision}`, the acquisition and epistemic lists, and non-empty policy and model versions.
 
 ## Telemetry
 

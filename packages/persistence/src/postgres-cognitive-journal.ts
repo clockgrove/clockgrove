@@ -13,6 +13,25 @@ export interface CognitiveJournalScope {
   readonly timelineId: string;
 }
 
+/**
+ * The command a batch of cognitive events belongs to and its authority decision. The database admits
+ * the append only when that decision allowed the same world and timeline under a ceiling holding
+ * `private_cognition`; the writing principal is the caller's own and is stored with each row.
+ */
+export interface CognitiveAppendCause {
+  readonly commandId: string;
+  readonly authorityDecisionId: string;
+}
+
+/** The most events one `readActor` call returns, as the journal debugger caps a fold. */
+export const COGNITIVE_READ_LIMIT = 2_000;
+
+/** A window of an actor's stream: events after `afterSequence` (default 0), at most `limit`. */
+export interface CognitiveReadRange {
+  readonly afterSequence?: bigint;
+  readonly limit: number;
+}
+
 export interface AppendedCognitiveEvent {
   readonly eventId: string;
   readonly actorId: string;
@@ -68,6 +87,7 @@ export class PostgreSqlCognitiveJournal {
   async append(
     authorization: RuntimeAuthorizationContext,
     scope: CognitiveJournalScope,
+    cause: CognitiveAppendCause,
     drafts: readonly CognitiveEventDraft[],
   ): Promise<readonly AppendedCognitiveEvent[]> {
     verifyCognitiveEvents(drafts, JOURNAL_EVENT_REGISTRY);
@@ -84,9 +104,10 @@ export class PostgreSqlCognitiveJournal {
         const result = await this.client.query(
           `INSERT INTO clockgrove.cognitive_events (
              tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type,
-             schema_version, simulation_time, privacy_class, payload, payload_hash)
+             schema_version, simulation_time, privacy_class, payload, payload_hash, principal_id,
+             command_id, authority_decision_id)
            SELECT $1, $2, $3, $4, coalesce(max(actor_sequence), 0) + 1, $5, $6, $7, $8::bigint, $9,
-                  $10::jsonb, $11
+                  $10::jsonb, $11, $12, $13, $14
              FROM clockgrove.cognitive_events
             WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
            RETURNING event_id, actor_id, actor_sequence::text AS actor_sequence`,
@@ -102,6 +123,9 @@ export class PostgreSqlCognitiveJournal {
             draft.privacyClass,
             JSON.stringify(draft.payload),
             draft.payloadHash,
+            authorization.principalId,
+            cause.commandId,
+            cause.authorityDecisionId,
           ],
         );
         const row = result.rows[0] as Row | undefined;
@@ -116,12 +140,26 @@ export class PostgreSqlCognitiveJournal {
     });
   }
 
-  /** The actor's events in sequence order that the caller's ceiling admits. */
+  /**
+   * The actor's events after `range.afterSequence`, in sequence order, at most `range.limit`
+   * (1 to `COGNITIVE_READ_LIMIT`), that the caller's ceiling admits. A caller pages on with the last
+   * returned `actorSequence`.
+   */
   async readActor(
     authorization: RuntimeAuthorizationContext,
     scope: CognitiveJournalScope,
     actorId: string,
+    range: CognitiveReadRange,
   ): Promise<readonly StoredCognitiveEvent[]> {
+    const after = range.afterSequence ?? 0n;
+    if (
+      !Number.isSafeInteger(range.limit) ||
+      range.limit < 1 ||
+      range.limit > COGNITIVE_READ_LIMIT
+    ) {
+      throw new RangeError(`limit must be an integer from 1 to ${COGNITIVE_READ_LIMIT}`);
+    }
+    if (after < 0n) throw new RangeError("afterSequence must not be negative");
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
         `SELECT event_id, actor_id, actor_sequence::text AS actor_sequence, event_type,
@@ -129,8 +167,10 @@ export class PostgreSqlCognitiveJournal {
                 payload_hash
            FROM clockgrove.cognitive_events
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
-          ORDER BY cognitive_events.actor_sequence`,
-        [scope.tenantId, scope.worldId, scope.timelineId, actorId],
+            AND actor_sequence > $5::bigint
+          ORDER BY cognitive_events.actor_sequence
+          LIMIT $6`,
+        [scope.tenantId, scope.worldId, scope.timelineId, actorId, after.toString(), range.limit],
       );
       return result.rows.map((row) => decode(row as Row));
     });
