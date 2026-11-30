@@ -17,6 +17,7 @@ import type {
 } from "@clockgrove/contracts";
 
 import type { RuntimeAuthorizationContext } from "./persistence.js";
+import type { WorldCommandPerceptions } from "./world-perception.js";
 
 /**
  * Application-owned append description. Sequence numbers, ingestion position,
@@ -90,6 +91,8 @@ export interface JournalExecuteResult<TResult = unknown> {
   readonly projectionDelta: unknown;
   /** Present when the stored outcome is a rejected (denied) command. */
   readonly outcome?: "rejected";
+  /** The perceptions a command committed by this call computed; never on a stored outcome. */
+  readonly perceptions?: WorldCommandPerceptions;
 }
 
 /** Provider-neutral canonical mutation seam. */

@@ -446,6 +446,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
       });
     }
     await this.testHooks.afterCommit?.();
+    if (written?.perceptions !== undefined && result.outcome !== "rejected")
+      result = { ...result, perceptions: written.perceptions };
     if (this.notifier !== undefined) {
       try {
         await this.notifier.notify(result);
