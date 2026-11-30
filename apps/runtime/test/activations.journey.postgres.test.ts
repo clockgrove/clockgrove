@@ -130,7 +130,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ).toEqual({ error: "invalid_inspection_request" });
       expect(await counts()).toBe("0/0/0");
       await configure("rain", "subscription", { eventType: "rain.started" });
-      await configure("perceived-rain", "perception");
+      // Only a perceived rain wakes it: the fixture world records the keeper's perceptions (issue 484).
+      await configure("perceived-rain", "perception", { eventType: "rain.started" });
       const [rain, perceived] = await Promise.all([
         wake("rain", "rain-root", {
           kind: "subscription",
