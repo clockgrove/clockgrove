@@ -28,6 +28,7 @@ import {
 } from "@clockgrove/application";
 
 import { executeJournalStatement, mapDatabaseError } from "./postgres-journal.js";
+import { asWorldOwner, insertPartitionCognition } from "./postgres-partition-cognition.js";
 import { insertBirthSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
@@ -540,6 +541,20 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
           `world ${current.worldId} has no partition ${live.partition.partitionId}`,
         );
       }
+      // The partition's private cognition becomes its own record, written as the world owner.
+      const cognition = live.cognition;
+      if (cognition !== undefined)
+        await asWorldOwner(this.client, authorization, () =>
+          insertPartitionCognition(
+            this.client,
+            {
+              tenantId,
+              timelineId: input.journal.command.target.timelineId,
+              partitionId: live.partition.partitionId,
+            },
+            cognition,
+          ),
+        );
       // The birth queue becomes the partition's pending schedule rows, scheduled by WorldReady.
       await insertBirthSchedules(
         this.client,

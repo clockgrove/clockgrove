@@ -7,6 +7,7 @@ import {
 import {
   DomainValidationError,
   type NamedRandomState,
+  physicalWorldState,
   replayWorldEvents,
   type WorldBehaviorPack,
   type WorldEvent,
@@ -848,7 +849,8 @@ export async function executePlan(
         if (outcome.status === "refused") break;
       }
     } else {
-      const hashOf = async (value: unknown): Promise<string> => sha256(canonicalBytes(value));
+      const hashOf = async (value: WorldState): Promise<string> =>
+        sha256(canonicalBytes(physicalWorldState(value)));
       const hashBefore = await hashOf(state);
       const randomBefore2 = serializeNamedRandomState(random);
       const snapshot = canonicalBytes({
@@ -892,7 +894,8 @@ export async function executePlan(
     }
   }
 
-  const finalStateHash = await sha256(canonicalBytes(state));
+  // State hashes cover the physical state only, as the runtime's live state hash does (issue 483).
+  const finalStateHash = await sha256(canonicalBytes(physicalWorldState(state)));
   let replayed: WorldState | undefined = replayState;
   if (!summarised) {
     try {
@@ -903,7 +906,8 @@ export async function executePlan(
       replayFailure = "replay-threw";
     }
   }
-  const replayedHash = replayed === undefined ? null : await sha256(canonicalBytes(replayed));
+  const replayedHash =
+    replayed === undefined ? null : await sha256(canonicalBytes(physicalWorldState(replayed)));
 
   const summary = summarised
     ? {

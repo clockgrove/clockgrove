@@ -5,7 +5,7 @@ import {
   storedProvisioningRequest,
   storedProvisioningRequestIdentity,
 } from "./lifecycle-workflows.js";
-import { encodePartitionState } from "./partition-state.js";
+import { encodePartitionCognition, encodePartitionState } from "./partition-state.js";
 
 import type {
   BirthPartition,
@@ -301,6 +301,7 @@ async function advance(
   if (phase === "verified") return;
   // Birth-to-live handoff: the verified post-seed state, schedules and random state become the
   // world's live partition state on the partition that receives its lifecycle events.
+  const cognition = encodePartitionCognition(birth.state);
   return store.commitReady({
     ...scope,
     journal: worldReadyRequest(authorization, birth, first, installationId),
@@ -311,6 +312,7 @@ async function advance(
         schedules: birth.schedules as ScheduleQueue<WorldScheduledPayload>,
         randomState: birth.randomState,
       }),
+      ...(cognition === undefined ? {} : { cognition }),
     },
   });
 }

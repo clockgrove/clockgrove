@@ -51,11 +51,19 @@ installed pack (`WorldBehaviorMismatchError` otherwise).
 - The live state is one hashed partition-state document per partition (`clockgrove.partition_states`)
   plus its schedule rows (`clockgrove.partition_schedules`, Wave 2 plan §7.3): the document holds the
   kernel's world state, named random state and the hash of the schedule queue as a typed canonical
-  node, with the document hash, the simulator's state hash (`sha256(canonicalBytes(state))`), the
+  node, with the document hash, the simulator's state hash (`sha256(canonicalBytes(physicalWorldState(state)))`), the
   kernel revision and the journal head it covers. The queue is the partition's pending rows in due
   order. A reader verifies both hashes, the revision, each row against its item hash and the rebuilt
   queue against the document's queue hash before using it; any difference is
   `PartitionStateIntegrityError` and nothing runs on it.
+- The document and its state hash are physical: actors' private cognition (`scriptedCognition`) is
+  never in them (issue 483). It is the partition's `private_cognition` record
+  (`clockgrove.partition_cognition`, migration 0089), written once at the birth handoff. The world
+  command transaction reads it as the world owner (its ceiling plus `private_cognition`) and joins it
+  into the kernel's input; any other reader gets it only under its own ceiling. A snapshot's artifact
+  is the physical document; its cognition, when its creator could read it, is a separate
+  `clockgrove.snapshot_cognition` record that a restore joins under the reader's ceiling. Replay folds
+  events into a physical state, so a reader without `private_cognition` reaches the live hash.
 - The client-visible partition revision of a world command is the kernel revision (D1, amending Wave 2
   plan §7.2): `expected.partitionRevision` is checked against the locked state's revision, and the
   journal `head_sequence` stays internal. The runtime no-op still compares against the head until

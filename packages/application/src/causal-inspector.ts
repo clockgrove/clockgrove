@@ -22,7 +22,7 @@ import {
   encodeCanonicalNode,
 } from "./canonical-node.js";
 import type { JournalRangeReader, StoredEvent } from "./journal-reader.js";
-import { type PartitionReplayPorts, replayToSequence } from "./partition-replay.js";
+import { type PartitionReplayPorts, replayReached, replayToSequence } from "./partition-replay.js";
 import type {
   InspectedDispatch,
   InspectedSchedule,
@@ -526,7 +526,7 @@ async function verifyLink(
     stateHash: replayed.stateHash,
     start: replayed.start,
     eventsApplied: replayed.eventsApplied,
-    verified: replayed.stateHash === recorded,
+    verified: replayReached(replayed, recorded),
   };
 }
 

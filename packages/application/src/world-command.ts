@@ -48,6 +48,7 @@ import type {
   ScheduleChanges,
 } from "./partition-state.js";
 import {
+  encodePartitionCognition,
   encodePartitionState,
   PartitionStateIntegrityError,
   scheduleChanges,
@@ -521,6 +522,13 @@ function runKernel(
   const drafts = result.decisionDrafts.filter((draft) => draft.kind === "routine");
   const events = result.events.map((event, index) => draftOf(request, attribution, event, index));
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
+  // Private cognition is fixed at birth and stored apart (`partition_cognition`), so the state written
+  // below never carries it; a kernel that changed it would lose that change, which is a defect.
+  if (
+    encodePartitionCognition(result.state)?.cognitionHash !==
+    encodePartitionCognition(locked.document.state)?.cognitionHash
+  )
+    throw new TypeError("the kernel changed private cognition");
   // Time moves only with an event: a command that wrote none leaves the stored time alone.
   const next = encodePartitionState({
     state: moved && events.length === 0 ? locked.document.state : result.state,

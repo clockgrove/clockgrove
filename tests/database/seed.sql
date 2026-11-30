@@ -267,6 +267,25 @@ INSERT INTO clockgrove.snapshots (
   ('tenant-b', 'world-b', 'timeline-b', 'partition-b', 'space-b', 'snapshot-b', 'stream-b',
    1, 1, repeat('b', 64), 'artifact-b-public', 'public_scene', '{"codec":1}');
 
+-- Private cognition records of each seeded partition and snapshot. Some tests apply this seed to an
+-- older schema (before 0089), so the rows are added only when the tables exist.
+DO $$
+BEGIN
+  IF to_regclass('clockgrove.partition_cognition') IS NOT NULL THEN
+    INSERT INTO clockgrove.partition_cognition (
+      tenant_id, timeline_id, partition_id, privacy_class, document_version, document, cognition_hash
+    ) VALUES
+      ('tenant-a', 'timeline-a', 'partition-a', 'private_cognition', 1, '[]', repeat('a', 64)),
+      ('tenant-b', 'timeline-b', 'partition-b', 'private_cognition', 1, '[]', repeat('b', 64));
+    INSERT INTO clockgrove.snapshot_cognition (
+      tenant_id, snapshot_id, privacy_class, document_version, document, cognition_hash
+    ) VALUES
+      ('tenant-a', 'snapshot-a', 'private_cognition', 1, '[]', repeat('a', 64)),
+      ('tenant-b', 'snapshot-b', 'private_cognition', 1, '[]', repeat('b', 64));
+  END IF;
+END;
+$$;
+
 -- Admission receipts participate in every generic forced-RLS attack.
 INSERT INTO clockgrove.clock_admissions
   (tenant_id, timeline_id, partition_id, activation_id, policy_version, horizon, admitted)

@@ -1,4 +1,5 @@
 import type {
+  EncodedPartitionCognition,
   LockedPartitionState,
   RuntimeAuthorizationContext,
   RuntimeAuthorizationScope,
@@ -11,6 +12,7 @@ import {
   type SpaceId,
   type StreamId,
 } from "@clockgrove/contracts";
+import { readPartitionCognition } from "./postgres-partition-cognition.js";
 import { DUE_ORDER, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
@@ -257,12 +259,32 @@ export class PostgreSqlWorldOwnerReader {
         const key = { tenantId: scope.tenantId, timelineId: scope.timelineId, partitionId };
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
+        // Joined only when the caller's own ceiling reads it.
+        const cognition = await readPartitionCognition(this.client, key);
         return {
-          ...decodeLockedPartitionState(stored, schedules, continuation),
+          ...decodeLockedPartitionState(stored, schedules, continuation, cognition),
           clockPolicy: await readTimelineClockPolicy(this.client, key),
           ...routeOf(stored),
         };
       },
+    );
+  }
+
+  /**
+   * The partition's private cognition record under the caller's own ceiling: `undefined` when the
+   * partition holds none or the ceiling lacks `private_cognition`.
+   */
+  cognition(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+    partitionId: string,
+  ): Promise<EncodedPartitionCognition | undefined> {
+    return withClientTransaction(this.client, { authorization }, () =>
+      readPartitionCognition(this.client, {
+        tenantId: scope.tenantId,
+        timelineId: scope.timelineId,
+        partitionId,
+      }),
     );
   }
 

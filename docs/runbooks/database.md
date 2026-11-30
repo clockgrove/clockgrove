@@ -394,6 +394,15 @@ DELETE; the statement trigger `partition_schedules_retire_done` retires up to 10
 partition whose occurrence a statement completes. Receipts and authority decisions are never retired;
 `db/retention.json` gives each table's reason.
 
+Migration `0089_partition_cognition.sql` (Issue 483, part 2) moves an actor's scripted cognition out of
+the `public_scene` partition state. `clockgrove.partition_cognition` (one row per partition) and
+`clockgrove.snapshot_cognition` (one row per snapshot) hold it as `private_cognition` rows under forced
+RLS: `SELECT` and `INSERT` only, with the read and write policy both `runtime_can_access(tenant_id,
+privacy_class)`, and triggers refuse `UPDATE`, `DELETE` and `TRUNCATE`. No row is rewritten: a
+partition state written before 0089 (the wave-2 release fixture has one) keeps its embedded cognition
+and full-state hash, which readers accept as recorded, until its next command, when the world owner
+writes the partition's record and a physical document.
+
 `partition_states.document_version` moves to 2: the document holds the world state, the named random
 state and the hash of the schedule queue, so a reader that rebuilds the queue from the pending rows
 detects a dropped, added or changed row (`PartitionStateIntegrityError('schedule-mismatch')`). The

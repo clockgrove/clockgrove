@@ -1,4 +1,5 @@
 import type {
+  EncodedPartitionCognition,
   EncodedPartitionState,
   EncodedScheduleItem,
   EncodedWorldContinuation,
@@ -23,6 +24,7 @@ import {
   decodeTimelineClockPolicy,
   decodeWorldContinuation,
   encodeCanonicalNode,
+  encodePartitionCognition,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   JournalTimeoutError,
@@ -35,6 +37,11 @@ import { ContractDecodeError } from "@clockgrove/contracts";
 
 import type { JournalFailureStage } from "./postgres-journal.js";
 import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
+import {
+  asWorldOwner,
+  insertPartitionCognition,
+  readPartitionCognition,
+} from "./postgres-partition-cognition.js";
 import { encodeSchedules, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
@@ -117,9 +124,10 @@ export function decodeLockedPartitionState(
   value: unknown,
   schedules: readonly EncodedScheduleItem[],
   continuation: EncodedWorldContinuation | undefined,
+  cognition?: EncodedPartitionCognition,
 ): LockedPartitionState {
   try {
-    return decodeStoredPartitionState(value, schedules, continuation);
+    return decodeStoredPartitionState(value, schedules, continuation, cognition);
   } catch (error) {
     // A stored row that does not decode is durable corruption, never a client or server-code error.
     if (
@@ -137,6 +145,7 @@ function decodeStoredPartitionState(
   value: unknown,
   schedules: readonly EncodedScheduleItem[],
   continuation: EncodedWorldContinuation | undefined,
+  cognition: EncodedPartitionCognition | undefined,
 ): LockedPartitionState {
   const aggregate = record(value, "partition state");
   const documentVersion = aggregate.documentVersion;
@@ -161,7 +170,7 @@ function decodeStoredPartitionState(
     ...(typeof packId === "string" && typeof packVersion === "string"
       ? { packId, packVersion }
       : {}),
-    document: decodePartitionState(stored),
+    document: decodePartitionState(stored, cognition),
     schedules,
     ...(continuation === undefined
       ? {}
@@ -332,7 +341,23 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             );
           }
         }
-        const locked = decodeLockedPartitionState(opened.aggregate, schedules, continuation);
+        // The kernel reads the partition's private cognition whatever the command's ceiling.
+        const cognition = await asWorldOwner(this.client, request.authorization, () =>
+          readPartitionCognition(this.client, key),
+        );
+        const locked = decodeLockedPartitionState(
+          opened.aggregate,
+          schedules,
+          continuation,
+          cognition,
+        );
+        // A state written before issue 483 embeds its cognition: its first command moves it to the
+        // partition's private record, and the state it writes is physical.
+        const embedded = encodePartitionCognition(locked.document.state);
+        if (cognition === undefined && embedded !== undefined)
+          await asWorldOwner(this.client, request.authorization, () =>
+            insertPartitionCognition(this.client, key, embedded),
+          );
         const stepStarted = Date.now();
         const append = step({ ...locked, clockPolicy });
         idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;

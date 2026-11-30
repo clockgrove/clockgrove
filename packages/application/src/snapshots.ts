@@ -12,12 +12,15 @@ import type { ArtifactScope, ArtifactStore } from "./artifacts.js";
 import { CanonicalNodeError, decodeCanonicalNode } from "./canonical-node.js";
 import { type RuntimeMetrics, recordMetric } from "./metrics.js";
 import type {
+  EncodedPartitionCognition,
   EncodedPartitionState,
   PartitionStateDocument,
   PartitionStateIntegrityReason,
 } from "./partition-state.js";
 import {
   decodePartitionState,
+  encodePartitionState,
+  joinPartitionCognition,
   PARTITION_STATE_DOCUMENT_VERSION,
   PartitionStateIntegrityError,
   plainValue,
@@ -259,6 +262,8 @@ export interface CommittedPartitionState {
   readonly packContentHash: string;
   readonly stored: EncodedPartitionState;
   readonly continuationOpen: boolean;
+  /** The partition's private cognition record, when the reader's ceiling holds `private_cognition`. */
+  readonly cognition?: EncodedPartitionCognition;
 }
 
 export interface PartitionSnapshotStore {
@@ -269,6 +274,20 @@ export interface PartitionSnapshotStore {
   ): Promise<CommittedPartitionState | undefined>;
   /** Appends the row; an equal existing row is returned, any other is `SnapshotConflictError`. */
   record(authorization: RuntimeAuthorizationContext, ref: SnapshotRef): Promise<SnapshotRef>;
+  /**
+   * Appends the snapshot's `private_cognition` record beside its row; an equal existing record is
+   * kept, any other is `SnapshotConflictError`.
+   */
+  recordCognition(
+    authorization: RuntimeAuthorizationContext,
+    ref: SnapshotRef,
+    cognition: EncodedPartitionCognition,
+  ): Promise<void>;
+  /** The snapshot's cognition record, or `undefined` when it has none the principal can read. */
+  readCognition(
+    authorization: RuntimeAuthorizationContext,
+    ref: SnapshotRef,
+  ): Promise<EncodedPartitionCognition | undefined>;
   /** The readable snapshots of the partition, by covered head ascending, up to `through` when given. */
   list(
     authorization: RuntimeAuthorizationContext,
@@ -322,10 +341,22 @@ export async function createPartitionSnapshot(
   const committed = read ?? (await ports.snapshots.readCommitted(authorization, scope));
   if (committed === undefined) throw new RangeError("the partition has no committed state");
   if (committed.continuationOpen) throw new SnapshotNotQuiescentError(scope.partitionId);
-  const { packContentHash: _pack, continuationOpen: _open, ...covered } = committed;
+  // The artifact is `public_scene`: the physical document only. Private cognition, when the creator
+  // can read it, goes to the snapshot's own `private_cognition` record.
+  const { packContentHash: _pack, continuationOpen: _open, cognition, ...covered } = committed;
   const snapshotId = partitionSnapshotId(scope, committed.coveredPartitionSequence);
   const compatibility = snapshotCompatibility(committed.packContentHash);
-  const bytes = encodePartitionSnapshot({ ...covered, compatibility });
+  // Re-encoded from the verified read: a state written before issue 483 embeds its cognition, which
+  // the public artifact must not; any later state encodes to the same bytes it was stored as.
+  let physical: EncodedPartitionState;
+  try {
+    physical = encodePartitionState(decodePartitionState(covered.stored));
+  } catch (error) {
+    if (error instanceof PartitionStateIntegrityError)
+      throw new SnapshotIntegrityError(snapshotId, error.reason);
+    throw error;
+  }
+  const bytes = encodePartitionSnapshot({ ...covered, stored: physical, compatibility });
   // Verify before storing: a torn or corrupt read is never snapshotted.
   decodePartitionSnapshot(snapshotId, bytes);
   // The artifact ID also names the compatibility: after a registry change (migration 0029) the same
@@ -346,11 +377,12 @@ export async function createPartitionSnapshot(
     streamId: committed.streamId,
     coveredPartitionSequence: committed.coveredPartitionSequence,
     coveredStreamSequence: committed.coveredStreamSequence,
-    stateHash: committed.stored.stateHash,
+    stateHash: physical.stateHash,
     artifactId: artifact.artifactId,
     privacyClass: artifact.privacyClass,
     compatibility,
   });
+  if (cognition !== undefined) await ports.snapshots.recordCognition(authorization, ref, cognition);
   const point = { tenantId: scope.tenantId, worldId: scope.worldId, label: "written" } as const;
   recordMetric(ports.metrics, {
     ...point,
@@ -390,13 +422,15 @@ function rowView(ref: Omit<SnapshotRef, "snapshotId" | "artifactId" | "privacyCl
  * Restores a snapshot, verified in order: the artifact's length and hash (`get`), the format and every
  * document hash (decode), the row against the content, then compatibility with the current pack. On any
  * failure nothing is returned and no other snapshot is tried; callers choose full replay explicitly.
- * The document is returned only; it never replaces the live projection.
+ * The snapshot's cognition record is verified and joined when the reader's ceiling reads it; without
+ * it the document is the physical state, whose hash is the one replay compares. The document is
+ * returned only; it never replaces the live projection.
  */
 export async function loadPartitionSnapshot(
   authorization: RuntimeAuthorizationContext,
   ref: SnapshotRef,
   packContentHash: string,
-  ports: Pick<PartitionSnapshotPorts, "artifacts">,
+  ports: Pick<PartitionSnapshotPorts, "artifacts" | "snapshots">,
 ): Promise<{ readonly ref: SnapshotRef; readonly document: PartitionStateDocument }> {
   const { bytes } = await ports.artifacts.get(authorization, {
     ...ref.scope,
@@ -411,5 +445,16 @@ export async function loadPartitionSnapshot(
     ref.compatibility,
     snapshotCompatibility(packContentHash),
   );
-  return { ref, document };
+  const cognition = await ports.snapshots.readCognition(authorization, ref);
+  if (cognition === undefined) return { ref, document };
+  try {
+    return {
+      ref,
+      document: { ...document, state: joinPartitionCognition(document.state, cognition) },
+    };
+  } catch (error) {
+    if (error instanceof PartitionStateIntegrityError)
+      throw new SnapshotIntegrityError(ref.snapshotId, error.reason);
+    throw error;
+  }
 }

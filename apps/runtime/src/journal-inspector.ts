@@ -9,6 +9,7 @@ import {
   type ProjectionReplayPorts,
   ReplayIntegrityError,
   type RuntimeAuthorizationDenial,
+  replayReached,
   replayToSequence,
   snapshotCompatibility,
 } from "@clockgrove/application";
@@ -286,7 +287,7 @@ export class PostgreSqlJournalInspector {
         simulationTime: state.simulationTime.toString(),
         rainIntensity: state.weather.rainIntensity,
         ...(to === committed.coveredPartitionSequence
-          ? { matchesLive: replayed.stateHash === committed.stored.stateHash }
+          ? { matchesLive: replayReached(replayed, committed.stored.stateHash) }
           : {}),
         entities: state.entities
           .filter((entity) => entity.spaceId === spaceId)

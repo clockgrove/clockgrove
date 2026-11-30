@@ -191,14 +191,21 @@ describe("prior-release database fixtures", () => {
         // Under the current registry the upgraded database regains a snapshot at the recorded head.
         // A command then appends kernel events above it: replay from the snapshot applies them and
         // reaches the live hash, as full replay and the bundle do, and the snapshot's checkpoint
-        // still holds the recorded hash.
+        // holds the hash it recorded. A recorded state that embeds private cognition (issue 483) is
+        // snapshotted as its physical part, so that checkpoint is the physical hash of the recorded
+        // head, and the command moves the cognition to the partition's private record.
         const suffix = await snapshotBelowHead(fixture, manifest);
         expect(suffix).toBeGreaterThan(0);
         const upgraded = await replayOf(fixture, manifest);
         expect(upgraded.hashes[0]).not.toBe(manifest.finalStateHash);
-        expect(upgraded).toEqual(
-          reached(upgraded.hashes[0]!, { suffix, checkpoint: manifest.finalStateHash }),
-        );
+        const sql = truthOf(fixture);
+        const checkpoint = await sql("SELECT state_hash FROM clockgrove.snapshots");
+        expect(upgraded).toEqual(reached(upgraded.hashes[0]!, { suffix, checkpoint }));
+        expect(
+          await sql(
+            "SELECT (SELECT count(*) FROM clockgrove.partition_cognition) || '|' || (document::text LIKE '%scripted:%')::text FROM clockgrove.partition_states",
+          ),
+        ).toBe("1|false");
         // Migration 0017 backfills one system principal per existing world.
         expect(
           await truthOf(

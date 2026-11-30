@@ -97,6 +97,8 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'authority_decisions', 'journal_append'),
   ('clockgrove', 'events', 'journal_append'),
   ('clockgrove', 'cognitive_events', 'journal_append'),
+  ('clockgrove', 'partition_cognition', 'journal_append'),
+  ('clockgrove', 'snapshot_cognition', 'journal_append'),
   ('clockgrove', 'event_dispatches', 'journal_append'),
   ('clockgrove', 'artifact_references', 'journal_append'),
   ('clockgrove', 'artifact_data_keys', 'key_rewrap'),
@@ -299,7 +301,8 @@ BEGIN
           foreign_rows, table_name;
       END IF;
       expected_rows := CASE WHEN table_name IN (
-        'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.artifact_references',
+        'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.partition_cognition',
+        'clockgrove.snapshot_cognition', 'clockgrove.artifact_references',
         'clockgrove.artifact_data_keys', 'clockgrove.snapshots',
         'clockgrove.delivery_consent', 'clockgrove.deliveries', 'clockgrove.delivery_sink_receipts',
         'clockgrove.channel_bindings', 'clockgrove.conversation_sessions', 'clockgrove.conversation_participants',
@@ -3121,6 +3124,104 @@ BEGIN
   IF affected <> 2 THEN
     RAISE EXCEPTION 'cognitive events changed: % rows', affected;
   END IF;
+END;
+$$;
+ROLLBACK;
+
+-- Partition and snapshot cognition (0089): private_cognition rows, readable only under a ceiling
+-- holding that class, insertable only with it and only in the principal's own tenant, never updated
+-- or deleted.
+BEGIN;
+DO $$
+DECLARE
+  no_cognition text := '{"version":1,"allowedCategories":["public_scene","operator_evidence","conversation"]}';
+  full_ceiling text := '{"version":1,"allowedCategories":["public_scene","private_cognition"]}';
+  tbl text;
+  attempt record;
+  affected bigint;
+BEGIN
+  FOREACH tbl IN ARRAY ARRAY['partition_cognition', 'snapshot_cognition'] LOOP
+    PERFORM pg_temp.act_as('tenant-a', 'principal-a', no_cognition);
+    EXECUTE format('SELECT count(*) FROM clockgrove.%I', tbl) INTO affected;
+    IF affected <> 0 THEN
+      RAISE EXCEPTION 'a ceiling without private_cognition read % rows of %', affected, tbl;
+    END IF;
+    PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
+    EXECUTE format('SELECT count(*) FROM clockgrove.%I', tbl) INTO affected;
+    IF affected <> 1 THEN
+      RAISE EXCEPTION 'private_cognition ceiling read % rows of %', affected, tbl;
+    END IF;
+    EXECUTE format('SELECT count(*) FROM clockgrove.%I WHERE tenant_id = %L', tbl, 'tenant-b') INTO affected;
+    IF affected <> 0 THEN
+      RAISE EXCEPTION 'private_cognition ceiling read % foreign rows of %', affected, tbl;
+    END IF;
+  END LOOP;
+
+  FOR attempt IN SELECT * FROM (VALUES
+    ('partition', full_ceiling, 'tenant-a', 'private_cognition', 'inserted'),
+    ('partition', no_cognition, 'tenant-a', 'private_cognition', 'insufficient_privilege'),
+    ('partition', full_ceiling, 'tenant-b', 'private_cognition', 'insufficient_privilege'),
+    ('partition', full_ceiling, 'tenant-a', 'public_scene', 'check_violation'),
+    ('snapshot', full_ceiling, 'tenant-a', 'private_cognition', 'inserted'),
+    ('snapshot', no_cognition, 'tenant-a', 'private_cognition', 'insufficient_privilege'),
+    ('snapshot', full_ceiling, 'tenant-b', 'private_cognition', 'insufficient_privilege'),
+    ('snapshot', full_ceiling, 'tenant-a', 'public_scene', 'check_violation')
+  ) AS t (kind, ceiling, tenant, class, expected) LOOP
+    PERFORM pg_temp.act_as('tenant-a', 'principal-a', attempt.ceiling);
+    BEGIN
+      -- A fresh key would need a fresh parent row, so the primary key is the only refusal an
+      -- accepted-looking insert can meet: the seeded row is already there.
+      IF attempt.kind = 'partition' THEN
+        INSERT INTO clockgrove.partition_cognition (tenant_id, timeline_id, partition_id, privacy_class,
+          document_version, document, cognition_hash)
+        VALUES (attempt.tenant, CASE attempt.tenant WHEN 'tenant-a' THEN 'timeline-a' ELSE 'timeline-b' END,
+          CASE attempt.tenant WHEN 'tenant-a' THEN 'partition-a' ELSE 'partition-b' END,
+          attempt.class, 1, '[]', repeat('c', 64));
+      ELSE
+        INSERT INTO clockgrove.snapshot_cognition (tenant_id, snapshot_id, privacy_class,
+          document_version, document, cognition_hash)
+        VALUES (attempt.tenant, CASE attempt.tenant WHEN 'tenant-a' THEN 'snapshot-a' ELSE 'snapshot-b' END,
+          attempt.class, 1, '[]', repeat('c', 64));
+      END IF;
+      RAISE EXCEPTION '% cognition inserted: % %', attempt.kind, attempt.tenant, attempt.class
+        USING ERRCODE = 'XX999';
+    EXCEPTION
+      WHEN unique_violation THEN
+        IF attempt.expected <> 'inserted' THEN
+          RAISE EXCEPTION '% cognition insert reached the key: % % %', attempt.kind, attempt.ceiling, attempt.tenant, attempt.class;
+        END IF;
+      WHEN insufficient_privilege THEN
+        IF attempt.expected <> 'insufficient_privilege' THEN
+          RAISE EXCEPTION '% cognition insert refused as insufficient_privilege', attempt.kind;
+        END IF;
+      WHEN check_violation THEN
+        IF attempt.expected <> 'check_violation' THEN
+          RAISE EXCEPTION '% cognition insert refused as check_violation', attempt.kind;
+        END IF;
+    END;
+  END LOOP;
+
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
+  BEGIN
+    UPDATE clockgrove.partition_cognition SET cognition_hash = repeat('f', 64);
+    RAISE EXCEPTION 'partition cognition updated' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    DELETE FROM clockgrove.partition_cognition;
+    RAISE EXCEPTION 'partition cognition deleted' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE clockgrove.snapshot_cognition SET cognition_hash = repeat('f', 64);
+    RAISE EXCEPTION 'snapshot cognition updated' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    DELETE FROM clockgrove.snapshot_cognition;
+    RAISE EXCEPTION 'snapshot cognition deleted' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
 END;
 $$;
 ROLLBACK;

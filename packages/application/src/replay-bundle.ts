@@ -11,7 +11,7 @@ import { CanonicalNodeError, decodeCanonicalNode } from "./canonical-node.js";
 import { JOURNAL_EVENT_REGISTRY } from "./event-registry.js";
 import type { JournalRangeSource, SequenceRange } from "./journal-reader.js";
 import { JournalRangeReader } from "./journal-reader.js";
-import { replayBirth, replayPartition } from "./partition-replay.js";
+import { replayBirth, replayPartition, replayReached } from "./partition-replay.js";
 import { plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type { PartitionSnapshotStore, SnapshotCompatibility } from "./snapshots.js";
@@ -296,7 +296,7 @@ export async function verifyReplayBundle(
   const scope = manifest.scope;
   const start = await replayBirth(OFFLINE, scope, ports);
   const replayed = await replayPartition(scope, start, head, ports);
-  if (replayed.stateHash !== manifest.expected.finalStateHash)
+  if (!replayReached(replayed, manifest.expected.finalStateHash))
     throw new ReplayBundleIntegrityError("final-state");
   if (
     canonicalSerialize(privacyClasses(events)) !== canonicalSerialize(manifest.privacy.included) ||
@@ -305,7 +305,7 @@ export async function verifyReplayBundle(
     throw new ReplayBundleIntegrityError("privacy");
   return {
     bundleId: replayBundleId(manifest),
-    finalStateHash: replayed.stateHash,
+    finalStateHash: manifest.expected.finalStateHash,
     eventsApplied: replayed.eventsApplied,
     coveredPartitionSequence: replayed.coveredPartitionSequence,
     privacy: manifest.privacy,
