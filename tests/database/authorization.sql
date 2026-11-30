@@ -714,8 +714,14 @@ BEGIN
       END;
       -- Moving a visible row into another tenant is refused (by the privilege, the policy check, or
       -- for provisioning cases the immutable-identity trigger).
+      -- Perception cursors admit an UPDATE only by the world's system principal (0091), so this
+      -- session's UPDATE reaches no row; moving none is the refusal.
       BEGIN
         EXECUTE format('UPDATE %s SET tenant_id = %L', target, foreign_tenant);
+        GET DIAGNOSTICS affected = ROW_COUNT;
+        IF target = 'clockgrove.perception_cursors' AND affected = 0 THEN
+          RAISE EXCEPTION 'no perception cursor row reachable' USING ERRCODE = 'insufficient_privilege';
+        END IF;
         RAISE EXCEPTION 'tenant-moving UPDATE of % succeeded', target USING ERRCODE = 'XX999';
       EXCEPTION
         WHEN insufficient_privilege OR SQLSTATE 'CG006' THEN NULL;
@@ -789,7 +795,8 @@ BEGIN
         BEGIN
           EXECUTE format('UPDATE %s SET updated_at = DEFAULT', target);
           GET DIAGNOSTICS affected = ROW_COUNT;
-          IF affected <> expected THEN
+          -- Only the world's system principal moves a perception cursor (0091); no context here is.
+          IF affected <> (CASE WHEN target = 'clockgrove.perception_cursors' THEN 0 ELSE expected END) THEN
             RAISE EXCEPTION 'blind UPDATE of % as % reached % rows, expected %',
               target, context::text, affected, expected;
           END IF;
