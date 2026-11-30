@@ -46,6 +46,7 @@ import {
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import {
   activationEventSubscribers,
+  activationPerceptionSubscribers,
   conversationMessageLimit,
   type EffectIntentMetadata,
   PostgreSqlActivations,
@@ -2303,7 +2304,7 @@ export function worldReactionNotifier(
 export async function recordPerceptionPass(
   env: RuntimeEnvironment,
   result: JournalExecuteResult,
-): Promise<{ readonly continue: boolean }> {
+): Promise<{ readonly continue: boolean; readonly recorded: boolean }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -2318,6 +2319,56 @@ export async function recordPerceptionPass(
       ),
       deadline,
     ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * After a perception pass recorded perceptions (issue 484), asks the owner of each actor with an
+ * enabled perception configuration in the world timeline for a prompt scan; the owner reads the
+ * actor's perceptions itself. Like the event hint, a lost hint costs latency only: the quiet poll
+ * still scans. Bounded by `HINT_PASS_DEADLINE_MS`.
+ */
+export async function hintPerceivers(
+  env: RuntimeEnvironment,
+  scope: Pick<JournalExecuteResult["events"][number], "tenantId" | "worldId" | "timelineId">,
+): Promise<void> {
+  const authorization: RuntimeAuthorizationContext = {
+    tenantId: scope.tenantId,
+    principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
+    privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(Object.assign(new Error("perception hint deadline"), { code: "ETIMEDOUT" })),
+      HINT_PASS_DEADLINE_MS,
+    );
+  });
+  const hint = async () => {
+    const actors = await withHyperdrivePostgreSqlClient(
+      env.HYPERDRIVE?.connectionString ?? "",
+      (client) => activationPerceptionSubscribers(client, authorization, scope),
+    );
+    await Promise.allSettled(
+      actors.map(async ({ actorId, spaceId }) => {
+        const route = await runtimeRouteName(
+          "actor-agent",
+          {
+            tenantId: scope.tenantId,
+            worldId: scope.worldId,
+            timelineId: scope.timelineId,
+            spaceId: decodeOpaqueId(spaceId, "SpaceId"),
+          },
+          decodeOpaqueId(actorId, "SubjectId"),
+        );
+        await env.ACTOR_AGENT_DO.get(env.ACTOR_AGENT_DO.idFromName(route)).hintActivations();
+      }),
+    );
+  };
+  try {
+    await Promise.race([hint(), deadline]);
   } finally {
     clearTimeout(timer);
   }

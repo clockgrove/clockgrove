@@ -1,6 +1,7 @@
 import type { WorldPartitionScope } from "@clockgrove/application";
 import {
   type CognitiveEventDraft,
+  decodeConversationSession,
   decodeOpaqueId,
   decodePrivacyCeiling,
 } from "@clockgrove/contracts";
@@ -63,7 +64,19 @@ const fingerprint = (owner: NativeWorldOwner) =>
 
 it.skipIf(!parent)(
   "records perceptions of the fixture world",
-  () => runNativeWorldOwnerProcess(FILE, "fixture/reference", { timeoutMs: 240_000 }),
+  () =>
+    runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+      timeoutMs: 240_000,
+      // The member configures the keeper's perception activation.
+      prepare: async (fixture) => {
+        const { truthOf } = await import("./world-fixture.js");
+        await truthOf(fixture)(
+          `UPDATE clockgrove.world_memberships
+            SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe', 'runtime:world-command'])),
+                privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation"]}'`,
+        );
+      },
+    }),
   300_000,
 );
 it.skipIf(!parent)(
@@ -250,6 +263,78 @@ fixtureIt(
              AND (SELECT covered_sequence FROM clockgrove.perception_cursors) = (SELECT max(partition_sequence) FROM clockgrove.events)`,
         ),
       ).toBe("t");
+    });
+  },
+  240_000,
+);
+
+fixtureIt(
+  "wakes the actor once, with reason perception, for each perception its configuration matches",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      const member = "local-reader-session";
+      const post = async (op: string, fields: object) => {
+        const response = await owner.request(
+          `/v1/runtime/activations/${op}`,
+          { version: 1, scope: owner.scope, actorId: "fixture.keeper", ...fields },
+          member,
+        );
+        expect(response.status).toBe(200);
+        return response.body as { activations: unknown[] };
+      };
+      const created = await owner.request(
+        "/v1/runtime/conversations/create",
+        { version: 1, ...owner.scope, actorId: "fixture.keeper" },
+        member,
+      );
+      expect(created.body).not.toHaveProperty("error");
+      const { sessionId } = decodeConversationSession(created.body);
+      // Only the start of a walk the keeper sees wakes it, not the other movement events it perceives.
+      await post("configure", {
+        configuration: {
+          id: "seen-walk",
+          sessionId,
+          kind: "perception",
+          eventType: "movement.started",
+          nextWakeAt: null,
+          intervalMs: null,
+          input: "Consider what you saw",
+          priority: 1,
+          enabled: true,
+          compiledRoutine: "escalate",
+        },
+        policy: { allowModel: true, modelBudget: 10 },
+      });
+      const first = await walk(owner, "w1", "fixture.companion", 9_200n);
+      await settle(owner);
+      const perceptionOf = (command: string) =>
+        owner.sql(
+          `SELECT event_id FROM clockgrove.cognitive_events WHERE actor_id = 'fixture.keeper'
+             AND payload->>'sourceEventId' = '${command}:event:0' AND payload->>'sourceEventType' = 'movement.started'`,
+        );
+      const w1 = await perceptionOf("w1");
+      const woken = () =>
+        owner.sql(
+          `SELECT coalesce(string_agg(reason::text || '|' || causal_root || '|' || evidence, ' ' ORDER BY causal_root), '')
+             FROM clockgrove.actor_activations`,
+        );
+      const wake = (id: string) =>
+        `{"kind": "perception", "perceptionId": "${id}"}|${id}|perception:${id}`;
+      await expect.poll(woken, { timeout: 60_000 }).toBe(wake(w1));
+      expect((await post("inspect", {})).activations).toEqual([
+        expect.objectContaining({
+          configurationId: "seen-walk",
+          causalRoot: w1,
+          reason: { kind: "perception", perceptionId: w1 },
+        }),
+      ]);
+      // The same command delivered again records no perception and wakes nothing more; a later walk
+      // wakes the keeper once for its own perception.
+      expect((await owner.submit(first)).status).toBe(200);
+      await walk(owner, "w2", "fixture.companion", 9_400n);
+      await settle(owner);
+      const w2 = await perceptionOf("w2");
+      await expect.poll(woken, { timeout: 60_000 }).toBe([w1, w2].sort().map(wake).join(" "));
     });
   },
   240_000,

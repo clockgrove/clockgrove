@@ -35,6 +35,20 @@ export interface ActivationEventPage {
   /** More events may be waiting: the page is full, or a visible event's transaction is unsettled. */
   readonly more: boolean;
 }
+/** One activation check's read of the actor's perceptions (issue 484). */
+export interface ActivationPerceptionPage {
+  readonly perceptions: readonly {
+    /** The perception's place in the actor's cognitive journal, the cursor it moves to. */
+    sequence: string;
+    perceptionId: string;
+    /** The perceived event's type. */
+    eventType: string;
+    /** `full`, `reduced`, or `none` for an event the actor missed. */
+    detailLevel: string;
+  }[];
+  /** The page is full: more may be waiting. */
+  readonly more: boolean;
+}
 const KEY = "tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4";
 const values = (a: ActivationAddress) => [
   a.scope.tenantId,
@@ -536,6 +550,45 @@ export class PostgreSqlActivations {
     });
   }
 
+  /**
+   * One page of the actor's perceptions after its policy's perception cursor, in the order its
+   * cognitive journal recorded them (migration 0092): only what a configuration matches on. The
+   * actor's sequence is assigned under a unique key, so a later perception never becomes visible
+   * before an earlier one and the cursor never passes one that can still appear.
+   */
+  perceptions(a: ActivationAddress): Promise<ActivationPerceptionPage> {
+    return this.transaction(a, async () => {
+      const policy = await this.policy(a);
+      const result = await this.client.query(
+        `SELECT actor_sequence::text, perception_id, event_type, detail_level
+          FROM clockgrove.activation_perceptions($1,$2,$3,$4,$5::bigint,$6)`,
+        [...values(a), policy.perception_cursor, ACTIVATION_EVENT_PAGE + 1],
+      );
+      const rows = result.rows as Row[];
+      return {
+        perceptions: rows.slice(0, ACTIVATION_EVENT_PAGE).map((r) => ({
+          sequence: String(r.actor_sequence),
+          perceptionId: String(r.perception_id),
+          eventType: String(r.event_type),
+          detailLevel: String(r.detail_level),
+        })),
+        more: rows.length > ACTIVATION_EVENT_PAGE,
+      };
+    });
+  }
+
+  /** Moves the perception cursor to `sequence`, never back. */
+  acknowledgePerception(a: ActivationAddress, sequence: string): Promise<void> {
+    return this.transaction(a, async () => {
+      await this.policy(a);
+      await this.client.query(
+        `UPDATE clockgrove.actor_activation_policies SET perception_cursor=$5::bigint
+          WHERE ${KEY} AND perception_cursor < $5::bigint`,
+        [...values(a), sequence],
+      );
+    });
+  }
+
   /** Moves the cursor to `eventId`, never back. */
   acknowledgeEvent(a: ActivationAddress, eventId: string): Promise<void> {
     return this.transaction(a, async () => {
@@ -654,6 +707,27 @@ export function activationEventSubscribers(
     const result = await client.query(
       "SELECT actor_id, space_id FROM clockgrove.activation_event_subscribers($1,$2,$3,$4::text[])",
       [authorization.tenantId, scope.worldId, scope.timelineId, eventTypes],
+    );
+    return (result.rows as Row[]).map((r) => ({
+      actorId: String(r.actor_id),
+      spaceId: String(r.space_id),
+    }));
+  });
+}
+
+/**
+ * The actors of one world timeline with an enabled perception configuration, for the world's
+ * system principal after it records perceptions (migration 0092): each actor's route only.
+ */
+export function activationPerceptionSubscribers(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: { readonly worldId: string; readonly timelineId: string },
+): Promise<readonly { readonly actorId: string; readonly spaceId: string }[]> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const result = await client.query(
+      "SELECT actor_id, space_id FROM clockgrove.activation_perception_subscribers($1,$2,$3)",
+      [authorization.tenantId, scope.worldId, scope.timelineId],
     );
     return (result.rows as Row[]).map((r) => ({
       actorId: String(r.actor_id),
