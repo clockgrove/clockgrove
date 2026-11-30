@@ -303,7 +303,7 @@ it.skipIf(isNativeWorldOwnerChild())(
     // A speaker the canonical state does not hold: the resolver is never asked.
     const state = { revision: 7n, entities: [] } as unknown as WorldState;
     const audience = sayAudience(state, "space-1", "actor-gone", "say-1");
-    expect(audience).toEqual({ resolverVersion: "clockgrove-audience-resolver@2", observers: [] });
+    expect(audience).toEqual({ resolverVersion: "clockgrove-audience-resolver@3", observers: [] });
     const context = trustedTestContext();
     const receipt = scriptedSay(
       {

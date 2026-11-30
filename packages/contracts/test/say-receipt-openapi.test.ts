@@ -40,7 +40,7 @@ it("publishes the Say receipt's optional audience in the OpenAPI schema, key for
     },
     attribution: { principalId: "principal-1", personaId: null },
     audience: {
-      resolverVersion: "clockgrove-audience-resolver@2",
+      resolverVersion: "clockgrove-audience-resolver@3",
       observers: [
         {
           observerId: "fixture.fox",

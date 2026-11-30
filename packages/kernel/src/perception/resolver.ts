@@ -19,7 +19,7 @@ import { createQuadtreeSpatialIndex } from "../spatial/quadtree.js";
 import { sha256Hex } from "./sha256.js";
 
 /** Bumped whenever any rule, code, field or hash input of the resolver changes. */
-export const RESOLVER_VERSION = "clockgrove-audience-resolver@2";
+export const RESOLVER_VERSION = "clockgrove-audience-resolver@3";
 
 export const PERCEPTION_MODALITIES = Object.freeze([
   "sight",
@@ -50,8 +50,13 @@ export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
   "resource.transferred",
 ] as const);
 export const PERCEPTION_EVENT_VERSION = 1;
-/** Version 2 drops `spaces`: ancestor places come from the state's declared semantic hierarchy. */
-export const PERCEPTION_POLICY_VERSION = 2;
+/**
+ * Version 2 drops `spaces`: ancestor places come from the state's declared semantic hierarchy.
+ * Version 3 adds `attention`, the observers whose attention is elsewhere (Wave 6 RW-0605). A version
+ * 2 policy is still read, as one that declares no attention.
+ */
+export const PERCEPTION_POLICY_VERSION = 3;
+const PERCEPTION_POLICY_VERSIONS: readonly number[] = [2, PERCEPTION_POLICY_VERSION];
 
 /** Candidate sources, in reason priority order; each is also the reason code of an inclusion. */
 export const CANDIDATE_SOURCES = Object.freeze([
@@ -69,6 +74,7 @@ export type CandidateSource = (typeof CANDIDATE_SOURCES)[number];
 export const EXCLUSION_CODES = Object.freeze([
   "modality-range",
   "declared-occlusion",
+  "inattentive",
   "privacy-excluded",
   "viewer-unsubscribed",
 ] as const);
@@ -89,14 +95,14 @@ export const PERCEPTION_REFUSALS = Object.freeze([
   ["invalid-input", "event | sourceState | policy and the offending field path", undefined],
   [
     "unsupported-input",
-    "event.type | event.modality | policy.modalities[i].modality | policy.occlusions[i].modality",
+    "event.type | event.modality | policy.modalities[i].modality | policy.occlusions[i].modality | policy.attention[i].modality",
     undefined,
   ],
   ["unknown-event-version", "event.version | policy.version", undefined],
   ["revision-conflict", "event.sourceRevision", PERCEPTION_CHECKS.sourceRevision],
   [
     "precondition-failed",
-    "event.actorId | event.targetId | policy.subscribers[i].observerId | policy.occlusions | policy.access",
+    "event.actorId | event.targetId | policy.subscribers[i].observerId | policy.occlusions | policy.attention | policy.access",
     PERCEPTION_CHECKS.observer,
   ],
   ["precondition-failed", "event.spaceId", PERCEPTION_CHECKS.space],
@@ -175,6 +181,7 @@ interface EventInput {
 interface PolicyInput {
   readonly ranges: ReadonlyMap<string, number>;
   readonly occluded: ReadonlySet<string>;
+  readonly inattentive: ReadonlySet<string>;
   readonly access: ReadonlyMap<string, "deny" | "reduce">;
   readonly subscribers: readonly string[];
   readonly viewers: readonly Readonly<{ viewerId: string; subscribed: boolean }>[];
@@ -281,8 +288,10 @@ function parseEvent(value: unknown): EventInput {
 }
 
 function parsePolicy(value: unknown): PolicyInput {
+  const version = isRecord(value) ? value.version : undefined;
   const raw = exact(value, "policy", [
     "access",
+    ...(version === PERCEPTION_POLICY_VERSION ? ["attention"] : []),
     "modalities",
     "occlusions",
     "subscribers",
@@ -291,7 +300,7 @@ function parsePolicy(value: unknown): PolicyInput {
   ]);
   if (typeof raw.version !== "number" || !Number.isSafeInteger(raw.version))
     return stop("invalid-input", "policy.version");
-  if (raw.version !== PERCEPTION_POLICY_VERSION)
+  if (!PERCEPTION_POLICY_VERSIONS.includes(raw.version))
     return stop("unknown-event-version", "policy.version");
   const ranges = new Map<string, number>();
   for (const [index, item] of list(raw.modalities, "policy.modalities").entries()) {
@@ -317,6 +326,16 @@ function parsePolicy(value: unknown): PolicyInput {
     const observerId = text(entry.observerId, `${at}.observerId`);
     unique(occlusionOrder, `${observerId}\u0000${modality}`, `${at}.observerId`);
     occluded.add(`${observerId}\u0000${modality}`);
+  }
+  // Attention (policy version 3): an observer attending elsewhere perceives nothing of the modality.
+  const inattentive = new Set<string>();
+  const attention = raw.version === PERCEPTION_POLICY_VERSION ? raw.attention : [];
+  for (const [index, item] of list(attention, "policy.attention").entries()) {
+    const at = `policy.attention[${index}]`;
+    const entry = exact(item, at, ["modality", "observerId"]);
+    const modality = parseModality(entry.modality, `${at}.modality`);
+    const observerId = text(entry.observerId, `${at}.observerId`);
+    unique(inattentive, `${observerId}\u0000${modality}`, `${at}.observerId`);
   }
   const access = new Map<string, "deny" | "reduce">();
   for (const [index, item] of list(raw.access, "policy.access").entries()) {
@@ -344,7 +363,7 @@ function parsePolicy(value: unknown): PolicyInput {
     unique(viewerSeen, viewerId, `${at}.viewerId`);
     return { viewerId, subscribed: entry.subscribed };
   });
-  return { ranges, occluded, access, subscribers, viewers };
+  return { ranges, occluded, inattentive, access, subscribers, viewers };
 }
 
 function parsePose(value: unknown, path: string): Pose {
@@ -460,6 +479,8 @@ function resolve(
     known(observerId, `policy.subscribers[${index}].observerId`);
   for (const key of policy.occluded)
     known(key.slice(0, key.indexOf("\u0000")), "policy.occlusions", true);
+  for (const key of policy.inattentive)
+    known(key.slice(0, key.indexOf("\u0000")), "policy.attention");
   for (const id of policy.access.keys()) known(id, "policy.access", true);
   const regionById = new Map(state.regions.map((region) => [region.regionId, region]));
   for (const [index, regionId] of event.regionIds.entries())
@@ -570,6 +591,10 @@ function resolve(
     }
     if (policy.occluded.has(`${id}\u0000${event.modality}`)) {
       exclude("declared-occlusion");
+      continue;
+    }
+    if (policy.inattentive.has(`${id}\u0000${event.modality}`)) {
+      exclude("inattentive");
       continue;
     }
     const effect = policy.access.get(id);

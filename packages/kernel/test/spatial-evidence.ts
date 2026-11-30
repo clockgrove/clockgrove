@@ -226,7 +226,7 @@ export function spatialComparisonProblems(value: unknown): string[] {
 // schema independently pins the names the resolver and docs/perception.md must use.
 // ---------------------------------------------------------------------------------------------
 
-export const PERCEPTION_RESOLVER_VERSION = "clockgrove-audience-resolver@2";
+export const PERCEPTION_RESOLVER_VERSION = "clockgrove-audience-resolver@3";
 export const PERCEPTION_CANDIDATE_CODES = [
   "direct-target",
   "event-actor",
@@ -239,6 +239,7 @@ export const PERCEPTION_CANDIDATE_CODES = [
 export const PERCEPTION_EXCLUSION_CODES = [
   "modality-range",
   "declared-occlusion",
+  "inattentive",
   "privacy-excluded",
   "viewer-unsubscribed",
 ] as const;
