@@ -97,6 +97,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'authority_decisions', 'journal_append'),
   ('clockgrove', 'events', 'journal_append'),
   ('clockgrove', 'cognitive_events', 'journal_append'),
+  ('clockgrove', 'perception_cursors', 'insert_update'),
   ('clockgrove', 'partition_cognition', 'journal_append'),
   ('clockgrove', 'snapshot_cognition', 'journal_append'),
   ('clockgrove', 'decision_cognition_reads', 'journal_append'),
@@ -302,7 +303,7 @@ BEGIN
           foreign_rows, table_name;
       END IF;
       expected_rows := CASE WHEN table_name IN (
-        'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.partition_cognition',
+        'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.perception_cursors', 'clockgrove.partition_cognition',
         'clockgrove.snapshot_cognition', 'clockgrove.decision_cognition_reads', 'clockgrove.artifact_references',
         'clockgrove.artifact_data_keys', 'clockgrove.snapshots',
         'clockgrove.delivery_consent', 'clockgrove.deliveries', 'clockgrove.delivery_sink_receipts',
@@ -3125,6 +3126,142 @@ BEGIN
   IF affected <> 2 THEN
     RAISE EXCEPTION 'cognitive events changed: % rows', affected;
   END IF;
+END;
+$$;
+ROLLBACK;
+
+-- Perceptions (0091): the world's system principal records PerceptionRecorded events citing an
+-- allowed decision of its own world whatever ceiling that decision ran under; no other principal, no
+-- denied or foreign-world decision, and no session without private_cognition can. The perception
+-- cursors are private_cognition rows that only move forward.
+BEGIN;
+DO $$
+DECLARE
+  no_cognition text := '{"version":1,"allowedCategories":["public_scene","operator_evidence","conversation"]}';
+  full_ceiling text := '{"version":1,"allowedCategories":["public_scene","private_cognition"]}';
+  body jsonb := '{"perceptionId":"perception-new","sourceEventId":"event-a-public","sourceEventType":"PublicFixture","sourceRevision":1,"reasonCode":"in-view","detailLevel":"full","modality":"sight","resolverVersion":"clockgrove-audience-resolver@3","perceived":{"simulationTime":3,"spaceId":"space-a","regionIds":[]},"provenance":{"ownerActorId":"actor-a","sources":[{"kind":"event","id":"event-a-public","revision":1}],"acquisition":"direct-perception","epistemic":"direct","policyVersion":"p","modelVersion":"none"}}';
+  attempt record;
+  command text;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', no_cognition);
+  IF (SELECT count(*) FROM clockgrove.perception_cursors) <> 0 THEN
+    RAISE EXCEPTION 'a ceiling without private_cognition read perception cursors';
+  END IF;
+  BEGIN
+    INSERT INTO clockgrove.perception_cursors (tenant_id, world_id, timeline_id, partition_id, covered_sequence)
+    VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-new', 0);
+    RAISE EXCEPTION 'perception cursor inserted without private_cognition' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  UPDATE clockgrove.perception_cursors SET covered_sequence = covered_sequence + 1;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
+  IF (SELECT count(*) FROM clockgrove.perception_cursors) <> 1
+     OR (SELECT covered_sequence FROM clockgrove.perception_cursors) <> 2 THEN
+    RAISE EXCEPTION 'a ceiling without private_cognition moved a perception cursor';
+  END IF;
+
+  -- Cursors move forward and keep their key.
+  UPDATE clockgrove.perception_cursors SET covered_sequence = 3;
+  BEGIN
+    UPDATE clockgrove.perception_cursors SET covered_sequence = 2;
+    RAISE EXCEPTION 'perception cursor moved backward' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN SQLSTATE 'CG006' THEN NULL;
+  END;
+  BEGIN
+    UPDATE clockgrove.perception_cursors SET partition_id = 'partition-moved';
+    RAISE EXCEPTION 'perception cursor key changed' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN SQLSTATE 'CG006' THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO clockgrove.perception_cursors (tenant_id, world_id, timeline_id, partition_id, covered_sequence)
+    VALUES ('tenant-b', 'world-b', 'timeline-b', 'partition-new', 0);
+    RAISE EXCEPTION 'perception cursor inserted for a foreign tenant' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO clockgrove.perception_cursors (tenant_id, world_id, timeline_id, partition_id, covered_sequence)
+    VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-new', -1);
+    RAISE EXCEPTION 'perception cursor inserted below zero' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    DELETE FROM clockgrove.perception_cursors;
+    RAISE EXCEPTION 'perception cursors deleted' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Three commands this transaction decides: one allowed under a public_scene ceiling, one denied,
+  -- and one allowed in another world of the tenant.
+  INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status) VALUES ('tenant-a', 'world-x', 'ready');
+  INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id) VALUES ('tenant-a', 'world-x', 'timeline-x');
+  FOREACH command IN ARRAY ARRAY['command-public', 'command-denied', 'command-xworld'] LOOP
+    INSERT INTO clockgrove.command_receipts
+      SELECT (jsonb_populate_record(NULL::clockgrove.command_receipts, to_jsonb(receipt) ||
+        jsonb_build_object('command_id', command, 'status', 'pending', 'authority_decision_id', null,
+          'committed_at', null, 'canonical_event_ids', '[]'::jsonb))).*
+      FROM clockgrove.command_receipts AS receipt
+      WHERE tenant_id = 'tenant-a' AND command_id = 'command-a';
+    INSERT INTO clockgrove.authority_decisions
+      SELECT (jsonb_populate_record(NULL::clockgrove.authority_decisions, to_jsonb(decision) ||
+        jsonb_build_object('authority_decision_id', 'authority:' || command, 'command_id', command,
+          'outcome', CASE command WHEN 'command-denied' THEN 'deny' ELSE 'allow' END,
+          'reason_code', CASE command WHEN 'command-denied' THEN 'denied' ELSE null END,
+          'world_id', CASE command WHEN 'command-xworld' THEN 'world-x' ELSE 'world-a' END,
+          'timeline_id', CASE command WHEN 'command-xworld' THEN 'timeline-x' ELSE 'timeline-a' END,
+          'inputs', decision.inputs || '{"privacyCeiling":{"version":1,"allowedCategories":["public_scene"]}}'::jsonb))).*
+      FROM clockgrove.authority_decisions AS decision
+      WHERE tenant_id = 'tenant-a' AND command_id = 'command-a';
+  END LOOP;
+
+  FOR attempt IN SELECT * FROM (VALUES
+    ('world principal', 'system:world:world-a', full_ceiling, 'command-public', 2, 'inserted'),
+    ('world principal, version 3', 'system:world:world-a', full_ceiling, 'command-public', 3, 'check_violation'),
+    ('world principal, seeded decision', 'system:world:world-a', full_ceiling, 'command-a', 2, 'inserted'),
+    ('no private_cognition', 'system:world:world-a', no_cognition, 'command-public', 2, 'insufficient_privilege'),
+    ('ordinary principal', 'principal-a', full_ceiling, 'command-public', 2, 'insufficient_privilege'),
+    ('another world principal', 'system:world:world-b', full_ceiling, 'command-public', 2, 'insufficient_privilege'),
+    ('denied decision', 'system:world:world-a', full_ceiling, 'command-denied', 2, 'insufficient_privilege'),
+    ('foreign world decision', 'system:world:world-a', full_ceiling, 'command-xworld', 2, 'insufficient_privilege'),
+    ('unknown decision', 'system:world:world-a', full_ceiling, 'command-unrun', 2, 'insufficient_privilege')
+  ) AS t (label, principal, ceiling, command, version, expected) LOOP
+    PERFORM pg_temp.act_as('tenant-a', CASE attempt.principal WHEN 'system:world:world-b' THEN 'principal-a' ELSE attempt.principal END, attempt.ceiling);
+    BEGIN
+      INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
+        event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
+        principal_id, command_id, authority_decision_id)
+      VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 3, 'cognitive-new', 'PerceptionRecorded',
+        attempt.version, 3, 'private_cognition', body, 'hash-new',
+        CASE attempt.principal WHEN 'system:world:world-b' THEN 'system:world:world-b' ELSE attempt.principal END,
+        attempt.command, 'authority:' || attempt.command);
+      IF attempt.expected = 'inserted' THEN
+        RAISE EXCEPTION 'accepted' USING ERRCODE = 'XX998';
+      END IF;
+      RAISE EXCEPTION 'perception inserted: %', attempt.label USING ERRCODE = 'XX999';
+    EXCEPTION
+      WHEN SQLSTATE 'XX998' THEN NULL;
+      WHEN insufficient_privilege THEN
+        IF attempt.expected <> 'insufficient_privilege' THEN
+          RAISE EXCEPTION 'perception insert % refused as insufficient_privilege', attempt.label;
+        END IF;
+      WHEN check_violation THEN
+        IF attempt.expected <> 'check_violation' THEN
+          RAISE EXCEPTION 'perception insert % refused as check_violation', attempt.label;
+        END IF;
+    END;
+  END LOOP;
+
+  -- Only a PerceptionRecorded event rides the perceiver policy.
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', full_ceiling);
+  BEGIN
+    INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
+      event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
+      principal_id, command_id, authority_decision_id)
+    VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 3, 'cognitive-new', 'EpisodeRecorded', 1, 3,
+      'private_cognition', (body - 'perceptionId') || '{"episodeId":"episode-new"}', 'hash-new',
+      'system:world:world-a', 'command-public', 'authority:command-public');
+    RAISE EXCEPTION 'episode inserted through the perceiver policy' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
 END;
 $$;
 ROLLBACK;
