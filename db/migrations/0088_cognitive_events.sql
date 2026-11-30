@@ -26,7 +26,8 @@ CREATE TABLE clockgrove.cognitive_events (
   UNIQUE (tenant_id, world_id, timeline_id, actor_id, actor_sequence),
   FOREIGN KEY (tenant_id, world_id, timeline_id)
     REFERENCES clockgrove.timelines (tenant_id, world_id, timeline_id),
-  CONSTRAINT cognitive_events_provenance CHECK (
+  -- A NULL test would pass a CHECK, so a missing member or a JSON null fails it explicitly.
+  CONSTRAINT cognitive_events_provenance CHECK (coalesce(
     jsonb_typeof(payload -> 'provenance') = 'object'
     AND payload -> 'provenance' ?& ARRAY[
       'ownerActorId', 'sources', 'acquisition', 'epistemic', 'policyVersion', 'modelVersion'
@@ -34,8 +35,9 @@ CREATE TABLE clockgrove.cognitive_events (
     AND payload -> 'provenance' ->> 'ownerActorId' = actor_id
     AND jsonb_typeof(payload -> 'provenance' -> 'sources') = 'array'
     AND jsonb_array_length(payload -> 'provenance' -> 'sources') > 0
-    AND payload -> 'provenance' ->> 'epistemic' IN ('direct', 'hearsay', 'inferred')
-  )
+    AND payload -> 'provenance' ->> 'epistemic' IN ('direct', 'hearsay', 'inferred'),
+    false
+  ))
 );
 
 ALTER TABLE clockgrove.cognitive_events ENABLE ROW LEVEL SECURITY;

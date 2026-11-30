@@ -96,6 +96,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'command_receipts', 'journal_receipt'),
   ('clockgrove', 'authority_decisions', 'journal_append'),
   ('clockgrove', 'events', 'journal_append'),
+  ('clockgrove', 'cognitive_events', 'journal_append'),
   ('clockgrove', 'event_dispatches', 'journal_append'),
   ('clockgrove', 'artifact_references', 'journal_append'),
   ('clockgrove', 'artifact_data_keys', 'key_rewrap'),
@@ -298,7 +299,7 @@ BEGIN
           foreign_rows, table_name;
       END IF;
       expected_rows := CASE WHEN table_name IN (
-        'clockgrove.event_dispatches', 'clockgrove.artifact_references',
+        'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.artifact_references',
         'clockgrove.artifact_data_keys', 'clockgrove.snapshots',
         'clockgrove.delivery_consent', 'clockgrove.deliveries', 'clockgrove.delivery_sink_receipts',
         'clockgrove.channel_bindings', 'clockgrove.conversation_sessions', 'clockgrove.conversation_participants',
@@ -3022,5 +3023,75 @@ BEGIN
     RAISE EXCEPTION 'a stranger chose an offer' USING ERRCODE = 'XX999';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END
+$$;
+ROLLBACK;
+
+-- Cognitive events (0088): readable and appendable only under a ceiling holding private_cognition,
+-- every row private_cognition with provenance, never updated or deleted.
+BEGIN;
+DO $$
+DECLARE
+  no_cognition text := '{"version":1,"allowedCategories":["public_scene","operator_evidence","conversation"]}';
+  full_ceiling text := '{"version":1,"allowedCategories":["public_scene","private_cognition"]}';
+  good jsonb := '{"provenance":{"ownerActorId":"actor-a","sources":["s"],"acquisition":"seen","epistemic":"direct","policyVersion":"p","modelVersion":"m"}}';
+  attempt record;
+  affected bigint;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', no_cognition);
+  IF (SELECT count(*) FROM clockgrove.cognitive_events) <> 0
+     OR (SELECT count(*) FROM clockgrove.cognitive_events WHERE tenant_id = 'tenant-b') <> 0 THEN
+    RAISE EXCEPTION 'a ceiling without private_cognition read cognitive events';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
+  IF (SELECT count(*) FROM clockgrove.cognitive_events) <> 2
+     OR (SELECT count(*) FROM clockgrove.cognitive_events WHERE tenant_id = 'tenant-a') <> 2
+     OR (SELECT count(*) FROM clockgrove.cognitive_events WHERE tenant_id = 'tenant-b') <> 0 THEN
+    RAISE EXCEPTION 'private_cognition ceiling did not read exactly its own tenant cognitive events';
+  END IF;
+
+  FOR attempt IN SELECT * FROM (VALUES
+    ('no private_cognition', no_cognition, 'private_cognition', good, 'insufficient_privilege'),
+    ('public class', full_ceiling, 'public_scene', good, 'check_violation'),
+    ('no provenance', full_ceiling, 'private_cognition', '{"perceptionId":"p"}'::jsonb, 'check_violation'),
+    ('null owner', full_ceiling, 'private_cognition', jsonb_set(good, '{provenance,ownerActorId}', 'null'), 'check_violation'),
+    ('foreign owner', full_ceiling, 'private_cognition', jsonb_set(good, '{provenance,ownerActorId}', '"actor-x"'), 'check_violation'),
+    ('foreign tenant', full_ceiling, 'private_cognition', good, 'insufficient_privilege')
+  ) AS t (label, ceiling, class, payload, expected) LOOP
+    PERFORM pg_temp.act_as('tenant-a', 'principal-a', attempt.ceiling);
+    BEGIN
+      INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
+        event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash)
+      VALUES (CASE attempt.label WHEN 'foreign tenant' THEN 'tenant-b' ELSE 'tenant-a' END,
+        'world-a', 'timeline-a', 'actor-a', 3, 'cognitive-new', 'PerceptionRecorded', 1, 3,
+        attempt.class, attempt.payload, 'hash-new');
+      RAISE EXCEPTION 'cognitive event inserted: %', attempt.label USING ERRCODE = 'XX999';
+    EXCEPTION
+      WHEN insufficient_privilege THEN
+        IF attempt.expected <> 'insufficient_privilege' THEN
+          RAISE EXCEPTION 'cognitive insert % refused as insufficient_privilege', attempt.label;
+        END IF;
+      WHEN check_violation THEN
+        IF attempt.expected <> 'check_violation' THEN
+          RAISE EXCEPTION 'cognitive insert % refused as check_violation', attempt.label;
+        END IF;
+    END;
+  END LOOP;
+
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
+  BEGIN
+    UPDATE clockgrove.cognitive_events SET payload_hash = 'forged';
+    RAISE EXCEPTION 'cognitive events updated' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    DELETE FROM clockgrove.cognitive_events;
+    RAISE EXCEPTION 'cognitive events deleted' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  SELECT count(*) INTO affected FROM clockgrove.cognitive_events;
+  IF affected <> 2 THEN
+    RAISE EXCEPTION 'cognitive events changed: % rows', affected;
+  END IF;
+END;
 $$;
 ROLLBACK;

@@ -72,6 +72,19 @@ INSERT INTO clockgrove.events (
    'stream-b', 1, 1, 'PublicFixture', 2, 0, 'command-b', 'correlation-b', 'principal-b',
    'public_scene', 'hash-event-b-public', '{}', '{}', '{}', convert_to('{"schemaVersion":2}', 'UTF8'));
 
+INSERT INTO clockgrove.cognitive_events (
+  tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type,
+  schema_version, simulation_time, privacy_class, payload, payload_hash
+)
+SELECT tenant, world, timeline, 'actor-' || suffix, sequence, 'cognitive-' || suffix || '-' || sequence,
+       'PerceptionRecorded', 1, sequence, 'private_cognition',
+       jsonb_build_object('provenance', jsonb_build_object(
+         'ownerActorId', 'actor-' || suffix, 'sources', jsonb_build_array('event-' || suffix || '-public'),
+         'acquisition', 'seen', 'epistemic', 'direct', 'policyVersion', 'p1', 'modelVersion', 'm1')),
+       'hash-cognitive-' || suffix || '-' || sequence
+  FROM (VALUES ('tenant-a', 'world-a', 'timeline-a', 'a', 1), ('tenant-a', 'world-a', 'timeline-a', 'a', 2),
+               ('tenant-b', 'world-b', 'timeline-b', 'b', 1)) AS fixture (tenant, world, timeline, suffix, sequence);
+
 -- Authority storage the runtime role has no privilege on. The attack suite proves it can neither
 -- read nor write these rows.
 INSERT INTO clockgrove_management.principals (principal_id)
