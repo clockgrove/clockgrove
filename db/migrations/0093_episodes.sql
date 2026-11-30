@@ -28,3 +28,9 @@ CREATE POLICY cognitive_event_episode_former ON clockgrove.cognitive_events FOR 
          AND decision.timeline_id = cognitive_events.timeline_id
     )
   );
+
+-- The episode pass links a proposal to the actor's earlier episode of the same source event; this keeps
+-- that lookup to the actor's episodes of that event instead of its whole cognitive stream.
+CREATE INDEX cognitive_events_episode_source ON clockgrove.cognitive_events
+  (tenant_id, world_id, timeline_id, actor_id, (payload->>'sourceEventId'))
+  WHERE event_type = 'EpisodeRecorded';

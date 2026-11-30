@@ -174,10 +174,17 @@ export class PostgreSqlPerceptionStore {
       const refused = episodeRefusal(draft.actorId, draft.payload, perceptions);
       if (refused !== undefined) throw new EpisodeRefusedError(refused);
       const linked = await this.client.query(
-        `SELECT event_id FROM clockgrove.cognitive_events
-          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
-            AND event_type = 'EpisodeRecorded'
-            AND (event_id = $5 OR payload->>'sourceEventId' = $6)
+        // Two index lookups: the episode's ID (the primary key) and the actor's episode of the same
+        // source event (`cognitive_events_episode_source`, migration 0093).
+        `SELECT event_id FROM (
+           SELECT event_id, actor_sequence FROM clockgrove.cognitive_events
+            WHERE tenant_id = $1 AND event_id = $5 AND world_id = $2 AND timeline_id = $3
+              AND actor_id = $4 AND event_type = 'EpisodeRecorded'
+           UNION ALL
+           SELECT event_id, actor_sequence FROM clockgrove.cognitive_events
+            WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+              AND event_type = 'EpisodeRecorded' AND payload->>'sourceEventId' = $6
+         ) AS earlier
           ORDER BY actor_sequence LIMIT 1`,
         [
           scope.tenantId,

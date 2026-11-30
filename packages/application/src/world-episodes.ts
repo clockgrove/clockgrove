@@ -118,7 +118,9 @@ export type EpisodeRefusalCode =
   | "episode-malformed"
   | "episode-perception-not-held"
   | "episode-direct-unsupported"
-  | "episode-assertion-unsupported";
+  | "episode-assertion-unsupported"
+  | "episode-salience-unsupported"
+  | "episode-route";
 
 /** An episode the validator refused; the transaction that offered it commits nothing. */
 export class EpisodeRefusedError extends Error {
@@ -136,9 +138,12 @@ export interface HeldPerception {
 
 /**
  * The first rule an episode breaks, or undefined. `held` maps each perception ID the episode cites to
- * the `PerceptionRecorded` the store holds under it, if any. In order: every cited perception is held
- * by the episode's own actor; a `direct` episode has direct provenance and rests only on direct
- * perceptions; its source event, time, place and participants each appear in a cited perception.
+ * the `PerceptionRecorded` the store holds under it, if any. In order: the episode's perception
+ * sources are exactly its `perceptionIds`, each held by the episode's own actor; a `direct` episode
+ * has direct provenance and rests only on direct perceptions; every cited perception perceived the
+ * episode's one source event (its ID, type and revision, the only event source), and its time, place
+ * and participants each appear in a cited perception; its salience is the one `SALIENCE_POLICY`
+ * gives the cited perceptions, at or above the threshold.
  */
 export function episodeRefusal(
   actorId: string,
@@ -150,6 +155,14 @@ export function episodeRefusal(
   try {
     episode = decodeEpisodeRecorded(payload);
     if (episode.provenance.ownerActorId !== actorId) return "episode-perception-not-held";
+    const cited = new Set(episode.perceptionIds);
+    if (
+      cited.size !== episode.perceptionIds.length ||
+      episode.provenance.sources.some(
+        (source) => source.kind === "perception" && !cited.has(source.id),
+      )
+    )
+      return "episode-perception-not-held";
     for (const id of episode.perceptionIds) {
       const perception = held.get(id);
       if (perception === undefined || perception.actorId !== actorId)
@@ -174,19 +187,46 @@ export function episodeRefusal(
       ))
   )
     return "episode-direct-unsupported";
+  // Every cited perception is of the one experienced event, the episode's only event source.
+  if (
+    perceptions.some(
+      (perception) =>
+        perception.sourceEventId !== episode.sourceEventId ||
+        perception.sourceEventType !== episode.sourceEventType,
+    ) ||
+    episode.provenance.sources.some(
+      (source) =>
+        source.kind === "event" &&
+        (source.id !== episode.sourceEventId ||
+          !perceptions.some((perception) => perception.sourceRevision === source.revision)),
+    )
+  )
+    return "episode-assertion-unsupported";
   const seen = perceptions.flatMap((perception) =>
-    perception.perceived === undefined ? [] : [{ perception, perceived: perception.perceived }],
+    perception.perceived === undefined ? [] : [perception.perceived],
   );
   const supported =
-    seen.some(({ perception }) => perception.sourceEventId === episode.sourceEventId) &&
-    seen.some(({ perceived }) => perceived.simulationTime === episode.simulationTime) &&
+    seen.some((perceived) => perceived.simulationTime === episode.simulationTime) &&
     seen.some(
-      ({ perceived }) =>
+      (perceived) =>
         perceived.spaceId === episode.place.spaceId &&
         episode.place.regionIds.every((region) => perceived.regionIds.includes(region)),
     ) &&
     episode.participants.every((id) =>
-      seen.some(({ perceived }) => perceived.actorId === id || perceived.targetId === id),
+      seen.some((perceived) => perceived.actorId === id || perceived.targetId === id),
     );
-  return supported ? undefined : "episode-assertion-unsupported";
+  if (!supported) return "episode-assertion-unsupported";
+  // The salience is recomputed, never taken from the proposer: the most salient cited perception's.
+  const salience = perceptions
+    .map(perceptionSalience)
+    .reduce((best, next) => (next.score > best.score ? next : best));
+  if (
+    salience.score < SALIENCE_POLICY.threshold ||
+    episode.salience.policyVersion !== SALIENCE_POLICY.version ||
+    episode.salience.threshold !== SALIENCE_POLICY.threshold ||
+    episode.salience.score !== salience.score ||
+    episode.salience.reason !== salience.reason
+  )
+    return "episode-salience-unsupported";
+  return undefined;
 }

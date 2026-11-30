@@ -662,14 +662,84 @@ fixtureIt(
         });
         const place = episode.draft.payload.place as { spaceId: string; regionIds: string[] };
         const time = episode.draft.payload.simulationTime as number;
+        type Source = { kind: string; id: string; revision: number };
+        const sources = (episode.draft.payload.provenance as { sources: Source[] }).sources;
+        // Cites through its provenance as well as its perceptionIds: an extra source is checked too.
+        const sourcing =
+          (extra: Source, perceptionIds?: string[]) => (payload: Record<string, unknown>) => ({
+            ...payload,
+            episodeId: `episode:sourcing-${extra.id}`,
+            ...(perceptionIds === undefined ? {} : { perceptionIds }),
+            provenance: { ...(payload.provenance as object), sources: [...sources, extra] },
+          });
+        // A perception the keeper holds of another event, below the salience threshold.
+        const [low] = await storedDrafts(
+          owner,
+          `actor_id = '${KEEPER}' AND event_type = 'PerceptionRecorded' AND payload ? 'perceived'
+             AND payload->>'sourceEventId' <> '${meal.source}'
+             AND NOT EXISTS (SELECT 1 FROM clockgrove.cognitive_events e
+                              WHERE e.event_type = 'EpisodeRecorded'
+                                AND e.payload->'perceptionIds' ? cognitive_events.event_id)`,
+        );
+        if (low === undefined) throw new Error("no unremembered perception");
+        const lowBody = low.draft.payload as {
+          perceptionId: string;
+          sourceEventId: string;
+          sourceEventType: string;
+          sourceRevision: number;
+          perceived: { simulationTime: number; spaceId: string; regionIds: string[] };
+        };
+        const ofLow = (payload: Record<string, unknown>) => ({
+          ...payload,
+          episodeId: "episode:low",
+          perceptionIds: [lowBody.perceptionId],
+          sourceEventId: lowBody.sourceEventId,
+          sourceEventType: lowBody.sourceEventType,
+          simulationTime: lowBody.perceived.simulationTime,
+          place: { spaceId: lowBody.perceived.spaceId, regionIds: lowBody.perceived.regionIds },
+          participants: [],
+          provenance: {
+            ...(payload.provenance as object),
+            sources: [
+              { kind: "perception", id: lowBody.perceptionId, revision: lowBody.sourceRevision },
+              { kind: "event", id: lowBody.sourceEventId, revision: lowBody.sourceRevision },
+            ],
+          },
+        });
+        const salience = episode.draft.payload.salience as Record<string, unknown>;
         const refusals = {
-          "episode-perception-not-held": [citing(other), citing("perception:never")],
-          "episode-direct-unsupported": [citing("perception:told")],
+          "episode-perception-not-held": [
+            citing(other),
+            citing("perception:never"),
+            sourcing({ kind: "perception", id: other, revision: 1 }),
+            sourcing({ kind: "perception", id: "perception:never", revision: 1 }),
+            sourcing({ kind: "perception", id: "perception:told", revision: 1 }),
+          ],
+          "episode-direct-unsupported": [
+            citing("perception:told"),
+            sourcing({ kind: "perception", id: "perception:told", revision: 1 }, [
+              meal.perception,
+              "perception:told",
+            ]),
+          ],
           "episode-assertion-unsupported": [
             asserting({ participants: [KEEPER, "fixture.snack-dish", "fixture.companion"] }),
             asserting({ place: { ...place, spaceId: "fixture.elsewhere" } }),
             asserting({ place: { ...place, regionIds: [...place.regionIds, "nowhere"] } }),
             asserting({ simulationTime: time + 1 }),
+            asserting({ sourceEventType: "resource.offered" }),
+            sourcing({ kind: "event", id: lowBody.sourceEventId, revision: 1 }),
+            // Two held perceptions of different events: neither supports the other's experience.
+            sourcing({ kind: "perception", id: lowBody.perceptionId, revision: 1 }, [
+              meal.perception,
+              lowBody.perceptionId,
+            ]),
+          ],
+          "episode-salience-unsupported": [
+            asserting({ salience: { ...salience, score: 99 } }),
+            asserting({ salience: { ...salience, reason: "witness" } }),
+            asserting({ salience: { ...salience, threshold: 0 } }),
+            ofLow,
           ],
         };
         const before = await owner.sql(

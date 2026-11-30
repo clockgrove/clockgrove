@@ -89,12 +89,15 @@ Every episode is validated in the transaction that writes it, against the percep
 
 | Code | When |
 |---|---|
-| `episode-perception-not-held` | A cited perception is not a `PerceptionRecorded` of the episode's own actor |
+| `episode-perception-not-held` | A cited perception is not a `PerceptionRecorded` of the episode's own actor, or a provenance source of kind `perception` is not one of its `perceptionIds` |
 | `episode-direct-unsupported` | A `direct` episode's provenance is not `direct-perception`/`direct`, or a cited perception is hearsay or inferred |
-| `episode-assertion-unsupported` | Its source event, time, place (space or a region) or a participant appears in no cited perception; a perception at detail `none` supports nothing |
+| `episode-assertion-unsupported` | A cited perception is of another event (ID or type), an `event` source is not the episode's source event at a perceived revision, or its time, place (space or a region) or a participant appears in no cited perception; a perception at detail `none` supports nothing |
+| `episode-salience-unsupported` | Its salience is not the one `SALIENCE_POLICY` gives its cited perceptions (policy version, threshold, score, reason), or that score is below the threshold |
 | `episode-malformed` | The body does not decode |
 
-A valid episode of an experience the actor already remembers (the same ID, or the same source event) writes nothing: it is linked to the first, whose ID the proposal answers (`PostgreSqlPerceptionStore.proposeEpisode`, status `linked`).
+A version-2 `EpisodeRecorded` offered to the generic cognitive append (`PostgreSqlCognitiveJournal.append`) is refused before any transaction with code `episode-route`: episodes are written only through `PostgreSqlPerceptionStore`, which validates and links them.
+
+A valid episode of an experience the actor already remembers (the same ID, or the same source event) writes nothing: it is linked to the first, whose ID the proposal answers (`PostgreSqlPerceptionStore.proposeEpisode`, status `linked`). The lookup reads the episode's ID and the index `cognitive_events_episode_source` (the actor's episodes by source event), never the actor's whole stream.
 
 ### Rebuild
 
