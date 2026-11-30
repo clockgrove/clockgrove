@@ -36,12 +36,14 @@ retired) entities are never candidates.
 
 Attention (Wave 6 §8.1, the factor Wave 1 §5.6 deferred to RW-0605): each `attention` entry
 `{observerId, modality}` declares an observer whose attention is elsewhere for that modality. Such an
-observer, whatever source named it, is excluded with `inattentive` at detail level `none`: it was there
-and in range, and missed the event. Exclusions apply in the order range, occlusion, attention, access, so
-an occluded observer stays `declared-occlusion`. Entries are unique per observer and modality, and an
+observer is excluded with `inattentive` at detail level `none`: it was there and in range, and missed
+the event. Attention filters only observers who are not part of the event: a participant (the event's
+`direct-target` or `event-actor`) always perceives it, even when declared inattentive, so `inattentive`
+is only ever a non-participant's code (owner decision on issue 484, 2026-11-30). Exclusions apply in the order range,
+occlusion, attention, access, so an occluded observer stays `declared-occlusion`. Entries are unique per observer and modality, and an
 entry naming no observer of the state is `precondition-failed` at `policy.attention`. In the reference
 `differential-perception` scenario, `fixture.trash-can` is inattentive to sight and misses the visitor's
-arrival.
+arrival, yet still perceives, as their `direct-target`, the transfer and consumption of the food it holds.
 
 Ancestor places use graph 5, the semantic hierarchy the state's regions declare through their
 `parent` references ([spatial contracts](../../domain/docs/spatial.md#semantic-hierarchy-and-dwell)).
