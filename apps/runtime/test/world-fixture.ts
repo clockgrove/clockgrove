@@ -22,7 +22,7 @@ import {
   decodeOpaqueId,
   decodePrivacyCeiling,
 } from "@clockgrove/contracts";
-import { physicalWorldState, type WorldState } from "@clockgrove/domain";
+import type { WorldState } from "@clockgrove/domain";
 import {
   canonicalBytes,
   createDeterministicIdSource,
@@ -415,9 +415,15 @@ export function pureStep(
   return outcome.result;
 }
 
-/** The state hash the runtime records: of the physical state, without private cognition. */
-export const stateHash = (state: WorldState): Promise<string> =>
-  sha256Hex(canonicalBytes(physicalWorldState(state)));
+/**
+ * The state hash the runtime records: of the physical state, without private cognition. The
+ * cognition key is dropped here, not by `physicalWorldState`, so the expected side of a test does
+ * not share the code under test.
+ */
+export const stateHash = (state: WorldState): Promise<string> => {
+  const { scriptedCognition: _private, ...physical } = state;
+  return sha256Hex(canonicalBytes(physical));
+};
 
 /** `receipts|decisions|events` of one command. */
 export function commandCounts(

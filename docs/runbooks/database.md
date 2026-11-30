@@ -398,10 +398,15 @@ Migration `0089_partition_cognition.sql` (Issue 483, part 2) moves an actor's sc
 the `public_scene` partition state. `clockgrove.partition_cognition` (one row per partition) and
 `clockgrove.snapshot_cognition` (one row per snapshot) hold it as `private_cognition` rows under forced
 RLS: `SELECT` and `INSERT` only, with the read and write policy both `runtime_can_access(tenant_id,
-privacy_class)`, and triggers refuse `UPDATE`, `DELETE` and `TRUNCATE`. No row is rewritten: a
+privacy_class)`, and triggers refuse `UPDATE` and `TRUNCATE`, and `DELETE` of a partition record. A
+snapshot's record is retired with its snapshot: its foreign key cascades, so a registry-change
+migration's `DELETE FROM clockgrove.snapshots` (0029's step) removes the records too; the runtime has
+no `DELETE` grant on either table. No row is rewritten: a
 partition state written before 0089 (the wave-2 release fixture has one) keeps its embedded cognition
 and full-state hash, which readers accept as recorded, until its next command, when the world owner
-writes the partition's record and a physical document.
+writes the partition's record and a physical document. Such a head is not snapshotted (the sweep
+counts it `notQuiescent`, a direct call throws `SnapshotLegacyStateError`): its physical part could
+not replay to the whole-state hash it records.
 
 `partition_states.document_version` moves to 2: the document holds the world state, the named random
 state and the hash of the schedule queue, so a reader that rebuilds the queue from the pending rows

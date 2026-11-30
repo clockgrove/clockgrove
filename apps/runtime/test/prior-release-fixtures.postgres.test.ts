@@ -7,9 +7,12 @@ import {
   createPartitionSnapshot,
   executeWorldCommand,
   exportReplayBundle,
+  InMemoryRuntimeLogger,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
+  maintainPartitionSnapshot,
   type RuntimeAuthorizationContext,
+  SnapshotLegacyStateError,
   verifyPartitionReplay,
   verifyReplayBundle,
   WORLD_KERNEL_EVENT_TYPES,
@@ -68,14 +71,16 @@ function scopeOf(manifest: PriorReleaseManifest) {
   return { authorization, scope };
 }
 
-/** The command `snapshotBelowHead` commits. */
+/** The command `snapshotBelowHead` commits above its snapshot. */
 const SUFFIX_COMMAND = "prior-release-advance";
 
 /**
- * As the runtime, under the current kernel registry: snapshots the committed head, then commits one
- * `world.advance` with the behavior installed in the upgraded database, as the command owner reads
- * it. The advance runs the kernel, so the snapshot lies below the new head with a suffix of kernel
- * events that replay from the snapshot must apply. Returns how many kernel events it appended.
+ * As the runtime, under the current kernel registry. A recorded head that embeds private cognition
+ * (issue 483) is first refused a snapshot, by the sweep and directly, and one `world.advance` records
+ * a physical head. That head is snapshotted, and one more `world.advance` (`SUFFIX_COMMAND`) runs
+ * the kernel with the behavior installed in the upgraded database, as the command owner reads it, so
+ * the snapshot lies below the new head with a suffix of kernel events that replay from the snapshot
+ * must apply. Returns how many kernel events that suffix command appended.
  */
 async function snapshotBelowHead(fixture: DatabaseFixture, manifest: PriorReleaseManifest) {
   const { authorization, scope } = scopeOf(manifest);
@@ -91,43 +96,75 @@ async function snapshotBelowHead(fixture: DatabaseFixture, manifest: PriorReleas
     spaceId: decodeOpaqueId(spaceId!, "SpaceId"),
     streamId: decodeOpaqueId(streamId!, "StreamId"),
   };
+  const legacy =
+    (await sql(
+      "SELECT bool_or(document::text LIKE '%scripted:%')::text FROM clockgrove.partition_states",
+    )) === "true";
   await withClient(fixture.environment, async (client) => {
-    await createPartitionSnapshot(authorization, scope, {
+    const snapshotPorts = {
       snapshots: new PostgreSqlSnapshotStore(client),
       artifacts: new PostgreSqlArtifactStore(client),
-    });
+    };
     const owner = new PostgreSqlCommandOwner(client);
     const runtimeScope = { ...target, spaceId: route.spaceId };
-    const behavior = await owner.behavior(authorization, runtimeScope);
-    const { document } = await owner.reader.hydrate(authorization, runtimeScope);
-    const command = {
-      schemaVersion: 1,
-      commandId: decodeOpaqueId(SUFFIX_COMMAND, "CommandId"),
-      type: "world.advance",
-      target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
-      expected: {},
-      issuedAt: "2026-10-27T00:00:00.000Z",
-      context: { version: 1, correlationId: `correlation-${SUFFIX_COMMAND}`, requestId: "advance" },
-      attribution: { effectiveActorId: "integration-test", causalRootActionId: "action-advance" },
-      // One simulated hour past the fixture's head: the scenario's routines fall due within it.
-      payload: {
+    // One simulated hour past the current head: the scenario's routines fall due within it.
+    const advance = async (commandId: string) => {
+      const behavior = await owner.behavior(authorization, runtimeScope);
+      const { document } = await owner.reader.hydrate(authorization, runtimeScope);
+      const command = {
         schemaVersion: 1,
-        targetTime: document.state.simulationTime + 3_600_000n,
-        maxInputs: 64,
-        maxEvents: 256,
-      },
-    } as unknown as CommandEnvelope<string, unknown>;
-    const outcome = await executeWorldCommand(
-      commandRequest(
-        { authorization, partition: { authorization, target, route } } as ProvisionedPartition,
-        command,
-      ),
-      {
-        journal: new PostgreSqlWorldCommandJournal(client),
-        behavior: { behaviorFor: async () => behavior },
-      },
-    );
-    expect(outcome.value).toMatchObject({ status: "committed", complete: true });
+        commandId: decodeOpaqueId(commandId, "CommandId"),
+        type: "world.advance",
+        target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+        expected: {},
+        issuedAt: "2026-10-27T00:00:00.000Z",
+        context: { version: 1, correlationId: `correlation-${commandId}`, requestId: commandId },
+        attribution: { effectiveActorId: "integration-test", causalRootActionId: "action-advance" },
+        payload: {
+          schemaVersion: 1,
+          targetTime: document.state.simulationTime + 3_600_000n,
+          maxInputs: 64,
+          maxEvents: 256,
+        },
+      } as unknown as CommandEnvelope<string, unknown>;
+      const outcome = await executeWorldCommand(
+        commandRequest(
+          { authorization, partition: { authorization, target, route } } as ProvisionedPartition,
+          command,
+        ),
+        {
+          journal: new PostgreSqlWorldCommandJournal(client),
+          behavior: { behaviorFor: async () => behavior },
+        },
+      );
+      expect(outcome.value).toMatchObject({ status: "committed", complete: true });
+    };
+    if (legacy) {
+      // A snapshot of the physical part would drop the cognition its whole-state hash covers, and
+      // replay from it at the head could not reach that hash: neither the sweep nor a direct call
+      // snapshots it, and replay keeps reaching the recorded hash from birth (`replayOf` below).
+      const maintenance = {
+        ...snapshotPorts,
+        birth: new PostgreSqlWorldProvisioningStore(client),
+        events: new JournalRangeReader(
+          new PostgreSqlJournalRangeSource(client, authorization),
+          JOURNAL_EVENT_REGISTRY,
+        ),
+        decodeResource,
+      };
+      const logger = new InMemoryRuntimeLogger();
+      expect(await maintainPartitionSnapshot(authorization, scope, maintenance, logger)).toBe(
+        "not-quiescent",
+      );
+      await expect(
+        createPartitionSnapshot(authorization, scope, snapshotPorts),
+      ).rejects.toBeInstanceOf(SnapshotLegacyStateError);
+      expect(await sql("SELECT count(*) FROM clockgrove.snapshots")).toBe("0");
+      expect(await replayOf(fixture, manifest)).toEqual(reached(manifest.finalStateHash));
+      await advance(`${SUFFIX_COMMAND}-physical`);
+    }
+    await createPartitionSnapshot(authorization, scope, snapshotPorts);
+    await advance(SUFFIX_COMMAND);
   });
   return Number(
     await sql(`SELECT count(*) FROM clockgrove.events WHERE command_id = '${SUFFIX_COMMAND}'
@@ -192,8 +229,8 @@ describe("prior-release database fixtures", () => {
         // A command then appends kernel events above it: replay from the snapshot applies them and
         // reaches the live hash, as full replay and the bundle do, and the snapshot's checkpoint
         // holds the hash it recorded. A recorded state that embeds private cognition (issue 483) is
-        // snapshotted as its physical part, so that checkpoint is the physical hash of the recorded
-        // head, and the command moves the cognition to the partition's private record.
+        // not snapshotted until a command has moved its cognition to the partition's private record
+        // and recorded a physical head; the snapshot's checkpoint is that head's physical hash.
         const suffix = await snapshotBelowHead(fixture, manifest);
         expect(suffix).toBeGreaterThan(0);
         const upgraded = await replayOf(fixture, manifest);

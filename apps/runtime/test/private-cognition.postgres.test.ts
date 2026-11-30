@@ -160,5 +160,14 @@ describe("private cognition storage", () => {
       const verified = await verifyPartitionReplay(reader, scope, "exact", portsFor(reader));
       expect([verified.verified, verified.mismatches]).toEqual([true, []]);
     }
+
+    // A registry-change migration retires stale snapshots with 0029's one statement, as the
+    // migration owner: each snapshot's cognition record goes with it.
+    expect(await truth("DELETE FROM clockgrove.snapshots")).toBe("DELETE 1");
+    expect(
+      await truth(
+        "SELECT (SELECT count(*) FROM clockgrove.snapshots) || '|' || (SELECT count(*) FROM clockgrove.snapshot_cognition)",
+      ),
+    ).toBe("0|0");
   });
 });

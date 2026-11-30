@@ -645,7 +645,9 @@ with its own limits, so a replay cut off at the CPU limit takes no recovery with
   of the events they copy. RLS governs every read and write.
 - **Per partition** (`maintainPartitionSnapshot`, `packages/application/src/snapshot-maintenance.ts`):
   the committed partition is read once. An open continuation is counted `notQuiescent` before any
-  replay. Otherwise `verifyPartitionReplay` in `exact` mode compares full replay from the stored
+  replay, and so is a head recorded before migration 0089 that still embeds private cognition: a
+  snapshot of its physical part could not replay to its whole-state hash, so it waits for the
+  partition's next command. Otherwise `verifyPartitionReplay` in `exact` mode compares full replay from the stored
   birth, and the latest compatible snapshot below the head plus its suffix, with that read's state
   hash. Only a verified read is snapshotted, at exactly the head it verified
   (`createPartitionSnapshot`, idempotent per head); commands committed meanwhile wait for a later

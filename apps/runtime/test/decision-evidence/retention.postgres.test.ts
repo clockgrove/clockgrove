@@ -1,6 +1,5 @@
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { physicalWorldState } from "@clockgrove/domain";
 import { record } from "@clockgrove/persistence";
 import { describe, expect, it } from "vitest";
 import { advanceCommand, kernelModel, pureStep, stateHash } from "../world-fixture.js";
@@ -54,9 +53,12 @@ describe("retained decision evidence over authenticated HTTP", () => {
           stateHash: await stateHash(model.state),
         });
         const committed = await owner.durable();
-        // The inspector's public ceiling reads no private cognition (issue 483).
+        // The inspector's public ceiling reads no private cognition (issue 483). The expected
+        // state is the model's own, its cognition key dropped here rather than by the code under test.
+        const { scriptedCognition, ...physical } = model.state;
+        expect(scriptedCognition?.entries.length).toBeGreaterThan(0);
         expect((await inspectNativeWorldOwner(owner)).partition.document).toEqual({
-          state: physicalWorldState(model.state),
+          state: physical,
           schedules: model.schedules,
           randomState: model.random,
         });

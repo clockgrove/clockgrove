@@ -10,6 +10,7 @@ import {
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import {
   createPartitionSnapshot,
+  embedsLegacyCognition,
   type PartitionSnapshotPorts,
   SnapshotIncompatibleError,
   SnapshotIntegrityError,
@@ -32,8 +33,9 @@ function integrityCheck(error: unknown): IntegrityFailure | undefined {
 
 /**
  * One partition's scheduled maintenance, never inside a journal transaction and never writing
- * canonical state. It reads the committed partition once. An open continuation is `not-quiescent`
- * before any replay, retried on a later run. Otherwise that read is verified by `exact` replay (full
+ * canonical state. It reads the committed partition once. An open continuation, or a head recorded
+ * before issue 483 that still embeds private cognition, is `not-quiescent` before any replay, retried
+ * on a later run. Otherwise that read is verified by `exact` replay (full
  * replay from birth, and the latest compatible snapshot below the head plus its suffix, against the
  * live hash), and only a verified read is snapshotted, at exactly the head it verified; commands
  * committed meanwhile wait for a later snapshot. A hash mismatch or a typed integrity error is logged
@@ -76,7 +78,10 @@ export async function maintainPartitionSnapshot(
   try {
     const committed = await ports.snapshots.readCommitted(authorization, scope);
     if (committed === undefined) throw new RangeError("the partition has no committed state");
-    if (committed.continuationOpen) return "not-quiescent";
+    // A head recorded before issue 483 is not snapshotted either (`SnapshotLegacyStateError`): it
+    // waits, unverified, for its next command to record a physical head.
+    if (committed.continuationOpen || embedsLegacyCognition(committed.stored))
+      return "not-quiescent";
     const replay = await verifyPartitionReplay(authorization, scope, "exact", ports, committed);
     if (!replay.verified) {
       verification("mismatch");

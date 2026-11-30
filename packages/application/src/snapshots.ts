@@ -19,7 +19,6 @@ import type {
 } from "./partition-state.js";
 import {
   decodePartitionState,
-  encodePartitionState,
   joinPartitionCognition,
   PARTITION_STATE_DOCUMENT_VERSION,
   PartitionStateIntegrityError,
@@ -311,6 +310,28 @@ export class SnapshotNotQuiescentError extends Error {
   }
 }
 
+/**
+ * The head was recorded before issue 483 and still embeds private cognition under its whole-state
+ * hash (migration 0089 rewrites no row); retry after the partition's next command.
+ */
+export class SnapshotLegacyStateError extends Error {
+  constructor(readonly partitionId: string) {
+    super("partition head embeds private cognition recorded before migration 0089");
+    this.name = "SnapshotLegacyStateError";
+  }
+}
+
+/** Whether a committed head was recorded before issue 483 (see `SnapshotLegacyStateError`). */
+export function embedsLegacyCognition(stored: EncodedPartitionState): boolean {
+  try {
+    return decodePartitionState(stored).state.scriptedCognition !== undefined;
+  } catch (error) {
+    // Integrity is reported by the verification that follows, never decided here.
+    if (error instanceof PartitionStateIntegrityError) return false;
+    throw error;
+  }
+}
+
 /** A snapshot row with this ID or covered head exists and differs, or is not readable. */
 export class SnapshotConflictError extends Error {
   constructor(readonly snapshotId: string) {
@@ -346,16 +367,20 @@ export async function createPartitionSnapshot(
   const { packContentHash: _pack, continuationOpen: _open, cognition, ...covered } = committed;
   const snapshotId = partitionSnapshotId(scope, committed.coveredPartitionSequence);
   const compatibility = snapshotCompatibility(committed.packContentHash);
-  // Re-encoded from the verified read: a state written before issue 483 embeds its cognition, which
-  // the public artifact must not; any later state encodes to the same bytes it was stored as.
-  let physical: EncodedPartitionState;
+  // Verified before use. A head recorded before issue 483 embeds its cognition under a whole-state
+  // hash: its physical part would drop that cognition, so replay from the snapshot could not reach
+  // the recorded hash. It is not snapshotted until its next command records a physical head.
+  let decoded: PartitionStateDocument;
   try {
-    physical = encodePartitionState(decodePartitionState(covered.stored));
+    decoded = decodePartitionState(covered.stored);
   } catch (error) {
     if (error instanceof PartitionStateIntegrityError)
       throw new SnapshotIntegrityError(snapshotId, error.reason);
     throw error;
   }
+  if (decoded.state.scriptedCognition !== undefined)
+    throw new SnapshotLegacyStateError(scope.partitionId);
+  const physical: EncodedPartitionState = covered.stored;
   const bytes = encodePartitionSnapshot({ ...covered, stored: physical, compatibility });
   // Verify before storing: a torn or corrupt read is never snapshotted.
   decodePartitionSnapshot(snapshotId, bytes);

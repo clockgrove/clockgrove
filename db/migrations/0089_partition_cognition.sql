@@ -7,7 +7,10 @@
 -- ceiling.
 --
 -- One row per partition, written once when the world is provisioned, and one row per snapshot,
--- written with it. Neither is ever updated or deleted. A partition state written before this
+-- written with it. Neither is ever updated, and the runtime deletes neither. A snapshot's record is
+-- retired with its snapshot: a migration that deletes stale `clockgrove.snapshots` rows (0029's step,
+-- which a later registry change repeats) cascades to their records, so its one statement still
+-- suffices. Partition records are never deleted. A partition state written before this
 -- migration (the wave-2 release fixture holds one) keeps its embedded cognition and its full-state
 -- hash, as it was recorded, until its next command: the world owner then writes this record and the
 -- physical document. No row is rewritten here.
@@ -35,7 +38,7 @@ CREATE TABLE clockgrove.snapshot_cognition (
   created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
   PRIMARY KEY (tenant_id, snapshot_id),
   FOREIGN KEY (tenant_id, snapshot_id)
-    REFERENCES clockgrove.snapshots (tenant_id, snapshot_id)
+    REFERENCES clockgrove.snapshots (tenant_id, snapshot_id) ON DELETE CASCADE
 );
 
 ALTER TABLE clockgrove.partition_cognition ENABLE ROW LEVEL SECURITY;
@@ -59,7 +62,8 @@ CREATE POLICY snapshot_cognition_writer ON clockgrove.snapshot_cognition FOR INS
   WITH CHECK (clockgrove.runtime_can_access(tenant_id, privacy_class));
 REVOKE ALL ON clockgrove.snapshot_cognition FROM PUBLIC, clockgrove_runtime;
 GRANT SELECT, INSERT ON clockgrove.snapshot_cognition TO clockgrove_runtime;
-CREATE TRIGGER snapshot_cognition_immutable_rows BEFORE UPDATE OR DELETE ON clockgrove.snapshot_cognition
+-- DELETE is left to the cascade from `clockgrove.snapshots`; the runtime holds no DELETE grant.
+CREATE TRIGGER snapshot_cognition_immutable_rows BEFORE UPDATE ON clockgrove.snapshot_cognition
   FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 CREATE TRIGGER snapshot_cognition_no_truncate BEFORE TRUNCATE ON clockgrove.snapshot_cognition
   FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
