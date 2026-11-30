@@ -36,10 +36,9 @@ retired) entities are never candidates.
 
 Attention (Wave 6 §8.1, the factor Wave 1 §5.6 deferred to RW-0605): each `attention` entry
 `{observerId, modality}` declares an observer whose attention is elsewhere for that modality. Such an
-observer is excluded with `inattentive` at detail level `none`: it was there and in range, and missed
-the event. Attention never applies to a participant (the event's `direct-target` or `event-actor`): an
-observer always perceives its own action and one done to it. Exclusions apply in the order range,
-occlusion, attention, access, so an occluded observer stays `declared-occlusion`. Entries are unique per observer and modality, and an
+observer, whatever source named it, is excluded with `inattentive` at detail level `none`: it was there
+and in range, and missed the event. Exclusions apply in the order range, occlusion, attention, access, so
+an occluded observer stays `declared-occlusion`. Entries are unique per observer and modality, and an
 entry naming no observer of the state is `precondition-failed` at `policy.attention`. In the reference
 `differential-perception` scenario, `fixture.trash-can` is inattentive to sight and misses the visitor's
 arrival.

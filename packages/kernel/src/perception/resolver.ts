@@ -593,8 +593,7 @@ function resolve(
       exclude("declared-occlusion");
       continue;
     }
-    // Inattention hides what happens around an observer, never its own action or one done to it.
-    if (!participant && policy.inattentive.has(`${id}\u0000${event.modality}`)) {
+    if (policy.inattentive.has(`${id}\u0000${event.modality}`)) {
       exclude("inattentive");
       continue;
     }
