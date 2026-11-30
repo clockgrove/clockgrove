@@ -120,7 +120,6 @@ import {
 } from "./actor-model.js";
 import {
   activationHintNotifier,
-  composeArtifactStore,
   composeConversations,
   composeRuntime,
   perceiveListing,
@@ -130,6 +129,7 @@ import {
   readSelfResults,
   reconcileWorldCatchUp,
   reconcileWorldProvisioning,
+  recordPerceptionPass,
   runtimeLogger,
   withActivations,
   withActorCapabilityClient,
@@ -148,7 +148,6 @@ import {
   scriptedConversationReply,
   type TurnOwnerAnswer,
 } from "./conversations.js";
-import { withHyperdrivePostgreSqlClient } from "./hyperdrive-postgres.js";
 import {
   INSPECT_GRANT,
   OBSERVE_GRANT,
@@ -184,7 +183,6 @@ import {
   type OwnerActivationBudget,
 } from "./owner-activation.js";
 import * as owners from "./owners.js";
-import { recordCommittedPerceptions } from "./perceptions.js";
 import { runtimeRouteName } from "./routing.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
 import { SCENE_JOIN_HEADER, verifySceneJoin } from "./scene-connections.js";
@@ -1090,15 +1088,7 @@ export class SpaceDO extends OwnerAdapter {
     const pass = async () => {
       try {
         await this.perceptionPass();
-        await withHyperdrivePostgreSqlClient(
-          this.environment.HYPERDRIVE?.connectionString ?? "",
-          (client) =>
-            recordCommittedPerceptions(
-              client,
-              composeArtifactStore(this.environment, client),
-              result,
-            ),
-        );
+        await recordPerceptionPass(this.environment, result);
       } catch (error) {
         this.logger.log(
           runtimeLogRecord("warn", "perception_pass_failed", {

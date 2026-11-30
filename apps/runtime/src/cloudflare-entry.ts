@@ -1,6 +1,7 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type {
   Journal,
+  JournalExecuteResult,
   JournalOutcomeReader,
   JournalPostCommitNotifier,
   RuntimeAuthorizationContext,
@@ -133,6 +134,7 @@ import {
 } from "./observation.js";
 import type { OwnerActivation } from "./owner-activation.js";
 import type { SpaceDO as PortableSpaceDO } from "./owners.js";
+import { recordCommittedPerceptions } from "./perceptions.js";
 import {
   QueueMessageRefusedError,
   type RuntimeQueueConsumers,
@@ -2290,6 +2292,19 @@ export function worldReactionNotifier(
     };
     waitUntil(sweep());
   });
+}
+
+/**
+ * One post-commit perception pass (issue 484) on its own connection: records the committed command's
+ * perceptions, or the partition's gap, as the world's system principal (`recordCommittedPerceptions`).
+ */
+export function recordPerceptionPass(
+  env: RuntimeEnvironment,
+  result: JournalExecuteResult,
+): Promise<void> {
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+    recordCommittedPerceptions(client, composeArtifactStore(env, client), result),
+  );
 }
 
 /**
