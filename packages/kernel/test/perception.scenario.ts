@@ -51,6 +51,7 @@ export interface PolicyFixture {
   version: number;
   modalities: { modality: string; range: number }[];
   occlusions: { observerId: string; modality: string }[];
+  attention?: { observerId: string; modality: string }[];
   access: { observerId: string; effect: string }[];
   subscribers: { observerId: string }[];
   viewers: { viewerId: string; subscribed: boolean }[];
@@ -480,8 +481,19 @@ export function fixtureCases(anchor: WorldState, containment: WorldState): Perce
       { viewerId: "viewer:watching", subscribed: true },
     ],
   };
+  // Policy version 3: `mover` (space contents) and `walker` (the event actor) attend elsewhere for
+  // sound; only the non-participant misses the event.
+  const attentive = {
+    ...clone(policy),
+    version: 3,
+    attention: [
+      { observerId: "mover", modality: "sound" },
+      { observerId: "walker", modality: "sound" },
+    ],
+  };
   return [
     { label: "case:baseline", event, state: anchor, policy },
+    { label: "case:attention", event, state: anchor, policy: attentive },
     { label: "case:no-modality-declared", event, state: anchor, policy: noModalities },
     { label: "case:viewers-swapped", event, state: anchor, policy: swapped },
     { label: "case:no-regions", event: { ...event, regionIds: [] }, state: anchor, policy },
@@ -539,6 +551,32 @@ export function refusalCases(anchor: WorldState): PerceptionCase[] {
       policy,
     ],
     "unknown-subscriber": [event, anchor, withPolicy({ subscribers: [{ observerId: "ghost" }] })],
+    "attention-in-version-2": [
+      event,
+      anchor,
+      withPolicy({ attention: [{ observerId: "mover", modality: "sound" }] }),
+    ],
+    "unknown-attention-modality": [
+      event,
+      anchor,
+      withPolicy({ version: 3, attention: [{ observerId: "mover", modality: "telepathy" }] }),
+    ],
+    "duplicate-attention": [
+      event,
+      anchor,
+      withPolicy({
+        version: 3,
+        attention: [
+          { observerId: "mover", modality: "sound" },
+          { observerId: "mover", modality: "sound" },
+        ],
+      }),
+    ],
+    "unknown-attention-observer": [
+      event,
+      anchor,
+      withPolicy({ version: 3, attention: [{ observerId: "ghost", modality: "sound" }] }),
+    ],
     "resolver-exception": [event, anchor, policy, { spatialIndexFactory: createThrowingTestIndex }],
   };
   return PERCEPTION_REFUSAL_CASES.map((expected) => {
