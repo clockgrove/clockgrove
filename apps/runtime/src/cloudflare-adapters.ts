@@ -1892,7 +1892,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     // whose transaction had not settled checks again after one second too. Quiet subscription
     // checks remain one minute apart; model retries still require a budget reservation at the
     // model boundary.
-    const poll = inspection.configurations.some((c) => c.enabled && c.eventType !== undefined);
+    // A perception configuration polls with or without an event type: unscoped, it matches every
+    // perception, and its wake has no other alarm.
+    const poll = inspection.configurations.some(
+      (c) => c.enabled && (c.eventType !== undefined || c.kind === "perception"),
+    );
     const pending = forceRecovery || inspection.activations.some((a) => a.status === "pending");
     const blocked = new Set(
       inspection.activations.filter((a) => a.status === "deferred").map((a) => a.causalRoot),

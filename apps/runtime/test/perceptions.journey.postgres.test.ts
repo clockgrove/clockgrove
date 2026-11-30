@@ -340,6 +340,57 @@ fixtureIt(
   240_000,
 );
 
+fixtureIt(
+  "wakes the actor for a perception configuration that names no event type",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      const member = "local-reader-session";
+      const created = await owner.request(
+        "/v1/runtime/conversations/create",
+        { version: 1, ...owner.scope, actorId: "fixture.dependent" },
+        member,
+      );
+      const { sessionId } = decodeConversationSession(created.body);
+      const configured = await owner.request(
+        "/v1/runtime/activations/configure",
+        {
+          version: 1,
+          scope: owner.scope,
+          actorId: "fixture.dependent",
+          configuration: {
+            id: "seen-anything",
+            sessionId,
+            kind: "perception",
+            nextWakeAt: null,
+            intervalMs: null,
+            input: "Consider what you saw",
+            priority: 1,
+            enabled: true,
+            compiledRoutine: "escalate",
+          },
+          policy: { allowModel: true, modelBudget: 10 },
+        },
+        member,
+      );
+      expect(configured.status).toBe(200);
+      await walk(owner, "u1", "fixture.companion", 9_300n);
+      await settle(owner);
+      // The dependent has no other configuration, so only the unscoped one arms its poll; it wakes the dependent, with reason perception.
+      await expect
+        .poll(
+          () =>
+            owner.sql(
+              `SELECT count(*) > 0 AND bool_and(reason->>'kind' = 'perception')
+                 FROM clockgrove.actor_activations WHERE actor_id = 'fixture.dependent'`,
+            ),
+          { timeout: 60_000 },
+        )
+        .toBe("t");
+    });
+  },
+  240_000,
+);
+
 it.skipIf(childPack !== "playground")(
   "records no cognitive event in a world that declares no cognitive actors",
   async () => {

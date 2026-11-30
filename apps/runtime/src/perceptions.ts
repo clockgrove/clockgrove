@@ -20,7 +20,8 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
  * transaction as the world's system principal; a pass that fails or finds the cursor elsewhere leaves
  * the gap for the next pass to replay and record. It resolves `continue: true` when the cursor still
  * trails the command's events after a pass that moved it, so the owner schedules one more pass, and
- * `recorded: true` when the pass moved the cursor, so the owner hints the actors perceptions wake.
+ * `recorded: true` only when the pass wrote a perception, so the owner hints the actors perceptions
+ * wake; a pass over events nobody perceived hints no one.
  */
 export async function recordCommittedPerceptions(
   client: PostgreSqlClient,
@@ -60,5 +61,5 @@ export async function recordCommittedPerceptions(
       ),
     },
   );
-  return { continue: pass.trailing && pass.progressed, recorded: pass.progressed };
+  return { continue: pass.trailing && pass.progressed, recorded: pass.recorded > 0 };
 }
