@@ -18,25 +18,27 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 /**
  * The post-commit pass that records a committed command's perceptions. It runs outside the command's
  * transaction as the world's system principal; a pass that fails or finds the cursor elsewhere leaves
- * the gap for the next pass to replay and record.
+ * the gap for the next pass to replay and record. It resolves `continue: true` when the cursor still
+ * trails the command's events after a pass that moved it, so the owner schedules one more pass.
  */
 export async function recordCommittedPerceptions(
   client: PostgreSqlClient,
   artifacts: PostgreSqlArtifactStore,
   result: JournalExecuteResult,
-): Promise<void> {
+): Promise<{ readonly continue: boolean }> {
   const declared = result.perceptions;
   const first = result.events[0];
   const last = result.events.at(-1);
-  if (declared === undefined || result.outcome === "rejected" || first === undefined) return;
-  if (last === undefined) return;
+  if (declared === undefined || result.outcome === "rejected" || first === undefined)
+    return { continue: false };
+  if (last === undefined) return { continue: false };
   const { tenantId, worldId, timelineId, partitionId } = first;
   const authorization = {
     tenantId,
     principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
     privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
   } as const;
-  await recordWorldPerceptions(
+  const pass = await recordWorldPerceptions(
     authorization,
     { tenantId, worldId, timelineId, partitionId },
     declared.policy,
@@ -57,4 +59,5 @@ export async function recordCommittedPerceptions(
       ),
     },
   );
+  return { continue: pass.trailing && pass.progressed };
 }

@@ -3160,8 +3160,27 @@ BEGIN
     RAISE EXCEPTION 'a ceiling without private_cognition moved a perception cursor';
   END IF;
 
-  -- Cursors move forward and keep their key.
+  -- A private_cognition session that is not the world's system principal neither moves nor inserts
+  -- a cursor.
   UPDATE clockgrove.perception_cursors SET covered_sequence = 3;
+  BEGIN
+    INSERT INTO clockgrove.perception_cursors (tenant_id, world_id, timeline_id, partition_id, covered_sequence)
+    VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-new', 0);
+    RAISE EXCEPTION 'perception cursor inserted by another principal' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-b', full_ceiling);
+  UPDATE clockgrove.perception_cursors SET covered_sequence = 3;
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', full_ceiling);
+  IF (SELECT covered_sequence FROM clockgrove.perception_cursors) <> 2 THEN
+    RAISE EXCEPTION 'a principal other than the world''s system principal moved a perception cursor';
+  END IF;
+
+  -- The world's system principal moves cursors forward, and they keep their key.
+  UPDATE clockgrove.perception_cursors SET covered_sequence = 3;
+  IF (SELECT covered_sequence FROM clockgrove.perception_cursors) <> 3 THEN
+    RAISE EXCEPTION 'the world''s system principal did not move its perception cursor';
+  END IF;
   BEGIN
     UPDATE clockgrove.perception_cursors SET covered_sequence = 2;
     RAISE EXCEPTION 'perception cursor moved backward' USING ERRCODE = 'XX999';
@@ -3189,6 +3208,8 @@ BEGIN
     RAISE EXCEPTION 'perception cursors deleted' USING ERRCODE = 'XX999';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
+
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
 
   -- Three commands this transaction decides: one allowed under a public_scene ceiling, one denied,
   -- and one allowed in another world of the tenant.

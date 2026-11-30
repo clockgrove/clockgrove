@@ -35,7 +35,6 @@ export const PERCEPTION_POLICY_TYPE = "clockgrove.perception-policy";
 
 /** The recovery page: one replay page of events per pass (`REPLAY_PAGE` of partition replay). */
 const RECOVERY_PAGE = 2_000n;
-const RECORD_ATTEMPTS = 3;
 const PERCEIVABLE: ReadonlySet<string> = new Set(PERCEIVABLE_EVENT_TYPES);
 const KERNEL_EVENT_TYPES: ReadonlySet<string> = new Set(WORLD_KERNEL_EVENT_TYPES);
 
@@ -294,10 +293,14 @@ export type RecordWorldPerceptionsPorts = {
   PartitionSnapshotPorts;
 
 /**
- * Records the perceptions of a committed command, or catches the partition's perceptions up. A live
- * batch is recorded only when the cursor stands where it starts; otherwise the gap is replayed from the
- * cursor (at most one page per pass) and folded through `worldPerceptions`. A concurrent writer moves
- * the cursor, which is re-read; after three attempts the cursor stands where the last pass left it.
+ * Records the perceptions of a committed command, or catches the partition's perceptions up, in one
+ * write. A live batch is recorded only when the cursor stands where it starts; otherwise one page of
+ * the gap (`RECOVERY_PAGE` events) is replayed from the cursor and folded through `worldPerceptions`.
+ * Rebuilding the state at the cursor replays from the partition's latest snapshot, as every replay of
+ * a partition does. A concurrent writer that moved the cursor is not retried: the cursor it left is
+ * returned. `trailing` is true when the cursor still stands before the live batch's end (or, with no
+ * live batch, before the head), so the caller schedules one more pass; `progressed` is false when the
+ * pass moved nothing, so a caller that would only spin stops.
  */
 export async function recordWorldPerceptions(
   authorization: RuntimeAuthorizationContext,
@@ -311,56 +314,70 @@ export async function recordWorldPerceptions(
       }
     | undefined,
   ports: RecordWorldPerceptionsPorts,
-): Promise<{ readonly recordedThrough: bigint; readonly recovered: number }> {
+): Promise<{
+  readonly recordedThrough: bigint;
+  readonly recovered: number;
+  readonly trailing: boolean;
+  readonly progressed: boolean;
+}> {
   const { store } = ports;
   const partition = {
     tenantId: scope.tenantId,
     timelineId: scope.timelineId,
     partitionId: scope.partitionId,
   };
-  let cursor = 0n;
-  let recovered = 0;
-  for (let attempt = 0; attempt < RECORD_ATTEMPTS; attempt += 1) {
-    cursor = (await store.cursor(authorization, scope)) ?? 0n;
-    if (live !== undefined) {
-      if (live.perceptions !== undefined && cursor === live.from) {
-        if (
-          (await store.record(authorization, scope, live.from, live.to, live.perceptions)) ===
-          "moved"
-        )
-          continue;
-        return { recordedThrough: live.to, recovered };
-      }
-      if (cursor >= live.to) return { recordedThrough: cursor, recovered };
+  const cursor = (await store.cursor(authorization, scope)) ?? 0n;
+  const settled = async (progressed: boolean, recovered = 0) => {
+    const through = (await store.cursor(authorization, scope)) ?? 0n;
+    return {
+      recordedThrough: through,
+      recovered,
+      progressed: progressed || through > cursor,
+      trailing: through < (live?.to ?? through),
+    };
+  };
+  if (live !== undefined) {
+    if (live.perceptions !== undefined && cursor === live.from) {
+      if (
+        (await store.record(authorization, scope, live.from, live.to, live.perceptions)) === "moved"
+      )
+        return settled(false);
+      return { recordedThrough: live.to, recovered: 0, trailing: false, progressed: true };
     }
-    const committed = await ports.snapshots.readCommitted(authorization, scope);
-    if (committed === undefined) return { recordedThrough: cursor, recovered };
-    const head = committed.coveredPartitionSequence;
-    const target = head < cursor + RECOVERY_PAGE ? head : cursor + RECOVERY_PAGE;
-    if (target <= cursor) return { recordedThrough: cursor, recovered };
-    const start = await replayToSequence(
-      authorization,
-      scope,
-      cursor,
-      committed.packContentHash,
-      ports,
-    );
-    const page = await ports.events.readPartition(partition, { from: cursor + 1n, to: target });
-    const sources: PerceptionSourceEvent[] = page
-      .filter((event) => KERNEL_EVENT_TYPES.has(event.type))
-      .map((event) => ({
-        eventId: event.eventId,
-        commandId: event.commandId,
-        kernelEvent: plainValue(
-          decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),
-        ) as HistoricWorldEvent,
-      }));
-    const perceptions = worldPerceptions(start.state, sources, policy);
-    if ((await store.record(authorization, scope, cursor, target, perceptions)) === "moved")
-      continue;
-    recovered += perceptions.length;
-    cursor = target;
-    if (live === undefined || live.to <= target) return { recordedThrough: cursor, recovered };
+    if (cursor >= live.to)
+      return { recordedThrough: cursor, recovered: 0, trailing: false, progressed: false };
   }
-  return { recordedThrough: cursor, recovered };
+  const committed = await ports.snapshots.readCommitted(authorization, scope);
+  if (committed === undefined)
+    return { recordedThrough: cursor, recovered: 0, trailing: false, progressed: false };
+  const head = committed.coveredPartitionSequence;
+  const target = head < cursor + RECOVERY_PAGE ? head : cursor + RECOVERY_PAGE;
+  if (target <= cursor)
+    return { recordedThrough: cursor, recovered: 0, trailing: false, progressed: false };
+  const start = await replayToSequence(
+    authorization,
+    scope,
+    cursor,
+    committed.packContentHash,
+    ports,
+  );
+  const page = await ports.events.readPartition(partition, { from: cursor + 1n, to: target });
+  const sources: PerceptionSourceEvent[] = page
+    .filter((event) => KERNEL_EVENT_TYPES.has(event.type))
+    .map((event) => ({
+      eventId: event.eventId,
+      commandId: event.commandId,
+      kernelEvent: plainValue(
+        decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),
+      ) as HistoricWorldEvent,
+    }));
+  const perceptions = worldPerceptions(start.state, sources, policy);
+  if ((await store.record(authorization, scope, cursor, target, perceptions)) === "moved")
+    return settled(false);
+  return {
+    recordedThrough: target,
+    recovered: perceptions.length,
+    trailing: target < (live?.to ?? head),
+    progressed: true,
+  };
 }

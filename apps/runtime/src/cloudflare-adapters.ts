@@ -1078,8 +1078,10 @@ export class SpaceDO extends OwnerAdapter {
   #perceptions: Promise<void> = Promise.resolve();
   /**
    * Passes run one after another per owner, scheduled with `waitUntil` and never awaited by the
-   * command. A failed pass is logged by class and the chain goes on; the cursor stays where it was
-   * and the next pass records the gap.
+   * command. A failed or timed-out pass is logged by class and the chain goes on; the cursor stays
+   * where it was and the next pass records the gap. A pass that moved the cursor but left it short of
+   * the command's events runs again at once, one page each, so a long gap is caught up without
+   * waiting for another command.
    */
   private async schedulePerceptionPass(result: JournalExecuteResult): Promise<void> {
     if (result.perceptions === undefined || result.outcome === "rejected") return;
@@ -1087,8 +1089,10 @@ export class SpaceDO extends OwnerAdapter {
     if (first === undefined) return;
     const pass = async () => {
       try {
-        await this.perceptionPass();
-        await recordPerceptionPass(this.environment, result);
+        for (;;) {
+          await this.perceptionPass();
+          if (!(await recordPerceptionPass(this.environment, result)).continue) break;
+        }
       } catch (error) {
         this.logger.log(
           runtimeLogRecord("warn", "perception_pass_failed", {

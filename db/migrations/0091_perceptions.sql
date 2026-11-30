@@ -69,11 +69,22 @@ ALTER TABLE clockgrove.perception_cursors ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.perception_cursors FORCE ROW LEVEL SECURITY;
 CREATE POLICY perception_cursor_reader ON clockgrove.perception_cursors FOR SELECT
   USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
+-- Only the world's system principal, the perceiver of the rows a cursor guards, writes or moves it:
+-- a cursor moved past events by any other session would skip their perceptions for good.
 CREATE POLICY perception_cursor_writer ON clockgrove.perception_cursors FOR INSERT
-  WITH CHECK (clockgrove.runtime_can_access(tenant_id, privacy_class));
+  WITH CHECK (
+    clockgrove.runtime_can_access(tenant_id, privacy_class)
+    AND clockgrove.runtime_principal_id() = 'system:world:' || world_id
+  );
 CREATE POLICY perception_cursor_mover ON clockgrove.perception_cursors FOR UPDATE
-  USING (clockgrove.runtime_can_access(tenant_id, privacy_class))
-  WITH CHECK (clockgrove.runtime_can_access(tenant_id, privacy_class));
+  USING (
+    clockgrove.runtime_can_access(tenant_id, privacy_class)
+    AND clockgrove.runtime_principal_id() = 'system:world:' || world_id
+  )
+  WITH CHECK (
+    clockgrove.runtime_can_access(tenant_id, privacy_class)
+    AND clockgrove.runtime_principal_id() = 'system:world:' || world_id
+  );
 REVOKE ALL ON clockgrove.perception_cursors FROM PUBLIC, clockgrove_runtime;
 GRANT SELECT, INSERT, UPDATE ON clockgrove.perception_cursors TO clockgrove_runtime;
 CREATE TRIGGER perception_cursors_guard BEFORE UPDATE ON clockgrove.perception_cursors
