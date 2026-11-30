@@ -482,7 +482,7 @@ export function fixtureCases(anchor: WorldState, containment: WorldState): Perce
     ],
   };
   // Policy version 3: `mover` (space contents) and `walker` (the event actor) attend elsewhere for
-  // sound; both miss the event, the event actor included.
+  // sound; only the non-participant misses the event.
   const attentive = {
     ...clone(policy),
     version: 3,

@@ -300,7 +300,8 @@ export type RecordWorldPerceptionsPorts = {
  * a partition does. A concurrent writer that moved the cursor is not retried: the cursor it left is
  * returned. `trailing` is true when the cursor still stands before the live batch's end (or, with no
  * live batch, before the head), so the caller schedules one more pass; `progressed` is false when the
- * pass moved nothing, so a caller that would only spin stops.
+ * pass moved nothing, so a caller that would only spin stops. `recorded` counts the perceptions this
+ * pass wrote: a pass that moved the cursor over events nobody perceived records none.
  */
 export async function recordWorldPerceptions(
   authorization: RuntimeAuthorizationContext,
@@ -317,6 +318,7 @@ export async function recordWorldPerceptions(
 ): Promise<{
   readonly recordedThrough: bigint;
   readonly recovered: number;
+  readonly recorded: number;
   readonly trailing: boolean;
   readonly progressed: boolean;
 }> {
@@ -332,6 +334,7 @@ export async function recordWorldPerceptions(
     return {
       recordedThrough: through,
       recovered,
+      recorded: 0,
       progressed: progressed || through > cursor,
       trailing: through < (live?.to ?? through),
     };
@@ -342,18 +345,42 @@ export async function recordWorldPerceptions(
         (await store.record(authorization, scope, live.from, live.to, live.perceptions)) === "moved"
       )
         return settled(false);
-      return { recordedThrough: live.to, recovered: 0, trailing: false, progressed: true };
+      return {
+        recordedThrough: live.to,
+        recovered: 0,
+        recorded: live.perceptions.length,
+        trailing: false,
+        progressed: true,
+      };
     }
     if (cursor >= live.to)
-      return { recordedThrough: cursor, recovered: 0, trailing: false, progressed: false };
+      return {
+        recordedThrough: cursor,
+        recovered: 0,
+        recorded: 0,
+        trailing: false,
+        progressed: false,
+      };
   }
   const committed = await ports.snapshots.readCommitted(authorization, scope);
   if (committed === undefined)
-    return { recordedThrough: cursor, recovered: 0, trailing: false, progressed: false };
+    return {
+      recordedThrough: cursor,
+      recovered: 0,
+      recorded: 0,
+      trailing: false,
+      progressed: false,
+    };
   const head = committed.coveredPartitionSequence;
   const target = head < cursor + RECOVERY_PAGE ? head : cursor + RECOVERY_PAGE;
   if (target <= cursor)
-    return { recordedThrough: cursor, recovered: 0, trailing: false, progressed: false };
+    return {
+      recordedThrough: cursor,
+      recovered: 0,
+      recorded: 0,
+      trailing: false,
+      progressed: false,
+    };
   const start = await replayToSequence(
     authorization,
     scope,
@@ -377,6 +404,7 @@ export async function recordWorldPerceptions(
   return {
     recordedThrough: target,
     recovered: perceptions.length,
+    recorded: perceptions.length,
     trailing: target < (live?.to ?? head),
     progressed: true,
   };

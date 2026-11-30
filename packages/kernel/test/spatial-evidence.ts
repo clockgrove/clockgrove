@@ -537,8 +537,8 @@ export function perceptionEvidenceProblems(value: unknown, path = "perception"):
     if (JSON.stringify(actual) !== JSON.stringify(PERCEPTION_BASELINE_OUTCOMES))
       bad(`${path}.cases.baseline`, "differential outcomes do not match the expected reason codes");
   }
-  // `case:attention` is the baseline with `mover` and `walker` inattentive to sound: both are excluded
-  // `inattentive`, the event actor `walker` included, as attention applies like occlusion.
+  // `case:attention` is the baseline with `mover` and `walker` inattentive to sound: only `mover`, a
+  // non-participant, changes; `walker`, the event actor, still perceives its own action.
   const attention = labels.get("case:attention");
   if (attention !== undefined) {
     const actual = Array.isArray(attention.observers)
@@ -549,9 +549,7 @@ export function perceptionEvidenceProblems(value: unknown, path = "perception"):
         )
       : null;
     const expected = PERCEPTION_BASELINE_OUTCOMES.map((row) =>
-      row[0] === "mover" || row[0] === "walker"
-        ? [row[0], "actor", "excluded", "inattentive", null]
-        : row,
+      row[0] === "mover" ? ["mover", "actor", "excluded", "inattentive", null] : row,
     );
     if (JSON.stringify(actual) !== JSON.stringify(expected))
       bad(`${path}.cases.attention`, "attention outcomes do not match the expected reason codes");

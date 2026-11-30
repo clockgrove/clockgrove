@@ -638,6 +638,13 @@
       "when": 1796162400031,
       "tag": "0091_perceptions",
       "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1796162400032,
+      "tag": "0092_perception_activations",
+      "breakpoints": true
     }
   ]
 }

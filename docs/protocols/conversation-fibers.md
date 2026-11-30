@@ -297,6 +297,25 @@ first configured: it skips the events of every transaction already under way or 
 Recurring intentions retain their scheduled cadence and skip missed opportunities instead of
 producing an unbounded catch-up burst.
 
+Perception configurations (issue 484) match the actor's own private perceptions
+([cognitive events](cognitive-events.md)), which a world whose pack declares cognition records after
+each commit. After the journal events, a check reads up to 64 of the actor's `PerceptionRecorded`
+events after its perception cursor, in the order its cognitive journal recorded them, through
+`clockgrove.activation_perceptions` (migration 0092). That function answers only the policy's own
+principal, and only each perception's ID, sequence, perceived event type and detail level, never its
+body, which stays behind the `private_cognition` ceiling. A perception at detail `full` or
+`reduced` matches each enabled `perception` configuration whose optional `eventType` is the perceived
+event's type (any type when it has none); one the actor missed through inattention (detail `none`)
+matches nothing. A match admits a wake with reason `{kind: "perception", perceptionId}`, evidence
+`perception:<perceptionId>` and causal root the perception ID, so a perception delivered again, or
+matched by a second configuration, is one activation. Every perception read moves the cursor
+forward, matched or not, except one refused at the wake limit, which is read again next period. The
+cursor starts at the actor's newest cognitive event when its policy is first configured, so earlier
+perceptions never wake it. After a perception pass records perceptions, the space owner hints the
+owner of each actor with an enabled perception configuration
+(`clockgrove.activation_perception_subscribers`, for the world's system principal only); the quiet
+poll is the backstop. The turn-time `You perceive:` digest is unchanged.
+
 The model boundary rechecks the current policy, compiled decision, membership and fiber lease.
 Recovery after the answer checkpoint reuses the answer. Deferred evidence keeps its causal
 identity and can resume when an operator changes the policy or allowance.

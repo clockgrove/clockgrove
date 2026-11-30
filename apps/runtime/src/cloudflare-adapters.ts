@@ -122,6 +122,7 @@ import {
   activationHintNotifier,
   composeConversations,
   composeRuntime,
+  hintPerceivers,
   perceiveListing,
   perceiveScene,
   queueFailureClass,
@@ -140,6 +141,7 @@ import {
   withWakeTriageClient,
   worldReactionNotifier,
 } from "./cloudflare-entry.js";
+import { logActivationHintFailure } from "./cloudflare-logs.js";
 import { analyticsEngineMetrics } from "./cloudflare-metrics.js";
 import {
   CONVERSATION_REFUSAL_STATUS,
@@ -1088,10 +1090,13 @@ export class SpaceDO extends OwnerAdapter {
     const first = result.events[0];
     if (first === undefined) return;
     const pass = async () => {
+      let recorded = false;
       try {
         for (;;) {
           await this.perceptionPass();
-          if (!(await recordPerceptionPass(this.environment, result)).continue) break;
+          const done = await recordPerceptionPass(this.environment, result);
+          recorded ||= done.recorded;
+          if (!done.continue) break;
         }
       } catch (error) {
         this.logger.log(
@@ -1103,6 +1108,18 @@ export class SpaceDO extends OwnerAdapter {
           }),
         );
       }
+      // Perceptions recorded, even by a pass that later failed, may wake their actors (issue 484);
+      // the hint is not chained, so it never holds back the owner's next pass.
+      if (recorded)
+        this.state.waitUntil(
+          hintPerceivers(this.environment, first).catch((error: unknown) =>
+            logActivationHintFailure(
+              this.logger,
+              { tenantId: first.tenantId, worldId: first.worldId, timelineId: first.timelineId },
+              queueFailureClass(error),
+            ),
+          ),
+        );
     };
     this.#perceptions = this.#perceptions.then(pass);
     this.state.waitUntil(this.#perceptions);
@@ -1732,6 +1749,41 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
           store.acknowledgeEvent(address, event.eventId),
         );
       }
+      // Issue 484: the actor's own perceptions after its perception cursor. One the actor missed
+      // (detail `none`) wakes nothing; the causal root is the perception, so a perception read
+      // again, or matched by a second configuration, is the one activation.
+      const perceived =
+        inspection.configurations.length === 0 || limited > 0
+          ? { perceptions: [], more: false }
+          : await withActivations(this.environment, (store) => store.perceptions(address));
+      more ||= perceived.more;
+      perceptions: for (const perception of perceived.perceptions) {
+        if (perception.detailLevel !== "none")
+          for (const configuration of inspection.configurations
+            .filter(
+              (c) =>
+                c.enabled &&
+                c.kind === "perception" &&
+                (c.eventType === undefined || c.eventType === perception.eventType),
+            )
+            .sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))) {
+            try {
+              await this.admitActivation(address, {
+                configurationId: configuration.id,
+                causalRoot: perception.perceptionId,
+                evidence: `perception:${perception.perceptionId}`,
+                reason: { kind: "perception", perceptionId: perception.perceptionId },
+              });
+            } catch (error) {
+              if (!isWakeLimit(error)) throw error;
+              limited += 1;
+              break perceptions;
+            }
+          }
+        await withActivations(this.environment, (store) =>
+          store.acknowledgePerception(address, perception.sequence),
+        );
+      }
       for (const configuration of inspection.configurations
         .filter((c) => c.enabled && c.nextWakeAt !== null && c.nextWakeAt <= Date.now())
         .sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))) {
@@ -1840,7 +1892,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     // whose transaction had not settled checks again after one second too. Quiet subscription
     // checks remain one minute apart; model retries still require a budget reservation at the
     // model boundary.
-    const poll = inspection.configurations.some((c) => c.enabled && c.eventType !== undefined);
+    // A perception configuration polls with or without an event type: unscoped, it matches every
+    // perception, and its wake has no other alarm.
+    const poll = inspection.configurations.some(
+      (c) => c.enabled && (c.eventType !== undefined || c.kind === "perception"),
+    );
     const pending = forceRecovery || inspection.activations.some((a) => a.status === "pending");
     const blocked = new Set(
       inspection.activations.filter((a) => a.status === "deferred").map((a) => a.causalRoot),

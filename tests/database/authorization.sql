@@ -2607,6 +2607,45 @@ BEGIN
       'tenant-a','world-a','timeline-a',ARRAY['rain.stopped'])) THEN
     RAISE EXCEPTION 'world system principal did not read exactly its enabled subscribers';
   END IF;
+  -- Perception wakes (0092): the same route read for perception configurations; the policy's owner
+  -- reads its actor's perception IDs and types after a cursor that starts at the actor's head and
+  -- never moves back, and no other context reads any.
+  PERFORM pg_temp.act_as('tenant-a','principal-a');
+  UPDATE clockgrove.actor_activation_policies SET configurations='[{"id":"seen","kind":"perception","enabled":true}]';
+  INSERT INTO clockgrove.actor_activation_policies (
+    tenant_id, world_id, timeline_id, space_id, actor_id, principal_id, perception_cursor
+  ) VALUES ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'actor-a', 'principal-a', 0);
+  IF (SELECT perception_cursor FROM clockgrove.actor_activation_policies WHERE actor_id = 'actor-a')
+      IS DISTINCT FROM (SELECT max(actor_sequence) FROM clockgrove.cognitive_events WHERE actor_id = 'actor-a')
+    OR (SELECT string_agg(perception_id || '/' || event_type || '/' || detail_level, ',' ORDER BY actor_sequence)
+      FROM clockgrove.activation_perceptions('tenant-a','world-a','timeline-a','actor-a',0,10))
+      IS DISTINCT FROM 'cognitive-a-1/PublicFixture/full,cognitive-a-2/PublicFixture/full' THEN
+    RAISE EXCEPTION 'policy owner did not read its actor''s perceptions after a head cursor';
+  END IF;
+  BEGIN
+    UPDATE clockgrove.actor_activation_policies SET perception_cursor = 0 WHERE actor_id = 'actor-a';
+    RAISE EXCEPTION 'perception activation cursor moved back' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN SQLSTATE 'CG006' THEN NULL;
+  END;
+  FOREACH context SLICE 1 IN ARRAY ARRAY[
+    ARRAY['tenant-a','principal-a2'],
+    ARRAY['tenant-b','principal-b'],
+    ARRAY['tenant-a','system:world:world-a']
+  ] LOOP
+    PERFORM pg_temp.act_as(context[1],context[2]);
+    IF EXISTS (SELECT 1 FROM clockgrove.activation_perceptions('tenant-a','world-a','timeline-a','actor-a',0,10)) THEN
+      RAISE EXCEPTION 'a context without the actor''s policy read its perceptions';
+    END IF;
+  END LOOP;
+  PERFORM pg_temp.act_as('tenant-a','system:world:world-b');
+  IF EXISTS (SELECT 1 FROM clockgrove.activation_perception_subscribers('tenant-a','world-a','timeline-a')) THEN
+    RAISE EXCEPTION 'foreign context read perception subscribers';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a','system:world:world-a');
+  IF (SELECT string_agg(actor_id || '/' || space_id, ',') FROM clockgrove.activation_perception_subscribers(
+      'tenant-a','world-a','timeline-a')) IS DISTINCT FROM 'keeper/space-a' THEN
+    RAISE EXCEPTION 'world system principal did not read exactly its perception subscribers';
+  END IF;
 END;
 $$;
 ROLLBACK;
