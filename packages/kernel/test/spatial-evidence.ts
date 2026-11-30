@@ -226,7 +226,7 @@ export function spatialComparisonProblems(value: unknown): string[] {
 // schema independently pins the names the resolver and docs/perception.md must use.
 // ---------------------------------------------------------------------------------------------
 
-export const PERCEPTION_RESOLVER_VERSION = "clockgrove-audience-resolver@2";
+export const PERCEPTION_RESOLVER_VERSION = "clockgrove-audience-resolver@3";
 export const PERCEPTION_CANDIDATE_CODES = [
   "direct-target",
   "event-actor",
@@ -239,6 +239,7 @@ export const PERCEPTION_CANDIDATE_CODES = [
 export const PERCEPTION_EXCLUSION_CODES = [
   "modality-range",
   "declared-occlusion",
+  "inattentive",
   "privacy-excluded",
   "viewer-unsubscribed",
 ] as const;
@@ -253,6 +254,7 @@ export const PERCEPTION_REFUSAL_CODES = [
 ] as const;
 const PERCEPTION_FIXTURE_CASES = [
   "baseline",
+  "attention",
   "no-modality-declared",
   "viewers-swapped",
   "no-regions",
@@ -315,6 +317,19 @@ export const PERCEPTION_REFUSAL_CASES: readonly SpatialRefusalCase[] = [
     name: "unknown-subscriber",
     code: "precondition-failed",
     path: "policy.subscribers[0].observerId",
+    check: OBSERVER_CHECK,
+  },
+  { name: "attention-in-version-2", code: "invalid-input", path: "policy.attention" },
+  {
+    name: "unknown-attention-modality",
+    code: "unsupported-input",
+    path: "policy.attention[0].modality",
+  },
+  { name: "duplicate-attention", code: "invalid-input", path: "policy.attention[1].observerId" },
+  {
+    name: "unknown-attention-observer",
+    code: "precondition-failed",
+    path: "policy.attention",
     check: OBSERVER_CHECK,
   },
   {
@@ -521,6 +536,25 @@ export function perceptionEvidenceProblems(value: unknown, path = "perception"):
       : null;
     if (JSON.stringify(actual) !== JSON.stringify(PERCEPTION_BASELINE_OUTCOMES))
       bad(`${path}.cases.baseline`, "differential outcomes do not match the expected reason codes");
+  }
+  // `case:attention` is the baseline with `mover` and `walker` inattentive to sound: both are excluded
+  // `inattentive`, the event actor `walker` included, as attention applies like occlusion.
+  const attention = labels.get("case:attention");
+  if (attention !== undefined) {
+    const actual = Array.isArray(attention.observers)
+      ? attention.observers.map((item) =>
+          isRecord(item)
+            ? [item.observerId, item.observerKind, item.outcome, item.reasonCode, item.reduction]
+            : null,
+        )
+      : null;
+    const expected = PERCEPTION_BASELINE_OUTCOMES.map((row) =>
+      row[0] === "mover" || row[0] === "walker"
+        ? [row[0], "actor", "excluded", "inattentive", null]
+        : row,
+    );
+    if (JSON.stringify(actual) !== JSON.stringify(expected))
+      bad(`${path}.cases.attention`, "attention outcomes do not match the expected reason codes");
   }
   return problems;
 }
