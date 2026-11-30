@@ -1,5 +1,6 @@
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
+import { physicalWorldState } from "@clockgrove/domain";
 import { record } from "@clockgrove/persistence";
 import { describe, expect, it } from "vitest";
 import { advanceCommand, kernelModel, pureStep, stateHash } from "../world-fixture.js";
@@ -53,8 +54,9 @@ describe("retained decision evidence over authenticated HTTP", () => {
           stateHash: await stateHash(model.state),
         });
         const committed = await owner.durable();
+        // The inspector's public ceiling reads no private cognition (issue 483).
         expect((await inspectNativeWorldOwner(owner)).partition.document).toEqual({
-          state: model.state,
+          state: physicalWorldState(model.state),
           schedules: model.schedules,
           randomState: model.random,
         });

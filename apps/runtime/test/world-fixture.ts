@@ -22,7 +22,7 @@ import {
   decodeOpaqueId,
   decodePrivacyCeiling,
 } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
+import { physicalWorldState, type WorldState } from "@clockgrove/domain";
 import {
   canonicalBytes,
   createDeterministicIdSource,
@@ -415,7 +415,9 @@ export function pureStep(
   return outcome.result;
 }
 
-export const stateHash = (state: WorldState): Promise<string> => sha256Hex(canonicalBytes(state));
+/** The state hash the runtime records: of the physical state, without private cognition. */
+export const stateHash = (state: WorldState): Promise<string> =>
+  sha256Hex(canonicalBytes(physicalWorldState(state)));
 
 /** `receipts|decisions|events` of one command. */
 export function commandCounts(
