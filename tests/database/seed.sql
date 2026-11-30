@@ -42,7 +42,7 @@ INSERT INTO clockgrove.authority_decisions (
 ) VALUES
   ('tenant-a', 'authority:command-a', 'command-a', 'allow', 'world-a', 'timeline-a', 'action-a',
    '{"effectiveActorId":"world-a","causalRootActionId":"action-a"}',
-   '{"principalId":"principal-a","roles":[],"grants":[],"privacyCeiling":{"version":1,"allowedCategories":[]}}'),
+   '{"principalId":"principal-a","roles":[],"grants":[],"privacyCeiling":{"version":1,"allowedCategories":["private_cognition"]}}'),
   ('tenant-b', 'authority:command-b', 'command-b', 'allow', 'world-b', 'timeline-b', 'action-b',
    '{"effectiveActorId":"world-b","causalRootActionId":"action-b"}',
    '{"principalId":"principal-b","roles":[],"grants":[],"privacyCeiling":{"version":1,"allowedCategories":[]}}');
@@ -71,6 +71,35 @@ INSERT INTO clockgrove.events (
   ('event-b-public', 'tenant-b', 'world-b', 'timeline-b', 'partition-b', 'space-b',
    'stream-b', 1, 1, 'PublicFixture', 2, 0, 'command-b', 'correlation-b', 'principal-b',
    'public_scene', 'hash-event-b-public', '{}', '{}', '{}', convert_to('{"schemaVersion":2}', 'UTF8'));
+
+-- Contract-valid cognitive events (docs/protocols/cognitive-events.md), each attributed to its
+-- tenant's seeded command and authority decision.
+-- Some tests apply this seed to an older schema (before 0088), so the rows are added only when
+-- the table exists.
+DO $$
+BEGIN
+  IF to_regclass('clockgrove.cognitive_events') IS NOT NULL THEN
+    INSERT INTO clockgrove.cognitive_events (
+      tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type,
+      schema_version, simulation_time, privacy_class, payload, payload_hash, principal_id, command_id,
+      authority_decision_id
+    )
+    SELECT tenant, world, timeline, 'actor-' || suffix, sequence, 'cognitive-' || suffix || '-' || sequence,
+           'PerceptionRecorded', 1, sequence, 'private_cognition',
+           jsonb_build_object('perceptionId', 'perception-' || suffix || '-' || sequence,
+             'provenance', jsonb_build_object(
+               'ownerActorId', 'actor-' || suffix,
+               'sources', jsonb_build_array(jsonb_build_object(
+                 'kind', 'event', 'id', 'event-' || suffix || '-public', 'revision', 1)),
+               'acquisition', 'direct-perception', 'epistemic', 'direct', 'policyVersion', 'p1',
+               'modelVersion', 'none')),
+           'hash-cognitive-' || suffix || '-' || sequence, 'principal-' || suffix, 'command-' || suffix,
+           'authority:command-' || suffix
+      FROM (VALUES ('tenant-a', 'world-a', 'timeline-a', 'a', 1), ('tenant-a', 'world-a', 'timeline-a', 'a', 2),
+                   ('tenant-b', 'world-b', 'timeline-b', 'b', 1)) AS fixture (tenant, world, timeline, suffix, sequence);
+  END IF;
+END;
+$$;
 
 -- Authority storage the runtime role has no privilege on. The attack suite proves it can neither
 -- read nor write these rows.
