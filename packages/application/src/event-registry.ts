@@ -1,4 +1,9 @@
-import { createEventTypeRegistry } from "@clockgrove/contracts";
+import {
+  COGNITIVE_EVENT_SCHEMA_VERSION,
+  COGNITIVE_EVENT_TYPES,
+  createEventTypeRegistry,
+  isCognitiveEventType,
+} from "@clockgrove/contracts";
 import { compareUtf16 } from "@clockgrove/domain";
 import { worldRegistryIdentity } from "@clockgrove/kernel";
 
@@ -18,9 +23,13 @@ export const WORLD_KERNEL_EVENT_TYPES: readonly string[] = Object.freeze(
   [...new Set(worldRegistryIdentity().events.map(([type]) => type))].sort(compareUtf16),
 );
 
-/** Every event type this repository appends today, all at the current schema version. */
-export const JOURNAL_EVENT_REGISTRY = createEventTypeRegistry(
-  [
+/**
+ * Every event type this repository appends today: the shared journal's at its envelope version 2, and
+ * the private cognitive events (`docs/protocols/cognitive-events.md`) at theirs, which append only to
+ * an actor's cognitive stream.
+ */
+export const JOURNAL_EVENT_REGISTRY = createEventTypeRegistry([
+  ...[
     WORLD_GENESIS_CREATED,
     WORLD_SEED_COMMAND_APPLIED,
     WORLD_PROJECTION_VERIFIED,
@@ -34,9 +43,19 @@ export const JOURNAL_EVENT_REGISTRY = createEventTypeRegistry(
     CLOCK_POLICY_CHANGED,
     ...WORLD_KERNEL_EVENT_TYPES,
   ].map((type) => ({ type, schemaVersion: 2 })),
-);
+  ...COGNITIVE_EVENT_TYPES.map((type) => ({ type, schemaVersion: COGNITIVE_EVENT_SCHEMA_VERSION })),
+]);
 
-/** Every type the journal registry holds, in UTF-16 order: what an actor may subscribe to (issue 354). */
+/**
+ * Every shared-journal type the registry holds, in UTF-16 order: what an actor may subscribe to (issue
+ * 354). Private cognitive types are not subscribable.
+ */
 export const JOURNAL_EVENT_TYPES: readonly string[] = Object.freeze(
-  [...new Set(JOURNAL_EVENT_REGISTRY.entries.map((entry) => entry.type))].sort(compareUtf16),
+  [
+    ...new Set(
+      JOURNAL_EVENT_REGISTRY.entries
+        .map((entry) => entry.type)
+        .filter((type) => !isCognitiveEventType(type)),
+    ),
+  ].sort(compareUtf16),
 );

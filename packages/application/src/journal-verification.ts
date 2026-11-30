@@ -1,5 +1,10 @@
-import type { EventId, EventTypeRegistry } from "@clockgrove/contracts";
-import { EventTypeResolutionError, resolveEventType } from "@clockgrove/contracts";
+import type { CognitiveEventDraft, EventId, EventTypeRegistry } from "@clockgrove/contracts";
+import {
+  cognitiveEventProblem,
+  EventTypeResolutionError,
+  isCognitiveEventType,
+  resolveEventType,
+} from "@clockgrove/contracts";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 
 import type {
@@ -13,7 +18,13 @@ export type JournalDraftRefusalReason =
   | "payload-hash-mismatch"
   | "unknown-event-type"
   | "unknown-event-version"
-  | "payload-not-json-stable";
+  | "payload-not-json-stable"
+  /** A cognitive event whose class is not `private_cognition`. */
+  | "cognitive-privacy-class"
+  /** A cognitive event without its subject ID or complete provenance owned by its actor. */
+  | "cognitive-provenance-missing"
+  /** A valid cognitive event offered to the shared journal: it appends only to a cognitive stream. */
+  | "cognitive-event-route";
 
 export class JournalDraftRefusedError extends Error {
   constructor(
@@ -46,7 +57,12 @@ function isJsonStable(payload: unknown): boolean {
   }
 }
 
-function verifyDraft(draft: JournalEventDraft, registry: EventTypeRegistry): void {
+function verifyDraft(
+  draft: Pick<JournalEventDraft, "eventId" | "type" | "payload" | "payloadHash"> & {
+    readonly schemaVersion: number;
+  },
+  registry: EventTypeRegistry,
+): void {
   try {
     resolveEventType(registry, draft.type, draft.schemaVersion);
   } catch (error) {
@@ -74,7 +90,33 @@ export function verifyJournalRequest(
   request: JournalExecuteRequest<string, unknown, unknown>,
   registry: EventTypeRegistry,
 ): void {
-  for (const draft of request.events) verifyDraft(draft, registry);
+  for (const draft of request.events) {
+    if (isCognitiveEventType(draft.type)) {
+      throw new JournalDraftRefusedError(
+        cognitiveEventProblem({ ...draft, type: draft.type }) ?? "cognitive-event-route",
+        draft.eventId,
+      );
+    }
+    verifyDraft(draft, registry);
+  }
+}
+
+/**
+ * The check of a batch of cognitive events before any is appended, with no side effects: each must
+ * be a registered cognitive type and version, `private_cognition`, carry its subject ID and complete
+ * provenance owned by its actor, and match its payload hash. It throws for the first refused draft.
+ */
+export function verifyCognitiveEvents(
+  drafts: readonly CognitiveEventDraft[],
+  registry: EventTypeRegistry,
+): void {
+  for (const draft of drafts) {
+    if (!isCognitiveEventType(draft.type))
+      throw new JournalDraftRefusedError("unknown-event-type", draft.eventId);
+    const problem = cognitiveEventProblem(draft);
+    if (problem !== undefined) throw new JournalDraftRefusedError(problem, draft.eventId);
+    verifyDraft(draft, registry);
+  }
 }
 
 /** A Journal that verifies every request before the inner Journal sees it. */

@@ -109,7 +109,7 @@ Receipt status machine (`COMMAND_RECEIPT_TRANSITIONS`): `pending` moves to `comm
 
 `createdAt` is always present. `result` is a JSON value. Any other combination fails with `ContractDecodeError`.
 
-`createEventTypeRegistry(entries)` builds an `EventTypeRegistry` only from explicitly supplied `{ type, schemaVersion }` entries (positive integer versions) and refuses duplicate entries; the package ships no event-type list. `resolveEventType(registry, type, schemaVersion)` returns the registered entry, or throws `EventTypeResolutionError` (a `ContractDecodeError` subclass) whose `reason` is `unknown-type` for an unregistered type and `unknown-version` for a registered type at an unregistered version.
+`createEventTypeRegistry(entries)` builds an `EventTypeRegistry` only from explicitly supplied `{ type, schemaVersion }` entries (positive integer versions) and refuses duplicate entries. The package ships no event-type list but the four private cognitive types (`COGNITIVE_EVENT_TYPES`), frozen with their provenance and privacy class in [private cognitive events](cognitive-events.md). `resolveEventType(registry, type, schemaVersion)` returns the registered entry, or throws `EventTypeResolutionError` (a `ContractDecodeError` subclass) whose `reason` is `unknown-type` for an unregistered type and `unknown-version` for a registered type at an unregistered version.
 
 Goldens for an allow decision, a deny decision, a committed receipt and a rejected receipt live under `packages/contracts/test/fixtures/journal-records/`.
 

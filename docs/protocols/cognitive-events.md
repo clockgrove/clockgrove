@@ -1,0 +1,66 @@
+# Private cognitive events
+
+**Status:** Wave 6 contract freeze (issue 483; Wave 6 §2 amendment, §3, §16, §19)  
+**Package:** `@clockgrove/contracts` (`packages/contracts/src/cognitive-events.ts`)  
+**Schema version:** 1 for every cognitive event type  
+**Privacy class:** `private_cognition`, the only class a cognitive event may carry
+
+## Purpose and boundary
+
+An actor's perceptions, episodes, the evidence it takes and its beliefs are private canonical cognition (Wave 6 §3.1). They are actor-relative, not world truth (§3.2): physical events establish world facts, and cognitive events establish only what one actor observed, remembers, took as evidence or believes.
+
+This document freezes the contract that later Wave 6 Objectives build on (§16). It declares the event types, their schema version, their required provenance and their privacy class. Producing perceptions, episodes and beliefs is not part of it; that belongs to the perception, episode and belief Objectives (RW-0605, RW-0606).
+
+## Event types
+
+The journal's event registry (`JOURNAL_EVENT_REGISTRY`, `packages/application/src/event-registry.ts`) holds exactly these cognitive types, each at schema version 1:
+
+| Type | Records | Subject member | Schema version | Privacy class |
+|---|---|---|---|---|
+| `PerceptionRecorded` | What the actor was able to observe, hear or receive | `perceptionId` | 1 | `private_cognition` |
+| `EpisodeRecorded` | The actor's attributed memory of an experience | `episodeId` | 1 | `private_cognition` |
+| `EvidenceReferenced` | A typed reference from a belief to the evidence it rests on | `evidenceId` | 1 | `private_cognition` |
+| `BeliefRevised` | A revision of the actor's confidence or context for a proposition | `beliefId` | 1 | `private_cognition` |
+
+A payload carries `provenance` (below) and the type's subject member, a non-empty opaque ID. A producing Objective declares any further body members in a later schema version of its type. The registry pairs each type with its version, so an older reader refuses a newer version instead of misreading it.
+
+`JOURNAL_EVENT_TYPES`, the list an actor may subscribe to, leaves the cognitive types out. Private cognition is never broadcast.
+
+## Required provenance
+
+`payload.provenance` is required on every cognitive event and has exactly these members:
+
+| Member | Meaning |
+|---|---|
+| `ownerActorId` | The actor whose cognition this is. It equals the event's `actorId`. |
+| `sources` | One or more `{kind, id, revision}`: the source journal event (`kind: "event"`) or perception (`kind: "perception"`) the event derives from, with the revision read (a non-negative integer) |
+| `acquisition` | The acquisition method (Wave 6 §9): `direct-perception`, `testimony`, `teaching`, `demonstration`, `inference`, `document-tool`, `inherited-policy` or `consolidation` |
+| `epistemic` | `direct`, `hearsay` or `inferred` |
+| `policyVersion` | The version of the pure policy that admitted it |
+| `modelVersion` | The version of the model that proposed it, or `none` for a deterministic step |
+
+`decodeCognitiveProvenance` decodes it. `cognitiveEventProblem` names the first rule an event breaks.
+
+## Storage: the actor's cognitive stream
+
+Cognitive events append only to the owning actor's cognitive stream, `clockgrove.cognitive_events`, sequenced per actor (`actor_sequence`). They never enter a partition's shared journal sequence (`clockgrove.events`). A row there that a reader's ceiling hides would be a `sequence-gap` to that reader's replay. Keeping private cognition off that sequence lets a principal without `private_cognition` replay the physical world, and the journal debugger list it, without reading a cognitive row.
+
+Each row carries its type, schema version, simulation time, class, payload and `sha256:` payload hash. Rows are immutable: no update, delete or truncate. Row-level security admits a reader or writer only through `runtime_can_access(tenant, privacy_class)`, so only a principal of the tenant whose ceiling holds `private_cognition` reads or appends any.
+
+## Refusals
+
+A batch is checked as a whole before anything is written. The first refused event refuses the batch, and nothing is committed. The refusal is a `JournalDraftRefusedError` whose `reason` is the typed code:
+
+| Code | When |
+|---|---|
+| `cognitive-privacy-class` | The event's class is anything but `private_cognition` |
+| `cognitive-provenance-missing` | The subject member is missing, provenance is absent or malformed, or `ownerActorId` is not the event's actor |
+| `cognitive-event-route` | A valid cognitive event is offered to the shared journal (`verifyJournalRequest`): it appends only to a cognitive stream |
+| `unknown-event-type`, `unknown-event-version` | The type or its version is not registered |
+| `payload-not-json-stable`, `payload-hash-mismatch` | As for every journal draft |
+
+The shared journal applies the class and provenance codes before `cognitive-event-route`, so the same mistake yields the same code on either path. The database repeats the class and provenance rules as CHECK constraints, so a direct insert that bypasses the application is refused too.
+
+## Telemetry
+
+Logs, metrics and product analytics name cognitive events by opaque IDs and safe categories only: type, class and counts. Raw perception, memory, belief or source text is never interpolated (Wave 6 §19).
