@@ -1,10 +1,15 @@
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
-import { computePayloadHash, JournalDraftRefusedError } from "@clockgrove/application";
+import {
+  computePayloadHash,
+  JOURNAL_EVENT_REGISTRY,
+  JournalDraftRefusedError,
+  VerifiedJournal,
+} from "@clockgrove/application";
 import type { CognitiveEventDraft } from "@clockgrove/contracts";
-import { PostgreSqlCognitiveJournal } from "@clockgrove/persistence";
+import { PostgreSqlCognitiveJournal, PostgreSqlJournal } from "@clockgrove/persistence";
 import { describe, expect, it } from "vitest";
 
-import { authorization, openJournalDatabase } from "./journal-request.js";
+import { authorization, journalRequest, openJournalDatabase, run } from "./journal-request.js";
 
 const scope = { tenantId: "tenant-j-a", worldId: "world-j-a", timelineId: "timeline-j-a" } as never;
 const actorId = "actor-cognition";
@@ -61,7 +66,38 @@ describe("PostgreSqlCognitiveJournal", () => {
         reasons.push((error as JournalDraftRefusedError).reason);
         expect(await ids()).toEqual(["event-one", "event-two"]);
       }
-      expect(reasons).toEqual(["cognitive-privacy-class", "cognitive-provenance-missing"]);
+      // The shared journal refuses the same mistakes by the same codes, and a valid cognitive event
+      // by its route: none reaches a partition's sequence.
+      const shared = new VerifiedJournal(
+        new PostgreSqlJournal(database.clients[0]!),
+        JOURNAL_EVENT_REGISTRY,
+      );
+      for (const [name, cognitive] of [
+        ["public", draft("shared-public", { privacyClass: "public_scene" })],
+        ["partial", draft("shared-partial", {}, incomplete as typeof provenance)],
+        ["valid", draft("shared-valid")],
+      ] as const) {
+        const request = journalRequest("a", `cognitive-${name}`, "private_cognition", [
+          "public_scene",
+          "private_cognition",
+        ]);
+        Object.assign(request.events[0]!, {
+          type: cognitive.type,
+          privacyClass: cognitive.privacyClass,
+          payload: cognitive.payload,
+          payloadHash: cognitive.payloadHash,
+        });
+        const error = await run(shared as never, request).catch((e: unknown) => e);
+        reasons.push((error as JournalDraftRefusedError).reason);
+      }
+      expect(reasons).toEqual([
+        "cognitive-privacy-class",
+        "cognitive-provenance-missing",
+        "cognitive-privacy-class",
+        "cognitive-provenance-missing",
+        "cognitive-event-route",
+      ]);
+      expect(await database.truth("SELECT count(*) FROM clockgrove.events")).toBe("0");
 
       const outsider = authorization("a", [
         "public_scene",
