@@ -27,15 +27,23 @@ export type GraphNodeKind = (typeof GRAPH_NODE_KINDS)[number];
  */
 export const GRAPH_FUNCTIONAL_EDGE_TYPES: readonly GraphEdgeType[] = Object.freeze(["located-in"]);
 
-/** The role of a node an entry reads from its event. */
+/**
+ * The role of a node an entry reads from its event. A world object's node kind is read from the
+ * world's state, never from the table: an entity with needs is an `actor`, any other an `object`.
+ */
 export type GraphEndpoint =
-  /** A field of the kernel event's payload naming a world object; `kind` is its node kind. */
-  | { readonly field: string; readonly kind: GraphNodeKind }
-  /** A field naming a world object, or, when it is null, the event's own space. */
-  | { readonly field: string; readonly kind: GraphNodeKind; readonly orSpace: true }
-  /** Each entity of the world's birth state: its object ID, kind by its components. */
+  /** A field of the kernel event's payload naming a world object. */
+  | { readonly field: string }
+  /**
+   * A field naming a world object, or, when it is null, the space of the edge's subject: the
+   * entity's own `spaceId`, which never changes, not the space of the partition the event is on.
+   */
+  | { readonly field: string; readonly orSubjectSpace: true }
+  /** The space of the world object a payload field names (its `spaceId`). */
+  | { readonly spaceOf: string }
+  /** Each entity the event places (the birth state's, or `object.created`'s): its object ID. */
   | { readonly entity: "objectId" }
-  /** Each entity's `locationId`, or its `spaceId` when it has none. */
+  /** Each placed entity's `locationId`, or its `spaceId` when it has none. */
   | { readonly entity: "placement" };
 
 export interface GraphProjectionEntry {
@@ -52,7 +60,9 @@ export interface GraphProjectionEntry {
 /**
  * The event-to-edge projection table: the closed list of public world events that project, in the
  * order each event's edges are opened. Only public world events project; what an actor perceived
- * stays private cognition. An event type not listed projects nothing.
+ * stays private cognition. An event type not listed projects nothing. An entry whose endpoint is
+ * null in the event (a birth with no co-parent) opens no edge, so `lifecycle.born` opens one
+ * `parent-of` edge, or two when there is a co-parent.
  */
 export const GRAPH_PROJECTION: readonly GraphProjectionEntry[] = Object.freeze([
   {
@@ -66,22 +76,32 @@ export const GRAPH_PROJECTION: readonly GraphProjectionEntry[] = Object.freeze([
     eventType: "lifecycle.born",
     edgeType: "parent-of",
     effect: "open",
-    from: { field: "gestatingParentId", kind: "actor" },
-    to: { field: "childId", kind: "actor" },
+    from: { field: "gestatingParentId" },
+    to: { field: "childId" },
   },
+  // Opened only when the birth has a co-parent (`coParentId` is null otherwise).
   {
     eventType: "lifecycle.born",
     edgeType: "parent-of",
     effect: "open",
-    from: { field: "coParentId", kind: "actor" },
-    to: { field: "childId", kind: "actor" },
+    from: { field: "coParentId" },
+    to: { field: "childId" },
   },
+  // The child's placement: the kernel puts a newborn in its gestating parent's space.
+  {
+    eventType: "lifecycle.born",
+    edgeType: "located-in",
+    effect: "open",
+    from: { field: "childId" },
+    to: { spaceOf: "gestatingParentId" },
+  },
+  // Any object may leave a shelter, so the mover's kind is read from the world's state.
   {
     eventType: "location.changed",
     edgeType: "located-in",
     effect: "open",
-    from: { field: "objectId", kind: "actor" },
-    to: { field: "locationId", kind: "object", orSpace: true },
+    from: { field: "objectId" },
+    to: { field: "locationId", orSubjectSpace: true },
   },
   {
     eventType: "object.created",
@@ -94,7 +114,7 @@ export const GRAPH_PROJECTION: readonly GraphProjectionEntry[] = Object.freeze([
     eventType: "object.retired",
     edgeType: "located-in",
     effect: "end",
-    from: { field: "objectId", kind: "object" },
+    from: { field: "objectId" },
   },
 ] satisfies GraphProjectionEntry[]);
 

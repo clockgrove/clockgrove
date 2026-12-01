@@ -45,11 +45,14 @@
       ["commandid_90f96616d96b728f:event:169#0", "located-in", "fixture.dependent", "fixture.neighborhood", "commandid_90f96616d96b728f:event:169", "8899200000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
       ["commandid_8868f96c9ac21799:event:238#0", "parent-of", "fixture.companion", "child_f49de9971bf27e7d", "commandid_8868f96c9ac21799:event:238", "9590400000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
       ["commandid_8868f96c9ac21799:event:238#1", "parent-of", "fixture.keeper", "child_f49de9971bf27e7d", "commandid_8868f96c9ac21799:event:238", "9590400000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["commandid_8868f96c9ac21799:event:238#2", "located-in", "child_f49de9971bf27e7d", "fixture.neighborhood", "commandid_8868f96c9ac21799:event:238", "9590400000", "9763200000", "commandid_8868f96c9ac21799:event:335", "commandid_8868f96c9ac21799:event:335#0", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
       ["commandid_8868f96c9ac21799:event:335#0", "located-in", "child_f49de9971bf27e7d", "fixture.den", "commandid_8868f96c9ac21799:event:335", "9763200000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"]
     ],
     "evidence": [
       ["commandid_8868f96c9ac21799:event:238#0", "source", "commandid_8868f96c9ac21799:event:238", "public_scene"],
       ["commandid_8868f96c9ac21799:event:238#1", "source", "commandid_8868f96c9ac21799:event:238", "public_scene"],
+      ["commandid_8868f96c9ac21799:event:238#2", "ended", "commandid_8868f96c9ac21799:event:335", "public_scene"],
+      ["commandid_8868f96c9ac21799:event:238#2", "source", "commandid_8868f96c9ac21799:event:238", "public_scene"],
       ["commandid_8868f96c9ac21799:event:335#0", "source", "commandid_8868f96c9ac21799:event:335", "public_scene"],
       ["commandid_90f96616d96b728f:event:1#0", "source", "commandid_90f96616d96b728f:event:1", "public_scene"],
       ["commandid_90f96616d96b728f:event:169#0", "source", "commandid_90f96616d96b728f:event:169", "public_scene"],

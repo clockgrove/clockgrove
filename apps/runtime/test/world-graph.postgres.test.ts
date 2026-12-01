@@ -4,6 +4,8 @@ import {
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   rebuildWorldGraph,
+  type WorldGraphRebuildCursor,
+  type WorldGraphRebuildResult,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
@@ -47,21 +49,20 @@ const ALL_ROWS = `SELECT concat_ws(E'\\n',
   (SELECT string_agg(row_to_json(v)::text, E'\\n' ORDER BY tenant_id, edge_id, role)
      FROM clockgrove.graph_evidence AS v))`;
 
-async function rebuild(fixture: DatabaseFixture, database: string): Promise<number> {
+async function rebuild(
+  fixture: DatabaseFixture,
+  database: string,
+  options: { readonly cursor?: WorldGraphRebuildCursor; readonly maxPages?: number } = {},
+): Promise<WorldGraphRebuildResult> {
   const sql = (text: string) => admin(fixture, text, database);
   const [tenantId, worldId, timelineId] = (
     await sql("SELECT tenant_id || '|' || world_id || '|' || timeline_id FROM clockgrove.timelines")
   ).split("|") as [string, string, string];
   const partitions = (
-    await sql(
-      "SELECT string_agg(partition_id || '|' || space_id, ',') FROM clockgrove.timeline_partitions",
-    )
+    await sql("SELECT string_agg(partition_id, ',') FROM clockgrove.timeline_partitions")
   )
     .split(",")
-    .map((entry) => {
-      const [partitionId, spaceId] = entry.split("|") as [string, string];
-      return { partitionId: decodeOpaqueId(partitionId, "PartitionId"), spaceId };
-    });
+    .map((partitionId) => ({ partitionId: decodeOpaqueId(partitionId, "PartitionId") }));
   const authorization = {
     tenantId: decodeOpaqueId(tenantId, "TenantId"),
     principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
@@ -69,7 +70,7 @@ async function rebuild(fixture: DatabaseFixture, database: string): Promise<numb
   } as const;
   const client = connect(fixture.environment, database);
   try {
-    const { changed } = await rebuildWorldGraph(
+    return await rebuildWorldGraph(
       authorization,
       {
         tenantId: authorization.tenantId,
@@ -86,8 +87,8 @@ async function rebuild(fixture: DatabaseFixture, database: string): Promise<numb
         decodeResource,
         store: new PostgreSqlWorldGraphStore(client),
       },
+      options,
     );
-    return changed;
   } finally {
     await client.close();
   }
@@ -109,18 +110,57 @@ describe("world facts project into an attributed, bounded graph", () => {
         // Rebuildable: drop the projection (as the administrator: the runtime can delete nothing)
         // and rebuild it from the journal; every byte of every row comes back.
         const live = await admin(fixture, ALL_ROWS, database);
-        await cluster.tamper(
-          database,
-          `SET session_replication_role = replica;
-           DELETE FROM clockgrove.graph_evidence; DELETE FROM clockgrove.graph_edges;
-           DELETE FROM clockgrove.graph_nodes;`,
-        );
-        expect(await admin(fixture, ALL_ROWS, database)).toBe("");
-        expect(await rebuild(fixture, database)).toBeGreaterThan(0);
+        const drop = async () => {
+          await cluster.tamper(
+            database,
+            `SET session_replication_role = replica;
+             DELETE FROM clockgrove.graph_evidence; DELETE FROM clockgrove.graph_edges;
+             DELETE FROM clockgrove.graph_nodes;`,
+          );
+          expect(await admin(fixture, ALL_ROWS, database)).toBe("");
+        };
+        await drop();
+        expect((await rebuild(fixture, database)).changed).toBeGreaterThan(0);
         expect(await admin(fixture, ALL_ROWS, database)).toBe(live);
         // Every event delivered again: nothing is added or changed.
-        expect(await rebuild(fixture, database)).toBe(0);
+        expect((await rebuild(fixture, database)).changed).toBe(0);
         expect(await admin(fixture, ALL_ROWS, database)).toBe(live);
+
+        // A checkpointed rebuild, one page per run, each run resuming from the cursor the last
+        // returned, writes the same bytes.
+        await drop();
+        let cursor: WorldGraphRebuildCursor = {};
+        for (let runs = 0; ; runs += 1) {
+          expect(runs).toBeLessThan(20);
+          const run = await rebuild(fixture, database, { cursor, maxPages: 1 });
+          cursor = run.cursor;
+          if (run.done) break;
+        }
+        expect(await admin(fixture, ALL_ROWS, database)).toBe(live);
+
+        // A world older than the graph: its last move was projected before its history (a run
+        // resumed at that move's sequence writes only it and what follows). The rebuild from the
+        // start then reaches edges and nodes that are already there, and ends with the same bytes.
+        const [partition, sequence] = (
+          await admin(
+            fixture,
+            `SELECT event.partition_id || '|' || event.partition_sequence
+               FROM clockgrove.graph_edges AS edge
+               JOIN clockgrove.events AS event
+                 ON event.tenant_id = edge.tenant_id AND event.event_id = edge.source_event_id
+              WHERE edge.edge_type = 'located-in' AND event.event_type = 'location.changed'
+              ORDER BY event.journal_position DESC LIMIT 1`,
+            database,
+          )
+        ).split("|") as [string, string];
+        await drop();
+        await rebuild(fixture, database, { cursor: { [partition]: sequence } });
+        const partial = await admin(fixture, ALL_ROWS, database);
+        expect(partial).not.toBe("");
+        expect(partial).not.toBe(live);
+        await rebuild(fixture, database);
+        expect(await admin(fixture, ALL_ROWS, database)).toBe(live);
+        expect((await rebuild(fixture, database)).changed).toBe(0);
       }
       expect(pinned).toEqual(JSON.parse(await readFile(GOLDEN, "utf8")));
 

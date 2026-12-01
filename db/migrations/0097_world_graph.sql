@@ -4,7 +4,9 @@
 -- (`system:world:<world>`, 0017), in the transaction that commits the causing event or by the rebuild
 -- from the journal, and cites a stored event of its world and timeline whose privacy class is the
 -- row's access class. Readers see a row only when their ceiling admits its access class. No row is
--- deleted; an edge changes only once, when a later event ends it.
+-- deleted; an edge changes only once, when a later event ends it, and a node only to name an event
+-- the journal holds before the one it named (a rebuild reaching a world's history after the command
+-- path projected its later events).
 
 CREATE TABLE clockgrove.graph_nodes (
   tenant_id text NOT NULL,
@@ -110,6 +112,34 @@ END;
 $$;
 REVOKE ALL ON FUNCTION clockgrove.guard_graph_edge() FROM PUBLIC;
 
+-- A node changes only to name an earlier first event: one of its world and timeline that the
+-- journal holds before the event it named. Its kind, access class and attribution never change.
+CREATE FUNCTION clockgrove.guard_graph_node() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+    OR NEW.world_id IS DISTINCT FROM OLD.world_id
+    OR NEW.timeline_id IS DISTINCT FROM OLD.timeline_id
+    OR NEW.node_id IS DISTINCT FROM OLD.node_id
+    OR NEW.node_kind IS DISTINCT FROM OLD.node_kind
+    OR NEW.access_class IS DISTINCT FROM OLD.access_class
+    OR NEW.principal_id IS DISTINCT FROM OLD.principal_id
+    OR NOT EXISTS (
+      SELECT 1
+        FROM clockgrove.events AS earlier
+        JOIN clockgrove.events AS named
+          ON named.tenant_id = OLD.tenant_id AND named.event_id = OLD.first_event_id
+       WHERE earlier.tenant_id = NEW.tenant_id AND earlier.event_id = NEW.first_event_id
+         AND earlier.world_id = NEW.world_id AND earlier.timeline_id = NEW.timeline_id
+         AND earlier.journal_position < named.journal_position
+    ) THEN
+    RAISE EXCEPTION 'a graph node only names an earlier first event' USING ERRCODE = 'CG006';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.guard_graph_node() FROM PUBLIC;
+
 ALTER TABLE clockgrove.graph_nodes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.graph_nodes FORCE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.graph_edges ENABLE ROW LEVEL SECURITY;
@@ -120,6 +150,26 @@ ALTER TABLE clockgrove.graph_evidence FORCE ROW LEVEL SECURITY;
 CREATE POLICY graph_node_reader ON clockgrove.graph_nodes FOR SELECT
   USING (clockgrove.runtime_can_access(tenant_id, access_class));
 CREATE POLICY graph_node_writer ON clockgrove.graph_nodes FOR INSERT
+  WITH CHECK (
+    clockgrove.runtime_can_access(tenant_id, access_class)
+    AND principal_id = clockgrove.runtime_principal_id()
+    AND principal_id = 'system:world:' || world_id
+    AND EXISTS (
+      SELECT 1 FROM clockgrove.events AS source
+       WHERE source.tenant_id = graph_nodes.tenant_id
+         AND source.event_id = graph_nodes.first_event_id
+         AND source.world_id = graph_nodes.world_id
+         AND source.timeline_id = graph_nodes.timeline_id
+         AND source.privacy_class = graph_nodes.access_class
+    )
+  );
+
+CREATE POLICY graph_node_reviser ON clockgrove.graph_nodes FOR UPDATE
+  USING (
+    clockgrove.runtime_can_access(tenant_id, access_class)
+    AND principal_id = clockgrove.runtime_principal_id()
+    AND principal_id = 'system:world:' || world_id
+  )
   WITH CHECK (
     clockgrove.runtime_can_access(tenant_id, access_class)
     AND principal_id = clockgrove.runtime_principal_id()
@@ -197,12 +247,13 @@ CREATE POLICY graph_evidence_writer ON clockgrove.graph_evidence FOR INSERT
 REVOKE ALL ON clockgrove.graph_nodes, clockgrove.graph_edges, clockgrove.graph_evidence
   FROM PUBLIC, clockgrove_runtime;
 GRANT SELECT, INSERT ON clockgrove.graph_nodes, clockgrove.graph_evidence TO clockgrove_runtime;
+GRANT UPDATE (first_event_id) ON clockgrove.graph_nodes TO clockgrove_runtime;
 GRANT SELECT, INSERT, UPDATE ON clockgrove.graph_edges TO clockgrove_runtime;
 
 CREATE TRIGGER graph_edges_guard BEFORE UPDATE ON clockgrove.graph_edges
   FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_graph_edge();
-CREATE TRIGGER graph_nodes_no_update BEFORE UPDATE ON clockgrove.graph_nodes
-  FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER graph_nodes_guard BEFORE UPDATE ON clockgrove.graph_nodes
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_graph_node();
 CREATE TRIGGER graph_evidence_no_update BEFORE UPDATE ON clockgrove.graph_evidence
   FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 CREATE TRIGGER graph_nodes_no_delete BEFORE DELETE ON clockgrove.graph_nodes
@@ -252,11 +303,14 @@ GRANT EXECUTE ON FUNCTION clockgrove.graph_open_edge(text, text, text, text, tex
 --   { nodes: [{ nodeId, kind, eventId }], ops: [op] }, where op is
 --   { op: 'open', edgeId, type, from, to, eventId, validFrom, closes } or
 --   { op: 'end', type, from, eventId, at }
--- with simulation times as decimal strings. A node already projected keeps its first row. An open
--- whose edge exists, and an end whose event already ended an edge of that subject and type, change
--- nothing, so a redelivered batch adds nothing. An open with `closes` then closes the subject's earlier open
--- edge of its type (a functional type), which the new edge supersedes. Returns the rows it added or
--- changed.
+-- with simulation times as decimal strings. A node already projected keeps its row, except that it
+-- takes the batch's event as its first when the journal holds that event earlier. An open whose edge
+-- exists adds no edge, and an end whose event already ended an edge of that subject and type changes
+-- nothing. An open with `closes`, added or already there, then closes the subject's open edge of its
+-- type (a functional type) opened by an event the journal holds earlier, which the open's edge
+-- supersedes. So a redelivered batch adds nothing, and a rebuild in journal order over edges the
+-- command path opened first (a world older than this migration) closes the edges it opens before them
+-- and ends with the rows a rebuild into empty tables writes. Returns the rows it added or changed.
 CREATE FUNCTION clockgrove.project_world_graph(
   p_tenant_id text,
   p_world_id text,
@@ -287,6 +341,19 @@ BEGIN
     ON CONFLICT (tenant_id, world_id, timeline_id, node_id) DO NOTHING;
     GET DIAGNOSTICS affected = ROW_COUNT;
     changed := changed + affected;
+    IF affected = 0 THEN
+      UPDATE clockgrove.graph_nodes AS kept SET first_event_id = earlier.event_id
+        FROM clockgrove.events AS earlier, clockgrove.events AS named
+       WHERE kept.tenant_id = p_tenant_id AND kept.world_id = p_world_id
+         AND kept.timeline_id = p_timeline_id AND kept.node_id = node->>'nodeId'
+         AND earlier.tenant_id = p_tenant_id AND earlier.event_id = node->>'eventId'
+         AND earlier.world_id = p_world_id AND earlier.timeline_id = p_timeline_id
+         AND earlier.privacy_class = kept.access_class
+         AND named.tenant_id = kept.tenant_id AND named.event_id = kept.first_event_id
+         AND earlier.journal_position < named.journal_position;
+      GET DIAGNOSTICS affected = ROW_COUNT;
+      changed := changed + affected;
+    END IF;
   END LOOP;
 
   FOR op IN SELECT value FROM jsonb_array_elements(coalesce(p_batch->'ops', '[]'::jsonb)) LOOP
@@ -299,21 +366,24 @@ BEGIN
         USING ERRCODE = 'CG006';
     END IF;
     IF op->>'op' = 'open' THEN
-      CONTINUE WHEN EXISTS (
+      IF NOT EXISTS (
         SELECT 1 FROM clockgrove.graph_edges
          WHERE tenant_id = p_tenant_id AND edge_id = op->>'edgeId'
-      );
-      INSERT INTO clockgrove.graph_edges
-        (tenant_id, world_id, timeline_id, edge_id, edge_type, from_node, to_node, source_event_id,
-         valid_from, recorded_from, access_class, principal_id)
-      VALUES (p_tenant_id, p_world_id, p_timeline_id, op->>'edgeId', op->>'type', op->>'from',
-              op->>'to', source.event_id, (op->>'validFrom')::bigint, source.recorded_at,
-              source.privacy_class, principal);
-      INSERT INTO clockgrove.graph_evidence
-        (tenant_id, world_id, timeline_id, edge_id, event_id, role, access_class, principal_id)
-      VALUES (p_tenant_id, p_world_id, p_timeline_id, op->>'edgeId', source.event_id, 'source',
-              source.privacy_class, principal);
-      changed := changed + 1;
+      ) THEN
+        INSERT INTO clockgrove.graph_edges
+          (tenant_id, world_id, timeline_id, edge_id, edge_type, from_node, to_node, source_event_id,
+           valid_from, recorded_from, access_class, principal_id)
+        VALUES (p_tenant_id, p_world_id, p_timeline_id, op->>'edgeId', op->>'type', op->>'from',
+                op->>'to', source.event_id, (op->>'validFrom')::bigint, source.recorded_at,
+                source.privacy_class, principal);
+        INSERT INTO clockgrove.graph_evidence
+          (tenant_id, world_id, timeline_id, edge_id, event_id, role, access_class, principal_id)
+        VALUES (p_tenant_id, p_world_id, p_timeline_id, op->>'edgeId', source.event_id, 'source',
+                source.privacy_class, principal);
+        changed := changed + 1;
+      END IF;
+      -- Also when the edge was there: the command path may have opened it before a rebuild opened
+      -- the subject's earlier edges, which it closes now.
       IF coalesce((op->>'closes')::boolean, false) THEN
         open_edge := clockgrove.graph_open_edge(
           p_tenant_id, p_world_id, p_timeline_id, op->>'from', op->>'type', source.journal_position

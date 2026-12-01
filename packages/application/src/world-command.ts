@@ -76,7 +76,12 @@ import {
 } from "./timeline-clock.js";
 import type { EncodedWorldContinuation, WorldContinuationRecord } from "./world-continuation.js";
 import { continuationCommandId, encodeWorldContinuation } from "./world-continuation.js";
-import { isEmptyGraphBatch, projectWorldEvents, type WorldGraphBatch } from "./world-graph.js";
+import {
+  isEmptyGraphBatch,
+  projectWorldEvents,
+  type WorldGraphBatch,
+  worldGraphEntities,
+} from "./world-graph.js";
 import type { WorldCommandPerceptions, WorldPerceptionPolicy } from "./world-perception.js";
 import { perceiveWorldCognition } from "./world-perception.js";
 
@@ -733,7 +738,7 @@ function runKernel(
     continuation,
     // The kernel keeps one routine draft per dispatched input, the quantity `maxInputs` bounds.
     inputs: drafts.length,
-    ...graphOf(events, result.events),
+    ...graphOf(events, result.events, state),
     cognitionReads: routineCognitionReads(
       drafts.map((draft) => draft.decision),
       locked.document.state.scriptedCognition,
@@ -788,19 +793,24 @@ function commandPerceptions(
   }
 }
 
-/** The graph a command's committed events project, keyed by their journal IDs and space. */
+/**
+ * The graph a command's committed events project, keyed by their journal IDs. The entities (node
+ * kinds and spaces) are read from the state the kernel stepped from, as a rebuild reads them from the
+ * birth state and the events before.
+ */
 function graphOf(
   drafts: readonly JournalEventDraft[],
   events: readonly WorldSemanticEvent[],
+  state: WorldState,
 ): { readonly graph?: WorldGraphBatch } {
   const graph = projectWorldEvents(
     drafts.map((draft, index) => ({
       eventId: draft.eventId,
       type: draft.type,
-      spaceId: draft.spaceId,
       simulationTime: BigInt(draft.simulationTime),
       payload: events[index]?.payload,
     })),
+    worldGraphEntities(state),
   );
   return isEmptyGraphBatch(graph) ? {} : { graph };
 }

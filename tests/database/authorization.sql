@@ -3719,7 +3719,28 @@ BEGIN
     END;
   END LOOP;
 
-  -- Nodes and evidence never change; nothing is deleted or truncated.
+  -- A node changes only to name an earlier first event, and only by its world's system principal:
+  -- another principal reaches no node, and the same event, a later one or one of another access
+  -- class is refused.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  UPDATE clockgrove.graph_nodes SET first_event_id = 'event-a-public' WHERE node_id = 'object-new';
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 0 THEN
+    RAISE EXCEPTION 'another principal changed a graph node';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', ceiling);
+  FOREACH statement IN ARRAY ARRAY[
+    $q$UPDATE clockgrove.graph_nodes SET first_event_id = 'event-a-public' WHERE node_id = 'object-new'$q$,
+    $q$UPDATE clockgrove.graph_nodes SET first_event_id = 'event-a-private' WHERE node_id = 'object-new'$q$
+  ] LOOP
+    BEGIN
+      EXECUTE statement;
+      RAISE EXCEPTION 'graph node changed: %', statement USING ERRCODE = 'XX999';
+    EXCEPTION WHEN SQLSTATE 'CG006' OR insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+
+  -- Nodes change nothing else, evidence never changes; nothing is deleted or truncated.
   FOREACH statement IN ARRAY ARRAY[
     $q$UPDATE clockgrove.graph_nodes SET node_kind = 'actor' WHERE node_id = 'object-a'$q$,
     $q$UPDATE clockgrove.graph_evidence SET event_id = event_id$q$,
@@ -4026,7 +4047,7 @@ END;
 $$;
 ROLLBACK;
 
--- Timeline forks (0097): a manifest is private_cognition, read only in its tenant under a ceiling
+-- Timeline forks (0096): a manifest is private_cognition, read only in its tenant under a ceiling
 -- holding that class, written only by the session principal beside a branch row and an allowing
 -- world-author decision of its own transaction, and never changed. The runtime inserts a branch only
 -- with a parent and such a decision; a fork's parent and kind never change; a world holds at most 8
