@@ -119,7 +119,7 @@ export class PostgreSqlCognitiveJournal {
    * `episode-route`): an episode is written only through `PostgreSqlPerceptionStore`, which validates
    * it against the perceptions its actor holds and links a repeated experience to the first. A
    * `BeliefRevised` of any version is refused too (`BeliefRouteError`), and so is a
- * `RelationshipRevised` (`RelationshipRouteError`).
+   * `RelationshipRevised` (`RelationshipRouteError`).
    */
   async append(
     authorization: RuntimeAuthorizationContext,

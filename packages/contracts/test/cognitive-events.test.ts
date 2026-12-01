@@ -137,5 +137,7 @@ it("refuses a malformed version-1 RelationshipRevised body", () => {
     { evidence: { ...relationship.evidence, perceptionId: "perception-9" } },
     { relationshipId: "relationship:short" },
   ])
-    expect(relationshipProblem({ ...relationship, ...breach })).toBe("cognitive-provenance-missing");
+    expect(relationshipProblem({ ...relationship, ...breach })).toBe(
+      "cognitive-provenance-missing",
+    );
 });
