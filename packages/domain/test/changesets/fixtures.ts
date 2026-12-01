@@ -1,11 +1,26 @@
 // Hand-authored changesets for the Wave 7 plan's scenarios (§18), against one small base world.
-import type { ChangesetValidationInput, WorldState } from "../../src/index.js";
+import { type ChangesetValidationInput, createWorldState } from "../../src/index.js";
 
 const frame = { frameId: "frame.ground", frameVersion: 1 };
-const rect = (x: bigint, y: bigint, size: bigint) => ({
-  kind: "rectangle",
-  min: [x, y],
-  max: [x + size, y + size],
+const groundFrame = {
+  frameId: "frame.ground",
+  version: 1,
+  dimensions: 2,
+  unit: { name: "millimetre", fractionalDigits: 0 },
+  axes: {
+    axes: [
+      { name: "x", positiveDirection: "east" },
+      { name: "y", positiveDirection: "north" },
+    ],
+  },
+  origin: [0n, 0n],
+  gravity: { kind: "constant-vector", vector: [0n, -9800n] },
+};
+const rect = (regionId: string, x: bigint, y: bigint, size: bigint) => ({
+  regionId,
+  version: 1,
+  ...frame,
+  shape: { kind: "rectangle", min: [x, y], max: [x + size, y + size] },
 });
 const entity = (objectId: string, spaceId: string, archetypeId: string, locationId?: string) => ({
   objectId,
@@ -15,7 +30,9 @@ const entity = (objectId: string, spaceId: string, archetypeId: string, location
   ...(locationId === undefined ? {} : { locationId }),
 });
 
-export const world = {
+// A real WorldState: createWorldState validates it as the domain does any base. Plain data goes in
+// `as never` for the branded ID and fixed-point types, as the kernel's spatial scenarios do.
+export const world = createWorldState({
   schemaVersion: 1,
   tenantId: "tenant-1",
   worldId: "world-1",
@@ -24,18 +41,18 @@ export const world = {
   revision: 41n,
   simulationTime: 120_000n,
   weather: { rainIntensity: 0 },
-  spatialFrames: [],
+  spatialFrames: [groundFrame],
   spatialRegions: [
-    { regionId: "meadow", version: 1, ...frame, shape: rect(0n, 0n, 100n) },
-    { regionId: "street", version: 1, ...frame, shape: rect(100n, 0n, 40n) },
-    { regionId: "hollow", version: 1, ...frame, shape: rect(0n, 100n, 50n) },
+    rect("meadow", 0n, 0n, 100n),
+    rect("street", 100n, 0n, 40n),
+    rect("hollow", 0n, 100n, 50n),
   ],
   entities: [
-    entity("den-1", "meadow", "pack.den@1"),
+    { ...entity("den-1", "meadow", "pack.den@1"), shelter: { rainProtection: 8000 } },
     entity("fox-1", "meadow", "pack.fox@1", "den-1"),
     entity("elder-1", "meadow", "pack.fox@1"),
   ],
-} as unknown as WorldState;
+} as never);
 
 export const heads = [
   { partitionId: "partition-a", revision: 41n },
@@ -187,7 +204,12 @@ export const streetSafety = changeset("cs.street-safety", "Warn when a fox enter
       symbol: null,
       rule: rule(
         "pack.street-safety",
-        { kind: "geofence", regionId: "street", transition: "entered", objectId: null },
+        {
+          kind: "geofence",
+          regionId: "street",
+          transition: "entered",
+          objectId: null,
+        },
         "world.notify",
       ),
     },
@@ -272,10 +294,16 @@ export const mutualRules = changeset("cs.mutual-rules", "A bell and a chime answ
 /** Everything the schema forbids, once each, on an otherwise valid changeset. */
 export const hostile = {
   ...streetSafety,
-  base: { timelineId: "timeline-live", heads: [{ partitionId: "partition-a", revision: 40n }] },
+  base: {
+    timelineId: "timeline-live",
+    heads: [{ partitionId: "partition-a", revision: 40n }],
+  },
   extra: true,
   operations: [
-    { ...streetSafety.operations[0], rule: "When a fox is on the street, shout at it." },
+    {
+      ...streetSafety.operations[0],
+      rule: "When a fox is on the street, shout at it.",
+    },
     {
       opId: "op-2",
       action: "create",

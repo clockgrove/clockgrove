@@ -1,5 +1,6 @@
 import {
   CHANGESET_ACTIONS,
+  CHANGESET_FIELDS,
   CHANGESET_GRANTS,
   CHANGESET_MAX_BYTES,
   CHANGESET_MAX_ID_LENGTH,
@@ -52,20 +53,25 @@ export interface ChangesetValidationInput {
 
 const ROOT = "changeset";
 const MAX_VALUE_DEPTH = 16;
+/** Nesting bound of the whole input, checked before anything recurses over it. */
+const MAX_INPUT_DEPTH = 64;
+/** Values visited before the input is refused as too large; bounds shared (DAG) inputs too. */
+const MAX_INPUT_NODES = 1 << 18;
 const MAX_TIME = 1n << 53n;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:@/#-]*$/u;
 const SYMBOL = /^[a-z][a-z0-9-]*$/u;
+// Keys compare lower-cased with `_`, `-`, `.` and spaces removed, so `private_key` is `privatekey`.
 const FORBIDDEN_KEYS = new Set(["sql", "code", "script", "prompt", "query"]);
-const CREDENTIAL_KEYS = new Set([
+const CREDENTIAL_KEYS = new Set(["authorization", "credential", "credentials", "passwd"]);
+const CREDENTIAL_SUFFIXES = [
   "apikey",
-  "api_key",
-  "credential",
-  "credentials",
-  "password",
+  "accesskey",
   "privatekey",
+  "secretkey",
+  "password",
   "secret",
   "token",
-]);
+];
 const TARGET_FIELDS: Readonly<Record<ChangesetTarget, readonly string[]>> = {
   entity: ["archetypeId", "spaceId", "locationId"],
   component: ["entityId", "componentType", "componentVersion", "value"],
@@ -111,8 +117,9 @@ function refuse(code: ChangesetRefusalCode, path: string, message: string): neve
 }
 
 function forbiddenCode(key: string): ChangesetRefusalCode | undefined {
-  const lower = key.toLowerCase();
-  if (CREDENTIAL_KEYS.has(lower)) return "credential";
+  const lower = key.toLowerCase().replace(/[-_. ]/gu, "");
+  if (CREDENTIAL_KEYS.has(lower) || CREDENTIAL_SUFFIXES.some((s) => lower.endsWith(s)))
+    return "credential";
   if (FORBIDDEN_KEYS.has(lower)) return "forbidden_content";
   return undefined;
 }
@@ -215,9 +222,15 @@ function plainValue(value: unknown, path: string, depth: number): unknown {
   if (depth > MAX_VALUE_DEPTH) refuse("out_of_range", path, `nesting exceeds ${MAX_VALUE_DEPTH}`);
   if (Array.isArray(value)) return value.map((v, i) => plainValue(v, `${path}[${i}]`, depth + 1));
   if (isPlainRecord(value)) {
+    // Own data properties, so a `__proto__` key stays a key and never sets the prototype.
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(value))
-      out[key] = plainValue(value[key], `${path}.${key}`, depth + 1);
+      Object.defineProperty(out, key, {
+        value: plainValue(value[key], `${path}.${key}`, depth + 1),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     return out;
   }
   return value;
@@ -489,12 +502,76 @@ function under(path: string, prefix: string): boolean {
   return path === prefix || path.startsWith(`${prefix}.`) || path.startsWith(`${prefix}[`);
 }
 
-function deepFreeze<T>(value: T): T {
-  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+/** Freezes every object reachable from `value`, including children of already frozen parents. */
+function deepFreeze<T>(value: T, seen = new WeakSet<object>()): T {
+  if (typeof value === "object" && value !== null && !seen.has(value)) {
+    seen.add(value);
     Object.freeze(value);
-    for (const key of Object.keys(value)) deepFreeze((value as Record<string, unknown>)[key]);
+    for (const key of Object.keys(value)) deepFreeze((value as Record<string, unknown>)[key], seen);
   }
   return value;
+}
+
+/**
+ * The first reason `value` is not bounded canonical plain data, at a path in the validator's own
+ * form (`a.b[0]`), or undefined. Iterative, so no input depth can exhaust the stack; it mirrors
+ * `immutableCopy`'s rules so that copy cannot fail after this passes.
+ */
+function plainDataProblem(value: unknown): ChangesetRefusal | undefined {
+  const problem = (code: ChangesetRefusalCode, path: string, message: string) => ({
+    code,
+    path,
+    message,
+  });
+  const ancestors = new Set<object>();
+  type Frame = { value: unknown; path: string; depth: number } | { leave: object };
+  const stack: Frame[] = [{ value, path: ROOT, depth: 0 }];
+  let nodes = 0;
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    if ("leave" in frame) {
+      ancestors.delete(frame.leave);
+      continue;
+    }
+    const { value: v, path, depth } = frame;
+    nodes += 1;
+    if (nodes > MAX_INPUT_NODES)
+      return problem("too_large", ROOT, `more than ${MAX_INPUT_NODES} values`);
+    if (v === null || typeof v === "string" || typeof v === "boolean" || typeof v === "bigint")
+      continue;
+    if (typeof v === "number") {
+      if (!Number.isSafeInteger(v) || Object.is(v, -0))
+        return problem("invalid_type", path, "expected a safe integer");
+      continue;
+    }
+    if (typeof v !== "object") return problem("invalid_type", path, "expected plain data");
+    if (depth >= MAX_INPUT_DEPTH)
+      return problem("out_of_range", path, `nesting exceeds ${MAX_INPUT_DEPTH}`);
+    if (ancestors.has(v)) return problem("invalid_type", path, "cyclic value");
+    const isArray = Array.isArray(v);
+    const proto = Object.getPrototypeOf(v);
+    if (!isArray && proto !== Object.prototype && proto !== null)
+      return problem("invalid_type", path, "expected plain data");
+    if (Object.getOwnPropertySymbols(v).length > 0)
+      return problem("invalid_type", path, "symbol keys are not plain data");
+    const keys = Object.getOwnPropertyNames(v).filter((k) => !(isArray && k === "length"));
+    if (
+      isArray &&
+      (keys.length !== v.length ||
+        keys.some((k) => !/^(0|[1-9][0-9]*)$/u.test(k) || Number(k) >= v.length))
+    )
+      return problem("invalid_type", path, "expected a dense array");
+    ancestors.add(v);
+    stack.push({ leave: v });
+    for (const key of keys.reverse()) {
+      const child = isArray ? `${path}[${key}]` : `${path}.${key}`;
+      const descriptor = Object.getOwnPropertyDescriptor(v, key)!;
+      if (!("value" in descriptor) || descriptor.enumerable !== true)
+        return problem("invalid_type", child, "expected an enumerable data property");
+      stack.push({ value: descriptor.value, path: child, depth: depth + 1 });
+    }
+  }
+  return undefined;
 }
 
 function subjectOf(op: Record<string, unknown>): string {
@@ -593,17 +670,24 @@ export function validateWorldChangeset(
   const refused = (refusals: readonly ChangesetRefusal[]): WorldChangesetValidation =>
     deepFreeze({ status: "refused", refusals: [...refusals] });
 
+  // Bounded plain data first, at the validator's own paths; nothing below recurses unbounded.
+  const problem = plainDataProblem(value);
+  if (problem !== undefined) return refused([problem]);
   let data: unknown;
   try {
     data = immutableCopy(value, ROOT);
-  } catch (error) {
-    const path = error instanceof DomainValidationError ? error.path : ROOT;
-    return refused([{ code: "invalid_type", path, message: "expected plain data" }]);
+  } catch {
+    // Only an input that changes between reads (a proxy) reaches here.
+    return refused([{ code: "invalid_type", path: ROOT, message: "expected plain data" }]);
   }
   const bytes = new TextEncoder().encode(canonicalSerialize(data)).length;
   if (bytes > CHANGESET_MAX_BYTES)
     return refused([
-      { code: "too_large", path: ROOT, message: `${bytes} bytes exceed ${CHANGESET_MAX_BYTES}` },
+      {
+        code: "too_large",
+        path: ROOT,
+        message: `${bytes} bytes exceed ${CHANGESET_MAX_BYTES}`,
+      },
     ]);
 
   const forbidden: ChangesetRefusal[] = [];
@@ -611,24 +695,7 @@ export function validateWorldChangeset(
   const out: ChangesetRefusal[] = [];
   if (!isPlainRecord(data))
     return refused([{ code: "invalid_type", path: ROOT, message: "expected a record" }]);
-  const r = exact(
-    data,
-    ROOT,
-    [
-      "changesetId",
-      "source",
-      "base",
-      "intentSummary",
-      "assumptions",
-      "questions",
-      "operations",
-      "requiredGrants",
-      "expectedEffects",
-      "risks",
-      "compiler",
-    ],
-    out,
-  );
+  const r = exact(data, ROOT, CHANGESET_FIELDS, out);
   const at = (field: string) => `${ROOT}.${field}`;
   const has = (field: string) => Object.hasOwn(r, field);
   const field = <T>(name: string, fn: (v: unknown, p: string) => T): T | undefined =>
@@ -849,8 +916,23 @@ export function validateWorldChangeset(
     "asset-binding": new Set(input.pack.assetBindings),
     "policy-reference": new Set(input.pack.policySlots),
   };
+  // What this changeset removes: nothing else in it may name a removed object.
+  const removed = new Map<ChangesetTarget, Set<string>>(
+    CHANGESET_TARGETS.map((t) => [t, new Set()]),
+  );
+  for (const p of parsed) {
+    if (p.op["action"] !== "remove") continue;
+    const target = p.op["target"] as ChangesetTarget;
+    const r = p.op["id"] as Ref;
+    const objectId = "id" in r ? r.id : symbols.get(r.symbol)?.op["id"];
+    if (typeof objectId === "string") removed.get(target)!.add(objectId);
+  }
   const knows = (kind: ChangesetTarget, objectId: string) =>
     existing[kind].has(objectId) || created.get(kind)!.has(objectId);
+  const notRemoved = (kind: ChangesetTarget, objectId: string, path: string) => {
+    if (removed.get(kind)!.has(objectId))
+      refuse("removed_reference", path, `${kind} ${objectId} is removed by this changeset`);
+  };
 
   const resolve = (value: Ref, kind: ChangesetTarget, path: string): { id: string } => {
     if ("symbol" in value) {
@@ -867,10 +949,13 @@ export function validateWorldChangeset(
       refuse("unknown_reference", `${path}.id`, `no ${kind} ${value.id} in the base or changeset`);
     return { id: value.id };
   };
+  const resolveLive = (value: Ref, kind: ChangesetTarget, path: string): { id: string } => {
+    const resolvedRef = resolve(value, kind, path);
+    notRemoved(kind, resolvedRef.id, path);
+    return resolvedRef;
+  };
 
-  // References, rule references and occupancy, one refusal per operation.
-  const occupied = (objectId: string) =>
-    world.entities.some((e) => e.locationId === objectId && e.objectId !== objectId);
+  // References and rule references, one refusal per operation.
   const resolved: Parsed[] = [];
   for (const p of parsed) {
     const ok = collect(out, () => {
@@ -879,36 +964,132 @@ export function validateWorldChangeset(
         const target = op["target"] as ChangesetTarget;
         if (existing[target].has(op["id"] as string))
           refuse("already_exists", `${p.path}.id`, `${target} ${op["id"]} already exists`);
-      } else if (op["action"] === "update" || op["action"] === "remove") {
+      } else if (op["action"] === "update") {
+        op["id"] = resolveLive(op["id"] as Ref, op["target"] as ChangesetTarget, `${p.path}.id`);
+      } else if (op["action"] === "remove") {
         op["id"] = resolve(op["id"] as Ref, op["target"] as ChangesetTarget, `${p.path}.id`);
       }
       for (const [key, kind] of Object.entries(REF_KIND)) {
         if (op[key] !== undefined && op[key] !== null)
-          op[key] = resolve(op[key] as Ref, kind, `${p.path}.${key}`);
+          op[key] = resolveLive(op[key] as Ref, kind, `${p.path}.${key}`);
       }
       if (op["target"] === "rule" && op["action"] !== "remove") {
         const trigger = (op["rule"] as RuleDefinition).trigger;
         const rp = `${p.path}.rule.trigger`;
-        if (trigger.kind === "geofence" && !knows("space", trigger.regionId))
-          refuse("unknown_reference", `${rp}.regionId`, `no space ${trigger.regionId}`);
+        if (trigger.kind === "geofence") {
+          if (!knows("space", trigger.regionId))
+            refuse("unknown_reference", `${rp}.regionId`, `no space ${trigger.regionId}`);
+          notRemoved("space", trigger.regionId, `${rp}.regionId`);
+        }
         if (
           (trigger.kind === "geofence" || trigger.kind === "threshold") &&
-          trigger.objectId !== null &&
-          !knows("entity", trigger.objectId)
-        )
-          refuse("unknown_reference", `${rp}.objectId`, `no entity ${trigger.objectId}`);
-      }
-      if (op["action"] === "move" && op["occupancy"] === null) {
-        const entityId = (op["entityId"] as { id: string }).id;
-        const location = op["toLocationId"] as { id: string } | null;
-        if (occupied(entityId))
-          refuse("occupancy_required", `${p.path}.occupancy`, `${entityId} is occupied`);
-        if (location !== null && occupied(location.id))
-          refuse("occupancy_required", `${p.path}.occupancy`, `${location.id} is occupied`);
+          trigger.objectId !== null
+        ) {
+          if (!knows("entity", trigger.objectId))
+            refuse("unknown_reference", `${rp}.objectId`, `no entity ${trigger.objectId}`);
+          notRemoved("entity", trigger.objectId, `${rp}.objectId`);
+        }
       }
       return op;
     });
     if (ok !== undefined) resolved.push({ ...p, op: ok });
+  }
+
+  // Placement: where every entity is once the changeset's creates, moves and removes are taken.
+  type Place = { spaceId: string; locationId: string | null };
+  const before = new Map<string, Place>(
+    world.entities.map((e) => [
+      e.objectId,
+      { spaceId: e.spaceId, locationId: e.locationId ?? null },
+    ]),
+  );
+  const idOf = (r: unknown) => (r as { id: string } | null)?.id ?? null;
+  const ofKind = (action: string, target?: ChangesetTarget) =>
+    resolved.filter(
+      (p) => p.op["action"] === action && (target === undefined || p.op["target"] === target),
+    );
+  for (const p of ofKind("create", "entity"))
+    before.set(p.op["id"] as string, {
+      spaceId: idOf(p.op["spaceId"])!,
+      locationId: idOf(p.op["locationId"]),
+    });
+  const after = new Map(before);
+  const moved = new Set<string>();
+  for (const p of ofKind("move")) {
+    const entityId = idOf(p.op["entityId"])!;
+    collect(out, () => {
+      if (moved.has(entityId))
+        refuse("duplicate_id", `${p.path}.entityId`, `${entityId} is moved twice`);
+    });
+    moved.add(entityId);
+    after.set(entityId, {
+      spaceId: idOf(p.op["toSpaceId"])!,
+      locationId: idOf(p.op["toLocationId"]),
+    });
+  }
+  for (const p of ofKind("remove", "entity")) after.delete(idOf(p.op["id"])!);
+  /** Entities at `location` afterwards, other than itself and `except`. */
+  const occupants = (location: string, except: string | null) =>
+    [...after]
+      .filter(([e, place]) => place.locationId === location && e !== location && e !== except)
+      .map(([e]) => e)
+      .sort(compareUtf16);
+  const removedSpaces = removed.get("space")!;
+  const regions = [
+    ...(world.spatialRegions ?? []).filter((region) => !removedSpaces.has(region.regionId)),
+    ...ofKind("create", "space").map((p) => p.op["region"] as SpatialRegion),
+  ];
+  const spaceUsers = (space: string) => [
+    ...[...after].filter(([, place]) => place.spaceId === space).map(([e]) => e),
+    ...regions.filter((region) => region.parent?.regionId === space).map((x) => x.regionId),
+    ...world.entities
+      .filter(
+        (e) =>
+          after.has(e.objectId) &&
+          e.portal?.endpoints.some((end) => end.kind === "region" && end.regionId === space),
+      )
+      .map((e) => e.objectId),
+  ];
+  for (const p of resolved) {
+    const op = p.op;
+    collect(out, () => {
+      if (op["action"] === "update" && op["target"] === "entity") {
+        // An entity's placement changes only through `move`, which carries the occupancy choice.
+        const current = before.get(idOf(op["id"])!);
+        if (current !== undefined && idOf(op["spaceId"]) !== current.spaceId)
+          refuse("placement_by_update", `${p.path}.spaceId`, "relocate an entity with move");
+        if (current !== undefined && idOf(op["locationId"]) !== current.locationId)
+          refuse("placement_by_update", `${p.path}.locationId`, "relocate an entity with move");
+      }
+      if (op["action"] === "create" && op["target"] === "entity") {
+        const location = idOf(op["locationId"]);
+        const others = location === null ? [] : occupants(location, op["id"] as string);
+        if (others.length > 0)
+          refuse(
+            "occupancy_required",
+            `${p.path}.locationId`,
+            `${location} is occupied by ${others.join(", ")}; create elsewhere and move with an occupancy choice`,
+          );
+      }
+      if (op["action"] === "move" && op["occupancy"] === null) {
+        const entityId = idOf(op["entityId"])!;
+        const location = idOf(op["toLocationId"]);
+        if (occupants(entityId, null).length > 0)
+          refuse("occupancy_required", `${p.path}.occupancy`, `${entityId} is occupied`);
+        if (location !== null && occupants(location, entityId).length > 0)
+          refuse("occupancy_required", `${p.path}.occupancy`, `${location} is occupied`);
+      }
+      if (op["action"] === "remove" && op["target"] === "entity") {
+        const users = occupants(idOf(op["id"])!, null);
+        if (users.length > 0)
+          refuse("still_referenced", `${p.path}.id`, `${users.join(", ")} still occupy it`);
+      }
+      if (op["action"] === "remove" && op["target"] === "space") {
+        const users = spaceUsers(idOf(op["id"])!);
+        if (users.length > 0)
+          refuse("still_referenced", `${p.path}.id`, `${users.join(", ")} still name it`);
+      }
+    });
   }
 
   // Static cycle check across the changeset's own rules: refused, never budgeted.

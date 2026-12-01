@@ -63,11 +63,18 @@ this changeset of the expected kind.
 
 ### Never in a changeset
 
-Raw SQL, code, scripts, prompts and credentials: a key named `sql`, `code`, `script`, `prompt` or
-`query` anywhere, component values included, is refused with `forbidden_content`; `apiKey`,
-`api_key`, `credential(s)`, `password`, `privateKey`, `secret` or `token` with `credential` (keys
-compare case-insensitively). A rule given as a string is `prompt_rule`. Each is reported once at
-its own path; other refusals beneath it are dropped.
+Raw SQL, code, scripts, prompts and credentials. Keys compare lower-cased with `_`, `-`, `.` and
+spaces removed (`private_key` is `privatekey`). A key `sql`, `code`, `script`, `prompt` or `query`
+anywhere, component values included, is refused with `forbidden_content`. A key `authorization`,
+`credential(s)` or `passwd`, or one ending in `apikey`, `accesskey`, `privatekey`, `secretkey`,
+`password`, `secret` or `token` (`accessToken`, `client_secret`), is refused with `credential`. A
+rule given as a string is `prompt_rule`. Each is reported once at its own path; other refusals
+beneath it are dropped.
+
+The input must be canonical plain data (records, dense arrays, strings, booleans, bigints and safe
+integers) nested at most 64 deep: a deeper value is `out_of_range`, anything else `invalid_type`,
+at its path, before any other check. Paths name record fields with `.field` and array entries with
+`[i]` throughout.
 
 ## Validation against a base
 
@@ -87,10 +94,20 @@ may cause (`ChangesetCommandEffect[]`).
   unknown `{symbol}` is `unknown_symbol`; a duplicate `opId`, `symbol` or created ID is
   `duplicate_id`. A rule's geofence `regionId` and a geofence or threshold `objectId` must name a
   known space or entity.
-- **Spatial.** An entity is occupied when a base entity's `locationId` names it. Moving an occupied
-  entity (an occupied den), or into an occupied `toLocationId`, with `occupancy: null` is
-  `occupancy_required` at the operation's `.occupancy`. Regions are checked by `parseSpatialRegion`
-  (`invalid_region` at its path).
+- **Removed objects.** Nothing else in a changeset may name an object it removes (a reference, an
+  update, a move, a rule trigger's `regionId` or `objectId`): `removed_reference` at the referencing
+  path. Removing an entity that some entity still occupies, or a space that an entity, a region's
+  `parent` or a portal endpoint still names, once the changeset's creates, moves and removes are
+  taken, is `still_referenced` at the remove's `.id`.
+- **Spatial.** Placement is where each entity is once the changeset's creates, moves and removes
+  are taken, so occupancy the changeset itself creates counts. An entity is occupied when another
+  entity's `locationId` names it. Moving an occupied entity (an occupied den), or into an occupied
+  `toLocationId`, with `occupancy: null` is `occupancy_required` at the operation's `.occupancy`;
+  creating an entity into an occupied `locationId` is `occupancy_required` at its `.locationId`
+  (create it elsewhere and move it with a choice). An entity `update` keeps its `spaceId` and
+  `locationId`: changing either is `placement_by_update` at that field, since only `move` carries
+  the occupancy choice. An entity is moved at most once per changeset (`duplicate_id` at
+  `.entityId`). Regions are checked by `parseSpatialRegion` (`invalid_region` at its path).
 - **Rules.** `validateRuleDefinition` refusals become `invalid_rule` at the rule validator's path,
   with its code in the message. Then a static cycle check runs across the changeset's own created and
   updated rules: rule A reaches rule B when one of A's intent commands, per `commandEffects`, emits
@@ -117,7 +134,7 @@ then the cross-operation checks. Codes are `CHANGESET_REFUSAL_CODES`.
 `{status: "refused", refusals: [{code, path, message}]}`, or the normalized changeset with
 `status: "needs_answers"` (some question has `answer: null`; `unanswered` lists their IDs) or
 `"applicable"` (every question answered). A changeset with an unanswered question is never
-`applicable`. Results are deeply frozen.
+`applicable`. Results are deeply frozen, nested parts of parsed rules and regions included.
 
 ## Normalization and hash
 
