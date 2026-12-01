@@ -135,6 +135,24 @@ Migration 0095 admits a `BeliefRevised` row (version 2 only) under `cognitive_ev
 
 Each revision also moves its belief's row in the current-belief projection `clockgrove.actor_beliefs`: one row per actor and belief, holding its latest revision, event ID, confidence, status and payload. Its policies admit a row only from the same principal and only beside its own revision, inserted by the same transaction, with the same revision and payload, and the confidence and status that payload holds. A trigger keeps the key fixed and lets the revision only move forward. No row is deleted. The projection can be rebuilt from the journal by taking each belief's highest revision. A version-1 row, and a world with no projection rows, mean no learned beliefs; nothing is backfilled.
 
+### The search projection (issue 486)
+
+The same pass also writes one row of the lexical search projection `clockgrove.cognitive_search` (migration 0098) for each version-2 `BeliefRevised` and `EpisodeRecorded` row it inserts, in the same transaction. A row is class `private_cognition` and is scoped by tenant, world, timeline and actor. It holds:
+
+- the source kind (`belief` or `episode`) and its ID, the belief ID or the episode ID;
+- the revision (1 for an episode), the event ID and the epistemic label;
+- the text, its byte length and its SHA-256 (recomputed by a CHECK);
+- a full-text vector of the text, in which every run of characters other than letters and digits reads as a space.
+
+The text comes from the payload alone, through `clockgrove.cognitive_search_text`:
+
+- a belief: `belief <subject> <relation> <object> (<status>, confidence <basis points>)`;
+- an episode: `episode <source event type> <participants> in <space>`.
+
+The projection can therefore be rebuilt from the journal; the migration built it that way from the rows already recorded. Its writer policy admits a row only from `system:world:<world>`, and only beside the event it indexes, inserted by the same transaction, with exactly that event's kind, ID, revision, label and rendered text. No row is updated or deleted.
+
+A reader holds a `private_cognition` ceiling, or participates in a session that addresses the actor, on the row's timeline or on a timeline forked from it. `clockgrove.actor_memory_candidates(tenant, session, query)` is the turn's search. It runs as the caller, under RLS. Its WHERE clause keeps the session actor's own rows of its world, on the session's timeline and on its fork ancestry. An ancestor's rows count only up to its child's creation, so a sibling branch is never read. Only a belief's latest visible revision is kept, and only `direct` episodes. Only then are rows matched against any lexeme of the query and ranked (`ts_rank`, in millionths), at most 20.
+
 When the pass fails or hangs, the physical world goes on: the command has committed before the pass starts, and nothing it does waits on the pass. A failed pass is logged as `perception_pass_failed` and moves nothing. Each pass is raced against `HINT_PASS_DEADLINE_MS` (30 s, `recordPerceptionPass` in `apps/runtime/src/cloudflare-entry.ts`), as the sibling hint notifiers are. A pass still running at the deadline is abandoned and logged the same way, and the owner's next pass is free to start. Decisions meanwhile read the beliefs as last recorded. The next commit's pass resumes from the cursor and replays the gap one `REPLAY_PAGE` (2,000 events) at a time. It runs again at once while it moves the cursor and still trails, with no attempt cap. Because each page's write is conditional on the cursor it read, an abandoned pass that later finishes and a newer pass record the gap's revisions once between them, with the same IDs.
 
 The native scenario parity (`apps/runtime/test/world-owner/native-parity.ts`, run by `pnpm run verify:runtime-scenario-parity` and, for `learned-snack-dish`, per PR) lets the owner's pass settle after each command before the next is sent, as the scenario engine settles cognition after each step. Each run whose golden records beliefs is then compared with it on the stored revisions and on each routine decision's choice and learned refs. A learned episode ref is matched by its episode's source event type and time, because an episode ID derives from its source event's ID and the journal assigns event IDs differently from the scenario engine. A native world learns under its own belief policy and has no counterpart to a document's `learning: "off"`. So the parity runs such a document, such as a Wave 1 long run, on the pure side under the world's policy too, and both sides learn alike.

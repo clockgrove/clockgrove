@@ -592,7 +592,8 @@ fixtureIt(
           revision: 1,
           epistemic: "direct",
           principal: `system:world:${owner.scope.worldId}`,
-          content: "belief fixture.snack-dish relieves-hunger fixture.keeper (active, confidence 7500)",
+          content:
+            "belief fixture.snack-dish relieves-hunger fixture.keeper (active, confidence 7500)",
         },
         {
           kind: "episode",
@@ -600,7 +601,8 @@ fixtureIt(
           revision: 1,
           epistemic: "direct",
           principal: `system:world:${owner.scope.worldId}`,
-          content: "episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood",
+          content:
+            "episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood",
         },
       ]);
 
