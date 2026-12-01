@@ -15,3 +15,4 @@ overrides:
   "ajv@8.20.0>fast-uri": "3.1.9"
   "cloudevents@10.0.0>uuid": "11.1.1"
   "@modelcontextprotocol/client@2.4.0>cross-spawn": "7.1.2"
+  "miniflare@5.20261104.0-beta>ws": "8.23.1"
