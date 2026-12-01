@@ -585,7 +585,7 @@ it("journey scope follows what the journey tests and apps load; the load-curve b
 // workerd. The expectation is what the lockfile installs, and the workerd binary's own report.
 it("native recovery expects the runtime tools the lockfile installs, not an earlier pin", async () => {
   const lock = await readFile(path.join(root, "pnpm-lock.yaml"), "utf8");
-  const locked = (name) => new RegExp(`^  ${name}@([^:(]+)[:(]`, "mu").exec(lock)?.[1];
+  const locked = (name) => new RegExp(`^  ${name}@([^:(>]+)[:(]`, "mu").exec(lock)?.[1];
   const pins = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
   const workerd = locked("workerd");
   const binary = `node_modules/.pnpm/workerd@${workerd}/node_modules/workerd/bin/workerd`;
