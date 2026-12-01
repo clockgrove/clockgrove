@@ -15,8 +15,11 @@ const REVISION_2 =
   "belief-revision:f60b2440c87354400f6897693152331682fa1422a59b521afc98dc34ed903f76";
 const MEAL = "episode:a5cd09790d187d824176f974c950419d2ed3b00fd27396c88f7129863a13aaa1";
 const EMPTYING = "episode:8185b0a22084437e9db460a3050e8d36cea37041abf43e1492e18fd952b1a9f5";
-// rain-shelter-comfort's main final state hash in its golden before #485 (a481772), when no run learned.
+// rain-shelter-comfort's final state hashes in its golden before #485 (a481772), when no run
+// learned: one per run that golden recorded, `main` and `offline`.
 const PRE_485_FINAL_STATE = "064b5f1f8023b54a5aefa033bfe5e50fc3cde007544dc3f3ed8cfa8c5f8b8d49";
+const PRE_485_OFFLINE_FINAL_STATE =
+  "288d5cb7fddc8ca164933b73ba3d8a3055ffc5ce836d2d3656b47af797077e83";
 
 let pack: LoadedPack;
 let artifact: unknown;
@@ -111,13 +114,28 @@ describe("experience forms a revisable belief that changes a later choice", () =
   it("replays a journal recorded before #485 with learning off to its recorded hashes", async () => {
     const replayed = await run("rain-shelter-comfort", { recordedBeliefPolicy: null });
     if (!replayed.ok) throw new Error("rain-shelter-comfort refused");
-    const [main] = (replayed.value.bundle as Rec).runs;
+    const runs = (replayed.value.bundle as Rec).runs as Rec[];
+    const main = runs[0] as Rec;
     expect([main.cognition.beliefPolicy, main.cognition.learning, main.cognition.beliefs]).toEqual([
       "none",
       "off",
       [],
     ]);
     expect([main.finalStateHash, main.replay.matches]).toEqual([PRE_485_FINAL_STATE, true]);
+    // Every run the pre-#485 golden recorded reaches its recorded hash.
+    expect(runs.map((entry) => [entry.name, entry.finalStateHash, entry.replay.matches])).toEqual([
+      ["main", PRE_485_FINAL_STATE, true],
+      ["offline", PRE_485_OFFLINE_FINAL_STATE, true],
+    ]);
+
+    // The version that replay recorded, passed back as read, replays the same way.
+    const again = await run("rain-shelter-comfort", {
+      recordedBeliefPolicy: main.cognition.beliefPolicy,
+    });
+    if (!again.ok) throw new Error("rain-shelter-comfort refused its own recorded version");
+    expect(
+      ((again.value.bundle as Rec).runs as Rec[]).map((entry) => entry.finalStateHash),
+    ).toEqual([PRE_485_FINAL_STATE, PRE_485_OFFLINE_FINAL_STATE]);
 
     const mismatched = await run("rain-shelter-comfort", {
       recordedBeliefPolicy: "fixture.belief@2",

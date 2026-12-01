@@ -153,9 +153,12 @@ independent: it only records audience resolutions.
 
 `ports.recordedBeliefPolicy` (optional) is for a replay: the belief-policy version the replayed
 journal recorded, passed to kernel `beliefPolicyOf`. `null`, a journal recorded before #485, which
-carries none, replays with learning off (version `none`) and so reaches its recorded hashes. A version
-other than the world's policy is `MALFORMED_INPUT` at `ports.recordedBeliefPolicy`, as is a value that is
-neither a string nor `null`. A live run leaves it out.
+carries none, replays with learning off (version `none`) and so reaches its recorded hashes. `"none"`,
+the version such a replay records as `cognition.beliefPolicy`, replays the same way, so a recorded
+version is passed back as read. Any other version than the world's policy is `MALFORMED_INPUT` at
+`ports.recordedBeliefPolicy`, as is a value that is neither a string nor `null`. A pack whose belief
+policies are themselves refused (two of them, or a malformed one) is `MALFORMED_INPUT` at
+`pack.policies.<path>`, not at the port. A live run leaves it out.
 
 The reference `learned-snack-dish` scenario pins the whole loop against an explicit control: a controlled
 meal (`resource.consume` with `consumerId`) forms the keeper's belief, the belief turns its next hungry

@@ -238,16 +238,23 @@ const OUTPUT = z.object({
     .nullish(),
 });
 
-/** The identifier fields a declared world command takes, named for the model; the runtime adds the rest. */
+/**
+ * The identifier fields a declared world command requires, named for the model; the runtime adds the
+ * rest. An optional field (`resource.consume`'s `consumerId`) is left out, so the model is never told
+ * to fill it.
+ */
 function commandFieldHint(type: string): string {
   const schemas: Readonly<Record<string, z.ZodReadonly<z.ZodObject>>> = CONTAINMENT_PAYLOAD_SCHEMAS;
   const schema = Object.hasOwn(schemas, type) ? schemas[type] : undefined;
-  const fields =
-    schema === undefined
-      ? []
-      : Object.keys(schema.unwrap().shape).filter(
-          (key) => key !== "schemaVersion" && key !== "quantity",
-        );
+  const shape = schema === undefined ? {} : schema.unwrap().shape;
+  const fields = Object.entries(shape)
+    .filter(
+      ([key, field]) =>
+        key !== "schemaVersion" &&
+        key !== "quantity" &&
+        !(field as z.ZodType).safeParse(undefined).success,
+    )
+    .map(([key]) => key);
   return fields.length === 0
     ? "<the command's object fields>"
     : fields.map((field) => `"${field}":<${field} from the scene>`).join(",");

@@ -46,7 +46,8 @@ export interface ScenarioPorts extends SimulatorPorts {
   readonly driver?: (run: string) => ScenarioKernelDriver;
   /**
    * For a replay, the belief-policy version the replayed journal recorded: `null` for one recorded
-   * before #485, which replays with learning off. A live run leaves it out.
+   * before #485, which replays with learning off, as does `"none"`, the version such a learning-off
+   * replay records (`cognition.beliefPolicy`). A live run leaves it out.
    */
   readonly recordedBeliefPolicy?: string | null;
 }
@@ -164,7 +165,15 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
       belief = beliefPolicyOf(installed, recorded);
     } catch (error) {
       if (!(error instanceof BeliefPolicyError)) throw error;
-      refuse("MALFORMED_INPUT", "ports.recordedBeliefPolicy", error.message);
+      // Only a recorded version the world does not resolve to is the port's; a pack's own policy
+      // errors (two policies, a malformed one) keep their own path.
+      refuse(
+        "MALFORMED_INPUT",
+        error.path === "recordedVersion"
+          ? "ports.recordedBeliefPolicy"
+          : `pack.policies.${error.path}`,
+        error.message,
+      );
     }
     const cognition =
       perception === undefined

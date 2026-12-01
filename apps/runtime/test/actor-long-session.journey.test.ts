@@ -793,11 +793,16 @@ it("a world's context settings and reserved shares keep history and the summary 
 // Issue 359: the model is told the fields of every command its world declares, not only resource.offer's.
 it("names the fields of each declared world command in the actor's instructions", () => {
   const grants = CAPABILITY_REGISTRY.grantsFor(["runtime:world-command"], {
-    commands: ["resource.offer", "resource.transfer"],
+    commands: ["resource.offer", "resource.transfer", "resource.consume"],
     callsPerTurn: 1,
   });
   const system = actorSystem(grants, undefined);
   expect(system).toContain('"type":"resource.offer","objectId"');
+  // Issue 485: the optional eater is not a field the model is told to fill.
+  expect(system).toContain(
+    '"type":"resource.consume","objectId":<objectId from the scene>,"kind":<kind from the scene>',
+  );
+  expect(system).not.toContain("consumerId");
   expect(system).toContain(
     '"type":"resource.transfer","fromObjectId":<fromObjectId from the scene>,"toObjectId":<toObjectId from the scene>,"kind":<kind from the scene>',
   );

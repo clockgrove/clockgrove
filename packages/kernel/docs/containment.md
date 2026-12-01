@@ -20,7 +20,7 @@ Registered reducers alone derive physical state; each event advances the revisio
 | `containment.remove` | `objectId, containerId` | `containment.removed {objectId, containerId}` |
 | `containment.transfer` | `objectId, fromContainerId, toContainerId` | `containment.transferred {objectId, fromContainerId, toContainerId}` |
 | `resource.offer` | `objectId, kind, quantity` | Stable refusal: unbacked resource creation is forbidden |
-| `resource.consume` | `objectId, kind, quantity, consumerId?` | `resource.consumed {objectId, kind, quantity, consumerId?}`; `consumerId`, the eater, is optional and additive (a command without it names no eater, as before), and the reducer requires it to name an object |
+| `resource.consume` | `objectId, kind, quantity, consumerId?` | `resource.consumed {objectId, kind, quantity, consumerId?}`; `consumerId`, the eater, is optional and additive (a command without it names no eater, as before), and the reducer requires it to name an object. A command-named eater is evidence of consumption only: the command emits no `needs.relieved` and does not require the eater to be at the holder (an eater arriving at food emits both events). `resource.consumer@1` lets a command attributed to an object of the world name only itself |
 | `resource.transfer` | `fromObjectId, toObjectId, kind, quantity` | `resource.transferred {fromObjectId, toObjectId, kind, quantity}` |
 
 Object IDs/archetype identifiers are nonempty strings of at most 512 UTF-16 units without
@@ -75,6 +75,7 @@ All preconditions return `precondition-failed` with the following `check` names 
 | `containment.fixture-and-references@1` | `continuation` for unsupported continuation; `state.entities` for create budget; `payload.object.objectId` for duplicate; `payload.object.archetypeId` for unpinned fixture; `payload.object.spatial.locationId` for fixture location; `payload.object.spatial.pose` for invalid binding; `payload.object.containment.containerId` for absent/inactive/noncontainer/full parent; `payload.object.spatial.spaceId` for parent-space mismatch; `payload.<reference-field>` for unknown/dead/retired participant |
 | `containment.operation@1` | `payload.objectId` for retiring Needs/nonempty fixtures, missing Containment, or put of an already contained object; `payload.containerId` / `payload.fromContainerId` for wrong source; `payload.containerId` / `payload.toContainerId` for incompatible destination, capacity, self or cycle |
 | `resource.closed-world@1` | `payload.quantity` for every offer; `payload.object.resource.quantity` for positive resource creation |
+| `resource.consumer@1` | `payload.consumerId` when a `resource.consume` command attributed to an object of the world (`attribution.effectiveActorId`) names another object as the eater; an authority outside the world (an operator, a scenario) may name any object |
 | `resource.available-and-bounded@1` | `payload.kind` for holder-kind mismatch; `payload.quantity` for shortage/overflow; `payload.toObjectId` for self-transfer |
 
 Malformed payloads return `invalid-input` at `payload` or `payload.<field>[.<nested-field>]`;
