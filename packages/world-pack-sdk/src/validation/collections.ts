@@ -341,6 +341,26 @@ export function parseSeedCommands(
   return deepFreeze(result);
 }
 
+/**
+ * This engine takes the version-2 ambiguity declaration, whose `score-margin` is `maxMarginBp`
+ * (basis points of the best score). The raw `maxMargin` of version 1 grows with the actor's need;
+ * the domain still reads it for recorded worlds, but a pack may no longer declare it.
+ */
+function refuseRawMargin(policy: Rec, loc: string): void {
+  const utility = policy.utility;
+  const ambiguity = isRecord(utility) ? utility.ambiguity : undefined;
+  const conditions = isRecord(ambiguity) ? ambiguity.conditions : undefined;
+  if (!Array.isArray(conditions)) return;
+  conditions.forEach((condition: unknown, index) => {
+    if (isRecord(condition) && Object.hasOwn(condition, "maxMargin"))
+      fail(
+        "INVALID_POLICY",
+        `${loc}#policy.utility.ambiguity.conditions[${index}].maxMargin`,
+        "maxMargin is replaced by maxMarginBp, basis points (0..10000) of the best score, in ambiguity schema version 2",
+      );
+  });
+}
+
 /** A world behaviour policy resource: `{ type, policy }` validated by the domain. */
 export function parseBehaviorPolicy(
   decoded: Rec,
@@ -350,6 +370,7 @@ export function parseBehaviorPolicy(
 ): WorldBehaviorPolicy {
   const record = exact(decoded, ["type", "policy"], [], loc, "MALFORMED_RESOURCE");
   if (!isRecord(record.policy)) fail("INVALID_POLICY", `${loc}#policy`, "expected a policy record");
+  refuseRawMargin(record.policy, loc);
   const policy = record.policy as unknown as WorldBehaviorPolicy;
   try {
     validateWorldBehaviorPack({

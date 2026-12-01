@@ -42,6 +42,12 @@ a zone whose `markCapacity` exceeds `budgets.marksPerZone`) is `SURFACE_BUDGET_E
 refusal with check `surface.budget@1` ([surfaces](../../domain/docs/surfaces.md)). A malformed surface
 declaration is `INVALID_POLICY` at its path. Nothing is dropped to fit a budget.
 
+A behaviour policy whose utility ambiguity declaration carries the raw `maxMargin` (version 1, issue 523) is
+`INVALID_POLICY` at `manifest.policies[i]#policy.utility.ambiguity.conditions[j].maxMargin`, with a message
+naming its replacement: this engine takes version 2, whose `score-margin` is `maxMarginBp`, basis points
+(0..10000) of the best score ([utility](../../domain/docs/utility.md)). Worlds recorded under version 1
+still replay under it; only a pack may no longer declare it.
+
 Seed commands that offer unbacked material or create an object with positive resource inventory
 are `INVALID_SEED_COMMAND` at `manifest.seedCommands[i].payload`. Initial inventory belongs in
 declared actor resource components.
