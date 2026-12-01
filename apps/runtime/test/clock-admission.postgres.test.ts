@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -50,6 +50,19 @@ describe("durable clock admission", () => {
                 await copyFile(new URL(name, migrations), join(directory, name));
               }
             }
+            // A declared contract step among them (0003) keeps its declaration.
+            const copied = await readdir(directory);
+            const declared = JSON.parse(
+              await readFile(new URL("contract-steps.json", migrations), "utf8"),
+            );
+            await writeFile(
+              join(directory, "contract-steps.json"),
+              JSON.stringify(
+                Object.fromEntries(
+                  Object.entries(declared).filter(([name]) => copied.includes(name)),
+                ),
+              ),
+            );
             await applyMigrations(fixture.tools, fixture.environment, {
               migrationDirectory: directory,
             });
