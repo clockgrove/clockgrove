@@ -1,4 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { decodeCanonicalNode } from "@clockgrove/application";
 import type { CommandEnvelope } from "@clockgrove/contracts";
 import {
   executeWorldKernel,
@@ -8,6 +10,7 @@ import {
 } from "@clockgrove/kernel";
 import { runScenario, type ScenarioKernelDriver } from "@clockgrove/simulator";
 import { REPO_ROOT } from "../../../../packages/simulator/cli/repo.js";
+import { decodeCanonicalBytes } from "../../../../packages/simulator/src/canonical-decode.js";
 import { goldenReference, scenarioDocument } from "../journal-parity.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 
@@ -16,6 +19,11 @@ import type { NativeWorldOwner } from "./native-harness.js";
 // every continuation chunk to the trusted owner RPC, and every restart step to a replaced runtime
 // that has lost its local storage. The engine still steps with the pure kernel; the native side is
 // checked where it is authoritative: the final state hash PostgreSQL holds, against the golden's.
+// Live decisions read the beliefs the owner's post-commit perception pass has recorded by their
+// command's start (issue 498), and the pass may lag; the driver lets it settle after each command
+// and continuation chunk, as the scenario engine settles cognition after each step. A run whose
+// golden records beliefs is also checked on them: the stored `BeliefRevised` rows, and each routine
+// decision's choice with the learned belief and memory refs it read, against the golden's.
 
 /** One run's result: coverage identity and counts, and the actual versus expected final hash. */
 export interface NativeRunParity {
@@ -29,6 +37,8 @@ export interface NativeRunParity {
   readonly ms: number;
   readonly actual: string;
   readonly expected: string;
+  /** The run's learned beliefs and decisions, native and golden; absent when the golden learns none. */
+  readonly learned?: { readonly actual: string; readonly expected: string };
 }
 
 class NativeDriver implements ScenarioKernelDriver {
@@ -60,10 +70,12 @@ class NativeDriver implements ScenarioKernelDriver {
       });
       if (resumed.status !== 200 || JSON.stringify(resumed.body) === "null")
         throw new Error(`no continuation resumed for ${command.commandId}: ${resumed.status}`);
+      await this.settle();
       this.chunks += 1;
       return pure;
     }
     const response = await this.owner.submit(command);
+    await this.settle();
     const body = JSON.stringify(response.body);
     const first = this.answered.get(command.commandId);
     if (first !== undefined) {
@@ -81,6 +93,13 @@ class NativeDriver implements ScenarioKernelDriver {
     return pure;
   }
 
+  /** Awaits the owner's perception passes scheduled so far. */
+  private async settle(): Promise<void> {
+    const query = new URLSearchParams(this.owner.scope).toString();
+    const settled = await this.owner.request(`/scene/perception-passes?${query}`, null);
+    if (settled.status !== 200) throw new Error(`perception passes status ${settled.status}`);
+  }
+
   async restart(): Promise<void> {
     this.restarts += 1;
     await this.owner.replace(true);
@@ -96,6 +115,111 @@ async function finalHash(owner: NativeWorldOwner): Promise<string> {
   );
 }
 
+type Rec = Record<string, unknown>;
+
+/** JSON with sorted keys and integers as decimal text: a stored jsonb row and a decoded golden agree. */
+const stable = (value: unknown): string =>
+  JSON.stringify(value, (_key, item: unknown) =>
+    typeof item === "bigint"
+      ? item.toString()
+      : typeof item === "object" && item !== null && !Array.isArray(item)
+        ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1)))
+        : item,
+  );
+
+/** A learned belief as the golden and the store both hold it, without the run-specific provenance. */
+const beliefLine = (belief: Rec) =>
+  [
+    belief.beliefId,
+    belief.revision,
+    stable(belief.proposition),
+    belief.confidence,
+    belief.status,
+    belief.evidence,
+    belief.simulationTime,
+  ].join(" ");
+
+/**
+ * A routine decision's actor, time, choice and the learned refs it read. An episode's ID derives from
+ * its source event's ID, which the journal assigns differently from the scenario engine, so a learned
+ * episode ref is compared by the episode it names: its source event type and simulation time. A
+ * trace lists its refs sorted by ID, so the named refs are sorted again.
+ */
+const decisionLine = (decision: Rec, episodes: ReadonlyMap<string, string>) =>
+  [
+    decision.objectId,
+    decision.simulationTime,
+    stable(decision.selectedAction),
+    `beliefs=${(decision.beliefRefs as string[]).join(",")}`,
+    `memories=${(decision.memoryRefs as string[])
+      .map((ref) =>
+        ref.startsWith("learned:episode:")
+          ? `learned:${episodes.get(ref.slice("learned:".length)) ?? ref}`
+          : ref,
+      )
+      .sort()
+      .join(",")}`,
+  ].join(" ");
+
+/** Each episode's ID, mapped to its source event type and simulation time. */
+const episodeNames = (episodes: readonly Rec[]) =>
+  new Map(
+    episodes.map((episode) => [
+      String(episode.episodeId),
+      `episode(${episode.sourceEventType}@${episode.simulationTime})`,
+    ]),
+  );
+
+/** Routine decisions: the traces that selected an action. */
+const routine = (traces: readonly { decision?: Rec }[]) =>
+  traces
+    .map(({ decision }) => decision)
+    .filter((decision): decision is Rec => decision?.selectedAction !== undefined);
+
+/** The golden run's beliefs and decisions; undefined when the run records no belief. */
+function goldenLearned(run: Rec | undefined): string | undefined {
+  const cognition = run?.cognition as Rec | undefined;
+  const beliefs = (cognition?.beliefs ?? []) as Rec[];
+  if (run === undefined || beliefs.length === 0) return undefined;
+  const episodes = episodeNames((cognition?.episodes ?? []) as Rec[]);
+  return [
+    ...beliefs.map(beliefLine),
+    ...routine(run.decisions as { decision?: Rec }[]).map((decision) =>
+      decisionLine(decision, episodes),
+    ),
+  ].join("\n");
+}
+
+/** The stored revisions, in each belief's order, then the receipts' decision traces in commit order. */
+async function nativeLearned(owner: NativeWorldOwner): Promise<string> {
+  const rows = (type: string, order: string) =>
+    owner
+      .sql(
+        `SELECT coalesce(json_agg(payload ORDER BY ${order}), '[]') FROM clockgrove.cognitive_events
+          WHERE event_type = '${type}' AND schema_version = 2`,
+      )
+      .then((json) => JSON.parse(json) as Rec[]);
+  const beliefs = await rows(
+    "BeliefRevised",
+    "simulation_time, payload->>'beliefId', (payload->>'revision')::int",
+  );
+  const episodes = episodeNames(await rows("EpisodeRecorded", "simulation_time, event_id"));
+  const receipts = JSON.parse(
+    await owner.sql(
+      `SELECT coalesce(json_agg(result->'projectionDelta'->'decisionTraces'->'drafts' ORDER BY committed_at, command_id), '[]')
+         FROM clockgrove.command_receipts
+        WHERE status = 'committed' AND result->'projectionDelta'->'decisionTraces' ? 'drafts'`,
+    ),
+  ) as unknown[];
+  const decisions = routine(
+    receipts.flatMap((drafts) => decodeCanonicalNode(drafts) as { decision?: Rec }[]),
+  );
+  return [
+    ...beliefs.map(beliefLine),
+    ...decisions.map((decision) => decisionLine(decision, episodes)),
+  ].join("\n");
+}
+
 /**
  * Runs every plan of `worlds/<pack>/<directory>/<scenario>` through the native owner. A committed
  * scenario is checked against its golden; a long run (no golden) against the pure kernel's run.
@@ -106,10 +230,18 @@ export async function nativeScenarioParity(
   directory: "scenarios" | "long-runs" = "scenarios",
 ): Promise<NativeRunParity[]> {
   const pack = owner.packName;
-  const { document } = await scenarioDocument(
+  const { document: recorded } = await scenarioDocument(
     join(REPO_ROOT, "worlds", pack, directory, `${scenario}.json`),
   );
+  // A native world learns under its own belief policy (issue 498: `beliefPolicyOf`, learning is
+  // opt-out per world), and a document's `learning: "off"` has no native counterpart. The pure side
+  // therefore runs such a document (the Wave 1 long runs, which opt out for their small-step-vs-
+  // aggregate equivalence, not checked here) under the world's policy too, so both sides learn alike.
+  const { learning: _optOut, ...document } = recorded as Rec;
   const golden = directory === "scenarios" ? await goldenReference(pack, scenario) : undefined;
+  const goldenRecorded =
+    directory === "scenarios" ? await goldenRunsOf(pack, scenario) : new Map<string, Rec>();
+  const learned = new Map<string, string>();
   const drivers = new Map<string, NativeDriver>();
   const actual = new Map<string, string>();
   // Each run starts from the provisioned world: genesis fixes the command and event IDs.
@@ -126,6 +258,7 @@ export async function nativeScenarioParity(
         if (previous !== undefined)
           chain = chain.then(async () => {
             actual.set(previous, await finalHash(owner));
+            learned.set(previous, await nativeLearned(owner));
             drivers.get(previous)!.ms = performance.now() - drivers.get(previous)!.started;
             await owner.reset();
           });
@@ -139,24 +272,41 @@ export async function nativeScenarioParity(
   await chain;
   if (last !== undefined) {
     actual.set(last, await finalHash(owner));
+    learned.set(last, await nativeLearned(owner));
     drivers.get(last)!.ms = performance.now() - drivers.get(last)!.started;
   }
   if (!ran.ok) throw new Error(`the native run refused: ${ran.error.code} ${ran.error.path}`);
   const pure = new Map(
     ran.value.bundle.runs.map((run) => [String(run.name), String(run.finalStateHash)]),
   );
-  return [...drivers].map(([run, driver]) => ({
-    pack,
-    scenario,
-    run,
-    commands: driver.commands,
-    chunks: driver.chunks,
-    retries: driver.retries,
-    restarts: driver.restarts,
-    ms: Math.round(driver.ms),
-    actual: actual.get(run) ?? "missing",
-    expected: (golden === undefined ? pure.get(run) : golden.get(run)?.finalStateHash) ?? "missing",
-  }));
+  return [...drivers].map(([run, driver]) => {
+    const expected = goldenLearned(goldenRecorded.get(run));
+    return {
+      pack,
+      scenario,
+      run,
+      commands: driver.commands,
+      chunks: driver.chunks,
+      retries: driver.retries,
+      restarts: driver.restarts,
+      ms: Math.round(driver.ms),
+      actual: actual.get(run) ?? "missing",
+      expected:
+        (golden === undefined ? pure.get(run) : golden.get(run)?.finalStateHash) ?? "missing",
+      ...(expected === undefined
+        ? {}
+        : { learned: { actual: learned.get(run) ?? "missing", expected } }),
+    };
+  });
+}
+
+/** The golden's runs by name, decoded. */
+async function goldenRunsOf(pack: string, scenario: string): Promise<Map<string, Rec>> {
+  const decoded = decodeCanonicalBytes(
+    new Uint8Array(await readFile(join(REPO_ROOT, "worlds", pack, "goldens", `${scenario}.json`))),
+  );
+  if (!decoded.ok) throw new Error(`the ${scenario} golden is not canonical bytes`);
+  return new Map(((decoded.value as Rec).runs as Rec[]).map((run) => [String(run.name), run]));
 }
 
 /** Prints each run's coverage identity and hashes; returns the mismatches. */
@@ -169,6 +319,13 @@ export function reportNativeParity(runs: readonly NativeRunParity[]): string[] {
       `native-owner parity ${id}: ${match ? "match" : "MISMATCH"} actual ${run.actual} expected ${run.expected} (${run.commands} commands, ${run.chunks} continuation chunks, ${run.retries} retries, ${run.restarts} restarts, ${run.ms} ms)\n`,
     );
     if (!match) mismatches.push(`${id} actual ${run.actual} != expected ${run.expected}`);
+    if (run.learned !== undefined) {
+      const same = run.learned.actual === run.learned.expected;
+      process.stdout.write(
+        `native-owner learned parity ${id}: ${same ? "match" : `MISMATCH\nactual:\n${run.learned.actual}\nexpected:\n${run.learned.expected}`}\n`,
+      );
+      if (!same) mismatches.push(`${id} learned beliefs or decisions differ from the golden`);
+    }
   }
   return mismatches;
 }

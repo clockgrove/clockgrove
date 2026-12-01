@@ -13,6 +13,7 @@ import { nativeScenarioParity, reportNativeParity } from "./world-owner/native-p
 const PER_PR = [
   "birth-and-parentage", // new commands, a restart step (replaced runtime, local storage lost), a variant
   "food-decay-and-conservation", // an exact retry answered from the stored receipt
+  "learned-snack-dish", // learned beliefs: the perception pass settles between commands (issue 498)
 ];
 
 describe("Wave 1 scenarios through the native owner match the pure simulator", () => {
@@ -34,7 +35,21 @@ describe("Wave 1 scenarios through the native owner match the pure simulator", (
         const runs = [];
         for (const scenario of PER_PR) runs.push(...(await nativeScenarioParity(owner, scenario)));
         expect(reportNativeParity(runs)).toEqual([]);
-        expect(runs.map((run) => run.run)).toEqual(["main", "uninterrupted", "main"]);
+        expect(runs.map((run) => run.run)).toEqual([
+          "main",
+          "uninterrupted",
+          "main",
+          "main",
+          "control",
+        ]);
+        // Every run whose golden records beliefs is checked on its beliefs and decisions too.
+        expect(
+          runs
+            .filter((run) => run.learned !== undefined)
+            .map((run) => `${run.scenario}:${run.run}`),
+        ).toEqual(
+          expect.arrayContaining(["learned-snack-dish:main", "learned-snack-dish:control"]),
+        );
         expect(runs.some((run) => run.restarts > 0) && runs.some((run) => run.retries > 0)).toBe(
           true,
         );
