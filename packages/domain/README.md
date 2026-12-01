@@ -12,6 +12,7 @@ simulation, scheduling, route search, placement, persistence, rendering, or proc
 - [Utility](docs/utility.md): utility policy and scripted cognition.
 - [Lifecycle](docs/lifecycle.md): lifecycle policy and state.
 - [Rules](docs/rules.md): rule primitives.
+- [World changesets](../../docs/protocols/changesets.md): the changeset validator (cross-package protocol).
 - [Components](docs/components.md): components and the physical world adapter.
 - [Component catalog](docs/component-catalog.md): the bounded component catalog.
 - [Component composition](docs/component-composition.md): versioned components and pinned composition.

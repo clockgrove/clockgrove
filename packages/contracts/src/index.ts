@@ -3,6 +3,7 @@ export * from "./asset-manifest.js";
 export * from "./asset-style-profile.js";
 export * from "./audio-asset.js";
 export * from "./browser-protocol.js";
+export * from "./changesets.js";
 export * from "./channels.js";
 export * from "./cognition.js";
 export * from "./cognitive-events.js";

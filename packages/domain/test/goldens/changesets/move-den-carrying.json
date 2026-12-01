@@ -1,0 +1,53 @@
+{
+  "status": "applicable",
+  "changeset": {
+    "changesetId": "cs.move-den",
+    "source": {
+      "kind": "hand-authored",
+      "authorRef": "creator-1"
+    },
+    "base": {
+      "timelineId": "timeline-live",
+      "heads": [
+        {
+          "partitionId": "partition-a",
+          "revision": "41n"
+        },
+        {
+          "partitionId": "partition-b",
+          "revision": "7n"
+        }
+      ]
+    },
+    "intentSummary": "Move the den to the hollow.",
+    "assumptions": [],
+    "questions": [],
+    "operations": [
+      {
+        "opId": "op-1",
+        "action": "move",
+        "entityId": {
+          "id": "den-1"
+        },
+        "toSpaceId": {
+          "id": "hollow"
+        },
+        "toLocationId": null,
+        "occupancy": "carry"
+      }
+    ],
+    "requiredGrants": [
+      {
+        "grant": "world.author.entities"
+      }
+    ],
+    "expectedEffects": [],
+    "risks": [],
+    "compiler": {
+      "name": "hand",
+      "version": "1"
+    }
+  },
+  "changesetHash": "sha256:5cf680e7461e94a31ceca054d32b8e9c96b20695236ddde54df081bd70a97677",
+  "unanswered": []
+}
