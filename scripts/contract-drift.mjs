@@ -82,7 +82,9 @@ async function inventory(names, read) {
   );
 }
 export async function contractInventory(root) {
-  return inventory(await readdir(path.join(root, sourceDirectory)), (name) =>
+  // Recursive: a contract family may live in its own directory (`graph/index.ts`, issue 543).
+  const names = await readdir(path.join(root, sourceDirectory), { recursive: true });
+  return inventory(names.map((name) => name.split(path.sep).join("/")), (name) =>
     readFile(path.join(root, sourceDirectory, name), "utf8"),
   );
 }
