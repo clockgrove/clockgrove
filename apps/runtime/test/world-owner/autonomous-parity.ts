@@ -155,7 +155,23 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
     ) => void,
   ) {}
 
+  /**
+   * Parity across delivery modes compares the physical world, which only the commands' chunking
+   * separates. A live decision reads the beliefs the post-commit perception pass has recorded by its
+   * command's start (issue 498), so in a world that learns the decisions would follow the pass's
+   * timing, which differs by mode. The owner's pass is faulted for the whole run instead: commands
+   * commit, no belief is recorded, and every mode, like the headless owner that runs no pass, reads
+   * none. Learned parity is the scenario parity's (`verify:runtime-scenario-parity`). A replaced owner
+   * starts unfaulted, so this runs again after each replacement.
+   */
+  private async suspendLearning(): Promise<void> {
+    const query = new URLSearchParams(this.owner.scope).toString();
+    const result = await this.owner.request(`/scene/perception-fault?${query}&on=true`, null);
+    if (result.status !== 200) throw new Error(`perception fault status ${result.status}`);
+  }
+
   async start(): Promise<void> {
+    await this.suspendLearning();
     await configureAutonomousOwner(this.owner, this.wall, this.commandLimit(), false);
     for (const [type, payload] of [
       [
@@ -248,6 +264,7 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
       ) {
         await configureAutonomousOwner(this.owner, this.wall, this.commandLimit(), false);
         await this.owner.replace(this.mode === "restart");
+        await this.suspendLearning();
         await configureAutonomousOwner(this.owner, this.wall, this.commandLimit(), true);
         replaced = true;
       }
@@ -332,6 +349,7 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
   }
   async restart(): Promise<void> {
     await this.owner.replace(true);
+    await this.suspendLearning();
     await configureAutonomousOwner(
       this.owner,
       this.wall,
@@ -596,8 +614,8 @@ export async function autonomousScenarioParity(
       driver: (run) => {
         const referenceCall = continuousReference();
         return {
-          // The native owner settles no cognition until the native-owner Objective, so its
-          // reference is the same call without the runner's learned input.
+          // The native owner records no belief here (`suspendLearning`), so its reference is the
+          // same call without the runner's learned input.
           call: async ({ learnedCognition: _learned, ...input }) => {
             const outcome = await referenceCall(input);
             if (outcome?.ok) {
