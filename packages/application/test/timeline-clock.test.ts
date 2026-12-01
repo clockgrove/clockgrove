@@ -6,6 +6,8 @@ import {
   createTimelineClockPolicy,
   decodeClockCommand,
   decodeGenesisClockPolicy,
+  decodeTimelineClockPolicy,
+  forkPauseBoundMs,
   transitionTimelineClockPolicy,
 } from "../src/index.js";
 
@@ -133,5 +135,44 @@ describe("committed timeline clock policy", () => {
     const end = 1_000_000n + SPATIAL_MAX_TIME / 1_000_000n + 1n;
     expect(clockEarnedSimulationTime(fastest, end)).toBe(SPATIAL_MAX_TIME);
     expect(clockTarget(fastest, 100n, end)).toBe(SPATIAL_MAX_TIME);
+  });
+
+  it("declares a fork pause bound through SetClockPolicy, keeps it, and forks under the smallest", () => {
+    const speed = {
+      schemaVersion: 1,
+      simulationMillisecondsPerWallMillisecond: 60,
+      catchUpCapMs: 1n,
+    };
+    for (const bound of [0, 2_001, 1.5, "500"]) {
+      expect(() =>
+        decodeClockCommand("SetClockPolicy", { ...speed, forkPauseBoundMs: bound }),
+      ).toThrow(/forkPauseBoundMs/u);
+    }
+    const declared = transitionTimelineClockPolicy(
+      initial,
+      decodeClockCommand("SetClockPolicy", { ...speed, forkPauseBoundMs: 750 }),
+      100n,
+      1_000_000n,
+    );
+    expect(declared.forkPauseBoundMs).toBe(750);
+    expect(decodeTimelineClockPolicy(declared)).toEqual(declared);
+    const kept = transitionTimelineClockPolicy(
+      declared,
+      decodeClockCommand("SetClockPolicy", speed),
+      100n,
+      1_000_000n,
+    );
+    expect(kept.forkPauseBoundMs).toBe(750);
+    expect(transitionTimelineClockPolicy(kept, resume, 100n, 1_000_000n).forkPauseBoundMs).toBe(
+      750,
+    );
+    expect(forkPauseBoundMs([])).toBe(2_000);
+    expect(forkPauseBoundMs([initial])).toBe(2_000);
+    expect(forkPauseBoundMs([initial, declared, { ...declared, forkPauseBoundMs: 1_200 }])).toBe(
+      750,
+    );
+    expect(() => decodeTimelineClockPolicy({ ...declared, forkPauseBoundMs: 2_001 })).toThrow(
+      /forkPauseBoundMs/u,
+    );
   });
 });

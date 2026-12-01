@@ -5,7 +5,8 @@ decimal-string `routingEpoch` and `authorityEpoch`, and `command: encodeCanonica
 It returns the canonical-node `WorldCommandResult`: committed 200, kernel refusal 409,
 authorization refusal 403 and authentication refusal 401. Physical commands require committed
 world participation and `runtime:world-command`, clock controls `runtime:world-clock` and surface repair `runtime:world-repair`; workspace administration and `runtime:no-op`
-cannot substitute. Tenant members receive `409 world_not_ready` before readiness without a
+cannot substitute. Forking a world (`runtime:world-author`, an explicit grant, with a `private_cognition`
+ceiling) is a service, not this route: see [timelines](../../docs/protocols/timelines.md). Tenant members receive `409 world_not_ready` before readiness without a
 projection or execution. Unauthenticated callers and tenant outsiders receive no readiness disclosure.
 
 Preserve accepted bytes and authenticated metadata when retrying. Exact decided retries return

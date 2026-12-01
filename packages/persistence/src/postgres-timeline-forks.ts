@@ -36,7 +36,6 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 
-import { asWorldOwner } from "./postgres-partition-cognition.js";
 import { PostgreSqlSnapshotStore, readCommittedPartition } from "./postgres-snapshots.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { readTimelineClockPolicy } from "./postgres-world-command.js";
@@ -52,7 +51,6 @@ interface Fork {
   readonly commandId: string;
   readonly branchId: string;
   readonly own: RuntimeAuthorizationContext;
-  readonly raised: RuntimeAuthorizationContext;
   readonly attribution: AttributionIntent;
 }
 
@@ -202,7 +200,9 @@ export class PostgreSqlTimelineForks {
 
   /**
    * Holds every live partition head, then every perception cursor, reads the cut and each partition's
-   * committed state, and releases them. The pause runs from holding the heads to the commit.
+   * committed state, and releases them. One deadline bounds the whole barrier: it runs from the head
+   * lock request, and every statement gets only the time left (`statement_timeout`), so live is never
+   * held past the bound. The recorded pause runs from the head lock request to the commit.
    */
   private async barrier(
     fork: Fork,
@@ -210,25 +210,32 @@ export class PostgreSqlTimelineForks {
     failAt: ForkFailurePoint | undefined,
   ): Promise<Barrier> {
     const { tenantId, worldId, parentTimelineId: timelineId } = fork.request;
-    let held = 0;
+    let started = 0;
+    const timed: PostgreSqlClient = {
+      query: async (text, values) => {
+        const remaining = Math.floor(started + bound - performance.now());
+        if (remaining < 1) throw new BarrierTimeout();
+        await this.client.query(`SET LOCAL statement_timeout = ${remaining}`);
+        return this.client.query(text, values);
+      },
+    };
     const read = await this.transaction(fork, async () => {
-      await this.client.query(`SET LOCAL statement_timeout = ${Math.trunc(bound)}`);
+      started = performance.now();
       // The order begin_command locks heads in, so a fork and a command never deadlock.
-      await this.client.query(
+      await timed.query(
         `SELECT partition_id FROM clockgrove.timeline_partitions
           WHERE tenant_id = $1 AND timeline_id = $2
           ORDER BY tenant_id, timeline_id, partition_id FOR UPDATE`,
         [tenantId, timelineId],
       );
-      held = performance.now();
-      await this.client.query(
+      await timed.query(
         // Through the owner: 0091 lets only the world's system principal lock (or move) a cursor.
         "SELECT clockgrove.lock_perception_cursors($1, $2)",
         [tenantId, timelineId],
       );
       if (failAt === "barrier") throw new Error("fork failed at its barrier");
       const cut = (
-        (await this.client.query(CUT, [tenantId, worldId, timelineId])).rows[0] as { cut: Cut }
+        (await timed.query(CUT, [tenantId, worldId, timelineId])).rows[0] as { cut: Cut }
       ).cut;
       const partitions = [];
       for (const head of cut.heads) {
@@ -238,15 +245,14 @@ export class PostgreSqlTimelineForks {
           timelineId,
           partitionId: decodeOpaqueId(head.partitionId, "PartitionId"),
         };
-        const committed = await readCommittedPartition(this.client, scope);
+        const committed = await readCommittedPartition(timed, scope);
         if (committed === undefined) throw new TypeError("a live partition has no state");
-        const policy = await readTimelineClockPolicy(this.client, scope);
+        const policy = await readTimelineClockPolicy(timed, scope);
         partitions.push({ scope, read: committed, policyVersion: policy.version });
       }
-      if (performance.now() - held > bound) throw new BarrierTimeout();
       return { cut, partitions };
     });
-    const pauseMs = Math.ceil(performance.now() - held);
+    const pauseMs = Math.ceil(performance.now() - started);
     if (pauseMs > bound) throw new BarrierTimeout();
     return { ...read, pauseMs };
   }
@@ -270,7 +276,7 @@ export class PostgreSqlTimelineForks {
       let ref: SnapshotRef | undefined;
       try {
         ref = await createPartitionSnapshot(
-          fork.raised,
+          fork.own,
           scope,
           { snapshots, artifacts: this.ports.artifacts },
           read,
@@ -280,7 +286,7 @@ export class PostgreSqlTimelineForks {
           !(error instanceof SnapshotNotQuiescentError || error instanceof SnapshotLegacyStateError)
         )
           throw error;
-        ref = (await snapshots.list(fork.raised, scope, read.coveredPartitionSequence)).at(-1);
+        ref = (await snapshots.list(fork.own, scope, read.coveredPartitionSequence)).at(-1);
       }
       if (ref !== undefined)
         baseSnapshots.push({
@@ -521,11 +527,9 @@ export class PostgreSqlTimelineForks {
     );
   }
 
-  /** The forking principal's own ceiling, raised with private_cognition: the cut and manifest name cognition. */
+  /** Under the forking principal's own ceiling, which holds private_cognition (see `authorize`). */
   private transaction<T>(fork: Fork, operation: () => Promise<T>): Promise<T> {
-    return withClientTransaction(this.client, { authorization: fork.own }, () =>
-      asWorldOwner(this.client, fork.own, operation),
-    );
+    return withClientTransaction(this.client, { authorization: fork.own }, operation);
   }
 }
 
@@ -535,10 +539,12 @@ function authorize(context: TrustedExecutionContext, request: ForkRequest): Fork
     context.worldId !== request.worldId ||
     context.timelineId !== request.parentTimelineId ||
     context.worldMembershipId === undefined ||
-    !context.grants.some((grant) => grant === FORK_AUTHOR_GRANT)
+    !context.grants.some((grant) => grant === FORK_AUTHOR_GRANT) ||
+    // The cut and the manifest returned name cognitive events and belief revisions.
+    !context.privacyCeiling.allowedCategories.includes("private_cognition")
   ) {
     throw new AuthorizationRefusedError(
-      `forking needs a world membership with ${FORK_AUTHOR_GRANT} on the live timeline`,
+      `forking needs a world membership with ${FORK_AUTHOR_GRANT} and a private_cognition ceiling on the live timeline`,
     );
   }
   const commandId = forkCommandId(request.forkRequestId);
@@ -547,22 +553,12 @@ function authorize(context: TrustedExecutionContext, request: ForkRequest): Fork
     principalId: context.principalId,
     privacyCeiling: context.privacyCeiling,
   };
-  const categories = context.privacyCeiling.allowedCategories;
   return {
     request,
     context,
     commandId,
     branchId: branchTimelineId(request),
     own,
-    raised: {
-      ...own,
-      privacyCeiling: {
-        ...context.privacyCeiling,
-        allowedCategories: categories.includes("private_cognition")
-          ? categories
-          : [...categories, "private_cognition"],
-      },
-    },
     attribution: {
       principalId: context.principalId,
       worldMembershipId: context.worldMembershipId,

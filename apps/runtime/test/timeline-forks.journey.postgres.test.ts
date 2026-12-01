@@ -1,6 +1,6 @@
 import { branchTimelineId, decodeForkRequest } from "@clockgrove/application";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { canonicalBytes, restoreNamedRandomState, sha256Hex } from "@clockgrove/kernel";
 import {
   type ForkFailurePoint,
   PostgreSqlArtifactStore,
@@ -9,6 +9,7 @@ import {
 import { expect, it } from "vitest";
 import { advanceCommand, connect } from "./world-fixture.js";
 import {
+  inspectNativeWorldOwner,
   isNativeWorldOwnerChild,
   type NativeWorldOwner,
   runNativeWorldOwnerProcess,
@@ -30,6 +31,13 @@ it.skipIf(!parent)(
         await truthOf(fixture)(
           `UPDATE clockgrove.world_memberships
             SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe', 'runtime:world-command', 'runtime:world-author']))`,
+        );
+        // A fork reads and returns cognition, so its author's ceiling holds private_cognition.
+        await truthOf(fixture)(
+          `UPDATE clockgrove.world_memberships
+            SET privacy_ceiling = jsonb_set(privacy_ceiling, '{allowedCategories}',
+                  (privacy_ceiling->'allowedCategories') || '["private_cognition"]'::jsonb)
+          WHERE NOT (privacy_ceiling->'allowedCategories') ? 'private_cognition'`,
         );
       },
     }),
@@ -70,7 +78,12 @@ const request = (owner: NativeWorldOwner, forkRequestId: string) =>
   });
 
 /** Forks as a world member holding runtime:world-author, on a runtime connection of its own. */
-async function fork(owner: NativeWorldOwner, forkRequestId: string, failAt?: ForkFailurePoint) {
+async function fork(
+  owner: NativeWorldOwner,
+  forkRequestId: string,
+  failAt?: ForkFailurePoint,
+  ceiling?: readonly string[],
+) {
   const member = JSON.parse(
     await owner.sql(
       `SELECT row_to_json(m) FROM (SELECT principal_id, membership_id, roles, grants, privacy_ceiling
@@ -88,7 +101,10 @@ async function fork(owner: NativeWorldOwner, forkRequestId: string, failAt?: For
     timelineId: owner.scope.timelineId,
     roles: member.roles,
     grants: member.grants,
-    privacyCeiling: member.privacy_ceiling,
+    privacyCeiling:
+      ceiling === undefined
+        ? member.privacy_ceiling
+        : { version: 1, allowedCategories: [...ceiling] },
     correlationId: forkRequestId,
     requestId: forkRequestId,
     codeVersion: "test",
@@ -118,6 +134,90 @@ const branches = (owner: NativeWorldOwner, where = "true") =>
     `SELECT count(*) FROM clockgrove.timelines WHERE kind = 'branch' AND state <> 'archived' AND ${where}`,
   );
 
+/**
+ * Compares the manifest's members with reads that do not go through the fork: the database as the
+ * administrator (no row-level security) and the world owner's own hydrated state. Live is unchanged
+ * since the fork, so these reads are the cut.
+ */
+async function matchesLive(
+  owner: NativeWorldOwner,
+  manifest: Awaited<ReturnType<typeof fork>>["manifest"],
+) {
+  const timeline = owner.scope.timelineId;
+  const json = async (query: string) => JSON.parse(await owner.sql(query));
+  expect(manifest.beliefRevisions).toEqual(
+    await json(`SELECT coalesce(jsonb_agg(jsonb_build_object('actorId', actor_id, 'beliefs', beliefs)
+                    ORDER BY actor_id COLLATE "C"), '[]')
+                  FROM (SELECT actor_id, jsonb_agg(jsonb_build_object('beliefId', belief_id,
+                          'revision', revision::text) ORDER BY belief_id COLLATE "C") AS beliefs
+                          FROM clockgrove.actor_beliefs WHERE timeline_id = '${timeline}'
+                         GROUP BY actor_id) AS actor`),
+  );
+  expect(manifest.beliefRevisions.length).toBeGreaterThan(0);
+  const heads = manifest.partitionHeads.map((head) => head.partitionId);
+  expect(heads).toEqual(
+    await json(`SELECT jsonb_agg(partition_id ORDER BY partition_id COLLATE "C")
+                  FROM clockgrove.partition_states WHERE timeline_id = '${timeline}'`),
+  );
+  const cursors = await json(
+    `SELECT coalesce(jsonb_object_agg(partition_id, covered_sequence::text), '{}')
+       FROM clockgrove.perception_cursors WHERE timeline_id = '${timeline}'`,
+  );
+  expect(manifest.perceptionCursors).toEqual(
+    heads.map((partitionId) => ({ partitionId, coveredSequence: cursors[partitionId] ?? null })),
+  );
+  expect(manifest.perceptionCursors.some((cursor) => cursor.coveredSequence !== null)).toBe(true);
+  expect(manifest.pack).toEqual(
+    await json(`SELECT jsonb_build_object('packId', pack_id, 'packVersion', pack_version,
+                  'contentHash', content_hash) FROM clockgrove_birth.pack_installations`),
+  );
+  expect(manifest.policyVersions.clockPolicies).toEqual(
+    heads.map((partitionId) => ({ partitionId, version: "0" })),
+  );
+  expect(manifest.policyVersions.compatibility).not.toEqual({});
+  // The world owner's hydrated state, not the fork's read, gives random state and schedules.
+  const { partition } = await inspectNativeWorldOwner(owner);
+  const random = restoreNamedRandomState(partition.document.randomState);
+  expect(manifest.randomState.find((item) => item.partitionId === partition.partitionId)).toEqual({
+    partitionId: partition.partitionId,
+    streams: Object.values(random)
+      .sort((left, right) => (left.name < right.name ? -1 : 1))
+      .map((stream) => ({
+        name: stream.name,
+        algorithm: stream.algorithm.algorithm,
+        algorithmVersion: stream.algorithm.version.toString(),
+        state: stream.state.map((word) => word.toString()),
+        draws: stream.draws.toString(),
+      })),
+  });
+  expect(manifest.scheduleHashes).toContainEqual({
+    partitionId: partition.partitionId,
+    schedulesHash: sha256Hex(canonicalBytes(partition.document.schedules)),
+  });
+  // One base snapshot per head, each a stored snapshot of that head's committed state.
+  expect(
+    manifest.baseSnapshots.map(
+      ({ partitionId, snapshotId, artifactId, coveredPartitionSequence, stateHash }) => ({
+        partitionId,
+        snapshotId,
+        artifactId,
+        coveredPartitionSequence,
+        stateHash,
+      }),
+    ),
+  ).toEqual(
+    await json(`SELECT jsonb_agg(jsonb_build_object('partitionId', snapshot.partition_id,
+                    'snapshotId', snapshot.snapshot_id, 'artifactId', snapshot.artifact_id,
+                    'coveredPartitionSequence', snapshot.covered_partition_sequence::text,
+                    'stateHash', snapshot.state_hash) ORDER BY snapshot.partition_id COLLATE "C")
+                  FROM clockgrove.snapshots AS snapshot
+                  JOIN clockgrove.partition_states AS state USING (tenant_id, world_id, timeline_id, partition_id)
+                 WHERE snapshot.timeline_id = '${timeline}'
+                   AND snapshot.covered_partition_sequence = state.covered_head_sequence
+                   AND snapshot.state_hash = state.state_hash`),
+  );
+}
+
 fixtureIt(
   "derives the same manifest and hash from the same live state, and leaves live unchanged",
   async () => {
@@ -137,6 +237,7 @@ fixtureIt(
         expect(await live()).toBe(before);
         expect(forked.manifestHash).toBe(sha256Hex(canonicalBytes(forked.manifest)));
         expect(forked.manifest.cognitiveHeads.length).toBeGreaterThan(0);
+        await matchesLive(owner, forked.manifest);
         return owner.sql(
           "SELECT manifest::text || ' ' || manifest_hash FROM clockgrove.fork_manifests WHERE fork_request_id = 'fork-determinism'",
         );
@@ -280,6 +381,84 @@ fixtureIt(
       }
       expect(await receipt(owner, "fork-limit-over")).toBe("rejected/branch_limit");
       expect(await branches(owner)).toBe("8");
+    });
+  },
+  240_000,
+);
+
+fixtureIt(
+  "abandons the barrier at the bound the timeline policy declares, counting every wait from the first lock",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      await walk(owner, "b1", "fixture.keeper", 9_000n);
+      await settle(owner);
+      const { clockPolicy } = (await inspectNativeWorldOwner(owner)).partition;
+      if (clockPolicy === undefined) throw new Error("the fixture world has a clock policy");
+      const declared = await owner.submit({
+        ...advanceCommand(owner.world, "fork-bound", 0n, null),
+        type: "SetClockPolicy",
+        payload: {
+          schemaVersion: 1,
+          simulationMillisecondsPerWallMillisecond:
+            clockPolicy.simulationMillisecondsPerWallMillisecond,
+          catchUpCapMs: clockPolicy.catchUpCapMs,
+          forkPauseBoundMs: 1_000,
+        },
+      });
+      expect(declared.status).toBe(200);
+      expect((await inspectNativeWorldOwner(owner)).partition.clockPolicy?.forkPauseBoundMs).toBe(
+        1_000,
+      );
+      // The heads are free after 800 ms and the cursors 700 ms later: each wait is under the
+      // bound, but together they hold live past it, so the barrier is abandoned at 1,000 ms.
+      const elapsed = await owner.withSqlClient((heads) =>
+        owner.withSqlClient(async (cursors) => {
+          await heads.query("BEGIN");
+          await heads.query(
+            "SELECT partition_id FROM clockgrove.timeline_partitions WHERE timeline_id = $1 FOR UPDATE",
+            [owner.scope.timelineId],
+          );
+          await cursors.query("BEGIN");
+          await cursors.query(
+            "SELECT partition_id FROM clockgrove.perception_cursors WHERE timeline_id = $1 FOR UPDATE",
+            [owner.scope.timelineId],
+          );
+          const release = async (client: typeof heads, ms: number) => {
+            await new Promise((resolve) => setTimeout(resolve, ms));
+            await client.query("ROLLBACK");
+          };
+          const started = Date.now();
+          const outcome = fork(owner, "fork-deadline").then(
+            () => "forked",
+            (error: unknown) => error,
+          );
+          const refusedAt = outcome.then(() => Date.now() - started);
+          await Promise.all([release(heads, 800), release(cursors, 1_500)]);
+          expect(await outcome).toMatchObject(refused("fork_barrier_timeout"));
+          return refusedAt;
+        }),
+      );
+      expect(elapsed).toBeGreaterThanOrEqual(950);
+      expect(elapsed).toBeLessThan(1_450);
+      expect(await receipt(owner, "fork-deadline")).toBe("rejected/fork_barrier_timeout");
+      expect(
+        await branches(
+          owner,
+          `timeline_id = '${branchTimelineId(request(owner, "fork-deadline"))}'`,
+        ),
+      ).toBe("0");
+      // Uncontended, the fork completes under the declared bound.
+      await fork(owner, "fork-declared");
+      expect(
+        await owner.sql(
+          "SELECT barrier_pause_ms <= 1000 FROM clockgrove.fork_manifests WHERE fork_request_id = 'fork-declared'",
+        ),
+      ).toBe("t");
+      // A ceiling without private_cognition never forks, and records nothing.
+      await expect(fork(owner, "fork-ceiling", undefined, ["public_scene"])).rejects.toMatchObject({
+        name: "AuthorizationRefusedError",
+      });
+      expect(await receipt(owner, "fork-ceiling")).toBe("");
     });
   },
   240_000,

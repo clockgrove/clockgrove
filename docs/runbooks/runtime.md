@@ -74,7 +74,9 @@ controls (`PauseWorld`, `ResumeWorld`, `SetClockPolicy`) require `runtime:world-
 `runtime:world-command` alone cannot pause or re-speed a world. Grant `runtime:world-clock` in the
 member's `clockgrove.world_memberships.grants` to allow clock control. A surface repair
 (`surface.repair`) likewise requires `runtime:world-repair`, the world owner's right to clean or
-repair a zone. Workspace
+repair a zone. Forking the live timeline into a branch ([timelines](../protocols/timelines.md))
+requires `runtime:world-author` and a `private_cognition` ceiling; it is an explicit grant, never an
+owner default, and an operator adds it to `clockgrove.world_memberships.grants` the same way. Workspace
 administration, `runtime:no-op` and caller authority fields cannot substitute. Authenticated tenant
 members receive `409 world_not_ready` before readiness without projection or execution. Unauthenticated
 callers and principals outside the tenant cannot discover readiness or world data through this endpoint.

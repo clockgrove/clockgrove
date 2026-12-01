@@ -36,6 +36,8 @@ export type ClockCommand =
       schemaVersion: 1;
       simulationMillisecondsPerWallMillisecond: number;
       catchUpCapMs: bigint;
+      /** Declares the policy's fork pause bound; absent keeps the bound the policy holds. */
+      forkPauseBoundMs?: number;
     }>;
 
 export function isClockCommand(type: string): boolean {
@@ -58,7 +60,12 @@ export function decodeClockCommand(type: string, payload: unknown): ClockCommand
   }
   const keys =
     type === "SetClockPolicy"
-      ? ["schemaVersion", "simulationMillisecondsPerWallMillisecond", "catchUpCapMs"]
+      ? [
+          "schemaVersion",
+          "simulationMillisecondsPerWallMillisecond",
+          "catchUpCapMs",
+          "forkPauseBoundMs",
+        ]
       : ["schemaVersion"];
   if (Object.keys(payload).some((key) => !keys.includes(key))) {
     throw new ContractDecodeError("payload", "unknown clock control field");
@@ -87,12 +94,29 @@ export function decodeClockCommand(type: string, payload: unknown): ClockCommand
       "expected positive signed-64-bit simulation milliseconds",
     );
   }
+  const forkPauseBound = "forkPauseBoundMs" in payload ? payload.forkPauseBoundMs : undefined;
+  if ("forkPauseBoundMs" in payload && !isForkPauseBound(forkPauseBound)) {
+    throw new ContractDecodeError(
+      "payload.forkPauseBoundMs",
+      `expected integer from 1 through ${DEFAULT_FORK_PAUSE_BOUND_MS}`,
+    );
+  }
   return {
     type: "SetClockPolicy",
     schemaVersion: 1,
     simulationMillisecondsPerWallMillisecond: payload.simulationMillisecondsPerWallMillisecond,
     catchUpCapMs: payload.catchUpCapMs,
+    ...(isForkPauseBound(forkPauseBound) ? { forkPauseBoundMs: forkPauseBound } : {}),
   };
+}
+
+function isForkPauseBound(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value <= DEFAULT_FORK_PAUSE_BOUND_MS
+  );
 }
 
 /** Stored policy decoding errors must be mapped to journal integrity failures by the store. */
@@ -127,16 +151,10 @@ export function decodeTimelineClockPolicy(value: unknown): TimelineClockPolicy {
     throw new ContractDecodeError("clockPolicy", "invalid timeline policy fields");
   }
   const forkPauseBound = "forkPauseBoundMs" in value ? value.forkPauseBoundMs : undefined;
-  if (
-    "forkPauseBoundMs" in value &&
-    (typeof forkPauseBound !== "number" ||
-      !Number.isSafeInteger(forkPauseBound) ||
-      forkPauseBound < 1 ||
-      forkPauseBound > DEFAULT_FORK_PAUSE_BOUND_MS)
-  ) {
+  if ("forkPauseBoundMs" in value && !isForkPauseBound(forkPauseBound)) {
     throw new ContractDecodeError(
       "clockPolicy.forkPauseBoundMs",
-      "expected integer from 1 through 2000",
+      `expected integer from 1 through ${DEFAULT_FORK_PAUSE_BOUND_MS}`,
     );
   }
   const control = decodeClockCommand("SetClockPolicy", {
@@ -248,6 +266,9 @@ export function transitionTimelineClockPolicy(
           simulationMillisecondsPerWallMillisecond:
             command.simulationMillisecondsPerWallMillisecond,
           catchUpCapMs: command.catchUpCapMs,
+          ...(command.forkPauseBoundMs === undefined
+            ? {}
+            : { forkPauseBoundMs: command.forkPauseBoundMs }),
         }
       : {}),
   };

@@ -83,7 +83,10 @@ The cap does not bound the committed physical `simulationTime` delta. Viewer pre
 change speed.
 
 The policy fields are `schemaVersion`, `version`, `running`, `simulationAnchor`, `wallAnchor`,
-`simulationMillisecondsPerWallMillisecond` and `catchUpCapMs`. Anchors and cap use bigint
+`simulationMillisecondsPerWallMillisecond`, `catchUpCapMs` and the optional `forkPauseBoundMs`
+(an integer from 1 through 2,000: the longest a fork's barrier may pause this timeline,
+[timelines](timelines.md); absent means 2,000). `SetClockPolicy` may carry `forkPauseBoundMs` to
+declare it; without it the policy keeps the bound it holds. Anchors and cap use bigint
 milliseconds; `wallAnchor` is server Unix time. The uncapped earned target while running is
 `simulationAnchor + max(0, now - wallAnchor) * simulationMillisecondsPerWallMillisecond`.
 An autonomous activation accumulates admission up to that earned target. New physical commands

@@ -175,8 +175,11 @@ CREATE TRIGGER timelines_branch_limit BEFORE INSERT OR UPDATE OF kind, state ON 
   FOR EACH ROW WHEN (NEW.kind = 'branch' AND NEW.state <> 'archived')
   EXECUTE FUNCTION clockgrove.limit_branches();
 
--- A fork's barrier holds each perception cursor of the live timeline so no perception pass commits
--- while it reads the cut. A row lock needs the UPDATE policies, which 0091 gives only to the world's
+-- A fork's barrier holds each existing perception cursor of the live timeline, so a perception pass
+-- that moves a cursor waits for it. The cut's consistency does not rest on this lock: the cut is read
+-- in one statement, one snapshot. A partition's first pass (which inserts its cursor) and an episode
+-- proposal (which writes no cursor) can still commit cognition during the pause; whatever commits
+-- after the snapshot is outside the cut. A row lock needs the UPDATE policies, which 0091 gives only to the world's
 -- system principal, so the lock is taken here, as the owner, for a session that can read the cursors
 -- (its tenant and a private_cognition ceiling). It locks and returns the partition IDs; it moves none.
 CREATE FUNCTION clockgrove.lock_perception_cursors(p_tenant text, p_timeline text)
