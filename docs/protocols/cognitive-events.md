@@ -101,7 +101,7 @@ A valid episode of an experience the actor already remembers (the same ID, or th
 
 ### Rebuild
 
-`rebuildActorCognition` (`packages/application/src/world-perception.ts`) replays a partition's journal from its birth through a sequence, such as the perception cursor, through the same fold, and answers one actor's perceptions and episodes in recorded order with `cognitionHash`, the SHA-256 of the canonical `[eventId, payloadHash]` list. It equals the hash of the actor's stored stream.
+`rebuildActorCognition` (`packages/application/src/world-perception.ts`) replays a partition's journal from its birth through a sequence, such as the perception cursor, through the same fold, and answers one actor's perceptions, episodes and, given the world's belief policy, belief revisions in recorded order with `cognitionHash`, the SHA-256 of the canonical `[eventId, payloadHash]` list. It equals the hash of the actor's stored stream.
 
 ## BeliefRevised body (version 2)
 
@@ -126,7 +126,13 @@ Both IDs derive from world-scoped inputs, as perception and episode IDs do (they
 
 `decodeBeliefRevised` decodes it; a malformed version-2 body is refused as `cognitive-provenance-missing`. Version-1 rows, which carry only `beliefId` and provenance, stay readable, as version-1 `PerceptionRecorded` rows did after migration 0091. They are never given to a decision.
 
-Writing version-2 rows to PostgreSQL belongs to the storage Objective. Until then no `BeliefRevised` can be appended through the cognitive journal: the event registry holds it at version 2 only, so `verifyCognitiveEvents` refuses a version-1 draft as `unknown-event-version`, and the schema-version check constraint from migration 0093 refuses a version-2 row. Version 1 is read-only from here. Nothing writes `BeliefRevised` before the storage Objective.
+### Recording revisions (issue 498)
+
+The world's perception pass writes version-2 rows. After a command commits, the pass revises the beliefs its episodes bear on (`reviseWorldBeliefs`, [beliefs](../../packages/kernel/docs/beliefs.md#the-fold)) against the stored history of those beliefs. It records the revisions with the batch's perceptions and episodes in one transaction, under the one perception cursor. A failed pass leaves all three unwritten and the cursor where it was. The command gives the pass its episodes with the holder each one is about, read from the world as it stood after the episode's event. A recovery page replays the gap from the cursor through `foldWorldCognition`.
+
+Migration 0095 admits a `BeliefRevised` row (version 2 only) under `cognitive_event_belief_reviser`, which follows 0091's perceiver policy. Its writer is the world's system principal `system:world:<world>`, as the session's own principal, citing the allowed command of that world and timeline that wrote the source event. `cognitive_event_writer` no longer admits any `BeliefRevised`, and the generic cognitive append refuses one before any transaction with `BeliefRouteError` (code `belief-route`).
+
+Each revision also moves its belief's row in the current-belief projection `clockgrove.actor_beliefs`: one row per actor and belief, holding its latest revision, event ID, confidence, status and payload. Its policies admit a row only from the same principal and only beside its own revision, inserted by the same transaction, with the same revision and payload. A trigger keeps the key fixed and lets the revision only move forward. No row is deleted. The projection can be rebuilt from the journal by taking each belief's highest revision. A version-1 row, and a world with no projection rows, mean no learned beliefs; nothing is backfilled.
 
 ## Storage: the actor's cognitive stream
 

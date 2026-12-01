@@ -81,6 +81,19 @@ function decode(row: Row): StoredCognitiveEvent {
 }
 
 /**
+ * A `BeliefRevised` offered to the generic cognitive append, code `belief-route`: a revision is
+ * written only by the world's perception pass (`PostgreSqlPerceptionStore`), with its current-belief
+ * row, as the world's system principal (migration 0095).
+ */
+export class BeliefRouteError extends Error {
+  readonly code = "belief-route";
+  constructor() {
+    super("belief revisions are written only by the perception pass");
+    this.name = "BeliefRouteError";
+  }
+}
+
+/**
  * The private cognitive journal over `clockgrove.cognitive_events` (migration 0088): append-only
  * streams per actor, written and read under RLS in the caller's authorized transaction. Only opaque
  * IDs leave this class; payloads are never logged.
@@ -92,7 +105,8 @@ export class PostgreSqlCognitiveJournal {
    * Appends the batch at each actor's next sequence, all or nothing; a refused batch opens no
    * transaction. A version-2 `EpisodeRecorded` is refused here (`EpisodeRefusedError`, code
    * `episode-route`): an episode is written only through `PostgreSqlPerceptionStore`, which validates
-   * it against the perceptions its actor holds and links a repeated experience to the first.
+   * it against the perceptions its actor holds and links a repeated experience to the first. A
+   * `BeliefRevised` of any version is refused too (`BeliefRouteError`).
    */
   async append(
     authorization: RuntimeAuthorizationContext,
@@ -108,6 +122,7 @@ export class PostgreSqlCognitiveJournal {
       )
     )
       throw new EpisodeRefusedError("episode-route");
+    if (drafts.some((draft) => draft.type === "BeliefRevised")) throw new BeliefRouteError();
     verifyCognitiveEvents(drafts, JOURNAL_EVENT_REGISTRY);
     return withClientTransaction(this.client, { authorization }, async () => {
       const appended: AppendedCognitiveEvent[] = [];

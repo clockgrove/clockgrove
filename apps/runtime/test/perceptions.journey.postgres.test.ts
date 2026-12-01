@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import {
+  beliefPolicyOf,
   computePayloadHash,
   EpisodeRefusedError,
   JOURNAL_EVENT_REGISTRY,
@@ -515,11 +516,84 @@ fixtureIt(
         ),
       ).toBe("true/0/true");
 
-      // A second proposal for the same experience, as stored or under another ID, links to the first.
+      // Issue 498: the meal's episode revises the keeper's belief that the dish relieves its hunger:
+      // revision 1, schema 2, written by the world's system principal citing the meal's command, with
+      // its one current-belief row, in the pass that recorded the episode.
+      const [episode] = episodes as { episodeId: string }[];
+      const belief = (where: string) =>
+        owner.sql(
+          `SELECT coalesce(json_agg(json_build_object('eventId', event_id, 'version', schema_version,
+              'principal', principal_id, 'command', command_id, 'payload', payload) ORDER BY actor_sequence), '[]')
+             FROM clockgrove.cognitive_events
+            WHERE actor_id = '${KEEPER}' AND event_type = 'BeliefRevised' AND ${where}`,
+        );
+      const [formed] = JSON.parse(await belief(`payload->>'episodeId' = '${episode?.episodeId}'`));
+      const mealCommand = await owner.sql(
+        `SELECT command_id FROM clockgrove.events WHERE event_id = '${source}'`,
+      );
+      expect(formed).toEqual({
+        eventId: expect.stringMatching(/^belief-revision:[0-9a-f]{64}$/u),
+        version: 2,
+        principal: `system:world:${owner.scope.worldId}`,
+        command: mealCommand,
+        payload: expect.objectContaining({
+          beliefId: expect.stringMatching(/^belief:[0-9a-f]{64}$/u),
+          proposition: {
+            subject: "fixture.snack-dish",
+            relation: "relieves-hunger",
+            object: KEEPER,
+          },
+          revision: 1,
+          previousRevisionId: null,
+          confidence: 7500,
+          status: "active",
+          evidence: "supports",
+          episodeId: episode?.episodeId,
+        }),
+      });
+      // The projection holds each belief's latest revision, equal to its journal row.
+      const projected = () =>
+        owner.sql(
+          `SELECT string_agg(b.belief_id || '@' || b.revision || '/' || b.principal_id || '/'
+                    || (b.payload = e.payload AND b.confidence = (e.payload->>'confidence')::int), ' ' ORDER BY b.belief_id)
+             FROM clockgrove.actor_beliefs b JOIN clockgrove.cognitive_events e ON e.event_id = b.revision_event_id
+            WHERE b.actor_id = '${KEEPER}'
+              AND b.revision = (SELECT max((r.payload->>'revision')::int) FROM clockgrove.cognitive_events r
+                                 WHERE r.event_type = 'BeliefRevised' AND r.payload->>'beliefId' = b.belief_id)`,
+        );
+      const latest = await projected();
+      expect(latest).toContain(`${formed.payload.beliefId}@`);
+      expect(latest).toMatch(
+        new RegExp(`^(\\S+@\\d+/system:world:${owner.scope.worldId}/true ?)+$`, "u"),
+      );
+      expect(
+        await owner.sql(
+          `SELECT (SELECT count(*) FROM clockgrove.actor_beliefs) || '/' || count(DISTINCT payload->>'beliefId')
+             FROM clockgrove.cognitive_events WHERE event_type = 'BeliefRevised'`,
+        ),
+      ).toMatch(/^(\d+)\/\1$/u);
+
+      // The meal's batch delivered again at the cursor, and late behind it: the same revisions with
+      // the same IDs, the same projection, and each actor's sequence still contiguous from 1.
       const { scope, authorization } = await worldWriter(owner);
       const client = connect(owner.fixture.environment);
       try {
         const store = new PostgreSqlPerceptionStore(client);
+        const stable = await fingerprint(owner);
+        const batch = await storedDrafts(owner, `command_id = '${mealCommand}'`);
+        expect(batch.some(({ draft }) => draft.type === "BeliefRevised")).toBe(true);
+        const cursor = BigInt(
+          await owner.sql("SELECT covered_sequence FROM clockgrove.perception_cursors"),
+        );
+        expect(await store.record(authorization, scope, 0n, 1n, batch)).toBe("moved");
+        expect(await store.record(authorization, scope, cursor, cursor, batch.reverse())).toBe(
+          "recorded",
+        );
+        expect(await fingerprint(owner)).toBe(stable);
+        expect(stable).toMatch(/^\d+\/\w+\/\d+\/true\/\d+$/u);
+        expect(await projected()).toBe(latest);
+
+        // A second proposal for the same experience, as stored or under another ID, links to the first.
         const [stored] = await storedDrafts(
           owner,
           `event_type = 'EpisodeRecorded' AND payload->>'sourceEventId' = '${source}'`,
@@ -546,12 +620,13 @@ fixtureIt(
 );
 
 fixtureIt(
-  "rebuilds the keeper's perceptions and episodes from the journal as they were recorded live",
+  "rebuilds the keeper's perceptions, episodes and beliefs from the journal as they were recorded live",
   async () => {
     await withNativeWorldOwner(async (owner) => {
       const { scope, authorization } = await worldWriter(owner);
       const live = (await storedDrafts(owner, `actor_id = '${KEEPER}'`)).map(({ draft }) => draft);
       expect(live.filter((draft) => draft.type === "EpisodeRecorded").length).toBeGreaterThan(0);
+      expect(live.filter((draft) => draft.type === "BeliefRevised").length).toBeGreaterThan(0);
       const [first] = live;
       if (first === undefined) throw new Error("keeper perceived nothing");
       const declared = (first.payload.provenance as { policyVersion: string }).policyVersion;
@@ -572,6 +647,21 @@ fixtureIt(
         },
       ]);
       if (policy === undefined) throw new Error("perception policy missing");
+      const beliefs = beliefPolicyOf([
+        {
+          id: "fixture.belief",
+          version: 1,
+          value: JSON.parse(
+            await readFile(
+              new URL(
+                "../../../worlds/fixture/reference/resources/policies/belief.json",
+                import.meta.url,
+              ),
+              "utf8",
+            ),
+          ),
+        },
+      ]);
       const client = connect(owner.fixture.environment);
       try {
         const rebuilt = await rebuildActorCognition(
@@ -590,6 +680,7 @@ fixtureIt(
               JOURNAL_EVENT_REGISTRY,
             ),
           },
+          beliefs,
         );
         const shape = (draft: CognitiveEventDraft) => [
           draft.eventId,

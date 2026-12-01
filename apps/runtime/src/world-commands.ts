@@ -2,6 +2,8 @@ import {
   AuthorizationRefusedError,
   advanceDueWork,
   allowDecision,
+  type BeliefPolicy,
+  beliefPolicyOf,
   CanonicalNodeError,
   type CatchUpWorkflowEnvelope,
   type CatchUpWorkflowOperation,
@@ -933,6 +935,7 @@ export class PostgreSqlCommandOwner {
       | Promise<{
           pack: WorldBehaviorPack;
           perception: WorldPerceptionPolicy | undefined;
+          beliefs: BeliefPolicy | undefined;
         }>
       | undefined;
     const read = () => {
@@ -941,7 +944,10 @@ export class PostgreSqlCommandOwner {
     };
     return {
       behavior: { behaviorFor: async () => (await read()).pack },
-      perception: { policyFor: async () => (await read()).perception },
+      perception: {
+        policyFor: async () => (await read()).perception,
+        beliefPolicyFor: async () => (await read()).beliefs,
+      },
     };
   }
   async behavior(
@@ -976,15 +982,18 @@ export class PostgreSqlCommandOwner {
       policy: decoded.policy,
     } as WorldBehaviorPack;
     validateWorldBehaviorPack(pack);
+    const resources = policyResources.map((resource, index) => ({
+      id: resource.id,
+      version: resource.version,
+      value: policies[index],
+    }));
+    const perception = perceptionPolicyOf(resources);
+    // A world learns only when it declares cognitive actors, as the scenario runner does; then its
+    // one belief policy, or the default (issue 485).
     return {
       pack,
-      perception: perceptionPolicyOf(
-        policyResources.map((resource, index) => ({
-          id: resource.id,
-          version: resource.version,
-          value: policies[index],
-        })),
-      ),
+      perception,
+      beliefs: perception === undefined ? undefined : beliefPolicyOf(resources),
     };
   }
 }
