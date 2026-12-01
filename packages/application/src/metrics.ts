@@ -5,6 +5,7 @@ import { isTrustedId } from "./authority-decision.js";
 import type { JournalRevisionConflictKind } from "./journal.js";
 import type { PartitionIntegrityCheck, RuntimeFailureClass } from "./logging.js";
 import { isClockCommand } from "./timeline-clock.js";
+import type { LearnedReadFailure } from "./world-command.js";
 
 const COMMAND_FAMILIES = ["world", "clock", "autonomous"] as const;
 const CONFLICT_KINDS = [
@@ -45,6 +46,11 @@ export const RUNTIME_METRIC_LABELS = {
     "catching_up",
   ] as const satisfies readonly RuntimeFailureClass[],
   autonomous_conflicts: CONFLICT_KINDS,
+  /** A command that asked for learned cognition and read none: its decisions read as if unlearned. */
+  learned_read_failures: [
+    "malformed-row",
+    "fold-refused",
+  ] as const satisfies readonly LearnedReadFailure[],
   dispatch_backlog_age_ms: QUEUE_CHANNELS,
   replay_events_per_second: ["birth", "snapshot"],
   replay_mismatches: ["exact", "diagnostic"],

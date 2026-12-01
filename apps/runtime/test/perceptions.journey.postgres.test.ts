@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import {
   beliefPolicyOf,
   computePayloadHash,
+  decodeCanonicalNode,
   EpisodeRefusedError,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
@@ -14,7 +15,9 @@ import {
   decodeConversationSession,
   decodeOpaqueId,
   decodePrivacyCeiling,
+  decodeRecordedWhy,
 } from "@clockgrove/contracts";
+import type { DecisionTrace } from "@clockgrove/domain";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import {
   PostgreSqlArtifactStore,
@@ -697,6 +700,161 @@ fixtureIt(
       } finally {
         await client.close();
       }
+    });
+  },
+  240_000,
+);
+
+// Issue 498 part 2: a routine decision reads its actor's current beliefs as recorded when its
+// command starts, and records exactly which revisions it read, even while the pass lags behind.
+fixtureIt(
+  "records the belief revision a decision read while the pass lagged, as the why trace names it",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      const held = JSON.parse(
+        await owner.sql(
+          `SELECT json_build_object('beliefId', belief_id, 'revision', revision, 'confidence', confidence,
+              'at', payload->>'simulationTime')
+             FROM clockgrove.actor_beliefs
+            WHERE actor_id = '${KEEPER}' AND payload->'proposition'->>'subject' = 'fixture.snack-dish'`,
+        ),
+      ) as { beliefId: string; revision: number; confidence: number; at: string };
+      const ref = `learned:${held.beliefId}@${held.revision}`;
+      const fault = (on: boolean) =>
+        owner.request(`/scene/perception-fault?${query(owner)}&on=${on}`, null);
+      const cursor = () => owner.sql("SELECT covered_sequence FROM clockgrove.perception_cursors");
+      const meals = () =>
+        owner.sql(
+          `SELECT count(*) FROM clockgrove.events WHERE event_type = 'resource.consumed'
+              AND payload->>'kernelEvent' LIKE '%["consumerId", ["string", "${KEEPER}"]]%'
+              AND payload->>'kernelEvent' LIKE '%["objectId", ["string", "fixture.snack-dish"]]%'`,
+        );
+      // The pass fails from here on: the keeper eats again, and a later decision of the keeper's
+      // reads the belief as last recorded, though the meal that would revise it is committed.
+      await fault(true);
+      const lagging = await cursor();
+      const before = await meals();
+      let at = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
+      let ate: number | undefined;
+      let read: { commandId: string; draftIndex: number; document: string } | undefined;
+      for (let step = 0; read === undefined && step < 40; step += 1) {
+        at += 21_600_000n;
+        const commandId = `lag-${step}`;
+        expect((await owner.submit(advanceCommand(owner.world, commandId, at, null))).status).toBe(
+          200,
+        );
+        await settle(owner);
+        if (ate === undefined) {
+          if ((await meals()) !== before) ate = step;
+          continue;
+        }
+        [read] = JSON.parse(
+          await owner.sql(
+            `SELECT coalesce(json_agg(json_build_object('commandId', command_id, 'draftIndex', draft_index,
+                'document', document) ORDER BY draft_index), '[]')
+               FROM clockgrove.decision_cognition_reads
+              WHERE command_id = '${commandId}' AND object_id = '${KEEPER}'
+                AND document::text LIKE '%${ref}%'`,
+          ),
+        ).map((row: { commandId: string; draftIndex: number; document: unknown }) => ({
+          ...row,
+          document: JSON.stringify(row.document),
+        }));
+      }
+      if (read === undefined) throw new Error("no lagging decision read the keeper's belief");
+      expect(await cursor()).toBe(lagging);
+      // The record names the revision the decision read, with the value it read.
+      const record = decodeCanonicalNode(JSON.parse(read.document)) as {
+        objectId: string;
+        inputRevision: bigint;
+        simulationTime: bigint;
+        reads: { ref: string }[];
+      };
+      expect(record.reads).toContainEqual({
+        ref,
+        kind: "belief",
+        targetObjectId: "fixture.snack-dish",
+        value: held.confidence,
+        effectiveAt: BigInt(held.at),
+      });
+      // The receipt's trace names exactly the refs the record holds, and the why trace is that draft.
+      const drafts = decodeCanonicalNode(
+        JSON.parse(
+          await owner.sql(
+            `SELECT result->'projectionDelta'->'decisionTraces'->'drafts' FROM clockgrove.command_receipts
+              WHERE command_id = '${read.commandId}'`,
+          ),
+        ),
+      ) as readonly { decision: DecisionTrace }[];
+      const decision = drafts[read.draftIndex]?.decision;
+      expect([...(decision?.beliefRefs ?? []), ...(decision?.memoryRefs ?? [])].sort()).toEqual(
+        record.reads.map((entry) => entry.ref),
+      );
+      const why = await owner.request("/v1/runtime/why", {
+        version: 1,
+        ...owner.scope,
+        commandId: read.commandId,
+      });
+      expect(why).toMatchObject({ status: 200 });
+      expect(decodeRecordedWhy(why.body).traces.drafts[read.draftIndex]).toMatchObject({
+        draftIndex: read.draftIndex,
+        objectId: record.objectId,
+        inputRevision: record.inputRevision.toString(),
+        simulationTime: record.simulationTime.toString(),
+      });
+
+      // Recovered: the meal of the gap revises the belief once, and the lagging record stands.
+      await fault(false);
+      at += 60_000n;
+      expect((await owner.submit(advanceCommand(owner.world, "lag-done", at, null))).status).toBe(
+        200,
+      );
+      await settle(owner);
+      expect(
+        await owner.sql(
+          `SELECT (SELECT revision FROM clockgrove.actor_beliefs WHERE belief_id = '${held.beliefId}') > ${held.revision}
+             AND count(*) = count(DISTINCT payload->>'revision')
+             AND count(*) = max((payload->>'revision')::int)
+             FROM clockgrove.cognitive_events
+            WHERE event_type = 'BeliefRevised' AND payload->>'beliefId' = '${held.beliefId}'`,
+        ),
+      ).toBe("t");
+      expect(
+        await owner.sql(
+          `SELECT count(*) FROM clockgrove.decision_cognition_reads
+            WHERE command_id = '${read.commandId}' AND draft_index = ${read.draftIndex}
+              AND document::text LIKE '%${ref}%'`,
+        ),
+      ).toBe("1");
+
+      // A learned row that does not decode never stops the physical world: the command commits,
+      // and its decisions read no learned cognition. The row is put back afterwards.
+      const corrupt = `{"corrupt": "${held.beliefId}"}`;
+      const original = await owner.sql(
+        `SELECT payload::text FROM clockgrove.actor_beliefs WHERE belief_id = '${held.beliefId}'`,
+      );
+      const replace = (from: string, to: string) =>
+        owner.sql(
+          `SET session_replication_role = replica;
+           UPDATE clockgrove.actor_beliefs SET payload = $json$${to}$json$::jsonb
+            WHERE belief_id = '${held.beliefId}' AND payload = $json$${from}$json$::jsonb;
+           RESET session_replication_role;`,
+        );
+      await replace(original, corrupt);
+      const physical = await revision(owner);
+      at += 21_600_000n;
+      expect(
+        (await owner.submit(advanceCommand(owner.world, "lag-corrupt", at, null))).status,
+      ).toBe(200);
+      expect(await revision(owner)).toBeGreaterThan(physical);
+      expect(
+        await owner.sql(
+          `SELECT count(*) FROM clockgrove.decision_cognition_reads
+            WHERE command_id = 'lag-corrupt' AND document::text LIKE '%learned:%'`,
+        ),
+      ).toBe("0");
+      await settle(owner);
+      await replace(corrupt, original);
     });
   },
   240_000,

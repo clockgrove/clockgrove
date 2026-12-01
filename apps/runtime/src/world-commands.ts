@@ -72,7 +72,7 @@ import {
   PostgreSqlWorldOwnerReader,
   worldMode,
 } from "@clockgrove/persistence";
-import { BELIEF_POLICY_TYPE, decodeResource } from "@clockgrove/world-pack-sdk";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
 import { StoredRejectionError } from "./owners.js";
 import {
@@ -993,21 +993,17 @@ export class PostgreSqlCommandOwner {
 }
 
 /**
- * The belief policy a native world learns under: only a world that declares cognitive actors and a
- * `clockgrove.belief-policy` learns (issue 498: "a world that declares no belief policy records no
- * belief"). A perception-only world keeps its perceptions and episodes and records no revision.
+ * The belief policy a native world learns under, resolved as the scenario engine resolves it
+ * (`beliefPolicyOf`; owner decision on issue 498: learning is opt-out). A world that declares
+ * cognitive actors learns under its `clockgrove.belief-policy`, or `DEFAULT_BELIEF_POLICY` when it
+ * declares none; a policy that opts out turns learning off. A world with no perception policy, such
+ * as the playground, has nothing to learn from and gets no policy: it records no belief.
  */
 export function worldBeliefPolicy(
   perception: WorldPerceptionPolicy | undefined,
   resources: readonly { readonly id: string; readonly version: number; readonly value: unknown }[],
 ): BeliefPolicy | undefined {
-  const declared = resources.some(
-    (resource) =>
-      typeof resource.value === "object" &&
-      resource.value !== null &&
-      (resource.value as { type?: unknown }).type === BELIEF_POLICY_TYPE,
-  );
-  return perception !== undefined && declared ? beliefPolicyOf(resources) : undefined;
+  return perception !== undefined ? beliefPolicyOf(resources) : undefined;
 }
 
 /**
