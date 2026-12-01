@@ -826,6 +826,35 @@ fixtureIt(
               AND document::text LIKE '%${ref}%'`,
         ),
       ).toBe("1");
+
+      // A learned row that does not decode never stops the physical world: the command commits,
+      // and its decisions read no learned cognition. The row is put back afterwards.
+      const corrupt = `{"corrupt": "${held.beliefId}"}`;
+      const original = await owner.sql(
+        `SELECT payload::text FROM clockgrove.actor_beliefs WHERE belief_id = '${held.beliefId}'`,
+      );
+      const replace = (from: string, to: string) =>
+        owner.sql(
+          `SET session_replication_role = replica;
+           UPDATE clockgrove.actor_beliefs SET payload = $json$${to}$json$::jsonb
+            WHERE belief_id = '${held.beliefId}' AND payload = $json$${from}$json$::jsonb;
+           RESET session_replication_role;`,
+        );
+      await replace(original, corrupt);
+      const physical = await revision(owner);
+      at += 21_600_000n;
+      expect(
+        (await owner.submit(advanceCommand(owner.world, "lag-corrupt", at, null))).status,
+      ).toBe(200);
+      expect(await revision(owner)).toBeGreaterThan(physical);
+      expect(
+        await owner.sql(
+          `SELECT count(*) FROM clockgrove.decision_cognition_reads
+            WHERE command_id = 'lag-corrupt' AND document::text LIKE '%learned:%'`,
+        ),
+      ).toBe("0");
+      await settle(owner);
+      await replace(corrupt, original);
     });
   },
   240_000,

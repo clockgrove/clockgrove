@@ -179,7 +179,17 @@ export interface WorldCommandAppend {
    * that declares perception. Nothing is written with the command: they are recorded after commit.
    */
   readonly perceptions?: WorldCommandPerceptions;
+  /**
+   * Why the command's decisions read no learned cognition although it asked for some: a learned row
+   * that did not decode, or a fold that refused what was read. The command commits as if its actors
+   * had learned nothing (issue 498: physical commands commit whatever the cognition path does), and
+   * the journal counts it as `learned_read_failures`. Absent when the read held.
+   */
+  readonly learnedReadFailure?: LearnedReadFailure;
 }
+
+/** Why a command that asked for learned cognition read none (`learned_read_failures`). */
+export type LearnedReadFailure = "malformed-row" | "fold-refused";
 
 /** Runs while the command's locks are held. It must be synchronous and pure: no I/O, no awaiting. */
 export type WorldCommandStep = (locked: LockedPartitionState) => WorldCommandAppend;
@@ -419,7 +429,11 @@ async function runWorldCommand(
         return runClock(journalRequest, request.clockCommand, request.trustedWallTime(), locked);
       }
       if (behavior === undefined) throw new TypeError("a denied command never runs the kernel");
-      return runKernel(
+      const folded: FoldedLearned =
+        learning === undefined || beliefs === undefined || locked.learned === undefined
+          ? {}
+          : foldLearned(learning.actorIds, locked.learned, beliefs);
+      const append = runKernel(
         journalRequest,
         behavior,
         kernel,
@@ -430,15 +444,11 @@ async function runWorldCommand(
           : beliefs === undefined
             ? { policy: perception }
             : { policy: perception, beliefs },
-        learning === undefined || beliefs === undefined || locked.learned === undefined
-          ? undefined
-          : worldLearnedCognition(
-              learning.actorIds,
-              locked.learned.beliefs,
-              locked.learned.episodes,
-              beliefs,
-            ),
+        folded.cognition,
       );
+      return folded.failure === undefined
+        ? append
+        : { ...append, learnedReadFailure: folded.failure };
     },
     learning,
   );
@@ -448,6 +458,28 @@ async function runWorldCommand(
     value: restoreWorldCommandValue(result.value),
     events: result.events,
   };
+}
+
+type FoldedLearned = Readonly<{ cognition?: LearnedCognition; failure?: LearnedReadFailure }>;
+
+/**
+ * Folds what the journal read into the kernel's learned input, as the scenario engine does. A fold
+ * that refuses the rows (two revisions of one belief, an entry the kernel would not admit) leaves the
+ * command's decisions with no learned cognition, never the command uncommitted.
+ */
+function foldLearned(
+  actorIds: readonly string[],
+  learned: StoredLearnedCognition,
+  policy: BeliefPolicy,
+): FoldedLearned {
+  try {
+    return {
+      cognition: worldLearnedCognition(actorIds, learned.beliefs, learned.episodes, policy),
+    };
+  } catch (error) {
+    if (error instanceof Error) return { failure: "fold-refused" };
+    throw error;
+  }
 }
 
 /** Restores typed clock metadata from the journal's JSON result without losing bigint values. */

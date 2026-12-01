@@ -6,6 +6,7 @@ import type {
   JournalExecuteRequest,
   JournalExecuteResult,
   JournalPostCommitNotifier,
+  LearnedReadFailure,
   LockedPartitionState,
   RuntimeMetrics,
   StoredLearnedCognition,
@@ -252,6 +253,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     let lockWaitMs: number | undefined;
     // What the step handed to `append_command`; unset when the command was already decided.
     let written: WorldCommandAppend | undefined;
+    let learnedFailure: LearnedReadFailure | undefined;
     const family = commandFamily(request.command);
     try {
       result = await withClientTransaction(this.client, {}, async () => {
@@ -381,12 +383,15 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   { ...key, worldId: request.command.target.worldId },
                   learners,
                 );
+          // A learned row that does not decode reads as no learned cognition: the command commits.
+          if (learned === "malformed-row") learnedFailure = learned;
           const stepStarted = Date.now();
           const stepped = step({
             ...locked,
             clockPolicy,
-            ...(learned === undefined ? {} : { learned }),
+            ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
           });
+          learnedFailure ??= stepped.learnedReadFailure;
           idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;
           if (stage === "after-kernel") throw new WorldCommandFaultInjectedError(stage);
           const reads = stepped.outcome === "committed" ? (stepped.cognitionReads ?? []) : [];
@@ -439,6 +444,14 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     });
     if (lockWaitMs !== undefined)
       recordMetric(this.metrics, { ...point, name: "lock_wait_ms", value: lockWaitMs });
+    if (learnedFailure !== undefined)
+      recordMetric(this.metrics, {
+        tenantId: point.tenantId,
+        worldId: point.worldId,
+        name: "learned_read_failures",
+        label: learnedFailure,
+        value: 1,
+      });
     if (written !== undefined) {
       // Rows `append_command` wrote, from the append in memory: the state document is the one
       // projection row (plan §7.1 amendment, issue 649), and schedules count completed plus new rows.
@@ -490,8 +503,10 @@ function dueLearners(locked: LockedPartitionState, actorIds: readonly string[]):
  * The learned cognition a command's decisions read, as recorded when it starts: one statement, under
  * the world owner's ceiling, inside the command's transaction. For each actor, its held current
  * beliefs (`clockgrove.actor_beliefs`, `active` or `weakened`, most confident first, then belief ID)
- * and its `direct` episodes (episode ID order), at most `LEARNED_READ_LIMIT` of each: the kernel
- * keeps at most that many entries per actor, highest value then ref, so no decision reads past them.
+ * and its `direct` episodes that give it an entry (labelled `direct`, its own, with another
+ * participant: the rows the fold turns into entries), in episode ID order, at most
+ * `LEARNED_READ_LIMIT` of each: the kernel keeps at most that many entries per actor, highest value
+ * then ref, so no decision reads past them. A row that does not decode reads as `malformed-row`.
  * Each reads its own index (`actor_beliefs_held`, `cognitive_events_direct_episodes`, migration 0095).
  * A version-1 `BeliefRevised` row has no projection row and a world without rows reads none.
  */
@@ -499,7 +514,7 @@ async function readLearnedCognition(
   client: PostgreSqlClient,
   key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
   actorIds: readonly string[],
-): Promise<StoredLearnedCognition> {
+): Promise<StoredLearnedCognition | "malformed-row"> {
   const result = await client.query(
     `SELECT 'belief' AS kind, held.payload
        FROM unnest($4::text[]) AS actor (actor_id)
@@ -519,6 +534,11 @@ async function readLearnedCognition(
             AND episode.actor_id = actor.actor_id
             AND episode.event_type = 'EpisodeRecorded' AND episode.schema_version = 2
             AND episode.payload->'provenance'->>'epistemic' = 'direct'
+            AND episode.payload->>'label' = 'direct'
+            AND episode.payload->'provenance'->>'ownerActorId' = actor.actor_id
+            AND EXISTS (
+              SELECT 1 FROM jsonb_array_elements_text(episode.payload->'participants') AS other (id)
+               WHERE other.id <> actor.actor_id)
           ORDER BY episode.event_id
           LIMIT $5
        ) AS recorded`,
@@ -534,9 +554,9 @@ async function readLearnedCognition(
     }
     return { beliefs, episodes };
   } catch (error) {
-    // The database admitted each row against its contract: one that does not decode is corruption.
-    if (error instanceof ContractDecodeError || error instanceof TypeError)
-      throw new PartitionStateIntegrityError("malformed-document");
+    // The database admitted each row against its contract, so one that does not decode is corrupt
+    // cognition. It never stops the physical world: the command reads no learned cognition.
+    if (error instanceof ContractDecodeError || error instanceof TypeError) return "malformed-row";
     throw error;
   }
 }
