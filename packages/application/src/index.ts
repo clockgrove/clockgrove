@@ -46,6 +46,7 @@ export * from "./replay-bundle.js";
 export * from "./snapshot-maintenance.js";
 export * from "./snapshots.js";
 export * from "./timeline-clock.js";
+export * from "./timeline-forks.js";
 export * from "./wake-triage.js";
 export * from "./wake-triage-cases.js";
 export * from "./world-birth.js";

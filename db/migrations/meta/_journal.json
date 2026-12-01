@@ -666,6 +666,13 @@
       "when": 1796162400035,
       "tag": "0095_belief_revisions",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1796162400036,
+      "tag": "0096_timeline_forks",
+      "breakpoints": true
     }
   ]
 }

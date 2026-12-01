@@ -402,3 +402,35 @@ UPDATE clockgrove.world_memberships
 -- Delivery attacks exercise the existing observer-authorized private conversation surface.
 UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe')
  WHERE tenant_id='tenant-a' AND principal_id='principal-a';
+
+-- A branch forked from tenant-a's live timeline (0096): the fork's receipt, its allowing world-author
+-- decision, the branch row and its manifest, in one transaction. Skipped before 0096.
+DO $$
+BEGIN
+  IF to_regclass('clockgrove.fork_manifests') IS NULL THEN
+    RETURN;
+  END IF;
+  INSERT INTO clockgrove.command_receipts (tenant_id, command_id, request_hash, command_bytes,
+    target_address, status, provenance, attribution, action_id, correlation_id, expected)
+  VALUES ('tenant-a', 'trusted:fork:fork-a', 'hash-fork-a', convert_to('fork-a', 'UTF8'),
+    '{"worldId":"world-a"}', 'pending', 'attributed',
+    '{"effectiveActorId":"world-a","causalRootActionId":"action-fork-a"}', 'action-fork-a',
+    'correlation-fork-a', '{}');
+  INSERT INTO clockgrove.authority_decisions (tenant_id, authority_decision_id, command_id, outcome,
+    world_id, timeline_id, action_id, attribution, inputs)
+  VALUES ('tenant-a', 'authority:fork-a', 'trusted:fork:fork-a', 'allow', 'world-a', 'timeline-a',
+    'action-fork-a', '{"effectiveActorId":"world-a","causalRootActionId":"action-fork-a"}',
+    '{"principalId":"principal-a","roles":[],"grants":["runtime:world-author"],"privacyCeiling":{"version":1,"allowedCategories":[]}}');
+  INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind, parent_timeline_id)
+  VALUES ('tenant-a', 'world-a', 'branch-a', 'branch', 'timeline-a');
+  INSERT INTO clockgrove.fork_manifests (tenant_id, world_id, parent_timeline_id, branch_timeline_id,
+    fork_request_id, command_id, schema_version, manifest, manifest_hash, barrier_pause_ms,
+    barrier_snapshot, principal_id, authority_decision_id)
+  VALUES ('tenant-a', 'world-a', 'timeline-a', 'branch-a', 'fork-a', 'trusted:fork:fork-a', 1, '{}',
+    repeat('f', 64), 0, pg_current_snapshot(), 'principal-a', 'authority:fork-a');
+  UPDATE clockgrove.command_receipts
+     SET status = 'committed', authority_decision_id = 'authority:fork-a',
+         committed_at = statement_timestamp()
+   WHERE tenant_id = 'tenant-a' AND command_id = 'trusted:fork:fork-a';
+END;
+$$;
