@@ -188,7 +188,11 @@ every run.
 `clockgrove.test-world@1` is about 1.6 million events). It changes only how each run is recorded, never what
 the kernel does, so the final state, its hash and the random state equal those of a full recording. Memory
 then grows with the world (objects, schedules, the document's steps) and one kernel call's output, not with
-the horizon. No pack scenario under `scenarios/` uses it; the Wave 1 long-run qualification documents under
+the horizon, with one exception: while learning is on (see [Cognition](#cognition)), the runner keeps each
+belief's revisions, because the fold checks a new revision against its belief's whole chain. They grow by one
+per meal of a learning actor at a food or water holder, and each kernel call that settles cognition reads
+them once. Of the episodes, it keeps only those still among an actor's 64 learned episode entries. With
+learning off, as in the Wave 1 long-run documents, it keeps neither. No pack scenario under `scenarios/` uses it; the Wave 1 long-run qualification documents under
 `worlds/<dir>/long-runs/` do. The bundle `kind`, `version` and `versions` are unchanged;
 the document recorded in the bundle says which mode produced it. The bundle is canonical and hashed as
 usual, so Node and workerd produce byte-identical summarised bundles.

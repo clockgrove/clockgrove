@@ -9,6 +9,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   DomainValidationError,
+  LEARNED_REF_PREFIX,
   type LearnedCognition,
   type NamedRandomState,
   physicalWorldState,
@@ -31,6 +32,8 @@ import {
   evaluateRules,
   executeWorldKernel,
   foldWorldCognition,
+  learnedCognition,
+  learningOn,
   PERCEIVABLE_EVENT_TYPES,
   RESOURCE_CONSERVATION_INVARIANT,
   RESOURCE_CONSERVATION_VERSION,
@@ -277,10 +280,15 @@ export async function executePlan(
   const cognitive = ctx.cognition ?? null;
   const episodeRecords = sink();
   const beliefRecords = sink();
-  // The settled cognition of the declared actors: every episode and every belief revision so far,
-  // and the learned decision input they give the next kernel call.
-  const episodes: EpisodeRecordedPayload[] = [];
+  // What learning needs of the declared actors' settled cognition, and nothing when it is off: each
+  // belief's revisions (the fold checks a new revision against its belief's whole chain), each
+  // belief's latest revision, each learning actor's episodes that can still reach its learned input
+  // (at most MAX_SCRIPTED_ENTRIES per actor, see `retainLearnedEpisodes`), and the learned decision
+  // input they give the next kernel call. Revisions grow by one per meal of a learning actor at a food
+  // or water holder; the rest is bounded by the world.
+  let episodes: EpisodeRecordedPayload[] = [];
   const beliefHistory: BeliefHistoryRevision[] = [];
+  const latestBeliefs = new Map<string, BeliefRevisedPayload>();
   let learned: LearnedCognition | undefined;
 
   // Summarised recording only: what the §9.3 long-run invariants and declared equivalences need,
@@ -571,11 +579,14 @@ export async function executePlan(
     let changed = false;
     for (const { draft } of folded.perceptions) {
       if (draft.type === "EpisodeRecorded") {
-        episodes.push(decodeEpisodeRecorded(draft.payload));
+        const episode = decodeEpisodeRecorded(draft.payload);
+        if (learningOn(cognitive.belief, episode.provenance.ownerActorId)) {
+          episodes.push(episode);
+          changed = true;
+        }
         episodeRecords.push(
           plain({ call, eventId: draft.eventId, payloadHash: draft.payloadHash, ...draft.payload }),
         );
-        changed = true;
       } else if (draft.type === "BeliefRevised") {
         beliefRecords.push(
           plain({ call, eventId: draft.eventId, payloadHash: draft.payloadHash, ...draft.payload }),
@@ -583,14 +594,18 @@ export async function executePlan(
         changed = true;
       }
     }
-    beliefHistory.push(...folded.revisions);
-    if (changed)
-      learned = worldLearnedCognition(
-        cognitive.perception.actors,
-        beliefHistory.map((revision): BeliefRevisedPayload => revision.payload),
-        episodes,
-        cognitive.belief,
-      );
+    for (const revision of folded.revisions) {
+      beliefHistory.push(revision);
+      latestBeliefs.set(revision.payload.beliefId, revision.payload);
+    }
+    if (!changed) return;
+    episodes = retainLearnedEpisodes(cognitive.perception.actors, episodes, cognitive.belief);
+    learned = worldLearnedCognition(
+      cognitive.perception.actors,
+      [...latestBeliefs.values()],
+      episodes,
+      cognitive.belief,
+    );
   }
 
   async function applyCall(
@@ -1106,4 +1121,25 @@ export async function executePlan(
     },
     ...(summary === null ? {} : { recording: "summarised" as const, summary }),
   });
+}
+
+/**
+ * The episodes that can still reach their owner's learned input: those with an entry among the
+ * owner's top `MAX_SCRIPTED_ENTRIES` episode entries (`learnedCognition` without beliefs). An episode
+ * entry's value and ref never change and episode entries are never withdrawn, so an episode outside
+ * that top can never enter the owner's learned input again, whatever its beliefs later do.
+ */
+function retainLearnedEpisodes(
+  actorIds: readonly string[],
+  episodes: readonly EpisodeRecordedPayload[],
+  policy: BeliefPolicy,
+): EpisodeRecordedPayload[] {
+  const kept = new Set<string>();
+  for (const actorId of actorIds)
+    for (const { ref } of learnedCognition(actorId, [], episodes, policy).entries) {
+      const episodeId = ref.slice(LEARNED_REF_PREFIX.length);
+      const participant = episodeId.indexOf("#");
+      kept.add(participant === -1 ? episodeId : episodeId.slice(0, participant));
+    }
+  return episodes.filter((episode) => kept.has(episode.episodeId));
 }

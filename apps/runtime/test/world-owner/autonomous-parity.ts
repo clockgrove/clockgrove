@@ -596,7 +596,9 @@ export async function autonomousScenarioParity(
       driver: (run) => {
         const referenceCall = continuousReference();
         return {
-          call: async (input) => {
+          // The native owner settles no cognition until the native-owner Objective, so its
+          // reference is the same call without the runner's learned input.
+          call: async ({ learnedCognition: _learned, ...input }) => {
             const outcome = await referenceCall(input);
             if (outcome?.ok) {
               const { state, updatedRandomState, schedules } = outcome.result;
