@@ -107,6 +107,49 @@ BEGIN
 END;
 $$;
 
+-- One contract-valid belief revision per tenant, by its world's system principal, and the actor's
+-- current belief it leaves (0095), after the tenant's perceptions on the actor's stream.
+DO $$
+BEGIN
+  IF to_regclass('clockgrove.actor_beliefs') IS NOT NULL THEN
+    WITH fixture AS (
+      SELECT tenant, world, timeline, suffix, sequence,
+             jsonb_build_object('beliefId', 'belief:' || repeat(suffix, 64),
+               'proposition', jsonb_build_object('subject', 'dish-' || suffix, 'relation', 'relieves-hunger',
+                 'object', 'actor-' || suffix),
+               'confidence', 7500, 'status', 'active', 'revision', 1, 'previousRevisionId', null,
+               'episodeId', 'episode-' || suffix, 'evidence', 'supports', 'simulationTime', 3,
+               'provenance', jsonb_build_object(
+                 'ownerActorId', 'actor-' || suffix,
+                 'sources', jsonb_build_array(jsonb_build_object(
+                   'kind', 'perception', 'id', 'perception-' || suffix || '-1', 'revision', 1)),
+                 'acquisition', 'direct-perception', 'epistemic', 'direct', 'policyVersion', 'p1',
+                 'modelVersion', 'none')) AS payload
+        FROM (VALUES ('tenant-a', 'world-a', 'timeline-a', 'a', 3), ('tenant-b', 'world-b', 'timeline-b', 'b', 2))
+          AS seeded (tenant, world, timeline, suffix, sequence)
+    ), revisions AS (
+      INSERT INTO clockgrove.cognitive_events (
+        tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type,
+        schema_version, simulation_time, privacy_class, payload, payload_hash, principal_id, command_id,
+        authority_decision_id
+      )
+      SELECT tenant, world, timeline, 'actor-' || suffix, sequence, 'belief-revision:' || repeat(suffix, 64),
+             'BeliefRevised', 2, 3, 'private_cognition', payload, 'hash-belief-revision-' || suffix,
+             'system:world:' || world, 'command-' || suffix, 'authority:command-' || suffix
+        FROM fixture
+      RETURNING tenant_id, world_id, timeline_id, actor_id, event_id, payload, principal_id
+    )
+    INSERT INTO clockgrove.actor_beliefs (
+      tenant_id, world_id, timeline_id, actor_id, belief_id, revision, revision_event_id, confidence,
+      status, payload, principal_id
+    )
+    SELECT tenant_id, world_id, timeline_id, actor_id, payload ->> 'beliefId', 1, event_id, 7500, 'active',
+           payload, principal_id
+      FROM revisions;
+  END IF;
+END;
+$$;
+
 -- Authority storage the runtime role has no privilege on. The attack suite proves it can neither
 -- read nor write these rows.
 INSERT INTO clockgrove_management.principals (principal_id)

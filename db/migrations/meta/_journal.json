@@ -659,6 +659,13 @@
       "when": 1796162400034,
       "tag": "0094_cognition_writers",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1796162400035,
+      "tag": "0095_belief_revisions",
+      "breakpoints": true
     }
   ]
 }
