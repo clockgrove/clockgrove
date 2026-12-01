@@ -357,23 +357,19 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           // A state written before issue 483 embeds its cognition: its first command moves it to the
           // partition's private record, and the state it writes is physical.
           const embedded = encodePartitionCognition(locked.document.state);
+          const writer = {
+            commandId: request.command.commandId,
+            principalId: request.authorization.principalId,
+            authorityDecisionId: request.authorityDecision.authorityDecisionId,
+          };
           if (cognition === undefined && embedded !== undefined)
-            await insertPartitionCognition(this.client, key, embedded);
+            await insertPartitionCognition(this.client, key, writer, embedded);
           const stepStarted = Date.now();
           const stepped = step({ ...locked, clockPolicy });
           idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;
           if (stage === "after-kernel") throw new WorldCommandFaultInjectedError(stage);
           const reads = stepped.outcome === "committed" ? (stepped.cognitionReads ?? []) : [];
-          await insertDecisionCognitionReads(
-            this.client,
-            key,
-            {
-              commandId: request.command.commandId,
-              principalId: request.authorization.principalId,
-              authorityDecisionId: request.authorityDecision.authorityDecisionId,
-            },
-            reads,
-          );
+          await insertDecisionCognitionReads(this.client, key, writer, reads);
           return stepped;
         });
         const appended = await this.client.query(

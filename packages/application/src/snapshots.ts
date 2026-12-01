@@ -271,17 +271,16 @@ export interface PartitionSnapshotStore {
     authorization: RuntimeAuthorizationContext,
     scope: WorldPartitionScope,
   ): Promise<CommittedPartitionState | undefined>;
-  /** Appends the row; an equal existing row is returned, any other is `SnapshotConflictError`. */
-  record(authorization: RuntimeAuthorizationContext, ref: SnapshotRef): Promise<SnapshotRef>;
   /**
-   * Appends the snapshot's `private_cognition` record beside its row; an equal existing record is
-   * kept, any other is `SnapshotConflictError`.
+   * Appends the row and, when given, the snapshot's `private_cognition` record in one transaction, so
+   * a row is never left without its record. An equal existing row is returned when its record equals
+   * `cognition` or it has none; any other is `SnapshotConflictError`.
    */
-  recordCognition(
+  record(
     authorization: RuntimeAuthorizationContext,
     ref: SnapshotRef,
-    cognition: EncodedPartitionCognition,
-  ): Promise<void>;
+    cognition?: EncodedPartitionCognition,
+  ): Promise<SnapshotRef>;
   /** The snapshot's cognition record, or `undefined` when it has none the principal can read. */
   readCognition(
     authorization: RuntimeAuthorizationContext,
@@ -396,18 +395,21 @@ export async function createPartitionSnapshot(
     privacyClass: "public_scene",
     retentionClass: "durable",
   });
-  const ref = await ports.snapshots.record(authorization, {
-    snapshotId,
-    scope: committed.scope,
-    streamId: committed.streamId,
-    coveredPartitionSequence: committed.coveredPartitionSequence,
-    coveredStreamSequence: committed.coveredStreamSequence,
-    stateHash: physical.stateHash,
-    artifactId: artifact.artifactId,
-    privacyClass: artifact.privacyClass,
-    compatibility,
-  });
-  if (cognition !== undefined) await ports.snapshots.recordCognition(authorization, ref, cognition);
+  const ref = await ports.snapshots.record(
+    authorization,
+    {
+      snapshotId,
+      scope: committed.scope,
+      streamId: committed.streamId,
+      coveredPartitionSequence: committed.coveredPartitionSequence,
+      coveredStreamSequence: committed.coveredStreamSequence,
+      stateHash: physical.stateHash,
+      artifactId: artifact.artifactId,
+      privacyClass: artifact.privacyClass,
+      compatibility,
+    },
+    cognition,
+  );
   const point = { tenantId: scope.tenantId, worldId: scope.worldId, label: "written" } as const;
   recordMetric(ports.metrics, {
     ...point,

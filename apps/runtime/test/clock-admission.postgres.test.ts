@@ -23,6 +23,7 @@ import {
   commandCounts,
   commandRequest,
   type DatabaseFixture,
+  priorCognitionWriter,
   provisionTestWorld,
   testWorld,
   truthOf,
@@ -40,7 +41,8 @@ describe("durable clock admission", () => {
             const migrations = new URL("../../../db/migrations/", import.meta.url);
             for (const name of await readdir(migrations)) {
               // Birth reads the 0025 Workflow link and writes the partition's 0089 private
-              // cognition record; no other table or column of 0016+ is needed.
+              // cognition record, as releases before 0094 wrote it; no other table or column of
+              // 0016+ is needed.
               if (
                 name.endsWith(".sql") &&
                 (name < "0016" || name.startsWith("0025_") || name.startsWith("0089_"))
@@ -58,7 +60,13 @@ describe("durable clock admission", () => {
           await applyMigrations(fixture.tools, fixture.environment);
         }
         const world = await testWorld();
-        const provisioned = await provisionTestWorld(fixture, world, "principal-admission");
+        const provisioned = await provisionTestWorld(
+          fixture,
+          world,
+          "principal-admission",
+          "clockgrove",
+          upgraded ? priorCognitionWriter : undefined,
+        );
         const sql = truthOf(fixture);
         const original = await sql(
           "SELECT revision || '|' || state_hash FROM clockgrove.partition_states",

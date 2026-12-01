@@ -397,8 +397,9 @@ partition whose occurrence a statement completes. Receipts and authority decisio
 Migration `0089_partition_cognition.sql` (Issue 483, part 2) moves an actor's scripted cognition out of
 the `public_scene` partition state. `clockgrove.partition_cognition` (one row per partition) and
 `clockgrove.snapshot_cognition` (one row per snapshot) hold it as `private_cognition` rows under forced
-RLS: `SELECT` and `INSERT` only, with the read and write policy both `runtime_can_access(tenant_id,
-privacy_class)`, and triggers refuse `UPDATE` and `TRUNCATE`, and `DELETE` of a partition record. A
+RLS: `SELECT` and `INSERT` only, with the read policy `runtime_can_access(tenant_id, privacy_class)`
+(migration `0094` replaces the write policy, which checked the same), and triggers refuse `UPDATE`
+and `TRUNCATE`, and `DELETE` of a partition record. A
 snapshot's record is retired with its snapshot: its foreign key cascades, so a registry-change
 migration's `DELETE FROM clockgrove.snapshots` (0029's step) removes the records too; the runtime has
 no `DELETE` grant on either table. No row is rewritten: a
@@ -416,6 +417,16 @@ draft index. The world owner writes the rows in the command's transaction, under
 `private_cognition`. The table has the same forced RLS, `SELECT` and `INSERT` grants and immutability
 triggers as `partition_cognition`. The receipt's decision traces still hold only the refs. Replay
 reads no row of this table.
+
+Migration `0094_cognition_writers.sql` (Issue 497) makes the owning transaction the only writer of a
+private cognition record; the ceiling alone no longer writes one. A `partition_cognition` row is written
+by the session principal, holding an allowing authority decision this same transaction recorded for
+that tenant and timeline (provisioning's WorldReady command, or the command that moves a pre-483
+state's embedded cognition); new columns `principal_id`, `command_id` and `authority_decision_id` name
+them, required on every new row by the `NOT VALID` check `partition_cognition_writer_recorded`. A
+`snapshot_cognition` row is written by the transaction that inserted its snapshot row. Both policies
+compare the cited row's `xmin` with the current transaction, as 0090's writer policy does. Rows written
+before 0094 are kept as they are, their new columns null; no row is rewritten.
 
 `partition_states.document_version` moves to 2: the document holds the world state, the named random
 state and the hash of the schedule queue, so a reader that rebuilds the queue from the pending rows

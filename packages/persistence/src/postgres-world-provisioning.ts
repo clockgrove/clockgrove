@@ -552,6 +552,11 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
               timelineId: input.journal.command.target.timelineId,
               partitionId: live.partition.partitionId,
             },
+            {
+              principalId: authorization.principalId,
+              commandId: input.journal.command.commandId,
+              authorityDecisionId: input.journal.authorityDecision.authorityDecisionId,
+            },
             cognition,
           ),
         );
