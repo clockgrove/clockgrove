@@ -1036,7 +1036,9 @@ fixtureIt(
         expect((await owner.submit(advanceCommand(owner.world, "held-1", at, null))).status).toBe(
           200,
         );
-        // The command commits without waiting on the pass.
+        // The command commits without waiting on the pass: any bound under the 30 s
+        // `HINT_PASS_DEADLINE_MS` shows that, since a command that waited would return only after it.
+        // 20 s leaves 10 s below it, so the command's own work on a slow CI runner stays inside.
         expect(performance.now() - submitted).toBeLessThan(20_000);
         expect(await revision(owner)).toBeGreaterThan(physical);
         const passes = await settle(owner);

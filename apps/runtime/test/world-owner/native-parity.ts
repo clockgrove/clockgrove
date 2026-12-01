@@ -230,9 +230,14 @@ export async function nativeScenarioParity(
   directory: "scenarios" | "long-runs" = "scenarios",
 ): Promise<NativeRunParity[]> {
   const pack = owner.packName;
-  const { document } = await scenarioDocument(
+  const { document: recorded } = await scenarioDocument(
     join(REPO_ROOT, "worlds", pack, directory, `${scenario}.json`),
   );
+  // A native world learns under its own belief policy (issue 498: `beliefPolicyOf`, learning is
+  // opt-out per world), and a document's `learning: "off"` has no native counterpart. The pure side
+  // therefore runs such a document (the Wave 1 long runs, which opt out for their small-step-vs-
+  // aggregate equivalence, not checked here) under the world's policy too, so both sides learn alike.
+  const { learning: _optOut, ...document } = recorded as Rec;
   const golden = directory === "scenarios" ? await goldenReference(pack, scenario) : undefined;
   const goldenRecorded =
     directory === "scenarios" ? await goldenRunsOf(pack, scenario) : new Map<string, Rec>();
