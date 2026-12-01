@@ -134,6 +134,8 @@ Migration 0095 admits a `BeliefRevised` row (version 2 only) under `cognitive_ev
 
 Each revision also moves its belief's row in the current-belief projection `clockgrove.actor_beliefs`: one row per actor and belief, holding its latest revision, event ID, confidence, status and payload. Its policies admit a row only from the same principal and only beside its own revision, inserted by the same transaction, with the same revision and payload, and the confidence and status that payload holds. A trigger keeps the key fixed and lets the revision only move forward. No row is deleted. The projection can be rebuilt from the journal by taking each belief's highest revision. A version-1 row, and a world with no projection rows, mean no learned beliefs; nothing is backfilled.
 
+On the native owner a world records belief revisions only when its pack declares both a perception policy and a `clockgrove.belief-policy` resource. A world that declares no belief policy, such as the playground, records no belief and reads none (`apps/runtime/src/world-commands.ts`).
+
 ## Storage: the actor's cognitive stream
 
 Cognitive events append only to the owning actor's cognitive stream, `clockgrove.cognitive_events`, sequenced per actor (`actor_sequence`). They never enter a partition's shared journal sequence (`clockgrove.events`). A row there that a reader's ceiling hides would be a `sequence-gap` to that reader's replay. Keeping private cognition off that sequence lets a principal without `private_cognition` replay the physical world, and the journal debugger list it, without reading a cognitive row.
