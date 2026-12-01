@@ -1,4 +1,4 @@
-import type { DecisionTrace, ScriptedCognitionState } from "@clockgrove/domain";
+import type { DecisionTrace, LearnedCognition, ScriptedCognitionState } from "@clockgrove/domain";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 
 import type { CanonicalNode } from "./canonical-node.js";
@@ -40,14 +40,17 @@ export interface EncodedDecisionCognitionReads {
 
 /**
  * The read records of a command's routine decisions: one per decision whose trace names a belief or
- * memory, valued from the cognition the kernel was given (fixed for the command). A decision that
- * read none has no record. A ref the cognition does not hold is recorded without a value.
+ * memory, valued from the scripted and learned cognition the kernel was given (fixed for the
+ * command). A decision that read none has no record. A ref neither holds is recorded without a value.
  */
 export function routineCognitionReads(
   traces: readonly DecisionTrace[],
   cognition: ScriptedCognitionState | undefined,
+  learned?: LearnedCognition,
 ): readonly EncodedDecisionCognitionReads[] {
-  const entries = new Map((cognition?.entries ?? []).map((entry) => [entry.ref, entry]));
+  const entries = new Map(
+    [...(cognition?.entries ?? []), ...(learned?.entries ?? [])].map((entry) => [entry.ref, entry]),
+  );
   const records: EncodedDecisionCognitionReads[] = [];
   traces.forEach((trace, draftIndex) => {
     const named = [

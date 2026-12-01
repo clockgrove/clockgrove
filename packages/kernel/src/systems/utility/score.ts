@@ -6,6 +6,8 @@ import {
   entityIsActive,
   findLifecycleLife,
   foodFreshnessBasisPoints,
+  type LearnedCognition,
+  MAX_SCRIPTED_ENTRIES,
   type MovementDestination,
   type MovementRecord,
   movementCompletionTime,
@@ -135,6 +137,32 @@ function attributionHolds(
   return death === null || death === undefined || effectiveAt <= death.diedAt;
 }
 
+interface CognitionEntry {
+  readonly ref: string;
+  readonly kind: "belief" | "memory";
+  readonly targetObjectId: ObjectId;
+  readonly value: number;
+}
+
+/**
+ * One decision's scripted plus learned entries, at most `MAX_SCRIPTED_ENTRIES`: above the bound
+ * the highest values are kept, ties by ref. Order is irrelevant to the trace, which sorts refs.
+ */
+function boundCognition(entries: readonly CognitionEntry[]): readonly CognitionEntry[] {
+  if (entries.length <= MAX_SCRIPTED_ENTRIES) return entries;
+  return [...entries]
+    .sort((left, right) =>
+      left.value !== right.value
+        ? right.value - left.value
+        : left.ref < right.ref
+          ? -1
+          : left.ref > right.ref
+            ? 1
+            : 0,
+    )
+    .slice(0, MAX_SCRIPTED_ENTRIES);
+}
+
 const EMPTY_LINEAGE = Object.freeze({ initialInside: [], exitedAtStart: [] });
 
 function isActiveFood(entity: WorldEntity): boolean {
@@ -155,6 +183,7 @@ export function scoreUtility(
   time: SimTimeMs,
   policy: WorldBehaviorPolicy,
   commandId: string,
+  learned?: LearnedCognition,
 ): UtilityScoring {
   const utility = policy.utility;
   const wellbeing = policy.wellbeing;
@@ -186,6 +215,12 @@ export function scoreUtility(
       item.effectiveAt <= time &&
       attributionHolds(state, item.attributedTo, item.effectiveAt),
   );
+  const cognition = boundCognition([
+    ...scripted,
+    ...(learned?.entries ?? []).filter(
+      (item) => item.actorId === actor.objectId && item.effectiveAt <= time,
+    ),
+  ]);
   const used = new Map<string, "belief" | "memory">();
   const perceptionRefs: string[] = [];
 
@@ -216,7 +251,7 @@ export function scoreUtility(
       target.pose.frameId === actor.pose.frameId &&
       target.pose.frameVersion === actor.pose.frameVersion &&
       target.pose.coordinates.length === position.length;
-    const effective = scripted.filter((item) => item.targetObjectId === target.objectId);
+    const effective = cognition.filter((item) => item.targetObjectId === target.objectId);
     let expectation = 0n;
     for (const item of effective) expectation += BigInt(item.value);
     if (expectation > 10000n) expectation = 10000n;

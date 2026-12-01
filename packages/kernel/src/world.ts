@@ -33,6 +33,7 @@ import {
   environmentDisagreement,
   expectedCrossings,
   isRegionCrossing,
+  type LearnedCognition,
   LIFECYCLE_MAX_LINEAGE,
   lifecycleDisagreement,
   lifecycleForKind,
@@ -76,6 +77,7 @@ import {
   shelterReflexThreshold,
   surfaceDisagreement,
   surfaceRainHold,
+  validateLearnedCognition,
   validateNamedRandomState,
   validateWorldBehaviorPack,
   validateWorldState,
@@ -252,6 +254,12 @@ export interface WorldKernelInput
    * hashed, persisted or part of canonical data; the default is the loose quadtree.
    */
   readonly spatialIndexFactory?: SpatialIndexFactory;
+  /**
+   * The actor-private learned beliefs and episodes the caller settled before this call, fixed for
+   * the call and given to routine decisions beside the scripted ones. Never part of state or
+   * hashes; absent means none.
+   */
+  readonly learnedCognition?: LearnedCognition;
 }
 export type WorldSemanticEvent = WorldEvent & SemanticEventDraft;
 export type WorldScheduleMutation = ScheduleMutation<WorldScheduledPayload> &
@@ -569,6 +577,13 @@ function decodeScheduledInput(input: WorldKernelInput): WorldState {
   }
   const scriptedProblem = scriptedCognitionDisagreement(policy, state);
   if (scriptedProblem !== undefined) return invalid(`partition.${scriptedProblem}`);
+  if (input.learnedCognition !== undefined) {
+    try {
+      validateLearnedCognition(input.learnedCognition);
+    } catch {
+      return invalid("learnedCognition");
+    }
+  }
   try {
     validateNamedRandomState(input.randomState);
   } catch {
@@ -652,6 +667,13 @@ function decodeWorldInput(input: WorldKernelInput): WorldState {
   }
   const scriptedProblem = scriptedCognitionDisagreement(policy, state);
   if (scriptedProblem !== undefined) return invalid(`partition.${scriptedProblem}`);
+  if (input.learnedCognition !== undefined) {
+    try {
+      validateLearnedCognition(input.learnedCognition);
+    } catch {
+      return invalid("learnedCognition");
+    }
+  }
   try {
     validateNamedRandomState(input.randomState);
   } catch {
@@ -2903,7 +2925,14 @@ function runWorld(
       } else {
         // The decision is indivisible: its integrations, selection and plan fit whole or not at all.
         const commandId = (drain.dispatched as ScheduledKernelInput).commandId;
-        const trial = scoreUtility(view, viewActor, item.dueAt, policy, commandId);
+        const trial = scoreUtility(
+          view,
+          viewActor,
+          item.dueAt,
+          policy,
+          commandId,
+          input.learnedCognition,
+        );
         const trialPlan = planDecision(
           view,
           viewActor,
@@ -2982,7 +3011,14 @@ function runWorld(
         integratePlants(item.dueAt);
         const currentActor = currentActorOf(actor.objectId);
         const commandId = (drain.dispatched as ScheduledKernelInput).commandId;
-        const scoring = scoreUtility(current(), currentActor, item.dueAt, policy, commandId);
+        const scoring = scoreUtility(
+          current(),
+          currentActor,
+          item.dueAt,
+          policy,
+          commandId,
+          input.learnedCognition,
+        );
         emit(
           event("routine.selected", item.dueAt, {
             objectId: actor.objectId,
