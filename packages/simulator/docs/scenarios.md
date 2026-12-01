@@ -20,7 +20,7 @@ are never part of the bundle.
 ## Scenario document
 
 Required: `kind` (`"clockgrove.scenario"`), `schemaVersion` (`1`), `name`, `pack` (`{ id, version }`, which
-must equal the artifact's), `steps`. Optional: `variants`, `equivalences`, `perception`, `assertions`,
+must equal the artifact's), `steps`. Optional: `variants`, `equivalences`, `perception`, `learning`, `assertions`,
 `recording` (`"full"` or `"summarised"`, see [Summarised recording](#summarised-recording); any other value
 is `MALFORMED_INPUT` at `scenario.recording`). Unknown fields are refused. A document without `recording`
 records in full and decodes, and therefore bundles, exactly as before the field existed.
@@ -123,6 +123,34 @@ perception is resolved against the state after the command that journaled the ev
 fast-forward an actor's range is measured from where it stands when the whole advance ends: an
 eater that walked on after eating is placed there, as a mover or a selector already is.
 
+## Cognition
+
+A pack whose `clockgrove.perception-policy` declares cognitive actors settles their cognition after
+every kernel call the runner issues (each command, retry and advance chunk, and each continuation of
+one), before the next call. That is the native rule whenever the post-commit pass keeps up. The call's
+events fold, from the state before the call, through kernel `foldWorldCognition`, which is pure. Each
+declared actor the audience resolver includes, or excludes as `inattentive`, gets a perception; a
+salient one forms a `direct` episode (`SALIENCE_POLICY`), and an episode that is evidence revises the
+owner's belief under the pack's `clockgrove.belief-policy`, or under the engine default when the pack
+installs none ([beliefs](../../kernel/docs/beliefs.md)). The belief and revision IDs are scoped by the
+run's world and timeline. The declared actors' `active` and `weakened` beliefs and their `direct`
+episodes then become the next call's `learnedCognition` (`worldLearnedCognition`), beside the
+scripted entries. A call that falls between a meal and a decision is what lets the meal change the
+decision, so a fast-forward that covers both in one call decides without it.
+
+A document may set `learning: "off"` (the only value it takes) to opt the scenario out of learning:
+its declared actors still perceive and form episodes, but form no beliefs and get no learned input.
+It is for documents that pin behaviour learning would change by design, such as the Wave 1 long
+runs' small-step-vs-aggregate equivalence: an aggregate fast-forward is one call, so it never
+learns between a meal and a later decision, while the small-step run does.
+
+The run records `cognition: { perceptionPolicy, beliefPolicy, learning, episodes, beliefs }`: the two
+policy versions, `learning` (`off` when the policy or the document turns it off), and each episode
+and belief revision in the order it settled, as
+`{ call, eventId, payloadHash, ...payload }`. A pack that declares no cognitive actors settles nothing,
+and its runs have no `cognition` member. The scenario document's own `perception` member is
+independent: it only records audience resolutions.
+
 ## Assertions
 
 - `path`: `{ kind, id, run, path, operator, value }` compares a value in a recorded run.
@@ -147,7 +175,7 @@ restart outcomes); `scheduledInputs`; `scheduleMutations`; `schedule` (initial, 
 scripted references); `rules` (`evaluated`, intents, trace, cooldowns, `disposition:
 "recorded-not-executed"`: pack rules are evaluated over every kernel transition with kernel
 `evaluateRules` and no intent is executed); `perception`; `eventCounts`; `startStateHash`; `finalState`;
-`finalStateHash`; and `replay`.
+`finalStateHash`; `replay`; and, for a pack that declares cognitive actors, `cognition`.
 
 `scriptedInputs` lists every scripted cognitive input as `{ scripted: true, origin: "cognitive-seed", ref,
 entry }`, so it cannot be mistaken for observed memory. `replay` records whether replaying the semantic
@@ -160,13 +188,17 @@ every run.
 `clockgrove.test-world@1` is about 1.6 million events). It changes only how each run is recorded, never what
 the kernel does, so the final state, its hash and the random state equal those of a full recording. Memory
 then grows with the world (objects, schedules, the document's steps) and one kernel call's output, not with
-the horizon. No pack scenario under `scenarios/` uses it; the Wave 1 long-run qualification documents under
+the horizon, with one exception: while learning is on (see [Cognition](#cognition)), the runner keeps each
+belief's revisions, because the fold checks a new revision against its belief's whole chain. They grow by one
+per meal of a learning actor at a food or water holder, and each kernel call that settles cognition reads
+them once. Of the episodes, it keeps only those still among an actor's 64 learned episode entries. With
+learning off, as in the Wave 1 long-run documents, it keeps neither. No pack scenario under `scenarios/` uses it; the Wave 1 long-run qualification documents under
 `worlds/<dir>/long-runs/` do. The bundle `kind`, `version` and `versions` are unchanged;
 the document recorded in the bundle says which mode produced it. The bundle is canonical and hashed as
 usual, so Node and workerd produce byte-identical summarised bundles.
 
 In a summarised run, each ordered record list (`events`, `decisions`, `scheduledInputs`,
-`scheduleMutations`, `perception`, and `rules.evaluations`, `rules.intents`, `rules.trace`) is replaced by
+`scheduleMutations`, `perception`, `cognition.episodes`, `cognition.beliefs`, and `rules.evaluations`, `rules.intents`, `rules.trace`) is replaced by
 `{ count, digest }`. `digest` chains SHA-256 over consecutive batches of 1024 records,
 `digest = sha256(canonicalBytes([previous, batch]))` from `previous = null`, closed by the last (possibly
 empty) batch. It digests the records a full recording would list, so call and chunk boundaries do not

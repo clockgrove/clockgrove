@@ -230,7 +230,13 @@ class JournalDriver implements ScenarioKernelDriver {
       dueWork: new PostgreSqlDueWorkReader(this.client),
       kernel: (kernelInput) => {
         const started = performance.now();
-        captured = executeWorldKernel(kernelInput);
+        // The scenario runner settles cognition after each step and hands the call its learned
+        // input; the journal does not hold learned cognition yet (#485), so the same call carries it.
+        captured = executeWorldKernel(
+          input.learnedCognition === undefined
+            ? kernelInput
+            : { ...kernelInput, learnedCognition: input.learnedCognition },
+        );
         kernelMs = performance.now() - started;
         this.kernelMs += kernelMs;
         return captured;

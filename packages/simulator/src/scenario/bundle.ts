@@ -69,6 +69,19 @@ export interface ScenarioRun {
     readonly disposition: "recorded-not-executed";
   };
   readonly perception: RecordList;
+  /**
+   * Present only for a pack that declares cognitive actors: the perception and belief policy
+   * versions, and each `direct` episode and belief revision settled after a kernel call, in order,
+   * as `{ call, eventId, payloadHash, ...payload }`.
+   */
+  readonly cognition?: {
+    readonly perceptionPolicy: string;
+    readonly beliefPolicy: string;
+    /** `off` when the policy turns learning off for the whole world or the scenario opts out. */
+    readonly learning: "on" | "off";
+    readonly episodes: RecordList;
+    readonly beliefs: RecordList;
+  };
   readonly eventCounts: Readonly<Record<string, number>>;
   readonly startStateHash: string;
   readonly finalState: WorldState;

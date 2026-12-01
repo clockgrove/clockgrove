@@ -1,5 +1,17 @@
 export * from "./canonical.js";
 export * from "./cognition/beliefs.js";
+export * from "./cognition/episodes.js";
+export * from "./cognition/fold.js";
+export {
+  cognitionHash,
+  foldWorldPerceptions,
+  PERCEPTION_POLICY_TYPE,
+  type PerceptionSourceEvent,
+  perceptionPolicyOf,
+  type RecordedPerception,
+  type WorldPerceptionPolicy,
+  worldPerceptions,
+} from "./cognition/perceptions.js";
 export * from "./deterministic-id.js";
 export * from "./execute/executor.js";
 export * from "./execute/refusal.js";

@@ -1,117 +1,13 @@
 import {
-  COGNITIVE_PRIVACY_CLASS,
-  type CognitiveEventDraft,
   ContractDecodeError,
   decodeEpisodeRecorded,
-  decodeOpaqueId,
   decodePerceptionRecorded,
-  EPISODE_RECORDED_SCHEMA_VERSION,
   type EpisodeRecordedPayload,
   type PerceptionRecordedPayload,
 } from "@clockgrove/contracts";
-import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { perceptionSalience, SALIENCE_POLICY } from "@clockgrove/kernel";
 
-import { computePayloadHash } from "./journal-verification.js";
-
-/**
- * The versioned salience policy (Wave 6 §8, RW-0605): which perceptions of structured world events
- * matter enough to become an episode. A perception scores its event type's weight, plus the
- * participant bonus when the actor was the event's actor or direct target, less the reduced-detail
- * penalty; at or above the threshold it forms one `direct` episode. A perception at detail `none` (an
- * event missed through inattention) scores 0. Changing any number here is a new version.
- */
-export const SALIENCE_POLICY = Object.freeze({
-  version: "clockgrove-salience@1",
-  threshold: 4,
-  participantBonus: 2,
-  reducedPenalty: 1,
-  eventWeights: Object.freeze({
-    "containment.put": 1,
-    "containment.removed": 1,
-    "containment.transferred": 1,
-    "object.created": 2,
-    "object.retired": 2,
-    "resource.consumed": 3,
-    "resource.offered": 2,
-    "resource.transferred": 2,
-  } as Readonly<Record<string, number>>),
-});
-
-const PARTICIPANT_REASONS: ReadonlySet<string> = new Set(["event-actor", "direct-target"]);
-
-/** The salience of one perception under `SALIENCE_POLICY`. */
-export function perceptionSalience(perception: PerceptionRecordedPayload): {
-  readonly score: number;
-  readonly reason: "participant" | "witness" | "unperceived";
-} {
-  if (perception.detailLevel === "none") return { score: 0, reason: "unperceived" };
-  const participant = PARTICIPANT_REASONS.has(perception.reasonCode);
-  const score =
-    (SALIENCE_POLICY.eventWeights[perception.sourceEventType] ?? 0) +
-    (participant ? SALIENCE_POLICY.participantBonus : 0) -
-    (perception.detailLevel === "reduced" ? SALIENCE_POLICY.reducedPenalty : 0);
-  return { score: Math.max(0, score), reason: participant ? "participant" : "witness" };
-}
-
-/** The ID of an actor's one episode of an experience: its source event, as that actor lived it. */
-export function episodeIdOf(sourceEventId: string, actorId: string): string {
-  return `episode:${sha256Hex(canonicalBytes(["episode", sourceEventId, actorId]))}`;
-}
-
-/**
- * The episode a perception forms, with no model call, or undefined when it is below the salience
- * threshold. It cites the perception and the perceived event, and asserts only what the perception
- * holds: the time, the place and, at `full` detail, the event's actor and target.
- */
-export function formEpisode(perception: CognitiveEventDraft): CognitiveEventDraft | undefined {
-  if (perception.type !== "PerceptionRecorded") return undefined;
-  const perceived = decodePerceptionRecorded(perception.payload);
-  const { score, reason } = perceptionSalience(perceived);
-  if (score < SALIENCE_POLICY.threshold || perceived.perceived === undefined) return undefined;
-  const seen = perceived.perceived;
-  const actorId = perception.actorId;
-  const episodeId = episodeIdOf(perceived.sourceEventId, actorId);
-  const participants = [seen.actorId, seen.targetId].filter(
-    (id, index, all): id is string => id !== undefined && all.indexOf(id) === index,
-  );
-  const payload: EpisodeRecordedPayload = {
-    episodeId,
-    provenance: {
-      ownerActorId: actorId,
-      sources: [
-        { kind: "perception", id: perceived.perceptionId, revision: perceived.sourceRevision },
-        { kind: "event", id: perceived.sourceEventId, revision: perceived.sourceRevision },
-      ],
-      acquisition: "direct-perception",
-      epistemic: "direct",
-      policyVersion: SALIENCE_POLICY.version,
-      modelVersion: "none",
-    },
-    label: "direct",
-    perceptionIds: [perceived.perceptionId],
-    sourceEventId: perceived.sourceEventId,
-    sourceEventType: perceived.sourceEventType,
-    salience: {
-      policyVersion: SALIENCE_POLICY.version,
-      score,
-      threshold: SALIENCE_POLICY.threshold,
-      reason,
-    },
-    simulationTime: seen.simulationTime,
-    place: { spaceId: seen.spaceId, regionIds: seen.regionIds },
-    participants,
-  };
-  return {
-    schemaVersion: EPISODE_RECORDED_SCHEMA_VERSION,
-    eventId: decodeOpaqueId(episodeId, "EventId"),
-    type: "EpisodeRecorded",
-    actorId,
-    simulationTime: perception.simulationTime,
-    privacyClass: COGNITIVE_PRIVACY_CLASS,
-    payloadHash: computePayloadHash(payload),
-    payload: payload as unknown as Readonly<Record<string, unknown>>,
-  };
-}
+export { episodeIdOf, formEpisode, perceptionSalience, SALIENCE_POLICY } from "@clockgrove/kernel";
 
 /** The typed codes the episode validator refuses with. */
 export type EpisodeRefusalCode =

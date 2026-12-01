@@ -124,6 +124,11 @@ export interface ScenarioDocument {
   readonly assertions: readonly ScenarioAssertion[];
   /** Present only when the document sets it, so documents without it decode unchanged. */
   readonly recording?: RecordingMode;
+  /**
+   * `"off"` opts the scenario out of learning: its declared actors still perceive and form
+   * episodes, but form no beliefs and get no learned decision input. Present only when set.
+   */
+  readonly learning?: "off";
 }
 
 const KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u;
@@ -389,6 +394,7 @@ export function decodeScenario(value: unknown): ScenarioDocument {
         "perception",
         "assertions",
         "recording",
+        "learning",
       ].includes(name)
     )
       refuse("UNKNOWN_FIELD", `${root}.${name}`, "unknown scenario field");
@@ -410,6 +416,8 @@ export function decodeScenario(value: unknown): ScenarioDocument {
       `${root}.recording`,
       `recording is one of ${RECORDING_MODES.join(", ")}`,
     );
+  if (Object.hasOwn(value, "learning") && value.learning !== "off")
+    refuse("MALFORMED_INPUT", `${root}.learning`, 'learning is "off" when set');
   const packRaw = exact(value.pack, `${root}.pack`, ["id", "version"]);
   const pack = {
     id: text(packRaw.id, `${root}.pack.id`, 256),
@@ -632,5 +640,6 @@ export function decodeScenario(value: unknown): ScenarioDocument {
     perception,
     assertions,
     ...(isOneOf(RECORDING_MODES, value.recording) ? { recording: value.recording } : {}),
+    ...(value.learning === "off" ? { learning: "off" as const } : {}),
   };
 }
