@@ -1,0 +1,562 @@
+import type {
+  IngestionEventRecord,
+  IngestionRequestRecord,
+  IngestionStore,
+  IngestionTransition,
+  IngestionWorkflowEnvelope,
+  NewIngestionRequest,
+  RuntimeAuthorizationContext,
+} from "@clockgrove/application";
+import {
+  IngestionRequestConflictError,
+  IngestionRequestRefusedError,
+  mintAuthorityDecisionId,
+  TRUSTED_ID_PREFIX,
+  WORLD_INGEST_GRANT,
+} from "@clockgrove/application";
+import {
+  type CommandId,
+  decodeOpaqueId,
+  decodePrivacyCategory,
+  INGESTION_AUTHORITY_MODES,
+  INGESTION_MEDIA_TYPES,
+  INGESTION_REFRESH_POLICIES,
+  INGESTION_REJECTION_REASONS,
+  INGESTION_RETENTIONS,
+  INGESTION_STATES,
+  INGESTION_STEPS,
+  type IngestionState,
+  type PrincipalId,
+} from "@clockgrove/contracts";
+
+import type { PostgreSqlClient } from "./postgres-transaction.js";
+import { withClientTransaction } from "./postgres-transaction.js";
+import { sha256Hex } from "./r2-bucket.js";
+
+type Row = Readonly<Record<string, unknown>>;
+
+const REQUEST_COLUMNS = `request_id, tenant_id, world_id, timeline_id, space_id, partition_id,
+  target_space_ids, principal_id, source_sha256, media_type, byte_length, privacy_class,
+  authority_mode, retention, refresh, client_request_key, state, failed_step, rejection_reason,
+  artifact_id, request_hash`;
+
+const utf8 = new TextEncoder();
+
+function text(row: Row, key: string): string {
+  const value = row[key];
+  if (typeof value !== "string") throw new TypeError(`PostgreSQL returned a malformed ${key}`);
+  return value;
+}
+
+function member<T extends string>(row: Row, key: string, values: readonly T[]): T {
+  const value = text(row, key);
+  if (!(values as readonly string[]).includes(value))
+    throw new TypeError(`PostgreSQL returned a malformed ${key}`);
+  return value as T;
+}
+
+function optionalMember<T extends string>(
+  row: Row,
+  key: string,
+  values: readonly T[],
+): T | undefined {
+  return row[key] === null ? undefined : member(row, key, values);
+}
+
+function integer(row: Row, key: string): number {
+  const value = row[key];
+  if (typeof value !== "number" || !Number.isSafeInteger(value))
+    throw new TypeError(`PostgreSQL returned a malformed ${key}`);
+  return value;
+}
+
+function sqlState(error: unknown): unknown {
+  return (error as { readonly code?: unknown } | null)?.code;
+}
+
+function decodeRequest(row: Row): IngestionRequestRecord {
+  const targets = row.target_space_ids;
+  if (!Array.isArray(targets) || targets.some((space) => typeof space !== "string"))
+    throw new TypeError("PostgreSQL returned malformed target_space_ids");
+  const failedStep = optionalMember(row, "failed_step", INGESTION_STEPS);
+  const rejectionReason = optionalMember(row, "rejection_reason", INGESTION_REJECTION_REASONS);
+  return {
+    requestId: text(row, "request_id"),
+    tenantId: decodeOpaqueId(text(row, "tenant_id"), "TenantId"),
+    worldId: decodeOpaqueId(text(row, "world_id"), "WorldId"),
+    timelineId: decodeOpaqueId(text(row, "timeline_id"), "TimelineId"),
+    spaceId: decodeOpaqueId(text(row, "space_id"), "SpaceId"),
+    partitionId: decodeOpaqueId(text(row, "partition_id"), "PartitionId"),
+    targetSpaceIds: targets.map((space: string) => decodeOpaqueId(space, "SpaceId")),
+    principalId: decodeOpaqueId(text(row, "principal_id"), "PrincipalId"),
+    sourceSha256: text(row, "source_sha256"),
+    mediaType: member(row, "media_type", INGESTION_MEDIA_TYPES),
+    byteLength: integer(row, "byte_length"),
+    privacyClass: decodePrivacyCategory(row.privacy_class),
+    authorityMode: member(row, "authority_mode", INGESTION_AUTHORITY_MODES),
+    retention: member(row, "retention", INGESTION_RETENTIONS),
+    refresh: member(row, "refresh", INGESTION_REFRESH_POLICIES),
+    clientRequestKey: text(row, "client_request_key"),
+    state: member(row, "state", INGESTION_STATES),
+    ...(failedStep === undefined ? {} : { failedStep }),
+    ...(rejectionReason === undefined ? {} : { rejectionReason }),
+    ...(row.artifact_id === null
+      ? {}
+      : { artifactId: decodeOpaqueId(text(row, "artifact_id"), "ArtifactId") }),
+  };
+}
+
+function decodeEvent(row: Row): IngestionEventRecord {
+  const fromState = optionalMember(row, "from_state", INGESTION_STATES);
+  const step = optionalMember(row, "step", INGESTION_STEPS);
+  const reason = optionalMember(row, "reason", INGESTION_REJECTION_REASONS);
+  return {
+    requestId: text(row, "request_id"),
+    sequence: integer(row, "sequence"),
+    ...(fromState === undefined ? {} : { fromState }),
+    toState: member(row, "to_state", INGESTION_STATES),
+    principalId: decodeOpaqueId(text(row, "principal_id"), "PrincipalId"),
+    commandId: decodeOpaqueId(text(row, "command_id"), "CommandId"),
+    authorityDecisionId: decodeOpaqueId(text(row, "authority_decision_id"), "AuthorityDecisionId"),
+    ...(step === undefined ? {} : { step }),
+    ...(reason === undefined ? {} : { reason }),
+  };
+}
+
+/** The request's identity and body, in a fixed order: what `request_hash` covers. */
+function canonicalBody(input: NewIngestionRequest): Uint8Array {
+  return utf8.encode(
+    JSON.stringify([
+      "clockgrove-ingestion-body-v1",
+      input.requestId,
+      input.tenantId,
+      input.worldId,
+      input.timelineId,
+      input.spaceId,
+      input.targetSpaceIds,
+      input.principalId,
+      input.sourceSha256,
+      input.mediaType,
+      input.byteLength,
+      input.privacyClass,
+      input.authorityMode,
+      input.retention,
+      input.refresh,
+      input.clientRequestKey,
+    ]),
+  );
+}
+
+function ingestionCommandId(requestId: string, toState: IngestionState): CommandId {
+  return decodeOpaqueId(`${TRUSTED_ID_PREFIX}ingestion:${requestId}:${toState}`, "CommandId");
+}
+
+interface Write {
+  readonly tenantId: string;
+  readonly worldId: string;
+  readonly timelineId: string;
+  readonly spaceId: string;
+  readonly requestId: string;
+  readonly principalId: PrincipalId;
+  readonly commandId: CommandId;
+  readonly commandBytes: Uint8Array;
+  readonly correlationId: string;
+  readonly attribution: Readonly<Record<string, unknown>>;
+  readonly inputs: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * IngestionStore over `clockgrove.ingestion_requests` and `clockgrove.ingestion_events` (migration
+ * 0096). Each write is one transaction under the writer's authorization: an attributed receipt, its
+ * allowing authority decision, the receipt committed with no events, then the request row and its
+ * event, so the 0094 binding (a decision recorded by the same transaction) holds for both rows. The
+ * receipt and decision are never in a subtransaction, as the binding reads the decision's xmin.
+ */
+export class PostgreSqlIngestionStore implements IngestionStore {
+  constructor(private readonly client: PostgreSqlClient) {}
+
+  async request(
+    authorization: RuntimeAuthorizationContext,
+    input: NewIngestionRequest,
+  ): Promise<{ readonly record: IngestionRequestRecord; readonly created: boolean }> {
+    const body = canonicalBody(input);
+    const requestHash = await sha256Hex(body);
+    const repeat = (row: Row | undefined) => {
+      if (row === undefined || text(row, "request_hash") !== requestHash)
+        throw new IngestionRequestConflictError(input.requestId);
+      return { record: decodeRequest(row), created: false };
+    };
+    try {
+      return await this.transaction(authorization, async () => {
+        const existing = await this.readRow(input.tenantId, input.requestId);
+        if (existing !== undefined) return repeat(existing);
+        const partition = await this.client.query(
+          `SELECT partition_id FROM clockgrove.timeline_partitions
+            WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND space_id = $4`,
+          [input.tenantId, input.worldId, input.timelineId, input.spaceId],
+        );
+        const partitionRow = partition.rows[0] as Row | undefined;
+        if (partitionRow === undefined) throw new IngestionRequestRefusedError(input.requestId);
+        const partitionId = text(partitionRow, "partition_id");
+        const commandId = ingestionCommandId(input.requestId, "requested");
+        const decisionId = await this.decide({
+          tenantId: input.tenantId,
+          worldId: input.worldId,
+          timelineId: input.timelineId,
+          spaceId: input.spaceId,
+          requestId: input.requestId,
+          principalId: input.principalId,
+          commandId,
+          commandBytes: body,
+          correlationId: input.correlationId,
+          attribution: {
+            principalId: input.principalId,
+            ...(input.membershipId === undefined ? {} : { worldMembershipId: input.membershipId }),
+            ...(input.personaId === undefined ? {} : { personaId: input.personaId }),
+            effectiveActorId: input.principalId,
+            causalRootActionId: input.requestId,
+          },
+          inputs: {
+            principalId: input.principalId,
+            ...(input.membershipId === undefined ? {} : { worldMembershipId: input.membershipId }),
+            ...(input.personaId === undefined ? {} : { personaId: input.personaId }),
+            roles: [],
+            grants: [WORLD_INGEST_GRANT],
+            privacyCeiling: authorization.privacyCeiling,
+          },
+        });
+        // A concurrent identical request committed its receipt after the read above.
+        if (decisionId === undefined)
+          return repeat(await this.readRow(input.tenantId, input.requestId));
+        const inserted = await this.client.query(
+          `INSERT INTO clockgrove.ingestion_requests (tenant_id, world_id, timeline_id, space_id,
+             partition_id, request_id, principal_id, source_sha256, media_type, byte_length,
+             privacy_class, authority_mode, target_space_ids, retention, refresh, client_request_key,
+             request_hash, state, staged_source, command_id, authority_decision_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::text[], $14, $15, $16, $17,
+             'requested', $18, $19, $20)
+           RETURNING ${REQUEST_COLUMNS}`,
+          [
+            input.tenantId,
+            input.worldId,
+            input.timelineId,
+            input.spaceId,
+            partitionId,
+            input.requestId,
+            input.principalId,
+            input.sourceSha256,
+            input.mediaType,
+            input.byteLength,
+            input.privacyClass,
+            input.authorityMode,
+            [...input.targetSpaceIds],
+            input.retention,
+            input.refresh,
+            input.clientRequestKey,
+            requestHash,
+            input.source,
+            commandId,
+            decisionId,
+          ],
+        );
+        await this.insertEvent({
+          tenantId: input.tenantId,
+          worldId: input.worldId,
+          timelineId: input.timelineId,
+          requestId: input.requestId,
+          sequence: 1,
+          toState: "requested",
+          principalId: input.principalId,
+          commandId,
+          decisionId,
+          privacyClass: input.privacyClass,
+        });
+        return { record: decodeRequest(inserted.rows[0] as Row), created: true };
+      });
+    } catch (error) {
+      const code = sqlState(error);
+      if (code === "42501") throw new IngestionRequestRefusedError(input.requestId);
+      if (code !== "23505") throw error;
+    }
+    // A concurrent identical request committed between the read and the insert.
+    return repeat(
+      await this.transaction(authorization, () => this.readRow(input.tenantId, input.requestId)),
+    );
+  }
+
+  async read(
+    authorization: RuntimeAuthorizationContext,
+    envelope: IngestionWorkflowEnvelope,
+  ): Promise<IngestionRequestRecord | undefined> {
+    const row = await this.transaction(authorization, () =>
+      this.readRow(envelope.tenantId, envelope.requestId),
+    );
+    return row === undefined ? undefined : decodeRequest(row);
+  }
+
+  async stagedSource(
+    authorization: RuntimeAuthorizationContext,
+    envelope: IngestionWorkflowEnvelope,
+  ): Promise<Uint8Array | undefined> {
+    const result = await this.transaction(authorization, () =>
+      this.client.query(
+        `SELECT staged_source FROM clockgrove.ingestion_requests
+          WHERE tenant_id = $1 AND request_id = $2
+            AND state IN ('requested', 'policy_validated')`,
+        [envelope.tenantId, envelope.requestId],
+      ),
+    );
+    const bytes = (result.rows[0] as Row | undefined)?.staged_source;
+    if (bytes === undefined || bytes === null) return undefined;
+    if (!(bytes instanceof Uint8Array))
+      throw new TypeError("PostgreSQL returned a malformed staged_source");
+    return new Uint8Array(bytes);
+  }
+
+  async policyRefusal(
+    authorization: RuntimeAuthorizationContext,
+    envelope: IngestionWorkflowEnvelope,
+  ) {
+    const result = await this.transaction(authorization, () =>
+      this.client.query("SELECT clockgrove.ingestion_policy_refusal($1, $2) AS reason", [
+        envelope.tenantId,
+        envelope.requestId,
+      ]),
+    );
+    return optionalMember(result.rows[0] as Row, "reason", INGESTION_REJECTION_REASONS);
+  }
+
+  async transition(
+    authorization: RuntimeAuthorizationContext,
+    envelope: IngestionWorkflowEnvelope,
+    change: IngestionTransition,
+  ): Promise<boolean> {
+    return this.transaction(authorization, async () => {
+      const locked = await this.client.query(
+        `SELECT world_id, timeline_id, space_id, privacy_class, state
+           FROM clockgrove.ingestion_requests
+          WHERE tenant_id = $1 AND request_id = $2
+          FOR UPDATE`,
+        [envelope.tenantId, envelope.requestId],
+      );
+      const row = locked.rows[0] as Row | undefined;
+      if (row === undefined)
+        throw new Error(`ingestion request ${envelope.requestId} is not readable`);
+      if (
+        text(row, "world_id") !== envelope.worldId ||
+        text(row, "timeline_id") !== envelope.timelineId ||
+        text(row, "space_id") !== envelope.spaceId ||
+        text(row, "privacy_class") !== envelope.privacyClass
+      )
+        throw new Error(`ingestion request ${envelope.requestId} is outside the envelope's scope`);
+      if (text(row, "state") !== change.from) return false;
+      const principalId = authorization.principalId;
+      const commandId = ingestionCommandId(envelope.requestId, change.to);
+      const step = change.to === "failed" ? change.step : null;
+      const reason = change.to === "rejected" ? change.reason : null;
+      const artifactId = change.to === "artifact_stored" ? change.artifactId : null;
+      const decisionId = await this.decide({
+        tenantId: envelope.tenantId,
+        worldId: envelope.worldId,
+        timelineId: envelope.timelineId,
+        spaceId: envelope.spaceId,
+        requestId: envelope.requestId,
+        principalId,
+        commandId,
+        commandBytes: utf8.encode(
+          JSON.stringify([
+            "clockgrove-ingestion-transition-v1",
+            envelope.requestId,
+            change.from,
+            change.to,
+            step,
+            reason,
+            artifactId,
+          ]),
+        ),
+        correlationId: envelope.requestId,
+        attribution: {
+          principalId,
+          effectiveActorId: principalId,
+          causalRootActionId: envelope.requestId,
+        },
+        inputs: {
+          principalId,
+          roles: [],
+          grants: [],
+          privacyCeiling: authorization.privacyCeiling,
+        },
+      });
+      // A prior identical transition holds the receipt; the state check above saw it committed.
+      if (decisionId === undefined) return false;
+      await this.client.query(
+        `UPDATE clockgrove.ingestion_requests
+            SET state = $3, failed_step = $4, rejection_reason = $5,
+                artifact_id = coalesce($6, artifact_id),
+                staged_source = CASE WHEN $3 = 'policy_validated' THEN staged_source END,
+                command_id = $7, authority_decision_id = $8, updated_at = statement_timestamp()
+          WHERE tenant_id = $1 AND request_id = $2`,
+        [
+          envelope.tenantId,
+          envelope.requestId,
+          change.to,
+          step,
+          reason,
+          artifactId,
+          commandId,
+          decisionId,
+        ],
+      );
+      const sequence = await this.client.query(
+        `SELECT (coalesce(max(sequence), 0) + 1)::integer AS sequence
+           FROM clockgrove.ingestion_events WHERE tenant_id = $1 AND request_id = $2`,
+        [envelope.tenantId, envelope.requestId],
+      );
+      await this.insertEvent({
+        tenantId: envelope.tenantId,
+        worldId: envelope.worldId,
+        timelineId: envelope.timelineId,
+        requestId: envelope.requestId,
+        sequence: integer(sequence.rows[0] as Row, "sequence"),
+        fromState: change.from,
+        toState: change.to,
+        principalId,
+        commandId,
+        decisionId,
+        step,
+        reason,
+        privacyClass: envelope.privacyClass,
+      });
+      return true;
+    });
+  }
+
+  async events(
+    authorization: RuntimeAuthorizationContext,
+    envelope: IngestionWorkflowEnvelope,
+  ): Promise<readonly IngestionEventRecord[]> {
+    const result = await this.transaction(authorization, () =>
+      this.client.query(
+        `SELECT request_id, sequence, from_state, to_state, principal_id, command_id,
+                authority_decision_id, step, reason
+           FROM clockgrove.ingestion_events
+          WHERE tenant_id = $1 AND request_id = $2
+          ORDER BY sequence`,
+        [envelope.tenantId, envelope.requestId],
+      ),
+    );
+    return result.rows.map((row) => decodeEvent(row as Row));
+  }
+
+  private async readRow(tenantId: string, requestId: string): Promise<Row | undefined> {
+    const result = await this.client.query(
+      `SELECT ${REQUEST_COLUMNS} FROM clockgrove.ingestion_requests
+        WHERE tenant_id = $1 AND request_id = $2`,
+      [tenantId, requestId],
+    );
+    return result.rows[0] as Row | undefined;
+  }
+
+  /**
+   * Records the pending receipt, its allowing decision and the committed receipt, returning the
+   * decision ID; undefined, writing nothing, when the command's receipt already exists.
+   */
+  private async decide(write: Write): Promise<string | undefined> {
+    const decisionId = mintAuthorityDecisionId(write.commandId);
+    const target = {
+      version: 1,
+      tenantId: write.tenantId,
+      worldId: write.worldId,
+      timelineId: write.timelineId,
+      kind: "space",
+      id: write.spaceId,
+    };
+    const receipt = await this.client.query(
+      `INSERT INTO clockgrove.command_receipts (tenant_id, command_id, request_hash, command_bytes,
+         target_address, routed_space_id, status, provenance, attribution, action_id, correlation_id,
+         expected)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, 'pending', 'attributed', $7::jsonb, $8, $9, '{}')
+       ON CONFLICT (tenant_id, command_id) DO NOTHING
+       RETURNING command_id`,
+      [
+        write.tenantId,
+        write.commandId,
+        `sha256:${await sha256Hex(write.commandBytes)}`,
+        write.commandBytes,
+        JSON.stringify(target),
+        write.spaceId,
+        JSON.stringify(write.attribution),
+        write.requestId,
+        write.correlationId,
+      ],
+    );
+    if (receipt.rows.length === 0) return undefined;
+    await this.client.query(
+      `INSERT INTO clockgrove.authority_decisions (tenant_id, authority_decision_id, command_id,
+         outcome, world_id, timeline_id, action_id, attribution, inputs)
+       VALUES ($1, $2, $3, 'allow', $4, $5, $6, $7::jsonb, $8::jsonb)`,
+      [
+        write.tenantId,
+        decisionId,
+        write.commandId,
+        write.worldId,
+        write.timelineId,
+        write.requestId,
+        JSON.stringify(write.attribution),
+        JSON.stringify(write.inputs),
+      ],
+    );
+    await this.client.query(
+      `UPDATE clockgrove.command_receipts
+          SET status = 'committed', authority_decision_id = $3, committed_at = statement_timestamp()
+        WHERE tenant_id = $1 AND command_id = $2`,
+      [write.tenantId, write.commandId, decisionId],
+    );
+    return decisionId;
+  }
+
+  private async insertEvent(event: {
+    readonly tenantId: string;
+    readonly worldId: string;
+    readonly timelineId: string;
+    readonly requestId: string;
+    readonly sequence: number;
+    readonly fromState?: IngestionState;
+    readonly toState: IngestionState;
+    readonly principalId: string;
+    readonly commandId: string;
+    readonly decisionId: string;
+    readonly step?: string | null;
+    readonly reason?: string | null;
+    readonly privacyClass: string;
+  }): Promise<void> {
+    await this.client.query(
+      `INSERT INTO clockgrove.ingestion_events (tenant_id, world_id, timeline_id, request_id,
+         event_id, sequence, from_state, to_state, principal_id, command_id, authority_decision_id,
+         step, reason, privacy_class)
+       VALUES ($1, $2, $3, $4, $4 || ':' || $7, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+      [
+        event.tenantId,
+        event.worldId,
+        event.timelineId,
+        event.requestId,
+        event.sequence,
+        event.fromState ?? null,
+        event.toState,
+        event.principalId,
+        event.commandId,
+        event.decisionId,
+        event.step ?? null,
+        event.reason ?? null,
+        event.privacyClass,
+      ],
+    );
+  }
+
+  private transaction<T>(
+    authorization: RuntimeAuthorizationContext,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    return withClientTransaction(this.client, { authorization }, operation);
+  }
+}
