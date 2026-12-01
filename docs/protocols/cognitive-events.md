@@ -158,7 +158,7 @@ A relationship is one actor's own, subjective feeling toward another actor, of o
 
 A revision's event ID is `relationship-revision:` and the SHA-256 of the canonical `[relationshipId, timelineId, revision]`, as for beliefs. `decodeRelationshipRevised` decodes it; a malformed body is refused as `cognitive-provenance-missing`. The kernel's pure update policy is [relationships](../../packages/kernel/docs/relationships.md).
 
-Relationships never grant authorization. They have no writer yet: the generic cognitive append refuses a `RelationshipRevised` before any transaction with `RelationshipRouteError` (code `relationship-route`). Migration 0088's `event_type` check does not admit the type either; the storage Objective's migration decides its writer and admits it.
+Relationships never grant authorization. They have no writer yet: both writers of `clockgrove.cognitive_events`, the generic cognitive append (`PostgreSqlCognitiveJournal.append`) and the perception pass (`PostgreSqlPerceptionStore.record`), refuse a `RelationshipRevised` before any transaction with `RelationshipRouteError` (code `relationship-route`). Migration 0088's `event_type` check does not admit the type either; the storage Objective's migration decides its writer and admits it.
 
 ## Storage: the actor's cognitive stream
 

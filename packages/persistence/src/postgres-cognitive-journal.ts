@@ -94,8 +94,9 @@ export class BeliefRouteError extends Error {
 }
 
 /**
- * A `RelationshipRevised` sent to the generic append: relationships have no writer yet; the storage
- * Objective decides their native owner (`packages/kernel/docs/relationships.md`).
+ * A `RelationshipRevised` sent to either writer of `clockgrove.cognitive_events`, the generic append
+ * or the perception pass (`PostgreSqlPerceptionStore.record`): relationships have no writer yet; the
+ * storage Objective decides their native owner (`packages/kernel/docs/relationships.md`).
  */
 export class RelationshipRouteError extends Error {
   readonly code = "relationship-route";
