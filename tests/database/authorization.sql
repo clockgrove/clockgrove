@@ -721,7 +721,7 @@ BEGIN
       -- Moving a visible row into another tenant is refused (by the privilege, the policy check, or
       -- for provisioning cases the immutable-identity trigger).
       -- Perception cursors, actor beliefs and graph edges admit an UPDATE only by the world's system
-      -- principal (0091, 0095, 0096), so this session's UPDATE reaches no row; moving none is the refusal.
+      -- principal (0091, 0095, 0097), so this session's UPDATE reaches no row; moving none is the refusal.
       BEGIN
         EXECUTE format('UPDATE %s SET tenant_id = %L', target, foreign_tenant);
         GET DIAGNOSTICS affected = ROW_COUNT;
@@ -816,7 +816,7 @@ BEGIN
           END IF;
           GET DIAGNOSTICS affected = ROW_COUNT;
           -- Only the world's system principal moves a perception cursor (0091) or an actor belief
-          -- (0095), or closes a graph edge (0096); no context here is.
+          -- (0095), or closes a graph edge (0097); no context here is.
           IF affected <> (CASE WHEN target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs',
                                                'clockgrove.graph_edges')
                             THEN 0 ELSE expected END) THEN
@@ -3590,7 +3590,7 @@ END;
 $$;
 ROLLBACK;
 
--- World graph (0096): nodes, edges and evidence are public projections of the world's journal, written
+-- World graph (0097): nodes, edges and evidence are public projections of the world's journal, written
 -- only by the world's own system principal citing a stored event of its world and timeline whose
 -- privacy class is the row's access class. An edge only closes, once; nothing is deleted; and a
 -- reader sees a row only when its ceiling admits the access class.
@@ -4026,7 +4026,7 @@ END;
 $$;
 ROLLBACK;
 
--- Timeline forks (0096): a manifest is private_cognition, read only in its tenant under a ceiling
+-- Timeline forks (0097): a manifest is private_cognition, read only in its tenant under a ceiling
 -- holding that class, written only by the session principal beside a branch row and an allowing
 -- world-author decision of its own transaction, and never changed. The runtime inserts a branch only
 -- with a parent and such a decision; a fork's parent and kind never change; a world holds at most 8

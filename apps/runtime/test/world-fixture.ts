@@ -254,7 +254,7 @@ export function provisioningRequest(
 /**
  * A client that provisions as releases before migration 0094 did. It writes the partition's cognition
  * record with their statement, without the writer columns, which a schema below 0094 lacks. It writes
- * no world graph, which those releases did not have (0096): such a world gets its graph by the
+ * no world graph, which those releases did not have (0097): such a world gets its graph by the
  * rebuild from its journal. Every other statement is passed through. For provisioning a world on a
  * pre-0094 schema in upgrade tests.
  */

@@ -150,7 +150,7 @@ BEGIN
 END;
 $$;
 
--- The world graph of tenant-a (0096), as its world's system principal projects it from the seeded
+-- The world graph of tenant-a (0097), as its world's system principal projects it from the seeded
 -- public event: an object node located in its space node, with the edge's source evidence.
 DO $$
 BEGIN
@@ -432,7 +432,7 @@ UPDATE clockgrove.world_memberships
 UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe')
  WHERE tenant_id='tenant-a' AND principal_id='principal-a';
 
--- A branch forked from tenant-a's live timeline (0096): the fork's receipt, its allowing world-author
+-- A branch forked from tenant-a's live timeline (0097): the fork's receipt, its allowing world-author
 -- decision, the branch row and its manifest, in one transaction. Skipped before 0096.
 DO $$
 BEGIN

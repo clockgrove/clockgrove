@@ -8,7 +8,7 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
-// The world graph's writer (issue 543, migration 0096). Every row is written by the world's system
+// The world graph's writer (issue 543, migration 0097). Every row is written by the world's system
 // principal, `system:world:<world>` (0017), through `clockgrove.project_world_graph`, whose policies
 // admit no other principal. Rows are public world facts, so the writer's ceiling is `public_scene`.
 

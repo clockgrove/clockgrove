@@ -2,7 +2,7 @@
 
 **Status:** issue 543, part 1 (projection, rebuild, temporal validity). The traversal read follows in part 2.
 **Contract:** `packages/contracts/src/graph/` (`@clockgrove/contracts`).
-**Storage:** migration `0096_world_graph.sql`.
+**Storage:** migration `0097_world_graph.sql`.
 **Code:** `packages/application/src/world-graph.ts`, `packages/persistence/src/postgres-world-graph.ts`.
 
 The world graph answers graph-shaped questions about public world facts (who is whose parent, where something is, which event put a fact there) from relational tables. Each edge is typed and time-bounded, carries the evidence that put it there, and has an access class (RW-0604). It is a projection: PostgreSQL's journal (`clockgrove.events`) stays the authority, and the graph can be rebuilt from it at any time.
@@ -46,7 +46,7 @@ Placement at birth reads the world state reconstructed from the stored birth (`r
 Only the world's system principal, `system:world:<world>` (0017), writes graph rows, through `clockgrove.project_world_graph(tenant, world, timeline, batch)`. It writes in two places:
 
 - **In the transaction that commits the causing event.** A committed world command's kernel step projects its events (`WorldCommandAppend.graph`). The journal writes them after `append_command` and switches the transaction-local principal and ceiling for that one statement, then restores the caller's (`writeWorldGraphInTransaction`). Provisioning writes the birth's placement after `WorldGenesisCreated`, in the genesis transaction. A command whose events project nothing runs no extra statement; one that projects runs three.
-- **The rebuild** (`rebuildWorldGraph`), under the same principal. It projects the birth's placement first, then reads every partition's events through `JournalRangeReader` in pages of 2,000, partitions in ID order. Each page goes through the same projection and writer. Worlds older than 0096 get their projection this way, once per world (the backfill job follows in part 2).
+- **The rebuild** (`rebuildWorldGraph`), under the same principal. It projects the birth's placement first, then reads every partition's events through `JournalRangeReader` in pages of 2,000, partitions in ID order. Each page goes through the same projection and writer. Worlds older than 0097 get their projection this way, once per world (the backfill job follows in part 2).
 
 Row-level security enforces the writer: an insert must come from that principal, as the session principal, and cite an event of the same tenant, world and timeline whose privacy class is the row's access class. An edge's recorded time must equal that event's. An edge only closes, once, and nothing else about it changes (`guard_graph_edge`, `CG006`). No graph row can be deleted or truncated.
 
