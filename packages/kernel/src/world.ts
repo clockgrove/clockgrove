@@ -5763,6 +5763,19 @@ function registerContainmentChecks(
     registerPre("resource.closed-world", ({ payload, command }) =>
       closedWorldRefusal({ type: command.type, payload }),
     ),
+    // A consumption's named eater becomes the event's actor, which perceives it and may learn from
+    // it, so a command attributed to an object of the world (an actor's own command) may name only
+    // itself; one attributed to an authority outside the world (an operator, a scenario) may name any.
+    registerPre("resource.consumer", ({ state, payload, input, command }) => {
+      if (command.type !== "resource.consume") return undefined;
+      const consumerId = (payload as ContainmentPayload<"resource.consume">).consumerId;
+      const sender = input.attribution.effectiveActorId;
+      return consumerId !== undefined &&
+        consumerId !== sender &&
+        state.entities.some((entity) => entity.objectId === sender)
+        ? "payload.consumerId"
+        : undefined;
+    }),
     // One purchase id is one journal command ID, so the journal's command identity grants it once.
     registerPre("resource.purchase-identity", ({ payload, command }) =>
       (command.type === "purchase.grant" || command.type === "purchase.refund") &&

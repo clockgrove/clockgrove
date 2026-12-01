@@ -35,9 +35,13 @@ export type ContainmentEventData =
         kind: ResourceState["kind"];
         quantity: number;
         /**
-         * The eater, when the kernel knows it: an actor that eats on arriving at food. Optional and
-         * additive: consumptions journaled before it, and those of the `resource.consume` command,
-         * name none, and replay reads them with the eater unknown.
+         * The eater, when the kernel knows it: an actor that eats on arriving at food, or the
+         * `consumerId` a `resource.consume` command names. Optional and additive: consumptions
+         * journaled before it, and commands that name none, have none, and replay reads them with
+         * the eater unknown. The two sources differ: arriving emits `needs.relieved` with it, while a
+         * command-named eater is evidence of consumption only, with no relief and no check that the
+         * eater is at the holder. A command attributed to an object of the world may name only
+         * itself (`resource.consumer@1`).
          */
         consumerId?: ObjectId;
       }>;

@@ -175,3 +175,40 @@ it("grants a purchase once under its own command ID and records a refund as a bo
   ]);
   expect(refunded.result.state.entities.map((entity) => entity.resource?.quantity)).toEqual([0, 3]);
 });
+
+// Issue 485: the named eater becomes the event's actor and learns from it, so an actor's own
+// command may name only itself; an authority outside the world may name any object.
+it("lets a consumption attributed to an object of the world name only itself as the eater", async () => {
+  const world = withFixtureInventory(await containmentFixture(), [
+    { objectId: "store", kind: "food", quantity: 3 },
+    { objectId: "bowl", kind: "food", quantity: 3 },
+  ]);
+  const consume = (sender: string, consumerId: string) => {
+    const input = containmentInput(world, "resource.consume", {
+      schemaVersion: 1,
+      objectId: "store",
+      kind: "food",
+      quantity: 1,
+      consumerId,
+    });
+    const attribution = { ...input.attribution, effectiveActorId: sender };
+    const { authorityDecisionId: _authority, ...intent } = attribution as {
+      authorityDecisionId?: string;
+    };
+    const command = { ...(input.input as { command: object }).command, attribution: intent };
+    return executeWorldKernel(
+      { ...input, attribution, input: { ...input.input, command } } as never,
+      { mode: "test" },
+    );
+  };
+  expect(consume("bowl", "store")).toMatchObject({
+    ok: false,
+    error: {
+      code: "precondition-failed",
+      check: "resource.consumer@1",
+      path: "payload.consumerId",
+    },
+  });
+  expect(consume("bowl", "bowl").ok).toBe(true);
+  expect(consume("operator-outside-the-world", "bowl").ok).toBe(true);
+});

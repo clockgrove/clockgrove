@@ -105,6 +105,12 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
       objectId,
       kind: z.enum(["food", "water"]),
       quantity: positive,
+      /**
+       * The eater, optional and additive: a command without it names none, as before. Evidence of
+       * consumption only (no `needs.relieved`); a command attributed to an object of the world may
+       * name only itself (`resource.consumer@1`).
+       */
+      consumerId: objectId.optional(),
     })
     .readonly(),
   "purchase.grant": purchasePayload,

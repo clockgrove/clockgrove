@@ -39,7 +39,8 @@ gets `DEFAULT_BELIEF_POLICY`, decoded from `DEFAULT_BELIEF_POLICY_RESOURCE` at v
 
 A replay passes the belief-policy version its journal recorded as `beliefPolicyOf(installed,
 recordedVersion)`. A journal recorded before #485 carries none, `null`, and replays under
-`UNRECORDED_BELIEF_POLICY`, version `none`, with learning off, so it reaches its recorded hashes. A
+`UNRECORDED_BELIEF_POLICY`, version `none`, with learning off, so it reaches its recorded hashes
+(the scenario runner takes it as `ports.recordedBeliefPolicy`). A
 recorded version must name the policy the world resolves to, else `BeliefPolicyError` at
 `recordedVersion`. A live run passes nothing and gets the world's policy.
 
@@ -54,6 +55,14 @@ participants are the owner and a food or water holder is evidence: `relieves-hun
 `relieves-thirst` for water, about the holder. It `supports` the belief while the holder still holds
 some (`quantityAfter > 0`) and `contradicts` it once empty. Anything else is no evidence; no rule
 here produces `shelters` or `superseded`.
+
+The evidence is of consumption, not of relief. An actor that eats on arriving at food emits
+`resource.consumed` with `needs.relieved`, but a `resource.consume` command that names a
+`consumerId` emits `resource.consumed` alone: it relieves no need and does not require the eater to
+be at the holder. `episodeEvidence` reads neither the relief nor the eater's position, so it assumes
+that a named eater is one the world, or an authority outside it, vouches ate from the holder: the
+`resource.consumer@1` precondition lets an actor's own command name only that actor. A later fold of
+the same events (the native owner, storage) reads them under the same assumption.
 
 ## Revisions
 

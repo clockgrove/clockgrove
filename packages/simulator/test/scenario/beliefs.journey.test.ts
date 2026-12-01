@@ -1,0 +1,148 @@
+import { join } from "node:path";
+import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createSimulatorPackPorts, runScenario } from "../../src/index.js";
+import { type LoadedPack, loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
+import { ports } from "./harness.js";
+
+type Rec = Record<string, any>;
+
+// Literal IDs of the learned-snack-dish golden (worlds/fixture/reference/goldens/learned-snack-dish.json).
+const DISH_BELIEF = "belief:48c68890c9bc72810c331fce4e0547713f0c0e49fbbb19fd2012c7d02afc7dc0";
+const REVISION_1 =
+  "belief-revision:6ae30f76883b3bbaf8cb69846f7857df8ee32e87735cf02b6313c13ac7fc7462";
+const REVISION_2 =
+  "belief-revision:f60b2440c87354400f6897693152331682fa1422a59b521afc98dc34ed903f76";
+const MEAL = "episode:a5cd09790d187d824176f974c950419d2ed3b00fd27396c88f7129863a13aaa1";
+const EMPTYING = "episode:8185b0a22084437e9db460a3050e8d36cea37041abf43e1492e18fd952b1a9f5";
+// rain-shelter-comfort's final state hashes in its golden before #485 (a481772), when no run
+// learned: one per run that golden recorded, `main` and `offline`.
+const PRE_485_FINAL_STATE = "064b5f1f8023b54a5aefa033bfe5e50fc3cde007544dc3f3ed8cfa8c5f8b8d49";
+const PRE_485_OFFLINE_FINAL_STATE =
+  "288d5cb7fddc8ca164933b73ba3d8a3055ffc5ce836d2d3656b47af797077e83";
+
+let pack: LoadedPack;
+let artifact: unknown;
+const scenario = (name: string): Rec => {
+  const file = pack.scenarios.find((entry) => entry.name === name);
+  if (file === undefined) throw new Error(`${name} is missing`);
+  return decodeResource(file.bytes, `${name}.json`) as Rec;
+};
+const run = (name: string, extra: Record<string, unknown> = {}) =>
+  runScenario({ artifact, source: pack.source, scenario: scenario(name) }, { ...ports, ...extra });
+
+beforeAll(async () => {
+  pack = await loadPack(join(WORLDS_ROOT, "fixture", "reference"));
+  const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+  if (!built.ok) throw new Error(`reference build failed: ${JSON.stringify(built.error)}`);
+  artifact = built.value.artifact;
+}, 120_000);
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+describe("experience forms a revisable belief that changes a later choice", () => {
+  it("learns from the meal, chooses the dish, revises on the emptying, with no model route", async () => {
+    // Every model route disabled: no credential, and any network call fails the run.
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    vi.stubEnv("AI_GATEWAY_API_KEY", "");
+    vi.stubGlobal("fetch", () => {
+      throw new Error("a model route was called");
+    });
+    const first = await run("learned-snack-dish");
+    const second = await run("learned-snack-dish");
+    if (!first.ok || !second.ok) throw new Error("learned-snack-dish refused");
+    const golden = pack.goldens.find((entry) => entry.name === "learned-snack-dish")?.bytes;
+    expect(Buffer.from(first.value.bytes).equals(Buffer.from(golden ?? []))).toBe(true);
+    expect(Buffer.from(second.value.bytes).equals(Buffer.from(golden ?? []))).toBe(true);
+
+    const bundle = first.value.bundle as Rec;
+    expect(bundle.assertions.filter((entry: Rec) => !entry.passed)).toEqual([]);
+    const [main, control] = bundle.runs as [Rec, Rec];
+    const meal = 8700000000n;
+    const before = (entry: Rec) => entry.decision.simulationTime <= meal;
+    expect(main.decisions.filter(before)).toEqual(control.decisions.filter(before));
+    expect(main.decisions.filter(before).length).toBe(4);
+
+    const [formed, revised] = main.cognition.beliefs.filter(
+      (entry: Rec) => entry.beliefId === DISH_BELIEF,
+    );
+    expect([formed.eventId, formed.revision, formed.confidence, formed.status]).toEqual([
+      REVISION_1,
+      1,
+      7500,
+      "active",
+    ]);
+    expect([formed.episodeId, formed.provenance.acquisition]).toEqual([MEAL, "direct-perception"]);
+    expect([revised.eventId, revised.revision, revised.previousRevisionId]).toEqual([
+      REVISION_2,
+      2,
+      REVISION_1,
+    ]);
+    expect([revised.episodeId, revised.confidence, revised.status]).toEqual([
+      EMPTYING,
+      2500,
+      "contradicted",
+    ]);
+    // Revision 1 and the episode it cites stay readable beside revision 2.
+    expect(main.cognition.episodes.find((entry: Rec) => entry.episodeId === MEAL)).toMatchObject({
+      sourceEventType: "resource.consumed",
+      participants: ["fixture.keeper", "fixture.snack-dish"],
+    });
+
+    const keeper = (entries: Rec[]) =>
+      entries
+        .filter((entry) => entry.decision.objectId === "fixture.keeper" && !before(entry))
+        .map(({ decision }) => [
+          decision.simulationTime,
+          decision.selectedAction.targetObjectId,
+          decision.beliefRefs,
+          decision.memoryRefs,
+        ]);
+    expect(keeper(main.decisions)).toEqual([
+      [8726400000n, "fixture.snack-dish", [`learned:${DISH_BELIEF}@1`], [`learned:${MEAL}`]],
+      [8726400001n, "fixture.trash-can", [], []],
+    ]);
+    expect(keeper(control.decisions)).toEqual([[8726400000n, "fixture.trash-can", [], []]]);
+    expect(
+      control.cognition.beliefs.filter((entry: Rec) => entry.beliefId === DISH_BELIEF),
+    ).toEqual([]);
+  }, 120_000);
+
+  it("replays a journal recorded before #485 with learning off to its recorded hashes", async () => {
+    const replayed = await run("rain-shelter-comfort", { recordedBeliefPolicy: null });
+    if (!replayed.ok) throw new Error("rain-shelter-comfort refused");
+    const runs = (replayed.value.bundle as Rec).runs as Rec[];
+    const main = runs[0] as Rec;
+    expect([main.cognition.beliefPolicy, main.cognition.learning, main.cognition.beliefs]).toEqual([
+      "none",
+      "off",
+      [],
+    ]);
+    expect([main.finalStateHash, main.replay.matches]).toEqual([PRE_485_FINAL_STATE, true]);
+    // Every run the pre-#485 golden recorded reaches its recorded hash.
+    expect(runs.map((entry) => [entry.name, entry.finalStateHash, entry.replay.matches])).toEqual([
+      ["main", PRE_485_FINAL_STATE, true],
+      ["offline", PRE_485_OFFLINE_FINAL_STATE, true],
+    ]);
+
+    // The version that replay recorded, passed back as read, replays the same way.
+    const again = await run("rain-shelter-comfort", {
+      recordedBeliefPolicy: main.cognition.beliefPolicy,
+    });
+    if (!again.ok) throw new Error("rain-shelter-comfort refused its own recorded version");
+    expect(
+      ((again.value.bundle as Rec).runs as Rec[]).map((entry) => entry.finalStateHash),
+    ).toEqual([PRE_485_FINAL_STATE, PRE_485_OFFLINE_FINAL_STATE]);
+
+    const mismatched = await run("rain-shelter-comfort", {
+      recordedBeliefPolicy: "fixture.belief@2",
+    });
+    expect(mismatched.ok ? null : [mismatched.error.code, mismatched.error.path]).toEqual([
+      "MALFORMED_INPUT",
+      "ports.recordedBeliefPolicy",
+    ]);
+  }, 120_000);
+});
