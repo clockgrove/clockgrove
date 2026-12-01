@@ -1,0 +1,73 @@
+{
+  "status": "applicable",
+  "changeset": {
+    "changesetId": "cs.street-safety",
+    "source": {
+      "kind": "hand-authored",
+      "authorRef": "creator-1"
+    },
+    "base": {
+      "timelineId": "timeline-live",
+      "heads": [
+        {
+          "partitionId": "partition-a",
+          "revision": "41n"
+        },
+        {
+          "partitionId": "partition-b",
+          "revision": "7n"
+        }
+      ]
+    },
+    "intentSummary": "Warn when a fox enters the street.",
+    "assumptions": [],
+    "questions": [],
+    "operations": [
+      {
+        "opId": "op-1",
+        "action": "create",
+        "target": "rule",
+        "id": "pack.street-safety",
+        "symbol": null,
+        "rule": {
+          "schemaVersion": 1,
+          "id": "pack.street-safety",
+          "version": 1,
+          "trigger": {
+            "kind": "geofence",
+            "regionId": "street",
+            "transition": "entered",
+            "objectId": null
+          },
+          "bindings": [],
+          "condition": null,
+          "intents": [
+            {
+              "commandType": "world.notify",
+              "commandVersion": 1,
+              "payload": {}
+            }
+          ],
+          "budget": {
+            "maxFanout": 1,
+            "maxDepth": 2,
+            "cooldownMs": "1000n"
+          }
+        }
+      }
+    ],
+    "requiredGrants": [
+      {
+        "grant": "world.author.rules"
+      }
+    ],
+    "expectedEffects": [],
+    "risks": [],
+    "compiler": {
+      "name": "hand",
+      "version": "1"
+    }
+  },
+  "changesetHash": "sha256:c35616f8ccb826361d948b5d618a748619bfe64f1491764e25e4ada73c6509bf",
+  "unanswered": []
+}

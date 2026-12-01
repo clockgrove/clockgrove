@@ -1,6 +1,7 @@
 export * from "./actor-process.js";
 export * from "./archetypes/index.js";
 export * from "./boundary-exchange.js";
+export * from "./changesets/index.js";
 export * from "./commands/closed-world.js";
 export * from "./commands/containment-commands.js";
 export * from "./commands/movement-commands.js";
@@ -49,6 +50,7 @@ export * from "./lifecycle/index.js";
 export * from "./purchase.js";
 export * from "./random.js";
 export * from "./rules/index.js";
+export * from "./sha256.js";
 export * from "./spatial/index.js";
 export * from "./spatial.js";
 export * from "./surface.js";

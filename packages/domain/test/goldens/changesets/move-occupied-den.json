@@ -1,0 +1,10 @@
+{
+  "status": "refused",
+  "refusals": [
+    {
+      "code": "occupancy_required",
+      "path": "changeset.operations[0].occupancy",
+      "message": "den-1 is occupied"
+    }
+  ]
+}
