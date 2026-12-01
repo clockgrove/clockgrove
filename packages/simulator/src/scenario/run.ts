@@ -1,5 +1,6 @@
 import { SCRIPTED_COGNITION_VERSION } from "@clockgrove/domain";
 import {
+  BeliefPolicyError,
   beliefPolicyOf,
   CANONICAL_ENCODING_VERSION,
   CATCH_UP_ENGINE_VERSION,
@@ -43,6 +44,11 @@ const INPUT_FIELDS = ["artifact", "source", "scenario"] as const;
  */
 export interface ScenarioPorts extends SimulatorPorts {
   readonly driver?: (run: string) => ScenarioKernelDriver;
+  /**
+   * For a replay, the belief-policy version the replayed journal recorded: `null` for one recorded
+   * before #485, which replays with learning off. A live run leaves it out.
+   */
+  readonly recordedBeliefPolicy?: string | null;
 }
 
 function readInput(input: unknown): { artifact: unknown; source: unknown; scenario: unknown } {
@@ -67,6 +73,13 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
       refuse("MALFORMED_INPUT", "ports", "ports must provide sha256");
     if (ports.driver !== undefined && typeof ports.driver !== "function")
       refuse("MALFORMED_INPUT", "ports.driver", "ports.driver must be a function");
+    const recorded = ports.recordedBeliefPolicy;
+    if (recorded !== undefined && recorded !== null && typeof recorded !== "string")
+      refuse(
+        "MALFORMED_INPUT",
+        "ports.recordedBeliefPolicy",
+        "ports.recordedBeliefPolicy must be a policy version or null",
+      );
     const sha256 = async (bytes: Uint8Array): Promise<string> => {
       try {
         return await ports.sha256(bytes);
@@ -146,7 +159,13 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
     }));
     const perception = perceptionPolicyOf(installed);
     // A scenario that opts out keeps its actors' perceptions and episodes but turns learning off.
-    const belief = beliefPolicyOf(installed);
+    let belief: ReturnType<typeof beliefPolicyOf>;
+    try {
+      belief = beliefPolicyOf(installed, recorded);
+    } catch (error) {
+      if (!(error instanceof BeliefPolicyError)) throw error;
+      refuse("MALFORMED_INPUT", "ports.recordedBeliefPolicy", error.message);
+    }
     const cognition =
       perception === undefined
         ? null

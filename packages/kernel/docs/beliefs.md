@@ -39,7 +39,8 @@ gets `DEFAULT_BELIEF_POLICY`, decoded from `DEFAULT_BELIEF_POLICY_RESOURCE` at v
 
 A replay passes the belief-policy version its journal recorded as `beliefPolicyOf(installed,
 recordedVersion)`. A journal recorded before #485 carries none, `null`, and replays under
-`UNRECORDED_BELIEF_POLICY`, version `none`, with learning off, so it reaches its recorded hashes. A
+`UNRECORDED_BELIEF_POLICY`, version `none`, with learning off, so it reaches its recorded hashes
+(the scenario runner takes it as `ports.recordedBeliefPolicy`). A
 recorded version must name the policy the world resolves to, else `BeliefPolicyError` at
 `recordedVersion`. A live run passes nothing and gets the world's policy.
 

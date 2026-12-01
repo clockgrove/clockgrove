@@ -115,8 +115,8 @@ recorded (or the refusal, or `not-addressable`). Without it, `perception` is `[]
 `actorId` (who performed it) and `targetId` (what it was done to) are its type's declared roles
 (`worldEventRole`); a role naming no object of the post-event state, such as the scenario's own
 attribution, is `null`. So a `resource.consumed` names the food holder as target and its optional
-`consumerId` (the eater) as actor; one without it, journaled before the field or by the
-`resource.consume` command, has no actor. The reference `differential-perception` scenario asserts
+`consumerId` (the eater) as actor; one without it, journaled before the field or by a
+`resource.consume` command that names no `consumerId`, has no actor. The reference `differential-perception` scenario asserts
 that the keeper, eating on arrival, is the perceived actor, and, through its version 3 policy's
 `attention`, that `fixture.trash-can` misses the visitor's arrival as `inattentive`. Every
 perception is resolved against the state after the command that journaled the event, so in a
@@ -150,6 +150,18 @@ and belief revision in the order it settled, as
 `{ call, eventId, payloadHash, ...payload }`. A pack that declares no cognitive actors settles nothing,
 and its runs have no `cognition` member. The scenario document's own `perception` member is
 independent: it only records audience resolutions.
+
+`ports.recordedBeliefPolicy` (optional) is for a replay: the belief-policy version the replayed
+journal recorded, passed to kernel `beliefPolicyOf`. `null`, a journal recorded before #485, which
+carries none, replays with learning off (version `none`) and so reaches its recorded hashes. A version
+other than the world's policy is `MALFORMED_INPUT` at `ports.recordedBeliefPolicy`, as is a value that is
+neither a string nor `null`. A live run leaves it out.
+
+The reference `learned-snack-dish` scenario pins the whole loop against an explicit control: a controlled
+meal (`resource.consume` with `consumerId`) forms the keeper's belief, the belief turns its next hungry
+choice to the snack dish, and the dish emptied in front of it revises the belief to revision 2
+(`contradicted`), after which the keeper chooses as the control does
+([golden review](../../../docs/485-belief-golden-review.md#the-learned-snack-dish-golden)).
 
 ## Assertions
 

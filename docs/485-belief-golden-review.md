@@ -1,4 +1,4 @@
-# Issue 485 part 2: belief golden review
+# Issue 485: belief golden review
 
 I reviewed the conformance-generated bundles with the [golden review workflow](../packages/simulator/docs/conformance.md#golden-review-workflow) (`pnpm run goldens:regenerate`, which rewrote 15 goldens).
 
@@ -14,7 +14,7 @@ I decoded each regenerated golden's canonical form and compared it structurally 
 - `runs[].cognition`: new. It holds the perception and belief policy versions (`fixture.perception@1` and `fixture.belief@1`), `learning: "on"`, and each episode and each belief revision, as `{ call, eventId, payloadHash, ...payload }`;
 - the derived `bundleHash`.
 
-Every revision in every golden has status `active`. The only evidence any of these scenarios gives is the keeper or the companion eating from a holder that still holds food afterwards, so no existing scenario weakens or contradicts a belief. Revision 2 and contradiction are pinned by `learned-snack-dish` (part 3).
+Every revision in the 15 goldens part 2 regenerated has status `active`. The only evidence any of these scenarios gives is the keeper or the companion eating from a holder that still holds food afterwards, so no existing scenario weakens or contradicts a belief. Revision 2 and contradiction are pinned by `learned-snack-dish` (part 3).
 
 Two further kinds of change appear only where a learned entry reaches a decision:
 
@@ -169,6 +169,20 @@ In `cedar-growth` and `rain-shelter-comfort` the `offline` (fast-forward) runs k
 | surface-marks | [surface-marks.json](../worlds/fixture/reference/goldens/surface-marks.json) | Pack hashes and an empty `cognition` only. |
 | walk-crossings | [walk-crossings.json](../worlds/fixture/reference/goldens/walk-crossings.json) | Pack hashes and `cognition`. All three runs change the keeper's choice (above), with the walks, events, final states and hashes after it. The keeper now walks from the trash can, not the snack dish, so the `conception-walk` and `death-walk` steps record fewer events. The scenario's four pinned counts, `main-` and `offline-conception-walk-events` (36 → 26) and `main-` and `offline-death-walk-events` (20 → 17), are updated to match. Every mid-walk conception, death and interruption assertion still passes unchanged. |
 | walk-out-of-den | [walk-out-of-den.json](../worlds/fixture/reference/goldens/walk-out-of-den.json) | Pack hashes and `cognition` (1 episode, 1 revision) only. |
+| learned-snack-dish | [learned-snack-dish.json](../worlds/fixture/reference/goldens/learned-snack-dish.json) | New in part 3; see [The `learned-snack-dish` golden](#the-learned-snack-dish-golden). |
+
+## The `learned-snack-dish` golden
+
+Part 3 adds one scenario and its golden, and changes no other golden: `goldens:regenerate` wrote only this file. `resource.consume`'s new optional `consumerId` is additive, so no existing bundle moves.
+
+The `main` run advances to 8700000000 (`before-meal`), feeds the keeper one unit at `fixture.snack-dish` (`meal`, `resource.consume` with `consumerId: fixture.keeper`), advances to 8726400001 (`hungry`), empties the dish with the keeper as eater (`dish-emptied`), and advances to 8740000000 (`later`). It ends before the next food delivery at 8748000000 and the scripted keeper entries from 8748000000 on. The `control` run is the same plan without `meal`. Its `dish-emptied` step takes the 3 units its dish still holds, where `main`'s takes the 2 the meal left, so that the dish is empty in both runs.
+
+- **Decisions up to the meal match.** Both runs' four decisions up to 8700000000 are equal.
+- **The meal forms the belief** (call 1). The keeper perceives the meal as its actor and forms `direct` episode `episode:a5cd09790d187d824176f974c950419d2ed3b00fd27396c88f7129863a13aaa1`. The dish still holds 2 units afterwards, so the episode supports `relieves-hunger` about the dish. Revision 1 of `belief:48c68890c9bc72810c331fce4e0547713f0c0e49fbbb19fd2012c7d02afc7dc0` (event `belief-revision:6ae30f76883b3bbaf8cb69846f7857df8ee32e87735cf02b6313c13ac7fc7462`) is formed at `initialConfidence` 7500, `active`, `direct-perception`, citing that episode.
+- **The belief changes the hungry choice** (`decisions[6]`, 8726400000). In `main` the keeper selects `seek-food` at `fixture.snack-dish`. Its `beliefRefs` are `learned:belief:48c6…@1`, its `memoryRefs` are `learned:episode:a5cd…`, and the dish's `expectation` is 7500. In `control` it selects `fixture.trash-can`, where it stands, with empty `beliefRefs` and `memoryRefs`, as `favorite-snack-house` does at the same time.
+- **The emptying revises the belief** (call 3). While the keeper walks to the dish, `dish-emptied` leaves it empty. The keeper's episode of it (`episode:8185b0a2…`) contradicts the belief. Revision 2 (`belief-revision:f60b2440c87354400f6897693152331682fa1422a59b521afc98dc34ed903f76`, previous revision `belief-revision:6ae30f76…`) has confidence 7500 − `weakening` 5000 = 2500. That is below `contradictedBelow` 3000, so its status is `contradicted`. Revision 1 and its episode stay in the run's `cognition`.
+- **The next hungry decision selects what the control selects** (`decisions[7]`, 8726400001). The emptying makes the keeper's selected target impossible, which brings its decision forward. A `contradicted` belief is not given to a decision, and the empty dish is `unavailable`. So the keeper selects `fixture.trash-can`, with empty `beliefRefs`. Its meal there at 8726400002 forms the trash-can belief (`belief:f594a2a4…`, revision 1, 7500), as in the other scenarios.
+- In `control`, the emptying contradicts a belief not yet formed, so it forms none. The control's only belief is the trash-can one from its meal at 8726400000.
 
 ## Opt-outs
 
@@ -182,6 +196,6 @@ No scenario under `scenarios/` opts out. `favorite-snack-house` and `social-lear
 
 The Journal parity harness (`apps/runtime/test/journal-parity.ts`) runs each scenario call through the journal use cases. The journal does not hold learned cognition yet; that is the storage and native-owner Objectives. So its kernel port carries the call's `learnedCognition`, as the pure runner gives it, and journaled runs still match these goldens.
 
-The native-owner long runs (`native-parity.long-run.test.ts`, qualification only, not per-PR) drive the native owner. The owner settles no cognition until the native-owner Objective, so the five changed runs above (`cedar-growth` `main`, `rain-shelter-comfort` `main`, and `walk-crossings` `main`, `offline` and `no-walks`) are expected to diverge there until it lands. The per-PR native subset (`birth-and-parentage` and `food-decay-and-conservation`) keeps its state hashes.
+The native-owner long runs (`native-parity.long-run.test.ts`, qualification only, not per-PR) drive the native owner. The owner settles no cognition until the native-owner Objective, so the five changed runs above (`cedar-growth` `main`, `rain-shelter-comfort` `main`, and `walk-crossings` `main`, `offline` and `no-walks`) are expected to diverge there until it lands, as is `learned-snack-dish` `main` (part 3), whose hungry choice is the learned one. The per-PR native subset (`birth-and-parentage` and `food-decay-and-conservation`) keeps its state hashes.
 
 The autonomous parity harness (`apps/runtime/test/world-owner/autonomous-parity.ts`) compares the native owner, in every mode, with an independent pure-kernel reference on the semantic hash. The owner settles no cognition, so the reference makes the runner's call without its `learnedCognition` until the native-owner Objective. Without that, every run whose decisions read a learned entry differs on the semantic hash, `food-decay-and-conservation` in the per-PR pair included, since its decision records carry learned refs. With it, the per-PR pair (`autonomous-parity.postgres.test.ts`) and the long runs (`autonomous-parity.long-run.test.ts`) compare the owner with a reference that learns no more than it does.
