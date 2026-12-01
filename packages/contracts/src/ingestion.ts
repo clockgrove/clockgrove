@@ -1,0 +1,212 @@
+import {
+  decodeOpaqueId,
+  type SpaceId,
+  type TenantId,
+  type TimelineId,
+  type WorldId,
+} from "./ids.js";
+import { decodePrivacyCategory, type PrivacyCategory } from "./privacy.js";
+import {
+  ContractDecodeError,
+  exactKeys,
+  freeze,
+  literal,
+  literalVersion,
+  record,
+} from "./validation.js";
+
+export const INGESTION_MEDIA_TYPES = ["text/plain", "text/markdown", "application/pdf"] as const;
+export const INGESTION_AUTHORITY_MODES = [
+  "unverified-artifact",
+  "participant-testimony",
+  "actor-directed-message",
+  "creator-reference",
+  "trusted-external-observation",
+] as const;
+/** Modes that need `runtime:world-operate` held explicitly by the requester. */
+export const OPERATOR_AUTHORITY_MODES = [
+  "creator-reference",
+  "trusted-external-observation",
+] as const;
+export const INGESTION_STATES = [
+  "requested",
+  "policy_validated",
+  "artifact_stored",
+  "available",
+  "rejected",
+  "failed",
+  "superseded",
+  "retired",
+  "deleted",
+] as const;
+export const INGESTION_STEPS = ["policy", "store", "publish"] as const;
+export const INGESTION_REJECTION_REASONS = [
+  "privacy_class_not_granted",
+  "authority_mode_not_granted",
+  "target_scope_not_readable",
+  "world_source_limit_reached",
+] as const;
+export const INGESTION_RETENTIONS = ["durable", "ephemeral"] as const;
+export const INGESTION_REFRESH_POLICIES = ["none", "supersede"] as const;
+/** 20 MiB of decoded source bytes. */
+export const INGESTION_MAX_SOURCE_BYTES = 20_971_520;
+export const INGESTION_MAX_LIVE_SOURCES_PER_WORLD = 1_000;
+export const INGESTION_MAX_TARGET_SPACES = 16;
+export const INGESTION_MAX_CLIENT_KEY_LENGTH = 128;
+
+export type IngestionMediaType = (typeof INGESTION_MEDIA_TYPES)[number];
+export type IngestionAuthorityMode = (typeof INGESTION_AUTHORITY_MODES)[number];
+export type IngestionState = (typeof INGESTION_STATES)[number];
+export type IngestionStep = (typeof INGESTION_STEPS)[number];
+export type IngestionRejectionReason = (typeof INGESTION_REJECTION_REASONS)[number];
+export type IngestionRetention = (typeof INGESTION_RETENTIONS)[number];
+export type IngestionRefreshPolicy = (typeof INGESTION_REFRESH_POLICIES)[number];
+
+export interface IngestionRequestInput {
+  readonly scope: {
+    readonly tenantId: TenantId;
+    readonly worldId: WorldId;
+    readonly timelineId: TimelineId;
+    readonly spaceId: SpaceId;
+  };
+  /** 1..16 distinct spaces, sorted in UTF-8 byte order. */
+  readonly targetSpaceIds: readonly SpaceId[];
+  readonly privacyClass: PrivacyCategory;
+  readonly authorityMode: IngestionAuthorityMode;
+  readonly retention: IngestionRetention;
+  readonly refresh: IngestionRefreshPolicy;
+  readonly clientRequestKey: string;
+  readonly mediaType: IngestionMediaType;
+  readonly source: Uint8Array;
+}
+
+/** The declared media type is not accepted, or the bytes are not of that type. */
+export class IngestionMediaTypeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "IngestionMediaTypeError";
+  }
+}
+
+/** The decoded source is larger than `INGESTION_MAX_SOURCE_BYTES`. */
+export class IngestionSourceTooLargeError extends Error {
+  constructor() {
+    super(`source exceeds ${INGESTION_MAX_SOURCE_BYTES} bytes`);
+    this.name = "IngestionSourceTooLargeError";
+  }
+}
+
+const REQUEST_FIELDS = [
+  "version",
+  "tenantId",
+  "worldId",
+  "timelineId",
+  "spaceId",
+  "targetSpaceIds",
+  "privacyClass",
+  "authorityMode",
+  "retention",
+  "refresh",
+  "clientRequestKey",
+  "source",
+] as const;
+const MAX_BASE64_LENGTH = Math.ceil(INGESTION_MAX_SOURCE_BYTES / 3) * 4;
+const NOT_BASE64 = /[^A-Za-z0-9+/=]/u;
+const CLIENT_KEY = new RegExp(`^[A-Za-z0-9._:-]{1,${INGESTION_MAX_CLIENT_KEY_LENGTH}}$`, "u");
+const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d];
+const utf8 = new TextEncoder();
+
+export function decodeIngestionRequest(value: unknown): IngestionRequestInput {
+  const path = "ingestionRequest";
+  const input = record(value, path);
+  exactKeys(input, REQUEST_FIELDS, [], path);
+  literalVersion(input.version, 1, `${path}.version`);
+  const privacyClass = decodePrivacyCategory(input.privacyClass, `${path}.privacyClass`);
+  if (privacyClass === "credential")
+    throw new ContractDecodeError(`${path}.privacyClass`, "credential sources are refused");
+  if (typeof input.clientRequestKey !== "string" || !CLIENT_KEY.test(input.clientRequestKey))
+    throw new ContractDecodeError(`${path}.clientRequestKey`, "expected 1-128 of [A-Za-z0-9._:-]");
+  const source = decodeSource(input.source, `${path}.source`);
+  return freeze({
+    scope: freeze({
+      tenantId: decodeOpaqueId(input.tenantId, "TenantId", `${path}.tenantId`),
+      worldId: decodeOpaqueId(input.worldId, "WorldId", `${path}.worldId`),
+      timelineId: decodeOpaqueId(input.timelineId, "TimelineId", `${path}.timelineId`),
+      spaceId: decodeOpaqueId(input.spaceId, "SpaceId", `${path}.spaceId`),
+    }),
+    targetSpaceIds: decodeTargetSpaces(input.targetSpaceIds, `${path}.targetSpaceIds`),
+    privacyClass,
+    authorityMode: literal(input.authorityMode, INGESTION_AUTHORITY_MODES, `${path}.authorityMode`),
+    retention: literal(input.retention, INGESTION_RETENTIONS, `${path}.retention`),
+    refresh: literal(input.refresh, INGESTION_REFRESH_POLICIES, `${path}.refresh`),
+    clientRequestKey: input.clientRequestKey,
+    mediaType: source.mediaType,
+    source: source.bytes,
+  });
+}
+
+function decodeTargetSpaces(value: unknown, path: string): readonly SpaceId[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > INGESTION_MAX_TARGET_SPACES)
+    throw new ContractDecodeError(path, `expected 1-${INGESTION_MAX_TARGET_SPACES} space IDs`);
+  const ids = value.map((item, index) => decodeOpaqueId(item, "SpaceId", `${path}[${index}]`));
+  if (new Set(ids).size !== ids.length) throw new ContractDecodeError(path, "duplicate space ID");
+  return Object.freeze([...ids].sort(compareUtf8));
+}
+
+function compareUtf8(left: string, right: string): number {
+  const a = utf8.encode(left);
+  const b = utf8.encode(right);
+  for (let index = 0; index < Math.min(a.length, b.length); index += 1) {
+    const difference = (a[index] as number) - (b[index] as number);
+    if (difference !== 0) return difference;
+  }
+  return a.length - b.length;
+}
+
+function decodeSource(
+  value: unknown,
+  path: string,
+): { readonly mediaType: IngestionMediaType; readonly bytes: Uint8Array } {
+  const input = record(value, path);
+  exactKeys(input, ["mediaType", "contentBase64"], [], path);
+  const mediaType = INGESTION_MEDIA_TYPES.find((type) => type === input.mediaType);
+  if (mediaType === undefined) throw new IngestionMediaTypeError("unsupported media type");
+  const bytes = decodeBase64(input.contentBase64, `${path}.contentBase64`);
+  checkMediaContent(mediaType, bytes);
+  return { mediaType, bytes };
+}
+
+function decodeBase64(value: unknown, path: string): Uint8Array {
+  if (typeof value !== "string") throw new ContractDecodeError(path, "expected a base64 string");
+  if (value.length > MAX_BASE64_LENGTH) throw new IngestionSourceTooLargeError();
+  if (!isCanonicalBase64(value))
+    throw new ContractDecodeError(path, "expected non-empty canonical base64");
+  const binary = atob(value);
+  if (binary.length > INGESTION_MAX_SOURCE_BYTES) throw new IngestionSourceTooLargeError();
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+/** Linear check: a backtracking pattern overflows the stack on a 27 MB string. */
+function isCanonicalBase64(value: string): boolean {
+  if (value.length === 0 || value.length % 4 !== 0 || NOT_BASE64.test(value)) return false;
+  const padding = value.indexOf("=");
+  return (
+    padding === -1 ||
+    (padding >= value.length - 2 && value.endsWith("=".repeat(value.length - padding)))
+  );
+}
+
+function checkMediaContent(mediaType: IngestionMediaType, bytes: Uint8Array): void {
+  if (mediaType === "application/pdf") {
+    if (!PDF_MAGIC.every((byte, index) => bytes[index] === byte))
+      throw new IngestionMediaTypeError("PDF source must start with %PDF-");
+    return;
+  }
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new IngestionMediaTypeError("text source must be valid UTF-8");
+  }
+}
