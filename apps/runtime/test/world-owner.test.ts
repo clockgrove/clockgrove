@@ -2,10 +2,14 @@ import { readFileSync } from "node:fs";
 import {
   CanonicalNodeError,
   encodeCanonicalNode,
+  executeWorldCommand,
   InMemoryRuntimeLogger,
   JournalRevisionConflictError,
   releaseRuntimeLogger,
+  type WorldCommandPorts,
+  type WorldCommandRequest,
   type WorldCommandResult,
+  type WorldLearningRead,
 } from "@clockgrove/application";
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import { perceptionPolicyOf } from "@clockgrove/kernel";
@@ -479,4 +483,49 @@ it("learns only in a world that declares both cognitive actors and a belief poli
   expect(worldBeliefPolicy(perceptionPolicyOf([perception]), [perception])).toBeUndefined();
   expect(worldBeliefPolicy(undefined, [belief])).toBeUndefined();
   expect(worldBeliefPolicy(undefined, [])).toBeUndefined();
+});
+
+// Issue 498, acceptance 6: a world that declares perception but no belief policy asks the journal for
+// no learned read, so its commands run no extra statement; one that declares both asks for its actors.
+it("asks the journal for no learned read in a perception-only world", async () => {
+  const world = await testWorld();
+  const space = world.birth.spaces[0];
+  if (space === undefined) throw new Error("fixture world requires a space");
+  const asked = async (resources: readonly (typeof perception)[]) => {
+    const declared = perceptionPolicyOf(resources);
+    if (declared === undefined) throw new Error("the fixture declares perception");
+    const reads: (WorldLearningRead | undefined)[] = [];
+    const ports: WorldCommandPorts = {
+      journal: {
+        async executeWorldCommand(_request, _step, learning) {
+          reads.push(learning);
+          throw new Error("stop before the transaction");
+        },
+      },
+      behavior: { behaviorFor: async () => ({}) as never },
+      perception: {
+        policyFor: async () => declared,
+        beliefPolicyFor: async () => worldBeliefPolicy(declared, resources),
+      },
+    };
+    const command = advanceCommand(world, "learning-read", 123n, null);
+    await expect(
+      executeWorldCommand(
+        {
+          authorization: {} as WorldCommandRequest["authorization"],
+          command,
+          commandBytes: new Uint8Array(),
+          route: {} as WorldCommandRequest["route"],
+          authorityDecision: { outcome: "allow" } as WorldCommandRequest["authorityDecision"],
+        },
+        ports,
+      ),
+    ).rejects.toThrow("stop before the transaction");
+    return { reads, actors: declared.actors };
+  };
+  const perceptionOnly = await asked([perception]);
+  expect(perceptionOnly.actors.length).toBeGreaterThan(0);
+  expect(perceptionOnly.reads).toEqual([undefined]);
+  const both = await asked([perception, belief]);
+  expect(both.reads).toEqual([{ actorIds: both.actors }]);
 });
