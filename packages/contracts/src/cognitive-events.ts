@@ -25,6 +25,9 @@ export const PERCEPTION_RECORDED_SCHEMA_VERSION = 2;
 /** `EpisodeRecorded` carries a body from version 2. */
 export const EPISODE_RECORDED_SCHEMA_VERSION = 2;
 
+/** `BeliefRevised` carries a body from version 2. */
+export const BELIEF_REVISED_SCHEMA_VERSION = 2;
+
 /** The privacy class of every cognitive event. */
 export const COGNITIVE_PRIVACY_CLASS = "private_cognition" satisfies PrivacyCategory;
 
@@ -46,6 +49,7 @@ export const COGNITIVE_EVENT_TYPES: readonly CognitiveEventType[] = Object.freez
 export function cognitiveEventSchemaVersion(type: CognitiveEventType): number {
   if (type === "PerceptionRecorded") return PERCEPTION_RECORDED_SCHEMA_VERSION;
   if (type === "EpisodeRecorded") return EPISODE_RECORDED_SCHEMA_VERSION;
+  if (type === "BeliefRevised") return BELIEF_REVISED_SCHEMA_VERSION;
   return COGNITIVE_EVENT_SCHEMA_VERSION;
 }
 
@@ -341,13 +345,102 @@ export function decodeEpisodeRecorded(payload: unknown, path = "payload"): Episo
   });
 }
 
+export const BELIEF_RELATIONS = ["relieves-hunger", "relieves-thirst", "shelters"] as const;
+export type BeliefRelation = (typeof BELIEF_RELATIONS)[number];
+
+export const BELIEF_STATUSES = ["active", "weakened", "contradicted", "superseded"] as const;
+export type BeliefStatus = (typeof BELIEF_STATUSES)[number];
+
+export const BELIEF_EVIDENCE = ["supports", "contradicts"] as const;
+export type BeliefEvidence = (typeof BELIEF_EVIDENCE)[number];
+
+/** What a belief holds: `subject` stands in `relation` to `object`. */
+export interface BeliefProposition {
+  readonly subject: string;
+  readonly relation: BeliefRelation;
+  readonly object: string;
+}
+
+/** The version-2 payload of `BeliefRevised`: one revision of an actor's belief. */
+export interface BeliefRevisedPayload {
+  /** `belief:` and the SHA-256 of the canonical `[actorId, proposition]`. */
+  readonly beliefId: string;
+  readonly provenance: CognitiveProvenance;
+  readonly proposition: BeliefProposition;
+  /** Basis points, 0 to 10000. */
+  readonly confidence: number;
+  readonly status: BeliefStatus;
+  /** From 1; the revision's event ID is `${beliefId}@${revision}`. */
+  readonly revision: number;
+  /** `null` at revision 1, else `${beliefId}@${revision - 1}`. */
+  readonly previousRevisionId: string | null;
+  /** The one episode that caused this revision. */
+  readonly episodeId: string;
+  readonly evidence: BeliefEvidence;
+  readonly simulationTime: number;
+}
+
+/** Decodes a version-2 `BeliefRevised` payload; any breach throws `ContractDecodeError`. */
+export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefRevisedPayload {
+  const input = record(payload, path);
+  exactKeys(
+    input,
+    [
+      "beliefId",
+      "provenance",
+      "proposition",
+      "confidence",
+      "status",
+      "revision",
+      "previousRevisionId",
+      "episodeId",
+      "evidence",
+      "simulationTime",
+    ],
+    [],
+    path,
+  );
+  const beliefId = string(input.beliefId, `${path}.beliefId`);
+  if (!beliefId.startsWith("belief:"))
+    throw new ContractDecodeError(`${path}.beliefId`, "expected a belief: ID");
+  const proposition = record(input.proposition, `${path}.proposition`);
+  exactKeys(proposition, ["subject", "relation", "object"], [], `${path}.proposition`);
+  const confidence = nonNegativeInteger(input.confidence, `${path}.confidence`);
+  if (confidence > 10000)
+    throw new ContractDecodeError(`${path}.confidence`, "expected at most 10000 basis points");
+  const revision = nonNegativeInteger(input.revision, `${path}.revision`);
+  if (revision < 1) throw new ContractDecodeError(`${path}.revision`, "expected at least 1");
+  const previousRevisionId = revision === 1 ? null : `${beliefId}@${String(revision - 1)}`;
+  if (input.previousRevisionId !== previousRevisionId)
+    throw new ContractDecodeError(
+      `${path}.previousRevisionId`,
+      revision === 1 ? "expected null" : "expected the previous revision's ID",
+    );
+  return freeze({
+    beliefId,
+    provenance: decodeCognitiveProvenance(input.provenance, `${path}.provenance`),
+    proposition: freeze({
+      subject: string(proposition.subject, `${path}.proposition.subject`),
+      relation: literal(proposition.relation, BELIEF_RELATIONS, `${path}.proposition.relation`),
+      object: string(proposition.object, `${path}.proposition.object`),
+    }),
+    confidence,
+    status: literal(input.status, BELIEF_STATUSES, `${path}.status`),
+    revision,
+    previousRevisionId,
+    episodeId: string(input.episodeId, `${path}.episodeId`),
+    evidence: literal(input.evidence, BELIEF_EVIDENCE, `${path}.evidence`),
+    simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
+  });
+}
+
 export type CognitiveEventProblem = "cognitive-privacy-class" | "cognitive-provenance-missing";
 
 /**
  * The first contract rule a cognitive event breaks, or `undefined`: its class must be
  * `private_cognition`, and its payload must carry the type's subject ID and decodable provenance
- * owned by `actorId`. A version-2 `PerceptionRecorded` or `EpisodeRecorded` must also decode as its
- * body.
+ * owned by `actorId`. A version-2 `PerceptionRecorded`, `EpisodeRecorded` or `BeliefRevised` must
+ * also decode as its body; a version-1 `BeliefRevised` needs only the subject and provenance.
  */
 export function cognitiveEventProblem(event: {
   readonly type: CognitiveEventType;
@@ -370,6 +463,8 @@ export function cognitiveEventProblem(event: {
       decodePerceptionRecorded(payload);
     if (event.type === "EpisodeRecorded" && event.schemaVersion === EPISODE_RECORDED_SCHEMA_VERSION)
       decodeEpisodeRecorded(payload);
+    if (event.type === "BeliefRevised" && event.schemaVersion === BELIEF_REVISED_SCHEMA_VERSION)
+      decodeBeliefRevised(payload);
   } catch (error) {
     if (error instanceof ContractDecodeError) return "cognitive-provenance-missing";
     throw error;
