@@ -87,3 +87,15 @@ export function resolveRow(row, { suiteOf, results }) {
     ...(failures.length > 0 ? { failures } : {}),
   };
 }
+
+/**
+ * The reason a resolved row that is not passed records in `knownDeviations` and the exit decision's
+ * blockers. A failed row names each cited test that did not pass first, then any declared deviation,
+ * so a row that also carries a deviation text never hides its failing tests behind it.
+ */
+export function rowReason(row) {
+  const parts = [...(row.status === "failed" ? (row.failures ?? []) : []), row.deviation].filter(
+    (part) => typeof part === "string" && part !== "",
+  );
+  return parts.length > 0 ? parts.join("; ") : "cited evidence failed or is missing";
+}

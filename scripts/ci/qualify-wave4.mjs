@@ -13,7 +13,7 @@ import { access, chmod, mkdir, readdir, readFile, realpath, writeFile } from "no
 import path from "node:path";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { digest, root } from "./evidence.mjs";
-import { resolveRow } from "./qualify-wave4-evidence.mjs";
+import { resolveRow, rowReason } from "./qualify-wave4-evidence.mjs";
 
 export const MANIFEST_FILE = "wave4-manifest.json";
 const PLAN = "docs/waves/clockgrove-wave-4-visual-projection-web-client-implementation-plan.md";
@@ -296,9 +296,7 @@ const deviations = [
       id: row.id,
       item: row.scenario,
       status: row.status,
-      reason:
-        row.deviation ??
-        (row.failures?.length ? row.failures.join("; ") : "cited evidence failed or is missing"),
+      reason: rowReason(row),
     })),
   {
     id: "V3",

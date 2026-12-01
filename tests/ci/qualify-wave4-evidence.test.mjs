@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { expect, it } from "vitest";
-import { resolveRow } from "../../scripts/ci/qualify-wave4-evidence.mjs";
+import { resolveRow, rowReason } from "../../scripts/ci/qualify-wave4-evidence.mjs";
 
 // Issue 357: a Wave 4 row is proven only by cited tests that ran and passed in the run's reports.
 const root = new URL("../../", import.meta.url);
@@ -60,6 +60,27 @@ it("proves a row only when every cited test passed in the suite's report", () =>
   expect(failures(kept, { fullName: "outer inner", status: "passed" })).not.toHaveProperty(
     "failures",
   );
+  // A failed row that declares a deviation (a matrix row such as F6) or cites a test outside the
+  // §15.1 suites still names its failing test, ahead of that text, in its reason and blocker.
+  const declared = resolveRow(
+    { ...pair, coverage: "partial", deviation: "declared deviation" },
+    { suiteOf: () => "test:scene", results: { "test:scene": null } },
+  );
+  expect(rowReason(declared)).toBe([...absent.failures, "declared deviation"].join("; "));
+  const mixed = resolveRow(
+    { ...row, evidence: [{ file: "elsewhere.test.ts", test: "kept" }, ...row.evidence] },
+    {
+      suiteOf: (cited) => (cited === file ? "test:scene" : undefined),
+      results: { "test:scene": null },
+    },
+  );
+  expect(rowReason(mixed)).toBe(
+    `${missing[0]}; cited evidence outside the §15.1 suites, not run on this candidate: elsewhere.test.ts`,
+  );
+  expect(rowReason({ status: "deviation", deviation: "declared deviation" })).toBe(
+    "declared deviation",
+  );
+  expect(rowReason({ status: "gap" })).toBe("cited evidence failed or is missing");
 });
 
 /** Full names of a file's it/test calls: describe titles and the title joined by spaces. */
