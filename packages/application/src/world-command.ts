@@ -1,7 +1,9 @@
 import type {
   AttributionEnvelope,
+  BeliefRevisedPayload,
   CommandEnvelope,
   CommandId,
+  EpisodeRecordedPayload,
   EventEnvelope,
   PartitionId,
   SimTimeMs,
@@ -16,8 +18,8 @@ import {
   decodeOpaqueId,
   decodePrivacyCategory,
 } from "@clockgrove/contracts";
-import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
-import { createWorldState } from "@clockgrove/domain";
+import type { LearnedCognition, WorldBehaviorPack, WorldState } from "@clockgrove/domain";
+import { createWorldState, MAX_SCRIPTED_ENTRIES } from "@clockgrove/domain";
 import type {
   BeliefPolicy,
   WorldKernelInput,
@@ -28,9 +30,11 @@ import {
   canonicalBytes,
   createDeterministicIdSource,
   executeWorldKernel,
+  learningOn,
   restoreNamedRandomState,
   serializeNamedRandomState,
   sha256Hex,
+  worldLearnedCognition,
 } from "@clockgrove/kernel";
 
 import { allowDecision, isTrustedId, TRUSTED_ID_PREFIX } from "./authority-decision.js";
@@ -118,6 +122,34 @@ export interface LockedPartitionState {
   readonly schedules: readonly EncodedScheduleItem[];
   /** The open continuation of an incomplete kernel result, and the ID of its next chunk. */
   readonly continuation?: Readonly<{ commandId: CommandId; record: WorldContinuationRecord }>;
+  /**
+   * The learning actors' current beliefs and `direct` episodes as recorded when the command started
+   * (issue 498); present only when the command asked for them (`WorldLearningRead`).
+   */
+  readonly learned?: StoredLearnedCognition;
+}
+
+/**
+ * The actors whose learned cognition a command reads at its start: the world's declared actors that
+ * learn under its belief policy. The journal reads only those holding a pending decision schedule.
+ */
+export interface WorldLearningRead {
+  readonly actorIds: readonly string[];
+}
+
+/** The most beliefs, and the most episodes, a command reads of one actor: the per-decision bound. */
+export const LEARNED_READ_LIMIT = MAX_SCRIPTED_ENTRIES;
+
+/**
+ * What the journal read of the learning actors' private cognition, under the world owner's ceiling, in
+ * the command's transaction: each actor's held beliefs (its current-belief rows, `active` or
+ * `weakened`, most confident first) and its `direct` episodes (by episode ID), at most
+ * `LEARNED_READ_LIMIT` of each per actor, the most a decision can read. A world with no rows reads
+ * none; a version-1 `BeliefRevised` row is never read.
+ */
+export interface StoredLearnedCognition {
+  readonly beliefs: readonly BeliefRevisedPayload[];
+  readonly episodes: readonly EpisodeRecordedPayload[];
 }
 
 /** What the one kernel call decided: append its events and new state, or commit a rejected receipt. */
@@ -161,6 +193,7 @@ export interface WorldCommandJournal {
   executeWorldCommand(
     request: JournalExecuteRequest,
     step: WorldCommandStep,
+    learning?: WorldLearningRead,
   ): Promise<JournalExecuteResult>;
 }
 
@@ -358,6 +391,9 @@ async function runWorldCommand(
       : undefined;
   const beliefs =
     perception !== undefined ? await ports.perception?.beliefPolicyFor?.(worldScope) : undefined;
+  // A decision reads its actor's learned cognition only in a world whose declared actors learn.
+  const learners =
+    beliefs === undefined ? [] : (perception?.actors ?? []).filter((id) => learningOn(beliefs, id));
   const journalRequest: JournalExecuteRequest = {
     authorization,
     command,
@@ -372,26 +408,40 @@ async function runWorldCommand(
         : { status: "denied", reasonCode: authorityDecision.reasonCode },
     projectionDelta: null,
   };
-  const result = await ports.journal.executeWorldCommand(journalRequest, (locked) => {
-    if (request.clockCommand !== undefined) {
-      if (request.trustedWallTime === undefined)
-        throw new TypeError("trusted clock wall time required");
-      return runClock(journalRequest, request.clockCommand, request.trustedWallTime(), locked);
-    }
-    if (behavior === undefined) throw new TypeError("a denied command never runs the kernel");
-    return runKernel(
-      journalRequest,
-      behavior,
-      kernel,
-      locked,
-      request.runAt,
-      perception === undefined
-        ? undefined
-        : beliefs === undefined
-          ? { policy: perception }
-          : { policy: perception, beliefs },
-    );
-  });
+  const learning =
+    request.clockCommand === undefined && learners.length > 0 ? { actorIds: learners } : undefined;
+  const result = await ports.journal.executeWorldCommand(
+    journalRequest,
+    (locked) => {
+      if (request.clockCommand !== undefined) {
+        if (request.trustedWallTime === undefined)
+          throw new TypeError("trusted clock wall time required");
+        return runClock(journalRequest, request.clockCommand, request.trustedWallTime(), locked);
+      }
+      if (behavior === undefined) throw new TypeError("a denied command never runs the kernel");
+      return runKernel(
+        journalRequest,
+        behavior,
+        kernel,
+        locked,
+        request.runAt,
+        perception === undefined
+          ? undefined
+          : beliefs === undefined
+            ? { policy: perception }
+            : { policy: perception, beliefs },
+        learning === undefined || beliefs === undefined || locked.learned === undefined
+          ? undefined
+          : worldLearnedCognition(
+              learning.actorIds,
+              locked.learned.beliefs,
+              locked.learned.episodes,
+              beliefs,
+            ),
+      );
+    },
+    learning,
+  );
   return {
     commandId: command.commandId,
     outcome: result.outcome === "rejected" ? "rejected" : "committed",
@@ -485,6 +535,7 @@ function runKernel(
   locked: LockedPartitionState,
   runAt?: bigint,
   perception?: { readonly policy: WorldPerceptionPolicy; readonly beliefs?: BeliefPolicy },
+  learned?: LearnedCognition,
 ): WorldCommandAppend {
   if (locked.packContentHash !== behavior.contentHash) {
     throw new WorldBehaviorMismatchError(locked.packContentHash, behavior.contentHash);
@@ -540,6 +591,10 @@ function runKernel(
       }),
       schedules,
       ...(open === undefined ? {} : { continuation: open.record.continuation }),
+      // Fixed for the command, like scripted cognition; the kernel binds neither into a continuation.
+      ...(learned === undefined || learned.entries.length === 0
+        ? {}
+        : { learnedCognition: learned }),
     }) as unknown as WorldKernelInput;
   let state = locked.document.state;
   let moved = false;
@@ -639,6 +694,7 @@ function runKernel(
     cognitionReads: routineCognitionReads(
       drafts.map((draft) => draft.decision),
       locked.document.state.scriptedCognition,
+      learned,
     ),
     ...(perception === undefined
       ? {}

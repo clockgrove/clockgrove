@@ -8,10 +8,12 @@ import type {
   JournalPostCommitNotifier,
   LockedPartitionState,
   RuntimeMetrics,
+  StoredLearnedCognition,
   TimelineClockPolicy,
   WorldCommandAppend,
   WorldCommandJournal,
   WorldCommandStep,
+  WorldLearningRead,
   WorldPartitionScope,
 } from "@clockgrove/application";
 import {
@@ -28,12 +30,17 @@ import {
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   JournalTimeoutError,
+  LEARNED_READ_LIMIT,
   NO_METRICS,
   PartitionStateIntegrityError,
   recordMetric,
 } from "@clockgrove/application";
 
-import { ContractDecodeError } from "@clockgrove/contracts";
+import {
+  ContractDecodeError,
+  decodeBeliefRevised,
+  decodeEpisodeRecorded,
+} from "@clockgrove/contracts";
 
 import type { JournalFailureStage } from "./postgres-journal.js";
 import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
@@ -230,6 +237,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
   async executeWorldCommand(
     request: JournalExecuteRequest,
     step: WorldCommandStep,
+    learning?: WorldLearningRead,
   ): Promise<JournalExecuteResult> {
     const stage = this.testHooks.failureStage;
     const appendStage = stage === undefined || stage === "after-kernel" ? null : stage;
@@ -364,8 +372,21 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           };
           if (cognition === undefined && embedded !== undefined)
             await insertPartitionCognition(this.client, key, writer, embedded);
+          const learners = learning === undefined ? [] : dueLearners(locked, learning.actorIds);
+          const learned =
+            learners.length === 0
+              ? undefined
+              : await readLearnedCognition(
+                  this.client,
+                  { ...key, worldId: request.command.target.worldId },
+                  learners,
+                );
           const stepStarted = Date.now();
-          const stepped = step({ ...locked, clockPolicy });
+          const stepped = step({
+            ...locked,
+            clockPolicy,
+            ...(learned === undefined ? {} : { learned }),
+          });
           idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;
           if (stage === "after-kernel") throw new WorldCommandFaultInjectedError(stage);
           const reads = stepped.outcome === "committed" ? (stepped.cognitionReads ?? []) : [];
@@ -452,6 +473,71 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
       }
     }
     return result;
+  }
+}
+
+/** The learning actors that hold a pending decision schedule in the locked partition, in ID order. */
+function dueLearners(locked: LockedPartitionState, actorIds: readonly string[]): string[] {
+  const due = new Set(
+    locked.document.schedules
+      .filter((item) => item.kind === "world.decision")
+      .map((item) => String(item.payload.objectId)),
+  );
+  return [...new Set(actorIds)].filter((id) => due.has(id)).sort();
+}
+
+/**
+ * The learned cognition a command's decisions read, as recorded when it starts: one statement, under
+ * the world owner's ceiling, inside the command's transaction. For each actor, its held current
+ * beliefs (`clockgrove.actor_beliefs`, `active` or `weakened`, most confident first, then belief ID)
+ * and its `direct` episodes (episode ID order), at most `LEARNED_READ_LIMIT` of each: the kernel
+ * keeps at most that many entries per actor, highest value then ref, so no decision reads past them.
+ * Each reads its own index (`actor_beliefs_held`, `cognitive_events_direct_episodes`, migration 0095).
+ * A version-1 `BeliefRevised` row has no projection row and a world without rows reads none.
+ */
+async function readLearnedCognition(
+  client: PostgreSqlClient,
+  key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+  actorIds: readonly string[],
+): Promise<StoredLearnedCognition> {
+  const result = await client.query(
+    `SELECT 'belief' AS kind, held.payload
+       FROM unnest($4::text[]) AS actor (actor_id)
+       CROSS JOIN LATERAL (
+         SELECT belief.payload FROM clockgrove.actor_beliefs AS belief
+          WHERE belief.tenant_id = $1 AND belief.timeline_id = $3
+            AND belief.actor_id = actor.actor_id AND belief.status IN ('active', 'weakened')
+          ORDER BY belief.confidence DESC, belief.belief_id
+          LIMIT $5
+       ) AS held
+     UNION ALL
+     SELECT 'episode' AS kind, recorded.payload
+       FROM unnest($4::text[]) AS actor (actor_id)
+       CROSS JOIN LATERAL (
+         SELECT episode.payload FROM clockgrove.cognitive_events AS episode
+          WHERE episode.tenant_id = $1 AND episode.world_id = $2 AND episode.timeline_id = $3
+            AND episode.actor_id = actor.actor_id
+            AND episode.event_type = 'EpisodeRecorded' AND episode.schema_version = 2
+            AND episode.payload->'provenance'->>'epistemic' = 'direct'
+          ORDER BY episode.event_id
+          LIMIT $5
+       ) AS recorded`,
+    [key.tenantId, key.worldId, key.timelineId, actorIds, LEARNED_READ_LIMIT],
+  );
+  try {
+    const beliefs = [];
+    const episodes = [];
+    for (const value of result.rows) {
+      const row = record(value, "learned cognition");
+      if (row.kind === "belief") beliefs.push(decodeBeliefRevised(row.payload));
+      else episodes.push(decodeEpisodeRecorded(row.payload));
+    }
+    return { beliefs, episodes };
+  } catch (error) {
+    // The database admitted each row against its contract: one that does not decode is corruption.
+    if (error instanceof ContractDecodeError || error instanceof TypeError)
+      throw new PartitionStateIntegrityError("malformed-document");
+    throw error;
   }
 }
 
