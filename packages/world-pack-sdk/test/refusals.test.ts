@@ -104,8 +104,18 @@ const capability = (): Json => ({
 });
 
 const seeds = (): Json[] => [
-  { key: "unit.first", type: "world.move", version: 1, payload: { to: 1n, name: "a" } },
-  { key: "unit.second", type: "world.say", version: 1, payload: { text: "hi", list: [1, 2] } },
+  {
+    key: "unit.first",
+    type: "world.move",
+    version: 1,
+    payload: { to: 1n, name: "a" },
+  },
+  {
+    key: "unit.second",
+    type: "world.say",
+    version: 1,
+    payload: { text: "hi", list: [1, 2] },
+  },
 ];
 
 async function build(edit: (context: Context) => void = () => undefined) {
@@ -142,7 +152,10 @@ async function build(edit: (context: Context) => void = () => undefined) {
       traits: [],
       overrides: [],
       capabilities: [{ id: "unit.look", version: 1 }],
-      placement: { space: { id: "unit.hall", version: 1 }, coordinates: [10n, 20n] },
+      placement: {
+        space: { id: "unit.hall", version: 1 },
+        coordinates: [10n, 20n],
+      },
     },
     "policies/clock.json": {
       type: "clockgrove.clock-policy",
@@ -192,7 +205,11 @@ async function build(edit: (context: Context) => void = () => undefined) {
         mediaType: "image/svg+xml",
         byteLength: svg.byteLength,
         license: "CC0-1.0",
-        provenance: { source: "unit", method: "hand-authored", reviewStatus: "approved" },
+        provenance: {
+          source: "unit",
+          method: "hand-authored",
+          reviewStatus: "approved",
+        },
         generation: null,
         dimensions: { width: 64, height: 32 },
         anchors: [],
@@ -248,6 +265,26 @@ function addActorCommandPolicy(
   });
 }
 
+function addBeliefPolicy({ docs, manifest }: Context, fields: Json, path = "policies/belief.json") {
+  docs[path] = {
+    type: "clockgrove.belief-policy",
+    schemaVersion: 1,
+    learning: "on",
+    optOutActors: [],
+    initialConfidence: 7500,
+    reinforcement: 1000,
+    weakening: 5000,
+    contradictedBelow: 3000,
+    episodeMemoryValue: 0,
+    ...fields,
+  };
+  manifest.policies.push({
+    id: `unit.belief${manifest.policies.length}`,
+    version: 1,
+    path,
+  });
+}
+
 const cases: Case[] = [
   [
     "SURFACE_BUDGET_EXCEEDED",
@@ -280,7 +317,12 @@ const cases: Case[] = [
     "INVALID_POLICY",
     "manifest.policies[1]#policy.ecology.sources",
     (c) => {
-      behaviorPolicy(c).ecology = { schemaVersion: 1, sources: [], perishables: [], plants: [] };
+      behaviorPolicy(c).ecology = {
+        schemaVersion: 1,
+        sources: [],
+        perishables: [],
+        plants: [],
+      };
     },
   ],
   [
@@ -350,12 +392,20 @@ const cases: Case[] = [
   [
     "UNKNOWN_PARENT",
     "manifest.spaces[0]#regions[0].parent.regionId",
-    (c) => (doc(c, "spaces/hall.json").regions[0].parent = { regionId: "porch", version: 1 }),
+    (c) =>
+      (doc(c, "spaces/hall.json").regions[0].parent = {
+        regionId: "porch",
+        version: 1,
+      }),
   ],
   [
     "PARENT_CYCLE",
     "manifest.spaces[0]#regions[0].parent",
-    (c) => (doc(c, "spaces/hall.json").regions[0].parent = { regionId: "den", version: 1 }),
+    (c) =>
+      (doc(c, "spaces/hall.json").regions[0].parent = {
+        regionId: "den",
+        version: 1,
+      }),
   ],
   [
     "INVALID_RULE",
@@ -408,7 +458,11 @@ const cases: Case[] = [
     "manifest.policies[2]",
     ({ docs, manifest }) => {
       docs["policies/behavior2.json"] = behavior();
-      manifest.policies.push({ id: "unit.behavior2", version: 1, path: "policies/behavior2.json" });
+      manifest.policies.push({
+        id: "unit.behavior2",
+        version: 1,
+        path: "policies/behavior2.json",
+      });
     },
   ],
   [
@@ -432,6 +486,29 @@ const cases: Case[] = [
     (c) => {
       addActorCommandPolicy(c, {});
       addActorCommandPolicy(c, {}, "policies/actor-commands2.json");
+    },
+  ],
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2].optOutActors[0]",
+    (c) => addBeliefPolicy(c, { optOutActors: ["unit.nobody"] }),
+  ],
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2].optOutActors[1]",
+    (c) => addBeliefPolicy(c, { optOutActors: ["unit.actor", "unit.actor"] }),
+  ],
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2].weakening",
+    (c) => addBeliefPolicy(c, { weakening: 10001 }),
+  ],
+  [
+    "DUPLICATE_POLICY",
+    "manifest.policies[3]",
+    (c) => {
+      addBeliefPolicy(c, {});
+      addBeliefPolicy(c, {}, "policies/belief2.json");
     },
   ],
   [
@@ -495,6 +572,10 @@ describe("world pack refusals", () => {
     await built((c) => addActorCommandPolicy(c, {}));
   });
 
+  it("accepts a belief policy that opts out a declared actor", async () => {
+    await built((c) => addBeliefPolicy(c, { learning: "off", optOutActors: ["unit.actor"] }));
+  });
+
   it("accepts a placement on a region boundary", async () => {
     await built((c) => (actor(c).placement.coordinates = [2000n, 1000n]));
   });
@@ -509,11 +590,18 @@ describe("licences and pack size", () => {
     const source = await build(({ docs, manifest }) => {
       for (let n = 0; n < actors; n++) {
         const path = `actors/a${n}.json`;
-        docs[path] = { ...(docs["actors/resident.json"] as Json), id: `unit.actor${n}` };
+        docs[path] = {
+          ...(docs["actors/resident.json"] as Json),
+          id: `unit.actor${n}`,
+        };
         manifest.actors.push({ id: `unit.actor${n}`, version: 1, path });
       }
       for (let n = 0; n < assets; n++)
-        manifest.assets.push({ ...manifest.assets[0], id: `unit.a${n}`, path: `assets/a${n}.svg` });
+        manifest.assets.push({
+          ...manifest.assets[0],
+          id: `unit.a${n}`,
+          path: `assets/a${n}.svg`,
+        });
     });
     for (let n = 0; n < assets; n++)
       source.resources[`assets/a${n}.svg`] = source.resources["assets/badge.svg"]!;
@@ -522,9 +610,12 @@ describe("licences and pack size", () => {
 
   it("loads about 80 actors with 100 assets and refuses a limit below its default", async () => {
     expect((await buildWorldPack(await richPack(80, 100), ports)).ok).toBe(true);
-    expect(await buildWorldPack(await build(), { ...ports, limits: { resources: 256 } })).toEqual(
-      refusal("MALFORMED_SOURCE", "ports.limits.resources"),
-    );
+    expect(
+      await buildWorldPack(await build(), {
+        ...ports,
+        limits: { resources: 256 },
+      }),
+    ).toEqual(refusal("MALFORMED_SOURCE", "ports.limits.resources"));
   });
 
   it("admits a pack beyond the default only when the owner raises the limit", async () => {

@@ -2,7 +2,7 @@
 
 **Status:** Wave 6 contract freeze (issue 483; Wave 6 §2 amendment, §3, §16, §19)  
 **Package:** `@clockgrove/contracts` (`packages/contracts/src/cognitive-events.ts`)  
-**Schema version:** 1 for `EvidenceReferenced` and `BeliefRevised`; 2 for `PerceptionRecorded` and `EpisodeRecorded`  
+**Schema version:** 1 for `EvidenceReferenced`; 2 for `PerceptionRecorded`, `EpisodeRecorded` and `BeliefRevised`  
 **Privacy class:** `private_cognition`, the only class a cognitive event may carry
 
 ## Purpose and boundary
@@ -13,16 +13,16 @@ This document freezes the contract that later Wave 6 Objectives build on (§16).
 
 ## Event types
 
-The journal's event registry (`JOURNAL_EVENT_REGISTRY`, `packages/application/src/event-registry.ts`) holds exactly these cognitive types, `PerceptionRecorded` and `EpisodeRecorded` at schema version 2 and the others at 1:
+The journal's event registry (`JOURNAL_EVENT_REGISTRY`, `packages/application/src/event-registry.ts`) holds exactly these cognitive types, `EvidenceReferenced` at schema version 1 and the others at 2:
 
 | Type | Records | Subject member | Schema version | Privacy class |
 |---|---|---|---|---|
 | `PerceptionRecorded` | What the actor was able to observe, hear or receive | `perceptionId` | 2 | `private_cognition` |
 | `EpisodeRecorded` | The actor's attributed memory of an experience | `episodeId` | 2 | `private_cognition` |
 | `EvidenceReferenced` | A typed reference from a belief to the evidence it rests on | `evidenceId` | 1 | `private_cognition` |
-| `BeliefRevised` | A revision of the actor's confidence or context for a proposition | `beliefId` | 1 | `private_cognition` |
+| `BeliefRevised` | A revision of the actor's confidence or context for a proposition | `beliefId` | 2 | `private_cognition` |
 
-A payload carries `provenance` (below) and the type's subject member, a non-empty opaque ID. A producing Objective declares any further body members in a later schema version of its type; `PerceptionRecorded` version 2 was the first, `EpisodeRecorded` version 2 the second. The registry pairs each type with its version, so an older reader refuses a newer version instead of misreading it.
+A payload carries `provenance` (below) and the type's subject member, a non-empty opaque ID. A producing Objective declares any further body members in a later schema version of its type; `PerceptionRecorded` version 2 was the first, `EpisodeRecorded` version 2 the second and `BeliefRevised` version 2 the third. The registry pairs each type with its version, so an older reader refuses a newer version instead of misreading it.
 
 `JOURNAL_EVENT_TYPES`, the list an actor may subscribe to, leaves the cognitive types out. Private cognition is never broadcast.
 
@@ -102,6 +102,31 @@ A valid episode of an experience the actor already remembers (the same ID, or th
 ### Rebuild
 
 `rebuildActorCognition` (`packages/application/src/world-perception.ts`) replays a partition's journal from its birth through a sequence, such as the perception cursor, through the same fold, and answers one actor's perceptions and episodes in recorded order with `cognitionHash`, the SHA-256 of the canonical `[eventId, payloadHash]` list. It equals the hash of the actor's stored stream.
+
+## BeliefRevised body (version 2)
+
+A belief is what one actor holds about a proposition, at a confidence. Each `BeliefRevised` is one revision of it. The payload has exactly these members:
+
+| Member | Meaning |
+|---|---|
+| `beliefId` | The subject: `belief:` and the SHA-256 of the canonical `[worldId, actorId, proposition]`. One per world, actor and proposition, the same on every timeline of the world. |
+| `provenance` | As above. Its sources are the cited episode's own sources: its perception and its event. |
+| `proposition` | `{subject, relation, object}`. `relation` is one of `relieves-hunger`, `relieves-thirst` or `shelters`. |
+| `confidence` | An integer in basis points, from 0 to 10000 |
+| `status` | `active`, `weakened`, `contradicted` or `superseded` |
+| `revision` | The revision number, an integer from 1 |
+| `previousRevisionId` | `null` at revision 1, else the previous revision's event ID, a `belief-revision:` ID: the row it was written as, on its own timeline, which for a branch's first revision is the parent's row it inherits |
+| `episodeId` | The one episode that caused this revision |
+| `evidence` | Whether that episode `supports` or `contradicts` the proposition |
+| `simulationTime` | When it was revised, a non-negative integer |
+
+A revision's event ID is `belief-revision:` and the SHA-256 of the canonical `[beliefId, timelineId, revision]`. So folding the same evidence a second time on the same timeline gives the same event ID, and writes nothing.
+
+Both IDs derive from world-scoped inputs, as perception and episode IDs do (they hash their source event's ID). Two worlds in one tenant built from the same pack share actor and holder IDs but give different belief IDs, and two timelines of one world give the same belief ID and different revision event IDs. Each revision row is therefore unique under migration 0088's `(tenant_id, event_id)` key, with no key change.
+
+`decodeBeliefRevised` decodes it; a malformed version-2 body is refused as `cognitive-provenance-missing`. Version-1 rows, which carry only `beliefId` and provenance, stay readable, as version-1 `PerceptionRecorded` rows did after migration 0091. They are never given to a decision.
+
+Writing version-2 rows to PostgreSQL belongs to the storage Objective. Until then no `BeliefRevised` can be appended through the cognitive journal: the event registry holds it at version 2 only, so `verifyCognitiveEvents` refuses a version-1 draft as `unknown-event-version`, and the schema-version check constraint from migration 0093 refuses a version-2 row. Version 1 is read-only from here. Nothing writes `BeliefRevised` before the storage Objective.
 
 ## Storage: the actor's cognitive stream
 

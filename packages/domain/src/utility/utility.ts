@@ -11,6 +11,8 @@ export const UTILITY_SCORER_VERSION = 1;
 export const SCRIPTED_COGNITION_VERSION = 1;
 export const SCRIPTED_REF_PREFIX = "scripted:";
 export const MAX_SCRIPTED_ENTRIES = 64;
+export const LEARNED_COGNITION_VERSION = 1;
+export const LEARNED_REF_PREFIX = "learned:";
 export const AMBIGUITY_DECLARATION_VERSION = 1;
 /** The closed set of ambiguity conditions, in their canonical (sorted) order. */
 export const AMBIGUITY_CONDITION_KINDS = Object.freeze([
@@ -66,7 +68,10 @@ export interface DecisionPointDeclaration {
   readonly id: string;
   readonly trigger: DecisionTrigger;
   /** Omitted means every actor; supplied selectors match by actor id OR archetype. */
-  readonly scope?: Readonly<{ actorIds?: readonly string[]; archetypes?: readonly string[] }>;
+  readonly scope?: Readonly<{
+    actorIds?: readonly string[];
+    archetypes?: readonly string[];
+  }>;
   /** Always the kernel's valid (eligible) candidate set; the model never adds an option. */
   readonly candidates: "kernel-valid";
   /** Whose repeats share a signature: the actor itself, or every actor of its archetype. */
@@ -150,12 +155,39 @@ export interface ScriptedCognitionState {
   readonly entries: readonly ScriptedEntry[];
 }
 
+/**
+ * A learned belief or memory of one needs actor about one target, settled outside the kernel.
+ * Refs are `learned:belief:<id>@<revision>` or `learned:episode:<id>`.
+ */
+export interface LearnedEntry {
+  /** Always begins `learned:`. */
+  readonly ref: string;
+  readonly kind: ScriptedKind;
+  readonly actorId: ObjectId;
+  readonly targetObjectId: ObjectId;
+  /** 0..10000. */
+  readonly value: number;
+  readonly effectiveAt: SimTimeMs;
+}
+
+/** Learned decision input, never world state; the 64-entry bound applies per decision, with scripted entries. */
+export interface LearnedCognition {
+  readonly schemaVersion: 1;
+  readonly source: "learned";
+  /** Sorted by unique `ref`. */
+  readonly entries: readonly LearnedEntry[];
+}
+
 export type UtilityNeed = "hunger" | "thirst";
 
 export type UtilityEventData =
   | Readonly<{
       type: "location.changed";
-      payload: Readonly<{ objectId: ObjectId; locationId: ObjectId | null; planId: string }>;
+      payload: Readonly<{
+        objectId: ObjectId;
+        locationId: ObjectId | null;
+        planId: string;
+      }>;
     }>
   | Readonly<{
       type: "needs.relieved";
@@ -518,6 +550,55 @@ export function validateScriptedCognition(
         fail(`${at}.attributedTo`, "evidence cannot be attributed to its own actor");
       if (record.kind === "memory")
         fail(`${at}.attributedTo`, "attributed evidence is never a copied firsthand memory");
+    }
+    basisPoints(record.value, `${at}.value`, 0);
+    const time = record.effectiveAt;
+    if (typeof time !== "bigint" || time < 0n || time > MAX_SIM_TIME)
+      fail(`${at}.effectiveAt`, "expected nonnegative signed-64-bit simulation milliseconds");
+  }
+}
+
+/**
+ * Validates the structure of an untrusted learned-cognition record, at most `MAX_SCRIPTED_ENTRIES`
+ * entries per actor; throws `UtilityValidationError`.
+ */
+export function validateLearnedCognition(
+  value: unknown,
+  path = "learnedCognition",
+): asserts value is LearnedCognition {
+  const root = exactObject(value, ["schemaVersion", "source", "entries"], path);
+  if (root.schemaVersion !== LEARNED_COGNITION_VERSION)
+    fail(`${path}.schemaVersion`, "unsupported learned cognition schema version");
+  if (root.source !== "learned") fail(`${path}.source`, 'expected the source "learned"');
+  const entries = root.entries;
+  if (!Array.isArray(entries) || Object.getPrototypeOf(entries) !== Array.prototype)
+    return fail(`${path}.entries`, "expected an array");
+  if (Reflect.ownKeys(entries).length !== entries.length + 1)
+    return fail(`${path}.entries`, "expected a dense array");
+  let previous: string | undefined;
+  const perActor = new Map<unknown, number>();
+  for (const [index, entry] of (entries as unknown[]).entries()) {
+    const at = `${path}.entries[${index}]`;
+    const record = exactObject(
+      entry,
+      ["ref", "kind", "actorId", "targetObjectId", "value", "effectiveAt"],
+      at,
+    );
+    const count = (perActor.get(record.actorId) ?? 0) + 1;
+    if (count > MAX_SCRIPTED_ENTRIES)
+      fail(`${at}.actorId`, `at most ${MAX_SCRIPTED_ENTRIES} learned entries per actor`);
+    perActor.set(record.actorId, count);
+    const ref = record.ref;
+    if (typeof ref !== "string" || ref.length > 512 || !ref.startsWith(LEARNED_REF_PREFIX))
+      fail(`${at}.ref`, "expected a ref beginning learned:");
+    if (previous !== undefined && !(previous < ref))
+      fail(`${at}.ref`, "refs must be unique and sorted");
+    previous = ref;
+    if (!KINDS.includes(record.kind)) fail(`${at}.kind`, "expected belief or memory");
+    for (const key of ["actorId", "targetObjectId"] as const) {
+      const id = record[key];
+      if (typeof id !== "string" || id.length === 0 || id.length > 512 || id.trim() !== id)
+        fail(`${at}.${key}`, "expected a nonempty name without outer whitespace");
     }
     basisPoints(record.value, `${at}.value`, 0);
     const time = record.effectiveAt;
