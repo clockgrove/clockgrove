@@ -120,6 +120,12 @@ unchanged). Then each episode the event formed is read as evidence against the h
 stands after that event, and revises its owner's belief, after that event's episodes. `history` is
 the revisions visible on the fold's timeline, and a revision this fold makes joins it at once. The
 answer is the drafts in record order, the new revisions and the state after the last event.
+It is two pure steps composed. `perceiveWorldCognition(stateBefore, events, perceptionPolicy)` needs
+the world state: it gives the same drafts as `foldWorldPerceptions`, each episode carrying the holder
+it is evidence about. `reviseWorldBeliefs(perceived, {policy, scope, history})` needs no world state:
+it revises against `history` and places each event's revisions after its episodes. They are separate
+so a post-commit pass can revise against the belief history stored in the database, after the world
+command that perceived the events has committed.
 `worldLearnedCognition(actorIds, beliefs, episodes, policy)` is the union of each actor's
 `learnedCognition`, sorted by ref. The scenario runner uses both after every kernel call
 ([scenarios](../../simulator/docs/scenarios.md#cognition)).
