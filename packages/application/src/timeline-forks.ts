@@ -8,8 +8,8 @@ import {
   type TimelineId,
   type WorldId,
 } from "@clockgrove/contracts";
-import { type NamedRandomState, validateNamedRandomState } from "@clockgrove/domain";
-import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { validateNamedRandomState } from "@clockgrove/domain";
+import { canonicalBytes, restoreNamedRandomState, sha256Hex } from "@clockgrove/kernel";
 import { TRUSTED_ID_PREFIX } from "./authority-decision.js";
 
 /**
@@ -192,7 +192,8 @@ export interface ForkManifestInput {
     partitionId: PartitionId;
     coveredSequence: bigint | null;
   }>[];
-  readonly randomState: readonly Readonly<{ partitionId: PartitionId; state: NamedRandomState }>[];
+  /** Each partition's serialized named random state, as its state document stores it. */
+  readonly randomState: readonly Readonly<{ partitionId: PartitionId; serialized: string }>[];
   readonly scheduleHashes: readonly ForkScheduleHash[];
   readonly pack: Readonly<{ packId: string; packVersion: string; contentHash: string }>;
   /** Stored snapshot compatibility; its `packContentHash` is dropped since `pack` carries it. */
@@ -276,18 +277,17 @@ export function buildForkManifest(input: ForkManifestInput): ForkManifest {
     })),
     randomState: sortedBy(input.randomState, (r) => r.partitionId, "randomState").map(
       (partition) => {
-        validateNamedRandomState(partition.state);
+        const state = restoreNamedRandomState(partition.serialized);
+        validateNamedRandomState(state);
         return {
           partitionId: partition.partitionId,
-          streams: sortedBy(Object.values(partition.state), (s) => s.name, "streams").map(
-            (stream) => ({
-              name: stream.name,
-              algorithm: stream.algorithm.algorithm,
-              algorithmVersion: stream.algorithm.version.toString(),
-              state: stream.state.map((word) => word.toString()),
-              draws: stream.draws.toString(),
-            }),
-          ),
+          streams: sortedBy(Object.values(state), (s) => s.name, "streams").map((stream) => ({
+            name: stream.name,
+            algorithm: stream.algorithm.algorithm,
+            algorithmVersion: stream.algorithm.version.toString(),
+            state: stream.state.map((word) => word.toString()),
+            draws: stream.draws.toString(),
+          })),
         };
       },
     ),

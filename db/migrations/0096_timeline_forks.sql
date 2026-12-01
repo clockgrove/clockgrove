@@ -14,6 +14,9 @@
 -- - A world holds at most 8 non-archived branches (decision on issue 527: bound storage until branch
 --   retention lands), counted under a per-world advisory lock (CG026).
 --
+-- - A fork's barrier locks the perception cursors it can read (`lock_perception_cursors`), never
+--   moving one.
+--
 -- Existing rows are unchanged: branch rows that fixtures inserted without a parent keep their kind.
 CREATE TABLE clockgrove.fork_manifests (
   tenant_id text NOT NULL,
@@ -171,3 +174,23 @@ REVOKE ALL ON FUNCTION clockgrove.limit_branches() FROM PUBLIC;
 CREATE TRIGGER timelines_branch_limit BEFORE INSERT OR UPDATE OF kind, state ON clockgrove.timelines
   FOR EACH ROW WHEN (NEW.kind = 'branch' AND NEW.state <> 'archived')
   EXECUTE FUNCTION clockgrove.limit_branches();
+
+-- A fork's barrier holds each perception cursor of the live timeline so no perception pass commits
+-- while it reads the cut. A row lock needs the UPDATE policies, which 0091 gives only to the world's
+-- system principal, so the lock is taken here, as the owner, for a session that can read the cursors
+-- (its tenant and a private_cognition ceiling). It locks and returns the partition IDs; it moves none.
+CREATE FUNCTION clockgrove.lock_perception_cursors(p_tenant text, p_timeline text)
+RETURNS SETOF text
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = pg_catalog, clockgrove
+AS $$
+  SELECT cursor.partition_id
+    FROM clockgrove.perception_cursors AS cursor
+   WHERE cursor.tenant_id = p_tenant AND cursor.timeline_id = p_timeline
+     AND clockgrove.runtime_can_access(cursor.tenant_id, cursor.privacy_class)
+   ORDER BY cursor.partition_id
+     FOR UPDATE
+$$;
+REVOKE ALL ON FUNCTION clockgrove.lock_perception_cursors(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.lock_perception_cursors(text, text) TO clockgrove_runtime;

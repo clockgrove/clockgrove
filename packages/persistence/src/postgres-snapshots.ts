@@ -86,6 +86,61 @@ function values(ref: SnapshotRef): readonly unknown[] {
 }
 
 /**
+ * One partition's committed projection, read in the caller's open transaction. Its statements belong
+ * to one commit only when that transaction gives them one (repeatable read, or rows the caller locks).
+ */
+export async function readCommittedPartition(
+  client: PostgreSqlClient,
+  scope: WorldPartitionScope,
+): Promise<CommittedPartitionState | undefined> {
+  const result = await client.query(
+    `SELECT state.tenant_id, state.world_id, state.timeline_id, state.partition_id, state.space_id,
+          stream.stream_id, state.covered_head_sequence::text AS covered_partition_sequence,
+          coalesce((SELECT event.stream_sequence FROM clockgrove.events AS event
+                     WHERE event.tenant_id = state.tenant_id AND event.timeline_id = state.timeline_id
+                       AND event.partition_id = state.partition_id AND event.stream_id = stream.stream_id
+                       AND event.partition_sequence <= state.covered_head_sequence
+                     ORDER BY event.partition_sequence DESC LIMIT 1), 0)::text AS covered_sequence,
+          installation.content_hash, state.revision::text AS revision,
+          state.simulation_time::text AS simulation_time, state.document_version, state.document,
+          state.document_hash, state.state_hash, state.continuation IS NOT NULL AS continuation_open
+     FROM clockgrove.partition_states AS state
+     JOIN clockgrove.streams AS stream USING (tenant_id, world_id, timeline_id, partition_id, space_id)
+     JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
+    WHERE state.tenant_id = $1 AND state.world_id = $2 AND state.timeline_id = $3 AND state.partition_id = $4`,
+    [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
+  );
+  const row = result.rows[0] as Row | undefined;
+  if (row === undefined) return undefined;
+  if (result.rows.length !== 1) throw new TypeError("the partition has more than one route stream");
+  const document = row.document;
+  const documentVersion = row.document_version;
+  if (!Array.isArray(document) || typeof documentVersion !== "number") {
+    throw new TypeError("PostgreSQL returned a malformed partition state");
+  }
+  const cognition = await readPartitionCognition(client, scope);
+  return {
+    scope: decodeScope(row),
+    streamId: decodeOpaqueId(text(row, "stream_id"), "StreamId"),
+    coveredPartitionSequence: BigInt(text(row, "covered_partition_sequence")),
+    coveredStreamSequence: BigInt(text(row, "covered_sequence")),
+    packContentHash: text(row, "content_hash"),
+    stored: {
+      revision: BigInt(text(row, "revision")),
+      simulationTime: BigInt(text(row, "simulation_time")),
+      documentVersion,
+      document,
+      documentHash: text(row, "document_hash"),
+      stateHash: text(row, "state_hash"),
+      schedules: await readPendingSchedules(client, scope),
+    },
+    continuationOpen: row.continuation_open === true,
+    // Row-level security leaves it out unless the reader's ceiling holds private_cognition.
+    ...(cognition === undefined ? {} : { cognition }),
+  };
+}
+
+/**
  * PartitionSnapshotStore over `clockgrove.snapshots` (migration 0013). Each call is one short authorized
  * transaction under RLS, never inside a journal transaction; rows are only appended, and a snapshot's
  * cognition record only by the transaction that appends its row.
@@ -99,57 +154,8 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
   ): Promise<CommittedPartitionState | undefined> {
     // One snapshot of the database: the state row, its schedules, the pack and the route stream's
     // coverage at the state's head all belong to the same commit.
-    return this.transaction(
-      authorization,
-      "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY",
-      async () => {
-        const result = await this.client.query(
-          `SELECT state.tenant_id, state.world_id, state.timeline_id, state.partition_id, state.space_id,
-                stream.stream_id, state.covered_head_sequence::text AS covered_partition_sequence,
-                coalesce((SELECT event.stream_sequence FROM clockgrove.events AS event
-                           WHERE event.tenant_id = state.tenant_id AND event.timeline_id = state.timeline_id
-                             AND event.partition_id = state.partition_id AND event.stream_id = stream.stream_id
-                             AND event.partition_sequence <= state.covered_head_sequence
-                           ORDER BY event.partition_sequence DESC LIMIT 1), 0)::text AS covered_sequence,
-                installation.content_hash, state.revision::text AS revision,
-                state.simulation_time::text AS simulation_time, state.document_version, state.document,
-                state.document_hash, state.state_hash, state.continuation IS NOT NULL AS continuation_open
-           FROM clockgrove.partition_states AS state
-           JOIN clockgrove.streams AS stream USING (tenant_id, world_id, timeline_id, partition_id, space_id)
-           JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
-          WHERE state.tenant_id = $1 AND state.world_id = $2 AND state.timeline_id = $3 AND state.partition_id = $4`,
-          [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
-        );
-        const row = result.rows[0] as Row | undefined;
-        if (row === undefined) return undefined;
-        if (result.rows.length !== 1)
-          throw new TypeError("the partition has more than one route stream");
-        const document = row.document;
-        const documentVersion = row.document_version;
-        if (!Array.isArray(document) || typeof documentVersion !== "number") {
-          throw new TypeError("PostgreSQL returned a malformed partition state");
-        }
-        const cognition = await readPartitionCognition(this.client, scope);
-        return {
-          scope: decodeScope(row),
-          streamId: decodeOpaqueId(text(row, "stream_id"), "StreamId"),
-          coveredPartitionSequence: BigInt(text(row, "covered_partition_sequence")),
-          coveredStreamSequence: BigInt(text(row, "covered_sequence")),
-          packContentHash: text(row, "content_hash"),
-          stored: {
-            revision: BigInt(text(row, "revision")),
-            simulationTime: BigInt(text(row, "simulation_time")),
-            documentVersion,
-            document,
-            documentHash: text(row, "document_hash"),
-            stateHash: text(row, "state_hash"),
-            schedules: await readPendingSchedules(this.client, scope),
-          },
-          continuationOpen: row.continuation_open === true,
-          // Row-level security leaves it out unless the reader's ceiling holds private_cognition.
-          ...(cognition === undefined ? {} : { cognition }),
-        };
-      },
+    return this.transaction(authorization, "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY", () =>
+      readCommittedPartition(this.client, scope),
     );
   }
 
