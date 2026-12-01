@@ -1,11 +1,15 @@
 import {
   type AttributionEnvelope,
+  type BeliefRevisedPayload,
   decodeAttributionEnvelope,
+  decodeEpisodeRecorded,
   decodeExecutionContextRef,
   decodeOpaqueId,
+  type EpisodeRecordedPayload,
 } from "@clockgrove/contracts";
 import {
   DomainValidationError,
+  type LearnedCognition,
   type NamedRandomState,
   physicalWorldState,
   replayWorldEvents,
@@ -16,6 +20,8 @@ import {
 } from "@clockgrove/domain";
 import {
   addResourceQuantityChanges,
+  type BeliefHistoryRevision,
+  type BeliefPolicy,
   canonicalBytes,
   checkResourceQuantityConservation,
   checkWorldTransitionInvariants,
@@ -24,6 +30,7 @@ import {
   emptyResourceQuantityChanges,
   evaluateRules,
   executeWorldKernel,
+  foldWorldCognition,
   PERCEIVABLE_EVENT_TYPES,
   RESOURCE_CONSERVATION_INVARIANT,
   RESOURCE_CONSERVATION_VERSION,
@@ -34,7 +41,9 @@ import {
   type WorldCommand,
   type WorldKernelInput,
   type WorldKernelOutcome,
+  type WorldPerceptionPolicy,
   type WorldScheduledPayload,
+  worldLearnedCognition,
   worldRegistryIdentity,
 } from "@clockgrove/kernel";
 import { checkCapabilityCommand, type ValidatedWorldPack } from "@clockgrove/world-pack-sdk";
@@ -84,6 +93,14 @@ export interface PlanContext {
   readonly sha256: Sha256;
   /** The kernel driver of each plan, by run name; absent for the pure kernel. */
   readonly driver?: (run: string) => ScenarioKernelDriver;
+  /**
+   * The pack's cognitive actors (its perception policy) and belief policy, or null for a pack that
+   * declares none: then no cognition is settled and the run records none.
+   */
+  readonly cognition?: {
+    readonly perception: WorldPerceptionPolicy;
+    readonly belief: BeliefPolicy;
+  } | null;
 }
 
 interface Item {
@@ -257,6 +274,14 @@ export async function executePlan(
   const ruleIntents = sink();
   const ruleTrace = sink();
   const perceptionRecords = sink();
+  const cognitive = ctx.cognition ?? null;
+  const episodeRecords = sink();
+  const beliefRecords = sink();
+  // The settled cognition of the declared actors: every episode and every belief revision so far,
+  // and the learned decision input they give the next kernel call.
+  const episodes: EpisodeRecordedPayload[] = [];
+  const beliefHistory: BeliefHistoryRevision[] = [];
+  let learned: LearnedCognition | undefined;
 
   // Summarised recording only: what the §9.3 long-run invariants and declared equivalences need,
   // in memory that does not grow with the horizon.
@@ -520,6 +545,54 @@ export async function executePlan(
     );
   }
 
+  /**
+   * Settles the declared actors' cognition after one kernel call, before the next: the call's events
+   * fold, from the state before it, into perceptions, `direct` episodes and belief revisions under the
+   * pack's belief policy (`foldWorldCognition`, pure), and the actors' beliefs and episodes become the
+   * learned input of the next call.
+   */
+  function settleCognition(
+    call: number,
+    commandId: string,
+    before: WorldState,
+    events: readonly (WorldEvent & { readonly eventId: string })[],
+  ): void {
+    if (cognitive === null || events.length === 0) return;
+    const folded = foldWorldCognition(
+      before,
+      events.map((event) => ({ eventId: event.eventId, commandId, kernelEvent: event })),
+      cognitive.perception,
+      {
+        policy: cognitive.belief,
+        scope: { worldId: state.worldId, timelineId: state.timelineId },
+        history: beliefHistory,
+      },
+    );
+    let changed = false;
+    for (const { draft } of folded.perceptions) {
+      if (draft.type === "EpisodeRecorded") {
+        episodes.push(decodeEpisodeRecorded(draft.payload));
+        episodeRecords.push(
+          plain({ call, eventId: draft.eventId, payloadHash: draft.payloadHash, ...draft.payload }),
+        );
+        changed = true;
+      } else if (draft.type === "BeliefRevised") {
+        beliefRecords.push(
+          plain({ call, eventId: draft.eventId, payloadHash: draft.payloadHash, ...draft.payload }),
+        );
+        changed = true;
+      }
+    }
+    beliefHistory.push(...folded.revisions);
+    if (changed)
+      learned = worldLearnedCognition(
+        cognitive.perception.actors,
+        beliefHistory.map((revision): BeliefRevisedPayload => revision.payload),
+        episodes,
+        cognitive.belief,
+      );
+  }
+
   async function applyCall(
     command: WorldCommand,
     continuation: unknown,
@@ -562,6 +635,9 @@ export async function executePlan(
       }),
       schedules,
       ...(continuation === undefined ? {} : { continuation }),
+      ...(learned === undefined || learned.entries.length === 0
+        ? {}
+        : { learnedCognition: learned }),
     } as unknown as WorldKernelInput;
     const outcome = driver === undefined ? executeWorldKernel(input) : await driver.call(input);
     if (outcome === undefined) return { ok: "stored" };
@@ -695,6 +771,7 @@ export async function executePlan(
     }
     evaluateTransition(call, before, state, result.events, result.complete);
     for (const event of result.events) resolvePerception(call, event, state);
+    settleCognition(call, command.commandId, before, result.events);
     return {
       ok: true,
       complete: result.complete,
@@ -1002,6 +1079,17 @@ export async function executePlan(
       disposition: "recorded-not-executed",
     },
     perception: await finish(perceptionRecords),
+    ...(cognitive === null
+      ? {}
+      : {
+          cognition: {
+            perceptionPolicy: cognitive.perception.policyVersion,
+            beliefPolicy: cognitive.belief.policyVersion,
+            learning: cognitive.belief.learning ? "on" : "off",
+            episodes: await finish(episodeRecords),
+            beliefs: await finish(beliefRecords),
+          },
+        }),
     eventCounts: sortedCounts(eventCounts),
     startStateHash: seed.finalStateHash,
     finalState: state,

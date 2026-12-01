@@ -100,3 +100,17 @@ Entries are sorted by ref, effective at their simulation time. At most 64 are ke
 and then the lower ref: the decision's own bound and order (`utility-decisions.md`), so the record
 is bounded per actor, not by its episodes, and no decision reads differently. Only version-2 `BeliefRevised` bodies
 are read; version-1 rows carry no body and are never passed in.
+
+## The fold
+
+`packages/kernel/src/cognition/fold.ts` composes the pure steps over committed events.
+`foldWorldCognition(stateBefore, events, perceptionPolicy, {policy, scope, history})` applies each
+event to the state. Per event it gives the perceptions and episodes `foldWorldPerceptions` gives
+(`perceptions.ts`, `episodes.ts`, moved here from the application layer and re-exported there
+unchanged). Then each episode the event formed is read as evidence against the holder as the world
+stands after that event, and revises its owner's belief, after that event's episodes. `history` is
+the revisions visible on the fold's timeline, and a revision this fold makes joins it at once. The
+answer is the drafts in record order, the new revisions and the state after the last event.
+`worldLearnedCognition(actorIds, beliefs, episodes, policy)` is the union of each actor's
+`learnedCognition`, sorted by ref. The scenario runner uses both after every kernel call
+([scenarios](../../simulator/docs/scenarios.md#cognition)).

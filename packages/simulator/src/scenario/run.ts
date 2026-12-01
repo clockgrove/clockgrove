@@ -1,14 +1,17 @@
 import { SCRIPTED_COGNITION_VERSION } from "@clockgrove/domain";
 import {
+  beliefPolicyOf,
   CANONICAL_ENCODING_VERSION,
   CATCH_UP_ENGINE_VERSION,
   canonicalBytes,
+  perceptionPolicyOf,
   RANDOM_ALGORITHM,
   RANDOM_CONTRACT_VERSION,
   RESOLVER_VERSION,
   worldRegistryIdentity,
 } from "@clockgrove/kernel";
 import {
+  decodeResource,
   validateWorldPack,
   WORLD_PACK_ENGINE_VERSION,
   type WorldPackArtifactRef,
@@ -132,6 +135,26 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
     const artifact: WorldPackArtifactRef = seed.artifact;
     const behaviorPack = behaviorPackOf(pack, artifact);
 
+    // A pack that declares cognitive actors (its perception policy) settles their cognition after
+    // each kernel call, under its belief policy or the engine's default (docs/scenarios.md).
+    const resources = (source as { readonly resources: Readonly<Record<string, Uint8Array>> })
+      .resources;
+    const installed = pack.policies.map((entry) => ({
+      id: entry.id,
+      version: entry.version,
+      value: decodeResource(resources[entry.path] as Uint8Array, entry.path),
+    }));
+    const perception = perceptionPolicyOf(installed);
+    // A scenario that opts out keeps its actors' perceptions and episodes but turns learning off.
+    const belief = beliefPolicyOf(installed);
+    const cognition =
+      perception === undefined
+        ? null
+        : {
+            perception,
+            belief: scenario.learning === "off" ? { ...belief, learning: false } : belief,
+          };
+
     const driver = ports.driver;
     const context = {
       scenario,
@@ -139,6 +162,7 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
       seed,
       behaviorPack,
       sha256,
+      cognition,
       ...(driver === undefined ? {} : { driver }),
     };
     const plans = [
