@@ -20,6 +20,7 @@ import {
   type ActorPlacement,
   type AssetEntry,
   BEHAVIOR_POLICY_TYPE,
+  BELIEF_POLICY_TYPE,
   type CapabilityDefinition,
   CLOCK_POLICY_TYPE,
   type ClockPolicy,
@@ -453,6 +454,44 @@ function checkPerceptionPolicy(value: unknown, actorIds: ReadonlySet<string>, lo
   }
 }
 
+const BELIEF_POLICY_BASIS_POINTS = [
+  "initialConfidence",
+  "reinforcement",
+  "weakening",
+  "contradictedBelow",
+  "episodeMemoryValue",
+];
+
+/** Validation only: structural. The kernel's `decodeBeliefPolicy` decodes it at use. */
+function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
+  const record = exact(
+    value,
+    ["type", "schemaVersion", "learning", "optOutActors", ...BELIEF_POLICY_BASIS_POINTS],
+    [],
+    loc,
+    "INVALID_POLICY",
+  );
+  const bad = (field: string, message: string) =>
+    fail("INVALID_POLICY", `${loc}.${field}`, message);
+  if (record.schemaVersion !== 1) bad("schemaVersion", "expected schema version 1");
+  if (record.learning !== "on" && record.learning !== "off")
+    bad("learning", 'expected "on" or "off"');
+  if (!Array.isArray(record.optOutActors)) bad("optOutActors", "expected a list of actor ids");
+  (record.optOutActors as unknown[]).forEach((actor, index, all) => {
+    const at = `optOutActors[${index}]`;
+    if (typeof actor !== "string" || !actorIds.has(actor))
+      bad(at, "expected an actor declared by the pack");
+    const previous = all[index - 1];
+    if (index > 0 && !((previous as string) < (actor as string)))
+      bad(at, "expected unique actor ids in sorted order");
+  });
+  for (const field of BELIEF_POLICY_BASIS_POINTS) {
+    const points = record[field];
+    if (!Number.isInteger(points) || (points as number) < 0 || (points as number) > 10000)
+      bad(field, "expected integer basis points from 0 to 10000");
+  }
+}
+
 function parseClockPolicy(value: unknown, loc: string): ClockPolicy {
   const record = exact(
     value,
@@ -719,6 +758,7 @@ export async function validateWorldPackSource(
   const behaviors: WorldBehaviorPolicy[] = [];
   let actorCommandPolicySeen = false;
   let perceptionPolicySeen = false;
+  let beliefPolicySeen = false;
   const actorIds = new Set(actors.map((item) => item.entry.id));
   policies.forEach((policy) => {
     const decoded = decode(policy);
@@ -736,6 +776,12 @@ export async function validateWorldPackSource(
       checkPerceptionPolicy(decoded, actorIds, policy.loc);
       return;
     }
+    if (isRecord(decoded) && decoded.type === BELIEF_POLICY_TYPE) {
+      if (beliefPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one belief policy");
+      beliefPolicySeen = true;
+      checkBeliefPolicy(decoded, actorIds, policy.loc);
+      return;
+    }
     if (isRecord(decoded) && decoded.type === BEHAVIOR_POLICY_TYPE) {
       if (behaviors.length > 0)
         fail("DUPLICATE_POLICY", policy.loc, "at most one world behaviour policy");
@@ -746,7 +792,7 @@ export async function validateWorldPackSource(
       fail(
         "UNSUPPORTED_POLICY",
         policy.loc,
-        `only ${CLOCK_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE} and ${PERCEPTION_POLICY_TYPE} policies are supported`,
+        `only ${CLOCK_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE} and ${BELIEF_POLICY_TYPE} policies are supported`,
       );
     if (clocks.length > 0) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
     clocks.push(parseClockPolicy(decoded, policy.loc));

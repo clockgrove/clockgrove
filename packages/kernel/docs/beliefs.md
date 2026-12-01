@@ -1,0 +1,82 @@
+# Belief update policy (issue 485)
+
+`packages/kernel/src/cognition/beliefs.ts` turns an actor's `direct` episodes into revisions of its
+beliefs, and its beliefs and episodes into routine-decision input. Every function is pure: no
+model call, no clock, no entropy. Each revision's provenance records `modelVersion` `none`, so
+belief update never goes through a decision model.
+
+## The policy resource
+
+A world pack may install one `clockgrove.belief-policy` resource (schema version 1; the
+[world-pack SDK](../../world-pack-sdk/docs/source-and-compatibility.md) checks it structurally) with
+exactly these members:
+
+| Member | Meaning |
+| --- | --- |
+| `type`, `schemaVersion` | `clockgrove.belief-policy`, `1` |
+| `learning` | `on` or `off` for the whole world |
+| `optOutActors` | unique, sorted actor ids whose learning is off |
+| `initialConfidence` | confidence of a belief's first revision |
+| `reinforcement` | confidence a supporting episode adds |
+| `weakening` | confidence a contradicting episode removes |
+| `contradictedBelow` | a weakened belief below this is `contradicted` |
+| `episodeMemoryValue` | the value of an episode's memory entry |
+
+The last five are integer basis points, 0 to 10000. `decodeBeliefPolicy(value, policyVersion)`
+throws a `BeliefPolicyError` (a `RangeError` with a `path`) on any breach. `beliefPolicyOf(installed)`
+returns the one installed policy, versioned `<id>@<version>`; a second one throws. A pack without one
+gets `DEFAULT_BELIEF_POLICY`, decoded from `DEFAULT_BELIEF_POLICY_RESOURCE` at version
+`clockgrove.default-belief-policy@1`, with learning on and no opt-outs:
+
+- `initialConfidence` 7500: the confidence at which the fixture's routine weights carry the keeper
+  to the snack dish on its first hungry decision, the scripted `favorite-snack-house` total.
+- `reinforcement` 1000: each further meal adds a tenth of certainty.
+- `weakening` 5000: one observed emptying halves a fresh belief's support.
+- `contradictedBelow` 3000: one contradiction of a once-seen belief (7500 - 5000 = 2500) marks it
+  `contradicted`; a reinforced one is only `weakened`.
+- `episodeMemoryValue` 0: the episode's weight reaches `expectation` through the belief it formed,
+  so it is not counted twice, while the memory still sets `remembered` and lifts `not-perceived`.
+
+`learningOn(policy, actorId)` is true when learning is on and the actor is not opted out. An actor
+whose learning is off forms no revisions and gets no learned entries.
+
+## Evidence
+
+`episodeEvidence(episode, ownerActorId, holder)` reads one episode with the holder it names, as the
+world stands after the episode's event. Only a `direct` `resource.consumed` episode whose
+participants are the owner and a food or water holder is evidence: `relieves-hunger` for food,
+`relieves-thirst` for water, about the holder. It `supports` the belief while the holder still holds
+some (`quantityAfter > 0`) and `contradicts` it once empty. Anything else is no evidence; no rule
+here produces `shelters` or `superseded`.
+
+## Revisions
+
+`reviseBelief(history, episode, ownerActorId, evidence, policy)` gives the next `BeliefRevised`
+draft (schema version 2, class `private_cognition`, payload hash `sha256:` of its canonical bytes)
+or nothing. The proposition is `{subject: holder, relation, object: owner}`. `history` is that
+belief's revisions in ascending order.
+
+- Learning off for the owner, or an episode `history` already cites: nothing, so a second fold of
+  the same evidence is a no-op.
+- `supports`: revision 1 at `initialConfidence`, else the previous confidence plus `reinforcement`
+  (at most 10000); status `active`.
+- `contradicts`: nothing without a belief; else the previous confidence less `weakening` (at least
+  0), `contradicted` below `contradictedBelow`, else `weakened`.
+
+Each revision is caused by exactly one episode: it carries its `episodeId`, its time and its
+provenance sources, with `acquisition` `direct-perception`, `epistemic` `direct` and the policy's
+`policyVersion`. Earlier revisions are never changed.
+
+## IDs and decision entries
+
+A belief's ID is `belief:` plus the SHA-256 of the canonical `[actorId, proposition]`
+(`beliefIdOf`); a revision's event ID is `<beliefId>@<revision>` (`beliefRevisionId`), and
+`previousRevisionId` is the one before it, or `null` at revision 1.
+
+`learnedCognition(actorId, beliefs, episodes, policy)` builds the decision's `LearnedCognition`.
+Each belief's latest revision, when `active` or `weakened`, is a `belief` entry on its subject,
+valued at its confidence, ref `learned:<beliefId>@<revision>`. Each `direct` episode of the actor is
+a `memory` entry per other participant, valued `episodeMemoryValue`, ref `learned:<episodeId>`; an
+episode with several other participants suffixes each ref `#<participantId>` so refs stay unique.
+Entries are sorted by ref, effective at their simulation time. Only version-2 `BeliefRevised` bodies
+are read; version-1 rows carry no body and are never passed in.

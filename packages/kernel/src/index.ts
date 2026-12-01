@@ -1,4 +1,5 @@
 export * from "./canonical.js";
+export * from "./cognition/beliefs.js";
 export * from "./deterministic-id.js";
 export * from "./execute/executor.js";
 export * from "./execute/refusal.js";
