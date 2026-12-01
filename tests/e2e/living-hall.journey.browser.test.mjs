@@ -765,12 +765,14 @@ const observeHall = async (backend) => {
         await page.getByLabel("Local session credential").fill("hall-inspect");
         const sockets = [];
         const received = [];
-        // The world-status answers the browser received, newest last.
+        // The world-status answers the browser received, newest last. A Refresh reload can discard a
+        // response before its body is read; that read settles undefined instead of failing the run.
         const statuses = [];
         page.on("response", (response) => {
           if (response.url().endsWith("/v1/runtime/world-status") && response.ok())
-            statuses.push(response.json());
+            statuses.push(response.json().catch(() => undefined));
         });
+        const lastStatus = async () => (await Promise.all(statuses)).filter(Boolean).at(-1);
         const sent = [];
         page.on("websocket", (socket) => {
           // A Refresh reload also opens Vite's HMR socket; only scene sockets are observed.
@@ -1308,7 +1310,7 @@ const observeHall = async (backend) => {
               ),
             ),
         ).toEqual(
-          (await statuses.at(-1)).feed.map((item) => [
+          (await lastStatus()).feed.map((item) => [
             iconNames[item.category] ?? item.objectId,
             item.text,
             face(item.simTimeMs),
@@ -1317,7 +1319,7 @@ const observeHall = async (backend) => {
         // Choosing an entity's event from the keyboard selects it in the scene and the rail, rings
         // and names it on the canvas, and opens the event's Recorded Why; closing it refocuses the row.
         // The runtime labels each entity by its object id.
-        const feedItems = (await statuses.at(-1)).feed;
+        const feedItems = (await lastStatus()).feed;
         const entityRow = feedItems.findIndex((item) =>
           first.entities.some((entity) => entity.objectId === item.objectId),
         );
