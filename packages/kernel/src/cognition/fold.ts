@@ -49,22 +49,30 @@ export interface WorldBeliefFold {
 
 /**
  * What the relationship fold needs: the policy, the world and timeline, the revisions already
- * visible, and the simulation time every known edge decays up to at the end of the fold.
+ * visible, the simulation time every known edge decays up to at the end of the fold, and the command
+ * that brought the timeline to that time, which the end-of-fold decay revisions belong to.
  */
 export interface WorldRelationshipFold {
   readonly policy: RelationshipPolicy;
   readonly scope: RelationshipScope;
   readonly history: readonly RelationshipHistoryRevision[];
   readonly decayUntil: number;
+  readonly decayCommandId: string;
 }
 
 /**
  * A recorded perception or episode; an episode carries the holder it is evidence about, if any, and
- * a perception, when the relationship fold asked for it, the food holder its observer is seeking.
+ * a perception, when perceived with `seekingFood`, the food holder its observer is seeking (null when
+ * it is seeking none).
  */
 export interface PerceivedCognition extends RecordedPerception {
   readonly holder?: EvidenceHolder;
-  readonly seekingFood?: string;
+  readonly seekingFood?: string | null;
+}
+
+/** How `perceiveWorldCognition` perceives: `seekingFood` attaches what relationships need. */
+export interface PerceiveOptions {
+  readonly seekingFood?: boolean;
 }
 
 /**
@@ -83,7 +91,7 @@ export function foldWorldCognition(
 ): {
   readonly perceptions: RecordedPerception[];
   readonly revisions: BeliefHistoryRevision[];
-  readonly relationships: CognitiveEventDraft[];
+  readonly relationships: RecordedPerception[];
   readonly state: WorldState;
 } {
   const perceived = perceive(stateBefore, events, perception, relationships !== undefined);
@@ -101,14 +109,18 @@ export function foldWorldCognition(
 
 /**
  * The drafts `foldWorldPerceptions` gives, each episode carrying the holder it is evidence about, read
- * from the state after its event. Needs the world state; makes no revision. Pure.
+ * from the state after its event. With `seekingFood`, each perception also carries the food holder
+ * its observer is seeking after the event (null for none), which `reviseWorldRelationships` needs; a
+ * caller that revises relationships in a second step perceives with it. Needs the world state; makes
+ * no revision. Pure.
  */
 export function perceiveWorldCognition(
   stateBefore: WorldState,
   events: readonly PerceptionSourceEvent[],
   perception: WorldPerceptionPolicy,
+  options: PerceiveOptions = {},
 ): { readonly perceptions: PerceivedCognition[]; readonly state: WorldState } {
-  return perceive(stateBefore, events, perception, false);
+  return perceive(stateBefore, events, perception, options.seekingFood === true);
 }
 
 function perceive(
@@ -126,7 +138,7 @@ function perceive(
     for (const entry of perceived.perceptions) {
       const seekingFood =
         seeking && entry.draft.type === "PerceptionRecorded"
-          ? seekingFoodOf(state, entry.draft.actorId)
+          ? (seekingFoodOf(state, entry.draft.actorId) ?? null)
           : undefined;
       perceptions.push(seekingFood === undefined ? entry : { ...entry, seekingFood });
     }
@@ -149,14 +161,17 @@ function seekingFoodOf(state: WorldState, actorId: string): string | undefined {
 
 /**
  * The relationship revisions the perceptions in `perceived` cause, against `fold.history` and the
- * revisions made earlier in this call, in perception order. Before an evidence revision, its edge
- * decays up to the evidence's time (a decay due at that very time comes first); at the end every
- * known edge decays up to `fold.decayUntil`, in relationship ID order. Needs no world state. Pure.
+ * revisions made earlier in this call, in perception order, each with the command it belongs to.
+ * Before an evidence revision, its edge decays up to the evidence's time (a decay due at that very
+ * time comes first); these and the evidence revision belong to the perception's command. At the end
+ * every known edge decays up to `fold.decayUntil`, in relationship ID order, under
+ * `fold.decayCommandId`. Every perception must carry `seekingFood` (`perceiveWorldCognition` with
+ * `seekingFood`), else a `RangeError`: without it no harm could be read. Needs no world state. Pure.
  */
 export function reviseWorldRelationships(
   perceived: readonly PerceivedCognition[],
   fold: WorldRelationshipFold,
-): CognitiveEventDraft[] {
+): RecordedPerception[] {
   const histories = new Map<string, RelationshipHistoryRevision[]>();
   for (const revision of [...fold.history].sort(
     (left, right) => left.payload.revision - right.payload.revision,
@@ -165,11 +180,15 @@ export function reviseWorldRelationships(
     if (history === undefined) histories.set(revision.payload.relationshipId, [revision]);
     else history.push(revision);
   }
-  const drafts: CognitiveEventDraft[] = [];
-  const append = (relationshipId: string, made: readonly CognitiveEventDraft[]): void => {
+  const drafts: RecordedPerception[] = [];
+  const append = (
+    relationshipId: string,
+    commandId: string,
+    made: readonly CognitiveEventDraft[],
+  ): void => {
     const history = histories.get(relationshipId) ?? [];
     for (const draft of made) {
-      drafts.push(draft);
+      drafts.push({ commandId, draft });
       history.push({
         timelineId: fold.scope.timelineId,
         payload: draft.payload as unknown as RelationshipRevisedPayload,
@@ -177,8 +196,12 @@ export function reviseWorldRelationships(
     }
     if (history.length > 0) histories.set(relationshipId, history);
   };
-  for (const { draft, seekingFood } of perceived) {
+  for (const { commandId, draft, seekingFood } of perceived) {
     if (draft.type !== "PerceptionRecorded") continue;
+    if (seekingFood === undefined)
+      throw new RangeError(
+        "relationship evidence needs each perception's seekingFood: perceive with { seekingFood: true }",
+      );
     const evidence = relationshipEvidence(decodePerceptionRecorded(draft.payload), seekingFood);
     if (evidence === undefined) continue;
     for (const type of RELATIONSHIP_TYPES) {
@@ -191,6 +214,7 @@ export function reviseWorldRelationships(
       );
       append(
         relationshipId,
+        commandId,
         decayRelationship(
           histories.get(relationshipId) ?? [],
           evidence.simulationTime,
@@ -205,12 +229,16 @@ export function reviseWorldRelationships(
         fold.policy,
         fold.scope,
       );
-      if (revised !== undefined) append(relationshipId, [revised]);
+      if (revised !== undefined) append(relationshipId, commandId, [revised]);
     }
   }
   for (const relationshipId of [...histories.keys()].sort()) {
     const history = histories.get(relationshipId) ?? [];
-    append(relationshipId, decayRelationship(history, fold.decayUntil, fold.policy, fold.scope));
+    append(
+      relationshipId,
+      fold.decayCommandId,
+      decayRelationship(history, fold.decayUntil, fold.policy, fold.scope),
+    );
   }
   return drafts;
 }

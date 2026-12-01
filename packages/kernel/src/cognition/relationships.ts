@@ -246,11 +246,11 @@ export interface RelationshipEvidenceInput {
  * The relationship evidence one of the owner's perceptions gives, or undefined. Only a `full`
  * perception of another actor counts: its `movement.completed` is `presence`, and its
  * `resource.consumed` of the holder the owner is seeking food at (`seekingFood`, read after the
- * event) is `harm`.
+ * event; null when the owner is not seeking food) is `harm`.
  */
 export function relationshipEvidence(
   perception: PerceptionRecordedPayload,
-  seekingFood: string | undefined,
+  seekingFood: string | null,
 ): RelationshipEvidenceInput | undefined {
   const owner = perception.provenance.ownerActorId;
   const perceived = perception.perceived;
@@ -342,10 +342,12 @@ const previousIdOf = (last: RelationshipHistoryRevision | undefined): string | n
 /**
  * The next revision of `evidence.fromActorId`'s `type` edge toward `evidence.toActorId`, with no
  * model call, or undefined: when relationships are off for the owner, the policy gives the evidence
- * no weight for the type, `history` already cites the perception, or the evidence would weaken an
- * edge not yet formed. `history` is the edge's latest revisions visible on the fold's timeline,
- * validated as `reviseBelief` validates a belief's. A revision is made even when the cap leaves the
- * magnitude unchanged: it is reinforcing evidence and restarts the decay clock.
+ * no weight for the type, the evidence is older than the edge's latest revision, `history` already
+ * cites the perception, or the evidence would weaken an edge not yet formed. `history` is the edge's
+ * latest revisions visible on the fold's timeline, validated as `reviseBelief` validates a belief's,
+ * reaching back to revision 1 or to a revision before the evidence's time, so every revision that
+ * could cite the perception is in it (a `RangeError` otherwise). A revision is made even when the
+ * cap leaves the magnitude unchanged: it is reinforcing evidence and restarts the decay clock.
  */
 export function reviseRelationship(
   history: readonly RelationshipHistoryRevision[],
@@ -366,9 +368,21 @@ export function reviseRelationship(
   validateHistory(history, relationshipId);
   const delta = policy.evidence[evidence.kind][type];
   if (delta === 0) return undefined;
+  const last = history.at(-1);
+  // Evidence older than the latest revision was folded before it, or is out of order: either way
+  // it makes nothing, so a second fold of the same evidence is a no-op whatever the latest revision.
+  if (last !== undefined && evidence.simulationTime < last.payload.simulationTime) return undefined;
+  const earliest = history[0]?.payload;
+  if (
+    earliest !== undefined &&
+    earliest.revision > 1 &&
+    earliest.simulationTime >= evidence.simulationTime
+  )
+    throw new RangeError(
+      "relationship history must reach back to revision 1 or to a revision before the evidence's time",
+    );
   if (history.some(({ payload }) => payload.evidence?.perceptionId === evidence.perceptionId))
     return undefined;
-  const last = history.at(-1);
   if (delta < 0 && last === undefined) return undefined;
   const magnitude = Math.min(
     policy.types[type].cap,

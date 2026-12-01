@@ -61,7 +61,7 @@ The default numbers are decisions:
 ## Evidence
 
 `relationshipEvidence(perception, seekingFood)` reads one of the owner's own `PerceptionRecorded`
-bodies. It is evidence only at `full` detail, with a perceived actor who is not the owner:
+bodies, with `seekingFood` null when the owner is seeking no food. It is evidence only at `full` detail, with a perceived actor who is not the owner:
 
 - `presence`: the perceived event is `movement.completed`: the other actor arrived in view.
 - `harm`: the perceived event is `resource.consumed` of the holder the owner is seeking food at,
@@ -84,8 +84,13 @@ draft (schema version 1, class `private_cognition`, payload hash `sha256:` of it
 or nothing. `history` is the edge's latest revisions visible on the fold's timeline, ascending and
 contiguous, each `{timelineId, payload}`, validated as for beliefs: else a `RangeError`.
 
-- Relationships off for the owner, a type the evidence kind gives 0, or a perception `history`
-  already cites: nothing, so a second fold of the same evidence is a no-op.
+- Relationships off for the owner, or a type the evidence kind gives 0: nothing.
+- Evidence older than the edge's latest revision: nothing. It was folded before that revision, or
+  arrives out of order; either way a second fold of the same evidence is a no-op, even when the
+  latest revision is a decay that cites no perception.
+- Evidence at the latest revision's time or later: `history` must reach back to revision 1 or to a
+  revision before the evidence's time, so every revision that could cite the perception is in it;
+  else a `RangeError`. A perception `history` already cites gives nothing.
 - A negative change with no history: nothing. An edge is never weakened into existence.
 - Otherwise the magnitude is the previous one (0 without history) plus the change, between 0 and the
   type's `cap`. A revision is still made when the cap leaves the magnitude unchanged: it is
@@ -108,19 +113,28 @@ an empty history (decay never forms an edge), relationships off for the owner, o
 
 ## The fold
 
-`reviseWorldRelationships(perceived, {policy, scope, history, decayUntil})` (`fold.ts`) needs no world
-state. For each `PerceptionRecorded` in order it reads the evidence, with the `seekingFood` the
-entry carries; for each type the evidence kind changes, in `RELATIONSHIP_TYPES` order, the edge first
-decays up to the evidence's time (a decay due at exactly that time comes first), then is revised.
-At the end every known edge, from `history` or made here, decays up to `decayUntil`, in relationship
-ID order. `history` and the revisions made earlier in the call are each edge's history.
+`reviseWorldRelationships(perceived, {policy, scope, history, decayUntil, decayCommandId})`
+(`fold.ts`) needs no world state. For each `PerceptionRecorded` in order it reads the evidence, with
+the `seekingFood` the entry carries; an entry without one is refused with a `RangeError`, since no
+harm could be read from it. For each type the evidence kind changes, in `RELATIONSHIP_TYPES` order,
+the edge first decays up to the evidence's time (a decay due at exactly that time comes first), then
+is revised. At the end every known edge, from `history` or made here, decays up to `decayUntil`, in
+relationship ID order. `history` and the revisions made earlier in the call are each edge's history.
 
-`foldWorldCognition(stateBefore, events, perception, beliefs, relationships?)` returns its
-perceptions, belief revisions and state as before, and `relationships`, the drafts
-`reviseWorldRelationships` gives, empty without the argument. Only with it do its perceptions carry
-`seekingFood`, read from the observer's selected action after each event; `perceiveWorldCognition`
-never adds it, so its output is unchanged. No decision, scorer or `DecisionTrace` reads a
-relationship.
+It returns `{commandId, draft}` pairs, the shape of every other cognitive draft the fold records, so
+a writer stores each under its command. An evidence revision, and any decay its edge makes up to the
+evidence's time, belongs to the command that wrote the perceived event. The end-of-fold decay
+revisions belong to `decayCommandId`, the command that brought the timeline to `decayUntil`.
+
+The perceptions come from `perceiveWorldCognition(stateBefore, events, perception, {seekingFood:
+true})`: with the option each perception carries `seekingFood`, the target of its observer's
+`seek-food` selected action in the state after its event, or null. A caller that reads stored
+history between perceiving and revising uses this two-step path; it gives exactly what the one-step
+`foldWorldCognition(stateBefore, events, perception, beliefs, relationships?)` gives. That returns its
+perceptions, belief revisions and state as before, and `relationships`, the pairs
+`reviseWorldRelationships` gives, empty without the argument. Without the option or the argument,
+neither adds `seekingFood`, so their output is unchanged. No decision, scorer or `DecisionTrace` reads
+a relationship.
 
 ## Replay, authorization and storage
 
@@ -130,5 +144,7 @@ other version must name the world's policy, else `RelationshipPolicyError` at `r
 
 Relationships never grant authorization: no authority decision reads one.
 
-Relationships have no writer yet. The storage Objective decides it; until then the journal's
-generic cognitive append refuses a `RelationshipRevised` with `RelationshipRouteError`.
+Relationships have no writer yet. The storage Objective decides it; until then both writers of
+`clockgrove.cognitive_events`, the generic cognitive append and the perception pass
+(`PostgreSqlPerceptionStore.record`), refuse a `RelationshipRevised` with `RelationshipRouteError`
+before any transaction.
