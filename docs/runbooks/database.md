@@ -954,6 +954,19 @@ no new table entry; historical migration bytes remain unchanged. The
 [command protocol](../protocols/runtime-world-commands.md#timeline-clock-controls) defines payload
 bounds, initial genesis speed, paused activation and the 86400000-simulation-millisecond initial cap.
 
+## Timeline forks
+
+Migration `0096_timeline_forks.sql` adds `clockgrove.fork_manifests`, one immutable `private_cognition`
+row per forked branch, and lets `clockgrove.timelines` hold `branch` rows with a parent. The runtime
+role inserts a branch only with a parent and an allowing authority decision its own transaction
+recorded holding `runtime:world-author`; the manifest's writer policy binds the session principal, that
+decision (`decision.xmin`) and the branch row written by the same transaction. A deferred constraint
+trigger refuses to commit a branch with a parent and no manifest, a guard keeps a timeline's parent and
+a fork's kind fixed, and a trigger refuses a ninth non-archived branch of a world (`CG026`) under a
+per-world advisory lock. Branch rows that fixtures insert without a parent are left as they were. The
+barrier, the manifest and the refusals are in the [timelines protocol](../protocols/timelines.md); the
+database attack suite covers the manifest's readers and writers and the branch rules.
+
 ## Fixture policy and exact commands
 
 The base at `2666b16efcd62c6161079cda04248ffca959d7ef` had no supported prior-release database
