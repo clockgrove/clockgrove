@@ -180,6 +180,9 @@ The run also carries `recording: "summarised"` and `summary`:
 - `causes`: per acting object id and event type, `{ actorId, events: [{ type, count, first, last }] }`, keyed by
   the event's `attribution.effectiveActorId`, the payload's `actorId` and the world vocabulary's declared actor
   (`worldEventRole(event, "actor")`: the mover of a movement event, the eater, the conceiving parent), each once.
+  The declared actor of `containment.put`, `containment.removed`, `containment.transferred`, `location.changed`
+  and `resource.transferred` is the object moved or given, so those are credited to their attribution and payload
+  `actorId` only: a dead body that is moved or taken from is not acting, the one that moved or took is.
   Pack-declared verbs appear here under the actor that issued them.
 - `resources`: per resource kind, `{ kind, initial, causes: [{ type, quantity }] }`: `initial` is the kind's total
   over the seed state, and each cause the net signed bigint quantity of one journaled event type (created,

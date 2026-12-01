@@ -102,6 +102,17 @@ it("short horizons pass every observable check with identical Node and workerd b
   const main = bundle.runs[0];
   const credited = main.summary.causes.find(({ actorId }) => actorId === actor(main).objectId);
   expect(credited.events.map(({ type }) => type)).toContain("routine.selected");
+  // Movement events carry neither an attribution nor a payload actorId: only the vocabulary's
+  // declared actor credits the mover with them, the path the movement fixtures below stand for.
+  const performed = (id) =>
+    main.summary.causes.find(({ actorId }) => actorId === id)?.events.map(({ type }) => type) ?? [];
+  expect(performed("fixture.keeper")).toEqual(
+    expect.arrayContaining(["movement.completed", "movement.portal-crossed", "movement.started"]),
+  );
+  // A transfer's source and an object whose location changes are acted upon, never credited.
+  expect(performed("fixture.household-water")).not.toContain("resource.transferred");
+  expect(performed("fixture.companion")).not.toContain("location.changed");
+  expect(performed("fixture.dependent")).not.toContain("location.changed");
   expect(main.summary.conservation).toEqual({
     check: "resource.quantity-conservation@1",
     violation: null,

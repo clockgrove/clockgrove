@@ -86,7 +86,8 @@ export interface ScenarioRun {
    * `{ actorId, events: [{ type, count, first, last }] }`) and `resources` (per resource kind,
    * `{ kind, initial, causes: [{ type, quantity }] }`, quantities as bigints). `causes` credits an
    * event to its attribution's effective actor, its payload `actorId` and the world vocabulary's
-   * declared actor. `conservation` is the kernel's `resource.quantity-conservation@1` verdict over
+   * declared actor, except where that is the object moved or given (containment, `location.changed`,
+   * `resource.transferred`). `conservation` is the kernel's `resource.quantity-conservation@1` verdict over
    * the whole run, `{ check, violation }`, with the offending path or null.
    */
   readonly recording?: "summarised";
