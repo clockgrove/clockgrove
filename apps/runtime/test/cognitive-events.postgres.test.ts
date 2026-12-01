@@ -130,10 +130,16 @@ describe("PostgreSqlCognitiveJournal", () => {
         { worldId: "world-j-a", timelineId: "timeline-j-a" },
       )!;
       const perceptions = new PostgreSqlPerceptionStore(database.clients[0]!);
+      const partition = {
+        tenantId: "tenant-j-a",
+        worldId: "world-j-a",
+        timelineId: "timeline-j-a",
+        partitionId: "partition-j-a",
+      };
       for (const write of [
         () => journal.append(owner, scope, cause, [relationship]),
         () =>
-          perceptions.record(owner, { ...scope, partitionId: "partition-j-a" }, 0n, 1n, [
+          perceptions.record(owner, partition, 0n, 1n, [
             { commandId: cause.commandId, draft: relationship },
           ]),
       ]) {
