@@ -150,6 +150,35 @@ BEGIN
 END;
 $$;
 
+-- The world graph of tenant-a (0096), as its world's system principal projects it from the seeded
+-- public event: an object node located in its space node, with the edge's source evidence.
+DO $$
+BEGIN
+  IF to_regclass('clockgrove.graph_nodes') IS NOT NULL THEN
+    INSERT INTO clockgrove.graph_nodes (
+      tenant_id, world_id, timeline_id, node_id, node_kind, first_event_id, access_class, principal_id
+    ) VALUES
+      ('tenant-a', 'world-a', 'timeline-a', 'object-a', 'object', 'event-a-public', 'public_scene',
+       'system:world:world-a'),
+      ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'space', 'event-a-public', 'public_scene',
+       'system:world:world-a');
+    INSERT INTO clockgrove.graph_edges (
+      tenant_id, world_id, timeline_id, edge_id, edge_type, from_node, to_node, source_event_id,
+      valid_from, recorded_from, access_class, principal_id
+    )
+    SELECT tenant_id, world_id, timeline_id, 'edge-a', 'located-in', 'object-a', 'space-a', event_id,
+           simulation_time, recorded_at, privacy_class, 'system:world:world-a'
+      FROM clockgrove.events
+     WHERE tenant_id = 'tenant-a' AND event_id = 'event-a-public';
+    INSERT INTO clockgrove.graph_evidence (
+      tenant_id, world_id, timeline_id, edge_id, event_id, role, access_class, principal_id
+    ) VALUES
+      ('tenant-a', 'world-a', 'timeline-a', 'edge-a', 'event-a-public', 'source', 'public_scene',
+       'system:world:world-a');
+  END IF;
+END;
+$$;
+
 -- Authority storage the runtime role has no privilege on. The attack suite proves it can neither
 -- read nor write these rows.
 INSERT INTO clockgrove_management.principals (principal_id)

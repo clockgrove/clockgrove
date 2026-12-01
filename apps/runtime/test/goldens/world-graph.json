@@ -1,1144 +1,149 @@
 {
   "birth-and-parentage": {
     "nodes": [
-      [
-        "child_f49de9971bf27e7d",
-        "actor",
-        "commandid_8868f96c9ac21799:event:238",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.cedar",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.cedar-hollow",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.companion",
-        "actor",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.den",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.den-stash",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.dependent",
-        "actor",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.fence-gate",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.herb",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.household-food",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.household-water",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.keeper",
-        "actor",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.neighborhood",
-        "space",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.pantry-bin",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.porch",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.sky",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.snack-dish",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.trash-can",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.water-bowl",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.zz-household-store",
-        "space",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ]
+      ["child_f49de9971bf27e7d", "actor", "commandid_8868f96c9ac21799:event:238", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.cedar", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.cedar-hollow", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.companion", "actor", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.den", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.den-stash", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.dependent", "actor", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.fence-gate", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.herb", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.household-food", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.household-water", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.keeper", "actor", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.neighborhood", "space", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.pantry-bin", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.porch", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.sky", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.snack-dish", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.trash-can", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.water-bowl", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.zz-household-store", "space", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"]
     ],
     "edges": [
-      [
-        "commandid_90f96616d96b728f:event:1#0",
-        "located-in",
-        "fixture.companion",
-        "fixture.den",
-        "commandid_90f96616d96b728f:event:1",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#0",
-        "located-in",
-        "fixture.cedar",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#1",
-        "located-in",
-        "fixture.cedar-hollow",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#10",
-        "located-in",
-        "fixture.keeper",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#11",
-        "located-in",
-        "fixture.pantry-bin",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#12",
-        "located-in",
-        "fixture.porch",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#13",
-        "located-in",
-        "fixture.sky",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#14",
-        "located-in",
-        "fixture.snack-dish",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#15",
-        "located-in",
-        "fixture.trash-can",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#16",
-        "located-in",
-        "fixture.water-bowl",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#2",
-        "located-in",
-        "fixture.companion",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        "8640000000",
-        "commandid_90f96616d96b728f:event:1",
-        "commandid_90f96616d96b728f:event:1#0",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#3",
-        "located-in",
-        "fixture.den",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#4",
-        "located-in",
-        "fixture.den-stash",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#5",
-        "located-in",
-        "fixture.dependent",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        "8726400500",
-        "commandid_90f96616d96b728f:event:41",
-        "commandid_90f96616d96b728f:event:41#0",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#6",
-        "located-in",
-        "fixture.fence-gate",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#7",
-        "located-in",
-        "fixture.herb",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#8",
-        "located-in",
-        "fixture.household-food",
-        "fixture.zz-household-store",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#9",
-        "located-in",
-        "fixture.household-water",
-        "fixture.zz-household-store",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "commandid_90f96616d96b728f:event:41#0",
-        "located-in",
-        "fixture.dependent",
-        "fixture.den",
-        "commandid_90f96616d96b728f:event:41",
-        "8726400500",
-        "8899200000",
-        "commandid_90f96616d96b728f:event:169",
-        "commandid_90f96616d96b728f:event:169#0",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "commandid_90f96616d96b728f:event:169#0",
-        "located-in",
-        "fixture.dependent",
-        "fixture.neighborhood",
-        "commandid_90f96616d96b728f:event:169",
-        "8899200000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "commandid_8868f96c9ac21799:event:238#0",
-        "parent-of",
-        "fixture.companion",
-        "child_f49de9971bf27e7d",
-        "commandid_8868f96c9ac21799:event:238",
-        "9590400000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "commandid_8868f96c9ac21799:event:238#1",
-        "parent-of",
-        "fixture.keeper",
-        "child_f49de9971bf27e7d",
-        "commandid_8868f96c9ac21799:event:238",
-        "9590400000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "commandid_8868f96c9ac21799:event:335#0",
-        "located-in",
-        "child_f49de9971bf27e7d",
-        "fixture.den",
-        "commandid_8868f96c9ac21799:event:335",
-        "9763200000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ]
+      ["commandid_90f96616d96b728f:event:1#0", "located-in", "fixture.companion", "fixture.den", "commandid_90f96616d96b728f:event:1", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#0", "located-in", "fixture.cedar", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#1", "located-in", "fixture.cedar-hollow", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#10", "located-in", "fixture.keeper", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#11", "located-in", "fixture.pantry-bin", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#12", "located-in", "fixture.porch", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#13", "located-in", "fixture.sky", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#14", "located-in", "fixture.snack-dish", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#15", "located-in", "fixture.trash-can", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#16", "located-in", "fixture.water-bowl", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#2", "located-in", "fixture.companion", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", "8640000000", "commandid_90f96616d96b728f:event:1", "commandid_90f96616d96b728f:event:1#0", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#3", "located-in", "fixture.den", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#4", "located-in", "fixture.den-stash", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#5", "located-in", "fixture.dependent", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", "8726400500", "commandid_90f96616d96b728f:event:41", "commandid_90f96616d96b728f:event:41#0", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#6", "located-in", "fixture.fence-gate", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#7", "located-in", "fixture.herb", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#8", "located-in", "fixture.household-food", "fixture.zz-household-store", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#9", "located-in", "fixture.household-water", "fixture.zz-household-store", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["commandid_90f96616d96b728f:event:41#0", "located-in", "fixture.dependent", "fixture.den", "commandid_90f96616d96b728f:event:41", "8726400500", "8899200000", "commandid_90f96616d96b728f:event:169", "commandid_90f96616d96b728f:event:169#0", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["commandid_90f96616d96b728f:event:169#0", "located-in", "fixture.dependent", "fixture.neighborhood", "commandid_90f96616d96b728f:event:169", "8899200000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["commandid_8868f96c9ac21799:event:238#0", "parent-of", "fixture.companion", "child_f49de9971bf27e7d", "commandid_8868f96c9ac21799:event:238", "9590400000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["commandid_8868f96c9ac21799:event:238#1", "parent-of", "fixture.keeper", "child_f49de9971bf27e7d", "commandid_8868f96c9ac21799:event:238", "9590400000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["commandid_8868f96c9ac21799:event:335#0", "located-in", "child_f49de9971bf27e7d", "fixture.den", "commandid_8868f96c9ac21799:event:335", "9763200000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"]
     ],
     "evidence": [
-      [
-        "commandid_8868f96c9ac21799:event:238#0",
-        "source",
-        "commandid_8868f96c9ac21799:event:238",
-        "public_scene"
-      ],
-      [
-        "commandid_8868f96c9ac21799:event:238#1",
-        "source",
-        "commandid_8868f96c9ac21799:event:238",
-        "public_scene"
-      ],
-      [
-        "commandid_8868f96c9ac21799:event:335#0",
-        "source",
-        "commandid_8868f96c9ac21799:event:335",
-        "public_scene"
-      ],
-      [
-        "commandid_90f96616d96b728f:event:1#0",
-        "source",
-        "commandid_90f96616d96b728f:event:1",
-        "public_scene"
-      ],
-      [
-        "commandid_90f96616d96b728f:event:169#0",
-        "source",
-        "commandid_90f96616d96b728f:event:169",
-        "public_scene"
-      ],
-      [
-        "commandid_90f96616d96b728f:event:41#0",
-        "ended",
-        "commandid_90f96616d96b728f:event:169",
-        "public_scene"
-      ],
-      [
-        "commandid_90f96616d96b728f:event:41#0",
-        "source",
-        "commandid_90f96616d96b728f:event:41",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#0",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#1",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#10",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#11",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#12",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#13",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#14",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#15",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#16",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#2",
-        "ended",
-        "commandid_90f96616d96b728f:event:1",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#2",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#3",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#4",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#5",
-        "ended",
-        "commandid_90f96616d96b728f:event:41",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#5",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#6",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#7",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#8",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#9",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ]
+      ["commandid_8868f96c9ac21799:event:238#0", "source", "commandid_8868f96c9ac21799:event:238", "public_scene"],
+      ["commandid_8868f96c9ac21799:event:238#1", "source", "commandid_8868f96c9ac21799:event:238", "public_scene"],
+      ["commandid_8868f96c9ac21799:event:335#0", "source", "commandid_8868f96c9ac21799:event:335", "public_scene"],
+      ["commandid_90f96616d96b728f:event:1#0", "source", "commandid_90f96616d96b728f:event:1", "public_scene"],
+      ["commandid_90f96616d96b728f:event:169#0", "source", "commandid_90f96616d96b728f:event:169", "public_scene"],
+      ["commandid_90f96616d96b728f:event:41#0", "ended", "commandid_90f96616d96b728f:event:169", "public_scene"],
+      ["commandid_90f96616d96b728f:event:41#0", "source", "commandid_90f96616d96b728f:event:41", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#0", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#1", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#10", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#11", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#12", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#13", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#14", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#15", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#16", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#2", "ended", "commandid_90f96616d96b728f:event:1", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#2", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#3", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#4", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#5", "ended", "commandid_90f96616d96b728f:event:41", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#5", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#6", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#7", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#8", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#9", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"]
     ]
   },
   "favorite-snack-house": {
     "nodes": [
-      [
-        "fixture.cedar",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.cedar-hollow",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.companion",
-        "actor",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.den",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.den-stash",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.dependent",
-        "actor",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.fence-gate",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.herb",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.household-food",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.household-water",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.keeper",
-        "actor",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.neighborhood",
-        "space",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.pantry-bin",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.porch",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.sky",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.snack-dish",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.trash-can",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.water-bowl",
-        "object",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "fixture.zz-household-store",
-        "space",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ]
+      ["fixture.cedar", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.cedar-hollow", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.companion", "actor", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.den", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.den-stash", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.dependent", "actor", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.fence-gate", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.herb", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.household-food", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.household-water", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.keeper", "actor", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.neighborhood", "space", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.pantry-bin", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.porch", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.sky", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.snack-dish", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.trash-can", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.water-bowl", "object", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["fixture.zz-household-store", "space", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"]
     ],
     "edges": [
-      [
-        "commandid_e2f9408a4842ec18:event:1#0",
-        "located-in",
-        "fixture.companion",
-        "fixture.den",
-        "commandid_e2f9408a4842ec18:event:1",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#0",
-        "located-in",
-        "fixture.cedar",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#1",
-        "located-in",
-        "fixture.cedar-hollow",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#10",
-        "located-in",
-        "fixture.keeper",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#11",
-        "located-in",
-        "fixture.pantry-bin",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#12",
-        "located-in",
-        "fixture.porch",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#13",
-        "located-in",
-        "fixture.sky",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#14",
-        "located-in",
-        "fixture.snack-dish",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#15",
-        "located-in",
-        "fixture.trash-can",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#16",
-        "located-in",
-        "fixture.water-bowl",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#2",
-        "located-in",
-        "fixture.companion",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        "8640000000",
-        "commandid_e2f9408a4842ec18:event:1",
-        "commandid_e2f9408a4842ec18:event:1#0",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#3",
-        "located-in",
-        "fixture.den",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#4",
-        "located-in",
-        "fixture.den-stash",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#5",
-        "located-in",
-        "fixture.dependent",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        "8726400500",
-        "commandid_e2f9408a4842ec18:event:41",
-        "commandid_e2f9408a4842ec18:event:41#0",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#6",
-        "located-in",
-        "fixture.fence-gate",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#7",
-        "located-in",
-        "fixture.herb",
-        "fixture.neighborhood",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#8",
-        "located-in",
-        "fixture.household-food",
-        "fixture.zz-household-store",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#9",
-        "located-in",
-        "fixture.household-water",
-        "fixture.zz-household-store",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "8640000000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "commandid_e2f9408a4842ec18:event:41#0",
-        "located-in",
-        "fixture.dependent",
-        "fixture.den",
-        "commandid_e2f9408a4842ec18:event:41",
-        "8726400500",
-        "8899200000",
-        "commandid_e2f9408a4842ec18:event:169",
-        "commandid_e2f9408a4842ec18:event:169#0",
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ],
-      [
-        "commandid_e2f9408a4842ec18:event:169#0",
-        "located-in",
-        "fixture.dependent",
-        "fixture.neighborhood",
-        "commandid_e2f9408a4842ec18:event:169",
-        "8899200000",
-        null,
-        null,
-        null,
-        "public_scene",
-        "system:world:worldid_3e2faf5d95f10cfd"
-      ]
+      ["commandid_e2f9408a4842ec18:event:1#0", "located-in", "fixture.companion", "fixture.den", "commandid_e2f9408a4842ec18:event:1", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#0", "located-in", "fixture.cedar", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#1", "located-in", "fixture.cedar-hollow", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#10", "located-in", "fixture.keeper", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#11", "located-in", "fixture.pantry-bin", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#12", "located-in", "fixture.porch", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#13", "located-in", "fixture.sky", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#14", "located-in", "fixture.snack-dish", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#15", "located-in", "fixture.trash-can", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#16", "located-in", "fixture.water-bowl", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#2", "located-in", "fixture.companion", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", "8640000000", "commandid_e2f9408a4842ec18:event:1", "commandid_e2f9408a4842ec18:event:1#0", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#3", "located-in", "fixture.den", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#4", "located-in", "fixture.den-stash", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#5", "located-in", "fixture.dependent", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", "8726400500", "commandid_e2f9408a4842ec18:event:41", "commandid_e2f9408a4842ec18:event:41#0", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#6", "located-in", "fixture.fence-gate", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#7", "located-in", "fixture.herb", "fixture.neighborhood", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#8", "located-in", "fixture.household-food", "fixture.zz-household-store", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#9", "located-in", "fixture.household-water", "fixture.zz-household-store", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "8640000000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["commandid_e2f9408a4842ec18:event:41#0", "located-in", "fixture.dependent", "fixture.den", "commandid_e2f9408a4842ec18:event:41", "8726400500", "8899200000", "commandid_e2f9408a4842ec18:event:169", "commandid_e2f9408a4842ec18:event:169#0", "public_scene", "system:world:worldid_3e2faf5d95f10cfd"],
+      ["commandid_e2f9408a4842ec18:event:169#0", "located-in", "fixture.dependent", "fixture.neighborhood", "commandid_e2f9408a4842ec18:event:169", "8899200000", null, null, null, "public_scene", "system:world:worldid_3e2faf5d95f10cfd"]
     ],
     "evidence": [
-      [
-        "commandid_e2f9408a4842ec18:event:1#0",
-        "source",
-        "commandid_e2f9408a4842ec18:event:1",
-        "public_scene"
-      ],
-      [
-        "commandid_e2f9408a4842ec18:event:169#0",
-        "source",
-        "commandid_e2f9408a4842ec18:event:169",
-        "public_scene"
-      ],
-      [
-        "commandid_e2f9408a4842ec18:event:41#0",
-        "ended",
-        "commandid_e2f9408a4842ec18:event:169",
-        "public_scene"
-      ],
-      [
-        "commandid_e2f9408a4842ec18:event:41#0",
-        "source",
-        "commandid_e2f9408a4842ec18:event:41",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#0",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#1",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#10",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#11",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#12",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#13",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#14",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#15",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#16",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#2",
-        "ended",
-        "commandid_e2f9408a4842ec18:event:1",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#2",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#3",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#4",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#5",
-        "ended",
-        "commandid_e2f9408a4842ec18:event:41",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#5",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#6",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#7",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#8",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ],
-      [
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#9",
-        "source",
-        "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event",
-        "public_scene"
-      ]
+      ["commandid_e2f9408a4842ec18:event:1#0", "source", "commandid_e2f9408a4842ec18:event:1", "public_scene"],
+      ["commandid_e2f9408a4842ec18:event:169#0", "source", "commandid_e2f9408a4842ec18:event:169", "public_scene"],
+      ["commandid_e2f9408a4842ec18:event:41#0", "ended", "commandid_e2f9408a4842ec18:event:169", "public_scene"],
+      ["commandid_e2f9408a4842ec18:event:41#0", "source", "commandid_e2f9408a4842ec18:event:41", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#0", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#1", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#10", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#11", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#12", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#13", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#14", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#15", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#16", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#2", "ended", "commandid_e2f9408a4842ec18:event:1", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#2", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#3", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#4", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#5", "ended", "commandid_e2f9408a4842ec18:event:41", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#5", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#6", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#7", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#8", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"],
+      ["trusted:world-provisioning:commandid_03fe1ad3d161dafe:event#9", "source", "trusted:world-provisioning:commandid_03fe1ad3d161dafe:event", "public_scene"]
     ]
   }
 }
