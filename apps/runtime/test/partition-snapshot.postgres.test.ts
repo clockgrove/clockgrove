@@ -114,6 +114,19 @@ describe("partition snapshots", () => {
     ref = await createPartitionSnapshot(auth, scope, ports);
     expect(await createPartitionSnapshot(auth, scope, ports)).toEqual(ref);
     await truth("DELETE FROM clockgrove.snapshots");
+    // A cognition record the database refuses takes its snapshot row down with it.
+    const cognitive = {
+      ...auth,
+      privacyCeiling: decodePrivacyCeiling({
+        version: 1,
+        allowedCategories: ["public_scene", "private_cognition"],
+      }),
+    };
+    const refused = { documentVersion: 1, document: [], cognitionHash: "not-a-hash" };
+    await expect(ports.snapshots.record(cognitive, ref, refused)).rejects.toMatchObject({
+      code: "23514",
+    });
+    expect(await counts()).toBe("0|1");
     expect(await createPartitionSnapshot(auth, scope, ports)).toEqual(ref);
     // Another snapshot ID at the same covered head fails on the head index and is a conflict.
     await expect(

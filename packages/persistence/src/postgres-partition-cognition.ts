@@ -44,16 +44,22 @@ export async function readPartitionCognition(
   return result.rows.length === 0 ? undefined : decodeRecord(result.rows[0]);
 }
 
-/** Writes the partition's cognition record once, in the caller's open transaction. */
+/**
+ * Writes the partition's cognition record once, in the caller's open transaction. The writer policy
+ * (migration 0094) requires `writer.principalId` to be the session principal and
+ * `writer.authorityDecisionId` an allowing decision for `writer.commandId` this transaction recorded.
+ */
 export async function insertPartitionCognition(
   client: PostgreSqlClient,
   key: PartitionCognitionKey,
+  writer: Readonly<{ principalId: string; commandId: string; authorityDecisionId: string }>,
   cognition: EncodedPartitionCognition,
 ): Promise<void> {
   await client.query(
     `INSERT INTO clockgrove.partition_cognition
-       (tenant_id, timeline_id, partition_id, privacy_class, document_version, document, cognition_hash)
-     VALUES ($1, $2, $3, 'private_cognition', $4, $5::jsonb, $6)`,
+       (tenant_id, timeline_id, partition_id, privacy_class, document_version, document, cognition_hash,
+        principal_id, command_id, authority_decision_id)
+     VALUES ($1, $2, $3, 'private_cognition', $4, $5::jsonb, $6, $7, $8, $9)`,
     [
       key.tenantId,
       key.timelineId,
@@ -61,6 +67,9 @@ export async function insertPartitionCognition(
       cognition.documentVersion,
       JSON.stringify(cognition.document),
       cognition.cognitionHash,
+      writer.principalId,
+      writer.commandId,
+      writer.authorityDecisionId,
     ],
   );
 }
@@ -122,20 +131,19 @@ export async function readSnapshotCognition(
 }
 
 /**
- * Writes a snapshot's cognition record; an equal existing one is kept, any other is reported as
- * `false`.
+ * Writes a snapshot's cognition record in the caller's open transaction, which must have inserted the
+ * snapshot row itself: the writer policy (migration 0094) admits no other.
  */
 export async function insertSnapshotCognition(
   client: PostgreSqlClient,
   tenantId: string,
   snapshotId: string,
   cognition: EncodedPartitionCognition,
-): Promise<boolean> {
-  const inserted = await client.query(
+): Promise<void> {
+  await client.query(
     `INSERT INTO clockgrove.snapshot_cognition
        (tenant_id, snapshot_id, privacy_class, document_version, document, cognition_hash)
-     VALUES ($1, $2, 'private_cognition', $3, $4::jsonb, $5)
-     ON CONFLICT (tenant_id, snapshot_id) DO NOTHING RETURNING snapshot_id`,
+     VALUES ($1, $2, 'private_cognition', $3, $4::jsonb, $5)`,
     [
       tenantId,
       snapshotId,
@@ -143,11 +151,6 @@ export async function insertSnapshotCognition(
       JSON.stringify(cognition.document),
       cognition.cognitionHash,
     ],
-  );
-  if (inserted.rows.length === 1) return true;
-  return (
-    (await readSnapshotCognition(client, tenantId, snapshotId))?.cognitionHash ===
-    cognition.cognitionHash
   );
 }
 

@@ -87,7 +87,8 @@ function values(ref: SnapshotRef): readonly unknown[] {
 
 /**
  * PartitionSnapshotStore over `clockgrove.snapshots` (migration 0013). Each call is one short authorized
- * transaction under RLS, never inside a journal transaction; rows are only appended.
+ * transaction under RLS, never inside a journal transaction; rows are only appended, and a snapshot's
+ * cognition record only by the transaction that appends its row.
  */
 export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
   constructor(private readonly client: PostgreSqlClient) {}
@@ -152,21 +153,37 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
     );
   }
 
-  async record(authorization: RuntimeAuthorizationContext, ref: SnapshotRef): Promise<SnapshotRef> {
+  async record(
+    authorization: RuntimeAuthorizationContext,
+    ref: SnapshotRef,
+    cognition?: EncodedPartitionCognition,
+  ): Promise<SnapshotRef> {
     const placeholders = values(ref)
       .map((_value, index) => `$${index + 1}`)
       .join(", ");
-    // jsonb equality ignores key order, so an equal retry matches.
-    const matches = async () =>
-      (await this.client.query(`SELECT 1 FROM clockgrove.snapshots WHERE ${MATCH}`, values(ref)))
-        .rows.length === 1;
+    // An existing equal row belongs to the transaction that inserted it, which alone could write its
+    // cognition record: a different record conflicts, none means that creator's ceiling lacked
+    // private_cognition. jsonb equality ignores key order, so an equal retry matches.
+    const matches = async () => {
+      const row = await this.client.query(
+        `SELECT 1 FROM clockgrove.snapshots WHERE ${MATCH}`,
+        values(ref),
+      );
+      if (row.rows.length !== 1) return false;
+      if (cognition === undefined) return true;
+      const existing = await readSnapshotCognition(this.client, ref.scope.tenantId, ref.snapshotId);
+      return existing === undefined || existing.cognitionHash === cognition.cognitionHash;
+    };
     const stored = await this.transaction(authorization, "BEGIN", async () => {
       const inserted = await this.client.query(
         `INSERT INTO clockgrove.snapshots (${COLUMNS}) VALUES (${placeholders})
          ON CONFLICT (tenant_id, snapshot_id) DO NOTHING RETURNING snapshot_id`,
         values(ref),
       );
-      return inserted.rows.length === 1 || (await matches());
+      if (inserted.rows.length !== 1) return matches();
+      if (cognition !== undefined)
+        await insertSnapshotCognition(this.client, ref.scope.tenantId, ref.snapshotId, cognition);
+      return true;
     }).catch((error: unknown) => {
       // ON CONFLICT arbitrates on the primary key only. A concurrent insert of the same row can commit
       // between its check and this insert, which then fails on the covered-head index (23505); the
@@ -176,17 +193,6 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
     });
     if (!stored) throw new SnapshotConflictError(ref.snapshotId);
     return ref;
-  }
-
-  async recordCognition(
-    authorization: RuntimeAuthorizationContext,
-    ref: SnapshotRef,
-    cognition: EncodedPartitionCognition,
-  ): Promise<void> {
-    const stored = await this.transaction(authorization, "BEGIN", () =>
-      insertSnapshotCognition(this.client, ref.scope.tenantId, ref.snapshotId, cognition),
-    );
-    if (!stored) throw new SnapshotConflictError(ref.snapshotId);
   }
 
   readCognition(

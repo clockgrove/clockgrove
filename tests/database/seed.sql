@@ -285,15 +285,31 @@ END;
 $$;
 
 -- Private cognition records of each seeded partition and snapshot. Some tests apply this seed to an
--- older schema (before 0089), so the rows are added only when the tables exist.
+-- older schema (before 0089), so the rows are added only when the tables exist, and a partition record
+-- names its writer only from 0094 on.
 DO $$
 BEGIN
-  IF to_regclass('clockgrove.partition_cognition') IS NOT NULL THEN
+  IF EXISTS (SELECT 1 FROM pg_attribute
+              WHERE attrelid = to_regclass('clockgrove.partition_cognition')
+                AND attname = 'authority_decision_id' AND NOT attisdropped) THEN
+    EXECUTE $insert$
+      INSERT INTO clockgrove.partition_cognition (
+        tenant_id, timeline_id, partition_id, privacy_class, document_version, document, cognition_hash,
+        principal_id, command_id, authority_decision_id
+      ) VALUES
+        ('tenant-a', 'timeline-a', 'partition-a', 'private_cognition', 1, '[]', repeat('a', 64),
+         'principal-a', 'command-a', 'authority:command-a'),
+        ('tenant-b', 'timeline-b', 'partition-b', 'private_cognition', 1, '[]', repeat('b', 64),
+         'principal-b', 'command-b', 'authority:command-b')
+    $insert$;
+  ELSIF to_regclass('clockgrove.partition_cognition') IS NOT NULL THEN
     INSERT INTO clockgrove.partition_cognition (
       tenant_id, timeline_id, partition_id, privacy_class, document_version, document, cognition_hash
     ) VALUES
       ('tenant-a', 'timeline-a', 'partition-a', 'private_cognition', 1, '[]', repeat('a', 64)),
       ('tenant-b', 'timeline-b', 'partition-b', 'private_cognition', 1, '[]', repeat('b', 64));
+  END IF;
+  IF to_regclass('clockgrove.snapshot_cognition') IS NOT NULL THEN
     INSERT INTO clockgrove.snapshot_cognition (
       tenant_id, snapshot_id, privacy_class, document_version, document, cognition_hash
     ) VALUES
