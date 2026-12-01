@@ -361,18 +361,26 @@ export interface BeliefProposition {
   readonly object: string;
 }
 
+/** A belief ID: `belief:` and a lowercase SHA-256 hex digest. */
+export const BELIEF_ID_PATTERN = /^belief:[0-9a-f]{64}$/;
+/** A belief revision's event ID: `belief-revision:` and a lowercase SHA-256 hex digest. */
+export const BELIEF_REVISION_ID_PATTERN = /^belief-revision:[0-9a-f]{64}$/;
+
 /** The version-2 payload of `BeliefRevised`: one revision of an actor's belief. */
 export interface BeliefRevisedPayload {
-  /** `belief:` and the SHA-256 of the canonical `[actorId, proposition]`. */
+  /** `belief:` and the SHA-256 of the canonical `[worldId, actorId, proposition]`. */
   readonly beliefId: string;
   readonly provenance: CognitiveProvenance;
   readonly proposition: BeliefProposition;
   /** Basis points, 0 to 10000. */
   readonly confidence: number;
   readonly status: BeliefStatus;
-  /** From 1; the revision's event ID is `${beliefId}@${revision}`. */
+  /**
+   * From 1; the revision's event ID is `belief-revision:` and the SHA-256 of the canonical
+   * `[beliefId, timelineId, revision]`.
+   */
   readonly revision: number;
-  /** `null` at revision 1, else `${beliefId}@${revision - 1}`. */
+  /** `null` at revision 1, else the previous revision's event ID. */
   readonly previousRevisionId: string | null;
   /** The one episode that caused this revision. */
   readonly episodeId: string;
@@ -401,7 +409,7 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
     path,
   );
   const beliefId = string(input.beliefId, `${path}.beliefId`);
-  if (!beliefId.startsWith("belief:"))
+  if (!BELIEF_ID_PATTERN.test(beliefId))
     throw new ContractDecodeError(`${path}.beliefId`, "expected a belief: ID");
   const proposition = record(input.proposition, `${path}.proposition`);
   exactKeys(proposition, ["subject", "relation", "object"], [], `${path}.proposition`);
@@ -410,11 +418,16 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
     throw new ContractDecodeError(`${path}.confidence`, "expected at most 10000 basis points");
   const revision = nonNegativeInteger(input.revision, `${path}.revision`);
   if (revision < 1) throw new ContractDecodeError(`${path}.revision`, "expected at least 1");
-  const previousRevisionId = revision === 1 ? null : `${beliefId}@${String(revision - 1)}`;
-  if (input.previousRevisionId !== previousRevisionId)
+  const previousRevisionId = input.previousRevisionId;
+  if (
+    revision === 1
+      ? previousRevisionId !== null
+      : typeof previousRevisionId !== "string" ||
+        !BELIEF_REVISION_ID_PATTERN.test(previousRevisionId)
+  )
     throw new ContractDecodeError(
       `${path}.previousRevisionId`,
-      revision === 1 ? "expected null" : "expected the previous revision's ID",
+      revision === 1 ? "expected null" : "expected the previous revision's belief-revision: ID",
     );
   return freeze({
     beliefId,
@@ -427,7 +440,7 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
     confidence,
     status: literal(input.status, BELIEF_STATUSES, `${path}.status`),
     revision,
-    previousRevisionId,
+    previousRevisionId: previousRevisionId as string | null,
     episodeId: string(input.episodeId, `${path}.episodeId`),
     evidence: literal(input.evidence, BELIEF_EVIDENCE, `${path}.evidence`),
     simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),

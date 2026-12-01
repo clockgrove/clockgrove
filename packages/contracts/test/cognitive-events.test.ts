@@ -19,9 +19,13 @@ const provenance = {
   modelVersion: "none",
 };
 const belief = {
-  beliefId: "belief:abc",
+  beliefId: "belief:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   provenance,
-  proposition: { subject: "object-bread", relation: "relieves-hunger", object: "actor-a" },
+  proposition: {
+    subject: "object-bread",
+    relation: "relieves-hunger",
+    object: "actor-a",
+  },
   confidence: 6000,
   status: "active",
   revision: 1,
@@ -45,18 +49,33 @@ it("decodes a version-2 BeliefRevised body", () => {
   expect(decoded).toEqual(belief);
   expect(Object.isFrozen(decoded.proposition)).toBe(true);
   expect(problem(belief)).toBeUndefined();
-  const second = { ...belief, revision: 2, previousRevisionId: "belief:abc@1", status: "weakened" };
+  const second = {
+    ...belief,
+    revision: 2,
+    previousRevisionId:
+      "belief-revision:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    status: "weakened",
+  };
   expect(problem(second)).toBeUndefined();
 });
 
 it("refuses a malformed version-2 BeliefRevised body", () => {
   for (const payload of [
-    { ...belief, proposition: { ...belief.proposition, relation: "relieves-boredom" } },
+    {
+      ...belief,
+      proposition: { ...belief.proposition, relation: "relieves-boredom" },
+    },
     { ...belief, confidence: 10001 },
     { ...belief, revision: 2 },
-    { ...belief, revision: 2, previousRevisionId: "belief:abc@2" },
-    { ...belief, previousRevisionId: "belief:abc@0" },
+    { ...belief, revision: 2, previousRevisionId: `${belief.beliefId}@1` },
+    { ...belief, revision: 2, previousRevisionId: "belief-revision:abc" },
+    {
+      ...belief,
+      previousRevisionId:
+        "belief-revision:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    },
     { ...belief, beliefId: "abc" },
+    { ...belief, beliefId: "belief:abc" },
     { ...belief, extra: true },
   ])
     expect(problem(payload)).toBe("cognitive-provenance-missing");

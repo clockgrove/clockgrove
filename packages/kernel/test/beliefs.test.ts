@@ -6,7 +6,9 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   type BeliefPolicy,
+  beliefIdOf,
   beliefPolicyOf,
+  beliefRevisionId,
   decodeBeliefPolicy,
   episodeEvidence,
   learnedCognition,
@@ -18,6 +20,7 @@ import {
 // Issue 485: the pure belief update policy turns direct episodes into belief revisions.
 
 const KEEPER = "keeper";
+const SCOPE = { worldId: "world-a", timelineId: "timeline-main" };
 const SALIENCE = {
   policyVersion: "clockgrove-salience@1",
   score: 5,
@@ -57,9 +60,10 @@ function fold(
   ep: EpisodeRecordedPayload,
   left: number,
   policy: BeliefPolicy = POLICY,
+  scope = SCOPE,
 ) {
   const evidence = episodeEvidence(ep, KEEPER, holder(left))!;
-  const draft = reviseBelief(history, ep, KEEPER, evidence, policy);
+  const draft = reviseBelief(history, ep, KEEPER, evidence, policy, scope);
   return (
     draft && {
       ...decodeBeliefRevised(draft.payload),
@@ -67,6 +71,14 @@ function fold(
     }
   );
 }
+
+// The IDs below are SHA-256 digests of the canonical `[worldId, actorId, proposition]` and
+// `[beliefId, timelineId, revision]`, pinned as literals.
+const BELIEF_A = "belief:7f0f856ed06207a66410fceb3d9d61f5dad74135fa7ae39111a4d57ae680c179";
+const REVISION_A1 =
+  "belief-revision:5f80b11040c25cecc3ddbe8a9b6af1a849f495ea4414ba5b9b855db397b1b3d5";
+const REVISION_A2 =
+  "belief-revision:9196546db78ee13d61bbd5732571ccd2bd8bfb9d5752da616036aea52cedaa64";
 
 describe("belief update policy", () => {
   const first = episode("episode:a", 1000);
@@ -93,8 +105,8 @@ describe("belief update policy", () => {
       },
     });
     expect(rev1.provenance.sources).toEqual(first.provenance.sources);
-    expect(rev1.beliefId).toMatch(/^belief:[0-9a-f]{64}$/);
-    expect(eventId).toBe(`${rev1.beliefId}@1`);
+    expect(rev1.beliefId).toBe(BELIEF_A);
+    expect(eventId).toBe(REVISION_A1);
   });
 
   it("ignores a second fold of the same episode", () => {
@@ -107,16 +119,33 @@ describe("belief update policy", () => {
       confidence: 2500,
       status: "contradicted",
       revision: 2,
-      previousRevisionId: `${rev1.beliefId}@1`,
+      previousRevisionId: REVISION_A1,
       episodeId: "episode:b",
       evidence: "contradicts",
-      eventId: `${rev1.beliefId}@2`,
+      eventId: REVISION_A2,
     });
     expect(rev1).toMatchObject({
       confidence: 7500,
       status: "active",
       revision: 1,
     });
+  });
+
+  it("scopes belief IDs by world and revision IDs by timeline", () => {
+    const proposition = { subject: "dish", relation: "relieves-hunger", object: KEEPER } as const;
+    // Two worlds in one tenant built from the same pack: same actor and proposition.
+    const otherWorld = fold([], first, 2, POLICY, { ...SCOPE, worldId: "world-b" })!;
+    expect(beliefIdOf("world-a", KEEPER, proposition)).toBe(BELIEF_A);
+    expect(otherWorld.beliefId).not.toBe(BELIEF_A);
+    expect(otherWorld.eventId).not.toBe(REVISION_A1);
+    // Two timelines of one world: the same belief, different revision event IDs.
+    const branch = fold([], first, 2, POLICY, { ...SCOPE, timelineId: "timeline-branch" })!;
+    expect(branch.beliefId).toBe(BELIEF_A);
+    expect(branch.eventId).not.toBe(REVISION_A1);
+    expect(branch.eventId).toBe(beliefRevisionId(BELIEF_A, "timeline-branch", 1));
+    // A revision folded on the branch is refused as history on the main timeline.
+    const branchRev2 = { ...rev1, revision: 2, previousRevisionId: branch.eventId };
+    expect(() => fold([rev1, branchRev2], emptied, 0)).toThrow(RangeError);
   });
 
   it("forms nothing from a contradiction without a belief, or for an opted-out actor or world", () => {

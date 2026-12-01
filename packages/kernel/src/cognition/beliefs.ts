@@ -174,15 +174,31 @@ export function learningOn(policy: BeliefPolicy, actorId: string): boolean {
   return policy.learning && !policy.optOutActors.includes(actorId);
 }
 
-/** `belief:` and the SHA-256 of the canonical `[actorId, proposition]`. */
-export function beliefIdOf(actorId: string, proposition: BeliefProposition): string {
-  const { subject, relation, object } = proposition;
-  return `belief:${sha256Hex(canonicalBytes([actorId, { subject, relation, object }]))}`;
+/** The world and timeline a belief's revisions are folded in. */
+export interface BeliefScope {
+  readonly worldId: string;
+  readonly timelineId: string;
 }
 
-/** The event ID of a belief's revision. */
-export function beliefRevisionId(beliefId: string, revision: number): string {
-  return `${beliefId}@${revision}`;
+/**
+ * `belief:` and the SHA-256 of the canonical `[worldId, actorId, proposition]`: unique across the
+ * worlds of one tenant, and the same on every timeline of a world.
+ */
+export function beliefIdOf(
+  worldId: string,
+  actorId: string,
+  proposition: BeliefProposition,
+): string {
+  const { subject, relation, object } = proposition;
+  return `belief:${sha256Hex(canonicalBytes([worldId, actorId, { subject, relation, object }]))}`;
+}
+
+/**
+ * The event ID of a belief's revision: `belief-revision:` and the SHA-256 of the canonical
+ * `[beliefId, timelineId, revision]`, unique per row under migration 0088's `(tenant_id, event_id)`.
+ */
+export function beliefRevisionId(beliefId: string, timelineId: string, revision: number): string {
+  return `belief-revision:${sha256Hex(canonicalBytes([beliefId, timelineId, revision]))}`;
 }
 
 /** What one episode says about one belief of its owner: `subject` does or does not `relation`. */
@@ -236,7 +252,9 @@ export interface RevisingEpisode {
 /**
  * The next revision of the owner's belief that `evidence` bears on, with no model call, or undefined:
  * when learning is off for the owner, when `history` (this belief's revisions, ascending) already
- * cites the episode, or when the evidence contradicts a belief not yet formed.
+ * cites the episode, or when the evidence contradicts a belief not yet formed. `scope` is the world
+ * and timeline the fold runs in; it scopes the belief and revision IDs (`beliefIdOf`,
+ * `beliefRevisionId`).
  */
 export function reviseBelief(
   history: readonly BeliefRevisedPayload[],
@@ -244,6 +262,7 @@ export function reviseBelief(
   ownerActorId: string,
   evidence: BeliefEvidenceInput,
   policy: BeliefPolicy,
+  scope: BeliefScope,
 ): CognitiveEventDraft | undefined {
   if (!learningOn(policy, ownerActorId)) return undefined;
   if (!BELIEF_RELATIONS.includes(evidence.relation))
@@ -253,10 +272,17 @@ export function reviseBelief(
     relation: evidence.relation,
     object: ownerActorId,
   };
-  const beliefId = beliefIdOf(ownerActorId, proposition);
+  const beliefId = beliefIdOf(scope.worldId, ownerActorId, proposition);
   history.forEach((revision, index) => {
-    if (revision.beliefId !== beliefId || revision.revision !== index + 1)
-      throw new RangeError("belief history must be this belief's revisions from 1, ascending");
+    if (
+      revision.beliefId !== beliefId ||
+      revision.revision !== index + 1 ||
+      revision.previousRevisionId !==
+        (index === 0 ? null : beliefRevisionId(beliefId, scope.timelineId, index))
+    )
+      throw new RangeError(
+        "belief history must be this belief's revisions on this timeline from 1, ascending",
+      );
   });
   if (history.some((revision) => revision.episodeId === episode.episodeId)) return undefined;
   const previous = history.at(-1);
@@ -292,14 +318,15 @@ export function reviseBelief(
     confidence,
     status,
     revision,
-    previousRevisionId: previous === undefined ? null : beliefRevisionId(beliefId, revision - 1),
+    previousRevisionId:
+      previous === undefined ? null : beliefRevisionId(beliefId, scope.timelineId, revision - 1),
     episodeId: episode.episodeId,
     evidence: evidence.evidence,
     simulationTime: episode.simulationTime,
   };
   return {
     schemaVersion: BELIEF_REVISED_SCHEMA_VERSION,
-    eventId: decodeOpaqueId(beliefRevisionId(beliefId, revision), "EventId"),
+    eventId: decodeOpaqueId(beliefRevisionId(beliefId, scope.timelineId, revision), "EventId"),
     type: "BeliefRevised",
     actorId: ownerActorId,
     simulationTime: BigInt(episode.simulationTime),
@@ -335,7 +362,7 @@ export function learnedCognition(
     }
     for (const belief of latest.values()) {
       if (belief.status !== "active" && belief.status !== "weakened") continue;
-      const ref = `${LEARNED_REF_PREFIX}${beliefRevisionId(belief.beliefId, belief.revision)}`;
+      const ref = `${LEARNED_REF_PREFIX}${belief.beliefId}@${belief.revision}`;
       entries.set(
         ref,
         entry(

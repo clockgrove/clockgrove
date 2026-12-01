@@ -109,22 +109,20 @@ A belief is what one actor holds about a proposition, at a confidence. Each `Bel
 
 | Member | Meaning |
 |---|---|
-| `beliefId` | The subject: `belief:` and the SHA-256 of the canonical `[actorId, proposition]`. One per actor and proposition. |
+| `beliefId` | The subject: `belief:` and the SHA-256 of the canonical `[worldId, actorId, proposition]`. One per world, actor and proposition, the same on every timeline of the world. |
 | `provenance` | As above. Its sources are the cited episode's own sources: its perception and its event. |
 | `proposition` | `{subject, relation, object}`. `relation` is one of `relieves-hunger`, `relieves-thirst` or `shelters`. |
 | `confidence` | An integer in basis points, from 0 to 10000 |
 | `status` | `active`, `weakened`, `contradicted` or `superseded` |
 | `revision` | The revision number, an integer from 1 |
-| `previousRevisionId` | `null` at revision 1, else the previous revision's event ID, `<beliefId>@<revision - 1>` |
+| `previousRevisionId` | `null` at revision 1, else the previous revision's event ID, a `belief-revision:` ID |
 | `episodeId` | The one episode that caused this revision |
 | `evidence` | Whether that episode `supports` or `contradicts` the proposition |
 | `simulationTime` | When it was revised, a non-negative integer |
 
-A revision's event ID is `<beliefId>@<revision>`. So folding the same evidence a second time gives the same event ID, and writes nothing.
+A revision's event ID is `belief-revision:` and the SHA-256 of the canonical `[beliefId, timelineId, revision]`. So folding the same evidence a second time on the same timeline gives the same event ID, and writes nothing.
 
-This ID is unique within one world and timeline only. The belief ID hashes the actor and proposition, which are pack object IDs, so two worlds built from the same pack give the same event ID for the same revision. Migration 0088 keys cognitive events on `(tenant_id, event_id)`, so the storage Objective that writes version-2 rows must also key `BeliefRevised` rows on their world and timeline. The ID scheme itself is the one #485 decided.
-
-A revision cites exactly one episode, in `episodeId`. Provenance source kinds are closed to `event` and `perception`, so a revision cannot name the episode as a source. It names the episode's own sources instead.
+Both IDs derive from world-scoped inputs, as perception and episode IDs do (they hash their source event's ID). Two worlds in one tenant built from the same pack share actor and holder IDs but give different belief IDs, and two timelines of one world give the same belief ID and different revision event IDs. Each revision row is therefore unique under migration 0088's `(tenant_id, event_id)` key, with no key change.
 
 `decodeBeliefRevised` decodes it; a malformed version-2 body is refused as `cognitive-provenance-missing`. Version-1 rows, which carry only `beliefId` and provenance, stay readable, as version-1 `PerceptionRecorded` rows did after migration 0091. They are never given to a decision.
 

@@ -57,10 +57,11 @@ here produces `shelters` or `superseded`.
 
 ## Revisions
 
-`reviseBelief(history, episode, ownerActorId, evidence, policy)` gives the next `BeliefRevised`
+`reviseBelief(history, episode, ownerActorId, evidence, policy, scope)` gives the next `BeliefRevised`
 draft (schema version 2, class `private_cognition`, payload hash `sha256:` of its canonical bytes)
 or nothing. The proposition is `{subject: holder, relation, object: owner}`. `history` is that
-belief's revisions in ascending order.
+belief's revisions on the fold's timeline in ascending order; `scope` is the fold's
+`{worldId, timelineId}`.
 
 - Learning off for the owner, or an episode `history` already cites: nothing, so a second fold of
   the same evidence is a no-op.
@@ -75,9 +76,14 @@ provenance sources, with `acquisition` `direct-perception`, `epistemic` `direct`
 
 ## IDs and decision entries
 
-A belief's ID is `belief:` plus the SHA-256 of the canonical `[actorId, proposition]`
-(`beliefIdOf`); a revision's event ID is `<beliefId>@<revision>` (`beliefRevisionId`), and
-`previousRevisionId` is the one before it, or `null` at revision 1.
+A belief's ID is `belief:` plus the SHA-256 of the canonical `[worldId, actorId, proposition]`
+(`beliefIdOf`): two worlds of one tenant built from the same pack hold different beliefs, and a
+belief keeps its ID on every timeline of its world, so it keeps its identity when a timeline
+branches. A revision's event ID is `belief-revision:` plus the SHA-256 of the canonical
+`[beliefId, timelineId, revision]` (`beliefRevisionId`), unique per row under migration 0088's
+`(tenant_id, event_id)` key; a second fold of the same evidence on the same timeline gives the same
+ID. `previousRevisionId` is the previous revision's event ID, or `null` at revision 1. A history
+whose chain belongs to another timeline is refused.
 
 `learnedCognition(actorId, beliefs, episodes, policy)` builds the decision's `LearnedCognition`.
 Each belief's latest revision, when `active` or `weakened`, is a `belief` entry on its subject,
