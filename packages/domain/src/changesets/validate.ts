@@ -30,6 +30,7 @@ import {
   validateRuleDefinition,
 } from "../rules/rules.js";
 import { sha256Hex } from "../sha256.js";
+import { semanticHierarchyIssues } from "../spatial/hierarchy.js";
 import { isPlainRecord } from "../spatial/parse.js";
 import { parseSpatialRegion, type SpatialRegion } from "../spatial/region.js";
 import type { WorldState } from "../world.js";
@@ -957,6 +958,10 @@ export function validateWorldChangeset(
 
   // References and rule references, one refusal per operation.
   const resolved: Parsed[] = [];
+  // One create, update or remove per object, so the changeset defines each object at most once.
+  const defined = new Map<ChangesetTarget, Set<string>>(
+    CHANGESET_TARGETS.map((t) => [t, new Set()]),
+  );
   for (const p of parsed) {
     const ok = collect(out, () => {
       const op: Record<string, unknown> = { ...p.op };
@@ -968,6 +973,20 @@ export function validateWorldChangeset(
         op["id"] = resolveLive(op["id"] as Ref, op["target"] as ChangesetTarget, `${p.path}.id`);
       } else if (op["action"] === "remove") {
         op["id"] = resolve(op["id"] as Ref, op["target"] as ChangesetTarget, `${p.path}.id`);
+      }
+      if (op["action"] === "update" || op["action"] === "remove") {
+        const target = op["target"] as ChangesetTarget;
+        const subject = (op["id"] as { id: string }).id;
+        if (defined.get(target)!.has(subject))
+          refuse(
+            "duplicate_id",
+            `${p.path}.id`,
+            `${target} ${subject} is already created, updated or removed by this changeset`,
+          );
+      }
+      if (op["action"] === "create" || op["action"] === "update" || op["action"] === "remove") {
+        const subject = typeof op["id"] === "string" ? op["id"] : (op["id"] as { id: string }).id;
+        defined.get(op["target"] as ChangesetTarget)!.add(subject);
       }
       for (const [key, kind] of Object.entries(REF_KIND)) {
         if (op[key] !== undefined && op[key] !== null)
@@ -1047,6 +1066,27 @@ export function validateWorldChangeset(
       (p) => p.op["region"] as SpatialRegion,
     ),
   ];
+  // A created or updated space's parent names a region as the changeset leaves them, with its
+  // version, and never closes a cycle; a parent the changeset removes is the remove's refusal.
+  const regionOps = new Map(
+    [...ofKind("create", "space"), ...ofKind("update", "space")].map((p) => [
+      (p.op["region"] as SpatialRegion).regionId,
+      p,
+    ]),
+  );
+  for (const issue of semanticHierarchyIssues(regions, undefined, "")) {
+    const index = Number(/^\[(\d+)\]/.exec(issue.path)![1]);
+    const region = regions[index]!;
+    const p = regionOps.get(region.regionId);
+    if (p === undefined) continue;
+    const at = `${p.path}.region${issue.path.slice(issue.path.indexOf("]") + 1)}`;
+    collect(out, () => {
+      if (issue.code === "parent-cycle")
+        refuse("invalid_region", at, `${region.regionId}: ${issue.message}`);
+      if (removed.get("space")!.has(region.parent!.regionId)) return;
+      refuse("unknown_reference", at, `${region.regionId} parent ${issue.message}`);
+    });
+  }
   // A created or updated portal names its spaces through references already checked above.
   const replacedPortals = replaced("portal");
   const spaceUsers = (space: string) => [

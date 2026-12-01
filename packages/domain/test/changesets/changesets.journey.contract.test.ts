@@ -3,7 +3,12 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { CHANGESET_FIELDS } from "@clockgrove/contracts";
 import { describe, expect, it } from "vitest";
-import { canonicalSerialize, validateWorldChangeset, validateWorldState } from "../../src/index.js";
+import {
+  canonicalSerialize,
+  createWorldState,
+  validateWorldChangeset,
+  validateWorldState,
+} from "../../src/index.js";
 import * as f from "./fixtures.js";
 
 const render = (value: unknown) =>
@@ -269,6 +274,111 @@ describe("WorldChangeset v1", () => {
       validateWorldChangeset({ ...spaces, operations }, parented).status;
     expect(status([removeSpace("hollow")])).toBe("refused");
     expect(status([updateMeadow(regionOf("meadow")), removeSpace("hollow")])).toBe("applicable");
+  });
+
+  it("defines each object at most once and checks a space's parent as the changeset leaves it", () => {
+    const regionOf = (id: string) => f.world.spatialRegions!.find((r) => r.regionId === id)!;
+    const op = (opId: string, action: string, id: string, region?: unknown) => ({
+      opId,
+      action,
+      target: "space",
+      ...(action === "create" ? { id, symbol: null } : { id: { id } }),
+      ...(region === undefined ? {} : { region }),
+    });
+    const spaces = (operations: unknown[]) =>
+      codes({
+        ...f.moveOccupiedDen,
+        requiredGrants: [{ grant: "world.author.spaces" }],
+        operations,
+      });
+    const parent = (regionId: string) => ({ regionId, version: 1 });
+    const underStreet = { ...regionOf("meadow"), parent: parent("street") };
+    // A second update, or an update or remove of what the changeset creates, is refused.
+    expect(
+      spaces([
+        op("op-1", "update", "meadow", underStreet),
+        op("op-2", "update", "meadow", regionOf("meadow")),
+        op("op-3", "remove", "street"),
+      ]),
+    ).toEqual([
+      ["duplicate_id", "changeset.operations[1].id"],
+      ["still_referenced", "changeset.operations[2].id"],
+    ]);
+    const pondRegion = { ...regionOf("hollow"), regionId: "newspace" };
+    expect(
+      spaces([
+        op("op-1", "create", "newspace", { ...pondRegion, parent: parent("street") }),
+        op("op-2", "update", "newspace", pondRegion),
+      ]),
+    ).toEqual([["duplicate_id", "changeset.operations[1].id"]]);
+    // A parent must be a region the changeset leaves, at its version, and never close a cycle.
+    expect(
+      spaces([op("op-1", "update", "meadow", { ...underStreet, parent: parent("nowhere") })]),
+    ).toEqual([["unknown_reference", "changeset.operations[0].region.parent.regionId"]]);
+    expect(
+      spaces([
+        op("op-1", "update", "meadow", {
+          ...underStreet,
+          parent: { regionId: "street", version: 2 },
+        }),
+      ]),
+    ).toEqual([["unknown_reference", "changeset.operations[0].region.parent.version"]]);
+    expect(
+      spaces([op("op-1", "update", "meadow", { ...underStreet, parent: parent("meadow") })]),
+    ).toEqual([["invalid_region", "changeset.operations[0].region.parent"]]);
+    expect(
+      spaces([
+        op("op-1", "update", "meadow", underStreet),
+        op("op-2", "update", "street", { ...regionOf("street"), parent: parent("meadow") }),
+      ]),
+    ).toEqual([
+      ["invalid_region", "changeset.operations[0].region.parent"],
+      ["invalid_region", "changeset.operations[1].region.parent"],
+    ]);
+    expect(spaces([op("op-1", "update", "meadow", underStreet)])).toBe("applicable");
+  });
+
+  it("checks removed spaces against base portals as the changeset leaves them", () => {
+    const elder = f.world.entities.find((e) => e.objectId === "elder-1")!;
+    const gate = {
+      ...elder,
+      objectId: "gate-1",
+      portal: {
+        status: "open",
+        endpoints: [
+          { kind: "region", regionId: "street" },
+          { kind: "region", regionId: "hollow" },
+        ],
+      },
+    };
+    const withGate = {
+      ...f.input,
+      world: createWorldState({ ...f.world, entities: [...f.world.entities, gate] } as never),
+    } as typeof f.input;
+    const validate = (operations: unknown[]) => {
+      const result = validateWorldChangeset(
+        { ...f.moveOccupiedDen, requiredGrants: [{ grant: "world.author.spaces" }], operations },
+        withGate,
+      );
+      return result.status === "refused"
+        ? result.refusals.map((r) => [r.code, r.path, r.message])
+        : result.status;
+    };
+    const removeHollow = { opId: "op-2", action: "remove", target: "space", id: { id: "hollow" } };
+    expect(validate([removeHollow])).toEqual([
+      ["still_referenced", "changeset.operations[0].id", "gate-1 still name it"],
+    ]);
+    const portal = (action: string) => ({
+      opId: "op-1",
+      action,
+      target: "portal",
+      id: { id: "gate-1" },
+      ...(action === "update"
+        ? { fromSpaceId: { id: "street" }, toSpaceId: { id: "meadow" } }
+        : {}),
+    });
+    expect(validate([portal("update"), removeHollow])).toBe("applicable");
+    expect(validate([portal("remove"), removeHollow])).toBe("applicable");
   });
 
   const withValue = (value: unknown) => ({

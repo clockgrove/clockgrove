@@ -92,13 +92,18 @@ may cause (`ChangesetCommandEffect[]`).
   catalog's installed lists (components, relationships, rules, schedules, asset bindings, policy
   slots). A create of an existing ID is `already_exists`; an unknown `{id}` is `unknown_reference`, an
   unknown `{symbol}` is `unknown_symbol`; a duplicate `opId`, `symbol` or created ID is
-  `duplicate_id`. A rule's geofence `regionId` and a geofence or threshold `objectId` must name a
-  known space or entity.
+  `duplicate_id`. A changeset defines each object at most once: a second create, update or remove
+  of the same object (an update or remove of one it creates included) is `duplicate_id` at that
+  operation's `.id`. A rule's geofence `regionId` and a geofence or threshold `objectId` must name a
+  known space or entity. A created or updated space's `region.parent` must name a region as the
+  changeset leaves the regions, at that region's version (`unknown_reference` at
+  `.region.parent.regionId` or `.version`), and never close a parent cycle (`invalid_region` at
+  `.region.parent`).
 - **Removed objects.** Nothing else in a changeset may name an object it removes (a reference, an
   update, a move, a rule trigger's `regionId` or `objectId`): `removed_reference` at the referencing
   path. Removing an entity that some entity still occupies, or a space that an entity, a region's
   `parent` or a portal endpoint still names, once the changeset's creates, updates, moves and
-  removes are taken (an updated space or portal is checked as its update defines it), is
+  removes are taken (an updated space or portal is checked as its one update defines it), is
   `still_referenced` at the remove's `.id`.
 - **Spatial.** Placement is where each entity is once the changeset's creates, moves and removes
   are taken, so occupancy the changeset itself creates counts. An entity is occupied when another
