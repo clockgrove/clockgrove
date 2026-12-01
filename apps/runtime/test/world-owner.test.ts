@@ -12,7 +12,7 @@ import {
   type WorldLearningRead,
 } from "@clockgrove/application";
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
-import { perceptionPolicyOf } from "@clockgrove/kernel";
+import { DEFAULT_BELIEF_POLICY, perceptionPolicyOf } from "@clockgrove/kernel";
 import { expect, it, vi } from "vitest";
 import { RuntimeWorker } from "../src/worker.js";
 import {
@@ -475,19 +475,31 @@ const policy = (name: string, id: string) => ({
 });
 const perception = policy("perception", "fixture.perception");
 const belief = policy("belief", "fixture.belief");
+const optedOut = {
+  ...belief,
+  id: "fixture.belief-off",
+  value: { ...(belief.value as Record<string, unknown>), learning: "off" },
+};
 
-// Issue 498, acceptance 6: a world that declares no belief policy records no belief.
-it("learns only in a world that declares both cognitive actors and a belief policy", () => {
+// Issue 498 (owner decision: learning is opt-out): the native owner resolves a world's belief policy
+// as the scenario engine does. A perception world without a belief-policy resource learns under the
+// default; one that opts out learns nothing; a world with no perception policy gets no policy.
+it("resolves a world's belief policy as the scenario engine does", () => {
   const both = [perception, belief];
-  expect(worldBeliefPolicy(perceptionPolicyOf(both), both)?.learning).toBe(true);
-  expect(worldBeliefPolicy(perceptionPolicyOf([perception]), [perception])).toBeUndefined();
+  expect(worldBeliefPolicy(perceptionPolicyOf(both), both)?.policyVersion).toBe("fixture.belief@1");
+  expect(worldBeliefPolicy(perceptionPolicyOf([perception]), [perception])).toEqual(
+    DEFAULT_BELIEF_POLICY,
+  );
+  const off = [perception, optedOut];
+  expect(worldBeliefPolicy(perceptionPolicyOf(off), off)?.learning).toBe(false);
   expect(worldBeliefPolicy(undefined, [belief])).toBeUndefined();
   expect(worldBeliefPolicy(undefined, [])).toBeUndefined();
 });
 
-// Issue 498, acceptance 6: a world that declares perception but no belief policy asks the journal for
-// no learned read, so its commands run no extra statement; one that declares both asks for its actors.
-it("asks the journal for no learned read in a perception-only world", async () => {
+// Issue 498 (owner decision: learning is opt-out): a perception-only world asks the journal for the
+// learned read of its learners, as one declaring both does; one whose belief policy opts out asks for
+// none, so its commands run no extra statement.
+it("asks the journal for the learned read of a perception-only world's learners", async () => {
   const world = await testWorld();
   const space = world.birth.spaces[0];
   if (space === undefined) throw new Error("fixture world requires a space");
@@ -525,7 +537,9 @@ it("asks the journal for no learned read in a perception-only world", async () =
   };
   const perceptionOnly = await asked([perception]);
   expect(perceptionOnly.actors.length).toBeGreaterThan(0);
-  expect(perceptionOnly.reads).toEqual([undefined]);
+  expect(perceptionOnly.reads).toEqual([{ actorIds: perceptionOnly.actors }]);
   const both = await asked([perception, belief]);
   expect(both.reads).toEqual([{ actorIds: both.actors }]);
+  const off = await asked([perception, optedOut]);
+  expect(off.reads).toEqual([undefined]);
 });
