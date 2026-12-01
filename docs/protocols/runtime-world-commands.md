@@ -57,11 +57,11 @@ command, including bigint payload values, is encoded with `encodeCanonicalNode`:
 | --- | --- |
 | `PauseWorld` | `{ schemaVersion: 1 }` |
 | `ResumeWorld` | `{ schemaVersion: 1 }` |
-| `SetClockPolicy` | `{ schemaVersion: 1, simulationMillisecondsPerWallMillisecond, catchUpCapMs }` |
+| `SetClockPolicy` | `{ schemaVersion: 1, simulationMillisecondsPerWallMillisecond, catchUpCapMs, forkPauseBoundMs? }` |
 
 `simulationMillisecondsPerWallMillisecond` is an integer from 1 through 1000000.
 `catchUpCapMs` is a positive signed-64-bit bigint in simulation milliseconds (maximum
-9223372036854775807). Invalid payloads receive `400 invalid_world_command`. A committed
+9223372036854775807). The optional `forkPauseBoundMs` is an integer from 1 through 2000. Invalid payloads receive `400 invalid_world_command`. A committed
 `WorldCommandResult` includes the committed `clockPolicy` in `value`, with its monotonic version,
 running state, simulation/wall mapping, speed and activation cap. These controls use the same
 readiness, epoch fencing and command-ID retry rules as physical commands. They require committed

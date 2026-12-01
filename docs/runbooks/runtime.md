@@ -348,7 +348,8 @@ refusals, the redaction and every audit row.
 ### Timeline clock operation
 
 Submit `PauseWorld` and `ResumeWorld` with `{ schemaVersion: 1 }`, or `SetClockPolicy` with
-`{ schemaVersion: 1, simulationMillisecondsPerWallMillisecond, catchUpCapMs }`, through the existing
+`{ schemaVersion: 1, simulationMillisecondsPerWallMillisecond, catchUpCapMs }`, with an optional
+`forkPauseBoundMs` (an integer from 1 through 2000), through the existing
 `POST /v1/runtime/commands` canonical-node `CommandEnvelope`. Speed is an integer from 1 through
 1000000; the cap is a positive signed-64-bit bigint in simulation milliseconds. Successful results
 return the committed `clockPolicy` in `WorldCommandResult.value`. Preserve the complete accepted

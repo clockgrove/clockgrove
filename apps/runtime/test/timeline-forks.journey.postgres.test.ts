@@ -403,21 +403,26 @@ fixtureIt(
       await settle(owner);
       const { clockPolicy } = (await inspectNativeWorldOwner(owner)).partition;
       if (clockPolicy === undefined) throw new Error("the fixture world has a clock policy");
-      const declared = await owner.submit({
-        ...advanceCommand(owner.world, "fork-bound", 0n, null),
-        type: "SetClockPolicy",
-        payload: {
-          schemaVersion: 1,
-          simulationMillisecondsPerWallMillisecond:
-            clockPolicy.simulationMillisecondsPerWallMillisecond,
-          catchUpCapMs: clockPolicy.catchUpCapMs,
-          forkPauseBoundMs: 1_000,
-        },
-      });
-      expect(declared.status).toBe(200);
-      expect((await inspectNativeWorldOwner(owner)).partition.clockPolicy?.forkPauseBoundMs).toBe(
-        1_000,
-      );
+      const setPolicy = (key: string, bound: Readonly<{ forkPauseBoundMs?: number }>) =>
+        owner.submit({
+          ...advanceCommand(owner.world, key, 0n, null),
+          type: "SetClockPolicy",
+          payload: {
+            schemaVersion: 1,
+            simulationMillisecondsPerWallMillisecond:
+              clockPolicy.simulationMillisecondsPerWallMillisecond,
+            catchUpCapMs: clockPolicy.catchUpCapMs,
+            ...bound,
+          },
+        });
+      const declaredBound = async () =>
+        (await inspectNativeWorldOwner(owner)).partition.clockPolicy?.forkPauseBoundMs;
+      expect((await setPolicy("fork-bound", { forkPauseBoundMs: 1_000 })).status).toBe(200);
+      expect(await declaredBound()).toBe(1_000);
+      // A bound outside 1 to 2,000 ms is refused; a later policy without the member keeps it.
+      expect((await setPolicy("fork-bound-over", { forkPauseBoundMs: 2_001 })).status).toBe(400);
+      expect((await setPolicy("fork-bound-kept", {})).status).toBe(200);
+      expect(await declaredBound()).toBe(1_000);
       // The heads are free after 800 ms and the cursors 700 ms later: each wait is under the
       // bound, but together they hold live past it, so the barrier is abandoned at 1,000 ms.
       const elapsed = await owner.withSqlClient((heads) =>
