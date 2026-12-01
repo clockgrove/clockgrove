@@ -6,6 +6,8 @@ import {
   encodeCanonicalNode,
   GraphNodeNotFoundError,
   GraphTraversalRefusedError,
+  IngestionRequestConflictError,
+  IngestionRequestRefusedError,
   InspectedCommandNotFoundError,
   InspectedEventNotFoundError,
   InspectedScheduleNotFoundError,
@@ -28,6 +30,7 @@ import {
   resolveInboundSourceIdentity,
   runtimeLogRecord,
   safeMcpNetworkRefusal,
+  WORLD_INGEST_GRANT,
   type WorldCommandResult,
   WorldContinuationPendingError,
 } from "@clockgrove/application";
@@ -58,6 +61,7 @@ import {
   decodeFlashbackMarksRequest,
   decodeFlashbackRequest,
   decodeInfluenceRequest,
+  decodeIngestionRequest,
   decodeObservationRequest,
   decodeOpaqueId,
   decodePurchaseRequest,
@@ -84,6 +88,10 @@ import {
   type FollowDisposition,
   type GraphTraversal,
   type InfluenceRequest,
+  IngestionMediaTypeError,
+  type IngestionRequestInput,
+  IngestionSourceTooLargeError,
+  type IngestionState,
   type LivingScene,
   type PrincipalId,
   type PurchaseRequest,
@@ -354,6 +362,11 @@ export interface RuntimeOwnerBindings {
   readonly runtimeState?: AuditedPort<RuntimeStateInput, RuntimeStateView>;
   /** The audited operator actions under `runtime:world-operate`. */
   readonly operator?: AuditedPort<RuntimeActionInput, RuntimeOperatorActionOutcome>;
+  /** Source ingestion requests (#544) under `runtime:world-ingest`. */
+  readonly ingestion?: AuditedPort<
+    IngestionRequestInput,
+    { readonly requestId: string; readonly state: IngestionState }
+  >;
 }
 
 /** An authorized read or action, and the record of its refusal. */
@@ -468,6 +481,10 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   runtime_action_rate_limited: "refused",
   runtime_action_unavailable: "unavailable",
   runtime_action_failed: "failed",
+  invalid_ingestion_request: "refused",
+  unsupported_media_type: "refused",
+  source_too_large: "refused",
+  ingestion_request_conflict: "conflict",
 };
 
 /** The logged IDs of a traversal entry: its scope, and its command when it starts from one. */
@@ -698,6 +715,8 @@ export class RuntimeWorker {
       return this.answer("runtime_action_answered", (note) => this.documentChange(request, note));
     if (request.method === "POST" && url.pathname === "/v1/runtime/actor-mute")
       return this.answer("runtime_action_answered", (note) => this.actorMute(request, note));
+    if (request.method === "POST" && url.pathname === "/v1/runtime/ingestion/requests")
+      return this.answer("runtime_action_answered", (note) => this.ingestionRequest(request, note));
     if (request.method === "POST" && url.pathname === "/v1/runtime/actions")
       return this.answer("runtime_action_answered", (note) => this.runtimeAction(request, note));
     if (request.method !== "POST" || url.pathname !== "/v1/runtime/no-op") {
@@ -2060,6 +2079,42 @@ export class RuntimeWorker {
   }
 
   /**
+   * A source ingestion request under `runtime:world-ingest`: 202 with the request's ID and state. A
+   * refused media type or oversized source is answered by its own code and writes nothing.
+   */
+  private ingestionRequest(request: Request, note: RequestNote): Promise<Response> {
+    return this.audited(request, note, {
+      decode: decodeIngestionRequest,
+      invalid: "invalid_ingestion_request",
+      decodeRefusal: (error) =>
+        error instanceof IngestionMediaTypeError
+          ? refusal(note, "unsupported_media_type", 415)
+          : error instanceof IngestionSourceTooLargeError
+            ? refusal(note, "source_too_large", 413)
+            : undefined,
+      port: this.bindings.ingestion,
+      grant: WORLD_INGEST_GRANT,
+      seed: () => crypto.randomUUID(),
+      ids: (input) => ({ ...input.scope }),
+      answer: (accepted) => {
+        note.outcome = "committed";
+        return jsonResponse({ requestId: accepted.requestId, state: accepted.state }, 202);
+      },
+      refuse: (error) => {
+        if (error instanceof IngestionRequestConflictError)
+          return refusal(note, "ingestion_request_conflict", 409);
+        if (error instanceof IngestionRequestRefusedError) {
+          note.authorization = "denied";
+          return refusal(note, "authorization_refused", 403);
+        }
+        return undefined;
+      },
+      unavailable: "inspector_unavailable",
+      failed: ["runtime_action_failed", "runtime_action_failed"],
+    });
+  }
+
+  /**
    * One audited inspector read or operator action. Authentication and malformed requests are refused
    * before anything is recorded; an authorization refusal is recorded by the port, then answered 403.
    */
@@ -2069,6 +2124,8 @@ export class RuntimeWorker {
     route: {
       readonly decode: (value: unknown) => I;
       readonly invalid: RuntimeResponseCode;
+      /** A decode error answered by its own code instead of `invalid`. */
+      readonly decodeRefusal?: (error: unknown) => Response | undefined;
       readonly port: AuditedPort<I, O> | undefined;
       readonly grant: string;
       /** The ID the request's trusted metadata derives from. */
@@ -2087,7 +2144,11 @@ export class RuntimeWorker {
         input = route.decode(await request.json());
       } catch (error) {
         // A well-formed request over a bound has its own typed refusal; any other is invalid.
-        return route.refuse(error) ?? refusal(note, route.invalid, 400);
+        return (
+          route.decodeRefusal?.(error) ??
+          route.refuse(error) ??
+          refusal(note, route.invalid, 400)
+        );
       }
       note.ids = route.ids(input);
       const port = route.port;

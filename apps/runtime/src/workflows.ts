@@ -1,15 +1,20 @@
 import {
+  failIngestion,
   type GenesisBirth,
+  type IngestionPorts,
+  type IngestionStepOutcome,
+  type IngestionWorkflowEnvelope,
   type ProvisionedWorld,
   type ProvisioningArtifact,
   type ProvisioningResourceKind,
   type ProvisionWorldRequest,
   provisionWorldToVerified,
   readyProvisionedWorld,
+  runIngestionStep,
   type WorldGenesisPort,
   type WorldProvisioningPorts,
 } from "@clockgrove/application";
-import type { RunId } from "@clockgrove/contracts";
+import type { IngestionStep, RunId } from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/kernel";
 import { createSimulatorPackPorts, seedGenesis } from "@clockgrove/simulator";
 import {
@@ -55,8 +60,19 @@ export class WorldReadinessWorkflow {
 export class WorldPackUpgradeWorkflow extends WorkflowShell {
   protected override readonly workflowName = "WorldPackUpgradeWorkflow";
 }
-export class IngestionWorkflow extends WorkflowShell {
-  protected override readonly workflowName = "IngestionWorkflow";
+/** One ingestion step per call; the Workflow adapter owns retries and the `failed` write. */
+export class IngestionWorkflow {
+  step(envelope: IngestionWorkflowEnvelope, ports: IngestionPorts): Promise<IngestionStepOutcome> {
+    return runIngestionStep(envelope, ports);
+  }
+
+  fail(
+    envelope: IngestionWorkflowEnvelope,
+    ports: IngestionPorts,
+    step: IngestionStep,
+  ): Promise<void> {
+    return failIngestion(envelope, ports, step);
+  }
 }
 export class ConsolidationWorkflow extends WorkflowShell {
   protected override readonly workflowName = "ConsolidationWorkflow";

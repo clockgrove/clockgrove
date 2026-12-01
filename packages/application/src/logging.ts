@@ -139,7 +139,11 @@ export type RuntimeResponseCode =
   | "message_not_published"
   | "runtime_action_rate_limited"
   | "runtime_action_unavailable"
-  | "runtime_action_failed";
+  | "runtime_action_failed"
+  | "invalid_ingestion_request"
+  | "unsupported_media_type"
+  | "source_too_large"
+  | "ingestion_request_conflict";
 
 /**
  * A failure's class, from typed errors and structured driver codes, never exception text. The

@@ -22,8 +22,13 @@ import {
   type ConversationStore,
   catchUpWorkflowReference,
   decodeCatchUpWorkflowEnvelope,
+  decodeIngestionWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
+  INGESTION_STEP_RETRIES,
+  type IngestionWorkflowEnvelope,
   type InternalGrantView,
+  ingestionStepFor,
+  ingestionSystemAuthorization,
   JOURNAL_EVENT_TYPES,
   type JournalExecuteResult,
   type JournalPostCommitNotifier,
@@ -137,6 +142,7 @@ import {
   withActorProcesses,
   withCommandOwner,
   withGovernedDelivery,
+  withIngestionPorts,
   withLifecycleWorkflowClient,
   withWakeTriageClient,
   worldReactionNotifier,
@@ -2902,8 +2908,23 @@ export interface WorkflowEvent {
 }
 export interface WorkflowStep {
   do<T>(name: string, callback: () => Promise<T>): Promise<T>;
-  do<T>(name: string, config: BirthWorkflowStepConfig, callback: () => Promise<T>): Promise<T>;
+  do<T>(
+    name: string,
+    config: BirthWorkflowStepConfig | IngestionWorkflowStepConfig,
+    callback: () => Promise<T>,
+  ): Promise<T>;
 }
+export interface IngestionWorkflowStepConfig {
+  readonly retries: {
+    readonly limit: number;
+    readonly delay: string;
+    readonly backoff: "exponential";
+  };
+}
+// Assumption 10: one attempt and 3 retries, 1 s exponential backoff.
+const ingestionWorkflowStepConfig: IngestionWorkflowStepConfig = {
+  retries: { limit: INGESTION_STEP_RETRIES, delay: "1 second", backoff: "exponential" },
+};
 export interface BirthWorkflowStepConfig {
   readonly retries: {
     readonly limit: number;
@@ -3079,8 +3100,47 @@ export class WorldReadinessWorkflow extends BirthWorkflowAdapter {
 export class WorldPackUpgradeWorkflow extends WorkflowAdapter {
   protected readonly shell = new workflows.WorldPackUpgradeWorkflow();
 }
-export class IngestionWorkflow extends WorkflowAdapter {
-  protected readonly shell = new workflows.IngestionWorkflow();
+export class IngestionWorkflow extends WorkflowEntrypoint<
+  RuntimeEnvironment,
+  IngestionWorkflowEnvelope
+> {
+  protected stepConfig(): IngestionWorkflowStepConfig {
+    return ingestionWorkflowStepConfig;
+  }
+
+  override async run(event: { readonly payload: IngestionWorkflowEnvelope }, step: WorkflowStep) {
+    const envelope = decodeIngestionWorkflowEnvelope(event.payload);
+    const workflow = new workflows.IngestionWorkflow();
+    const authorization = ingestionSystemAuthorization(envelope);
+    for (let index = 0; ; index += 1) {
+      const state = await step.do(`ingestion-read-v1-${index}`, () =>
+        withIngestionPorts(this.env, async (ports) => {
+          const record = await ports.store.read(authorization, envelope);
+          if (record === undefined)
+            throw new NonRetryableError(`ingestion request ${envelope.requestId} not found`);
+          return record.state;
+        }),
+      );
+      const next = ingestionStepFor(state);
+      if (next === undefined) return { version: 1, state } as const;
+      try {
+        await step.do(`ingestion-${next}-v1-${index}`, this.stepConfig(), () =>
+          withIngestionPorts(this.env, async (ports) => {
+            // An attempt whose transition committed before it crashed leaves the next step to the
+            // next iteration, so this step's retries and failure stay this step's.
+            const record = await ports.store.read(authorization, envelope);
+            if (record === undefined || ingestionStepFor(record.state) !== next) return;
+            await workflow.step(envelope, ports);
+          }),
+        );
+      } catch {
+        await step.do(`ingestion-fail-${next}-v1`, () =>
+          withIngestionPorts(this.env, (ports) => workflow.fail(envelope, ports, next)),
+        );
+        return { version: 1, state: "failed" } as const;
+      }
+    }
+  }
 }
 export class ConsolidationWorkflow extends WorkflowAdapter {
   protected readonly shell = new workflows.ConsolidationWorkflow();
