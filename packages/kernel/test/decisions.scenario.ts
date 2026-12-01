@@ -133,7 +133,11 @@ export interface UtilitySpec extends WellbeingSpec {
   readonly graph?: "items" | "none" | GraphSpec;
   readonly regions?: readonly (readonly [string, number, number, number, number])[];
   /** Perishable food holders: id, shelf life and arrival time, all in milliseconds. */
-  readonly perishables?: readonly (readonly [objectId: string, shelfLifeMs: number, arrivedAt: number])[];
+  readonly perishables?: readonly (readonly [
+    objectId: string,
+    shelfLifeMs: number,
+    arrivedAt: number,
+  ])[];
 }
 
 export const DEFAULT_UTILITY: UtilityValues = {

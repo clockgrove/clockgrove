@@ -78,7 +78,7 @@ it("runs the supported CLI on a selected external pack with models off and prese
     expect(report.records).toEqual([]);
     // No margin given: the documented default samples every decision; cohorts use the pack's margin.
     expect(report.sampling).toEqual({ rule: "every-decision", margin: "76250000" });
-    expect(report.cohortMargin).toEqual({ margin: "0", source: "pack" });
+    expect(report.cohortMargin).toEqual({ margin: null, marginBp: 0, source: "pack" });
     expect(report.utilityAgreement.skipped).toEqual({
       decisions: 1,
       reasons: {
@@ -218,7 +218,7 @@ it("classifies within and outside the pack's declared margin apart from sampling
   // classifies, so the easy decisions are reported outside it, not as close calls.
   const wide = await run({ margin: "1000000000000" });
   expect(wide.sampling).toEqual({ rule: "operator-margin", margin: "1000000000000" });
-  expect(wide.cohortMargin).toEqual({ margin: "0", source: "pack" });
+  expect(wide.cohortMargin).toEqual({ margin: null, marginBp: 0, source: "pack" });
   expect(cohorts(wide)).toEqual({ within: 1, outside: 31 });
   expect(wide.utilityAgreement.points[0].outsideMargin.decisions).toBe(31);
   expect(
@@ -235,17 +235,17 @@ it("classifies within and outside the pack's declared margin apart from sampling
   const stated = await run({ cohortMargin: "5000000" });
   expect(stated.cohortMargin).toEqual({ margin: "5000000", source: "operator" });
   expect(cohorts(stated)).toEqual({ within: 4, outside: 28 });
-  // At the pack's own margin the one unperceived-target decision (a target never confirmed; the
-  // keeper's remembered snack dish is not novel) is sampled too; the rest are counted as skipped,
-  // none silently dropped.
+  // At the pack's own margin only the exact tie is sampled: the dependent's believed snack dish has
+  // evidence (issue 523), so it is no novelty request; the rest are counted as skipped, none
+  // silently dropped.
   const declared = await run({ margin: "0" });
-  expect(declared.records).toHaveLength(2);
+  expect(declared.records).toHaveLength(1);
   expect(
     declared.records.filter((record: ShadowRecord) => record.trigger.margin === null),
-  ).toHaveLength(1);
+  ).toHaveLength(0);
   expect(declared.utilityAgreement.skipped.reasons).toMatchObject({
     "single-candidate": 1,
-    "no-ambiguity-condition": 30,
+    "no-ambiguity-condition": 31,
     "trigger-not-met": 0,
   });
 });

@@ -617,7 +617,10 @@ describe("world pack refusals", () => {
       ports,
     );
     expect(result).toEqual(
-      refusal("INVALID_POLICY", "manifest.policies[1]#policy.utility.ambiguity.conditions[0].maxMargin"),
+      refusal(
+        "INVALID_POLICY",
+        "manifest.policies[1]#policy.utility.ambiguity.conditions[0].maxMargin",
+      ),
     );
     expect(result.ok ? "" : result.error.message).toMatch(/maxMargin is replaced by maxMarginBp/);
   });

@@ -46,20 +46,36 @@ version a historic one reads as.
 ## Ambiguity declaration
 
 `UtilityPolicy.ambiguity` (`AmbiguityDeclaration`, issue 844) is optional; without it the policy keeps its
-encoding and hash and no planning request is ever produced. It is `{schemaVersion: 1, conditions}`, where
+encoding and hash and no planning request is ever produced. It is `{schemaVersion, conditions}`, where
 `conditions` holds one to two conditions from the closed set `AMBIGUITY_CONDITION_KINDS`, at most one per kind
-and sorted by kind: `{kind: "score-margin", maxMargin}` (a bigint from 0 to `FIXED_POINT_LIMIT`, the bound
-every fixed-point policy bigint carries: the two best eligible candidates are ambiguous when their scores differ
-by at most it, so 0 declares exact ties, broken only by the action key, ambiguous) and `{kind:
-"unperceived-target"}` (a novelty condition: the selected seek's target is neither perceived nor remembered,
-so it was never confirmed and the choice rests on belief alone; a familiar target out of view, such as the actor's
-own den, is not novel). `validateUtilityPolicy` refuses a malformed declaration with
-`UtilityValidationError` at `policy.utility.ambiguity` or below: a missing or extra field, an unknown
-`schemaVersion`, an empty, sparse or over-long `conditions` (`...conditions`), a condition that is not an
-object (`...conditions[i]`), an unknown, repeated or out-of-order kind (`...conditions[i].kind`) and a
-`maxMargin` that is missing, not a bigint or out of range (`...conditions[i].maxMargin`). The kernel reports
-these as `invalid-input` under `pack.pack.`. `decodeWorldScenario` reads the declaration with `maxMargin` as a
-decimal string. The kernel owns the planning request it describes ([utility decisions](../../kernel/docs/utility-decisions.md)).
+and sorted by kind. The current version, `AMBIGUITY_DECLARATION_VERSION`, is 2 (issue 523):
+
+- `{kind: "score-margin", maxMarginBp}`: integer basis points from 0 to 10000 of the best eligible
+  candidate's score, owned by the pack author as declared policy. The two best are ambiguous when
+  `best - second <= best * maxMarginBp / 10000` (bigint division). Because the bound scales with the best
+  score, the same near-tie is ambiguous whether the actor is barely or very hungry; `0` declares exact ties,
+  broken only by the action key, ambiguous.
+- `{kind: "unperceived-target"}`: a novelty condition. The selected seek's target is novel only when the actor
+  has no evidence about it at decision time: its `perceived`, `remembered` and `expectation` features are all
+  zero, counting scripted and learned (issue 485) entries alike. A target the actor remembers or believes in,
+  such as its own den out of view, is not novel, however weak the memory.
+
+Version 1 is still read, so a world built under it, and every journal recorded from it, replays with the
+requests it recorded: its `score-margin` is `{kind: "score-margin", maxMargin}`, a raw score gap (a bigint
+from 0 to `FIXED_POINT_LIMIT`) that grows with the actor's need, and its `unperceived-target` holds when the
+target is unperceived and not fully remembered (`remembered !== 10000`), so a believed target was novel. A
+world pack may no longer declare `maxMargin`: the pack SDK refuses it, naming `maxMarginBp`
+([refusal codes](../../world-pack-sdk/docs/refusal-codes.md)).
+
+`validateUtilityPolicy` refuses a malformed declaration with `UtilityValidationError` at
+`policy.utility.ambiguity` or below: a missing or extra field, a `schemaVersion` other than 1 or 2, an empty,
+sparse or over-long `conditions` (`...conditions`), a condition that is not an object (`...conditions[i]`),
+an unknown, repeated or out-of-order kind (`...conditions[i].kind`), a version-2 `maxMarginBp` that is
+missing or not an integer from 0 to 10000 (`...conditions[i].maxMarginBp`; a `maxMargin` there is an extra
+field), and a version-1 `maxMargin` that is missing, not a bigint or out of range
+(`...conditions[i].maxMargin`). The kernel reports these as `invalid-input` under `pack.pack.`.
+`decodeWorldScenario` reads a version-1 `maxMargin` as a decimal string and a version-2 `maxMarginBp` as a
+number. The kernel owns the planning request it describes ([utility decisions](../../kernel/docs/utility-decisions.md)).
 
 ## Decision points
 

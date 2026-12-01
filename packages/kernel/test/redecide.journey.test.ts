@@ -1,13 +1,7 @@
 import type { LearnedCognition, LearnedEntry } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import type { PlanningRequest } from "../src/systems/utility/ambiguity.js";
-import {
-  DEFAULT_UTILITY,
-  food,
-  SNACK_SPEC,
-  utilityWorld,
-  WITH,
-} from "./decisions.scenario.js";
+import { DEFAULT_UTILITY, food, SNACK_SPEC, utilityWorld, WITH } from "./decisions.scenario.js";
 import {
   applyCommand,
   commandInput,
