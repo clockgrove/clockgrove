@@ -1,7 +1,7 @@
 # World changesets (RW-0706)
 
 **Status:** Wave 7 contract, schema and validator only (issue 531)
-**Types:** `packages/contracts/src/changesets/` · **Validator:** `packages/domain/src/changesets/`
+**Types:** `packages/contracts/src/changesets.ts` · **Validator:** `packages/domain/src/changesets/`
 **Tests:** `pnpm test:authoring`
 
 A world change is data, never code or prose. A `WorldChangeset` names its base, its intent, its
