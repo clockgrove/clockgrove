@@ -29,6 +29,7 @@ Each contract lives in its own document under [`docs/`](docs/):
 - [Spatial frames and movement](docs/spatial-movement.md): regions, routing and movement (RW-0105a).
 - [Perception and audiences](docs/perception.md): audience resolution for events (RW-0105b).
 - [Belief update policy](docs/beliefs.md): beliefs learned from episodes, and learned decision input (#485).
+- [Relationship update policy](docs/relationships.md): subjective, one-way relationships revised from perception (#541).
 - [Scheduler and offline aggregation](docs/scheduler.md): bounded catch-up of schedules (RW-0106).
 - [Environment](docs/environment.md): day/night, weather and exposure (RW-0107a).
 - [Resources and growth](docs/ecology.md): food, water, spoilage and cedar growth (RW-0107b).
