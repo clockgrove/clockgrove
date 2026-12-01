@@ -4,7 +4,7 @@
     "destroys": [
       "ALTER TABLE clockgrove.events DROP CONSTRAINT events_pkey, DROP CONSTRAINT events_tenant_id_event_id_key, ADD CONSTRAINT events_pkey PRIMARY KEY (tenant_id, event_id)"
     ],
-    "restorePoint": "A verified backup/restore point of the clockgrove database, taken before this migration runs. It drops the events primary key on event_id and the (tenant_id, event_id) unique constraint, both index-backed, and adds the primary key on (tenant_id, event_id) in the same statement; no row changes.",
+    "restorePoint": "A verified backup/restore point of the clockgrove database, taken before this migration runs on a database that has not applied it; a database at the wave-2 release or later applied these bytes already and needs none. It drops the events primary key on event_id and the (tenant_id, event_id) unique constraint, both index-backed, and adds the primary key on (tenant_id, event_id) in the same statement; no row changes.",
     "releaseApproval": "#510"
   },
   "0019_clock_owner_claim_in_place.sql": {

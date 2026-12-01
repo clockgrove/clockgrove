@@ -12,7 +12,8 @@ import path from "node:path";
 // The check walks PostgreSQL's own parse tree (`libpg-query`, libpg_query built from the PostgreSQL 18
 // parser), so it sees a statement however it is written. It reads the migration's statements; the
 // body of each DO block; every string constant that parses as SQL (format placeholders filled in
-// first), so SQL handed to EXECUTE is read, nested ones included; every SQL or PL/pgSQL expression in
+// first) where its value may be executed (`within`), so SQL handed to EXECUTE is read, nested ones
+// included, and an inserted value, default or predicate is not; every SQL or PL/pgSQL expression in
 // a PL/pgSQL body; and the body of each function or procedure the migration calls by name, when this
 // or an earlier migration created it (followed through the routines that body calls, by any
 // expression or `CALL`). A constant that does not parse alone, a piece of SQL assembled at run time,
@@ -21,7 +22,8 @@ import path from "node:path";
 // it names before `(` is followed. It does not read SQL split inside those words, or a trigger
 // function, which runs on a later write and is reviewed as code. A dropped constraint counts when it
 // is index-backed (a primary key, unique or exclusion constraint), as this or an earlier migration
-// created it. A migration that does not parse cannot be verified and is refused.
+// created it on that schema's table, followed through renames. A migration that does not parse
+// cannot be verified and is refused.
 
 export const CONTRACT_STEPS_FILE = "contract-steps.json";
 
@@ -61,12 +63,54 @@ const INDEX_BACKED = { CONSTR_PRIMARY: "pkey", CONSTR_UNIQUE: "key", CONSTR_EXCL
  */
 const PLAIN_SUFFIX = /_(?:check|fkey|not_null)$/u;
 
-const constraintKey = (relname, name) => `${relname}.${name}`.toLowerCase();
+/**
+ * Fills a format placeholder (`%I`, `%s`) in a string read as SQL, byte for byte: `ż` is two bytes
+ * of an identifier no migration writes, so a name assembled at run time stays recognisable.
+ */
+const FILLER = "ż";
+const RUN_TIME = /ż+z?/gu;
 
-/** Whether the constraint `name` of table `relname` is a primary key, unique or exclusion constraint. */
-function indexBacked(relname, name, constraints) {
-  const known = constraints.get(constraintKey(relname, name));
-  return known ?? !PLAIN_SUFFIX.test(name.toLowerCase());
+/** `name` as a reason shows it: a run-time part as `…`, the name said to be assembled at run time. */
+const shown = (name) =>
+  name.includes(FILLER) ? `${name.replace(RUN_TIME, "…")} (named at run time)` : name;
+
+/**
+ * Constraints are keyed by schema, table and name; an unqualified table (`search_path` decides its
+ * schema) has the schema `*`, which a lookup in any schema also reads.
+ */
+const constraintKey = (relation, name) =>
+  `${relation.schemaname ?? "*"}\u0000${relation.relname}\u0000${name}`.toLowerCase();
+
+/** The entries of `constraints` that may describe constraint `name` of `relation`. */
+function knownConstraints(relation, name, constraints) {
+  const [schema, table, constraint] = constraintKey(relation, name).split("\u0000");
+  return [...constraints].filter(([key]) => {
+    const [s, t, c] = key.split("\u0000");
+    return t === table && c === constraint && (schema === "*" || s === "*" || s === schema);
+  });
+}
+
+/**
+ * Whether the constraint `name` of table `relation` is a primary key, unique or exclusion
+ * constraint: index-backed when any constraint it may be was created so, else by the suffix rule.
+ */
+function indexBacked(relation, name, constraints) {
+  const known = knownConstraints(relation, name, constraints).map(([, backed]) => backed);
+  if (known.length > 0) return known.includes(true);
+  return !PLAIN_SUFFIX.test(name.toLowerCase());
+}
+
+/** Moves the constraints of table `relation` to schema `schemaname` and table `relname`. */
+function moveConstraints(relation, schemaname, relname, constraints) {
+  const table = relation.relname.toLowerCase();
+  const schema = relation.schemaname?.toLowerCase();
+  for (const [key, backed] of [...constraints]) {
+    const [s, t, c] = key.split("\u0000");
+    if (t !== table || (schema !== undefined && s !== "*" && s !== schema)) continue;
+    constraints.delete(key);
+    const target = { schemaname: schemaname ?? (s === "*" ? undefined : s), relname };
+    constraints.set(constraintKey(target, c), backed);
+  }
 }
 
 /**
@@ -75,16 +119,22 @@ function indexBacked(relname, name, constraints) {
  * name PostgreSQL gives it, `<table>_pkey` or `<table>_<columns>_key` / `_excl`.
  */
 function recordConstraints(key, statement, constraints) {
-  const relname = statement.relation?.relname;
+  const relation = statement.relation;
+  const relname = relation?.relname;
   if (relname === undefined) return;
+  if (key === "AlterObjectSchemaStmt") {
+    if (statement.objectType === "OBJECT_TABLE")
+      moveConstraints(relation, statement.newschema, relname, constraints);
+    return;
+  }
   if (key === "RenameStmt") {
+    if (statement.renameType === "OBJECT_TABLE")
+      moveConstraints(relation, undefined, statement.newname, constraints);
     if (statement.renameType !== "OBJECT_TABCONSTRAINT") return;
-    const old = constraintKey(relname, statement.subname);
-    constraints.set(
-      constraintKey(relname, statement.newname),
-      constraints.get(old) ?? !PLAIN_SUFFIX.test(statement.subname.toLowerCase()),
-    );
-    constraints.delete(old);
+    const backed = indexBacked(relation, statement.subname, constraints);
+    for (const [old] of knownConstraints(relation, statement.subname, constraints))
+      constraints.delete(old);
+    constraints.set(constraintKey(relation, statement.newname), backed);
     return;
   }
   const add = (constraint, column) => {
@@ -98,7 +148,7 @@ function recordConstraints(key, statement, constraints) {
     const name =
       constraint.conname ??
       (suffix === "pkey" ? `${relname}_pkey` : suffix && [relname, ...columns, suffix].join("_"));
-    if (name) constraints.set(constraintKey(relname, name), suffix !== undefined);
+    if (name) constraints.set(constraintKey(relation, name), suffix !== undefined);
   };
   const column = (definition) => {
     for (const { Constraint } of definition.constraints ?? []) add(Constraint, definition.colname);
@@ -150,14 +200,17 @@ const DESTROYS = {
   // unique or exclusion constraint drops its index and the rule it enforced.
   AlterTableStmt: (node, constraints) => {
     const reasons = (node.cmds ?? []).map(({ AlterTableCmd: command }) => {
-      if (command.subtype === "AT_DropColumn") return `DROP COLUMN removes ${command.name}'s data`;
+      if (command.subtype === "AT_DropColumn")
+        return `DROP COLUMN removes ${shown(command.name)}'s data`;
       if (command.subtype === "AT_AlterColumnType")
-        return `ALTER COLUMN ${command.name} TYPE rewrites every row`;
+        return `ALTER COLUMN ${shown(command.name)} TYPE rewrites every row`;
       if (
         command.subtype === "AT_DropConstraint" &&
-        indexBacked(node.relation?.relname, command.name, constraints)
+        indexBacked(node.relation, command.name, constraints)
       )
-        return `DROP CONSTRAINT ${command.name} drops an index-backed constraint`;
+        return `DROP CONSTRAINT ${shown(command.name)} ${
+          command.name.includes(FILLER) ? "may drop" : "drops"
+        } an index-backed constraint`;
     });
     return reasons.filter(Boolean).join("; ") || undefined;
   },
@@ -284,17 +337,31 @@ function visit(node, text, ctx) {
   for (const [key, value] of Object.entries(node)) {
     const reason = DESTROYS[key]?.(value, ctx.constraints);
     if (reason) ctx.found.push({ statement: readable(text), reason });
-    if (["CreateStmt", "AlterTableStmt", "RenameStmt"].includes(key))
+    if (["CreateStmt", "AlterTableStmt", "RenameStmt", "AlterObjectSchemaStmt"].includes(key))
       recordConstraints(key, value, ctx.constraints);
     if (key === "FuncCall") ctx.called.add(lastName(value.funcname));
     // `CALL` holds its call directly, not under a `FuncCall` key.
     else if (key === "CallStmt") ctx.called.add(lastName(value.funccall?.funcname));
-    else if (key === "A_Const" && typeof value.sval?.sval === "string")
-      analyzeString(value.sval.sval, { ...ctx, strict: false });
+    else if (key === "A_Const" && ctx.executable && typeof value.sval?.sval === "string")
+      analyzeString(value.sval.sval, { ...ctx, strict: false, executable: false, inserted: false });
     else if (key === "DoStmt") analyzePlpgsql(text, ctx);
     else if (key === "CreateFunctionStmt") ctx.created.push(createdRoutine(value, text));
-    if (key !== "sqlBody") visit(value, text, ctx);
+    if (key !== "sqlBody") visit(value, text, within(key, ctx));
   }
+}
+
+/**
+ * The context the children of parse-tree key `key` are visited in. A string constant is read as SQL
+ * only where its value may be executed: a function or procedure argument (`EXECUTE format(…)`,
+ * `dblink_exec(…)`), a PL/pgSQL expression (`EXECUTE '…' || t`, `q := '…'`) or a select list (`SELECT
+ * '…' INTO q`). An inserted value, a default, a CHECK or policy predicate or a comparison operand is
+ * data, however it reads.
+ */
+function within(key, ctx) {
+  if (key === "FuncCall" || key === "CallStmt") return { ...ctx, executable: true };
+  if (key === "InsertStmt") return { ...ctx, executable: false, inserted: true };
+  if (key === "targetList" && !ctx.inserted) return { ...ctx, executable: true };
+  return ctx;
 }
 
 function createdRoutine(node, text) {
@@ -317,7 +384,7 @@ function analyzeString(value, ctx) {
     if (placeholder === "%%") return "% ";
     return placeholder.endsWith("L")
       ? "$1".padEnd(placeholder.length)
-      : "z".repeat(placeholder.length);
+      : `${FILLER.repeat(Math.floor(placeholder.length / 2))}${"z".repeat(placeholder.length % 2)}`;
   });
   if (analyzeSql(sql, ctx, value)) return;
   const reason = destroyingFragment(value, ctx);
@@ -362,7 +429,7 @@ const DESTROYING_STATEMENT = [
   // A constraint named with a default suffix of one without an index stays; any other may be
   // index-backed, its name assembled at run time.
   [
-    /^ALTER TABLE\b.*\bDROP CONSTRAINT (?:IF EXISTS )?(?!\S+_(?:check|fkey|not_null)(?: |$))/u,
+    /^(?:ALTER TABLE\b.*\b)?DROP CONSTRAINT\b(?: IF EXISTS\b)?(?! \S+_(?:check|fkey|not_null)(?: |$))/u,
     "DROP CONSTRAINT may drop an index-backed constraint",
   ],
   [
@@ -400,7 +467,7 @@ function destroyingFragment(value, ctx) {
   const text = words.join(" ");
   const statements = text
     .split(/ ; /u)
-    .map((statement) => statement.replace(/^(?:(?:BEGIN|THEN|ELSE|LOOP) )+/u, "").trim());
+    .map((statement) => statement.replace(/^(?:(?:BEGIN|THEN|ELSE|LOOP|,) )+/u, "").trim());
   const reason =
     DESTROYING_ANYWHERE.find(([pattern]) => pattern.test(text))?.[1] ??
     DESTROYING_STATEMENT.find(([pattern]) => statements.some((each) => pattern.test(each)))?.[1];
@@ -428,8 +495,11 @@ function visitPlpgsql(node, ctx) {
     }
     const query =
       value.parseMode === 3 ? value.query.slice(value.query.indexOf(":=") + 2) : value.query;
-    if (!analyzeSql(query, { ...ctx, strict: false }))
-      analyzeSql(`SELECT ${query}`, ctx, `SELECT ${query}`, query);
+    // A SQL statement (parse mode 0) reads its constants as the migration's own statements do; an
+    // expression's value may be handed to EXECUTE, so its constants are read as SQL.
+    const expression = { ...ctx, executable: value.parseMode > 0, inserted: false };
+    if (!analyzeSql(query, { ...expression, strict: false }))
+      analyzeSql(`SELECT ${query}`, expression, `SELECT ${query}`, query);
   }
 }
 

@@ -161,8 +161,9 @@ reads each statement with PostgreSQL's own parser (`libpg-query`) and counts a `
 too), a `TRUNCATE`, a `MERGE` with a `DELETE` action, a `DROP TABLE`/`SCHEMA`/`DATABASE`/`OWNED`/
 `MATERIALIZED VIEW`/`FOREIGN TABLE`/`TYPE`, any `DROP … CASCADE`, an `ALTER TABLE` that drops a column,
 changes a column type (which rewrites the data) or drops an index-backed constraint (a primary key,
-unique or exclusion constraint, as this or an earlier migration created it, named or by PostgreSQL's
-default name; one no migration created counts unless its name ends `_check`, `_fkey` or `_not_null`),
+unique or exclusion constraint, as this or an earlier migration created it on that schema's table,
+named or by PostgreSQL's default name, followed through table renames and `SET SCHEMA`; one no
+migration created counts unless its name ends `_check`, `_fkey` or `_not_null`),
 a write to an append-only table (`clockgrove.events`,
 `authority_decisions`, `artifact_references` or `snapshots`) by `UPDATE`, `MERGE … UPDATE` or
 `INSERT … ON CONFLICT DO UPDATE`, and any `session_replication_role` setting other than `DEFAULT` or
@@ -173,8 +174,11 @@ lists the statements that destroy data exactly as the check reports them, states
 the deploy needs first (`restorePoint`) and names the issue or pull request that approved its release
 (`releaseApproval`, `#<number>`). The check reads what a migration runs: its statements; the body of
 each DO block (PL/pgSQL, with or without a `LANGUAGE` clause); every string constant that parses as
-SQL, after `format` placeholders are filled in, nested ones included, so SQL passed to `EXECUTE` is
-read; every SQL statement and expression in a PL/pgSQL body; and the body of every function or
+SQL, after `format` placeholders are filled in, nested ones included, where its value may be executed
+(a function or procedure argument such as `format(…)`, a PL/pgSQL expression such as `EXECUTE '…'` or
+`q := '…'`, or a select list), so SQL passed to `EXECUTE` is read, while an inserted value, a default,
+a CHECK, index or policy predicate and a comment are data however they read; a name a `format`
+placeholder fills is reported as `… (named at run time)`; every SQL statement and expression in a PL/pgSQL body; and the body of every function or
 procedure the migration calls by name (`SELECT`, `PERFORM`, `CALL` or any other expression), when this
 or an earlier migration created it, following the routines that body calls. A routine it reaches is
 reported as `<routine>(): <statement>`; a migration that does not parse is refused, as it cannot be
@@ -183,7 +187,9 @@ verified. A string constant that does not parse alone, a piece of SQL assembled 
 tokens hold, anywhere (inside a CTE, after `EXPLAIN` or after another statement), `DELETE FROM`,
 `TRUNCATE`, `MERGE … DELETE`, a rewrite of an append-only table or a `session_replication_role`
 setting, or begin one of its statements as a destroying `DROP` or an `ALTER TABLE` that drops a column, a
-constraint without a `_check`, `_fkey` or `_not_null` name, or changes a column type; it is reported
+constraint without a `_check`, `_fkey` or `_not_null` name (a name that ends the piece is assembled at
+run time and counts; a piece that begins `DROP COLUMN` or `DROP CONSTRAINT` counts as its `ALTER TABLE`
+would), or changes a column type; it is reported
 as `<piece> …`. A name its tokens put before `(` is followed as a
 call (`EXECUTE 'SELECT clockgrove.' || 'f()'`). An append-only table counts with or without its
 `clockgrove.` schema, as `search_path` may reach it; `ALTER SYSTEM SET session_replication_role` counts
@@ -198,7 +204,7 @@ in no tagged release (the `wave-2` fixture's migration head is `0014`); 0003 did
 SHA-256 is the checksum that release recorded. `apps/runtime/test/migration-safety.postgres.test.ts`
 proves the backfill and contract-step rules in `test:db`, each destroying statement with its reason, and
 that expansions (`CREATE TABLE`, `CREATE INDEX`, `ADD COLUMN … DEFAULT`, `CREATE POLICY`, `INSERT`,
-comments and literals holding the word `DELETE`) are not contract steps.
+comments and literals holding `DELETE` or `DELETE FROM`) are not contract steps.
 
 The Hyperdrive adapter uses `pg` 8.23.1 with one connection owned by each operation,
 opened from its binding connection string and closed in `finally`. Cleanup rolls back
