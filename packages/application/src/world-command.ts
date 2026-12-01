@@ -226,8 +226,10 @@ export interface WorldPerceptionSource {
     readonly timelineId: TimelineId;
   }): Promise<WorldPerceptionPolicy | undefined>;
   /**
-   * The belief policy the world's declared actors learn under (`beliefPolicyOf` over the installed
-   * resources), asked only when the world declares perception. Absent: the pass revises no belief.
+   * The belief policy the world's declared actors learn under, asked only when the world declares
+   * perception. Absent unless the world also declares a `clockgrove.belief-policy` resource: a
+   * perception-only world gets no policy here, never the scenario engine's `DEFAULT_BELIEF_POLICY`
+   * (`worldBeliefPolicy`, apps/runtime). Absent: the pass revises no belief and no command reads one.
    */
   beliefPolicyFor?(scope: {
     readonly tenantId: TenantId;
@@ -401,7 +403,8 @@ async function runWorldCommand(
       : undefined;
   const beliefs =
     perception !== undefined ? await ports.perception?.beliefPolicyFor?.(worldScope) : undefined;
-  // A decision reads its actor's learned cognition only in a world whose declared actors learn.
+  // A decision reads its actor's learned cognition only in a world whose declared actors learn: one
+  // that declares a belief policy. A perception-only world has none, so it runs no learned read.
   const learners =
     beliefs === undefined ? [] : (perception?.actors ?? []).filter((id) => learningOn(beliefs, id));
   const journalRequest: JournalExecuteRequest = {
