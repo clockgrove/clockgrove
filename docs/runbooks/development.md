@@ -221,7 +221,9 @@ to the direct version and the workspace bundles one Zod), through a scoped overr
 (`2026-10-19T23:05:26.357Z`, via `ajv` 8.20.0), and `undici` 7.30.1 (`2026-10-15T14:18:31.283Z`), which
 `miniflare` 5.20261102.0-beta now declares itself; `undici` 8.12.3 is unchanged.
 GHSA-ghv9-86vm-4v8m (critical, `2026-12-01`) moved `cross-spawn` 7.0.6 to 7.1.2 (`2026-11-29T03:57:00.653Z`),
-the newest release past the cutoff, through a scoped override on its only dependent, `@modelcontextprotocol/client` 2.4.0. The domain's declared Zod path pin in
+the newest release past the cutoff, through a scoped override on its only dependent, `@modelcontextprotocol/client` 2.4.0.
+GHSA-37g9-w4hg-h9qr (high, `2026-12-01`) moved `ws` 8.21.0 to 8.23.1 (`2026-11-27T18:19:04.388Z`), the newest
+release past the cutoff, through a scoped override on its only dependent, `miniflare` 5.20261104.0-beta. The domain's declared Zod path pin in
 `dependency-cruiser.config.mjs` follows the `zod` version.
 
 The driver swap reconfirmed official npm metadata at `2026-10-06T10:50:38Z`:
