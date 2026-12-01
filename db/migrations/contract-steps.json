@@ -1,4 +1,12 @@
 {
+  "0003_tenant_scoped_event_ids.sql": {
+    "sha256": "8689e66294fec7e222ced54eceafeb7fa75b61cedb79df96ce550386d7a20a20",
+    "destroys": [
+      "ALTER TABLE clockgrove.events DROP CONSTRAINT events_pkey, DROP CONSTRAINT events_tenant_id_event_id_key, ADD CONSTRAINT events_pkey PRIMARY KEY (tenant_id, event_id)"
+    ],
+    "restorePoint": "A verified backup/restore point of the clockgrove database, taken before this migration runs. It drops the events primary key on event_id and the (tenant_id, event_id) unique constraint, both index-backed, and adds the primary key on (tenant_id, event_id) in the same statement; no row changes.",
+    "releaseApproval": "#510"
+  },
   "0019_clock_owner_claim_in_place.sql": {
     "sha256": "2c9e9e385cea5f94b72df436676f3f6352ce93e56a7e243caaf2de49c9695fd1",
     "destroys": ["DROP TABLE clockgrove.clock_owner_claims"],

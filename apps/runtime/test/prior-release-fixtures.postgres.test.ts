@@ -293,7 +293,7 @@ describe("prior-release database fixtures", () => {
     await withDisposableDatabase(async (fixture: DatabaseFixture) => {
       const options = { migrationDirectory: migrations };
       await expect(migratePriorRelease(fixture, "wave-2", options)).rejects.toThrow(
-        `9999_lossy.sql is an undeclared contract step: ${destroys.join("; ")}`,
+        `9999_lossy.sql is an undeclared contract step: ${destroys[0]} (session_replication_role other than origin skips the immutability triggers); ${destroys[1]} (UPDATE rewrites an append-only table)`,
       );
       await writeFile(
         join(migrations, "contract-steps.json"),
