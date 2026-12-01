@@ -67,7 +67,8 @@ it(
       );
       const baseline = await checkContractDrift(directory);
       const sources = path.join(directory, "packages/contracts/src");
-      for (const name of await readdir(sources)) {
+      // The contract sources the checker reads (scripts/contract-drift.mjs `inventory`): `.ts` files.
+      for (const name of (await readdir(sources)).filter((entry) => entry.endsWith(".ts"))) {
         const text = await readFile(path.join(sources, name), "utf8");
         const file = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
         await writeFile(
