@@ -208,7 +208,9 @@ export function projectGenesis(
     if (typeof entity.objectId === "string")
       builder.node({ id: entity.objectId, kind: entityKind(entity) }, genesis.eventId);
   const spaces = [
-    ...new Set(entities.flatMap((entity) => (typeof entity.spaceId === "string" ? [entity.spaceId] : []))),
+    ...new Set(
+      entities.flatMap((entity) => (typeof entity.spaceId === "string" ? [entity.spaceId] : [])),
+    ),
   ].sort(compareUtf16);
   for (const space of spaces) builder.node({ id: space, kind: "space" }, genesis.eventId);
   let ordinal = 0;

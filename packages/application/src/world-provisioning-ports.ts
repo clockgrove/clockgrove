@@ -10,8 +10,8 @@ import type {
   DecodeResource,
   GenesisClockPolicy,
 } from "./world-birth.js";
-import type { ProvisioningRefusal } from "./world-provisioning-errors.js";
 import type { WorldGraphBatch } from "./world-graph.js";
+import type { ProvisioningRefusal } from "./world-provisioning-errors.js";
 
 /** The identity and content digests of a built world pack artifact. */
 export interface ProvisioningArtifact {

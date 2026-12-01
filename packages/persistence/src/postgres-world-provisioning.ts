@@ -334,7 +334,11 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
       if (input.graph !== undefined)
         await writeWorldGraphInTransaction(
           this.client,
-          { tenantId: authorization.tenantId, worldId: world.worldId, timelineId: world.timelineId },
+          {
+            tenantId: authorization.tenantId,
+            worldId: world.worldId,
+            timelineId: world.timelineId,
+          },
           input.graph,
           authorization,
         );
