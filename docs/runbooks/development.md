@@ -219,7 +219,9 @@ Advisories published after `2026-10-22` moved three locked packages to their pat
 and the AI SDK declare ranges that still admit older releases, so `pnpm-workspace.yaml` overrides `zod@<4.6.7`
 to the direct version and the workspace bundles one Zod), through a scoped override `fast-uri` 3.1.9
 (`2026-10-19T23:05:26.357Z`, via `ajv` 8.20.0), and `undici` 7.30.1 (`2026-10-15T14:18:31.283Z`), which
-`miniflare` 5.20261102.0-beta now declares itself; `undici` 8.12.3 is unchanged. The domain's declared Zod path pin in
+`miniflare` 5.20261102.0-beta now declares itself; `undici` 8.12.3 is unchanged.
+GHSA-ghv9-86vm-4v8m (critical, `2026-12-01`) moved `cross-spawn` 7.0.6 to 7.1.2 (`2026-11-29T03:57:00.653Z`),
+the newest release past the cutoff, through a scoped override on its only dependent, `@modelcontextprotocol/client` 2.4.0. The domain's declared Zod path pin in
 `dependency-cruiser.config.mjs` follows the `zod` version.
 
 The driver swap reconfirmed official npm metadata at `2026-10-06T10:50:38Z`:
