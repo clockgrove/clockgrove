@@ -37,6 +37,8 @@ import {
   PERCEIVABLE_EVENT_TYPES,
   RESOURCE_CONSERVATION_INVARIANT,
   RESOURCE_CONSERVATION_VERSION,
+  type RelationshipHistoryRevision,
+  type RelationshipPolicy,
   resolveAudience,
   restoreNamedRandomState,
   type ScheduledItem,
@@ -97,12 +99,13 @@ export interface PlanContext {
   /** The kernel driver of each plan, by run name; absent for the pure kernel. */
   readonly driver?: (run: string) => ScenarioKernelDriver;
   /**
-   * The pack's cognitive actors (its perception policy) and belief policy, or null for a pack that
-   * declares none: then no cognition is settled and the run records none.
+   * The pack's cognitive actors (its perception policy), belief policy and relationship policy, or
+   * null for a pack that declares none: then no cognition is settled and the run records none.
    */
   readonly cognition?: {
     readonly perception: WorldPerceptionPolicy;
     readonly belief: BeliefPolicy;
+    readonly relationship: RelationshipPolicy;
   } | null;
 }
 
@@ -280,6 +283,7 @@ export async function executePlan(
   const cognitive = ctx.cognition ?? null;
   const episodeRecords = sink();
   const beliefRecords = sink();
+  const relationshipRecords = sink();
   // What learning needs of the declared actors' settled cognition, and nothing when it is off: each
   // belief's revisions (the fold checks a new revision against its belief's whole chain), each
   // belief's latest revision, each learning actor's episodes that can still reach its learned input
@@ -290,6 +294,10 @@ export async function executePlan(
   const beliefHistory: BeliefHistoryRevision[] = [];
   const latestBeliefs = new Map<string, BeliefRevisedPayload>();
   let learned: LearnedCognition | undefined;
+  // Each relationship edge's revisions, trimmed before each call to those the fold can still need:
+  // the revisions at or after the state's time, and the one before them (`trimRelationshipHistory`).
+  // An edge's evidence and decay revisions are bounded by the perceptions that form it.
+  const relationshipHistory = new Map<string, RelationshipHistoryRevision[]>();
 
   // Summarised recording only: what the §9.3 long-run invariants and declared equivalences need,
   // in memory that does not grow with the horizon.
@@ -556,8 +564,9 @@ export async function executePlan(
   /**
    * Settles the declared actors' cognition after one kernel call, before the next: the call's events
    * fold, from the state before it, into perceptions, `direct` episodes and belief revisions under the
-   * pack's belief policy (`foldWorldCognition`, pure), and the actors' beliefs and episodes become the
-   * learned input of the next call.
+   * pack's belief policy, and relationship revisions under its relationship policy, every known edge
+   * decaying up to the call's end time (`foldWorldCognition`, pure). The actors' beliefs and episodes
+   * become the learned input of the next call; nothing reads relationships.
    */
   function settleCognition(
     call: number,
@@ -565,17 +574,34 @@ export async function executePlan(
     before: WorldState,
     events: readonly (WorldEvent & { readonly eventId: string })[],
   ): void {
-    if (cognitive === null || events.length === 0) return;
+    if (cognitive === null) return;
+    const scope = { worldId: state.worldId, timelineId: state.timelineId };
+    const relating = cognitive.relationship.relationships;
+    if (relating) trimRelationshipHistory(relationshipHistory, Number(before.simulationTime));
     const folded = foldWorldCognition(
       before,
       events.map((event) => ({ eventId: event.eventId, commandId, kernelEvent: event })),
       cognitive.perception,
-      {
-        policy: cognitive.belief,
-        scope: { worldId: state.worldId, timelineId: state.timelineId },
-        history: beliefHistory,
-      },
+      { policy: cognitive.belief, scope, history: beliefHistory },
+      relating
+        ? {
+            policy: cognitive.relationship,
+            scope,
+            history: [...relationshipHistory.values()].flat(),
+            decayUntil: Number(state.simulationTime),
+            decayCommandId: commandId,
+          }
+        : undefined,
     );
+    for (const { draft } of folded.relationships) {
+      relationshipRecords.push(
+        plain({ call, eventId: draft.eventId, payloadHash: draft.payloadHash, ...draft.payload }),
+      );
+      const payload = draft.payload as unknown as RelationshipHistoryRevision["payload"];
+      const history = relationshipHistory.get(payload.relationshipId) ?? [];
+      history.push({ timelineId: scope.timelineId, payload });
+      relationshipHistory.set(payload.relationshipId, history);
+    }
     let changed = false;
     for (const { draft } of folded.perceptions) {
       if (draft.type === "EpisodeRecorded") {
@@ -1101,8 +1127,10 @@ export async function executePlan(
             perceptionPolicy: cognitive.perception.policyVersion,
             beliefPolicy: cognitive.belief.policyVersion,
             learning: cognitive.belief.learning ? "on" : "off",
+            relationshipPolicy: cognitive.relationship.policyVersion,
             episodes: await finish(episodeRecords),
             beliefs: await finish(beliefRecords),
+            relationships: await finish(relationshipRecords),
           },
         }),
     eventCounts: sortedCounts(eventCounts),
@@ -1121,6 +1149,22 @@ export async function executePlan(
     },
     ...(summary === null ? {} : { recording: "summarised" as const, summary }),
   });
+}
+
+/**
+ * Drops each edge's revisions the next fold can no longer need: those before the last revision older
+ * than `from`, the time the next call starts at. Every evidence and decay revision that call makes
+ * is at or after `from`, so that last older revision (or revision 1) is history enough for
+ * `reviseRelationship`, which refuses a history that does not reach back before the evidence's time.
+ */
+function trimRelationshipHistory(
+  histories: Map<string, RelationshipHistoryRevision[]>,
+  from: number,
+): void {
+  for (const [relationshipId, history] of histories) {
+    const older = history.findLastIndex(({ payload }) => payload.simulationTime < from);
+    if (older > 0) histories.set(relationshipId, history.slice(older));
+  }
 }
 
 /**

@@ -9,6 +9,8 @@ import {
   RANDOM_ALGORITHM,
   RANDOM_CONTRACT_VERSION,
   RESOLVER_VERSION,
+  RelationshipPolicyError,
+  relationshipPolicyOf,
   worldRegistryIdentity,
 } from "@clockgrove/kernel";
 import {
@@ -50,6 +52,12 @@ export interface ScenarioPorts extends SimulatorPorts {
    * replay records (`cognition.beliefPolicy`). A live run leaves it out.
    */
   readonly recordedBeliefPolicy?: string | null;
+  /**
+   * For a replay, the relationship-policy version the replayed journal recorded: `null` for one
+   * recorded before #541, which replays with relationships off, as does `"none"`, the version such a
+   * replay records (`cognition.relationshipPolicy`). A live run leaves it out.
+   */
+  readonly recordedRelationshipPolicy?: string | null;
 }
 
 function readInput(input: unknown): { artifact: unknown; source: unknown; scenario: unknown } {
@@ -80,6 +88,17 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
         "MALFORMED_INPUT",
         "ports.recordedBeliefPolicy",
         "ports.recordedBeliefPolicy must be a policy version or null",
+      );
+    const recordedRelationships = ports.recordedRelationshipPolicy;
+    if (
+      recordedRelationships !== undefined &&
+      recordedRelationships !== null &&
+      typeof recordedRelationships !== "string"
+    )
+      refuse(
+        "MALFORMED_INPUT",
+        "ports.recordedRelationshipPolicy",
+        "ports.recordedRelationshipPolicy must be a policy version or null",
       );
     const sha256 = async (bytes: Uint8Array): Promise<string> => {
       try {
@@ -175,12 +194,26 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
         error.message,
       );
     }
+    let relationship: ReturnType<typeof relationshipPolicyOf>;
+    try {
+      relationship = relationshipPolicyOf(installed, recordedRelationships);
+    } catch (error) {
+      if (!(error instanceof RelationshipPolicyError)) throw error;
+      refuse(
+        "MALFORMED_INPUT",
+        error.path === "recordedVersion"
+          ? "ports.recordedRelationshipPolicy"
+          : `pack.policies.${error.path}`,
+        error.message,
+      );
+    }
     const cognition =
       perception === undefined
         ? null
         : {
             perception,
             belief: scenario.learning === "off" ? { ...belief, learning: false } : belief,
+            relationship,
           };
 
     const driver = ports.driver;
