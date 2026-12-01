@@ -7,22 +7,8 @@ import { isIntegrationEventType } from "../../packages/domain/src/events/world-e
 export const SMALL_STEP_RUN = "main";
 export const AGGREGATE_RUN = "aggregate";
 export const EQUIVALENCE_ID = "small-step-vs-aggregate";
-/**
- * Events that can be about a dead actor's body without the actor doing anything: what it holds spoils,
- * settles with the weather or is taken from it (the taker's own cause is checked by `summary.causes`).
- * Any other event about a dead actor after its death, autonomous or pack-declared, is the actor acting.
- */
-export const BODY_EVENT_TYPES = [
-  "resource.spoiled",
-  "resource.transferred",
-  "resource.weather-integrated",
-];
-export const RESOURCE_EVENT_TYPES = [
-  "resource.consumed",
-  "resource.spoiled",
-  "resource.transferred",
-  "resource.weather-integrated",
-];
+/** The kernel invariant whose whole-run verdict the simulator records in `summary.conservation`. */
+export const CONSERVATION_CHECK = "resource.quantity-conservation@1";
 
 /** `LIFECYCLE_MAX_LINEAGE` in packages/domain/src/lifecycle/lifecycle.ts: the dead kept in the lineage. */
 export const LIFECYCLE_MAX_LINEAGE = 1024;
@@ -57,18 +43,18 @@ const CHECKS = [
   {
     id: "no-negative-or-conjured-resources",
     invariant: "no negative/conjured resources",
+    evidence: `finalState quantities; summary.conservation, the kernel's ${CONSERVATION_CHECK} verdict over the run; summary.resources: per kind, initial plus journaled cause deltas (consumption negative) equals the final total`,
     run(bundle) {
       return perRun(bundle, (run) => {
         const problems = [];
         if (!Array.isArray(run.summary.resources))
           return ["summary.resources is missing, so conservation cannot be decided"];
-        for (const type of ["resource.appeared", "resource.offered"])
-          if ((run.eventCounts[type] ?? 0) > 0)
-            problems.push(`closed world contains unbacked ${type}`);
-        const entities = new Map(
-          run.finalState.entities.map((entity) => [entity.objectId, entity]),
-        );
-        for (const entity of entities.values())
+        const conservation = run.summary.conservation;
+        if (!isRecord(conservation) || conservation.check !== CONSERVATION_CHECK)
+          problems.push(`summary.conservation does not carry the kernel's ${CONSERVATION_CHECK}`);
+        else if (conservation.violation !== null)
+          problems.push(`${CONSERVATION_CHECK} is violated at ${conservation.violation}`);
+        for (const entity of run.finalState.entities)
           if (
             entity.resource &&
             !(Number.isSafeInteger(entity.resource.quantity) && entity.resource.quantity >= 0)
@@ -87,12 +73,6 @@ const CHECKS = [
           if (expected !== final)
             problems.push(`${kind} totals ${final} but initial plus causes is ${expected}`);
         }
-        for (const [objectId, events] of subjectEvents(run))
-          if (
-            RESOURCE_EVENT_TYPES.some((type) => events.has(type)) &&
-            !entities.get(objectId)?.resource
-          )
-            problems.push(`resource events on ${objectId}, which is not a resource object`);
         return problems;
       });
     },
@@ -100,6 +80,8 @@ const CHECKS = [
   {
     id: "no-orphans-or-containment-cycles",
     invariant: "no orphan active objects or containment cycles",
+    evidence:
+      "finalState: entities, containment, lifecycle entries and lineage, wellbeing entries; summary.subjects names only objects",
     run(bundle) {
       return perRun(bundle, (run) => {
         const problems = [];
@@ -155,6 +137,8 @@ const CHECKS = [
   {
     id: "no-duplicate-births-deaths-schedules",
     invariant: "no duplicate births/deaths/schedules",
+    evidence:
+      "summary.subjects: lifecycle.born and lifecycle.died counts against lifecycle entries; summary.scheduleDuplicateIds; schedule.remaining",
     run(bundle) {
       return perRun(bundle, (run) => {
         const problems = [];
@@ -195,6 +179,8 @@ const CHECKS = [
   {
     id: "event-volume-bounded",
     invariant: "bounded event volume relative to semantic transitions",
+    evidence:
+      "eventCounts: small-step against aggregate per type, declared integration types within one final group per step; per-chunk commands",
     run(bundle) {
       const problems = [];
       const [small, aggregate] = [SMALL_STEP_RUN, AGGREGATE_RUN].map((name) =>
@@ -249,6 +235,7 @@ const CHECKS = [
   {
     id: "scheduler-queue-bounded",
     invariant: "bounded scheduler queue under world policy",
+    evidence: "summary.schedulePeak, schedule.remaining, lifecycle entries against maxPopulation",
     run(bundle, context) {
       return perRun(bundle, (run) => {
         const problems = [];
@@ -284,6 +271,7 @@ const CHECKS = [
   {
     id: "deterministic-summaries",
     invariant: "deterministic population, resource, and lifecycle summary hashes",
+    evidence: "replay.matches per run and replayVerified",
     run(bundle) {
       const problems = perRun(bundle, (run) =>
         run.replay.matches ? [] : ["replay does not match"],
@@ -295,6 +283,8 @@ const CHECKS = [
   {
     id: "decision-references-resolve",
     invariant: "all decision/action references resolve",
+    evidence:
+      "summary.undispatchedDecisions, scriptedInputsUsed, finalState selected action targets",
     run(bundle) {
       const scripted = new Set(bundle.scriptedInputs.map((input) => input.ref));
       return perRun(bundle, (run) => {
@@ -316,20 +306,15 @@ const CHECKS = [
   {
     id: "dead-actors-inactive",
     invariant: "no inactive/dead actor performs ordinary autonomous actions",
+    evidence:
+      "summary.subjects: the journal's lifecycle.died time; summary.causes: every event the actor performed (declared actor, attribution, payload actorId), none after its death",
     run(bundle) {
       return perRun(bundle, (run) => {
         const problems = [];
-        const events = subjectEvents(run);
         const deaths = deathTimes(run);
-        // Autonomous events name the actor only as their subject: the engine attributes them to the
-        // scenario envelope or their process, so the subject decides whether the actor acted.
-        for (const [objectId, diedAt] of deaths)
-          for (const [type, entry] of events.get(objectId))
-            if (!BODY_EVENT_TYPES.includes(type) && entry.last > diedAt)
-              problems.push(`${objectId} emitted ${type} after its death`);
-        // Any event the dead actor caused, including pack-declared verbs attributed to it. The engine
-        // records a cause under an actor's id when a command is spoken through it (a `via` step), or
-        // when the event's payload names it as `actorId`. Proven through the engine in
+        // Every journaled event the actor performed, whatever its type: the world vocabulary's
+        // declared actor (movement, eating, conceiving), the attribution's effective actor and the
+        // payload's actorId, so pack-declared verbs count. Proven through the engine in
         // tests/ci/qualify-wave1-long-runs.test.mjs ("dead-actors-inactive refuses an event the engine
         // attributes to an actor after its death").
         for (const { actorId, events } of run.summary.causes)
@@ -345,6 +330,7 @@ const CHECKS = [
   {
     id: "no-private-perception-in-public-view",
     invariant: "no private perception appears in public client-view input",
+    evidence: "perception count and digest only; record contents need a full recording",
     // A summarised run keeps only the perception count and digest, so the record contents are not
     // observable here; full recordings (differential-perception, kernel long-run probe) prove it.
     observable: false,
@@ -353,6 +339,7 @@ const CHECKS = [
   {
     id: "declared-equivalence",
     invariant: "small-step and aggregate progression meet the declared equivalence",
+    evidence: "the declared small-step-vs-aggregate equivalence result",
     run(bundle) {
       const declared = bundle.equivalences.find((item) => item.id === EQUIVALENCE_ID);
       if (!declared) return [`equivalence ${EQUIVALENCE_ID} is not declared`];
@@ -366,6 +353,7 @@ const CHECKS = [
   {
     id: "scenario-assertions",
     invariant: "every assertion of the scenario document passes",
+    evidence: "the bundle's assertion results",
     run: (bundle) =>
       bundle.assertions.filter((item) => item.passed !== true).map((item) => `${item.id} failed`),
   },
@@ -373,17 +361,24 @@ const CHECKS = [
 
 /**
  * Runs every check on a decoded summarised bundle. `context.maxPopulation` is the pack lifecycle
- * policy's bound, or null when the pack declares none. Each result is `passed`, `failed` or
+ * policy's bound, or null when the pack declares none. Each result names the summarised `evidence` it
+ * reads and is `passed`, `failed` or
  * `not-observable` (the evidence is not in a summarised recording; never counted as passed).
  */
 export function checkLongRunBundle(bundle, context = { maxPopulation: null }) {
   const recorded = bundle.runs.every(
     (run) => run.recording === "summarised" && isRecord(run.summary),
   );
-  return CHECKS.map(({ id, invariant, observable = true, run }) => {
+  return CHECKS.map(({ id, invariant, evidence, observable = true, run }) => {
     if (!recorded)
-      return { id, invariant, status: "failed", problems: ["every run must be summarised"] };
-    if (!observable) return { id, invariant, status: "not-observable", problems: [] };
+      return {
+        id,
+        invariant,
+        evidence,
+        status: "failed",
+        problems: ["every run must be summarised"],
+      };
+    if (!observable) return { id, invariant, evidence, status: "not-observable", problems: [] };
     let problems;
     try {
       problems = run(bundle, context);
@@ -393,6 +388,7 @@ export function checkLongRunBundle(bundle, context = { maxPopulation: null }) {
     return {
       id,
       invariant,
+      evidence,
       status: problems.length ? "failed" : "passed",
       problems: problems.slice(0, 20),
     };

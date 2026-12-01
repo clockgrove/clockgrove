@@ -6,6 +6,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import {
+  checkResourceQuantityConservation,
+  emptyResourceQuantityChanges,
+} from "../../packages/kernel/src/world.ts";
 import { readPackDirectory } from "../../packages/simulator/cli/pack-source.ts";
 import { runInNode } from "../../packages/simulator/cli/runtime.ts";
 import { fromBase64, toWireRequest } from "../../packages/simulator/cli/wire.ts";
@@ -94,6 +98,14 @@ it("short horizons pass every observable check with identical Node and workerd b
     ["passed", "within", "within"],
     ["failed", "within", "exceeded"],
   ]);
+  // The engine credits each event to its declared actor and records the kernel's conservation verdict.
+  const main = bundle.runs[0];
+  const credited = main.summary.causes.find(({ actorId }) => actorId === actor(main).objectId);
+  expect(credited.events.map(({ type }) => type)).toContain("routine.selected");
+  expect(main.summary.conservation).toEqual({
+    check: "resource.quantity-conservation@1",
+    violation: null,
+  });
   expect([result.runs[1].runtimes.node.budget.durationMs, result.status]).toEqual([
     WAVE1_LONG_RUN_BUDGETS["clockgrove.test-world long-run-30-days node"].durationMs,
     "failed",
@@ -110,16 +122,47 @@ const failing = (mutate) => {
 const resourceObject = (run) => run.finalState.entities.find((entity) => entity.resource);
 const actor = (run) =>
   run.summary.subjects.find((subject) => subject.events.some((e) => e.type === "routine.selected"));
+/** The actor dies after its last event, then performs `type` (in `summary.causes`). */
+const actAfterDeath = (run, type) => {
+  const { objectId, events } = actor(run);
+  const end = events.reduce((last, event) => (event.last > last ? event.last : last), 0n);
+  events.push({ type: "lifecycle.died", count: 1, first: end, last: end });
+  const acted = { type, count: 1, first: end + 1n, last: end + 1n };
+  const causes = run.summary.causes.find((entry) => entry.actorId === objectId);
+  if (causes) causes.events.push(acted);
+  else run.summary.causes.push({ actorId: objectId, events: [acted] });
+};
+/**
+ * A resource holder gains 5 by `resource.boundary-exchanged` with no journaled cause. With `ledger`,
+ * the simulator's ledger records the exchange and only the kernel's verdict, computed here by the
+ * kernel's own check over the final state without the event, refuses it.
+ */
+const exchangeWithoutCause = (run, ledger = false) => {
+  const initial = structuredClone(run.finalState);
+  const holder = resourceObject(run);
+  holder.resource.quantity += 5;
+  run.eventCounts["resource.boundary-exchanged"] = 1;
+  if (!ledger) return;
+  const kind = run.summary.resources.find((entry) => entry.kind === holder.resource.kind);
+  kind.causes.push({ type: "resource.boundary-exchanged", quantity: 5n });
+  const violation = checkResourceQuantityConservation(
+    initial,
+    run.finalState,
+    emptyResourceQuantityChanges(),
+  );
+  expect(violation).toMatch(/^state\.resources\./u);
+  run.summary.conservation.violation = violation;
+};
 
 it.each([
   [
     "no-negative-or-conjured-resources",
     (_bundle, run) => (resourceObject(run).resource.quantity = -1),
   ],
-  [
-    "no-negative-or-conjured-resources",
-    (_bundle, run) => (run.eventCounts["resource.appeared"] = 1),
-  ],
+  // resource.boundary-exchanged moves quantity into a holder with no journaled cause.
+  ["no-negative-or-conjured-resources", (_bundle, run) => exchangeWithoutCause(run)],
+  // The simulator's ledger records the exchange, but the kernel's whole-run verdict saw no cause.
+  ["no-negative-or-conjured-resources", (_bundle, run) => exchangeWithoutCause(run, true)],
   [
     "no-negative-or-conjured-resources",
     (_bundle, run) => (resourceObject(run).resource.quantity += 1),
@@ -144,29 +187,10 @@ it.each([
     (_bundle, run) =>
       actor(run).events.push({ type: "lifecycle.died", count: 1, first: 0n, last: 0n }),
   ],
-  [
-    "dead-actors-inactive",
-    // Dies after its last autonomous action, so only the later pack verb it causes breaks the rule.
-    (_bundle, run) => {
-      const { objectId, events } = actor(run);
-      const end = events.reduce((last, event) => (event.last > last ? event.last : last), 0n);
-      events.push({ type: "lifecycle.died", count: 1, first: end, last: end });
-      const verb = { type: "pack.verb-used", count: 1, first: end + 1n, last: end + 1n };
-      run.summary.causes.push({ actorId: objectId, events: [verb] });
-    },
-  ],
-  // Autonomous events the engine attributes to the scenario or a process, about the actor after its
-  // death: each is the actor acting, not something happening to its body.
-  ...["needs.relieved", "lifecycle.conceived", "movement.completed", "location.changed"].map(
-    (type) => [
-      "dead-actors-inactive",
-      (_bundle, run) => {
-        const { events } = actor(run);
-        const end = events.reduce((last, event) => (event.last > last ? event.last : last), 0n);
-        events.push({ type: "lifecycle.died", count: 1, first: end, last: end });
-        events.push({ type, count: 1, first: end + 1n, last: end + 1n });
-      },
-    ],
+  // Events the actor performs after its death, whoever the engine attributes them to: movement it is
+  // the declared actor of, and a pack-declared verb it issued.
+  ...["movement.replanned", "movement.completed", "movement.portal-crossed", "pack.verb-used"].map(
+    (type) => ["dead-actors-inactive", (_bundle, run) => actAfterDeath(run, type)],
   ),
   ["declared-equivalence", (copy) => (copy.equivalences[0].equivalent = false)],
   ["scenario-assertions", (copy) => (copy.assertions[0].passed = false)],

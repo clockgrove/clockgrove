@@ -200,7 +200,8 @@ async function longRuns(root, directory, candidate, decode) {
       status: run.status,
       identical,
       artifactDigest: bundle ? digest(JSON.stringify(bundle.artifact)) : null,
-      checks: recorded,
+      // Each check with the summarised evidence it decides from (issue 509).
+      checks: checks.map(({ id, status, evidence }) => ({ id, status, evidence })),
       summaryHashes: run.summaryHashes,
       runtimes,
     });
@@ -480,6 +481,10 @@ export async function validateWave1Manifest(manifest, root) {
     for (const run of manifest.longRuns.runs) {
       assert(run.identical && run.status === "passed", `${run.scenario} passed run`);
       assert(!run.checks.some((check) => check.status === "failed"), `${run.scenario} checks`);
+      assert(
+        run.checks.every((check) => typeof check.evidence === "string"),
+        `${run.scenario} checks name their evidence`,
+      );
       for (const outcome of Object.values(run.runtimes)) {
         assert(Number.isFinite(outcome.durationMs), `${run.scenario} wall time counter`);
         assert.equal(outcome.budget.status, "within", `${run.scenario} within its budget`);
