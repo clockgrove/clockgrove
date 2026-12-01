@@ -339,7 +339,7 @@ it("resumes a workflow killed after any transition to the same final state, and 
     expect(await artifact(artifactIdOf("zeta"))).toBe("0 -");
     starter = realRun;
     const retried = requestIdOf("zeta", "zeta-2");
-    expect((await post(body("zeta", "zeta-2"))).body.requestId).toBe(retried);
+    expect((await post(body("zeta", "zeta-2"))).body).toMatchObject({ requestId: retried });
     expect(await row(retried)).toBe(`available - - ${artifactIdOf("zeta")}`);
     expect(await artifact(artifactIdOf("zeta"))).toBe("1 aes-256-gcm-v1");
   } finally {
