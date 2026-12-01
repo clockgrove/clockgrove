@@ -65,8 +65,9 @@ export class PostgreSqlPerceptionStore {
   }
 
   /**
-   * The stored revisions of the named beliefs on the scope's timeline, each belief's from 1 ascending,
-   * as the belief fold takes its history (`BeliefHistoryRevision`). One indexed read
+   * The latest stored revision of each named belief on the scope's timeline, as the belief fold takes
+   * its history (`BeliefHistoryRevision`): one row per belief, however many revisions it has, so the
+   * read does not grow with the world's age. One statement, one index probe per belief
    * (`cognitive_events_belief_history`, migration 0095); version-1 rows carry no body and are skipped.
    */
   async beliefHistory(
@@ -78,14 +79,19 @@ export class PostgreSqlPerceptionStore {
     return withClientTransaction(this.client, { authorization }, async () =>
       asWorldOwner(this.client, authorization, async () => {
         const result = await this.client.query(
-          `SELECT revision.timeline_id, revision.payload
+          `SELECT latest.timeline_id, latest.payload
              FROM unnest($4::text[], $5::text[]) AS belief (actor_id, belief_id)
-             JOIN clockgrove.cognitive_events AS revision
-               ON revision.tenant_id = $1 AND revision.world_id = $2 AND revision.timeline_id = $3
-              AND revision.actor_id = belief.actor_id
-              AND revision.payload->>'beliefId' = belief.belief_id
-              AND revision.event_type = 'BeliefRevised' AND revision.schema_version = 2
-            ORDER BY belief.belief_id, (revision.payload->>'revision')::integer`,
+             CROSS JOIN LATERAL (
+               SELECT revision.timeline_id, revision.payload
+                 FROM clockgrove.cognitive_events AS revision
+                WHERE revision.tenant_id = $1 AND revision.world_id = $2 AND revision.timeline_id = $3
+                  AND revision.actor_id = belief.actor_id
+                  AND revision.payload->>'beliefId' = belief.belief_id
+                  AND revision.event_type = 'BeliefRevised' AND revision.schema_version = 2
+                ORDER BY (revision.payload->>'revision')::integer DESC
+                LIMIT 1
+             ) AS latest
+            ORDER BY belief.belief_id`,
           [
             scope.tenantId,
             scope.worldId,

@@ -142,6 +142,8 @@ CREATE POLICY actor_belief_writer ON clockgrove.actor_beliefs FOR INSERT
          AND revision.payload->>'beliefId' = actor_beliefs.belief_id
          AND (revision.payload->>'revision')::integer = actor_beliefs.revision
          AND revision.payload = actor_beliefs.payload
+         AND (revision.payload->>'confidence')::integer = actor_beliefs.confidence
+         AND revision.payload->>'status' = actor_beliefs.status
          AND revision.xmin::text::bigint = pg_current_xact_id()::text::bigint % 4294967296
     )
   );
@@ -168,6 +170,8 @@ CREATE POLICY actor_belief_mover ON clockgrove.actor_beliefs FOR UPDATE
          AND revision.payload->>'beliefId' = actor_beliefs.belief_id
          AND (revision.payload->>'revision')::integer = actor_beliefs.revision
          AND revision.payload = actor_beliefs.payload
+         AND (revision.payload->>'confidence')::integer = actor_beliefs.confidence
+         AND revision.payload->>'status' = actor_beliefs.status
          AND revision.xmin::text::bigint = pg_current_xact_id()::text::bigint % 4294967296
     )
   );

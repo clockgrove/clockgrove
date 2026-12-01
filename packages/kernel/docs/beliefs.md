@@ -69,9 +69,12 @@ the same events (the native owner, storage) reads them under the same assumption
 `reviseBelief(history, episode, ownerActorId, evidence, policy, scope)` gives the next `BeliefRevised`
 draft (schema version 2, class `private_cognition`, payload hash `sha256:` of its canonical bytes)
 or nothing. The proposition is `{subject: holder, relation, object: owner}`. `history` is that
-belief's revisions visible on the fold's timeline, from 1 in ascending order, each as
-`{timelineId, payload}` with the timeline its row was written on: a branch's history may begin with
-revisions it inherits from its parent. `scope` is the fold's `{worldId, timelineId}`.
+belief's latest revisions visible on the fold's timeline, ascending and contiguous, each as
+`{timelineId, payload}` with the timeline its row was written on: all of them from 1, or only the
+latest ones. The world's perception pass passes only the last, so its read does not grow with the
+belief's age; it knows no earlier revision cites the batch's episodes, because those episodes are
+written in the batch's own transaction. A branch's history may begin with revisions it inherits from
+its parent. `scope` is the fold's `{worldId, timelineId}`.
 
 - Learning off for the owner, or an episode `history` already cites: nothing, so a second fold of
   the same evidence is a no-op.
@@ -94,8 +97,9 @@ branches. A revision's event ID is `belief-revision:` plus the SHA-256 of the ca
 `(tenant_id, event_id)` key; a second fold of the same evidence on the same timeline gives the same
 ID. `previousRevisionId` is the previous revision's event ID, or `null` at revision 1: the ID of
 the row it was written as, on its own timeline, so a branch's first revision links to the parent's
-row it inherits. A history whose `previousRevisionId` does not name the event ID of the revision
-before it is refused.
+row it inherits. A history whose revisions are not contiguous, whose revision 1 links to a
+revision, or whose `previousRevisionId` does not name the event ID of the revision given before it
+is refused.
 
 `learnedCognition(actorId, beliefs, episodes, policy)` builds the decision's `LearnedCognition`.
 `beliefs` must be the revisions visible on one timeline, its own and those it inherits: a belief ID

@@ -176,6 +176,19 @@ describe("belief update policy", () => {
     expect(() => fold([onBranch, onMain(rev2)], first2, 2)).toThrow(RangeError);
   });
 
+  it("revises the same from the latest revision alone as from the whole history", () => {
+    const { eventId: _, ...rev2 } = fold([onMain(rev1)], emptied, 0)!;
+    const whole = fold([onMain(rev1), onMain(rev2)], first2, 2)!;
+    expect(fold([onMain(rev2)], first2, 2)).toEqual(whole);
+    expect(whole).toMatchObject({ revision: 3, previousRevisionId: REVISION_A2 });
+    // A gap, or a revision 1 that links to another, is refused.
+    const rev3 = { ...rev2, revision: 3, previousRevisionId: REVISION_A2 };
+    expect(() => fold([onMain(rev1), onMain(rev3)], first2, 2)).toThrow(RangeError);
+    expect(() => fold([onMain({ ...rev1, previousRevisionId: REVISION_A2 })], first2, 2)).toThrow(
+      RangeError,
+    );
+  });
+
   it("forms nothing from a contradiction without a belief, or for an opted-out actor or world", () => {
     expect(fold([], emptied, 0)).toBeUndefined();
     const optOut = decodeBeliefPolicy({ ...RESOURCE, optOutActors: [KEEPER] }, "p@1");

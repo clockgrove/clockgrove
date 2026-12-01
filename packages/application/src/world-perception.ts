@@ -70,7 +70,11 @@ export interface PerceptionStorePort {
     to: bigint,
     perceptions: readonly RecordedPerception[],
   ): Promise<"recorded" | "moved">;
-  /** The stored revisions of the named beliefs on the scope's timeline, from 1 ascending. */
+  /**
+   * The latest stored revision of each named belief on the scope's timeline. The batch's episodes are
+   * written in its own transaction, so no stored revision cites one: a pass that wrote one also moved
+   * the cursor past the batch, whose record then answers "moved".
+   */
   beliefHistory(
     authorization: RuntimeAuthorizationContext,
     scope: WorldPartitionScope,

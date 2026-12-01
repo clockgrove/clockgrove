@@ -3458,19 +3458,23 @@ BEGIN
      'authority:command-public');
 
   FOR attempt IN SELECT * FROM (VALUES
-    ('another principal', 'principal-a', 'belief-revision-new', 1, 'same', 'insufficient_privilege'),
-    ('earlier transaction revision', 'system:world:world-a', 'belief-revision:' || repeat('a', 64), 1, 'seeded', 'insufficient_privilege'),
-    ('payload differs', 'system:world:world-a', 'belief-revision-new', 1, 'forged', 'insufficient_privilege'),
-    ('revision differs', 'system:world:world-a', 'belief-revision-new', 2, 'same', 'insufficient_privilege'),
-    ('foreign revision belief', 'system:world:world-a', 'belief-revision-a-2', 1, 'same', 'insufficient_privilege')
-  ) AS t (label, principal, revision_event, revision, payload_kind, expected) LOOP
+    ('another principal', 'principal-a', 'belief-revision-new', 1, 'same', 6000, 'active'),
+    ('earlier transaction revision', 'system:world:world-a', 'belief-revision:' || repeat('a', 64), 1, 'seeded', 7500, 'active'),
+    ('payload differs', 'system:world:world-a', 'belief-revision-new', 1, 'forged', 6000, 'active'),
+    ('revision differs', 'system:world:world-a', 'belief-revision-new', 2, 'same', 6000, 'active'),
+    ('foreign revision belief', 'system:world:world-a', 'belief-revision-a-2', 1, 'same', 6000, 'active'),
+    -- The ranked columns must equal the cited payload: the decision read filters on status and orders
+    -- by confidence.
+    ('confidence column differs', 'system:world:world-a', 'belief-revision-new', 1, 'same', 10000, 'active'),
+    ('status column differs', 'system:world:world-a', 'belief-revision-new', 1, 'same', 6000, 'contradicted')
+  ) AS t (label, principal, revision_event, revision, payload_kind, confidence, status) LOOP
     PERFORM pg_temp.act_as('tenant-a', attempt.principal, full_ceiling);
     BEGIN
       INSERT INTO clockgrove.actor_beliefs (tenant_id, world_id, timeline_id, actor_id, belief_id, revision,
         revision_event_id, confidence, status, payload, principal_id)
       VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a',
         CASE attempt.payload_kind WHEN 'seeded' THEN belief_a ELSE belief_new END,
-        attempt.revision, attempt.revision_event, 6000, 'active',
+        attempt.revision, attempt.revision_event, attempt.confidence, attempt.status,
         CASE attempt.payload_kind
           WHEN 'seeded' THEN seeded
           WHEN 'forged' THEN body || jsonb_build_object('beliefId', belief_new, 'confidence', 10000)
@@ -3522,6 +3526,29 @@ BEGIN
     RAISE EXCEPTION 'actor belief key changed' USING ERRCODE = 'XX999';
   EXCEPTION WHEN SQLSTATE 'CG006' THEN NULL;
   END;
+  -- A move to a third revision this transaction records keeps the ranked columns equal to that
+  -- revision's payload: the decision read filters on status and orders by confidence.
+  INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
+    event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
+    principal_id, command_id, authority_decision_id)
+  VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 6, 'belief-revision-a-3', 'BeliefRevised', 2, 4,
+    'private_cognition', revised || jsonb_build_object('revision', 3, 'confidence', 4000,
+      'status', 'weakened', 'previousRevisionId', 'belief-revision-a-2', 'episodeId', 'episode-new-3'),
+    'hash-a-3', 'system:world:world-a', 'command-public', 'authority:command-public');
+  FOR attempt IN SELECT * FROM (VALUES
+    ('confidence column differs', 10000, 'weakened'),
+    ('status column differs', 4000, 'active')
+  ) AS t (label, confidence, status) LOOP
+    BEGIN
+      UPDATE clockgrove.actor_beliefs
+         SET revision = 3, revision_event_id = 'belief-revision-a-3', confidence = attempt.confidence,
+             status = attempt.status,
+             payload = (SELECT payload FROM clockgrove.cognitive_events WHERE event_id = 'belief-revision-a-3')
+       WHERE belief_id = belief_a;
+      RAISE EXCEPTION 'actor belief moved with a forged column: %', attempt.label USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
   -- A forward move that names no revision of this transaction is refused.
   BEGIN
     UPDATE clockgrove.actor_beliefs SET revision = 3 WHERE belief_id = belief_a;
