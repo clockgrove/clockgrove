@@ -29,7 +29,10 @@ material and debit a finite absorption quota; see [finite boundary trips](contai
 food and water totals, against the command's journal events. An unjournaled movement, kind swap
 or increase is refused at the affected `state.entities[i].resource.quantity` path. The ecology
 invariant additionally checks weather quantities and plant yields against their declared policy.
-A globally balanced but unsupported event cannot authorize new material.
+A globally balanced but unsupported event cannot authorize new material. The check is also exported as two
+pure pieces, `addResourceQuantityChanges` (what journaled events changed, per kind and per holder)
+and `checkResourceQuantityConservation` (the verdict from an initial to a final state), so the
+simulator can apply the same verdict to a whole summarised run.
 
 `resource.offer` is retained in the command catalogue for a stable refusal, but cannot mint food
 or water. `object.create` may create an empty holder; positive resource inventory is refused.

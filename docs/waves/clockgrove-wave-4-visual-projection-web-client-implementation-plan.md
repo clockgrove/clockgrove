@@ -597,7 +597,7 @@ pnpm qualify:wave4:staging
 Amended (2026-11-09, issue 23): local qualification uses only the shell and
 `fixture/reference`. The WebGPU and forced WebGL2 living-hall browser journey
 (`tests/e2e/living-hall.journey.browser.test.mjs`) drives these steps through the
-local runtime and PostgreSQL; the scenario matrix names their markers:
+local runtime and PostgreSQL; the scenario matrix cites their tests by full name:
 
 | Row | Browser step |
 | --- | --- |

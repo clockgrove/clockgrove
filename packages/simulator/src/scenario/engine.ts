@@ -15,13 +15,18 @@ import {
   worldEventRole,
 } from "@clockgrove/domain";
 import {
+  addResourceQuantityChanges,
   canonicalBytes,
+  checkResourceQuantityConservation,
   checkWorldTransitionInvariants,
   createDeterministicIdSource,
   dispatchWorldDecision,
+  emptyResourceQuantityChanges,
   evaluateRules,
   executeWorldKernel,
   PERCEIVABLE_EVENT_TYPES,
+  RESOURCE_CONSERVATION_INVARIANT,
+  RESOURCE_CONSERVATION_VERSION,
   resolveAudience,
   restoreNamedRandomState,
   type ScheduledItem,
@@ -41,6 +46,21 @@ import type { CapabilityVia, ScenarioDocument, ScenarioStep } from "./document.j
 import { SCENARIO_LIMITS } from "./document.js";
 import { DigestStream, ResourceLedger, SubjectTable } from "./summary.js";
 import { clonePlain, compareText, isOneOf, isRecord, plain, type Rec, refuse } from "./support.js";
+
+/**
+ * World event types whose vocabulary-declared actor is the object that was moved or given, not the
+ * one that moved or gave it: a body put into, removed from or transferred between containers, its
+ * location changing with them, a resource taken from it. `summary.causes` credits these to their
+ * attribution's effective actor and payload `actorId` only, so a dead body acted upon is not acting.
+ * Any other type, a new or pack-declared one included, is credited to its declared actor.
+ */
+const MOVED_OBJECT_TYPES: ReadonlySet<string> = new Set([
+  "containment.put",
+  "containment.removed",
+  "containment.transferred",
+  "location.changed",
+  "resource.transferred",
+]);
 
 export type Sha256 = (bytes: Uint8Array) => Promise<string>;
 
@@ -243,6 +263,8 @@ export async function executePlan(
   const subjects = new SubjectTable();
   const causes = new SubjectTable();
   const ledger = new ResourceLedger(seed.state);
+  // The kernel's own resource accounting over the whole run, checked once against the final state.
+  const conservation = emptyResourceQuantityChanges();
   let replayState: WorldState | undefined = seed.state;
   let replayFailure: string | null = null;
   let schedulePeak = scheduleItems(schedules).length;
@@ -566,6 +588,7 @@ export async function executePlan(
     schedules = result.schedules;
     random = result.updatedRandomState;
 
+    if (summarised) addResourceQuantityChanges(conservation, result.events);
     for (const event of result.events) {
       if (!summarised) rawEvents.push(event);
       const type = event.type;
@@ -588,6 +611,10 @@ export async function executePlan(
       const payload: unknown = event.payload;
       const named = isRecord(payload) ? payload.actorId : undefined;
       if (typeof named === "string") acting.add(named);
+      // The world vocabulary's declared performer: a mover, an eater, a conceiving parent. A type
+      // whose declared actor is the object moved or given is credited to its attribution alone.
+      const declared = MOVED_OBJECT_TYPES.has(type) ? null : worldEventRole(event, "actor");
+      if (declared !== null) acting.add(declared);
       for (const actorId of acting) causes.add(actorId, type, event.simulationTime);
       for (const entry of counted) if (eventMatches(entry.assertion, record)) entry.observed += 1;
       for (const view of views) {
@@ -914,6 +941,10 @@ export async function executePlan(
         subjects: subjects.toRecords(),
         causes: causes.toRecords("actorId"),
         resources: ledger.toRecords(),
+        conservation: {
+          check: `${RESOURCE_CONSERVATION_INVARIANT}@${RESOURCE_CONSERVATION_VERSION}`,
+          violation: checkResourceQuantityConservation(seed.state, state, conservation) ?? null,
+        },
         schedulePeak,
         scheduleDuplicateIds,
         undispatchedDecisions,
