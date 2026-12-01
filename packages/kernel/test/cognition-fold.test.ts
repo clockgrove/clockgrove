@@ -4,9 +4,12 @@ import { describe, expect, it } from "vitest";
 import {
   type BeliefPolicy,
   DEFAULT_BELIEF_POLICY,
+  DEFAULT_RELATIONSHIP_POLICY,
   episodeIdOf,
   foldWorldCognition,
   type PerceptionSourceEvent,
+  perceiveWorldCognition,
+  reviseWorldRelationships,
   type WorldPerceptionPolicy,
   worldLearnedCognition,
   worldPerceptions,
@@ -33,9 +36,24 @@ const PERCEPTION: WorldPerceptionPolicy = {
 };
 const SCOPE = { worldId: "world-a", timelineId: "timeline-main" };
 
-async function meals(): Promise<{ state: WorldState; events: PerceptionSourceEvent[] }> {
+async function meals(
+  consumer = KEEPER,
+): Promise<{ state: WorldState; events: PerceptionSourceEvent[] }> {
+  const seeking = { kind: "seek-food", targetObjectId: "dish" as ObjectId } as const;
+  const needs = {
+    hunger: 5000,
+    wetness: 0,
+    integratedAt: 0n,
+    hungerRemainder: 0n,
+    wetnessRemainder: 0n,
+  };
   const input = await spatialFixture([
-    mover(KEEPER, [4000n, 0n]),
+    mover(
+      KEEPER,
+      [4000n, 0n],
+      consumer === KEEPER ? {} : ({ needs, selectedAction: seeking } as never),
+    ),
+    ...(consumer === KEEPER ? [] : [mover(consumer, [4050n, 0n])]),
     mover("dish", [4100n, 0n], { resource: { kind: "food", quantity: 2 } }),
   ]);
   const state = input.partition.state;
@@ -56,7 +74,7 @@ async function meals(): Promise<{ state: WorldState; events: PerceptionSourceEve
         objectId: "dish" as ObjectId,
         kind: "food",
         quantity: 1,
-        consumerId: KEEPER as ObjectId,
+        consumerId: consumer as ObjectId,
       },
     } as HistoricWorldEvent,
   });
@@ -129,6 +147,47 @@ describe("foldWorldCognition", () => {
     const folded = foldWorldCognition(state, events, PERCEPTION, beliefs(off));
     expect(folded.revisions).toEqual([]);
     expect(folded.perceptions).toEqual(worldPerceptions(state, events, PERCEPTION));
+  });
+});
+
+describe("the two-step relationship path", () => {
+  it("perceives with seekingFood and revises as foldWorldCognition does, each under its command", async () => {
+    const { state, events } = await meals("bob");
+    const fold = {
+      policy: DEFAULT_RELATIONSHIP_POLICY,
+      scope: SCOPE,
+      history: [],
+      // Two decay intervals after the second meal.
+      decayUntil: Number(state.simulationTime) + 2000 + 2 * 604800000,
+      decayCommandId: "command-clock",
+    };
+    const folded = foldWorldCognition(
+      state,
+      events,
+      PERCEPTION,
+      beliefs(DEFAULT_BELIEF_POLICY),
+      fold,
+    );
+    // The keeper sees bob eat the dish it is seeking: harm forms fear, then fear decays.
+    const summary = folded.relationships.map(({ commandId, draft }) => [
+      commandId,
+      (draft.payload as { type: string }).type,
+      (draft.payload as { magnitude: number }).magnitude,
+    ]);
+    expect(summary).toEqual([
+      ["command-meal-1", "fear", 1500],
+      ["command-meal-2", "fear", 3000],
+      ["command-clock", "fear", 2500],
+      ["command-clock", "fear", 2000],
+    ]);
+
+    const perceived = perceiveWorldCognition(state, events, PERCEPTION, { seekingFood: true });
+    expect(perceived.perceptions.some(({ seekingFood }) => seekingFood === "dish")).toBe(true);
+    expect(reviseWorldRelationships(perceived.perceptions, fold)).toEqual(folded.relationships);
+    // Perceived without it, no harm could be read: refused rather than silently none.
+    const bare = perceiveWorldCognition(state, events, PERCEPTION).perceptions;
+    expect(bare.some(({ seekingFood }) => seekingFood !== undefined)).toBe(false);
+    expect(() => reviseWorldRelationships(bare, fold)).toThrow("seekingFood");
   });
 });
 

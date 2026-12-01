@@ -94,6 +94,19 @@ export class BeliefRouteError extends Error {
 }
 
 /**
+ * A `RelationshipRevised` sent to either writer of `clockgrove.cognitive_events`, the generic append
+ * or the perception pass (`PostgreSqlPerceptionStore.record`): relationships have no writer yet; the
+ * storage Objective decides their native owner (`packages/kernel/docs/relationships.md`).
+ */
+export class RelationshipRouteError extends Error {
+  readonly code = "relationship-route";
+  constructor() {
+    super("relationship revisions have no writer yet");
+    this.name = "RelationshipRouteError";
+  }
+}
+
+/**
  * The private cognitive journal over `clockgrove.cognitive_events` (migration 0088): append-only
  * streams per actor, written and read under RLS in the caller's authorized transaction. Only opaque
  * IDs leave this class; payloads are never logged.
@@ -106,7 +119,8 @@ export class PostgreSqlCognitiveJournal {
    * transaction. A version-2 `EpisodeRecorded` is refused here (`EpisodeRefusedError`, code
    * `episode-route`): an episode is written only through `PostgreSqlPerceptionStore`, which validates
    * it against the perceptions its actor holds and links a repeated experience to the first. A
-   * `BeliefRevised` of any version is refused too (`BeliefRouteError`).
+   * `BeliefRevised` of any version is refused too (`BeliefRouteError`), and so is a
+   * `RelationshipRevised` (`RelationshipRouteError`).
    */
   async append(
     authorization: RuntimeAuthorizationContext,
@@ -123,6 +137,8 @@ export class PostgreSqlCognitiveJournal {
     )
       throw new EpisodeRefusedError("episode-route");
     if (drafts.some((draft) => draft.type === "BeliefRevised")) throw new BeliefRouteError();
+    if (drafts.some((draft) => draft.type === "RelationshipRevised"))
+      throw new RelationshipRouteError();
     verifyCognitiveEvents(drafts, JOURNAL_EVENT_REGISTRY);
     return withClientTransaction(this.client, { authorization }, async () => {
       const appended: AppendedCognitiveEvent[] = [];

@@ -28,6 +28,9 @@ export const EPISODE_RECORDED_SCHEMA_VERSION = 2;
 /** `BeliefRevised` carries a body from version 2. */
 export const BELIEF_REVISED_SCHEMA_VERSION = 2;
 
+/** `RelationshipRevised` is registered at version 1, with its body (`docs/protocols/cognitive-events.md`). */
+export const RELATIONSHIP_REVISED_SCHEMA_VERSION = 1;
+
 /** The privacy class of every cognitive event. */
 export const COGNITIVE_PRIVACY_CLASS = "private_cognition" satisfies PrivacyCategory;
 
@@ -37,6 +40,7 @@ export const COGNITIVE_EVENT_SUBJECTS = Object.freeze({
   EpisodeRecorded: "episodeId",
   EvidenceReferenced: "evidenceId",
   PerceptionRecorded: "perceptionId",
+  RelationshipRevised: "relationshipId",
 } as const);
 
 export type CognitiveEventType = keyof typeof COGNITIVE_EVENT_SUBJECTS;
@@ -50,6 +54,7 @@ export function cognitiveEventSchemaVersion(type: CognitiveEventType): number {
   if (type === "PerceptionRecorded") return PERCEPTION_RECORDED_SCHEMA_VERSION;
   if (type === "EpisodeRecorded") return EPISODE_RECORDED_SCHEMA_VERSION;
   if (type === "BeliefRevised") return BELIEF_REVISED_SCHEMA_VERSION;
+  if (type === "RelationshipRevised") return RELATIONSHIP_REVISED_SCHEMA_VERSION;
   return COGNITIVE_EVENT_SCHEMA_VERSION;
 }
 
@@ -447,13 +452,176 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
   });
 }
 
+/** The closed list of subjective relationship types; a new type is a contract change. */
+export const RELATIONSHIP_TYPES = ["trust", "affection", "familiarity", "fear"] as const;
+export type RelationshipType = (typeof RELATIONSHIP_TYPES)[number];
+
+/** The kinds of experience the relationship policy reads as evidence. */
+export const RELATIONSHIP_EVIDENCE_KINDS = ["presence", "harm"] as const;
+export type RelationshipEvidenceKind = (typeof RELATIONSHIP_EVIDENCE_KINDS)[number];
+
+/** Why a relationship was revised: an experience of the owner's, or time without one. */
+export const RELATIONSHIP_CAUSES = ["evidence", "decay"] as const;
+export type RelationshipCause = (typeof RELATIONSHIP_CAUSES)[number];
+
+/** A relationship ID: `relationship:` and a lowercase SHA-256 hex digest. */
+export const RELATIONSHIP_ID_PATTERN = /^relationship:[0-9a-f]{64}$/;
+/** A relationship revision's event ID: `relationship-revision:` and a lowercase SHA-256 hex digest. */
+export const RELATIONSHIP_REVISION_ID_PATTERN = /^relationship-revision:[0-9a-f]{64}$/;
+
+/** The owner's own perception a revision rests on, and the perceived journal event. */
+export interface RelationshipEvidenceCitation {
+  readonly kind: RelationshipEvidenceKind;
+  /** A provenance source of kind `perception`. */
+  readonly perceptionId: string;
+  /** A provenance source of kind `event`. */
+  readonly sourceEventId: string;
+}
+
+/**
+ * The version-1 payload of `RelationshipRevised`: one revision of one actor's subjective edge toward
+ * another. It says nothing about the edge in the other direction.
+ */
+export interface RelationshipRevisedPayload {
+  /** `relationship:` and the SHA-256 of the canonical `[worldId, fromActorId, toActorId, type]`. */
+  readonly relationshipId: string;
+  /** Owned by `fromActorId`. */
+  readonly provenance: CognitiveProvenance;
+  readonly fromActorId: string;
+  /** Never `fromActorId`. */
+  readonly toActorId: string;
+  readonly type: RelationshipType;
+  /** Basis points, 0 to 10000. */
+  readonly magnitude: number;
+  /**
+   * From 1; the revision's event ID is `relationship-revision:` and the SHA-256 of the canonical
+   * `[relationshipId, timelineId, revision]`.
+   */
+  readonly revision: number;
+  /** `null` at revision 1, else the previous revision's event ID. */
+  readonly previousRevisionId: string | null;
+  /** Revision 1 is always `evidence`: decay never forms an edge. */
+  readonly cause: RelationshipCause;
+  /** The experience behind an `evidence` revision; `null` for `decay`. */
+  readonly evidence: RelationshipEvidenceCitation | null;
+  /** The time of the edge's latest evidence; equal to `simulationTime` for an `evidence` revision. */
+  readonly reinforcedAt: number;
+  readonly simulationTime: number;
+}
+
+/** Decodes a version-1 `RelationshipRevised` payload; any breach throws `ContractDecodeError`. */
+export function decodeRelationshipRevised(
+  payload: unknown,
+  path = "payload",
+): RelationshipRevisedPayload {
+  const input = record(payload, path);
+  exactKeys(
+    input,
+    [
+      "relationshipId",
+      "provenance",
+      "fromActorId",
+      "toActorId",
+      "type",
+      "magnitude",
+      "revision",
+      "previousRevisionId",
+      "cause",
+      "evidence",
+      "reinforcedAt",
+      "simulationTime",
+    ],
+    [],
+    path,
+  );
+  const relationshipId = string(input.relationshipId, `${path}.relationshipId`);
+  if (!RELATIONSHIP_ID_PATTERN.test(relationshipId))
+    throw new ContractDecodeError(`${path}.relationshipId`, "expected a relationship: ID");
+  const provenance = decodeCognitiveProvenance(input.provenance, `${path}.provenance`);
+  const fromActorId = string(input.fromActorId, `${path}.fromActorId`);
+  if (fromActorId !== provenance.ownerActorId)
+    throw new ContractDecodeError(`${path}.fromActorId`, "expected the provenance owner");
+  const toActorId = string(input.toActorId, `${path}.toActorId`);
+  if (toActorId === fromActorId)
+    throw new ContractDecodeError(`${path}.toActorId`, "expected another actor");
+  const magnitude = nonNegativeInteger(input.magnitude, `${path}.magnitude`);
+  if (magnitude > 10000)
+    throw new ContractDecodeError(`${path}.magnitude`, "expected at most 10000 basis points");
+  const revision = nonNegativeInteger(input.revision, `${path}.revision`);
+  if (revision < 1) throw new ContractDecodeError(`${path}.revision`, "expected at least 1");
+  const previousRevisionId = input.previousRevisionId;
+  if (
+    revision === 1
+      ? previousRevisionId !== null
+      : typeof previousRevisionId !== "string" ||
+        !RELATIONSHIP_REVISION_ID_PATTERN.test(previousRevisionId)
+  )
+    throw new ContractDecodeError(
+      `${path}.previousRevisionId`,
+      revision === 1
+        ? "expected null"
+        : "expected the previous revision's relationship-revision: ID",
+    );
+  const cause = literal(input.cause, RELATIONSHIP_CAUSES, `${path}.cause`);
+  if (revision === 1 && cause !== "evidence")
+    throw new ContractDecodeError(`${path}.cause`, "expected evidence at revision 1");
+  const simulationTime = nonNegativeInteger(input.simulationTime, `${path}.simulationTime`);
+  const reinforcedAt = nonNegativeInteger(input.reinforcedAt, `${path}.reinforcedAt`);
+  if (cause === "evidence" ? reinforcedAt !== simulationTime : reinforcedAt >= simulationTime)
+    throw new ContractDecodeError(
+      `${path}.reinforcedAt`,
+      cause === "evidence" ? "expected the simulation time" : "expected an earlier time",
+    );
+  let evidence: RelationshipEvidenceCitation | null = null;
+  if (cause === "decay") {
+    if (input.evidence !== null) throw new ContractDecodeError(`${path}.evidence`, "expected null");
+  } else {
+    const cited = record(input.evidence, `${path}.evidence`);
+    exactKeys(cited, ["kind", "perceptionId", "sourceEventId"], [], `${path}.evidence`);
+    const cites = (kind: CognitiveSource["kind"], id: string) =>
+      provenance.sources.some((source) => source.kind === kind && source.id === id);
+    const perceptionId = string(cited.perceptionId, `${path}.evidence.perceptionId`);
+    if (!cites("perception", perceptionId))
+      throw new ContractDecodeError(
+        `${path}.evidence.perceptionId`,
+        "expected a perception provenance source",
+      );
+    const sourceEventId = string(cited.sourceEventId, `${path}.evidence.sourceEventId`);
+    if (!cites("event", sourceEventId))
+      throw new ContractDecodeError(
+        `${path}.evidence.sourceEventId`,
+        "expected an event provenance source",
+      );
+    evidence = freeze({
+      kind: literal(cited.kind, RELATIONSHIP_EVIDENCE_KINDS, `${path}.evidence.kind`),
+      perceptionId,
+      sourceEventId,
+    });
+  }
+  return freeze({
+    relationshipId,
+    provenance,
+    fromActorId,
+    toActorId,
+    type: literal(input.type, RELATIONSHIP_TYPES, `${path}.type`),
+    magnitude,
+    revision,
+    previousRevisionId: previousRevisionId as string | null,
+    cause,
+    evidence,
+    reinforcedAt,
+    simulationTime,
+  });
+}
+
 export type CognitiveEventProblem = "cognitive-privacy-class" | "cognitive-provenance-missing";
 
 /**
  * The first contract rule a cognitive event breaks, or `undefined`: its class must be
  * `private_cognition`, and its payload must carry the type's subject ID and decodable provenance
  * owned by `actorId`. A version-2 `PerceptionRecorded`, `EpisodeRecorded` or `BeliefRevised` must
- * also decode as its body; a version-1 `BeliefRevised` needs only the subject and provenance.
+ * also decode as its body, as must a version-1 `RelationshipRevised`; a version-1 `BeliefRevised`
+ * needs only the subject and provenance.
  */
 export function cognitiveEventProblem(event: {
   readonly type: CognitiveEventType;
@@ -478,6 +646,11 @@ export function cognitiveEventProblem(event: {
       decodeEpisodeRecorded(payload);
     if (event.type === "BeliefRevised" && event.schemaVersion === BELIEF_REVISED_SCHEMA_VERSION)
       decodeBeliefRevised(payload);
+    if (
+      event.type === "RelationshipRevised" &&
+      event.schemaVersion === RELATIONSHIP_REVISED_SCHEMA_VERSION
+    )
+      decodeRelationshipRevised(payload);
   } catch (error) {
     if (error instanceof ContractDecodeError) return "cognitive-provenance-missing";
     throw error;

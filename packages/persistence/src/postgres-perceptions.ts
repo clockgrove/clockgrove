@@ -7,6 +7,7 @@ import {
 } from "@clockgrove/application";
 import type { BeliefRevisedPayload, CognitiveEventDraft } from "@clockgrove/contracts";
 
+import { RelationshipRouteError } from "./postgres-cognitive-journal.js";
 import { asWorldOwner } from "./postgres-partition-cognition.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
@@ -114,6 +115,8 @@ export class PostgreSqlPerceptionStore {
    * perception formed once, after the episode validator admits it (`EpisodeRefusedError` otherwise,
    * with nothing committed), and each belief revision once with its belief's current-belief row
    * (`clockgrove.actor_beliefs`, migration 0095); moves the cursor to `to` and answers "recorded".
+   * A `RelationshipRevised` is refused before any transaction (`RelationshipRouteError`): relationships
+   * have no writer yet.
    */
   async record(
     authorization: RuntimeAuthorizationContext,
@@ -123,6 +126,8 @@ export class PostgreSqlPerceptionStore {
     perceptions: readonly RecordedPerceptionRow[],
   ): Promise<"recorded" | "moved"> {
     if (to < from) throw new RangeError("the perception cursor does not move backward");
+    if (perceptions.some((row) => row.draft.type === "RelationshipRevised"))
+      throw new RelationshipRouteError();
     verifyCognitiveEvents(
       perceptions.map((row) => row.draft),
       JOURNAL_EVENT_REGISTRY,

@@ -1,0 +1,443 @@
+// Issue 531: the WorldChangeset contract, through the domain's public validator, against pinned goldens.
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { CHANGESET_FIELDS } from "@clockgrove/contracts";
+import { describe, expect, it } from "vitest";
+import {
+  canonicalSerialize,
+  createWorldState,
+  validateWorldChangeset,
+  validateWorldState,
+} from "../../src/index.js";
+import * as f from "./fixtures.js";
+
+const render = (value: unknown) =>
+  `${JSON.stringify(value, (_, v) => (typeof v === "bigint" ? `${v}n` : v), 2)}\n`;
+
+const codes = (value: unknown) => {
+  const result = validateWorldChangeset(value, f.input);
+  return result.status === "refused" ? result.refusals.map((r) => [r.code, r.path]) : result.status;
+};
+
+function allFrozen(value: unknown, path = "result"): string[] {
+  if (typeof value !== "object" || value === null) return [];
+  return [
+    ...(Object.isFrozen(value) ? [] : [path]),
+    ...Object.keys(value).flatMap((k) =>
+      allFrozen((value as Record<string, unknown>)[k], `${path}.${k}`),
+    ),
+  ];
+}
+
+function golden(name: string, value: unknown): void {
+  const file = new URL(`../goldens/changesets/${name}.json`, import.meta.url);
+  if (process.env["UPDATE_GOLDENS"] === "1") writeFileSync(file, render(value));
+  expect(render(value)).toBe(readFileSync(file, "utf8"));
+}
+
+describe("WorldChangeset v1", () => {
+  it.each([
+    ["add-pond", f.addPond, "applicable"],
+    ["street-safety", f.streetSafety, "applicable"],
+    ["move-occupied-den", f.moveOccupiedDen, "refused"],
+    ["move-den-carrying", f.moveDenCarrying, "applicable"],
+    ["successor-unanswered", f.successorUnanswered, "needs_answers"],
+    ["successor-answered", f.successorAnswered, "applicable"],
+    ["mutual-rules", f.mutualRules, "refused"],
+  ])("%s validates as pinned", (name, changeset, status) => {
+    const result = validateWorldChangeset(changeset, f.input);
+    expect(result.status).toBe(status);
+    expect(allFrozen(result)).toEqual([]);
+    golden(name, result);
+  });
+
+  it("refuses each forbidden field, prompt rule, credential and stale base at its path", () => {
+    const result = validateWorldChangeset(f.hostile, f.input);
+    expect(result.status === "refused" && result.refusals.map((r) => [r.code, r.path])).toEqual([
+      ["forbidden_content", "changeset.operations[1].value.sql"],
+      ["credential", "changeset.operations[2].apiKey"],
+      ["unknown_field", "changeset.extra"],
+      ["prompt_rule", "changeset.operations[0].rule"],
+      ["base_mismatch", "changeset.base.heads"],
+    ]);
+  });
+
+  it("refuses more than 256 operations and more than 256 KiB", () => {
+    const op = f.moveDenCarrying.operations[0]!;
+    const many = { ...f.moveDenCarrying, operations: Array.from({ length: 257 }, () => op) };
+    const value = "x".repeat(256 * 1024);
+    const bigger = {
+      ...f.addPond,
+      operations: [...f.addPond.operations, { ...f.hostile.operations[1], opId: "op-5", value }],
+    };
+    expect(validateWorldChangeset(many, f.input)).toMatchObject({
+      refusals: [{ code: "too_many_operations", path: "changeset.operations" }],
+    });
+    expect(validateWorldChangeset(bigger, f.input)).toMatchObject({
+      refusals: [{ code: "too_large", path: "changeset" }],
+    });
+  });
+
+  it("is deterministic: same bytes twice and for any authored operation order", () => {
+    const once = validateWorldChangeset(f.addPond, f.input);
+    const reordered = { ...f.addPond, operations: [...f.addPond.operations].reverse() };
+    expect(canonicalSerialize(validateWorldChangeset(f.addPond, f.input))).toBe(
+      canonicalSerialize(once),
+    );
+    expect(canonicalSerialize(validateWorldChangeset(reordered, f.input))).toBe(
+      canonicalSerialize(once),
+    );
+    // The hash is SHA-256 of the normalized form, checked with an independent SHA-256.
+    if (once.status !== "applicable") throw new Error("expected applicable");
+    const bytes = canonicalSerialize({ schemaVersion: 1, changeset: once.changeset });
+    expect(once.changesetHash).toBe(`sha256:${createHash("sha256").update(bytes).digest("hex")}`);
+  });
+
+  it("refuses a free-text answer and validating against a moved head gives base_mismatch", () => {
+    const freeText = {
+      ...f.successorAnswered,
+      questions: [{ ...f.successorAnswered.questions[0]!, answer: "only future deaths" }],
+    };
+    expect(validateWorldChangeset(freeText, f.input)).toMatchObject({
+      refusals: [{ code: "question_free_text", path: "changeset.questions[0].answer" }],
+    });
+    const moved = {
+      ...f.input,
+      heads: [
+        { partitionId: "partition-a", revision: 41n },
+        { partitionId: "partition-b", revision: 8n },
+      ],
+    };
+    expect(validateWorldChangeset(f.successorAnswered, moved)).toMatchObject({
+      refusals: [{ code: "base_mismatch", path: "changeset.base.heads" }],
+    });
+  });
+
+  it("validates against a base the domain itself accepts", () => {
+    expect(() => validateWorldState(f.world)).not.toThrow();
+    expect([...CHANGESET_FIELDS].sort()).toEqual(Object.keys(f.addPond).sort());
+  });
+
+  const one = (op: Record<string, unknown>) => ({
+    ...f.moveOccupiedDen,
+    operations: [{ opId: "op-1", ...op }],
+  });
+
+  it("relocates an entity only through move: update, remove and create need occupancy too", () => {
+    const den = {
+      action: "update",
+      target: "entity",
+      id: { id: "den-1" },
+      archetypeId: "pack.den@1",
+    };
+    expect(codes(one({ ...den, spaceId: { id: "hollow" }, locationId: null }))).toEqual([
+      ["placement_by_update", "changeset.operations[0].spaceId"],
+    ]);
+    const elder = { ...den, id: { id: "elder-1" }, archetypeId: "pack.fox@1" };
+    expect(
+      codes(
+        one({
+          ...elder,
+          spaceId: { id: "meadow" },
+          locationId: { id: "den-1" },
+        }),
+      ),
+    ).toEqual([["placement_by_update", "changeset.operations[0].locationId"]]);
+    expect(codes(one({ action: "remove", target: "entity", id: { id: "den-1" } }))).toEqual([
+      ["still_referenced", "changeset.operations[0].id"],
+    ]);
+    expect(
+      codes(
+        one({
+          action: "create",
+          target: "entity",
+          id: "fox-2",
+          symbol: null,
+          archetypeId: "pack.fox@1",
+          spaceId: { id: "meadow" },
+          locationId: { id: "den-1" },
+        }),
+      ),
+    ).toEqual([["occupancy_required", "changeset.operations[0].locationId"]]);
+  });
+
+  it("counts occupancy the changeset itself creates", () => {
+    const created = {
+      ...f.moveOccupiedDen,
+      operations: [
+        {
+          opId: "op-1",
+          action: "create",
+          target: "entity",
+          id: "den-2",
+          symbol: null,
+          archetypeId: "pack.den@1",
+          spaceId: { id: "meadow" },
+          locationId: null,
+        },
+        {
+          opId: "op-2",
+          action: "create",
+          target: "entity",
+          id: "fox-2",
+          symbol: null,
+          archetypeId: "pack.fox@1",
+          spaceId: { id: "meadow" },
+          locationId: { id: "den-2" },
+        },
+        {
+          opId: "op-3",
+          action: "move",
+          entityId: { id: "den-2" },
+          toSpaceId: { id: "hollow" },
+          toLocationId: null,
+          occupancy: null,
+        },
+      ],
+    };
+    expect(codes(created)).toEqual([["occupancy_required", "changeset.operations[2].occupancy"]]);
+  });
+
+  it("refuses a reference to what the changeset removes and a removal still named", () => {
+    const remove = (target: string, id: string) => ({
+      opId: "op-9",
+      action: "remove",
+      target,
+      id: { id },
+    });
+    const moveElder = {
+      opId: "op-1",
+      action: "move",
+      entityId: { id: "elder-1" },
+      toSpaceId: { id: "meadow" },
+      toLocationId: { id: "den-1" },
+      occupancy: "evict",
+    };
+    const fox = {
+      opId: "op-2",
+      action: "remove",
+      target: "entity",
+      id: { id: "fox-1" },
+    };
+    expect(
+      codes({
+        ...f.moveOccupiedDen,
+        operations: [moveElder, fox, remove("entity", "den-1")],
+      }),
+    ).toEqual([["removed_reference", "changeset.operations[0].toLocationId"]]);
+    expect(
+      codes({
+        ...f.moveOccupiedDen,
+        requiredGrants: [{ grant: "world.author.spaces" }],
+        operations: [remove("space", "meadow")],
+      }),
+    ).toEqual([["still_referenced", "changeset.operations[0].id"]]);
+  });
+
+  it("checks removed spaces against regions as the changeset's updates leave them", () => {
+    const regionOf = (id: string) => f.world.spatialRegions!.find((r) => r.regionId === id)!;
+    const updateMeadow = (region: unknown) => ({
+      opId: "op-1",
+      action: "update",
+      target: "space",
+      id: { id: "meadow" },
+      region,
+    });
+    const removeSpace = (id: string) => ({
+      opId: "op-2",
+      action: "remove",
+      target: "space",
+      id: { id },
+    });
+    const spaces = { ...f.moveOccupiedDen, requiredGrants: [{ grant: "world.author.spaces" }] };
+    // An update that adds a parent the same changeset removes leaves it dangling.
+    expect(
+      codes({
+        ...spaces,
+        operations: [
+          updateMeadow({ ...regionOf("meadow"), parent: { regionId: "street", version: 1 } }),
+          removeSpace("street"),
+        ],
+      }),
+    ).toEqual([["still_referenced", "changeset.operations[1].id"]]);
+    // An update that drops the parent frees it for removal.
+    const parented = {
+      ...f.input,
+      world: {
+        ...f.world,
+        spatialRegions: f.world.spatialRegions!.map((r) =>
+          r.regionId === "meadow" ? { ...r, parent: { regionId: "hollow", version: 1 } } : r,
+        ),
+      },
+    } as typeof f.input;
+    const status = (operations: unknown[]) =>
+      validateWorldChangeset({ ...spaces, operations }, parented).status;
+    expect(status([removeSpace("hollow")])).toBe("refused");
+    expect(status([updateMeadow(regionOf("meadow")), removeSpace("hollow")])).toBe("applicable");
+  });
+
+  it("defines each object at most once and checks a space's parent as the changeset leaves it", () => {
+    const regionOf = (id: string) => f.world.spatialRegions!.find((r) => r.regionId === id)!;
+    const op = (opId: string, action: string, id: string, region?: unknown) => ({
+      opId,
+      action,
+      target: "space",
+      ...(action === "create" ? { id, symbol: null } : { id: { id } }),
+      ...(region === undefined ? {} : { region }),
+    });
+    const spaces = (operations: unknown[]) =>
+      codes({
+        ...f.moveOccupiedDen,
+        requiredGrants: [{ grant: "world.author.spaces" }],
+        operations,
+      });
+    const parent = (regionId: string) => ({ regionId, version: 1 });
+    const underStreet = { ...regionOf("meadow"), parent: parent("street") };
+    // A second update, or an update or remove of what the changeset creates, is refused.
+    expect(
+      spaces([
+        op("op-1", "update", "meadow", underStreet),
+        op("op-2", "update", "meadow", regionOf("meadow")),
+        op("op-3", "remove", "street"),
+      ]),
+    ).toEqual([
+      ["duplicate_id", "changeset.operations[1].id"],
+      ["still_referenced", "changeset.operations[2].id"],
+    ]);
+    const pondRegion = { ...regionOf("hollow"), regionId: "newspace" };
+    expect(
+      spaces([
+        op("op-1", "create", "newspace", { ...pondRegion, parent: parent("street") }),
+        op("op-2", "update", "newspace", pondRegion),
+      ]),
+    ).toEqual([["duplicate_id", "changeset.operations[1].id"]]);
+    // A parent must be a region the changeset leaves, at its version, and never close a cycle.
+    expect(
+      spaces([op("op-1", "update", "meadow", { ...underStreet, parent: parent("nowhere") })]),
+    ).toEqual([["unknown_reference", "changeset.operations[0].region.parent.regionId"]]);
+    expect(
+      spaces([
+        op("op-1", "update", "meadow", {
+          ...underStreet,
+          parent: { regionId: "street", version: 2 },
+        }),
+      ]),
+    ).toEqual([["unknown_reference", "changeset.operations[0].region.parent.version"]]);
+    expect(
+      spaces([op("op-1", "update", "meadow", { ...underStreet, parent: parent("meadow") })]),
+    ).toEqual([["invalid_region", "changeset.operations[0].region.parent"]]);
+    expect(
+      spaces([
+        op("op-1", "update", "meadow", underStreet),
+        op("op-2", "update", "street", { ...regionOf("street"), parent: parent("meadow") }),
+      ]),
+    ).toEqual([
+      ["invalid_region", "changeset.operations[0].region.parent"],
+      ["invalid_region", "changeset.operations[1].region.parent"],
+    ]);
+    expect(spaces([op("op-1", "update", "meadow", underStreet)])).toBe("applicable");
+  });
+
+  it("checks removed spaces against base portals as the changeset leaves them", () => {
+    const elder = f.world.entities.find((e) => e.objectId === "elder-1")!;
+    const gate = {
+      ...elder,
+      objectId: "gate-1",
+      portal: {
+        status: "open",
+        endpoints: [
+          { kind: "region", regionId: "street" },
+          { kind: "region", regionId: "hollow" },
+        ],
+      },
+    };
+    const withGate = {
+      ...f.input,
+      world: createWorldState({ ...f.world, entities: [...f.world.entities, gate] } as never),
+    } as typeof f.input;
+    const validate = (operations: unknown[]) => {
+      const result = validateWorldChangeset(
+        { ...f.moveOccupiedDen, requiredGrants: [{ grant: "world.author.spaces" }], operations },
+        withGate,
+      );
+      return result.status === "refused"
+        ? result.refusals.map((r) => [r.code, r.path, r.message])
+        : result.status;
+    };
+    const removeHollow = { opId: "op-2", action: "remove", target: "space", id: { id: "hollow" } };
+    expect(validate([removeHollow])).toEqual([
+      ["still_referenced", "changeset.operations[0].id", "gate-1 still name it"],
+    ]);
+    const portal = (action: string) => ({
+      opId: "op-1",
+      action,
+      target: "portal",
+      id: { id: "gate-1" },
+      ...(action === "update"
+        ? { fromSpaceId: { id: "street" }, toSpaceId: { id: "meadow" } }
+        : {}),
+    });
+    expect(validate([portal("update"), removeHollow])).toBe("applicable");
+    expect(validate([portal("remove"), removeHollow])).toBe("applicable");
+  });
+
+  const withValue = (value: unknown) => ({
+    ...f.addPond,
+    operations: [...f.addPond.operations, { ...f.hostile.operations[1], opId: "op-5", value }],
+  });
+
+  it("refuses credential keys in any spelling", () => {
+    expect(
+      codes(
+        withValue({
+          accessToken: "a",
+          private_key: "b",
+          Authorization: "c",
+          level: 1,
+        }),
+      ),
+    ).toEqual([
+      ["credential", "changeset.operations[4].value.Authorization"],
+      ["credential", "changeset.operations[4].value.accessToken"],
+      ["credential", "changeset.operations[4].value.private_key"],
+    ]);
+  });
+
+  it("bounds input nesting with a typed refusal at any depth", () => {
+    for (const depth of [3_000, 20_000]) {
+      let deep: unknown = 1;
+      for (let i = 0; i < depth; i += 1) deep = [deep];
+      const result = codes({ ...f.addPond, extra: deep });
+      expect(result).toHaveLength(1);
+      expect((result as string[][])[0]![0]).toBe("out_of_range");
+    }
+  });
+
+  it("reports a non-canonical number at the bracket path", () => {
+    const seeded = f.addPond.operations.map((op) =>
+      op.action === "seed" ? { ...op, quantity: 1.5 } : op,
+    );
+    expect(codes({ ...f.addPond, operations: seeded })).toEqual([
+      ["invalid_type", "changeset.operations[0].quantity"],
+    ]);
+  });
+
+  it("keeps a __proto__ key in a component value as a key", () => {
+    const value = JSON.parse('{"level": 3, "__proto__": {"x": 1}}') as unknown;
+    const result = validateWorldChangeset(
+      {
+        ...f.addPond,
+        requiredGrants: [...f.addPond.requiredGrants],
+        operations: [...f.addPond.operations, { ...f.hostile.operations[1], opId: "op-5", value }],
+      },
+      f.input,
+    );
+    expect(result.status).toBe("applicable");
+    if (result.status === "refused") return;
+    const op = result.changeset.operations.find((o) => o.opId === "op-5") as {
+      value: object;
+    };
+    expect(Object.getPrototypeOf(op.value)).toBe(Object.prototype);
+    expect(Object.keys(op.value)).toEqual(["__proto__", "level"]);
+  });
+});
