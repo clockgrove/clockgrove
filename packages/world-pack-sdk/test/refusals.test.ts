@@ -285,6 +285,33 @@ function addBeliefPolicy({ docs, manifest }: Context, fields: Json, path = "poli
   });
 }
 
+function addRelationshipPolicy(
+  { docs, manifest }: Context,
+  fields: Json,
+  path = "policies/relationship.json",
+) {
+  const type = (cap: number, decay: number) => ({ cap, decay });
+  docs[path] = {
+    type: "clockgrove.relationship-policy",
+    schemaVersion: 1,
+    relationships: "on",
+    optOutActors: [],
+    decayIntervalMs: 604800000,
+    types: {
+      trust: type(10000, 100),
+      affection: type(10000, 100),
+      familiarity: type(10000, 250),
+      fear: type(10000, 500),
+    },
+    evidence: {
+      presence: { trust: 100, affection: 0, familiarity: 500, fear: 0 },
+      harm: { trust: -2500, affection: 0, familiarity: 0, fear: 1500 },
+    },
+    ...fields,
+  };
+  manifest.policies.push({ id: `unit.relationship${manifest.policies.length}`, version: 1, path });
+}
+
 const cases: Case[] = [
   [
     "SURFACE_BUDGET_EXCEEDED",
@@ -512,6 +539,40 @@ const cases: Case[] = [
     },
   ],
   [
+    "INVALID_POLICY",
+    "manifest.policies[2].optOutActors[0]",
+    (c) => addRelationshipPolicy(c, { optOutActors: ["unit.nobody"] }),
+  ],
+  [
+    "UNKNOWN_FIELD",
+    "manifest.policies[2].types.respect",
+    (c) => {
+      addRelationshipPolicy(c, {});
+      (c.docs["policies/relationship.json"] as Json).types.respect = { cap: 1, decay: 1 };
+    },
+  ],
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2].evidence.harm.fear",
+    (c) => {
+      addRelationshipPolicy(c, {});
+      (c.docs["policies/relationship.json"] as Json).evidence.harm.fear = 10001;
+    },
+  ],
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2].decayIntervalMs",
+    (c) => addRelationshipPolicy(c, { decayIntervalMs: 0 }),
+  ],
+  [
+    "DUPLICATE_POLICY",
+    "manifest.policies[3]",
+    (c) => {
+      addRelationshipPolicy(c, {});
+      addRelationshipPolicy(c, {}, "policies/relationship2.json");
+    },
+  ],
+  [
     "UNKNOWN_SPACE",
     "manifest.actors[0].placement.space",
     (c) => (actor(c).placement.space = { id: "unit.nowhere", version: 1 }),
@@ -574,6 +635,10 @@ describe("world pack refusals", () => {
 
   it("accepts a belief policy that opts out a declared actor", async () => {
     await built((c) => addBeliefPolicy(c, { learning: "off", optOutActors: ["unit.actor"] }));
+  });
+
+  it("accepts a relationship policy that opts out a declared actor", async () => {
+    await built((c) => addRelationshipPolicy(c, { optOutActors: ["unit.actor"] }));
   });
 
   it("accepts a placement on a region boundary", async () => {
