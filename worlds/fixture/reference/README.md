@@ -18,7 +18,11 @@ under it, walking or standing. A keeper setting out from the porch stays under i
 that boundary (`boundary-walk`'s `dawn-walk` and `rain-stop`), and one walking past is under it while it is
 within that distance, which delays its uncomfortable wetness crossing mid-walk (`walk-crossings`). The behaviour policy declares its wet-weather reflex, `shelterReflexThreshold: 9000`. The
 `favorite-snack-house` keeper's remembered snack dish is familiar, so choosing it out of view raises no
-`unperceived-target` planning request (see `cedar-growth`'s `keeper-remembered-*` assertions).
+`unperceived-target` planning request (see `cedar-growth`'s `keeper-remembered-*` assertions). Nor is the
+dependent's snack dish, which it only believes in (`expectation` 6000): under the version-2 ambiguity
+declaration, novelty means no evidence at all (`cedar-growth`'s `kit-believed-*` assertions, issue 523).
+The declaration's `score-margin` is `maxMarginBp: 0`, so only an exact tie, such as the companion's first
+choice between staying and its den, raises one.
 
 The world remembers what its actors do to it (issue 267): `policy.surfaces` declares a scratchable cedar bark,
 a fence-line path on the street buffer worn by traffic, muddy prints on the porch tracked in from the garden bed,
