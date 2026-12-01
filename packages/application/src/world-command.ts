@@ -18,7 +18,12 @@ import {
 } from "@clockgrove/contracts";
 import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import { createWorldState } from "@clockgrove/domain";
-import type { WorldKernelInput, WorldKernelOutcome, WorldSemanticEvent } from "@clockgrove/kernel";
+import type {
+  BeliefPolicy,
+  WorldKernelInput,
+  WorldKernelOutcome,
+  WorldSemanticEvent,
+} from "@clockgrove/kernel";
 import {
   canonicalBytes,
   createDeterministicIdSource,
@@ -68,7 +73,7 @@ import {
 import type { EncodedWorldContinuation, WorldContinuationRecord } from "./world-continuation.js";
 import { continuationCommandId, encodeWorldContinuation } from "./world-continuation.js";
 import type { WorldCommandPerceptions, WorldPerceptionPolicy } from "./world-perception.js";
-import { foldWorldPerceptions } from "./world-perception.js";
+import { perceiveWorldCognition } from "./world-perception.js";
 
 /**
  * The deterministic-ID stream of a world command's kernel call. It is the Wave 1 simulator's scenario
@@ -177,6 +182,15 @@ export interface WorldPerceptionSource {
     readonly worldId: WorldId;
     readonly timelineId: TimelineId;
   }): Promise<WorldPerceptionPolicy | undefined>;
+  /**
+   * The belief policy the world's declared actors learn under (`beliefPolicyOf` over the installed
+   * resources), asked only when the world declares perception. Absent: the pass revises no belief.
+   */
+  beliefPolicyFor?(scope: {
+    readonly tenantId: TenantId;
+    readonly worldId: WorldId;
+    readonly timelineId: TimelineId;
+  }): Promise<BeliefPolicy | undefined>;
 }
 
 export interface WorldCommandPorts {
@@ -333,14 +347,17 @@ async function runWorldCommand(
           timelineId: command.target.timelineId,
         })
       : undefined;
+  const worldScope = {
+    tenantId: command.target.tenantId,
+    worldId: command.target.worldId,
+    timelineId: command.target.timelineId,
+  };
   const perception =
     behavior !== undefined && ports.perception !== undefined
-      ? await ports.perception.policyFor({
-          tenantId: command.target.tenantId,
-          worldId: command.target.worldId,
-          timelineId: command.target.timelineId,
-        })
+      ? await ports.perception.policyFor(worldScope)
       : undefined;
+  const beliefs =
+    perception !== undefined ? await ports.perception?.beliefPolicyFor?.(worldScope) : undefined;
   const journalRequest: JournalExecuteRequest = {
     authorization,
     command,
@@ -362,7 +379,18 @@ async function runWorldCommand(
       return runClock(journalRequest, request.clockCommand, request.trustedWallTime(), locked);
     }
     if (behavior === undefined) throw new TypeError("a denied command never runs the kernel");
-    return runKernel(journalRequest, behavior, kernel, locked, request.runAt, perception);
+    return runKernel(
+      journalRequest,
+      behavior,
+      kernel,
+      locked,
+      request.runAt,
+      perception === undefined
+        ? undefined
+        : beliefs === undefined
+          ? { policy: perception }
+          : { policy: perception, beliefs },
+    );
   });
   return {
     commandId: command.commandId,
@@ -456,7 +484,7 @@ function runKernel(
   kernel: WorldKernel,
   locked: LockedPartitionState,
   runAt?: bigint,
-  perception?: WorldPerceptionPolicy,
+  perception?: { readonly policy: WorldPerceptionPolicy; readonly beliefs?: BeliefPolicy },
 ): WorldCommandAppend {
   if (locked.packContentHash !== behavior.contentHash) {
     throw new WorldBehaviorMismatchError(locked.packContentHash, behavior.contentHash);
@@ -616,7 +644,8 @@ function runKernel(
       ? {}
       : {
           perceptions: commandPerceptions(
-            perception,
+            perception.policy,
+            perception.beliefs,
             locked.document.state,
             result.state,
             events,
@@ -627,19 +656,21 @@ function runKernel(
 }
 
 /**
- * The perceptions of a command's events, folded from the state the kernel stepped from. A failure, or
+ * The perceptions of a command's events, folded from the state the kernel stepped from, each episode
+ * with the holder it is evidence about, for the post-commit pass to revise beliefs from. A failure, or
  * a fold that does not reach the kernel's own revision, leaves them absent: a failing cognition path
  * never refuses a physical command.
  */
 function commandPerceptions(
   policy: WorldPerceptionPolicy,
+  beliefs: BeliefPolicy | undefined,
   before: WorldState,
   after: WorldState,
   events: readonly JournalEventDraft[],
   commandId: CommandId,
 ): WorldCommandPerceptions {
   try {
-    const folded = foldWorldPerceptions(
+    const folded = perceiveWorldCognition(
       before,
       events.map((draft) => ({
         eventId: draft.eventId,
@@ -650,10 +681,11 @@ function commandPerceptions(
       })),
       policy,
     );
-    if (folded.state.revision !== after.revision) return { policy };
-    return { policy, perceptions: folded.perceptions };
+    const declared = beliefs === undefined ? { policy } : { policy, beliefs };
+    if (folded.state.revision !== after.revision) return declared;
+    return { ...declared, perceptions: folded.perceptions };
   } catch {
-    return { policy };
+    return beliefs === undefined ? { policy } : { policy, beliefs };
   }
 }
 

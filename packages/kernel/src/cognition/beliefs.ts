@@ -264,10 +264,12 @@ export interface BeliefHistoryRevision {
 /**
  * The next revision of the owner's belief that `evidence` bears on, with no model call, or undefined:
  * when learning is off for the owner, when `history` already cites the episode, or when the evidence
- * contradicts a belief not yet formed. `history` is this belief's revisions visible on the fold's
- * timeline, from 1 ascending, each with the timeline its row was written on: a branch's history may
- * start with revisions it inherits from its parent. Each `previousRevisionId` must be the event ID of
- * the revision before it, else the history is refused. `scope` is the world and timeline the fold
+ * contradicts a belief not yet formed. `history` is this belief's latest revisions visible on the
+ * fold's timeline, ascending and contiguous, each with the timeline its row was written on: from 1, or
+ * only the latest ones (a store passes just the last; its caller then knows no earlier revision cites
+ * the episode). A branch's history may start with revisions it inherits from its parent. Revision 1
+ * links to nothing, and each later `previousRevisionId` given beside the revision before it must be
+ * that revision's event ID, else the history is refused. `scope` is the world and timeline the fold
  * runs in; it scopes the belief ID and the new revision's event ID (`beliefIdOf`,
  * `beliefRevisionId`), and the new revision links to the last history revision's own event ID.
  */
@@ -288,16 +290,21 @@ export function reviseBelief(
     object: ownerActorId,
   };
   const beliefId = beliefIdOf(scope.worldId, ownerActorId, proposition);
+  const first = history[0]?.payload.revision ?? 1;
   history.forEach(({ payload: revision }, index) => {
     const before = history[index - 1];
     if (
       revision.beliefId !== beliefId ||
-      revision.revision !== index + 1 ||
-      revision.previousRevisionId !==
-        (before === undefined ? null : beliefRevisionId(beliefId, before.timelineId, index))
+      !Number.isInteger(first) ||
+      first < 1 ||
+      revision.revision !== first + index ||
+      (revision.revision === 1 && revision.previousRevisionId !== null) ||
+      (before !== undefined &&
+        revision.previousRevisionId !==
+          beliefRevisionId(beliefId, before.timelineId, before.payload.revision))
     )
       throw new RangeError(
-        "belief history must be this belief's revisions from 1, ascending, each linked to the one before",
+        "belief history must be this belief's latest revisions, ascending and contiguous, each linked to the one before",
       );
   });
   if (history.some(({ payload }) => payload.episodeId === episode.episodeId)) return undefined;

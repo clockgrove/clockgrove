@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import {
   CanonicalNodeError,
   encodeCanonicalNode,
@@ -7,12 +8,14 @@ import {
   type WorldCommandResult,
 } from "@clockgrove/application";
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
+import { perceptionPolicyOf } from "@clockgrove/kernel";
 import { expect, it, vi } from "vitest";
 import { RuntimeWorker } from "../src/worker.js";
 import {
   decodeWorldCommandInput,
   ownerLogIds,
   unwrapWorldCommandRpc,
+  worldBeliefPolicy,
   worldCommandBytes,
   worldCommandRpc,
 } from "../src/world-commands.js";
@@ -454,4 +457,26 @@ it("answers each world command with one record: committed, replayed, refused, co
       retryable: true,
     }),
   ]);
+});
+
+const policy = (name: string, id: string) => ({
+  id,
+  version: 1,
+  value: JSON.parse(
+    readFileSync(
+      new URL(`../../../worlds/fixture/reference/resources/policies/${name}.json`, import.meta.url),
+      "utf8",
+    ),
+  ) as unknown,
+});
+const perception = policy("perception", "fixture.perception");
+const belief = policy("belief", "fixture.belief");
+
+// Issue 498, acceptance 6: a world that declares no belief policy records no belief.
+it("learns only in a world that declares both cognitive actors and a belief policy", () => {
+  const both = [perception, belief];
+  expect(worldBeliefPolicy(perceptionPolicyOf(both), both)?.learning).toBe(true);
+  expect(worldBeliefPolicy(perceptionPolicyOf([perception]), [perception])).toBeUndefined();
+  expect(worldBeliefPolicy(undefined, [belief])).toBeUndefined();
+  expect(worldBeliefPolicy(undefined, [])).toBeUndefined();
 });

@@ -5,7 +5,7 @@ import {
   JOURNAL_EVENT_REGISTRY,
   verifyCognitiveEvents,
 } from "@clockgrove/application";
-import type { CognitiveEventDraft } from "@clockgrove/contracts";
+import type { BeliefRevisedPayload, CognitiveEventDraft } from "@clockgrove/contracts";
 
 import { asWorldOwner } from "./postgres-partition-cognition.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
@@ -65,11 +65,55 @@ export class PostgreSqlPerceptionStore {
   }
 
   /**
+   * The latest stored revision of each named belief on the scope's timeline, as the belief fold takes
+   * its history (`BeliefHistoryRevision`): one row per belief, however many revisions it has, so the
+   * read does not grow with the world's age. One statement, one index probe per belief
+   * (`cognitive_events_belief_history`, migration 0095); version-1 rows carry no body and are skipped.
+   */
+  async beliefHistory(
+    authorization: RuntimeAuthorizationContext,
+    scope: PerceptionCursorScope,
+    beliefs: readonly { readonly actorId: string; readonly beliefId: string }[],
+  ): Promise<readonly { readonly timelineId: string; readonly payload: BeliefRevisedPayload }[]> {
+    if (beliefs.length === 0) return [];
+    return withClientTransaction(this.client, { authorization }, async () =>
+      asWorldOwner(this.client, authorization, async () => {
+        const result = await this.client.query(
+          `SELECT latest.timeline_id, latest.payload
+             FROM unnest($4::text[], $5::text[]) AS belief (actor_id, belief_id)
+             CROSS JOIN LATERAL (
+               SELECT revision.timeline_id, revision.payload
+                 FROM clockgrove.cognitive_events AS revision
+                WHERE revision.tenant_id = $1 AND revision.world_id = $2 AND revision.timeline_id = $3
+                  AND revision.actor_id = belief.actor_id
+                  AND revision.payload->>'beliefId' = belief.belief_id
+                  AND revision.event_type = 'BeliefRevised' AND revision.schema_version = 2
+                ORDER BY (revision.payload->>'revision')::integer DESC
+                LIMIT 1
+             ) AS latest
+            ORDER BY belief.belief_id`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            beliefs.map((belief) => belief.actorId),
+            beliefs.map((belief) => belief.beliefId),
+          ],
+        );
+        return (result.rows as { timeline_id: string; payload: BeliefRevisedPayload }[]).map(
+          (row) => ({ timelineId: row.timeline_id, payload: row.payload }),
+        );
+      }),
+    );
+  }
+
+  /**
    * In one transaction under the world owner's raised ceiling: locks the cursor row (inserting it at 0
    * when absent). When its `covered_sequence` is not `from`, writes nothing and answers "moved".
    * Otherwise records each perception once, at its actor's next sequence, and each episode a
    * perception formed once, after the episode validator admits it (`EpisodeRefusedError` otherwise,
-   * with nothing committed); moves the cursor to `to` and answers "recorded".
+   * with nothing committed), and each belief revision once with its belief's current-belief row
+   * (`clockgrove.actor_beliefs`, migration 0095); moves the cursor to `to` and answers "recorded".
    */
   async record(
     authorization: RuntimeAuthorizationContext,
@@ -105,7 +149,9 @@ export class PostgreSqlPerceptionStore {
             lockedActors.add(row.draft.actorId);
             await this.lockActor(scope, row.draft.actorId);
           }
-          await this.insert(authorization, scope, row);
+          const inserted = await this.insert(authorization, scope, row);
+          if (inserted !== undefined && row.draft.type === "BeliefRevised")
+            await this.projectBelief(authorization, scope, row.draft);
         }
         await this.client.query(
           `UPDATE clockgrove.perception_cursors
@@ -137,6 +183,43 @@ export class PostgreSqlPerceptionStore {
         return this.insert(authorization, scope, proposal);
       }),
     ) as Promise<EpisodeProposalResult>;
+  }
+
+  /**
+   * Moves the belief's current-belief row to this revision, in the transaction that inserted the
+   * revision (the row policy admits no other); an older revision never moves it back.
+   */
+  private async projectBelief(
+    authorization: RuntimeAuthorizationContext,
+    scope: PerceptionCursorScope,
+    draft: CognitiveEventDraft,
+  ): Promise<void> {
+    const payload = draft.payload as unknown as BeliefRevisedPayload;
+    await this.client.query(
+      `INSERT INTO clockgrove.actor_beliefs (
+         tenant_id, world_id, timeline_id, actor_id, belief_id, revision, revision_event_id,
+         confidence, status, payload, principal_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11)
+       ON CONFLICT (tenant_id, timeline_id, actor_id, belief_id) DO UPDATE
+         SET revision = EXCLUDED.revision, revision_event_id = EXCLUDED.revision_event_id,
+             confidence = EXCLUDED.confidence, status = EXCLUDED.status,
+             payload = EXCLUDED.payload, principal_id = EXCLUDED.principal_id,
+             updated_at = DEFAULT
+       WHERE actor_beliefs.revision < EXCLUDED.revision`,
+      [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        draft.actorId,
+        payload.beliefId,
+        payload.revision,
+        draft.eventId,
+        payload.confidence,
+        payload.status,
+        JSON.stringify(draft.payload),
+        authorization.principalId,
+      ],
+    );
   }
 
   private async lockActor(scope: PerceptionCursorScope, actorId: string): Promise<void> {
@@ -233,6 +316,7 @@ export class PostgreSqlPerceptionStore {
         commandId,
       ],
     );
+    // An episode's status is its proposal's answer; any other draft answers that it was inserted.
     return { status: "recorded", episodeId: draft.eventId };
   }
 }

@@ -69,9 +69,12 @@ the same events (the native owner, storage) reads them under the same assumption
 `reviseBelief(history, episode, ownerActorId, evidence, policy, scope)` gives the next `BeliefRevised`
 draft (schema version 2, class `private_cognition`, payload hash `sha256:` of its canonical bytes)
 or nothing. The proposition is `{subject: holder, relation, object: owner}`. `history` is that
-belief's revisions visible on the fold's timeline, from 1 in ascending order, each as
-`{timelineId, payload}` with the timeline its row was written on: a branch's history may begin with
-revisions it inherits from its parent. `scope` is the fold's `{worldId, timelineId}`.
+belief's latest revisions visible on the fold's timeline, ascending and contiguous, each as
+`{timelineId, payload}` with the timeline its row was written on: all of them from 1, or only the
+latest ones. The world's perception pass passes only the last, so its read does not grow with the
+belief's age; it knows no earlier revision cites the batch's episodes, because those episodes are
+written in the batch's own transaction. A branch's history may begin with revisions it inherits from
+its parent. `scope` is the fold's `{worldId, timelineId}`.
 
 - Learning off for the owner, or an episode `history` already cites: nothing, so a second fold of
   the same evidence is a no-op.
@@ -94,8 +97,9 @@ branches. A revision's event ID is `belief-revision:` plus the SHA-256 of the ca
 `(tenant_id, event_id)` key; a second fold of the same evidence on the same timeline gives the same
 ID. `previousRevisionId` is the previous revision's event ID, or `null` at revision 1: the ID of
 the row it was written as, on its own timeline, so a branch's first revision links to the parent's
-row it inherits. A history whose `previousRevisionId` does not name the event ID of the revision
-before it is refused.
+row it inherits. A history whose revisions are not contiguous, whose revision 1 links to a
+revision, or whose `previousRevisionId` does not name the event ID of the revision given before it
+is refused.
 
 `learnedCognition(actorId, beliefs, episodes, policy)` builds the decision's `LearnedCognition`.
 `beliefs` must be the revisions visible on one timeline, its own and those it inherits: a belief ID
@@ -120,6 +124,12 @@ unchanged). Then each episode the event formed is read as evidence against the h
 stands after that event, and revises its owner's belief, after that event's episodes. `history` is
 the revisions visible on the fold's timeline, and a revision this fold makes joins it at once. The
 answer is the drafts in record order, the new revisions and the state after the last event.
+It is two pure steps composed. `perceiveWorldCognition(stateBefore, events, perceptionPolicy)` needs
+the world state: it gives the same drafts as `foldWorldPerceptions`, each episode carrying the holder
+it is evidence about. `reviseWorldBeliefs(perceived, {policy, scope, history})` needs no world state:
+it revises against `history` and places each event's revisions after its episodes. They are separate
+so a post-commit pass can revise against the belief history stored in the database, after the world
+command that perceived the events has committed.
 `worldLearnedCognition(actorIds, beliefs, episodes, policy)` is the union of each actor's
 `learnedCognition`, sorted by ref. The scenario runner uses both after every kernel call
 ([scenarios](../../simulator/docs/scenarios.md#cognition)).

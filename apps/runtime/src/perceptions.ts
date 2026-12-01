@@ -60,6 +60,7 @@ export async function recordCommittedPerceptions(
         JOURNAL_EVENT_REGISTRY,
       ),
     },
+    declared.beliefs,
   );
   return { continue: pass.trailing && pass.progressed, recorded: pass.recorded > 0 };
 }

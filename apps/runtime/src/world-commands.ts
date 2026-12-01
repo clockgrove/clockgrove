@@ -2,6 +2,8 @@ import {
   AuthorizationRefusedError,
   advanceDueWork,
   allowDecision,
+  type BeliefPolicy,
+  beliefPolicyOf,
   CanonicalNodeError,
   type CatchUpWorkflowEnvelope,
   type CatchUpWorkflowOperation,
@@ -70,7 +72,7 @@ import {
   PostgreSqlWorldOwnerReader,
   worldMode,
 } from "@clockgrove/persistence";
-import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { BELIEF_POLICY_TYPE, decodeResource } from "@clockgrove/world-pack-sdk";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
 import { StoredRejectionError } from "./owners.js";
 import {
@@ -933,6 +935,7 @@ export class PostgreSqlCommandOwner {
       | Promise<{
           pack: WorldBehaviorPack;
           perception: WorldPerceptionPolicy | undefined;
+          beliefs: BeliefPolicy | undefined;
         }>
       | undefined;
     const read = () => {
@@ -941,7 +944,10 @@ export class PostgreSqlCommandOwner {
     };
     return {
       behavior: { behaviorFor: async () => (await read()).pack },
-      perception: { policyFor: async () => (await read()).perception },
+      perception: {
+        policyFor: async () => (await read()).perception,
+        beliefPolicyFor: async () => (await read()).beliefs,
+      },
     };
   }
   async behavior(
@@ -976,17 +982,32 @@ export class PostgreSqlCommandOwner {
       policy: decoded.policy,
     } as WorldBehaviorPack;
     validateWorldBehaviorPack(pack);
-    return {
-      pack,
-      perception: perceptionPolicyOf(
-        policyResources.map((resource, index) => ({
-          id: resource.id,
-          version: resource.version,
-          value: policies[index],
-        })),
-      ),
-    };
+    const resources = policyResources.map((resource, index) => ({
+      id: resource.id,
+      version: resource.version,
+      value: policies[index],
+    }));
+    const perception = perceptionPolicyOf(resources);
+    return { pack, perception, beliefs: worldBeliefPolicy(perception, resources) };
   }
+}
+
+/**
+ * The belief policy a native world learns under: only a world that declares cognitive actors and a
+ * `clockgrove.belief-policy` learns (issue 498: "a world that declares no belief policy records no
+ * belief"). A perception-only world keeps its perceptions and episodes and records no revision.
+ */
+export function worldBeliefPolicy(
+  perception: WorldPerceptionPolicy | undefined,
+  resources: readonly { readonly id: string; readonly version: number; readonly value: unknown }[],
+): BeliefPolicy | undefined {
+  const declared = resources.some(
+    (resource) =>
+      typeof resource.value === "object" &&
+      resource.value !== null &&
+      (resource.value as { type?: unknown }).type === BELIEF_POLICY_TYPE,
+  );
+  return perception !== undefined && declared ? beliefPolicyOf(resources) : undefined;
 }
 
 /**
