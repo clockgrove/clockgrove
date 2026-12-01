@@ -35,7 +35,7 @@ import {
   type WorldKernelInput,
   type WorldScheduledPayload,
 } from "@clockgrove/kernel";
-import { PostgreSqlWorldProvisioningStore } from "@clockgrove/persistence";
+import { type PostgreSqlClient, PostgreSqlWorldProvisioningStore } from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import { buildWorldPack, decodeResource, validateWorldPack } from "@clockgrove/world-pack-sdk";
 import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
@@ -251,12 +251,35 @@ export function provisioningRequest(
   };
 }
 
-/** Admits `principal` to the world's tenant and provisions the world, in `database`. */
+/**
+ * A client that writes the partition's cognition record as releases before migration 0094 did: their
+ * statement, without the writer columns, which a schema below 0094 lacks. Every other statement is
+ * passed through. For provisioning a world on a pre-0094 schema in upgrade tests.
+ */
+export function priorCognitionWriter(client: PostgreSqlClient): PostgreSqlClient {
+  return {
+    query: (text, values) =>
+      text.trimStart().startsWith("INSERT INTO clockgrove.partition_cognition")
+        ? client.query(
+            `INSERT INTO clockgrove.partition_cognition
+               (tenant_id, timeline_id, partition_id, privacy_class, document_version, document, cognition_hash)
+             VALUES ($1, $2, $3, 'private_cognition', $4, $5::jsonb, $6)`,
+            values?.slice(0, 6),
+          )
+        : client.query(text, values),
+  };
+}
+
+/**
+ * Admits `principal` to the world's tenant and provisions the world, in `database`; `writer` wraps the
+ * provisioning store's client (see `priorCognitionWriter`).
+ */
 export async function provisionTestWorld(
   fixture: DatabaseFixture,
   world: TestWorld,
   principal: string,
   database = "clockgrove",
+  writer: (client: PostgreSqlClient) => PostgreSqlClient = (client) => client,
 ): Promise<ProvisionedPartition> {
   const { tenantId, worldId, timelineId, partitionId: worldPartition } = world.birth.world;
   await truthOf(
@@ -272,7 +295,7 @@ export async function provisionTestWorld(
     fixture.environment,
     (client) =>
       provisionWorld(request, {
-        store: new PostgreSqlWorldProvisioningStore(client),
+        store: new PostgreSqlWorldProvisioningStore(writer(client)),
         genesis: world.genesis,
         decodeResource,
       }),
