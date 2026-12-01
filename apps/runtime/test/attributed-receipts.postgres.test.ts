@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -104,6 +104,21 @@ describe("attributed receipt migration over committed Wave 0 history", () => {
             path.join(directory, name),
           );
         }
+        // 0003 is a declared contract step; its declaration travels with it.
+        const declared = JSON.parse(
+          await readFile(
+            new URL("../../../db/migrations/contract-steps.json", import.meta.url),
+            "utf8",
+          ),
+        );
+        await writeFile(
+          path.join(directory, "contract-steps.json"),
+          JSON.stringify(
+            Object.fromEntries(
+              Object.entries(declared).filter(([name]) => WAVE0_MIGRATIONS.includes(name)),
+            ),
+          ),
+        );
         await applyMigrations(tools, environment, { migrationDirectory: directory });
       } finally {
         await rm(directory, { recursive: true, force: true });
