@@ -28,6 +28,38 @@ it("proves a row only when every cited test passed in the suite's report", () =>
     "deviation",
     "outside-wave4-suites",
   ]);
+  // Of two cited tests, only the one that did not pass is named, with its row and result.
+  const pair = { ...row, evidence: [{ file, test: "outer kept" }, ...row.evidence] };
+  const failures = (...assertionResults) =>
+    resolveRow(pair, {
+      suiteOf: () => "test:scene",
+      results: {
+        "test:scene": {
+          testResults: [{ name: new URL(file, root).pathname, assertionResults }],
+        },
+      },
+    });
+  const kept = { fullName: "outer kept", status: "passed" };
+  const named = (result) => [`X: ${file} › "outer inner" ${result}`];
+  const missing = named("missing (deleted, renamed or not run)");
+  const cases = [
+    // `it.skip` in the source: the report lists it as skipped.
+    [[kept, { fullName: "outer inner", status: "skipped" }], named("skipped")],
+    // Renamed: the report lists another full name.
+    [[kept, { fullName: "outer renamed", status: "passed" }], missing],
+    // Deleted: the file's report has no such assertion.
+    [[kept], missing],
+  ];
+  for (const [results, expected] of cases)
+    expect(failures(...results)).toMatchObject({ status: "failed", failures: expected });
+  const absent = resolveRow(pair, { suiteOf: () => "test:scene", results: { "test:scene": null } });
+  expect(absent.failures).toEqual([
+    `X: ${file} › "outer kept" missing (deleted, renamed or not run)`,
+    ...missing,
+  ]);
+  expect(failures(kept, { fullName: "outer inner", status: "passed" })).not.toHaveProperty(
+    "failures",
+  );
 });
 
 /** Full names of a file's it/test calls: describe titles and the title joined by spaces. */

@@ -70,5 +70,20 @@ export function resolveRow(row, { suiteOf, results }) {
     row.coverage === "full" && !ran
       ? `cited evidence outside the §15.1 suites, not run on this candidate: ${outside.map(({ file }) => file).join(", ")}`
       : row.deviation;
-  return { ...row, evidence, status, ...(deviation ? { deviation } : {}) };
+  const failures =
+    status === "failed"
+      ? evidence
+          .filter(({ result }) => result !== "passed" && result !== "outside-wave4-suites")
+          .map(
+            ({ file, test, result }) =>
+              `${row.id}: ${file} › ${JSON.stringify(test)} ${result === "missing" ? "missing (deleted, renamed or not run)" : result}`,
+          )
+      : [];
+  return {
+    ...row,
+    evidence,
+    status,
+    ...(deviation ? { deviation } : {}),
+    ...(failures.length > 0 ? { failures } : {}),
+  };
 }

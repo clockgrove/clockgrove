@@ -296,7 +296,9 @@ const deviations = [
       id: row.id,
       item: row.scenario,
       status: row.status,
-      reason: row.deviation ?? "cited evidence failed or is missing",
+      reason:
+        row.deviation ??
+        (row.failures?.length ? row.failures.join("; ") : "cited evidence failed or is missing"),
     })),
   {
     id: "V3",
@@ -427,6 +429,8 @@ const manifest = {
   rendererBackends: captured?.rendererBackends ?? [],
   rendererTierComparisons: captured?.tierComparisons ?? [],
   convergenceAndFaults: {
+    evidenceForm:
+      "each cited test's status in its suite's Vitest JSON report, by file and full name",
     scenarios,
     failureMatrix,
     notApplicable: [...scenarios, ...failureMatrix]
