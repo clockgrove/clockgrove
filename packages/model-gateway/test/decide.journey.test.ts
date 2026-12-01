@@ -363,9 +363,11 @@ describe("decide on the model gateway port", () => {
     let clock = 1_000_000;
     const records: DecisionCallRecord[] = [];
     const answer = { type: "choice", label: "stay", confidence: null } as const;
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
     const decider = new ScriptedDecider({
       [alias.route.id]: [
-        { kind: "answer", answer, delayMs: 50 },
+        { kind: "answer", answer, until: released },
         { kind: "http", status: 529 },
         { kind: "http", status: 529 },
         { kind: "http", status: 529 },
@@ -396,6 +398,7 @@ describe("decide on the model gateway port", () => {
     const straggler = ask("straggler");
     for (const callId of ["o-1", "o-2", "o-3"]) await ask(callId);
     clock += 31_000;
+    release();
     await straggler;
     expect(["o-1", "o-2", "o-3", "straggler"].map(moves)).toEqual([
       [],

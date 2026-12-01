@@ -27,6 +27,7 @@ import {
   NAMED_RANDOM_ALGORITHM,
   PERCEPTION_POLICY_TYPE,
   type RandomStreamEntry,
+  RELATIONSHIP_POLICY_TYPE,
   type ResolvedDependency,
   type ResourceEntry,
   type TraitDefinitionDocument,
@@ -454,6 +455,22 @@ function checkPerceptionPolicy(value: unknown, actorIds: ReadonlySet<string>, lo
   }
 }
 
+function checkOptOutActors(
+  value: unknown,
+  actorIds: ReadonlySet<string>,
+  bad: (field: string, message: string) => never,
+): void {
+  if (!Array.isArray(value)) bad("optOutActors", "expected a list of actor ids");
+  (value as unknown[]).forEach((actor, index, all) => {
+    const at = `optOutActors[${index}]`;
+    if (typeof actor !== "string" || !actorIds.has(actor))
+      bad(at, "expected an actor declared by the pack");
+    const previous = all[index - 1];
+    if (index > 0 && !((previous as string) < (actor as string)))
+      bad(at, "expected unique actor ids in sorted order");
+  });
+}
+
 const BELIEF_POLICY_BASIS_POINTS = [
   "initialConfidence",
   "reinforcement",
@@ -476,19 +493,76 @@ function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: s
   if (record.schemaVersion !== 1) bad("schemaVersion", "expected schema version 1");
   if (record.learning !== "on" && record.learning !== "off")
     bad("learning", 'expected "on" or "off"');
-  if (!Array.isArray(record.optOutActors)) bad("optOutActors", "expected a list of actor ids");
-  (record.optOutActors as unknown[]).forEach((actor, index, all) => {
-    const at = `optOutActors[${index}]`;
-    if (typeof actor !== "string" || !actorIds.has(actor))
-      bad(at, "expected an actor declared by the pack");
-    const previous = all[index - 1];
-    if (index > 0 && !((previous as string) < (actor as string)))
-      bad(at, "expected unique actor ids in sorted order");
-  });
+  checkOptOutActors(record.optOutActors, actorIds, bad);
   for (const field of BELIEF_POLICY_BASIS_POINTS) {
     const points = record[field];
     if (!Number.isInteger(points) || (points as number) < 0 || (points as number) > 10000)
       bad(field, "expected integer basis points from 0 to 10000");
+  }
+}
+
+const RELATIONSHIP_TYPES = ["trust", "affection", "familiarity", "fear"];
+const RELATIONSHIP_EVIDENCE = ["presence", "harm"];
+
+/** Validation only: structural. The kernel's `decodeRelationshipPolicy` decodes it at use. */
+function checkRelationshipPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
+  const record = exact(
+    value,
+    [
+      "type",
+      "schemaVersion",
+      "relationships",
+      "optOutActors",
+      "decayIntervalMs",
+      "types",
+      "evidence",
+    ],
+    [],
+    loc,
+    "INVALID_POLICY",
+  );
+  const bad = (field: string, message: string) =>
+    fail("INVALID_POLICY", `${loc}.${field}`, message);
+  const integerIn = (field: string, number: unknown, min: number, max: number) => {
+    if (!Number.isInteger(number) || (number as number) < min || (number as number) > max)
+      bad(field, `expected an integer from ${min} to ${max}`);
+  };
+  if (record.schemaVersion !== 1) bad("schemaVersion", "expected schema version 1");
+  if (record.relationships !== "on" && record.relationships !== "off")
+    bad("relationships", 'expected "on" or "off"');
+  checkOptOutActors(record.optOutActors, actorIds, bad);
+  const interval = record.decayIntervalMs;
+  if (!Number.isSafeInteger(interval) || (interval as number) <= 0)
+    bad("decayIntervalMs", "expected a positive safe integer of simulation milliseconds");
+  const types = exact(record.types, RELATIONSHIP_TYPES, [], `${loc}.types`, "INVALID_POLICY");
+  for (const type of RELATIONSHIP_TYPES) {
+    const entry = exact(
+      types[type],
+      ["cap", "decay"],
+      [],
+      `${loc}.types.${type}`,
+      "INVALID_POLICY",
+    );
+    integerIn(`types.${type}.cap`, entry.cap, 0, 10000);
+    integerIn(`types.${type}.decay`, entry.decay, 0, 10000);
+  }
+  const evidence = exact(
+    record.evidence,
+    RELATIONSHIP_EVIDENCE,
+    [],
+    `${loc}.evidence`,
+    "INVALID_POLICY",
+  );
+  for (const kind of RELATIONSHIP_EVIDENCE) {
+    const deltas = exact(
+      evidence[kind],
+      RELATIONSHIP_TYPES,
+      [],
+      `${loc}.evidence.${kind}`,
+      "INVALID_POLICY",
+    );
+    for (const type of RELATIONSHIP_TYPES)
+      integerIn(`evidence.${kind}.${type}`, deltas[type], -10000, 10000);
   }
 }
 
@@ -759,6 +833,7 @@ export async function validateWorldPackSource(
   let actorCommandPolicySeen = false;
   let perceptionPolicySeen = false;
   let beliefPolicySeen = false;
+  let relationshipPolicySeen = false;
   const actorIds = new Set(actors.map((item) => item.entry.id));
   policies.forEach((policy) => {
     const decoded = decode(policy);
@@ -782,6 +857,13 @@ export async function validateWorldPackSource(
       checkBeliefPolicy(decoded, actorIds, policy.loc);
       return;
     }
+    if (isRecord(decoded) && decoded.type === RELATIONSHIP_POLICY_TYPE) {
+      if (relationshipPolicySeen)
+        fail("DUPLICATE_POLICY", policy.loc, "at most one relationship policy");
+      relationshipPolicySeen = true;
+      checkRelationshipPolicy(decoded, actorIds, policy.loc);
+      return;
+    }
     if (isRecord(decoded) && decoded.type === BEHAVIOR_POLICY_TYPE) {
       if (behaviors.length > 0)
         fail("DUPLICATE_POLICY", policy.loc, "at most one world behaviour policy");
@@ -792,7 +874,7 @@ export async function validateWorldPackSource(
       fail(
         "UNSUPPORTED_POLICY",
         policy.loc,
-        `only ${CLOCK_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE} and ${BELIEF_POLICY_TYPE} policies are supported`,
+        `only ${CLOCK_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE} and ${RELATIONSHIP_POLICY_TYPE} policies are supported`,
       );
     if (clocks.length > 0) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
     clocks.push(parseClockPolicy(decoded, policy.loc));

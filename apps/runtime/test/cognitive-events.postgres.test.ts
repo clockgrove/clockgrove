@@ -7,8 +7,14 @@ import {
   VerifiedJournal,
 } from "@clockgrove/application";
 import type { CognitiveEventDraft } from "@clockgrove/contracts";
+import { DEFAULT_RELATIONSHIP_POLICY, reviseRelationship } from "@clockgrove/kernel";
 import type { CognitiveReadRange } from "@clockgrove/persistence";
-import { PostgreSqlCognitiveJournal, PostgreSqlJournal } from "@clockgrove/persistence";
+import {
+  PostgreSqlCognitiveJournal,
+  PostgreSqlJournal,
+  PostgreSqlPerceptionStore,
+  RelationshipRouteError,
+} from "@clockgrove/persistence";
 import { describe, expect, it } from "vitest";
 
 import { authorization, journalRequest, openJournalDatabase, run } from "./journal-request.js";
@@ -105,6 +111,44 @@ describe("PostgreSqlCognitiveJournal", () => {
       expect(routed).toBeInstanceOf(EpisodeRefusedError);
       expect((routed as EpisodeRefusedError).code).toBe("episode-route");
       expect(await ids()).toEqual(["event-one", "event-two"]);
+
+      // A well-formed relationship revision has no writer yet: both writers of cognitive_events,
+      // the generic append and the perception pass, refuse it by its route before any transaction.
+      const relationship = reviseRelationship(
+        [],
+        {
+          kind: "presence",
+          fromActorId: actorId,
+          toActorId: "actor-other",
+          perceptionId: "perception-relationship",
+          sourceEventId: "event-source",
+          simulationTime: 5,
+          sources: [{ kind: "event", id: "event-source", revision: 1 }],
+        },
+        "familiarity",
+        DEFAULT_RELATIONSHIP_POLICY,
+        { worldId: "world-j-a", timelineId: "timeline-j-a" },
+      )!;
+      const perceptions = new PostgreSqlPerceptionStore(database.clients[0]!);
+      const partition = {
+        tenantId: "tenant-j-a",
+        worldId: "world-j-a",
+        timelineId: "timeline-j-a",
+        partitionId: "partition-j-a",
+      };
+      for (const write of [
+        () => journal.append(owner, scope, cause, [relationship]),
+        () =>
+          perceptions.record(owner, partition, 0n, 1n, [
+            { commandId: cause.commandId, draft: relationship },
+          ]),
+      ]) {
+        const error = await write().catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(RelationshipRouteError);
+        expect((error as RelationshipRouteError).code).toBe("relationship-route");
+      }
+      expect(await ids()).toEqual(["event-one", "event-two"]);
+      expect(await database.truth("SELECT count(*) FROM clockgrove.perception_cursors")).toBe("0");
 
       const { modelVersion: _omitted, ...incomplete } = provenance;
       const refusals = [

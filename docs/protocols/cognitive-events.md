@@ -2,7 +2,7 @@
 
 **Status:** Wave 6 contract freeze (issue 483; Wave 6 §2 amendment, §3, §16, §19)  
 **Package:** `@clockgrove/contracts` (`packages/contracts/src/cognitive-events.ts`)  
-**Schema version:** 1 for `EvidenceReferenced`; 2 for `PerceptionRecorded`, `EpisodeRecorded` and `BeliefRevised`  
+**Schema version:** 1 for `EvidenceReferenced` and `RelationshipRevised`; 2 for `PerceptionRecorded`, `EpisodeRecorded` and `BeliefRevised`  
 **Privacy class:** `private_cognition`, the only class a cognitive event may carry
 
 ## Purpose and boundary
@@ -13,7 +13,7 @@ This document freezes the contract that later Wave 6 Objectives build on (§16).
 
 ## Event types
 
-The journal's event registry (`JOURNAL_EVENT_REGISTRY`, `packages/application/src/event-registry.ts`) holds exactly these cognitive types, `EvidenceReferenced` at schema version 1 and the others at 2:
+The journal's event registry (`JOURNAL_EVENT_REGISTRY`, `packages/application/src/event-registry.ts`) holds exactly these cognitive types, `EvidenceReferenced` and `RelationshipRevised` at schema version 1 and the others at 2:
 
 | Type | Records | Subject member | Schema version | Privacy class |
 |---|---|---|---|---|
@@ -21,8 +21,9 @@ The journal's event registry (`JOURNAL_EVENT_REGISTRY`, `packages/application/sr
 | `EpisodeRecorded` | The actor's attributed memory of an experience | `episodeId` | 2 | `private_cognition` |
 | `EvidenceReferenced` | A typed reference from a belief to the evidence it rests on | `evidenceId` | 1 | `private_cognition` |
 | `BeliefRevised` | A revision of the actor's confidence or context for a proposition | `beliefId` | 2 | `private_cognition` |
+| `RelationshipRevised` | A revision of one of the actor's subjective feelings toward another actor | `relationshipId` | 1 | `private_cognition` |
 
-A payload carries `provenance` (below) and the type's subject member, a non-empty opaque ID. A producing Objective declares any further body members in a later schema version of its type; `PerceptionRecorded` version 2 was the first, `EpisodeRecorded` version 2 the second and `BeliefRevised` version 2 the third. The registry pairs each type with its version, so an older reader refuses a newer version instead of misreading it.
+A payload carries `provenance` (below) and the type's subject member, a non-empty opaque ID. A producing Objective declares any further body members in a later schema version of its type; `PerceptionRecorded` version 2 was the first, `EpisodeRecorded` version 2 the second and `BeliefRevised` version 2 the third. `RelationshipRevised` (issue 541) is registered with its body at version 1. The registry pairs each type with its version, so an older reader refuses a newer version instead of misreading it.
 
 `JOURNAL_EVENT_TYPES`, the list an actor may subscribe to, leaves the cognitive types out. Private cognition is never broadcast.
 
@@ -135,6 +136,29 @@ Migration 0095 admits a `BeliefRevised` row (version 2 only) under `cognitive_ev
 Each revision also moves its belief's row in the current-belief projection `clockgrove.actor_beliefs`: one row per actor and belief, holding its latest revision, event ID, confidence, status and payload. Its policies admit a row only from the same principal and only beside its own revision, inserted by the same transaction, with the same revision and payload, and the confidence and status that payload holds. A trigger keeps the key fixed and lets the revision only move forward. No row is deleted. The projection can be rebuilt from the journal by taking each belief's highest revision. A version-1 row, and a world with no projection rows, mean no learned beliefs; nothing is backfilled.
 
 On the native owner a world's belief policy is resolved as the scenario engine resolves it (`beliefPolicyOf`; `worldBeliefPolicy` in `apps/runtime/src/world-commands.ts`). A world that declares a perception policy learns under its `clockgrove.belief-policy` resource, or under `DEFAULT_BELIEF_POLICY` (learning on) when it declares none; a belief policy that opts out (`learning: "off"`, or an actor in `optOutActors`) keeps that actor's perceptions and episodes but records no revision and runs no learned read. A world with no perception policy, such as the playground, has no perceptions or episodes to learn from: it records no belief, reads none and runs no extra statement per command.
+
+## RelationshipRevised body (version 1)
+
+A relationship is one actor's own, subjective feeling toward another actor, of one closed type: `trust`, `affection`, `familiarity` or `fear` (`RELATIONSHIP_TYPES`). A new type is a contract change. Objective ties that are facts of the world, such as `parent-of` or `member-of`, are graph edges projected from world events, not relationships. An edge runs one way: A's trust in B says nothing about B's trust in A. Each `RelationshipRevised` is one revision of one edge. The payload has exactly these members:
+
+| Member | Meaning |
+|---|---|
+| `relationshipId` | The subject: `relationship:` and the SHA-256 of the canonical `[worldId, fromActorId, toActorId, type]`. One per world, ordered actor pair and type, the same on every timeline of the world; it never crosses worlds. |
+| `provenance` | As above, owned by `fromActorId`. An `evidence` revision's sources are its perception and that perception's event; a `decay` revision keeps the sources of the edge's latest evidence, with acquisition `consolidation`. |
+| `fromActorId` | The actor who holds the feeling, the provenance owner |
+| `toActorId` | The actor it is about; never `fromActorId` |
+| `type` | `trust`, `affection`, `familiarity` or `fear` |
+| `magnitude` | An integer in basis points, from 0 to 10000. `fear` and `trust` are separate types, not signed values. |
+| `revision` | The revision number, an integer from 1 |
+| `previousRevisionId` | `null` at revision 1, else the previous revision's event ID, a `relationship-revision:` ID |
+| `cause` | `evidence`, an experience of the owner's, or `decay`, a decay interval without one. Revision 1 is always `evidence`. |
+| `evidence` | For `evidence`, `{kind, perceptionId, sourceEventId}`: `presence` or `harm`, the owner's own perception, and the event it perceived. Both are provenance sources. `null` for `decay`. |
+| `reinforcedAt` | The simulation time of the edge's latest evidence: equal to `simulationTime` for `evidence`, earlier for `decay` |
+| `simulationTime` | When it was revised, a non-negative integer |
+
+A revision's event ID is `relationship-revision:` and the SHA-256 of the canonical `[relationshipId, timelineId, revision]`, as for beliefs. `decodeRelationshipRevised` decodes it; a malformed body is refused as `cognitive-provenance-missing`. The kernel's pure update policy is [relationships](../../packages/kernel/docs/relationships.md).
+
+Relationships never grant authorization. They have no writer yet: both writers of `clockgrove.cognitive_events`, the generic cognitive append (`PostgreSqlCognitiveJournal.append`) and the perception pass (`PostgreSqlPerceptionStore.record`), refuse a `RelationshipRevised` before any transaction with `RelationshipRouteError` (code `relationship-route`). Migration 0088's `event_type` check does not admit the type either; the storage Objective's migration decides its writer and admits it.
 
 ## Storage: the actor's cognitive stream
 

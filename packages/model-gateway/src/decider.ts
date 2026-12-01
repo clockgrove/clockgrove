@@ -24,6 +24,8 @@ export type ScriptedDecisionStep =
       outputTokens?: number;
       /** Simulated provider latency, awaited before the answer. */
       delayMs?: number;
+      /** Held until this settles, before the answer: a test orders a straggler without wall time. */
+      until?: Promise<unknown>;
     }>
   | Readonly<{ kind: "http"; status: number }>
   /** The model answered with a refusal; `costUsd` is the cost the gateway reported for it. */
@@ -67,6 +69,7 @@ export class ScriptedDecider implements DecisionAdapter {
       });
     if (step.delayMs !== undefined)
       await new Promise((resolve) => setTimeout(resolve, step.delayMs));
+    if (step.until !== undefined) await step.until;
     return {
       answer: step.answer,
       ...(step.answers === undefined ? {} : { answers: step.answers }),
