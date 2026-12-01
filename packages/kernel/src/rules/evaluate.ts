@@ -76,6 +76,7 @@ export interface RuleCommandIntent {
   readonly commandVersion: number;
   readonly payload: Readonly<Record<string, RuleValue>>;
   readonly firedAt: bigint;
+  readonly triggerKey: string;
   readonly depth: number;
   readonly intentKey: string;
 }
@@ -94,6 +95,8 @@ export interface RuleTraceEntry {
   readonly ruleId: string;
   readonly ruleVersion: number;
   readonly firedAt: bigint;
+  readonly triggerKey: string;
+  readonly firingKey: string;
   readonly outcome: RuleTraceOutcome;
 }
 
@@ -413,6 +416,7 @@ function evalExpr(
 
 interface Firing {
   readonly at: bigint;
+  readonly triggerKey: string;
   readonly variables: ReadonlyMap<string, RuleValue>;
   readonly payload: Readonly<Record<string, unknown>> | null;
 }
@@ -486,6 +490,7 @@ function firingsFor(rule: RuleDefinition, p: Parsed): Firing[] {
         if (fires) {
           out.push({
             at: to,
+            triggerKey: `${to}/${id}`,
             variables: new Map<string, RuleValue>([
               ["at", to],
               ["subject", id],
@@ -511,6 +516,7 @@ function firingsFor(rule: RuleDefinition, p: Parsed): Firing[] {
         if (fires) {
           out.push({
             at: to,
+            triggerKey: `${to}/${id}`,
             variables: new Map<string, RuleValue>([
               ["at", to],
               ["subject", id],
@@ -540,22 +546,38 @@ function evaluateRule(
   intentsOut: RuleCommandIntent[],
 ): void {
   if (firings.length === 0) return;
-  const entry = (at: bigint, outcome: RuleTraceOutcome): RuleTraceEntry =>
-    Object.freeze({ ruleId: rule.id, ruleVersion: rule.version, firedAt: at, outcome });
+  const firingKey = (firing: Firing, ordinal: number): string =>
+    `${rule.id}@${rule.version}/${firing.at}/${ordinal}`;
+  const entry = (firing: Firing, ordinal: number, outcome: RuleTraceOutcome): RuleTraceEntry =>
+    Object.freeze({
+      ruleId: rule.id,
+      ruleVersion: rule.version,
+      firedAt: firing.at,
+      triggerKey: firing.triggerKey,
+      firingKey: firingKey(firing, ordinal),
+      outcome,
+    });
 
   if (depth >= rule.budget.maxDepth) {
-    for (const f of firings) traceOut.push(entry(f.at, "depth-exceeded"));
+    firings.forEach((f, ordinal) => traceOut.push(entry(f, ordinal, "depth-exceeded")));
     return;
   }
 
   const key = ruleKey(rule);
   const lastBefore = lastBy.get(key);
-  const pending: RuleTraceEntry[] = [];
+  const pending: {
+    readonly firing: Firing;
+    readonly ordinal: number;
+    readonly t: RuleTraceEntry;
+  }[] = [];
+  const note = (firing: Firing, ordinal: number, outcome: RuleTraceOutcome): void => {
+    pending.push({ firing, ordinal, t: entry(firing, ordinal, outcome) });
+  };
   const emitted: RuleCommandIntent[] = [];
   firings.forEach((firing, ordinal) => {
     const last = lastBy.get(key)?.lastFiredAt;
     if (last !== undefined && firing.at < last + rule.budget.cooldownMs) {
-      pending.push(entry(firing.at, "cooldown"));
+      note(firing, ordinal, "cooldown");
       return;
     }
     const env: Env = new Map(firing.variables);
@@ -564,7 +586,7 @@ function evaluateRule(
         env.set(binding.name, evalExpr(binding.expression, env, firing.payload));
       }
       if (rule.condition !== null && evalExpr(rule.condition, env, firing.payload) !== true) {
-        pending.push(entry(firing.at, "condition-false"));
+        note(firing, ordinal, "condition-false");
         return;
       }
       const intents = rule.intents.map((intent, index) => {
@@ -580,31 +602,32 @@ function evaluateRule(
           commandVersion: intent.commandVersion,
           payload: Object.freeze(payload),
           firedAt: firing.at,
+          triggerKey: firing.triggerKey,
           depth: depth + 1,
-          intentKey: `${rule.id}@${rule.version}/${firing.at}/${ordinal}/${index}`,
+          intentKey: `${firingKey(firing, ordinal)}/${index}`,
         });
       });
       emitted.push(...intents);
-      pending.push(entry(firing.at, "emitted"));
+      note(firing, ordinal, "emitted");
       lastBy.set(
         key,
         Object.freeze({ ruleId: rule.id, ruleVersion: rule.version, lastFiredAt: firing.at }),
       );
     } catch (error) {
       if (!(error instanceof BindingFailed)) throw error;
-      pending.push(entry(firing.at, "binding-failed"));
+      note(firing, ordinal, "binding-failed");
     }
   });
 
   if (emitted.length > rule.budget.maxFanout) {
-    for (const t of pending) {
-      traceOut.push(t.outcome === "emitted" ? entry(t.firedAt, "fanout-exceeded") : t);
+    for (const { firing, ordinal, t } of pending) {
+      traceOut.push(t.outcome === "emitted" ? entry(firing, ordinal, "fanout-exceeded") : t);
     }
     if (lastBefore === undefined) lastBy.delete(key);
     else lastBy.set(key, lastBefore);
     return;
   }
-  traceOut.push(...pending);
+  traceOut.push(...pending.map((p) => p.t));
   intentsOut.push(...emitted);
 }
 
@@ -663,8 +686,12 @@ function run(input: unknown): EvaluateRulesResult {
             .filter(
               (e) => e.type === trigger.eventType && e.schemaVersion === triggerVersion(trigger),
             )
-            .map((e) => ({
+            .map((e, index) => ({
               at,
+              triggerKey:
+                typeof e["eventId"] === "string"
+                  ? e["eventId"]
+                  : `${e.type}@${e.schemaVersion}/${at}/${index}`,
               variables: new Map<string, RuleValue>([["at", at]]),
               payload: e.payload,
             }))
@@ -677,6 +704,7 @@ function run(input: unknown): EvaluateRulesResult {
         return [
           {
             at,
+            triggerKey: String((at - offsetMs) / everyMs),
             variables: new Map<string, RuleValue>([
               ["at", at],
               ["occurrence", (at - offsetMs) / everyMs],
