@@ -114,7 +114,9 @@ export class PostgreSqlPerceptionStore {
    * Otherwise records each perception once, at its actor's next sequence, and each episode a
    * perception formed once, after the episode validator admits it (`EpisodeRefusedError` otherwise,
    * with nothing committed), and each belief revision once with its belief's current-belief row
-   * (`clockgrove.actor_beliefs`, migration 0095); moves the cursor to `to` and answers "recorded".
+   * (`clockgrove.actor_beliefs`, migration 0095); each inserted belief revision and episode gets its
+   * search row (`clockgrove.cognitive_search`, migration 0096); moves the cursor to `to` and answers
+   * "recorded".
    * A `RelationshipRevised` is refused before any transaction (`RelationshipRouteError`): relationships
    * have no writer yet.
    */
@@ -227,6 +229,33 @@ export class PostgreSqlPerceptionStore {
     );
   }
 
+  /**
+   * Writes the search projection row of a belief revision or episode this transaction just inserted
+   * (the row policy admits no other), rendered from the event row as migration 0096's backfill does.
+   */
+  private async indexForSearch(scope: PerceptionCursorScope, eventId: string): Promise<void> {
+    await this.client.query(
+      `INSERT INTO clockgrove.cognitive_search (
+         tenant_id, world_id, timeline_id, actor_id, event_id, source_kind, source_id, revision,
+         epistemic, content, byte_length, source_hash, principal_id)
+       SELECT event.tenant_id, event.world_id, event.timeline_id, event.actor_id, event.event_id,
+              CASE event.event_type WHEN 'BeliefRevised' THEN 'belief' ELSE 'episode' END,
+              CASE event.event_type WHEN 'BeliefRevised' THEN event.payload ->> 'beliefId'
+                ELSE event.payload ->> 'episodeId' END,
+              CASE event.event_type WHEN 'BeliefRevised' THEN (event.payload ->> 'revision')::integer
+                ELSE 1 END,
+              event.payload -> 'provenance' ->> 'epistemic',
+              text.content, octet_length(text.content),
+              encode(sha256(convert_to(text.content, 'UTF8')), 'hex'), event.principal_id
+         FROM clockgrove.cognitive_events AS event
+        CROSS JOIN LATERAL (
+          SELECT clockgrove.cognitive_search_text(event.event_type, event.payload)
+        ) AS text (content)
+        WHERE event.tenant_id = $1 AND event.event_id = $2`,
+      [scope.tenantId, eventId],
+    );
+  }
+
   private async lockActor(scope: PerceptionCursorScope, actorId: string): Promise<void> {
     await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
       `cognitive:${scope.tenantId}:${scope.worldId}:${scope.timelineId}:${actorId}`,
@@ -235,7 +264,8 @@ export class PostgreSqlPerceptionStore {
 
   /**
    * Inserts one cognitive event once. An episode is validated first, then links to the actor's
-   * earlier episode of the same experience, if any, instead of being inserted.
+   * earlier episode of the same experience, if any, instead of being inserted. A version-2 belief
+   * revision or episode this call inserts gets its search projection row too.
    */
   private async insert(
     authorization: RuntimeAuthorizationContext,
@@ -293,7 +323,7 @@ export class PostgreSqlPerceptionStore {
       );
       if (existing.rows.length > 0) return undefined;
     }
-    await this.client.query(
+    const inserted = await this.client.query(
       `INSERT INTO clockgrove.cognitive_events (
          tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type,
          schema_version, simulation_time, privacy_class, payload, payload_hash, principal_id,
@@ -304,7 +334,8 @@ export class PostgreSqlPerceptionStore {
                 WHERE tenant_id = $1 AND command_id = $13)
          FROM clockgrove.cognitive_events
         WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
-       ON CONFLICT (tenant_id, event_id) DO NOTHING`,
+       ON CONFLICT (tenant_id, event_id) DO NOTHING
+       RETURNING event_id`,
       [
         scope.tenantId,
         scope.worldId,
@@ -321,6 +352,12 @@ export class PostgreSqlPerceptionStore {
         commandId,
       ],
     );
+    if (
+      inserted.rows.length > 0 &&
+      draft.schemaVersion === 2 &&
+      (draft.type === "BeliefRevised" || draft.type === "EpisodeRecorded")
+    )
+      await this.indexForSearch(scope, draft.eventId);
     // An episode's status is its proposal's answer; any other draft answers that it was inserted.
     return { status: "recorded", episodeId: draft.eventId };
   }

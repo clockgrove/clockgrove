@@ -575,6 +575,34 @@ fixtureIt(
              FROM clockgrove.cognitive_events WHERE event_type = 'BeliefRevised'`,
         ),
       ).toMatch(/^(\d+)\/\1$/u);
+      // Issue 486: the episode and the belief revision each have one search row, rendered from it.
+      expect(
+        JSON.parse(
+          await owner.sql(
+            `SELECT json_agg(json_build_object('kind', source_kind, 'id', source_id, 'revision', revision,
+                'epistemic', epistemic, 'principal', principal_id, 'content', content) ORDER BY source_kind)
+               FROM clockgrove.cognitive_search WHERE actor_id = '${KEEPER}'
+                AND source_id IN ('${episode?.episodeId}', '${formed.payload.beliefId}')`,
+          ),
+        ),
+      ).toEqual([
+        {
+          kind: "belief",
+          id: formed.payload.beliefId,
+          revision: 1,
+          epistemic: "direct",
+          principal: `system:world:${owner.scope.worldId}`,
+          content: "belief fixture.snack-dish relieves-hunger fixture.keeper (active, confidence 7500)",
+        },
+        {
+          kind: "episode",
+          id: episode?.episodeId,
+          revision: 1,
+          epistemic: "direct",
+          principal: `system:world:${owner.scope.worldId}`,
+          content: "episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood",
+        },
+      ]);
 
       // The meal's batch delivered again at the cursor, and late behind it: the same revisions with
       // the same IDs, the same projection, and each actor's sequence still contiguous from 1.
