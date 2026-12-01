@@ -102,6 +102,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'partition_cognition', 'journal_append'),
   ('clockgrove', 'snapshot_cognition', 'journal_append'),
   ('clockgrove', 'decision_cognition_reads', 'journal_append'),
+  ('clockgrove', 'fork_manifests', 'journal_append'),
   ('clockgrove', 'event_dispatches', 'journal_append'),
   ('clockgrove', 'artifact_references', 'journal_append'),
   ('clockgrove', 'artifact_data_keys', 'key_rewrap'),
@@ -305,7 +306,7 @@ BEGIN
       END IF;
       expected_rows := CASE WHEN table_name IN (
         'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.partition_cognition',
-        'clockgrove.snapshot_cognition', 'clockgrove.decision_cognition_reads', 'clockgrove.artifact_references',
+        'clockgrove.snapshot_cognition', 'clockgrove.decision_cognition_reads', 'clockgrove.fork_manifests', 'clockgrove.artifact_references',
         'clockgrove.artifact_data_keys', 'clockgrove.snapshots',
         'clockgrove.delivery_consent', 'clockgrove.deliveries', 'clockgrove.delivery_sink_receipts',
         'clockgrove.channel_bindings', 'clockgrove.conversation_sessions', 'clockgrove.conversation_participants',
@@ -3809,6 +3810,113 @@ BEGIN
     RAISE EXCEPTION 'snapshot cognition deleted' USING ERRCODE = 'XX999';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
+END;
+$$;
+ROLLBACK;
+
+-- Timeline forks (0096): a manifest is private_cognition, read only in its tenant under a ceiling
+-- holding that class, written only by the session principal beside a branch row and an allowing
+-- world-author decision of its own transaction, and never changed. The runtime inserts a branch only
+-- with a parent and such a decision; a fork's parent and kind never change; a world holds at most 8
+-- non-archived branches (CG026); a parented branch commits only with its manifest (CG027).
+BEGIN;
+DO $$
+DECLARE
+  full_ceiling text := '{"version":1,"allowedCategories":["public_scene","private_cognition"]}';
+  attempt record;
+  seen bigint;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-b', 'principal-b', full_ceiling);
+  SELECT count(*) INTO seen FROM clockgrove.fork_manifests;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["public_scene"]}');
+  IF seen <> 0 OR (SELECT count(*) FROM clockgrove.fork_manifests) <> 0 THEN
+    RAISE EXCEPTION 'fork manifests read across tenants or without private_cognition';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
+  IF (SELECT count(*) FROM clockgrove.fork_manifests) <> 1 THEN
+    RAISE EXCEPTION 'the seeded fork manifest is not readable in its tenant';
+  END IF;
+
+  -- No decision, a parentless branch, then a decision of this transaction without runtime:world-author.
+  FOR attempt IN SELECT * FROM (VALUES ('timeline-a', 'fork-none'), (NULL, 'fork-none'),
+    ('timeline-a', 'fork-plain')) AS t (parent, fork) LOOP
+    IF attempt.fork <> 'fork-none' THEN
+      INSERT INTO clockgrove.command_receipts
+        SELECT (jsonb_populate_record(NULL::clockgrove.command_receipts, to_jsonb(receipt) ||
+          jsonb_build_object('command_id', 'trusted:fork:' || attempt.fork, 'status', 'pending',
+            'authority_decision_id', NULL, 'committed_at', NULL))).*
+        FROM clockgrove.command_receipts AS receipt
+        WHERE tenant_id = 'tenant-a' AND command_id = 'trusted:fork:fork-a';
+      INSERT INTO clockgrove.authority_decisions
+        SELECT (jsonb_populate_record(NULL::clockgrove.authority_decisions, to_jsonb(decision) ||
+          jsonb_build_object('authority_decision_id', 'authority:' || attempt.fork,
+            'command_id', 'trusted:fork:' || attempt.fork, 'inputs', '{"grants":[]}'::jsonb))).*
+        FROM clockgrove.authority_decisions AS decision
+        WHERE tenant_id = 'tenant-a' AND command_id = 'trusted:fork:fork-a';
+    END IF;
+    BEGIN
+      INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind, parent_timeline_id)
+      VALUES ('tenant-a', 'world-a', 'branch-x', 'branch', attempt.parent);
+      RAISE EXCEPTION 'branch timeline inserted: %/%', attempt.parent, attempt.fork USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+
+  -- The fork as the runtime writes it: an allowing world-author decision, the branch, its manifest.
+  INSERT INTO clockgrove.command_receipts
+    SELECT (jsonb_populate_record(NULL::clockgrove.command_receipts, to_jsonb(receipt) ||
+      '{"command_id":"trusted:fork:fork-fresh","status":"pending","authority_decision_id":null,"committed_at":null}'::jsonb)).*
+    FROM clockgrove.command_receipts AS receipt
+    WHERE tenant_id = 'tenant-a' AND command_id = 'trusted:fork:fork-a';
+  INSERT INTO clockgrove.authority_decisions
+    SELECT (jsonb_populate_record(NULL::clockgrove.authority_decisions, to_jsonb(decision) ||
+      '{"authority_decision_id":"authority:fork-fresh","command_id":"trusted:fork:fork-fresh"}'::jsonb)).*
+    FROM clockgrove.authority_decisions AS decision
+    WHERE tenant_id = 'tenant-a' AND command_id = 'trusted:fork:fork-a';
+  INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind, parent_timeline_id)
+  VALUES ('tenant-a', 'world-a', 'branch-fresh', 'branch', 'timeline-a'),
+         ('tenant-a', 'world-a', 'branch-fresh2', 'branch', 'timeline-a');
+  FOR attempt IN SELECT * FROM (VALUES
+    ('admitted', 'branch-fresh', 'fork-fresh', 'principal-a'),
+    ('no world-author grant', 'branch-fresh2', 'fork-plain', 'principal-a'),
+    ('another transaction''s decision', 'branch-fresh2', 'fork-a', 'principal-a'),
+    ('another transaction''s branch', 'branch-a', 'fork-fresh', 'principal-a'),
+    ('another principal', 'branch-fresh2', 'fork-fresh', 'principal-b')
+  ) AS t (label, branch, fork, principal) LOOP
+    BEGIN
+      INSERT INTO clockgrove.fork_manifests (tenant_id, world_id, parent_timeline_id,
+        branch_timeline_id, fork_request_id, command_id, schema_version, manifest, manifest_hash,
+        barrier_pause_ms, barrier_snapshot, principal_id, authority_decision_id)
+      VALUES ('tenant-a', 'world-a', 'timeline-a', attempt.branch, attempt.fork,
+        'trusted:fork:' || attempt.fork, 1, '{}', repeat('c', 64), 0, pg_current_snapshot(),
+        attempt.principal, 'authority:' || attempt.fork);
+      IF attempt.label <> 'admitted' THEN
+        RAISE EXCEPTION 'fork manifest inserted: %', attempt.label USING ERRCODE = 'XX999';
+      END IF;
+    EXCEPTION WHEN insufficient_privilege THEN
+      IF attempt.label = 'admitted' THEN RAISE; END IF;
+    END;
+  END LOOP;
+
+  FOR attempt IN SELECT * FROM (VALUES
+    ('42501', $q$UPDATE clockgrove.fork_manifests SET manifest_hash = repeat('d', 64)$q$),
+    ('42501', $q$DELETE FROM clockgrove.fork_manifests$q$),
+    ('CG006', $q$UPDATE clockgrove.timelines SET parent_timeline_id = NULL WHERE timeline_id = 'branch-a'$q$),
+    ('CG006', $q$UPDATE clockgrove.timelines SET kind = 'live' WHERE timeline_id = 'branch-a'$q$),
+    ('CG026', $q$INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind, parent_timeline_id)
+      SELECT 'tenant-a', 'world-a', 'branch-' || n, 'branch', 'timeline-a' FROM generate_series(1, 6) AS n$q$),
+    ('CG027', 'SET CONSTRAINTS ALL IMMEDIATE')
+  ) AS t (code, statement) LOOP
+    BEGIN
+      EXECUTE attempt.statement;
+      RAISE EXCEPTION 'fork statement admitted: %', attempt.statement USING ERRCODE = 'XX999';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLSTATE <> attempt.code THEN RAISE; END IF;
+    END;
+  END LOOP;
+  -- Three branches stand; five more fill the world's eight places, the sixth (above) is refused.
+  INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind, parent_timeline_id)
+    SELECT 'tenant-a', 'world-a', 'branch-' || n, 'branch', 'timeline-a' FROM generate_series(1, 5) AS n;
 END;
 $$;
 ROLLBACK;
