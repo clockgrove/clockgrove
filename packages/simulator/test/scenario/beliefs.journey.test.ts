@@ -57,7 +57,7 @@ describe("experience forms a revisable belief that changes a later choice", () =
 
     const bundle = first.value.bundle as Rec;
     expect(bundle.assertions.filter((entry: Rec) => !entry.passed)).toEqual([]);
-    const [main, control] = bundle.runs as Rec[];
+    const [main, control] = bundle.runs as [Rec, Rec];
     const meal = 8700000000n;
     const before = (entry: Rec) => entry.decision.simulationTime <= meal;
     expect(main.decisions.filter(before)).toEqual(control.decisions.filter(before));
