@@ -249,26 +249,39 @@ describe("migration backfills and contract steps", () => {
       "0010_type.sql": "ALTER TABLE clockgrove.probe ALTER COLUMN id TYPE bigint;",
       "0011_drop.sql": "DROP TABLE clockgrove.probe;",
     };
-    const destroys: Record<string, string> = {
-      "0002_delete.sql": "DELETE FROM clockgrove.probe WHERE id = 1",
-      "0003_with_delete.sql":
+    const [rows, piece] = ["DELETE removes rows", "SQL assembled at run time: "];
+    const destroys: Record<string, [string, string]> = {
+      "0002_delete.sql": ["DELETE FROM clockgrove.probe WHERE id = 1", rows],
+      "0003_with_delete.sql": [
         "WITH gone AS (SELECT 2 AS id) DELETE FROM clockgrove.probe WHERE id IN (SELECT id FROM gone)",
-      "0004_do_language.sql": "DELETE FROM clockgrove.probe WHERE id = 3",
-      "0005_execute.sql": "DELETE FROM clockgrove.%I WHERE id = 4",
-      "0006_function.sql": purge,
-      "0007_call.sql": purge,
-      "0007a_procedure.sql":
+        rows,
+      ],
+      "0004_do_language.sql": ["DELETE FROM clockgrove.probe WHERE id = 3", rows],
+      "0005_execute.sql": ["DELETE FROM clockgrove.%I WHERE id = 4", rows],
+      "0006_function.sql": [purge, rows],
+      "0007_call.sql": [purge, rows],
+      "0007a_procedure.sql": [
         "clockgrove.purge_procedure(): DELETE FROM clockgrove.probe WHERE id = 6",
-      "0007b_pieces.sql": "DELETE FROM clockgrove. …",
-      "0007c_truncate_piece.sql": "TRUNCATE …",
-      "0007d_cte_piece.sql": "WITH gone AS (DELETE FROM clockgrove. …",
-      "0007e_routine_piece.sql": purge,
-      "0007f_unqualified.sql": "UPDATE snapshots SET id = 1",
-      "0008_truncate.sql": "TRUNCATE clockgrove.probe",
-      "0009_merge.sql":
+        rows,
+      ],
+      "0007b_pieces.sql": ["DELETE FROM clockgrove. …", piece + rows],
+      "0007c_truncate_piece.sql": ["TRUNCATE …", `${piece}TRUNCATE removes every row`],
+      "0007d_cte_piece.sql": ["WITH gone AS (DELETE FROM clockgrove. …", piece + rows],
+      "0007e_routine_piece.sql": [purge, rows],
+      "0007f_unqualified.sql": [
+        "UPDATE snapshots SET id = 1",
+        "UPDATE rewrites an append-only table",
+      ],
+      "0008_truncate.sql": ["TRUNCATE clockgrove.probe", "TRUNCATE removes every row"],
+      "0009_merge.sql": [
         "MERGE INTO clockgrove.probe AS p USING (SELECT 5 AS id) AS s ON p.id = s.id WHEN MATCHED THEN DELETE",
-      "0010_type.sql": "ALTER TABLE clockgrove.probe ALTER COLUMN id TYPE bigint",
-      "0011_drop.sql": "DROP TABLE clockgrove.probe",
+        "MERGE … DELETE removes rows",
+      ],
+      "0010_type.sql": [
+        "ALTER TABLE clockgrove.probe ALTER COLUMN id TYPE bigint",
+        "ALTER COLUMN id TYPE rewrites every row",
+      ],
+      "0011_drop.sql": ["DROP TABLE clockgrove.probe", "DROP TABLE removes a table and its rows"],
     };
     for (const [name, sql] of Object.entries(migrations))
       await writeFile(join(directory, name), sql);
@@ -280,14 +293,15 @@ describe("migration backfills and contract steps", () => {
         [
           "contract-step check failed:",
           ...Object.entries(destroys).map(
-            ([name, statement]) => `${name} is an undeclared contract step: ${statement}`,
+            ([name, [statement, reason]]) =>
+              `${name} is an undeclared contract step: ${statement} (${reason})`,
           ),
         ].join("\n"),
       );
       // Refused before the first migration: not even the migration table exists.
       expect(await sql("SELECT to_regclass('clockgrove.schema_migrations') IS NULL")).toBe("t");
       const declared = Object.fromEntries(
-        Object.entries(destroys).map(([name, statement]) => [
+        Object.entries(destroys).map(([name, [statement]]) => [
           name,
           {
             sha256: createHash("sha256").update(migrations[name]!).digest("hex"),
@@ -303,6 +317,124 @@ describe("migration backfills and contract steps", () => {
         await sql(`SELECT string_agg(migration_name, ',' ORDER BY migration_name)
           || '|' || (to_regclass('clockgrove.probe') IS NULL) FROM clockgrove.schema_migrations`),
       ).toBe(`${Object.keys(migrations).join(",")}|true`);
+    }).finally(() => rm(directory, { recursive: true, force: true }));
+  }, 120_000);
+
+  it("classifies each destructive statement with its reason, leaves expansions alone and refuses SQL it cannot parse", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "clockgrove-classify-"));
+    // Expansions, comments and literals that hold DELETE or DELETE FROM: none is a contract step. A
+    // same-named CHECK in another schema, created later, leaves clockgrove.probe's unique constraint
+    // index-backed; a renamed table keeps its constraints.
+    const expand = `CREATE TABLE clockgrove.probe (id integer PRIMARY KEY, label text,
+        CONSTRAINT probe_label_unique UNIQUE (label), CONSTRAINT probe_label_positive CHECK (id > 0));
+      CREATE TABLE clockgrove.events (id integer, note text DEFAULT 'DELETE FROM'); -- DELETE nothing
+      CREATE TYPE clockgrove.probe_kind AS ENUM ('kept'); /* DELETE FROM clockgrove.probe */
+      CREATE INDEX probe_label ON clockgrove.probe (label) WHERE label <> 'DELETE FROM clockgrove.probe';
+      ALTER TABLE clockgrove.probe ADD COLUMN note text NOT NULL DEFAULT 'never DELETE FROM it';
+      ALTER TABLE clockgrove.probe ENABLE ROW LEVEL SECURITY;
+      CREATE POLICY probe_read ON clockgrove.probe USING (label <> 'DELETE FROM clockgrove.probe');
+      INSERT INTO clockgrove.probe (id, label) VALUES (1, 'we DELETE FROM nothing'), (2, 'kept');
+      COMMENT ON TABLE clockgrove.probe IS 'Rows are never DELETEd by hand: DELETE FROM is reviewed';
+      ALTER TABLE clockgrove.probe DROP CONSTRAINT probe_label_positive;
+      CREATE SCHEMA clockgrove_other;
+      CREATE TABLE clockgrove_other.probe (id integer, CONSTRAINT probe_label_unique CHECK (id > 0));
+      CREATE TABLE clockgrove.renamed (id integer, CONSTRAINT renamed_id_check UNIQUE (id));
+      ALTER TABLE clockgrove.renamed RENAME TO renamed2;`;
+    const piece = "SQL assembled at run time: DROP CONSTRAINT may drop an index-backed constraint";
+    // [migration, statement reported, reason, SQL written when it is not the statement]
+    const destroys: [string, string, string, string?][] = [
+      ["0002_delete.sql", "DELETE FROM clockgrove.probe WHERE id = 2", "DELETE removes rows"],
+      [
+        "0003_merge_delete.sql",
+        "MERGE INTO clockgrove.probe AS p USING (SELECT 1 AS id) AS s ON p.id = s.id WHEN MATCHED AND p.id < 0 THEN DELETE",
+        "MERGE … DELETE removes rows",
+      ],
+      [
+        "0004_merge_update.sql",
+        "MERGE INTO clockgrove.events AS e USING (SELECT 1 AS id) AS s ON e.id = s.id WHEN MATCHED THEN UPDATE SET note = ''",
+        "MERGE … UPDATE rewrites an append-only table",
+      ],
+      [
+        "0005_update.sql",
+        "UPDATE clockgrove.events SET note = NULL",
+        "UPDATE rewrites an append-only table",
+      ],
+      ["0006_truncate.sql", "TRUNCATE clockgrove.events", "TRUNCATE removes every row"],
+      [
+        "0007_type.sql",
+        "ALTER TABLE clockgrove.probe ALTER COLUMN label TYPE varchar(80)",
+        "ALTER COLUMN label TYPE rewrites every row",
+      ],
+      [
+        "0008_drop_column.sql",
+        "ALTER TABLE clockgrove.probe DROP COLUMN note",
+        "DROP COLUMN removes note's data",
+      ],
+      [
+        "0009_drop_constraints.sql",
+        "ALTER TABLE clockgrove.probe DROP CONSTRAINT probe_label_unique, DROP CONSTRAINT probe_pkey",
+        "DROP CONSTRAINT probe_label_unique drops an index-backed constraint; DROP CONSTRAINT probe_pkey drops an index-backed constraint",
+      ],
+      [
+        "0009b_drop_renamed.sql",
+        "ALTER TABLE clockgrove.renamed2 DROP CONSTRAINT renamed_id_check",
+        "DROP CONSTRAINT renamed_id_check drops an index-backed constraint",
+      ],
+      ["0010_drop_type.sql", "DROP TYPE clockgrove.probe_kind", "DROP TYPE removes a type"],
+      [
+        "0011_replica.sql",
+        "SET LOCAL session_replication_role = replica",
+        "session_replication_role other than origin skips the immutability triggers",
+      ],
+      [
+        "0011b_constraint_name_piece.sql",
+        "ALTER TABLE clockgrove.probe DROP CONSTRAINT …",
+        piece,
+        "DO $$ DECLARE c text := 'probe_pkey'; BEGIN EXECUTE 'ALTER TABLE clockgrove.probe DROP CONSTRAINT ' || c; END $$",
+      ],
+      [
+        "0011c_drop_constraint_piece.sql",
+        "DROP CONSTRAINT probe_pkey …",
+        piece,
+        "DO $$ DECLARE t text := 'probe'; BEGIN EXECUTE 'ALTER TABLE clockgrove.' || t || ' DROP CONSTRAINT probe_pkey'; END $$",
+      ],
+      [
+        "0011d_constraint_format.sql",
+        "ALTER TABLE clockgrove.probe DROP CONSTRAINT %I",
+        "DROP CONSTRAINT … (named at run time) may drop an index-backed constraint",
+        "DO $$ DECLARE c text := 'probe_pkey'; BEGIN EXECUTE format('ALTER TABLE clockgrove.probe DROP CONSTRAINT %I', c); END $$",
+      ],
+      [
+        "0012_drop_table.sql",
+        "DROP TABLE clockgrove.probe",
+        "DROP TABLE removes a table and its rows",
+      ],
+      ["0013_drop_schema.sql", "DROP SCHEMA clockgrove_probe", "DROP SCHEMA removes a schema"],
+    ];
+    await writeFile(join(directory, "0001_expand.sql"), expand);
+    for (const [name, statement, , sql] of destroys)
+      await writeFile(join(directory, name), `${sql ?? statement};`);
+    await writeFile(join(directory, "0014_unparsable.sql"), "DELET FROM clockgrove.probe;");
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await expect(
+        applyMigrations(fixture.tools, fixture.environment, { migrationDirectory: directory }),
+      ).rejects.toThrow(
+        [
+          "contract-step check failed:",
+          ...destroys.map(
+            ([name, statement, reason]) =>
+              `${name} is an undeclared contract step: ${statement} (${reason})`,
+          ),
+          '0014_unparsable.sql cannot be parsed, so it cannot be verified: syntax error at or near "DELET"',
+        ].join("\n"),
+      );
+      // The expansions alone pass the check and apply.
+      for (const name of [...destroys.map(([name]) => name), "0014_unparsable.sql"])
+        await rm(join(directory, name));
+      await applyMigrations(fixture.tools, fixture.environment, { migrationDirectory: directory });
+      expect(
+        await truthOf(fixture)("SELECT string_agg(label, ',' ORDER BY id) FROM clockgrove.probe"),
+      ).toBe("we DELETE FROM nothing,kept");
     }).finally(() => rm(directory, { recursive: true, force: true }));
   }, 120_000);
 });

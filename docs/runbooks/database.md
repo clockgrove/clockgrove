@@ -159,18 +159,26 @@ migration path (`pnpm db:migrate`, `pnpm db:verify`, `pnpm test:db`, through `ap
 unless `db/migrations/contract-steps.json` declares it (`scripts/database/contract-steps.mjs`). It
 reads each statement with PostgreSQL's own parser (`libpg-query`) and counts a `DELETE` (in a `WITH`
 too), a `TRUNCATE`, a `MERGE` with a `DELETE` action, a `DROP TABLE`/`SCHEMA`/`DATABASE`/`OWNED`/
-`MATERIALIZED VIEW`/`FOREIGN TABLE`, any `DROP … CASCADE`, an `ALTER TABLE` that drops a column or
-changes a column type (which rewrites the data), a write to an append-only table (`clockgrove.events`,
+`MATERIALIZED VIEW`/`FOREIGN TABLE`/`TYPE`, any `DROP … CASCADE`, an `ALTER TABLE` that drops a column,
+changes a column type (which rewrites the data) or drops an index-backed constraint (a primary key,
+unique or exclusion constraint, as this or an earlier migration created it on that schema's table,
+named or by PostgreSQL's default name, followed through table renames and `SET SCHEMA`; one no
+migration created counts unless its name ends `_check`, `_fkey` or `_not_null`),
+a write to an append-only table (`clockgrove.events`,
 `authority_decisions`, `artifact_references` or `snapshots`) by `UPDATE`, `MERGE … UPDATE` or
 `INSERT … ON CONFLICT DO UPDATE`, and any `session_replication_role` setting other than `DEFAULT` or
 `origin` (`SET`, `ALTER ROLE`/`DATABASE … SET` or `set_config`), which skips the immutability
-triggers. A declaration pins the migration's SHA-256 (the checksum `schema_migrations` records),
+triggers. The check reports each such statement with the reason it destroys data, as
+`<statement> (<reason>)`. A declaration pins the migration's SHA-256 (the checksum `schema_migrations` records),
 lists the statements that destroy data exactly as the check reports them, states the restore point
 the deploy needs first (`restorePoint`) and names the issue or pull request that approved its release
 (`releaseApproval`, `#<number>`). The check reads what a migration runs: its statements; the body of
 each DO block (PL/pgSQL, with or without a `LANGUAGE` clause); every string constant that parses as
-SQL, after `format` placeholders are filled in, nested ones included, so SQL passed to `EXECUTE` is
-read; every SQL statement and expression in a PL/pgSQL body; and the body of every function or
+SQL, after `format` placeholders are filled in, nested ones included, where its value may be executed
+(a function or procedure argument such as `format(…)`, a PL/pgSQL expression such as `EXECUTE '…'` or
+`q := '…'`, or a select list), so SQL passed to `EXECUTE` is read, while an inserted value, a default,
+a CHECK, index or policy predicate and a comment are data however they read; a name a `format`
+placeholder fills is reported as `… (named at run time)`; every SQL statement and expression in a PL/pgSQL body; and the body of every function or
 procedure the migration calls by name (`SELECT`, `PERFORM`, `CALL` or any other expression), when this
 or an earlier migration created it, following the routines that body calls. A routine it reaches is
 reported as `<routine>(): <statement>`; a migration that does not parse is refused, as it cannot be
@@ -178,17 +186,25 @@ verified. A string constant that does not parse alone, a piece of SQL assembled 
 (`EXECUTE 'DELETE FROM clockgrove.' || t`, `EXECUTE 'TRUNCATE ' || t`, `format('TRUNCATE clockgrove.probe %s', …)`), counts when its
 tokens hold, anywhere (inside a CTE, after `EXPLAIN` or after another statement), `DELETE FROM`,
 `TRUNCATE`, `MERGE … DELETE`, a rewrite of an append-only table or a `session_replication_role`
-setting, or begin one of its statements as a destroying `DROP` or an `ALTER TABLE` that drops a column
-or changes its type; it is reported as `<piece> …`. A name its tokens put before `(` is followed as a
+setting, or begin one of its statements as a destroying `DROP` or an `ALTER TABLE` that drops a column, a
+constraint without a `_check`, `_fkey` or `_not_null` name (a name that ends the piece is assembled at
+run time and counts; a piece that begins `DROP COLUMN` or `DROP CONSTRAINT` counts as its `ALTER TABLE`
+would), or changes a column type; it is reported
+as `<piece> …`. A name its tokens put before `(` is followed as a
 call (`EXECUTE 'SELECT clockgrove.' || 'f()'`). An append-only table counts with or without its
 `clockgrove.` schema, as `search_path` may reach it; `ALTER SYSTEM SET session_replication_role` counts
 as the other settings of it do. SQL split inside those words (`'DELETE ' || 'FROM …'`) is not
 read, nor is the body of a trigger function, which runs on a later write, even one the same migration makes. The retention functions of 0023, 0027 and 0028
 delete rows, but no migration calls them: the runtime or a trigger runs them later, and they are
-reviewed as code and listed in `db/retention.json`. Two applied migrations are
-declared as reviewed contract steps, their bytes unchanged: `0019_clock_owner_claim_in_place.sql` and `0029_drop_incompatible_snapshots.sql`. Neither ran in a tagged release: the
-`wave-2` fixture's migration head is `0014`. `apps/runtime/test/migration-safety.postgres.test.ts`
-proves the backfill and contract-step rules in `test:db`.
+reviewed as code and listed in `db/retention.json`. Three applied migrations are
+declared as reviewed contract steps, their bytes unchanged: `0003_tenant_scoped_event_ids.sql` (it drops
+the index-backed `events_pkey` and `events_tenant_id_event_id_key`, counted since issue 510),
+`0019_clock_owner_claim_in_place.sql` and `0029_drop_incompatible_snapshots.sql`. 0019 and 0029 ran
+in no tagged release (the `wave-2` fixture's migration head is `0014`); 0003 did, and its declared
+SHA-256 is the checksum that release recorded. `apps/runtime/test/migration-safety.postgres.test.ts`
+proves the backfill and contract-step rules in `test:db`, each destroying statement with its reason, and
+that expansions (`CREATE TABLE`, `CREATE INDEX`, `ADD COLUMN … DEFAULT`, `CREATE POLICY`, `INSERT`,
+comments and literals holding `DELETE` or `DELETE FROM`) are not contract steps.
 
 The Hyperdrive adapter uses `pg` 8.23.1 with one connection owned by each operation,
 opened from its binding connection string and closed in `finally`. Cleanup rolls back
