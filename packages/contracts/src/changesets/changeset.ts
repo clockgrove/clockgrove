@@ -276,7 +276,8 @@ export interface ChangesetCommandEffect {
 
 /**
  * The installed pack's vocabulary and the items it already installed that the `WorldState` does
- * not carry. Every list holds IDs; `rules` and `componentTypes` hold `id@version` / `type@version`.
+ * not carry. Every list holds IDs, except `componentTypes` (`type@version`) and `archetypes` and
+ * `policies` (pinned `name@version` references).
  */
 export interface ChangesetPackCatalog {
   readonly archetypes: readonly string[];
