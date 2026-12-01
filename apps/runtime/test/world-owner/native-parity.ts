@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { CommandEnvelope } from "@clockgrove/contracts";
 import { decodeCanonicalNode } from "@clockgrove/application";
+import type { CommandEnvelope } from "@clockgrove/contracts";
 import {
   executeWorldKernel,
   sha256Hex,
