@@ -477,3 +477,7 @@ BEGIN
    WHERE tenant_id = 'tenant-a' AND command_id = 'trusted:fork:fork-a';
 END;
 $$;
+
+-- Ingestion attacks (0098) need a requester holding the ingest grant, and no operate grant.
+UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-ingest')
+ WHERE tenant_id='tenant-a' AND principal_id='principal-a';

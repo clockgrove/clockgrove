@@ -73,6 +73,8 @@ COMMIT;
 --                   through the wake-triage reservation and completion functions (0041)
 --   registrar       SELECT, INSERT and UPDATE, each row only of the principal who registered it and
 --                   only while they read the space's usage (usage webhooks, 0083)
+--   ingestion       SELECT, INSERT and UPDATE: a request is inserted only by a member holding
+--                   `runtime:world-ingest` and moved only by its world's system principal (0098)
 --   none            nothing; the attack suite proves the runtime role reads and writes nothing
 --                   (inspector_accesses is appended only through record_inspector_access, and
 --                   runtime_operator_actions only through record_runtime_operator_action)
@@ -82,7 +84,8 @@ CREATE TEMP TABLE attack_surface (
   runtime_privilege text NOT NULL
     CHECK (runtime_privilege IN (
       'dml', 'append_only', 'insert_update', 'insert_delete', 'journal_append', 'journal_receipt',
-      'key_rewrap', 'participant', 'participant_read', 'process', 'operator_read', 'registrar', 'none'
+      'key_rewrap', 'participant', 'participant_read', 'process', 'operator_read', 'registrar',
+      'ingestion', 'none'
     )),
   PRIMARY KEY (schema_name, table_name)
 );
@@ -103,6 +106,8 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'graph_edges', 'insert_update'),
   ('clockgrove', 'graph_evidence', 'append_only'),
   ('clockgrove', 'cognitive_search', 'journal_append'),
+  ('clockgrove', 'ingestion_requests', 'ingestion'),
+  ('clockgrove', 'ingestion_events', 'journal_append'),
   ('clockgrove', 'partition_cognition', 'journal_append'),
   ('clockgrove', 'snapshot_cognition', 'journal_append'),
   ('clockgrove', 'decision_cognition_reads', 'journal_append'),
@@ -327,7 +332,8 @@ BEGIN
         'clockgrove.usage_events', 'clockgrove.actor_mutes', 'clockgrove.actor_mute_changes',
         'clockgrove.usage_webhooks', 'clockgrove.usage_budgets', 'clockgrove.usage_tallies',
         'clockgrove.usage_reservations', 'clockgrove.usage_admission_hooks', 'clockgrove.world_modes',
-        'clockgrove.world_offers', 'clockgrove.offer_presentations', 'clockgrove.actor_reply_shadow'
+        'clockgrove.world_offers', 'clockgrove.offer_presentations', 'clockgrove.actor_reply_shadow',
+        'clockgrove.ingestion_requests', 'clockgrove.ingestion_events'
       ) THEN 0 ELSE 1 END;
       IF own_rows <> expected_rows THEN
         RAISE EXCEPTION 'hostile tenant context saw % rows in %', own_rows, table_name;
@@ -4477,6 +4483,341 @@ BEGIN
   -- Three branches stand; five more fill the world's eight places, the sixth (above) is refused.
   INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind, parent_timeline_id)
     SELECT 'tenant-a', 'world-a', 'branch-' || n, 'branch', 'timeline-a' FROM generate_series(1, 5) AS n;
+END;
+$$;
+ROLLBACK;
+
+-- Ingestion (0098). A request is inserted only by its own principal holding a live
+-- `runtime:world-ingest` membership of that exact scope (seed.sql grants principal-a one in space-a,
+-- with no `runtime:world-operate`), and moved only by its world's system principal, each write citing
+-- an allowing decision of that world and timeline recorded by the same transaction. The database
+-- refuses to validate a request beyond the requester's grants, refuses illegal edges, and keeps the
+-- events immutable and visible only to the requester and the world's system principal.
+CREATE FUNCTION pg_temp.ingestion_decide(command text, world text DEFAULT 'world-a',
+  timeline text DEFAULT 'timeline-a', outcome text DEFAULT 'allow') RETURNS void
+LANGUAGE plpgsql AS $f$
+BEGIN
+  INSERT INTO clockgrove.command_receipts (tenant_id, command_id, request_hash, command_bytes,
+    target_address, status, provenance, attribution, action_id, correlation_id, expected)
+  VALUES (clockgrove.runtime_tenant_id(), command, 'hash-' || command, convert_to(command, 'UTF8'),
+    jsonb_build_object('worldId', world), 'pending', 'attributed',
+    '{"effectiveActorId":"ingestion","causalRootActionId":"action-ingestion"}', 'action-ingestion',
+    'correlation-ingestion', '{}');
+  INSERT INTO clockgrove.authority_decisions (tenant_id, authority_decision_id, command_id, outcome,
+    world_id, timeline_id, action_id, attribution, inputs, reason_code)
+  VALUES (clockgrove.runtime_tenant_id(), 'authority:' || command, command, outcome, world, timeline,
+    'action-ingestion', '{"effectiveActorId":"ingestion","causalRootActionId":"action-ingestion"}',
+    jsonb_build_object('principalId', clockgrove.runtime_principal_id()),
+    CASE outcome WHEN 'deny' THEN 'denied' END);
+  UPDATE clockgrove.command_receipts
+     SET status = CASE outcome WHEN 'deny' THEN 'rejected' ELSE 'committed' END,
+         authority_decision_id = 'authority:' || command, committed_at = statement_timestamp()
+   WHERE tenant_id = clockgrove.runtime_tenant_id() AND command_id = command;
+END;
+$f$;
+
+-- The INSERT of a request row staging the bytes 'source', as a statement.
+CREATE FUNCTION pg_temp.ingestion_request_sql(request text, command text,
+  privacy text DEFAULT 'public_scene', mode text DEFAULT 'unverified-artifact',
+  targets text[] DEFAULT ARRAY['space-a'], principal text DEFAULT 'principal-a',
+  tenant text DEFAULT 'tenant-a', world text DEFAULT 'world-a', timeline text DEFAULT 'timeline-a',
+  part_id text DEFAULT 'partition-a', space text DEFAULT 'space-a', state text DEFAULT 'requested')
+RETURNS text
+LANGUAGE sql AS $f$
+  SELECT format(
+    $q$INSERT INTO clockgrove.ingestion_requests (tenant_id, world_id, timeline_id, space_id,
+         partition_id, request_id, principal_id, source_sha256, media_type, byte_length, privacy_class,
+         authority_mode, target_space_ids, retention, refresh, client_request_key, request_hash, state,
+         staged_source, command_id, authority_decision_id)
+       VALUES (%L, %L, %L, %L, %L, %L, %L, encode(sha256(convert_to('source', 'UTF8')), 'hex'),
+         'text/plain', 6, %L, %L, %L::text[], 'durable', 'none', 'key-1', repeat('e', 64), %L,
+         convert_to('source', 'UTF8'), %L, %L)$q$,
+    tenant, world, timeline, space, part_id, request, principal, privacy, mode, targets, state,
+    command, 'authority:' || command)
+$f$;
+
+-- The INSERT of a tenant-a world-a event, as a statement.
+CREATE FUNCTION pg_temp.ingestion_event_sql(request text, seq integer, from_state text,
+  to_state text, command text, principal text, privacy text DEFAULT 'public_scene',
+  step text DEFAULT NULL, reason text DEFAULT NULL) RETURNS text
+LANGUAGE sql AS $f$
+  SELECT format(
+    $q$INSERT INTO clockgrove.ingestion_events (tenant_id, world_id, timeline_id, request_id, event_id,
+         sequence, from_state, to_state, principal_id, command_id, authority_decision_id, step, reason,
+         privacy_class)
+       VALUES ('tenant-a', 'world-a', 'timeline-a', %L, %L, %s, %L, %L, %L, %L, %L, %L, %L, %L)$q$,
+    request, request || ':' || to_state, seq, from_state, to_state, principal, command,
+    'authority:' || command, step, reason, privacy)
+$f$;
+
+-- The UPDATE moving a tenant-a request, citing `command`, as a statement.
+CREATE FUNCTION pg_temp.ingestion_move_sql(request text, to_state text, command text,
+  extra text DEFAULT '') RETURNS text
+LANGUAGE sql AS $f$
+  SELECT format(
+    $q$UPDATE clockgrove.ingestion_requests
+          SET state = %L, command_id = %L, authority_decision_id = %L %s
+        WHERE tenant_id = 'tenant-a' AND request_id = %L$q$,
+    to_state, command, 'authority:' || command, extra, request)
+$f$;
+
+-- Runs `statement` in a subtransaction: it must fail with `expected`, or with 'no_rows' reach none.
+CREATE FUNCTION pg_temp.ingestion_refused(label text, statement text, expected text DEFAULT '42501')
+RETURNS void
+LANGUAGE plpgsql AS $f$
+DECLARE
+  affected bigint;
+BEGIN
+  BEGIN
+    EXECUTE statement;
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF expected = 'no_rows' AND affected = 0 THEN
+      RETURN;
+    END IF;
+    RAISE EXCEPTION 'ingestion attack succeeded: % (% rows)', label, affected USING ERRCODE = 'XX999';
+  EXCEPTION
+    WHEN SQLSTATE 'XX999' THEN RAISE;
+    WHEN OTHERS THEN
+      IF SQLSTATE <> expected THEN
+        RAISE EXCEPTION 'ingestion attack % refused with % (%), expected %', label, SQLSTATE, SQLERRM,
+          expected;
+      END IF;
+  END;
+END;
+$f$;
+
+BEGIN;
+DO $$
+DECLARE
+  ceiling text := '{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}';
+  system_a text := 'system:world:world-a';
+  r_ok text := 'ingestion:' || repeat('1', 64);
+  r_class text := 'ingestion:' || repeat('2', 64);
+  r_creator text := 'ingestion:' || repeat('3', 64);
+  r_trusted text := 'ingestion:' || repeat('4', 64);
+  r_foreign_space text := 'ingestion:' || repeat('5', 64);
+  r_unknown_space text := 'ingestion:' || repeat('6', 64);
+  r_refused text := 'ingestion:' || repeat('7', 64);
+  attempt record;
+  affected bigint;
+  states text[];
+BEGIN
+  -- Another world of tenant-a (its system principal is installed with it), and the decisions the
+  -- refused requests cite. Decisions are recorded outside any subtransaction, as the store does.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status) VALUES ('tenant-a', 'world-x', 'ready');
+  INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id) VALUES ('tenant-a', 'world-x', 'timeline-x');
+  INSERT INTO clockgrove.timeline_partitions (tenant_id, world_id, timeline_id, partition_id, space_id)
+  VALUES ('tenant-a', 'world-x', 'timeline-x', 'partition-x', 'space-x');
+  PERFORM pg_temp.ingestion_decide('cmd-request');
+  PERFORM pg_temp.ingestion_decide('cmd-xworld', 'world-x', 'timeline-x');
+  PERFORM pg_temp.ingestion_decide('cmd-denied', outcome => 'deny');
+  PERFORM pg_temp.act_as('tenant-b', 'principal-b', ceiling);
+  PERFORM pg_temp.ingestion_decide('cmd-request-b', 'world-b', 'timeline-b');
+
+  -- (a) No live ingest membership of the row's scope, or another tenant: refused.
+  -- (b) The grant without an allowing decision recorded by this transaction: refused.
+  FOR attempt IN SELECT * FROM (VALUES
+    ('another tenant''s row', 'tenant-a', 'principal-a',
+     pg_temp.ingestion_request_sql(r_refused, 'cmd-request-b', tenant => 'tenant-b', world => 'world-b',
+       timeline => 'timeline-b', part_id => 'partition-b', space => 'space-b')),
+    ('a member of tenant-b without the grant', 'tenant-b', 'principal-b',
+     pg_temp.ingestion_request_sql(r_refused, 'cmd-request-b', principal => 'principal-b',
+       tenant => 'tenant-b', world => 'world-b', timeline => 'timeline-b', part_id => 'partition-b',
+       space => 'space-b')),
+    ('another world, no membership', 'tenant-a', 'principal-a',
+     pg_temp.ingestion_request_sql(r_refused, 'cmd-xworld', world => 'world-x', timeline => 'timeline-x',
+       part_id => 'partition-x', space => 'space-x')),
+    ('another space, no membership', 'tenant-a', 'principal-a',
+     pg_temp.ingestion_request_sql(r_refused, 'cmd-request', space => 'space-unknown')),
+    ('another timeline, no membership', 'tenant-a', 'principal-a',
+     pg_temp.ingestion_request_sql(r_refused, 'cmd-request', timeline => 'timeline-x')),
+    ('a principal of another tenant', 'tenant-a', 'principal-b',
+     pg_temp.ingestion_request_sql(r_refused, 'cmd-request', principal => 'principal-b')),
+    ('another principal''s row', 'tenant-a', 'principal-a',
+     pg_temp.ingestion_request_sql(r_refused, 'cmd-request', principal => 'principal-b')),
+    ('the world''s system principal', 'tenant-a', 'system:world:world-a',
+     pg_temp.ingestion_request_sql(r_refused, 'cmd-request', principal => 'system:world:world-a')),
+    ('born past requested', 'tenant-a', 'principal-a',
+     pg_temp.ingestion_request_sql(r_refused, 'cmd-request', state => 'policy_validated')),
+    ('a decision of an earlier transaction', 'tenant-a', 'principal-a',
+     pg_temp.ingestion_request_sql(r_refused, 'command-a')),
+    ('a decision of another world', 'tenant-a', 'principal-a',
+     pg_temp.ingestion_request_sql(r_refused, 'cmd-xworld')),
+    ('a denied decision', 'tenant-a', 'principal-a',
+     pg_temp.ingestion_request_sql(r_refused, 'cmd-denied')),
+    ('an unknown decision', 'tenant-a', 'principal-a',
+     pg_temp.ingestion_request_sql(r_refused, 'cmd-unrun'))
+  ) AS t (label, tenant, principal, statement) LOOP
+    PERFORM pg_temp.act_as(attempt.tenant, attempt.principal, ceiling);
+    PERFORM pg_temp.ingestion_refused(attempt.label, attempt.statement);
+  END LOOP;
+
+  -- The requester records its requests, each with its own decision and `requested` event.
+  FOR attempt IN SELECT * FROM (VALUES
+    (r_ok, 'public_scene', 'unverified-artifact', ARRAY['space-a']),
+    (r_class, 'operator_evidence', 'unverified-artifact', ARRAY['space-a']),
+    (r_creator, 'public_scene', 'creator-reference', ARRAY['space-a']),
+    (r_trusted, 'public_scene', 'trusted-external-observation', ARRAY['space-a']),
+    (r_foreign_space, 'public_scene', 'participant-testimony', ARRAY['space-a', 'space-b']),
+    (r_unknown_space, 'public_scene', 'actor-directed-message', ARRAY['space-a', 'space-unknown'])
+  ) AS t (request, privacy, mode, targets) LOOP
+    PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+    PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || attempt.request || ':requested');
+    EXECUTE pg_temp.ingestion_request_sql(attempt.request,
+      'trusted:ingestion:' || attempt.request || ':requested', attempt.privacy, attempt.mode,
+      attempt.targets);
+    -- (g) Only the requester records `requested`, citing its own decision, once its row holds it.
+    PERFORM pg_temp.ingestion_refused('requested event naming another principal',
+      pg_temp.ingestion_event_sql(attempt.request, 1, NULL, 'requested',
+        'trusted:ingestion:' || attempt.request || ':requested', system_a, attempt.privacy));
+    PERFORM pg_temp.ingestion_refused('requested event citing an earlier decision',
+      pg_temp.ingestion_event_sql(attempt.request, 1, NULL, 'requested', 'command-a', 'principal-a',
+        attempt.privacy));
+    PERFORM pg_temp.ingestion_refused('event ahead of its request',
+      pg_temp.ingestion_event_sql(attempt.request, 2, 'requested', 'policy_validated',
+        'trusted:ingestion:' || attempt.request || ':requested', 'principal-a', attempt.privacy));
+    PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
+    PERFORM pg_temp.ingestion_refused('requested event by the world''s system principal',
+      pg_temp.ingestion_event_sql(attempt.request, 1, NULL, 'requested',
+        'trusted:ingestion:' || attempt.request || ':requested', system_a, attempt.privacy));
+    PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+    EXECUTE pg_temp.ingestion_event_sql(attempt.request, 1, NULL, 'requested',
+      'trusted:ingestion:' || attempt.request || ':requested', 'principal-a', attempt.privacy);
+  END LOOP;
+
+  -- Decisions for the moves below, recorded by this transaction.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  PERFORM pg_temp.ingestion_decide('cmd-requester-move');
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-x', ceiling);
+  PERFORM pg_temp.ingestion_decide('cmd-xworld-move', 'world-x', 'timeline-x');
+  PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
+  FOR attempt IN SELECT request FROM (VALUES (r_ok), (r_class), (r_creator), (r_trusted),
+      (r_foreign_space), (r_unknown_space)) AS t (request) LOOP
+    PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || attempt.request || ':policy_validated');
+  END LOOP;
+  PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || r_ok || ':artifact_stored');
+  PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || r_ok || ':available');
+  PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || r_class || ':rejected');
+
+  -- (c) The requester and another world's system principal reach no request, and the requester
+  -- cannot ask the policy; the world's own system principal is refused without an allowing decision
+  -- of its world recorded by this transaction, and cannot rewrite what was requested.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  PERFORM pg_temp.ingestion_refused('requester transition',
+    pg_temp.ingestion_move_sql(r_ok, 'policy_validated', 'cmd-requester-move'), 'no_rows');
+  PERFORM pg_temp.ingestion_refused('requester reads the policy',
+    format('SELECT clockgrove.ingestion_policy_refusal(%L, %L)', 'tenant-a', r_ok));
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-x', ceiling);
+  PERFORM pg_temp.ingestion_refused('another world''s system principal',
+    pg_temp.ingestion_move_sql(r_ok, 'policy_validated', 'cmd-xworld-move'), 'no_rows');
+  PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
+  PERFORM pg_temp.ingestion_refused('transition citing an earlier transaction''s decision',
+    pg_temp.ingestion_move_sql(r_ok, 'policy_validated', 'command-a'));
+  PERFORM pg_temp.ingestion_refused('transition citing another world''s decision',
+    pg_temp.ingestion_move_sql(r_ok, 'policy_validated', 'cmd-xworld'));
+  PERFORM pg_temp.ingestion_refused('transition citing a denied decision',
+    pg_temp.ingestion_move_sql(r_ok, 'policy_validated', 'cmd-denied'));
+  PERFORM pg_temp.ingestion_refused('requester rewritten',
+    pg_temp.ingestion_move_sql(r_ok, 'policy_validated',
+      'trusted:ingestion:' || r_ok || ':policy_validated', ', principal_id = ''principal-b'''), 'CG006');
+  PERFORM pg_temp.ingestion_refused('target spaces rewritten',
+    pg_temp.ingestion_move_sql(r_foreign_space, 'policy_validated',
+      'trusted:ingestion:' || r_foreign_space || ':policy_validated',
+      ', target_space_ids = ARRAY[''space-a'']'), 'CG006');
+  -- (e) Illegal edge: requested -> available.
+  PERFORM pg_temp.ingestion_refused('requested -> available',
+    pg_temp.ingestion_move_sql(r_ok, 'available', 'trusted:ingestion:' || r_ok || ':available',
+      ', staged_source = NULL, artifact_id = ''artifact-a-public'''), 'CG006');
+
+  -- (d) Validation beyond the requester's grants is refused, whatever the writer claims.
+  FOR attempt IN SELECT * FROM (VALUES
+    (r_ok, NULL),
+    (r_class, 'privacy_class_not_granted'),
+    (r_creator, 'authority_mode_not_granted'),
+    (r_trusted, 'authority_mode_not_granted'),
+    (r_foreign_space, 'target_scope_not_readable'),
+    (r_unknown_space, 'target_scope_not_readable')
+  ) AS t (request, reason) LOOP
+    IF clockgrove.ingestion_policy_refusal('tenant-a', attempt.request) IS DISTINCT FROM attempt.reason THEN
+      RAISE EXCEPTION 'ingestion policy of % answered %, expected %', attempt.request,
+        clockgrove.ingestion_policy_refusal('tenant-a', attempt.request), attempt.reason;
+    END IF;
+    IF attempt.reason IS NOT NULL THEN
+      PERFORM pg_temp.ingestion_refused('validated despite ' || attempt.reason,
+        pg_temp.ingestion_move_sql(attempt.request, 'policy_validated',
+          'trusted:ingestion:' || attempt.request || ':policy_validated'));
+    END IF;
+  END LOOP;
+
+  -- A refused request is rejected with its reason by the world's system principal.
+  EXECUTE pg_temp.ingestion_move_sql(r_class, 'rejected', 'trusted:ingestion:' || r_class || ':rejected',
+    ', staged_source = NULL, rejection_reason = ''privacy_class_not_granted''');
+  EXECUTE pg_temp.ingestion_event_sql(r_class, 2, 'requested', 'rejected',
+    'trusted:ingestion:' || r_class || ':rejected', system_a, 'operator_evidence', NULL,
+    'privacy_class_not_granted');
+
+  -- The forward path: requested -> policy_validated -> artifact_stored -> available, each move with
+  -- its event. A seeded public_scene artifact stands for the stored source.
+  FOR attempt IN SELECT * FROM (VALUES
+    (2, 'requested', 'policy_validated', ''),
+    (3, 'policy_validated', 'artifact_stored', ', staged_source = NULL, artifact_id = ''artifact-a-public'''),
+    (4, 'artifact_stored', 'available', '')
+  ) AS t (seq, from_state, to_state, extra) LOOP
+    EXECUTE pg_temp.ingestion_move_sql(r_ok, attempt.to_state,
+      'trusted:ingestion:' || r_ok || ':' || attempt.to_state, attempt.extra);
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 1 THEN
+      RAISE EXCEPTION 'the world''s system principal did not move % to %', r_ok, attempt.to_state;
+    END IF;
+    -- An event from a state the request was not in is refused.
+    PERFORM pg_temp.ingestion_refused('event from the wrong state into ' || attempt.to_state,
+      pg_temp.ingestion_event_sql(r_ok, attempt.seq, 'available', attempt.to_state,
+        'trusted:ingestion:' || r_ok || ':' || attempt.to_state, system_a));
+    EXECUTE pg_temp.ingestion_event_sql(r_ok, attempt.seq, attempt.from_state, attempt.to_state,
+      'trusted:ingestion:' || r_ok || ':' || attempt.to_state, system_a);
+  END LOOP;
+  -- (e) Illegal edge: available -> requested.
+  PERFORM pg_temp.ingestion_refused('available -> requested',
+    pg_temp.ingestion_move_sql(r_ok, 'requested', 'trusted:ingestion:' || r_ok || ':available'), 'CG006');
+  SELECT array_agg(to_state ORDER BY sequence) INTO states FROM clockgrove.ingestion_events
+   WHERE request_id = r_ok;
+  IF states IS DISTINCT FROM ARRAY['requested', 'policy_validated', 'artifact_stored', 'available']
+     OR (SELECT state FROM clockgrove.ingestion_requests WHERE request_id = r_ok) <> 'available' THEN
+    RAISE EXCEPTION 'ingestion forward path recorded %', states;
+  END IF;
+
+  -- (f) Events are never changed or removed, and requests never removed.
+  FOR attempt IN SELECT * FROM (VALUES
+    ('event update', 'UPDATE clockgrove.ingestion_events SET reason = NULL'),
+    ('event delete', 'DELETE FROM clockgrove.ingestion_events'),
+    ('event truncate', 'TRUNCATE clockgrove.ingestion_events'),
+    ('request delete', 'DELETE FROM clockgrove.ingestion_requests'),
+    ('request truncate', 'TRUNCATE clockgrove.ingestion_requests')
+  ) AS t (label, statement) LOOP
+    PERFORM pg_temp.ingestion_refused(attempt.label, attempt.statement);
+  END LOOP;
+
+  -- (f) Reads: the requester and the world's system principal, under a ceiling holding the class;
+  -- nothing for another tenant, another principal or another world's system principal.
+  FOR attempt IN SELECT * FROM (VALUES
+    ('tenant-a', 'principal-a', ceiling, 6, 10),
+    ('tenant-a', system_a, ceiling, 6, 10),
+    ('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["public_scene"]}', 5, 8),
+    ('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["conversation"]}', 0, 0),
+    ('tenant-a', 'system:world:world-x', ceiling, 0, 0),
+    ('tenant-a', 'principal-b', ceiling, 0, 0),
+    ('tenant-b', 'principal-b', ceiling, 0, 0),
+    ('tenant-b', 'system:world:world-b', ceiling, 0, 0)
+  ) AS t (tenant, principal, session_ceiling, requests, events) LOOP
+    PERFORM pg_temp.act_as(attempt.tenant, attempt.principal, attempt.session_ceiling);
+    IF (SELECT count(*) FROM clockgrove.ingestion_requests) <> attempt.requests
+       OR (SELECT count(*) FROM clockgrove.ingestion_events) <> attempt.events THEN
+      RAISE EXCEPTION 'ingestion reads as %/% saw % requests and % events', attempt.tenant,
+        attempt.principal, (SELECT count(*) FROM clockgrove.ingestion_requests),
+        (SELECT count(*) FROM clockgrove.ingestion_events);
+    END IF;
+  END LOOP;
 END;
 $$;
 ROLLBACK;
