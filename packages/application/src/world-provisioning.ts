@@ -13,7 +13,12 @@ import type {
   BirthState,
   DecodeResource,
 } from "./world-birth.js";
-import { reconstructSeedProjectionHash, splitBirthState } from "./world-birth.js";
+import {
+  reconstructBirthState,
+  reconstructSeedProjectionHash,
+  splitBirthState,
+} from "./world-birth.js";
+import { isEmptyGraphBatch, projectGenesis } from "./world-graph.js";
 import {
   PackVersionConflictError,
   ProvisioningCaseFailedError,
@@ -261,6 +266,26 @@ async function advance(
 
   let status = begun.status;
   if (status === "requested") {
+    const journal = genesisCreatedRequest(authorization, birth, partitions, caseId, first);
+    const genesis = journal.events[0];
+    if (genesis === undefined) throw new TypeError("the genesis request has no event");
+    // The birth's placement, from the state a rebuild reconstructs, as `rebuildWorldGraph` does.
+    const graph = projectGenesis(
+      reconstructBirthState(
+        stored,
+        birth.resources
+          .filter((resource) => resource.kind === "cognitiveSeeds")
+          .map((resource) => ({
+            seedId: resource.id,
+            seedVersion: resource.version,
+            sha256: resource.sha256,
+            path: resource.path,
+            bytes: resource.bytes,
+          })),
+        ports.decodeResource,
+      ),
+      { eventId: genesis.eventId, simulationTime: BigInt(genesis.simulationTime) },
+    );
     await store.recordGenesis({
       ...scope,
       artifact,
@@ -269,7 +294,8 @@ async function advance(
       partitions,
       birth: stored,
       installationId,
-      journal: genesisCreatedRequest(authorization, birth, partitions, caseId, first),
+      journal,
+      ...(isEmptyGraphBatch(graph) ? {} : { graph }),
     });
     status = "seeding";
   }

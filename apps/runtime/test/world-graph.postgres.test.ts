@@ -1,0 +1,191 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import {
+  JOURNAL_EVENT_REGISTRY,
+  JournalRangeReader,
+  rebuildWorldGraph,
+} from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  PostgreSqlJournalRangeSource,
+  PostgreSqlWorldGraphStore,
+  PostgreSqlWorldProvisioningStore,
+  withClientTransaction,
+} from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { describe, expect, it } from "vitest";
+import {
+  withDisposableDatabase,
+  // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+} from "../../../scripts/database/lib.mjs";
+import { admin, failedChecks, ParityCluster } from "./journal-parity.js";
+import { connect, type DatabaseFixture } from "./world-fixture.js";
+
+// Issue 543: the fixture's journals, replayed through the real world-command path, project the world
+// graph in the transaction of each causing event; the rows match a committed golden, a rebuild from
+// the journal writes the same bytes, a redelivery adds nothing, and a move closes the earlier edge.
+
+const PACK = "fixture/reference";
+const SCENARIOS = ["birth-and-parentage", "favorite-snack-house"] as const;
+const GOLDEN = path.join(import.meta.dirname, "goldens", "world-graph.json");
+
+/** The projection's columns the golden pins: everything but the wall-clock recorded times. */
+const PINNED = `json_build_object(
+  'nodes', (SELECT coalesce(json_agg(json_build_array(node_id, node_kind, first_event_id, access_class,
+      principal_id) ORDER BY node_id), '[]') FROM clockgrove.graph_nodes),
+  'edges', (SELECT coalesce(json_agg(json_build_array(edge_id, edge_type, from_node, to_node,
+      source_event_id, valid_from::text, valid_to::text, ended_by_event_id, superseded_by, access_class,
+      principal_id) ORDER BY valid_from, edge_id), '[]') FROM clockgrove.graph_edges),
+  'evidence', (SELECT coalesce(json_agg(json_build_array(edge_id, role, event_id, access_class)
+      ORDER BY edge_id, role), '[]') FROM clockgrove.graph_evidence))::text`;
+
+/** Every column of every row, in key order: what a rebuild must reproduce byte for byte. */
+const ALL_ROWS = `SELECT concat_ws(E'\\n',
+  (SELECT string_agg(row_to_json(n)::text, E'\\n' ORDER BY tenant_id, world_id, timeline_id, node_id)
+     FROM clockgrove.graph_nodes AS n),
+  (SELECT string_agg(row_to_json(e)::text, E'\\n' ORDER BY tenant_id, edge_id) FROM clockgrove.graph_edges AS e),
+  (SELECT string_agg(row_to_json(v)::text, E'\\n' ORDER BY tenant_id, edge_id, role)
+     FROM clockgrove.graph_evidence AS v))`;
+
+async function rebuild(fixture: DatabaseFixture, database: string): Promise<number> {
+  const sql = (text: string) => admin(fixture, text, database);
+  const [tenantId, worldId, timelineId] = (
+    await sql("SELECT tenant_id || '|' || world_id || '|' || timeline_id FROM clockgrove.timelines")
+  ).split("|") as [string, string, string];
+  const partitions = (
+    await sql(
+      "SELECT string_agg(partition_id || '|' || space_id, ',') FROM clockgrove.timeline_partitions",
+    )
+  )
+    .split(",")
+    .map((entry) => {
+      const [partitionId, spaceId] = entry.split("|") as [string, string];
+      return { partitionId: decodeOpaqueId(partitionId, "PartitionId"), spaceId };
+    });
+  const authorization = {
+    tenantId: decodeOpaqueId(tenantId, "TenantId"),
+    principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
+    privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+  } as const;
+  const client = connect(fixture.environment, database);
+  try {
+    const { changed } = await rebuildWorldGraph(
+      authorization,
+      {
+        tenantId: authorization.tenantId,
+        worldId: decodeOpaqueId(worldId, "WorldId"),
+        timelineId: decodeOpaqueId(timelineId, "TimelineId"),
+        partitions,
+      },
+      {
+        events: new JournalRangeReader(
+          new PostgreSqlJournalRangeSource(client, authorization),
+          JOURNAL_EVENT_REGISTRY,
+        ),
+        birth: new PostgreSqlWorldProvisioningStore(client),
+        decodeResource,
+        store: new PostgreSqlWorldGraphStore(client),
+      },
+    );
+    return changed;
+  } finally {
+    await client.close();
+  }
+}
+
+describe("world facts project into an attributed, bounded graph", () => {
+  it("projects the fixture journals to the golden; a rebuild is byte-identical, a redelivery adds nothing, and a move closes the earlier edge", async () => {
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      const cluster = await ParityCluster.create(fixture);
+      const pinned: Record<string, unknown> = {};
+      const databases = new Map<string, string>();
+      for (const scenario of SCENARIOS) {
+        const ran = await cluster.scenario(PACK, scenario);
+        expect(failedChecks(ran.runs)).toEqual([]);
+        const database = ran.databases.get("main")!;
+        databases.set(scenario, database);
+        pinned[scenario] = JSON.parse(await admin(fixture, `SELECT ${PINNED}`, database));
+
+        // Rebuildable: drop the projection (as the administrator: the runtime can delete nothing)
+        // and rebuild it from the journal; every byte of every row comes back.
+        const live = await admin(fixture, ALL_ROWS, database);
+        await cluster.tamper(
+          database,
+          `SET session_replication_role = replica;
+           DELETE FROM clockgrove.graph_evidence; DELETE FROM clockgrove.graph_edges;
+           DELETE FROM clockgrove.graph_nodes;`,
+        );
+        expect(await admin(fixture, ALL_ROWS, database)).toBe("");
+        expect(await rebuild(fixture, database)).toBeGreaterThan(0);
+        expect(await admin(fixture, ALL_ROWS, database)).toBe(live);
+        // Every event delivered again: nothing is added or changed.
+        expect(await rebuild(fixture, database)).toBe(0);
+        expect(await admin(fixture, ALL_ROWS, database)).toBe(live);
+      }
+      expect(pinned).toEqual(JSON.parse(await readFile(GOLDEN, "utf8")));
+
+      // Temporal validity, read as the world's member through RLS: the dependent walks into the den
+      // and back out to the neighborhood; each move closes the open edge and supersedes it.
+      const database = databases.get("favorite-snack-house")!;
+      const world = await cluster.world(PACK);
+      const client = connect(fixture.environment, database);
+      try {
+        const asOf = (time: bigint) =>
+          withClientTransaction(client, { authorization: world.authorization }, async () =>
+            (
+              await client.query(
+                `SELECT to_node FROM clockgrove.graph_edges
+                  WHERE from_node = 'fixture.dependent' AND edge_type = 'located-in'
+                    AND valid_from <= $1 AND (valid_to IS NULL OR valid_to > $1)`,
+                [time.toString()],
+              )
+            ).rows.map((row) => (row as { to_node: string }).to_node),
+          );
+        expect(await asOf(8_726_400_499n)).toEqual(["fixture.neighborhood"]);
+        expect(await asOf(8_726_400_500n)).toEqual(["fixture.den"]);
+        expect(await asOf(8_899_199_999n)).toEqual(["fixture.den"]);
+        expect(await asOf(8_899_200_000n)).toEqual(["fixture.neighborhood"]);
+        const chain = await withClientTransaction(
+          client,
+          { authorization: world.authorization },
+          async () =>
+            (
+              await client.query(
+                `SELECT edge.to_node, edge.valid_from::text, edge.valid_to::text,
+                        next.to_node AS next_to, next.valid_from::text AS next_from
+                   FROM clockgrove.graph_edges AS edge
+                   LEFT JOIN clockgrove.graph_edges AS next
+                     ON next.tenant_id = edge.tenant_id AND next.edge_id = edge.superseded_by
+                  WHERE edge.from_node = 'fixture.dependent' ORDER BY edge.valid_from`,
+              )
+            ).rows,
+        );
+        expect(chain).toEqual([
+          {
+            to_node: "fixture.neighborhood",
+            valid_from: "8640000000",
+            valid_to: "8726400500",
+            next_to: "fixture.den",
+            next_from: "8726400500",
+          },
+          {
+            to_node: "fixture.den",
+            valid_from: "8726400500",
+            valid_to: "8899200000",
+            next_to: "fixture.neighborhood",
+            next_from: "8899200000",
+          },
+          {
+            to_node: "fixture.neighborhood",
+            valid_from: "8899200000",
+            valid_to: null,
+            next_to: null,
+            next_from: null,
+          },
+        ]);
+      } finally {
+        await client.close();
+      }
+    });
+  }, 600_000);
+});

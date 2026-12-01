@@ -11,6 +11,7 @@ import type {
   GenesisClockPolicy,
 } from "./world-birth.js";
 import type { ProvisioningRefusal } from "./world-provisioning-errors.js";
+import type { WorldGraphBatch } from "./world-graph.js";
 
 /** The identity and content digests of a built world pack artifact. */
 export interface ProvisioningArtifact {
@@ -126,6 +127,11 @@ export interface RecordGenesisInput extends CaseScope {
   readonly birth: BirthState;
   readonly installationId: string;
   readonly journal: JournalExecuteRequest;
+  /**
+   * The birth's placement in the world graph (issue 543), written after the genesis event in its
+   * transaction as the world's system principal; absent when it projects nothing.
+   */
+  readonly graph?: WorldGraphBatch;
 }
 
 /** The initial partition state a world goes live with, on the partition that holds its kernel state. */

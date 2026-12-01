@@ -32,6 +32,7 @@ import { asWorldOwner, insertPartitionCognition } from "./postgres-partition-cog
 import { insertBirthSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
+import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
 
 /** Every seed/projection boundary where a test can interrupt provisioning. */
 export type ProvisioningFaultPoint =
@@ -329,6 +330,14 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
         [tenantId, world.worldId],
       );
       await this.journal(input.journal);
+      // The birth's placement in the world graph, beside its genesis event (issue 543).
+      if (input.graph !== undefined)
+        await writeWorldGraphInTransaction(
+          this.client,
+          { tenantId: authorization.tenantId, worldId: world.worldId, timelineId: world.timelineId },
+          input.graph,
+          authorization,
+        );
     });
   }
 
