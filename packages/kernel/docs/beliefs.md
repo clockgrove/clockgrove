@@ -132,4 +132,7 @@ so a post-commit pass can revise against the belief history stored in the databa
 command that perceived the events has committed.
 `worldLearnedCognition(actorIds, beliefs, episodes, policy)` is the union of each actor's
 `learnedCognition`, sorted by ref. The scenario runner uses both after every kernel call
-([scenarios](../../simulator/docs/scenarios.md#cognition)).
+([scenarios](../../simulator/docs/scenarios.md#cognition)). The native owner runs the same two steps
+in its post-commit perception pass, and its decisions read what that pass has recorded; once the pass
+has settled between commands, a fixture world reaches the golden's beliefs and decisions
+([cognitive events](../../../docs/protocols/cognitive-events.md#recording-revisions-issue-498)).

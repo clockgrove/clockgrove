@@ -1015,6 +1015,66 @@ fixtureIt(
   240_000,
 );
 
+// Issue 498 part 3: a pass that hangs is abandoned at the 30 s deadline (`HINT_PASS_DEADLINE_MS`),
+// the physical world goes on, and the next commit's pass records the gap from the cursor, once.
+fixtureIt(
+  "abandons a pass held past its deadline, and the next commit's pass records the gap once",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      const cursor = () => owner.sql("SELECT covered_sequence FROM clockgrove.perception_cursors");
+      const held = await cursor();
+      // A second connection holds the cursor row, as a hung connection would: the pass waits on it.
+      const holder = connect(owner.fixture.environment, "clockgrove", "clockgrove_admin");
+      let released = false;
+      try {
+        await holder.query("BEGIN");
+        await holder.query("SELECT 1 FROM clockgrove.perception_cursors FOR UPDATE");
+        const physical = await revision(owner);
+        let at = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
+        at += 21_600_000n;
+        const submitted = performance.now();
+        expect((await owner.submit(advanceCommand(owner.world, "held-1", at, null))).status).toBe(
+          200,
+        );
+        // The command commits without waiting on the pass.
+        expect(performance.now() - submitted).toBeLessThan(20_000);
+        expect(await revision(owner)).toBeGreaterThan(physical);
+        const passes = await settle(owner);
+        const settledAfter = performance.now() - submitted;
+        // The pass gave up at the deadline, not before and not long after, and moved nothing.
+        expect(settledAfter).toBeGreaterThanOrEqual(30_000);
+        expect(settledAfter).toBeLessThan(45_000);
+        expect(passes).toMatchObject({ started: expect.any(Number) });
+        const { started, settled } = passes as { started: number; settled: number };
+        expect(settled).toBe(started);
+        expect(await cursor()).toBe(held);
+        await holder.query("ROLLBACK");
+        released = true;
+      } finally {
+        if (!released) await holder.query("ROLLBACK").catch(() => undefined);
+        await holder.close();
+      }
+      // Released: the next commit's pass (or the abandoned one, now unblocked) covers the gap once.
+      let at = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
+      at += 60_000n;
+      expect((await owner.submit(advanceCommand(owner.world, "held-2", at, null))).status).toBe(
+        200,
+      );
+      await settle(owner);
+      expect(
+        await owner.sql(
+          `SELECT ((SELECT covered_sequence FROM clockgrove.perception_cursors) = (SELECT max(partition_sequence) FROM clockgrove.events))
+               || '/' || ((SELECT count(*) FROM clockgrove.cognitive_events WHERE command_id = 'held-1') > 0)
+               || '/' || (count(*) = count(DISTINCT (actor_id, event_type, payload->>'sourceEventId', payload->>'beliefId', payload->>'episodeId')))
+             FROM clockgrove.cognitive_events WHERE command_id IN ('held-1', 'held-2')`,
+        ),
+      ).toBe("true/true/true");
+      expect(await fingerprint(owner)).toMatch(/^\d+\/\w+\/\d+\/true\/\d+$/u);
+    });
+  },
+  240_000,
+);
+
 it.skipIf(childPack !== "playground")(
   "records no cognitive event in a world that declares no cognitive actors",
   async () => {
