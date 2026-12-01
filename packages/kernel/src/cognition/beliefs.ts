@@ -250,14 +250,26 @@ export interface RevisingEpisode {
 }
 
 /**
+ * One stored revision of a belief and the timeline its row was written on, which with the payload
+ * gives the row's event ID (`beliefRevisionId(payload.beliefId, timelineId, payload.revision)`).
+ */
+export interface BeliefHistoryRevision {
+  readonly timelineId: string;
+  readonly payload: BeliefRevisedPayload;
+}
+
+/**
  * The next revision of the owner's belief that `evidence` bears on, with no model call, or undefined:
- * when learning is off for the owner, when `history` (this belief's revisions, ascending) already
- * cites the episode, or when the evidence contradicts a belief not yet formed. `scope` is the world
- * and timeline the fold runs in; it scopes the belief and revision IDs (`beliefIdOf`,
- * `beliefRevisionId`).
+ * when learning is off for the owner, when `history` already cites the episode, or when the evidence
+ * contradicts a belief not yet formed. `history` is this belief's revisions visible on the fold's
+ * timeline, from 1 ascending, each with the timeline its row was written on: a branch's history may
+ * start with revisions it inherits from its parent. Each `previousRevisionId` must be the event ID of
+ * the revision before it, else the history is refused. `scope` is the world and timeline the fold
+ * runs in; it scopes the belief ID and the new revision's event ID (`beliefIdOf`,
+ * `beliefRevisionId`), and the new revision links to the last history revision's own event ID.
  */
 export function reviseBelief(
-  history: readonly BeliefRevisedPayload[],
+  history: readonly BeliefHistoryRevision[],
   episode: RevisingEpisode,
   ownerActorId: string,
   evidence: BeliefEvidenceInput,
@@ -273,19 +285,21 @@ export function reviseBelief(
     object: ownerActorId,
   };
   const beliefId = beliefIdOf(scope.worldId, ownerActorId, proposition);
-  history.forEach((revision, index) => {
+  history.forEach(({ payload: revision }, index) => {
+    const before = history[index - 1];
     if (
       revision.beliefId !== beliefId ||
       revision.revision !== index + 1 ||
       revision.previousRevisionId !==
-        (index === 0 ? null : beliefRevisionId(beliefId, scope.timelineId, index))
+        (before === undefined ? null : beliefRevisionId(beliefId, before.timelineId, index))
     )
       throw new RangeError(
-        "belief history must be this belief's revisions on this timeline from 1, ascending",
+        "belief history must be this belief's revisions from 1, ascending, each linked to the one before",
       );
   });
-  if (history.some((revision) => revision.episodeId === episode.episodeId)) return undefined;
-  const previous = history.at(-1);
+  if (history.some(({ payload }) => payload.episodeId === episode.episodeId)) return undefined;
+  const last = history.at(-1);
+  const previous = last?.payload;
   let confidence: number;
   let status: BeliefStatus;
   if (evidence.evidence === "supports") {
@@ -319,7 +333,9 @@ export function reviseBelief(
     status,
     revision,
     previousRevisionId:
-      previous === undefined ? null : beliefRevisionId(beliefId, scope.timelineId, revision - 1),
+      last === undefined
+        ? null
+        : beliefRevisionId(beliefId, last.timelineId, last.payload.revision),
     episodeId: episode.episodeId,
     evidence: evidence.evidence,
     simulationTime: episode.simulationTime,
@@ -344,6 +360,10 @@ export function reviseBelief(
  * are kept, the highest value and then the ref, which is the decision's own bound (score.ts), so
  * the record does not grow with the actor's episodes. Only version-2 `BeliefRevised`
  * bodies are read; version-1 rows carry no body and are never passed here.
+ *
+ * `beliefs` must be the revisions visible on one timeline: its own and those it inherits. A belief
+ * ID is the same on every timeline of a world and a payload carries no timeline, so two revisions
+ * of one belief with the same number mean rows of two timelines were mixed, and are refused.
  */
 export function learnedCognition(
   actorId: string,
@@ -357,6 +377,10 @@ export function learnedCognition(
     for (const belief of beliefs) {
       if (belief.provenance.ownerActorId !== actorId) continue;
       const seen = latest.get(belief.beliefId);
+      if (seen !== undefined && seen.revision === belief.revision)
+        throw new RangeError(
+          `two revisions ${belief.revision} of ${belief.beliefId}: beliefs must be one timeline's`,
+        );
       if (seen === undefined || seen.revision < belief.revision)
         latest.set(belief.beliefId, belief);
     }

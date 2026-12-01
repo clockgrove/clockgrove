@@ -5,6 +5,7 @@ import {
 } from "@clockgrove/contracts";
 import { describe, expect, it } from "vitest";
 import {
+  type BeliefHistoryRevision,
   type BeliefPolicy,
   beliefIdOf,
   beliefPolicyOf,
@@ -55,8 +56,13 @@ const holder = (quantityAfter: number) => ({
   quantityAfter,
 });
 
+const onMain = (payload: BeliefRevisedPayload): BeliefHistoryRevision => ({
+  timelineId: SCOPE.timelineId,
+  payload,
+});
+
 function fold(
-  history: BeliefRevisedPayload[],
+  history: BeliefHistoryRevision[],
   ep: EpisodeRecordedPayload,
   left: number,
   policy: BeliefPolicy = POLICY,
@@ -83,6 +89,7 @@ const REVISION_A2 =
 describe("belief update policy", () => {
   const first = episode("episode:a", 1000);
   const emptied = episode("episode:b", 2000);
+  const first2 = episode("episode:c", 3000);
   const { eventId, ...rev1 } = fold([], first, 2)!;
 
   it("forms revision 1 from supporting evidence, citing the episode", () => {
@@ -110,11 +117,11 @@ describe("belief update policy", () => {
   });
 
   it("ignores a second fold of the same episode", () => {
-    expect(fold([rev1], first, 2)).toBeUndefined();
+    expect(fold([onMain(rev1)], first, 2)).toBeUndefined();
   });
 
   it("marks a once-seen belief contradicted, leaving revision 1 as it was", () => {
-    expect(fold([rev1], emptied, 0)).toMatchObject({
+    expect(fold([onMain(rev1)], emptied, 0)).toMatchObject({
       beliefId: rev1.beliefId,
       confidence: 2500,
       status: "contradicted",
@@ -145,7 +152,28 @@ describe("belief update policy", () => {
     expect(branch.eventId).toBe(beliefRevisionId(BELIEF_A, "timeline-branch", 1));
     // A revision folded on the branch is refused as history on the main timeline.
     const branchRev2 = { ...rev1, revision: 2, previousRevisionId: branch.eventId };
-    expect(() => fold([rev1, branchRev2], emptied, 0)).toThrow(RangeError);
+    expect(() => fold([onMain(rev1), onMain(branchRev2)], emptied, 0)).toThrow(RangeError);
+  });
+
+  it("links a revision to the event ID of the revision before it, on whichever timeline it was written", () => {
+    // A one-revision history written on another timeline: revision 2 links to that row's event ID.
+    const { eventId: branchRev1Id, ...branchRev1 } = fold([], first, 2, POLICY, {
+      ...SCOPE,
+      timelineId: "timeline-branch",
+    })!;
+    const onBranch = { timelineId: "timeline-branch", payload: branchRev1 };
+    const linked = fold([onBranch], emptied, 0)!;
+    expect(linked.previousRevisionId).toBe(branchRev1Id);
+    expect(linked.previousRevisionId).toBe(beliefRevisionId(BELIEF_A, "timeline-branch", 1));
+    expect(linked.eventId).toBe(REVISION_A2);
+    // A branch inheriting two revisions from its parent folds revision 3 on its own timeline.
+    const { eventId: _, ...rev2 } = fold([onMain(rev1)], emptied, 0)!;
+    const branchScope = { ...SCOPE, timelineId: "timeline-branch" };
+    const rev3 = fold([onMain(rev1), onMain(rev2)], first2, 2, POLICY, branchScope)!;
+    expect(rev3).toMatchObject({ revision: 3, previousRevisionId: REVISION_A2 });
+    expect(rev3.eventId).toBe(beliefRevisionId(BELIEF_A, "timeline-branch", 3));
+    // A history whose link names another timeline's row is refused.
+    expect(() => fold([onBranch, onMain(rev2)], first2, 2)).toThrow(RangeError);
   });
 
   it("forms nothing from a contradiction without a belief, or for an opted-out actor or world", () => {
@@ -163,8 +191,16 @@ describe("belief update policy", () => {
       { ref: `learned:${rev1.beliefId}@1`, kind: "belief", value: 7500, ...at },
       { ref: "learned:episode:a", kind: "memory", value: 0, ...at },
     ]);
-    const { eventId: _, ...rev2 } = fold([rev1], emptied, 0)!;
+    const { eventId: _, ...rev2 } = fold([onMain(rev1)], emptied, 0)!;
     expect(learnedCognition(KEEPER, [rev1, rev2], [], POLICY).entries).toEqual([]);
+  });
+
+  it("refuses two revisions of one belief with the same number, rows of two timelines mixed", () => {
+    const { eventId: _, ...branchRev1 } = fold([], first, 2, POLICY, {
+      ...SCOPE,
+      timelineId: "timeline-branch",
+    })!;
+    expect(() => learnedCognition(KEEPER, [rev1, branchRev1], [], POLICY)).toThrow(RangeError);
   });
 
   it("keeps the 64 highest-value entries an actor's record gives, then by ref", () => {

@@ -60,8 +60,9 @@ here produces `shelters` or `superseded`.
 `reviseBelief(history, episode, ownerActorId, evidence, policy, scope)` gives the next `BeliefRevised`
 draft (schema version 2, class `private_cognition`, payload hash `sha256:` of its canonical bytes)
 or nothing. The proposition is `{subject: holder, relation, object: owner}`. `history` is that
-belief's revisions on the fold's timeline in ascending order; `scope` is the fold's
-`{worldId, timelineId}`.
+belief's revisions visible on the fold's timeline, from 1 in ascending order, each as
+`{timelineId, payload}` with the timeline its row was written on: a branch's history may begin with
+revisions it inherits from its parent. `scope` is the fold's `{worldId, timelineId}`.
 
 - Learning off for the owner, or an episode `history` already cites: nothing, so a second fold of
   the same evidence is a no-op.
@@ -82,10 +83,15 @@ belief keeps its ID on every timeline of its world, so it keeps its identity whe
 branches. A revision's event ID is `belief-revision:` plus the SHA-256 of the canonical
 `[beliefId, timelineId, revision]` (`beliefRevisionId`), unique per row under migration 0088's
 `(tenant_id, event_id)` key; a second fold of the same evidence on the same timeline gives the same
-ID. `previousRevisionId` is the previous revision's event ID, or `null` at revision 1. A history
-whose chain belongs to another timeline is refused.
+ID. `previousRevisionId` is the previous revision's event ID, or `null` at revision 1: the ID of
+the row it was written as, on its own timeline, so a branch's first revision links to the parent's
+row it inherits. A history whose `previousRevisionId` does not name the event ID of the revision
+before it is refused.
 
 `learnedCognition(actorId, beliefs, episodes, policy)` builds the decision's `LearnedCognition`.
+`beliefs` must be the revisions visible on one timeline, its own and those it inherits: a belief ID
+is the same on every timeline and a payload carries no timeline, so two revisions of one belief with
+the same number mean two timelines' rows were mixed, and are refused.
 Each belief's latest revision, when `active` or `weakened`, is a `belief` entry on its subject,
 valued at its confidence, ref `learned:<beliefId>@<revision>`. Each `direct` episode of the actor is
 a `memory` entry per other participant, valued `episodeMemoryValue`, ref `learned:<episodeId>`; an

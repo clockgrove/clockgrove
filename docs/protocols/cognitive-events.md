@@ -115,7 +115,7 @@ A belief is what one actor holds about a proposition, at a confidence. Each `Bel
 | `confidence` | An integer in basis points, from 0 to 10000 |
 | `status` | `active`, `weakened`, `contradicted` or `superseded` |
 | `revision` | The revision number, an integer from 1 |
-| `previousRevisionId` | `null` at revision 1, else the previous revision's event ID, a `belief-revision:` ID |
+| `previousRevisionId` | `null` at revision 1, else the previous revision's event ID, a `belief-revision:` ID: the row it was written as, on its own timeline, which for a branch's first revision is the parent's row it inherits |
 | `episodeId` | The one episode that caused this revision |
 | `evidence` | Whether that episode `supports` or `contradicts` the proposition |
 | `simulationTime` | When it was revised, a non-negative integer |
