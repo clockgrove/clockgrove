@@ -232,6 +232,14 @@ fixtureIt(
         await walk(owner, "d1", "fixture.keeper", 9_000n);
         await walk(owner, "d2", "fixture.companion", 9_500n);
         await settle(owner);
+        // One held belief, so the manifest's belief revisions are not trivially empty.
+        await owner.sql(
+          `INSERT INTO clockgrove.actor_beliefs (tenant_id, world_id, timeline_id, actor_id, belief_id,
+             revision, revision_event_id, confidence, status, payload, principal_id)
+           SELECT tenant_id, world_id, timeline_id, actor_id, 'belief-fork', 3, event_id, 7500, 'active',
+                  '{"beliefId":"belief-fork"}'::jsonb, principal_id
+             FROM clockgrove.cognitive_events ORDER BY actor_id, actor_sequence LIMIT 1`,
+        );
         const before = await live();
         const forked = await fork(owner, "fork-determinism");
         expect(await live()).toBe(before);
@@ -390,6 +398,7 @@ fixtureIt(
   "abandons the barrier at the bound the timeline policy declares, counting every wait from the first lock",
   async () => {
     await withNativeWorldOwner(async (owner) => {
+      await owner.reset();
       await walk(owner, "b1", "fixture.keeper", 9_000n);
       await settle(owner);
       const { clockPolicy } = (await inspectNativeWorldOwner(owner)).partition;
