@@ -5,6 +5,7 @@ import {
   cognitiveEventProblem,
   cognitiveEventSchemaVersion,
   decodeBeliefRevised,
+  decodeRelationshipRevised,
 } from "../src/index.js";
 
 const provenance = {
@@ -83,4 +84,58 @@ it("refuses a malformed version-2 BeliefRevised body", () => {
 
 it("still admits a version-1 BeliefRevised with only its subject and provenance", () => {
   expect(problem({ beliefId: "belief-1", provenance }, 1)).toBeUndefined();
+});
+
+const relationship = {
+  relationshipId: `relationship:${"c".repeat(64)}`,
+  provenance: { ...provenance, policyVersion: "fixture.relationship@1" },
+  fromActorId: "actor-a",
+  toActorId: "actor-b",
+  type: "familiarity",
+  magnitude: 500,
+  revision: 1,
+  previousRevisionId: null,
+  cause: "evidence",
+  evidence: { kind: "presence", perceptionId: "perception-1", sourceEventId: "event-1" },
+  reinforcedAt: 42,
+  simulationTime: 42,
+};
+const relationshipProblem = (payload: unknown) =>
+  cognitiveEventProblem({
+    type: "RelationshipRevised",
+    privacyClass: "private_cognition",
+    actorId: "actor-a",
+    schemaVersion: 1,
+    payload,
+  });
+
+it("decodes a version-1 RelationshipRevised body, evidence and decay", () => {
+  expect(cognitiveEventSchemaVersion("RelationshipRevised")).toBe(1);
+  expect(decodeRelationshipRevised(relationship)).toEqual(relationship);
+  expect(relationshipProblem(relationship)).toBeUndefined();
+  const decay = {
+    ...relationship,
+    revision: 2,
+    previousRevisionId: `relationship-revision:${"d".repeat(64)}`,
+    cause: "decay",
+    evidence: null,
+    magnitude: 250,
+    simulationTime: 604800042,
+  };
+  expect(decodeRelationshipRevised(decay)).toEqual(decay);
+});
+
+it("refuses a malformed version-1 RelationshipRevised body", () => {
+  for (const breach of [
+    { type: "rivalry" },
+    { toActorId: "actor-a" },
+    { fromActorId: "actor-b" },
+    { magnitude: 10001 },
+    { revision: 2 },
+    { cause: "decay", evidence: null },
+    { reinforcedAt: 41 },
+    { evidence: { ...relationship.evidence, perceptionId: "perception-9" } },
+    { relationshipId: "relationship:short" },
+  ])
+    expect(relationshipProblem({ ...relationship, ...breach })).toBe("cognitive-provenance-missing");
 });
