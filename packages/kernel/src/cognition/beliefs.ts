@@ -18,6 +18,7 @@ import {
   LEARNED_REF_PREFIX,
   type LearnedCognition,
   type LearnedEntry,
+  MAX_SCRIPTED_ENTRIES,
   validateLearnedCognition,
 } from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
@@ -119,9 +120,42 @@ export const DEFAULT_BELIEF_POLICY: BeliefPolicy = decodeBeliefPolicy(
   "clockgrove.default-belief-policy@1",
 );
 
-/** The world's one installed belief policy, versioned `<id>@<version>`, else the default. */
+/** The policy a journal recorded before this Objective replays with: no belief-policy version, so learning off. */
+export const UNRECORDED_BELIEF_POLICY: BeliefPolicy = decodeBeliefPolicy(
+  { ...DEFAULT_BELIEF_POLICY_RESOURCE, learning: "off" },
+  "none",
+);
+
+/**
+ * The world's one installed belief policy, versioned `<id>@<version>`, else the default. A replay
+ * passes `recordedVersion`, the belief-policy version its journal recorded: `null`, a journal
+ * recorded before this Objective, replays with learning off (`UNRECORDED_BELIEF_POLICY`); a version
+ * must name the policy the world resolves to, else the replay is refused. A live run passes nothing.
+ */
 export function beliefPolicyOf(
-  installed: readonly { readonly id: string; readonly version: number; readonly value: unknown }[],
+  installed: readonly {
+    readonly id: string;
+    readonly version: number;
+    readonly value: unknown;
+  }[],
+  recordedVersion?: string | null,
+): BeliefPolicy {
+  if (recordedVersion === null) return UNRECORDED_BELIEF_POLICY;
+  const policy = installedBeliefPolicy(installed);
+  if (recordedVersion !== undefined && recordedVersion !== policy.policyVersion)
+    throw new BeliefPolicyError(
+      "recordedVersion",
+      `the journal recorded ${recordedVersion}, but the world's belief policy is ${policy.policyVersion}`,
+    );
+  return policy;
+}
+
+function installedBeliefPolicy(
+  installed: readonly {
+    readonly id: string;
+    readonly version: number;
+    readonly value: unknown;
+  }[],
 ): BeliefPolicy {
   const found = installed.filter(
     (entry) =>
@@ -279,7 +313,9 @@ export function reviseBelief(
  * The actor's learned decision input: the latest revision of each of its beliefs that is `active`
  * or `weakened`, as a belief entry on the belief's subject, and each of its `direct` episodes as a
  * memory entry per other participant. An episode with several other participants gives one entry
- * each, its ref suffixed `#<participantId>` to keep refs unique. Only version-2 `BeliefRevised`
+ * each, its ref suffixed `#<participantId>` to keep refs unique. At most `MAX_SCRIPTED_ENTRIES` (64)
+ * are kept, the highest value and then the ref, which is the decision's own bound (score.ts), so
+ * the record does not grow with the actor's episodes. Only version-2 `BeliefRevised`
  * bodies are read; version-1 rows carry no body and are never passed here.
  */
 export function learnedCognition(
@@ -331,12 +367,19 @@ export function learnedCognition(
       }
     }
   }
+  const byRef = (left: LearnedEntry, right: LearnedEntry) =>
+    left.ref < right.ref ? -1 : left.ref > right.ref ? 1 : 0;
+  // A decision keeps at most MAX_SCRIPTED_ENTRIES, highest value then ref (score.ts), so the
+  // record keeps the same top entries: no decision can read past them, and the record stays bounded.
+  const kept = [...entries.values()]
+    .sort((left, right) =>
+      left.value !== right.value ? right.value - left.value : byRef(left, right),
+    )
+    .slice(0, MAX_SCRIPTED_ENTRIES);
   const cognition: LearnedCognition = {
     schemaVersion: 1,
     source: "learned",
-    entries: [...entries.values()].sort((left, right) =>
-      left.ref < right.ref ? -1 : left.ref > right.ref ? 1 : 0,
-    ),
+    entries: kept.sort(byRef),
   };
   validateLearnedCognition(cognition);
   return cognition;

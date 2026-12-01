@@ -6,6 +6,7 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   type BeliefPolicy,
+  beliefPolicyOf,
   decodeBeliefPolicy,
   episodeEvidence,
   learnedCognition,
@@ -17,7 +18,12 @@ import {
 // Issue 485: the pure belief update policy turns direct episodes into belief revisions.
 
 const KEEPER = "keeper";
-const SALIENCE = { policyVersion: "clockgrove-salience@1", score: 5, threshold: 4, reason: "x" };
+const SALIENCE = {
+  policyVersion: "clockgrove-salience@1",
+  score: 5,
+  threshold: 4,
+  reason: "x",
+};
 const episode = (id: string, time: number): EpisodeRecordedPayload => ({
   episodeId: id,
   provenance: {
@@ -54,7 +60,12 @@ function fold(
 ) {
   const evidence = episodeEvidence(ep, KEEPER, holder(left))!;
   const draft = reviseBelief(history, ep, KEEPER, evidence, policy);
-  return draft && { ...decodeBeliefRevised(draft.payload), eventId: draft.eventId as string };
+  return (
+    draft && {
+      ...decodeBeliefRevised(draft.payload),
+      eventId: draft.eventId as string,
+    }
+  );
 }
 
 describe("belief update policy", () => {
@@ -64,7 +75,11 @@ describe("belief update policy", () => {
 
   it("forms revision 1 from supporting evidence, citing the episode", () => {
     expect(rev1).toMatchObject({
-      proposition: { subject: "dish", relation: "relieves-hunger", object: KEEPER },
+      proposition: {
+        subject: "dish",
+        relation: "relieves-hunger",
+        object: KEEPER,
+      },
       confidence: 7500,
       status: "active",
       revision: 1,
@@ -72,7 +87,10 @@ describe("belief update policy", () => {
       episodeId: "episode:a",
       evidence: "supports",
       simulationTime: 1000,
-      provenance: { policyVersion: "clockgrove.default-belief-policy@1", modelVersion: "none" },
+      provenance: {
+        policyVersion: "clockgrove.default-belief-policy@1",
+        modelVersion: "none",
+      },
     });
     expect(rev1.provenance.sources).toEqual(first.provenance.sources);
     expect(rev1.beliefId).toMatch(/^belief:[0-9a-f]{64}$/);
@@ -94,7 +112,11 @@ describe("belief update policy", () => {
       evidence: "contradicts",
       eventId: `${rev1.beliefId}@2`,
     });
-    expect(rev1).toMatchObject({ confidence: 7500, status: "active", revision: 1 });
+    expect(rev1).toMatchObject({
+      confidence: 7500,
+      status: "active",
+      revision: 1,
+    });
   });
 
   it("forms nothing from a contradiction without a belief, or for an opted-out actor or world", () => {
@@ -114,5 +136,30 @@ describe("belief update policy", () => {
     ]);
     const { eventId: _, ...rev2 } = fold([rev1], emptied, 0)!;
     expect(learnedCognition(KEEPER, [rev1, rev2], [], POLICY).entries).toEqual([]);
+  });
+
+  it("keeps the 64 highest-value entries an actor's record gives, then by ref", () => {
+    const episodes = Array.from({ length: 70 }, (_, index) =>
+      episode(`episode:${String(index).padStart(2, "0")}`, 1000 + index),
+    );
+    const refs = learnedCognition(KEEPER, [rev1], episodes, POLICY).entries.map(
+      (entry) => entry.ref,
+    );
+    expect(refs).toHaveLength(64);
+    expect(refs).toContain("learned:episode:00");
+    expect(refs).toContain(`learned:${rev1.beliefId}@1`);
+    expect(refs).toContain("learned:episode:62");
+    expect(refs).not.toContain("learned:episode:63");
+  });
+
+  it("replays a journal without a recorded belief-policy version with learning off", () => {
+    const off = beliefPolicyOf([], null);
+    expect(off).toMatchObject({ policyVersion: "none", learning: false });
+    expect(fold([], first, 2, off)).toBeUndefined();
+    expect(beliefPolicyOf([], "clockgrove.default-belief-policy@1")).toBe(POLICY);
+    expect(beliefPolicyOf([])).toBe(POLICY);
+    expect(() => beliefPolicyOf([], "fixture.belief@1")).toThrow(
+      "recordedVersion: the journal recorded fixture.belief@1, but the world's belief policy is clockgrove.default-belief-policy@1",
+    );
   });
 });

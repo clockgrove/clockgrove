@@ -18,7 +18,8 @@ are sorted by unique `ref` (prefix `learned:`) with the scripted fields except `
 nor hashed; absent means none. A learned entry is effective for its `actorId` when `effectiveAt` is at or before
 the decision time and counts for `expectation`, `remembered`, `not-perceived` and the trace refs exactly as a
 scripted one. A decision reads at most 64 effective entries, scripted plus learned: above that the highest
-`value`, then the lower `ref`, are kept.
+`value`, then the lower `ref`, are kept. The record holds at most 64 learned entries per actor; more is
+`invalid-input`.
 
 **Attributed evidence.** A `belief` entry may carry `attributedTo` (the object id of another needs actor the
 evidence came from; refused for `memory`, for the entry's own actor and for non-ids, and named by the
@@ -208,7 +209,7 @@ contract is unchanged.
 | `check-error` | `request.systems[i]` (a movement system throws) | `catch-up.system@1` |
 | `handler-failed` | `handler` (a candidate or the scorer throws) | - |
 | `reducer-failed` | `events[i]` | - |
-| `invalid-input` | `learnedCognition` (not an object, missing, extra or wrong-typed field, unknown `schemaVersion`, `source` other than `learned`, `ref` without the `learned:` prefix, longer than 512 or out of order or duplicated, unsupported `kind`, value outside 0 to 10000, `effectiveAt` outside signed 64-bit nonnegative) | - |
+| `invalid-input` | `learnedCognition` (not an object, missing, extra or wrong-typed field, unknown `schemaVersion`, `source` other than `learned`, `ref` without the `learned:` prefix, longer than 512 or out of order or duplicated, unsupported `kind`, value outside 0 to 10000, `effectiveAt` outside signed 64-bit nonnegative, more than 64 entries for one actor) | - |
 | `invalid-input` | `payload.maxEvents` (a group or decision cannot fit an empty budget) | - |
 
 **Unchanged.** Outputs without `utility` are byte-identical; the `rain-shelter-comfort`,

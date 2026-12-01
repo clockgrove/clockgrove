@@ -37,6 +37,12 @@ gets `DEFAULT_BELIEF_POLICY`, decoded from `DEFAULT_BELIEF_POLICY_RESOURCE` at v
 - `episodeMemoryValue` 0: the episode's weight reaches `expectation` through the belief it formed,
   so it is not counted twice, while the memory still sets `remembered` and lifts `not-perceived`.
 
+A replay passes the belief-policy version its journal recorded as `beliefPolicyOf(installed,
+recordedVersion)`. A journal recorded before #485 carries none, `null`, and replays under
+`UNRECORDED_BELIEF_POLICY`, version `none`, with learning off, so it reaches its recorded hashes. A
+recorded version must name the policy the world resolves to, else `BeliefPolicyError` at
+`recordedVersion`. A live run passes nothing and gets the world's policy.
+
 `learningOn(policy, actorId)` is true when learning is on and the actor is not opted out. An actor
 whose learning is off forms no revisions and gets no learned entries.
 
@@ -78,5 +84,7 @@ Each belief's latest revision, when `active` or `weakened`, is a `belief` entry 
 valued at its confidence, ref `learned:<beliefId>@<revision>`. Each `direct` episode of the actor is
 a `memory` entry per other participant, valued `episodeMemoryValue`, ref `learned:<episodeId>`; an
 episode with several other participants suffixes each ref `#<participantId>` so refs stay unique.
-Entries are sorted by ref, effective at their simulation time. Only version-2 `BeliefRevised` bodies
+Entries are sorted by ref, effective at their simulation time. At most 64 are kept, the highest value
+and then the lower ref: the decision's own bound and order (`utility-decisions.md`), so the record
+is bounded per actor, not by its episodes, and no decision reads differently. Only version-2 `BeliefRevised` bodies
 are read; version-1 rows carry no body and are never passed in.

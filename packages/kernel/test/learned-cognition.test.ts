@@ -20,7 +20,14 @@ const SPEC: UtilitySpec = WITH({
   utility: { ...DEFAULT_UTILITY, perceptionRange: 1500n },
 });
 const entry = (ref: string, kind: "belief" | "memory", value: number): LearnedEntry =>
-  ({ ref, kind, actorId: ACTOR, targetObjectId: "bin", value, effectiveAt: 0n }) as LearnedEntry;
+  ({
+    ref,
+    kind,
+    actorId: ACTOR,
+    targetObjectId: "bin",
+    value,
+    effectiveAt: 0n,
+  }) as LearnedEntry;
 const learned = (entries: readonly LearnedEntry[]): LearnedCognition => ({
   schemaVersion: 1,
   source: "learned",
@@ -45,7 +52,10 @@ describe("learned cognition as decision input", () => {
       [],
       learned([entry("learned:belief:abc@1", "belief", 7000)]),
     );
-    expect(scripted.trace.selectedAction).toEqual({ kind: "seek-food", targetObjectId: "bin" });
+    expect(scripted.trace.selectedAction).toEqual({
+      kind: "seek-food",
+      targetObjectId: "bin",
+    });
     expect(fromLearned.trace.selectedAction).toEqual(scripted.trace.selectedAction);
     expect(fromLearned.bin.features.expectation).toBe(7000n);
     expect(fromLearned.bin.score).toBe(scripted.bin.score);
@@ -85,16 +95,29 @@ describe("learned cognition as decision input", () => {
     expect(bin.features.expectation).toBe(6400n);
   });
 
-  it("refuses a malformed learned record as invalid-input at learnedCognition", async () => {
-    const world = await utilityWorld(SPEC);
-    const bad = learned([entry("scripted:belief:x", "belief", 1)]);
-    const outcome = executeWorldKernel(
-      { ...advanceInput(world, "bad", 500n), learnedCognition: bad },
-      { mode: "test" },
-    );
-    expect(outcome).toEqual({
-      ok: false,
-      error: { code: "invalid-input", path: "learnedCognition" },
-    });
-  });
+  it.each([
+    ["a non-learned ref", [entry("scripted:belief:x", "belief", 1)]],
+    [
+      "65 entries for one actor",
+      Array.from({ length: 65 }, (_, index) =>
+        entry(`learned:episode:e${String(index).padStart(2, "0")}`, "memory", 0),
+      ),
+    ],
+  ])(
+    "refuses a learned record with %s as invalid-input at learnedCognition",
+    async (_, entries) => {
+      const world = await utilityWorld(SPEC);
+      const outcome = executeWorldKernel(
+        {
+          ...advanceInput(world, "bad", 500n),
+          learnedCognition: learned(entries),
+        },
+        { mode: "test" },
+      );
+      expect(outcome).toEqual({
+        ok: false,
+        error: { code: "invalid-input", path: "learnedCognition" },
+      });
+    },
+  );
 });

@@ -122,11 +122,13 @@ A belief is what one actor holds about a proposition, at a confidence. Each `Bel
 
 A revision's event ID is `<beliefId>@<revision>`. So folding the same evidence a second time gives the same event ID, and writes nothing.
 
+This ID is unique within one world and timeline only. The belief ID hashes the actor and proposition, which are pack object IDs, so two worlds built from the same pack give the same event ID for the same revision. Migration 0088 keys cognitive events on `(tenant_id, event_id)`, so the storage Objective that writes version-2 rows must also key `BeliefRevised` rows on their world and timeline. The ID scheme itself is the one #485 decided.
+
 A revision cites exactly one episode, in `episodeId`. Provenance source kinds are closed to `event` and `perception`, so a revision cannot name the episode as a source. It names the episode's own sources instead.
 
 `decodeBeliefRevised` decodes it; a malformed version-2 body is refused as `cognitive-provenance-missing`. Version-1 rows, which carry only `beliefId` and provenance, stay readable, as version-1 `PerceptionRecorded` rows did after migration 0091. They are never given to a decision.
 
-Writing version-2 rows to PostgreSQL belongs to the storage Objective. Until then the schema-version check constraint from migration 0093 admits only version 1 for `BeliefRevised`.
+Writing version-2 rows to PostgreSQL belongs to the storage Objective. Until then no `BeliefRevised` can be appended through the cognitive journal: the event registry holds it at version 2 only, so `verifyCognitiveEvents` refuses a version-1 draft as `unknown-event-version`, and the schema-version check constraint from migration 0093 refuses a version-2 row. Version 1 is read-only from here. Nothing writes `BeliefRevised` before the storage Objective.
 
 ## Storage: the actor's cognitive stream
 

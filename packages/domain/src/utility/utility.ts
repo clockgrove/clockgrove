@@ -68,7 +68,10 @@ export interface DecisionPointDeclaration {
   readonly id: string;
   readonly trigger: DecisionTrigger;
   /** Omitted means every actor; supplied selectors match by actor id OR archetype. */
-  readonly scope?: Readonly<{ actorIds?: readonly string[]; archetypes?: readonly string[] }>;
+  readonly scope?: Readonly<{
+    actorIds?: readonly string[];
+    archetypes?: readonly string[];
+  }>;
   /** Always the kernel's valid (eligible) candidate set; the model never adds an option. */
   readonly candidates: "kernel-valid";
   /** Whose repeats share a signature: the actor itself, or every actor of its archetype. */
@@ -180,7 +183,11 @@ export type UtilityNeed = "hunger" | "thirst";
 export type UtilityEventData =
   | Readonly<{
       type: "location.changed";
-      payload: Readonly<{ objectId: ObjectId; locationId: ObjectId | null; planId: string }>;
+      payload: Readonly<{
+        objectId: ObjectId;
+        locationId: ObjectId | null;
+        planId: string;
+      }>;
     }>
   | Readonly<{
       type: "needs.relieved";
@@ -551,7 +558,10 @@ export function validateScriptedCognition(
   }
 }
 
-/** Validates the structure of an untrusted learned-cognition record; throws `UtilityValidationError`. */
+/**
+ * Validates the structure of an untrusted learned-cognition record, at most `MAX_SCRIPTED_ENTRIES`
+ * entries per actor; throws `UtilityValidationError`.
+ */
 export function validateLearnedCognition(
   value: unknown,
   path = "learnedCognition",
@@ -566,6 +576,7 @@ export function validateLearnedCognition(
   if (Reflect.ownKeys(entries).length !== entries.length + 1)
     return fail(`${path}.entries`, "expected a dense array");
   let previous: string | undefined;
+  const perActor = new Map<unknown, number>();
   for (const [index, entry] of (entries as unknown[]).entries()) {
     const at = `${path}.entries[${index}]`;
     const record = exactObject(
@@ -573,6 +584,10 @@ export function validateLearnedCognition(
       ["ref", "kind", "actorId", "targetObjectId", "value", "effectiveAt"],
       at,
     );
+    const count = (perActor.get(record.actorId) ?? 0) + 1;
+    if (count > MAX_SCRIPTED_ENTRIES)
+      fail(`${at}.actorId`, `at most ${MAX_SCRIPTED_ENTRIES} learned entries per actor`);
+    perActor.set(record.actorId, count);
     const ref = record.ref;
     if (typeof ref !== "string" || ref.length > 512 || !ref.startsWith(LEARNED_REF_PREFIX))
       fail(`${at}.ref`, "expected a ref beginning learned:");
