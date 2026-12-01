@@ -97,8 +97,9 @@ may cause (`ChangesetCommandEffect[]`).
 - **Removed objects.** Nothing else in a changeset may name an object it removes (a reference, an
   update, a move, a rule trigger's `regionId` or `objectId`): `removed_reference` at the referencing
   path. Removing an entity that some entity still occupies, or a space that an entity, a region's
-  `parent` or a portal endpoint still names, once the changeset's creates, moves and removes are
-  taken, is `still_referenced` at the remove's `.id`.
+  `parent` or a portal endpoint still names, once the changeset's creates, updates, moves and
+  removes are taken (an updated space or portal is checked as its update defines it), is
+  `still_referenced` at the remove's `.id`.
 - **Spatial.** Placement is where each entity is once the changeset's creates, moves and removes
   are taken, so occupancy the changeset itself creates counts. An entity is occupied when another
   entity's `locationId` names it. Moving an occupied entity (an occupied den), or into an occupied

@@ -1034,11 +1034,21 @@ export function validateWorldChangeset(
       .filter(([e, place]) => place.locationId === location && e !== location && e !== except)
       .map(([e]) => e)
       .sort(compareUtf16);
-  const removedSpaces = removed.get("space")!;
+  // Regions and base portals as they stand once the changeset's creates, updates and removes
+  // are taken: an update replaces the base definition, so its references are the ones checked.
+  const replaced = (target: ChangesetTarget) =>
+    new Set(
+      [...ofKind("update", target), ...ofKind("remove", target)].map((p) => idOf(p.op["id"])!),
+    );
+  const replacedSpaces = replaced("space");
   const regions = [
-    ...(world.spatialRegions ?? []).filter((region) => !removedSpaces.has(region.regionId)),
-    ...ofKind("create", "space").map((p) => p.op["region"] as SpatialRegion),
+    ...(world.spatialRegions ?? []).filter((region) => !replacedSpaces.has(region.regionId)),
+    ...[...ofKind("create", "space"), ...ofKind("update", "space")].map(
+      (p) => p.op["region"] as SpatialRegion,
+    ),
   ];
+  // A created or updated portal names its spaces through references already checked above.
+  const replacedPortals = replaced("portal");
   const spaceUsers = (space: string) => [
     ...[...after].filter(([, place]) => place.spaceId === space).map(([e]) => e),
     ...regions.filter((region) => region.parent?.regionId === space).map((x) => x.regionId),
@@ -1046,6 +1056,7 @@ export function validateWorldChangeset(
       .filter(
         (e) =>
           after.has(e.objectId) &&
+          !replacedPortals.has(e.objectId) &&
           e.portal?.endpoints.some((end) => end.kind === "region" && end.regionId === space),
       )
       .map((e) => e.objectId),

@@ -229,6 +229,48 @@ describe("WorldChangeset v1", () => {
     ).toEqual([["still_referenced", "changeset.operations[0].id"]]);
   });
 
+  it("checks removed spaces against regions as the changeset's updates leave them", () => {
+    const regionOf = (id: string) => f.world.spatialRegions!.find((r) => r.regionId === id)!;
+    const updateMeadow = (region: unknown) => ({
+      opId: "op-1",
+      action: "update",
+      target: "space",
+      id: { id: "meadow" },
+      region,
+    });
+    const removeSpace = (id: string) => ({
+      opId: "op-2",
+      action: "remove",
+      target: "space",
+      id: { id },
+    });
+    const spaces = { ...f.moveOccupiedDen, requiredGrants: [{ grant: "world.author.spaces" }] };
+    // An update that adds a parent the same changeset removes leaves it dangling.
+    expect(
+      codes({
+        ...spaces,
+        operations: [
+          updateMeadow({ ...regionOf("meadow"), parent: { regionId: "street", version: 1 } }),
+          removeSpace("street"),
+        ],
+      }),
+    ).toEqual([["still_referenced", "changeset.operations[1].id"]]);
+    // An update that drops the parent frees it for removal.
+    const parented = {
+      ...f.input,
+      world: {
+        ...f.world,
+        spatialRegions: f.world.spatialRegions!.map((r) =>
+          r.regionId === "meadow" ? { ...r, parent: { regionId: "hollow", version: 1 } } : r,
+        ),
+      },
+    } as typeof f.input;
+    const status = (operations: unknown[]) =>
+      validateWorldChangeset({ ...spaces, operations }, parented).status;
+    expect(status([removeSpace("hollow")])).toBe("refused");
+    expect(status([updateMeadow(regionOf("meadow")), removeSpace("hollow")])).toBe("applicable");
+  });
+
   const withValue = (value: unknown) => ({
     ...f.addPond,
     operations: [...f.addPond.operations, { ...f.hostile.operations[1], opId: "op-5", value }],
