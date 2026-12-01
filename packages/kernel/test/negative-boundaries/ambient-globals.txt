@@ -5,30 +5,32 @@ type OnlyAType = Date; // allowed
 export const onlyAnAnnotation: Date | undefined = undefined; // allowed
 export interface OnlyAnInterface extends Promise<Date> { when: Date } // allowed
 
-export const text = String(Date());
-const Clock = Date; export const aliased = new Clock(); // the alias itself is refused
+export const text = String(Date()); // refuses Date
+const Clock = Date; export const aliased = new Clock(); // refuses Date
+const D = Date; export const viaAlias = D.now(); // refuses Date
 export const now = Date.now();
 export const fresh = new Date();
-export const tick = performance.now();
-export const formatted = new Intl.DateTimeFormat().format();
+export const tick = performance.now(); // refuses performance
+export const formatted = new Intl.DateTimeFormat().format(); // refuses Intl
 export const localised = (1).toLocaleString();
 export const ordered = "a".localeCompare("b");
-export const random = Math.random();
-export const bytes = crypto.getRandomValues(new Uint8Array(1));
+export const random = Math.random(); // refuses Math.random
+export const bytes = crypto.getRandomValues(new Uint8Array(1)); // refuses crypto, Crypto.getRandomValues
 export const id = globalThis.crypto.randomUUID();
 export const ambient = globalThis;
-export const viaGlobal = globalThis.Date.now();
+export const viaGlobal = globalThis.Date.now(); // refuses globalThis, Date
 export const keyed = Math["random"]();
 const { random: draw } = Math; export const destructured = draw();
 export const keyedLocale = (1)["toLocaleString"]();
 export const reflected = Reflect.get(Math, "random");
-export const secret = process.env.SECRET;
+export const secret = process.env.SECRET; // refuses process
 export const agent = navigator.userAgent;
 export const denoFile = Deno.readTextFile("state.json");
 export const bunFile = Bun.file("state.json");
-export const timer = setTimeout(() => {}, 0);
-export const repeat = setInterval(() => {}, 0);
-queueMicrotask(() => {});
+export const timer = setTimeout(() => {}, 0); // refuses setTimeout
+export const repeat = setInterval(() => {}, 0); // refuses setInterval
+export const immediate = setImmediate(() => {}); // refuses setImmediate
+queueMicrotask(() => {}); // refuses queueMicrotask
 export const deadline = AbortSignal.timeout(5);
 export const channel = new MessageChannel();
 export const broadcast = new BroadcastChannel("x");
@@ -51,7 +53,9 @@ export const seeded = new Seeded().random(); // allowed: a local method named li
 namespace ShadowClock { declare const performance: { now(): number }; export const t = performance.now(); }
 namespace ShadowDate { declare const Date: { now(): number }; export const t = Date.now(); }
 namespace ShadowDeno { declare const Deno: { env: { get(k: string): string } }; export const v = Deno.env.get("X"); }
-export const response = fetch("https://example.invalid");
+export const response = fetch("https://example.invalid"); // refuses fetch
+export const fetched = globalThis.fetch("https://example.invalid"); // refuses globalThis, fetch
+export const keyedFetch = globalThis["fetch"]("https://example.invalid"); // refuses globalThis, fetch
 export const socket = new WebSocket("wss://example.invalid");
 export const stored = localStorage.getItem("state");
 export const logger = console.log;
@@ -61,8 +65,9 @@ export const root = window;
 export const evaluated = eval("1");
 export const made = new Function("return 1");
 export const smuggled = [].constructor.constructor("return Date")();
-export const weak = new WeakRef({});
-export const registry = new FinalizationRegistry(() => {});
-export const lazy = import("x");
+export const weak = new WeakRef({}); // refuses WeakRef
+export const registry = new FinalizationRegistry(() => {}); // refuses FinalizationRegistry
+export const lazy = import("x"); // refuses import()
 export const location = import.meta.url;
-export { readFileSync, os };
+function localFetch(url: string) { return url; } // allowed
+export { readFileSync, os, localFetch as fetch };

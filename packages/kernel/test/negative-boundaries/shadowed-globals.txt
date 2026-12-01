@@ -1,0 +1,8 @@
+import { fetch, now } from "./ambient-globals.txt.js";
+
+export const imported = fetch(String(now));
+export function get(fetch: (url: string) => string) { return fetch("https://example.invalid"); }
+export function later(setTimeout: (run: () => void) => void) { setTimeout(() => {}); }
+export function draw(Math: { random(): number }) { return Math.random(); }
+const Date = { now: () => 0 }; export const local = Date.now();
+export const performance = { now: () => 0 }; export const tick = performance.now();
