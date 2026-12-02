@@ -7,6 +7,22 @@ import { ports } from "./harness.js";
 
 type Rec = Record<string, any>;
 
+// A passthrough over the kernel's pure cognition fold: the runner's bytes are unchanged, and the test
+// reads every `PerceptionRecorded` the run settled, which the bundle does not carry.
+const perceptions: Rec[] = [];
+vi.mock("@clockgrove/kernel", async (importOriginal) => {
+  const kernel = await importOriginal<typeof import("@clockgrove/kernel")>();
+  return {
+    ...kernel,
+    foldWorldCognition: (...args: Parameters<typeof kernel.foldWorldCognition>) => {
+      const folded = kernel.foldWorldCognition(...args);
+      for (const { draft } of folded.perceptions)
+        if (draft.type === "PerceptionRecorded") perceptions.push(draft.payload as Rec);
+      return folded;
+    },
+  };
+});
+
 // Literal IDs of the familiar-neighbour golden (worlds/fixture/reference/goldens/familiar-neighbour.json).
 const KEEPER_FAMILIARITY =
   "relationship:2ba142edcb4fa104907450c7b5d4e56d2a7e8f58fb7b8243f36776a5ab40b224";
@@ -62,7 +78,9 @@ describe("actors form attributed, asymmetric relationships from their own experi
     vi.stubGlobal("fetch", () => {
       throw new Error("a model route was called");
     });
+    perceptions.length = 0;
     const first = await run("familiar-neighbour");
+    const seen = perceptions.slice();
     const second = await run("familiar-neighbour");
     if (!first.ok || !second.ok) throw new Error("familiar-neighbour refused");
     const expected = golden("familiar-neighbour");
@@ -96,8 +114,35 @@ describe("actors form attributed, asymmetric relationships from their own experi
     expect(new Set(arrivals.map((entry) => entry.evidence.perceptionId)).size).toBe(
       arrivals.length,
     );
-    // The dependent perceives only at reduced detail: it never perceived the keeper and holds nothing.
+    // The dependent is in the keeper's space, but the perception policy reduces everything it
+    // perceives, and a reduced perception names no actor: none of its perceptions, the keeper's
+    // arrivals at the dish included, is a perception of the keeper. It holds nothing toward anyone.
+    const actorOf = new Map(
+      (bundle.runs[0].events as Rec[]).map((event) => [event.eventId, event.payload.objectId]),
+    );
+    const dependentSaw = seen.filter(
+      (entry) => entry.provenance.ownerActorId === "fixture.dependent",
+    );
+    expect(
+      dependentSaw.some((entry) => actorOf.get(entry.sourceEventId) === "fixture.keeper"),
+    ).toBe(true);
+    for (const entry of dependentSaw) {
+      expect(entry.detailLevel).toBe("reduced");
+      expect(entry.perceived?.actorId).toBeUndefined();
+    }
     expect(revisions.filter((entry) => entry.fromActorId === "fixture.dependent")).toEqual([]);
+    // Every edge comes from its owner's own experience: each evidence revision cites a full-detail
+    // perception the owner recorded of the actor the edge points to.
+    const byId = new Map(seen.map((entry) => [entry.perceptionId, entry]));
+    for (const entry of revisions.filter((revision) => revision.cause === "evidence")) {
+      const cited = byId.get(entry.evidence.perceptionId) as Rec;
+      expect([
+        cited.provenance.ownerActorId,
+        cited.detailLevel,
+        cited.perceived.actorId,
+        cited.sourceEventId,
+      ]).toEqual([entry.fromActorId, "full", entry.toActorId, entry.evidence.sourceEventId]);
+    }
 
     // The dependent eats at the dish the keeper walks to, in its sight: a new trust revision cites it.
     const trust = of(KEEPER_TRUST);
