@@ -53,6 +53,8 @@ CREATE TABLE clockgrove.ingestion_requests (
   authority_decision_id text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
   updated_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  -- When the scheduled sweep last picked the request, so its page rotates (open_ingestion_requests).
+  reconcile_attempted_at timestamptz,
   PRIMARY KEY (tenant_id, request_id),
   CONSTRAINT ingestion_requests_failed_step CHECK ((state = 'failed') = (failed_step IS NOT NULL)),
   CONSTRAINT ingestion_requests_rejection_reason
@@ -85,8 +87,10 @@ CREATE INDEX ingestion_requests_live ON clockgrove.ingestion_requests (tenant_id
 CREATE INDEX ingestion_requests_artifact ON clockgrove.ingestion_requests (tenant_id, artifact_id)
   WHERE artifact_id IS NOT NULL;
 
--- Requests no step has moved for a while: candidates for the scheduled restart of their Workflow.
-CREATE INDEX ingestion_requests_open ON clockgrove.ingestion_requests (updated_at)
+-- Requests no step has moved for a while: candidates for the scheduled restart of their Workflow,
+-- least recently picked first.
+CREATE INDEX ingestion_requests_open
+  ON clockgrove.ingestion_requests (reconcile_attempted_at NULLS FIRST, updated_at, tenant_id, request_id)
   WHERE state IN ('requested', 'policy_validated', 'artifact_stored');
 
 -- One row per state a request entered, never changed.
@@ -203,19 +207,25 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.ingestion_policy_refusal(text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.ingestion_policy_refusal(text, text) TO clockgrove_runtime;
 
--- Requests whose state has not moved for 15 minutes, oldest first: the scheduled sweep restarts their
--- Workflows, so a request whose launch was lost or whose run stopped short still reaches a terminal
--- state without another client request. A run in progress is not restarted (the sweep reads its status).
+-- Requests whose state has not moved for 15 minutes, least recently picked first, then oldest: the
+-- scheduled sweep restarts their Workflows, so a request whose launch was lost or whose run stopped
+-- short still reaches a terminal state without another client request. A run in progress is not
+-- restarted (the sweep reads its status). Each pick stamps reconcile_attempted_at, so a request whose
+-- restart does not move it rotates behind requests not yet picked, as open_catch_up_operations (0026)
+-- does, and a page of stuck requests never starves the rest.
 CREATE FUNCTION clockgrove.open_ingestion_requests(p_limit integer)
 RETURNS TABLE (tenant_id text, world_id text, timeline_id text, space_id text, request_id text,
   privacy_class text)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
-  SELECT r.tenant_id, r.world_id, r.timeline_id, r.space_id, r.request_id, r.privacy_class
-    FROM clockgrove.ingestion_requests AS r
-   WHERE r.state IN ('requested', 'policy_validated', 'artifact_stored')
-     AND r.updated_at < statement_timestamp() - interval '15 minutes'
-   ORDER BY r.updated_at, r.tenant_id, r.request_id
-   LIMIT greatest(p_limit, 0)
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog AS $$
+  UPDATE clockgrove.ingestion_requests AS r SET reconcile_attempted_at = statement_timestamp()
+   WHERE (r.tenant_id, r.request_id) IN (
+     SELECT c.tenant_id, c.request_id
+       FROM clockgrove.ingestion_requests AS c
+      WHERE c.state IN ('requested', 'policy_validated', 'artifact_stored')
+        AND c.updated_at < statement_timestamp() - interval '15 minutes'
+      ORDER BY c.reconcile_attempted_at NULLS FIRST, c.updated_at, c.tenant_id, c.request_id
+      LIMIT greatest(p_limit, 0) FOR UPDATE SKIP LOCKED)
+  RETURNING r.tenant_id, r.world_id, r.timeline_id, r.space_id, r.request_id, r.privacy_class
 $$;
 REVOKE ALL ON FUNCTION clockgrove.open_ingestion_requests(integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.open_ingestion_requests(integer) TO clockgrove_runtime;
@@ -246,6 +256,14 @@ BEGIN
     OR (OLD.artifact_id IS NOT NULL AND NEW.artifact_id IS DISTINCT FROM OLD.artifact_id)
     OR (NEW.staged_source IS NOT NULL AND NEW.staged_source IS DISTINCT FROM OLD.staged_source) THEN
     RAISE EXCEPTION 'ingestion request identity is immutable' USING ERRCODE = 'CG006';
+  END IF;
+  -- The sweep's pick stamp alone: no lifecycle move, so updated_at keeps the last move's time.
+  IF NEW.reconcile_attempted_at IS DISTINCT FROM OLD.reconcile_attempted_at
+     AND ROW(NEW.state, NEW.failed_step, NEW.rejection_reason, NEW.artifact_id, NEW.staged_source,
+       NEW.command_id, NEW.authority_decision_id, NEW.updated_at)
+       IS NOT DISTINCT FROM ROW(OLD.state, OLD.failed_step, OLD.rejection_reason, OLD.artifact_id,
+       OLD.staged_source, OLD.command_id, OLD.authority_decision_id, OLD.updated_at) THEN
+    RETURN NEW;
   END IF;
   IF NOT (
     (OLD.state = 'requested' AND NEW.state IN ('policy_validated', 'rejected', 'failed'))
@@ -291,6 +309,7 @@ CREATE POLICY ingestion_request_reader ON clockgrove.ingestion_requests FOR SELE
 CREATE POLICY ingestion_request_requester ON clockgrove.ingestion_requests FOR INSERT
   WITH CHECK (
     state = 'requested'
+    AND reconcile_attempted_at IS NULL
     AND clockgrove.runtime_can_access(tenant_id, privacy_class)
     AND principal_id = clockgrove.runtime_principal_id()
     AND clockgrove.ingestion_requester_admitted(tenant_id, world_id, timeline_id, space_id, principal_id)

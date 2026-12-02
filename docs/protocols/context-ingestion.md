@@ -119,7 +119,9 @@ route starts it; a repeat of a still-open request restarts an instance that erro
 or completed. A cron sweep (`clockgrove.open_ingestion_requests`, `reconcileOpenIngestion`) restarts
 the instance of each request no step has moved for 15 minutes, 25 a run, so a request whose launch
 was lost, or whose run ended with the database down, still reaches a terminal state without another
-client request.
+client request. Each pick stamps the request's `reconcile_attempted_at` and the page takes the least
+recently picked first, so requests a restart does not move rotate behind the rest and never starve
+newer stalled requests.
 
 Deleting a source, and supersession and retirement, come in the Objective's second part. Requests of
 different principals in one scope share an artifact when their bytes, media type and retention

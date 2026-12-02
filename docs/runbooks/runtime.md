@@ -1277,7 +1277,8 @@ binding's `createBatch([{ id, params }])` with the instance ID
 and the envelope `{version: 1, tenantId, worldId, timelineId, spaceId, requestId, privacyClass}`.
 When that instance already exists and is `errored`, `terminated` or `complete` while its request is
 still open, it calls `get(id)` and `restart()`. The cron sweep (`reconcileOpenIngestion`) does the
-same for each request no step has moved for 15 minutes, 25 a run.
+same for each request no step has moved for 15 minutes, 25 a run, least recently picked first
+(each pick stamps `reconcile_attempted_at`, so stuck requests rotate behind the rest).
 
 The remaining five Workflow classes preserve their shell-only deterministic identity behavior:
 `WorldPackUpgradeWorkflow`, `ConsolidationWorkflow`, `AuthoringWorkflow`, `AgentJobWorkflow` and

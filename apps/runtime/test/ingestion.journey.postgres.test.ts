@@ -22,11 +22,22 @@ import {
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
 import { DeterministicTestAuthProvider } from "../local/test-auth.js";
-import { startIngestionWorkflow } from "../src/cloudflare-entry.js";
+import {
+  type RuntimeEnvironment,
+  reconcileOpenIngestion,
+  startIngestionWorkflow,
+} from "../src/cloudflare-entry.js";
 import { ingestionPort } from "../src/ingestion.js";
+import { ingestionWorkflowInstanceId } from "../src/routing.js";
 import { RuntimeWorker } from "../src/worker.js";
 import { observationAuthenticator } from "./living-hall-fixture.js";
-import { type DatabaseFixture, holdCluster, truthOf, withClient } from "./world-fixture.js";
+import {
+  connectionString,
+  type DatabaseFixture,
+  holdCluster,
+  truthOf,
+  withClient,
+} from "./world-fixture.js";
 
 // One migrated, seeded database: principal-a of tenant-a holds `runtime:world-ingest` in space-a with
 // the ceiling public_scene + conversation; principal-b of tenant-b holds no ingest grant.
@@ -44,7 +55,9 @@ const healthy = (client: PostgreSqlClient): IngestionPorts => ({
 });
 const run = (envelope: IngestionWorkflowEnvelope, wrap = (ports: IngestionPorts) => ports) =>
   withClient(cluster.fixture.environment, (client) =>
-    runIngestionWorkflow(envelope, wrap(healthy(client)), { sleep: async () => undefined }),
+    runIngestionWorkflow(envelope, wrap(healthy(client)), {
+      sleep: async () => undefined,
+    }),
   );
 const realRun = (envelope: IngestionWorkflowEnvelope) => run(envelope);
 
@@ -64,7 +77,11 @@ beforeAll(async () => {
   );
   const provider = new DeterministicTestAuthProvider(() => 100);
   for (const name of ["a", "b"]) {
-    const identity = { provider: "test-auth", environment: "local", subject: `subject-${name}` };
+    const identity = {
+      provider: "test-auth",
+      environment: "local",
+      subject: `subject-${name}`,
+    };
     const principal = decodeOpaqueId(`principal-${name}`, "PrincipalId");
     provider.linkAccount(
       identity,
@@ -133,7 +150,10 @@ const body = (text: string | Buffer, key: string, change: Record<string, unknown
   retention: "durable",
   refresh: "none",
   clientRequestKey: key,
-  source: { mediaType: "text/plain", contentBase64: Buffer.from(text).toString("base64") },
+  source: {
+    mediaType: "text/plain",
+    contentBase64: Buffer.from(text).toString("base64"),
+  },
   ...change,
 });
 
@@ -141,7 +161,10 @@ async function post(payload: unknown, credential = "session-a") {
   const response = await worker.fetch(
     new Request("http://local.test/v1/runtime/ingestion/requests", {
       method: "POST",
-      headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+      headers: {
+        authorization: `Bearer ${credential}`,
+        "content-type": "application/json",
+      },
       body: JSON.stringify(payload),
     }),
   );
@@ -240,13 +263,19 @@ it("refuses an unsupported media type with 415 and an oversized source with 413,
   const png = body("x", "png", {
     source: { mediaType: "image/png", contentBase64: "iVBORw0KGgo=" },
   });
-  expect(await post(png)).toEqual({ status: 415, body: { error: "unsupported_media_type" } });
+  expect(await post(png)).toEqual({
+    status: 415,
+    body: { error: "unsupported_media_type" },
+  });
   expect(await post(body(Buffer.alloc(20 * 1024 * 1024 + 1, 0x61), "huge"))).toEqual({
     status: 413,
     body: { error: "source_too_large" },
   });
   // A body over the bound is refused before it is parsed or the grant is checked.
-  const padded = { ...body("x", "padded"), padding: "a".repeat(INGESTION_MAX_REQUEST_BYTES) };
+  const padded = {
+    ...body("x", "padded"),
+    padding: "a".repeat(INGESTION_MAX_REQUEST_BYTES),
+  };
   expect(await post(padded, "session-b")).toEqual({
     status: 413,
     body: { error: "source_too_large" },
@@ -261,7 +290,10 @@ it("refuses an unsupported media type with 415 and an oversized source with 413,
 it("stores a source of exactly 20 MiB", async () => {
   const limit = Buffer.alloc(20 * 1024 * 1024, 0x61);
   const id = requestIdOf(limit.toString(), "limit");
-  expect((await post(body(limit, "limit"))).body).toEqual({ requestId: id, state: "requested" });
+  expect((await post(body(limit, "limit"))).body).toEqual({
+    requestId: id,
+    state: "requested",
+  });
   expect(await row(id)).toBe(`available - - ${artifactIdOf(limit)}`);
   expect(await artifact(artifactIdOf(limit))).toBe("1 aes-256-gcm-v1");
 }, 120_000);
@@ -348,7 +380,10 @@ it("resumes a workflow killed after any transition to the same final state, and 
     for (const point of ["requested", "policy_validated", "artifact_stored"]) {
       const text = `epsilon ${point}`;
       const id = requestIdOf(text, point);
-      expect((await post(body(text, point))).body).toEqual({ requestId: id, state: "requested" });
+      expect((await post(body(text, point))).body).toEqual({
+        requestId: id,
+        state: "requested",
+      });
       const envelope = started!;
       if (point !== "requested")
         await expect(run(envelope, killedAfter(point))).rejects.toThrow("crash");
@@ -379,7 +414,9 @@ it("resumes a workflow killed after any transition to the same final state, and 
     expect(await artifact(artifactIdOf("zeta"))).toBe("0 -");
     starter = realRun;
     const retried = requestIdOf("zeta", "zeta-2");
-    expect((await post(body("zeta", "zeta-2"))).body).toMatchObject({ requestId: retried });
+    expect((await post(body("zeta", "zeta-2"))).body).toMatchObject({
+      requestId: retried,
+    });
     expect(await row(retried)).toBe(`available - - ${artifactIdOf("zeta")}`);
     expect(await artifact(artifactIdOf("zeta"))).toBe("1 aes-256-gcm-v1");
     // The last attempt commits but its reply is lost: the run carries on from the committed state.
@@ -464,16 +501,70 @@ it("restarts an ended instance of an open request, tenant-scoped, and sweeps sta
       tenantId: decodeOpaqueId("tenant-b", "TenantId"),
     }),
   ).not.toBe(id);
-  // The sweep finds the request once no step has moved it for 15 minutes.
-  const open = () =>
+  // The sweep finds a request once no step has moved it for 15 minutes.
+  const open = (limit = 25) =>
     withClient(cluster.fixture.environment, (client) =>
-      new PostgreSqlIngestionStore(client).openRequests(25),
+      new PostgreSqlIngestionStore(client).openRequests(limit),
     );
   expect((await open()).map((found) => found.requestId)).not.toContain(envelope.requestId);
+  starter = async () => undefined;
+  try {
+    await post(body("iota", "iota"));
+  } finally {
+    starter = realRun;
+  }
+  const other = started!;
+  // theta stalled longer ago than iota, so a page ordered only by updated_at would always be theta.
   await truth(
-    `SET session_replication_role = replica; UPDATE clockgrove.ingestion_requests SET updated_at = updated_at - interval '16 minutes' WHERE request_id = '${envelope.requestId}'`,
+    `SET session_replication_role = replica; UPDATE clockgrove.ingestion_requests SET updated_at = updated_at - CASE request_id WHEN '${envelope.requestId}' THEN interval '20 minutes' ELSE interval '16 minutes' END WHERE request_id IN ('${envelope.requestId}', '${other.requestId}')`,
   );
-  expect(await open()).toContainEqual(envelope);
+  // Each pick rotates the request behind requests not yet picked, without moving updated_at.
+  const before = await truth(
+    `SELECT string_agg(updated_at::text, ',' ORDER BY request_id) FROM clockgrove.ingestion_requests WHERE request_id IN ('${envelope.requestId}', '${other.requestId}')`,
+  );
+  expect(await open(1)).toEqual([envelope]);
+  expect(await open(1)).toEqual([other]);
+  expect(await open(1)).toEqual([envelope]);
+  expect(
+    await truth(
+      `SELECT string_agg(updated_at::text, ',' ORDER BY request_id) FROM clockgrove.ingestion_requests WHERE request_id IN ('${envelope.requestId}', '${other.requestId}')`,
+    ),
+  ).toBe(before);
+  // The cron's sweep starts each stalled request's Workflow and counts a restart that throws.
+  const thetaId = await ingestionWorkflowInstanceId(envelope.tenantId, envelope.requestId);
+  const iotaId = await ingestionWorkflowInstanceId(other.tenantId, other.requestId);
+  const swept: string[] = [];
+  const env = {
+    HYPERDRIVE: {
+      connectionString: connectionString(cluster.fixture.environment),
+    },
+    INGESTION_WORKFLOW: {
+      createBatch: async (inputs: readonly { readonly id: string }[]) => {
+        swept.push(...inputs.map((input) => `create ${input.id}`));
+        return [];
+      },
+      get: async (id: string) => ({
+        status: async () => ({ status: "errored" }),
+        terminate: async () => undefined,
+        restart: async () => {
+          if (id === thetaId) throw new Error("restart refused");
+          swept.push(`restart ${id}`);
+        },
+      }),
+    },
+  } as unknown as RuntimeEnvironment;
+  expect(await reconcileOpenIngestion(env)).toEqual({
+    reconciled: 1,
+    caseFailures: 1,
+  });
+  expect(swept.sort()).toEqual(
+    [`create ${iotaId}`, `create ${thetaId}`, `restart ${iotaId}`].sort(),
+  );
   expect(await run(envelope)).toBe("available");
-  expect((await open()).map((found) => found.requestId)).not.toContain(envelope.requestId);
+  expect(await run(other)).toBe("available");
+  expect(await open()).toEqual([]);
+  expect(await reconcileOpenIngestion(env)).toEqual({
+    reconciled: 0,
+    caseFailures: 0,
+  });
 }, 60_000);
