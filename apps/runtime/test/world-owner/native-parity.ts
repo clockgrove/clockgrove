@@ -182,15 +182,19 @@ const routine = (traces: readonly { decision?: Rec }[]) =>
 /** A reference run's record list; a summarised list carries no records to compare. */
 function records(list: unknown, path: string): Rec[] {
   if (!Array.isArray(list))
-    throw new Error(`the pure reference's ${path} is not a record list; run it in full recording`);
+    throw new Error(
+      `the pure reference's ${path} is not a record list; a summarised run is rerun in full recording`,
+    );
   return list as Rec[];
 }
 
 /** A reference run's beliefs and decisions; undefined when the run records no belief. */
 function referenceLearned(run: Rec | undefined): string | undefined {
   const cognition = run?.cognition as Rec | undefined;
-  const beliefs = records(cognition?.beliefs ?? [], "cognition.beliefs");
-  if (run === undefined || beliefs.length === 0) return undefined;
+  const listed = (cognition?.beliefs ?? []) as Rec;
+  const count = Array.isArray(listed) ? listed.length : Number(listed.count);
+  if (run === undefined || count === 0) return undefined;
+  const beliefs = records(listed, "cognition.beliefs");
   const episodes = episodeNames(records(cognition?.episodes ?? [], "cognition.episodes"));
   return [
     ...beliefs.map(beliefLine),
@@ -249,20 +253,11 @@ export async function nativeScenarioParity(
   // aggregate equivalence, not checked here) under the world's policy too, so both sides learn alike.
   const { learning: _optOut, ...learning } = recorded as Rec;
   const document: Rec = { ...learning, rules: "off" };
-  // A summarised document (the long runs) records each list as a `{ count, digest }` summary, not
-  // its records (`RecordList`, bundle.ts). The reference runs it in full recording, which changes no
-  // state hash, so its beliefs, episodes and decisions can be compared with the native side's.
-  const { recording: _summarised, ...full } = document;
-  const reference = await runScenario(
-    { artifact: owner.world.artifact, source: owner.world.source, scenario: full },
-    { sha256: async (bytes) => sha256Hex(bytes) },
-  );
-  if (!reference.ok)
-    throw new Error(`the pure run refused: ${reference.error.code} ${reference.error.path}`);
+  const reference = await pureReference(owner, document);
   const pure = new Map(
-    reference.value.bundle.runs.map((run) => [String(run.name), String(run.finalStateHash)]),
+    (reference.runs as Rec[]).map((run) => [String(run.name), String(run.finalStateHash)]),
   );
-  const pureRecorded = referenceRunsOf(reference.value.bundle);
+  const pureRecorded = new Map((reference.runs as Rec[]).map((run) => [String(run.name), run]));
   const learned = new Map<string, string>();
   const drivers = new Map<string, NativeDriver>();
   const actual = new Map<string, string>();
@@ -318,11 +313,33 @@ export async function nativeScenarioParity(
   });
 }
 
-/** A pure run's bundle by run name, decoded from its canonical bytes as a golden is. */
-function referenceRunsOf(bundle: unknown): Map<string, Rec> {
-  const decoded = decodeCanonicalBytes(canonicalBytes(bundle));
-  if (!decoded.ok) throw new Error("the pure reference is not canonical bytes");
-  return new Map(((decoded.value as Rec).runs as Rec[]).map((run) => [String(run.name), run]));
+/**
+ * The pure kernel's run of `document`, decoded from its canonical bytes as a golden is. A summarised
+ * document (the long runs) records each list as a `{ count, digest }` summary, not its records
+ * (`RecordList`, bundle.ts). When such a run recorded beliefs, the document is run again in full
+ * recording, which changes no state hash, so its beliefs, episodes and decisions can be compared
+ * with the native side's. A run that learns nothing is not rerun: full recording of the neutral
+ * fixture's 30-day run takes some 2.7 GB of heap beside the native owner.
+ */
+async function pureReference(owner: NativeWorldOwner, document: Rec): Promise<Rec> {
+  const run = async (scenario: Rec) => {
+    const ran = await runScenario(
+      { artifact: owner.world.artifact, source: owner.world.source, scenario },
+      { sha256: async (bytes) => sha256Hex(bytes) },
+    );
+    if (!ran.ok) throw new Error(`the pure run refused: ${ran.error.code} ${ran.error.path}`);
+    const decoded = decodeCanonicalBytes(canonicalBytes(ran.value.bundle));
+    if (!decoded.ok) throw new Error("the pure reference is not canonical bytes");
+    return decoded.value as Rec;
+  };
+  const reference = await run(document);
+  const summarisedBeliefs = (reference.runs as Rec[]).some((recorded) => {
+    const beliefs = (recorded.cognition as Rec | undefined)?.beliefs;
+    return beliefs !== undefined && !Array.isArray(beliefs) && Number((beliefs as Rec).count) > 0;
+  });
+  if (!summarisedBeliefs) return reference;
+  const { recording: _summarised, ...full } = document;
+  return run(full);
 }
 
 /** Prints each run's coverage identity and hashes; returns the mismatches. */
