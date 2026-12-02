@@ -46,7 +46,7 @@ import {
 } from "@clockgrove/persistence";
 import { runScenario, type ScenarioKernelDriver } from "@clockgrove/simulator";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
-import { compareWithReference } from "../../../packages/simulator/cli/reference.js";
+import { referenceMismatch } from "../../../packages/simulator/cli/reference.js";
 import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
 import {
   applyMigrations,
@@ -324,13 +324,13 @@ export async function goldenReference(
   const committed = new Uint8Array(
     await readFile(join(REPO_ROOT, "worlds", pack, "goldens", `${scenario}.json`)),
   );
-  return pureReference(world, document, { scenario, committed });
+  return pureReference(world, document, { pack, scenario, committed });
 }
 
 async function pureReference(
   world: ParityWorld,
   document: unknown,
-  golden?: { readonly scenario: string; readonly committed: Uint8Array },
+  golden?: { readonly pack: string; readonly scenario: string; readonly committed: Uint8Array },
 ): Promise<Map<string, Reference>> {
   const streams = new Map<string, EventStream>();
   const ran = await runScenario(
@@ -352,11 +352,13 @@ async function pureReference(
   );
   if (!ran.ok) throw new Error(`the pure run refused: ${ran.error.code} ${ran.error.path}`);
   if (golden !== undefined) {
-    const comparison = compareWithReference(golden.committed, ran.value.bytes);
-    if (!comparison.match)
-      throw new Error(
-        `the pure run of ${golden.scenario} differs from its committed reference in ${comparison.parts.join(", ")}`,
-      );
+    const mismatch = await referenceMismatch(
+      join(REPO_ROOT, "worlds", golden.pack),
+      golden.scenario,
+      golden.committed,
+      ran.value.bytes,
+    );
+    if (mismatch !== null) throw new Error(`the pure run of pack ${golden.pack}: ${mismatch}`);
   }
   const runs = ran.value.bundle.runs as unknown as Rec[];
   return new Map(
@@ -379,6 +381,8 @@ export function admin(
  */
 export class ParityCluster {
   private readonly worlds = new Map<string, ParityWorld>();
+  // One pure run per committed scenario, however many times the cluster checks it.
+  private readonly references = new Map<string, Promise<Map<string, Reference>>>();
   private databases = 0;
 
   private constructor(
@@ -451,7 +455,7 @@ export class ParityCluster {
     for (const run of runs) databases.set(run, await this.clone(world.template));
     const references =
       directory === "scenarios"
-        ? await goldenReference(world, pack, scenario)
+        ? await this.goldenReference(pack, scenario)
         : await pureReference(world, document);
     const drivers = new Map<string, JournalDriver>();
     let ran: Awaited<ReturnType<typeof runScenario>>;
@@ -512,6 +516,18 @@ export class ParityCluster {
     return { runs: results, databases };
   }
 
+  /** The pure reference of a committed scenario, run once per cluster. */
+  private goldenReference(pack: string, scenario: string): Promise<Map<string, Reference>> {
+    const key = `${pack}/${scenario}`;
+    let found = this.references.get(key);
+    if (found === undefined) {
+      found = this.world(pack).then((world) => goldenReference(world, pack, scenario));
+      found.catch(() => this.references.delete(key));
+      this.references.set(key, found);
+    }
+    return found;
+  }
+
   /**
    * The projection checks of one golden run against an existing database (a negative control's
    * scratch copy); returns the failed check IDs, with each detail when `details` is set.
@@ -523,7 +539,7 @@ export class ParityCluster {
     database: string,
     details = false,
   ): Promise<string[]> {
-    const reference = (await goldenReference(await this.world(pack), pack, scenario)).get(run);
+    const reference = (await this.goldenReference(pack, scenario)).get(run);
     if (reference === undefined) throw new Error(`the ${scenario} golden has no run ${run}`);
     const { checks } = await this.projectionChecks(await this.world(pack), database, reference);
     return checks

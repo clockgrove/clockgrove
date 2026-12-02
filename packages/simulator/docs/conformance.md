@@ -49,6 +49,10 @@ failure, 2 means invalid arguments or a directory option that is missing or not 
 and 70 means an unexpected internal error. Failures print their diagnostic to stderr. A missing
 manifest in an existing pack directory is a `load-pack` conformance failure. Reference mismatches
 use the same review workflow below; committed references are never rewritten.
+The command writes git-ignored review copies into the pack directory on every run, passing or
+not: each scenario's full output under `outputs/<scenario-name>/` and, on a mismatch,
+`goldens/<scenario-name>.actual.json`. Add `outputs/` and `goldens/*.actual.json` under the pack to
+the world repository's `.gitignore`, so that only the references are committed.
 Temporary Workers resources are disposed on success and failure.
 
 This entry point supports the same dependency-free packs as the shared suite. It does not
@@ -207,16 +211,23 @@ outputs per scenario: the one the committed reference records, when it ever ran 
 newest other one. On a mismatch, `golden-match` fails with a message that names the scenario and each
 differing part: a top-level field such as `assertions`, or a part of a named run such as
 `runs[main].events` or `runs[offline].finalState`. The message also names that outputs directory with both
-full outputs in it, the expected one and the actual one. A missing expected output is reported as not on
-this machine, and running the comparison once on the commit that wrote the reference keeps it there. The
+full outputs in it, the expected one and the actual one. The expected output exists only when this
+machine ran the scenario on the commit that wrote the reference; otherwise it is reported as not on this
+machine (a fresh CI runner always reports it so), and step 1 below says how to have it. The
 actual reference is written next to the committed one as `goldens/<scenario-name>.actual.json`.
 `*.actual.json` files are git-ignored, are never loaded as references, and are removed by the next run in
-which that reference matches. Workers and temporary directories are disposed in a `finally`, including
+which that reference matches. The other tests that compare a run with its reference (the scenario
+journeys, the CLI scenario tests and the runtime's journal parity) keep the actual output in the same
+directory on a mismatch and name it, the scenario and the differing parts the same way. Workers and temporary directories are disposed in a `finally`, including
 when a check fails.
 
 To review a change that alters scenario outcomes:
 
-1. Run `pnpm run goldens:regenerate` from the repository root. It runs this suite (`conformance.test.ts`)
+1. Before making the change, run `pnpm run goldens:regenerate` once on the commit it starts from. Every
+   reference matches there, so it changes nothing, but it runs every scenario and keeps each one's
+   expected output under `outputs/`. This is the precondition for step 4: the `pnpm test` run covers
+   only some scenarios, and a CI runner keeps nothing.
+2. After the change, run `pnpm run goldens:regenerate` from the repository root. It runs this suite (`conformance.test.ts`)
    over every scenario, moves each `*.actual.json` that a `golden-match` failure names over its reference
    (a missing reference, which also fails `scenario-golden-layout`, is accepted the same way), and runs the
    suite again. It exits 0 only when that second run passes, or when every reference already matched and
@@ -224,13 +235,12 @@ To review a change that alters scenario outcomes:
    error) it exits 1, lists the failing tests and checks, and leaves every reference as it was. It writes
    no committed file but `worlds/**/goldens/*.json`, and a scenario whose outcome did not change keeps its
    file byte for byte.
-2. Read which parts changed: the failure lines of the first run name them, and the diff of each
+3. Read which parts changed: the failure lines of the first run name them, and the diff of each
    rewritten reference shows the same thing hash by hash. A behaviour change that should only touch
    decisions, for example, must not change `events` or `finalState`.
-3. When a changed part needs a closer look, diff the two full outputs the failure names under
+4. When a changed part needs a closer look, diff the two full outputs the failure names under
    `worlds/<dir>/outputs/<scenario-name>/` with `simulate diff <expected> <actual>` ([CLI](cli.md)), which
-   names the differing fields and paths. Run the regeneration on a checkout that has already run the
-   suite before the change, so the expected output is there.
+   names the differing fields and paths. The expected output is there when step 1 ran on this checkout.
 
 A merge that conflicts on references is resolved the same way: take either side's references and
 regenerate. `CLOCKGROVE_CONFORMANCE_WORLDS` points the suite at another worlds root; the command ignores it

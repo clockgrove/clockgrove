@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { compareWithReference } from "../../cli/reference.js";
+import { referenceMismatch } from "../../cli/reference.js";
 import { createSimulatorPackPorts, runScenario } from "../../src/index.js";
 import { type LoadedPack, loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
 import { ports } from "./harness.js";
@@ -79,8 +79,10 @@ describe("experience forms a revisable belief that changes a later choice", () =
     if (!first.ok || !second.ok) throw new Error("learned-snack-dish refused");
     const reference = pack.goldens.find((entry) => entry.name === "learned-snack-dish")?.bytes;
     if (reference === undefined) throw new Error("the learned-snack-dish reference is missing");
-    expect(compareWithReference(reference, first.value.bytes).match).toBe(true);
-    expect(compareWithReference(reference, second.value.bytes).match).toBe(true);
+    for (const output of [first.value.bytes, second.value.bytes])
+      expect(
+        await referenceMismatch(pack.directory, "learned-snack-dish", reference, output),
+      ).toBeNull();
 
     const bundle = first.value.bundle as Rec;
     expect(bundle.assertions.filter((entry: Rec) => !entry.passed)).toEqual([]);

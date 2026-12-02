@@ -180,7 +180,12 @@ export function compareWithReference(
   if (sameBytes(referenceFile, referenceBytes(actual))) return { match: true };
   const expected = parseReference(referenceFile);
   if (expected === null)
-    return { match: false, actual, fields: ["<reference is not a reference file>"], parts: [] };
+    return {
+      match: false,
+      actual,
+      fields: ["<reference is not a reference file>"],
+      parts: ["<reference is not a reference file>"],
+    };
   const parts = differingKeys(expected.fields, actual.fields);
   const fields = [...parts];
   const expectedRuns = new Map(expected.runs.map((run) => [run.name, run]));
@@ -268,6 +273,31 @@ export async function describeMismatch(
     referenceHash === null ? null : await keptOutputPath(packDirectory, scenario, referenceHash);
   const expected =
     expectedPath ??
-    "not on this machine (run the comparison once on the commit that wrote the reference to keep it there)";
+    "not on this machine (run `pnpm run goldens:regenerate` on the commit that wrote the reference, before the change, to keep it there)";
   return `differing parts: ${comparison.parts.join(", ")}; full outputs in ${outputsDirectory(packDirectory, scenario)}: expected ${expected}, actual ${actualPath}`;
+}
+
+/**
+ * The failure text of a test that compares one scenario output with its committed reference, or null
+ * when they match. On a mismatch it keeps the actual output under `<pack>/outputs/<scenario>/` and
+ * names the scenario, the differing parts and both full outputs, as the conformance suite does.
+ */
+export async function referenceMismatch(
+  packDirectory: string,
+  scenario: string,
+  referenceFile: Uint8Array,
+  output: Uint8Array,
+): Promise<string | null> {
+  const comparison = compareWithReference(referenceFile, output);
+  if (comparison.match) return null;
+  const referenceHash = parseReference(referenceFile)?.sha256 ?? null;
+  const actualPath = await keepOutput(packDirectory, scenario, output, referenceHash);
+  const text = await describeMismatch(
+    packDirectory,
+    scenario,
+    referenceHash,
+    comparison,
+    actualPath,
+  );
+  return `scenario ${scenario}: reference mismatch: ${text}`;
 }

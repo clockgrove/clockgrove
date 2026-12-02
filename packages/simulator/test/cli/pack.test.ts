@@ -145,7 +145,12 @@ describe("pack test", () => {
       },
       failing: "golden-match",
       scenario: "neutral-conformance",
-      refusal: { code: "GOLDEN_MISMATCH", path: "goldens/neutral-conformance.json" },
+      refusal: {
+        code: "GOLDEN_MISMATCH",
+        path: "goldens/neutral-conformance.json",
+        message:
+          "the scenario bundle differs from the embedded reference: <reference is not a reference file>",
+      },
       skipped: [],
     },
     {

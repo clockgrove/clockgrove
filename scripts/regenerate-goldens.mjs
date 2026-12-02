@@ -62,7 +62,7 @@ function runSuite(pass) {
       vitest,
       "run",
       "--config",
-      "vitest.config.ts",
+      join(REPO_ROOT, "scripts", "goldens-regenerate.vitest.config.ts"),
       SUITE,
       "--reporter=default",
       "--reporter=json",
