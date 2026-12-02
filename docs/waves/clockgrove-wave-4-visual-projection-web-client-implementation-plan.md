@@ -615,10 +615,20 @@ belong to issue 3. F6 and F7 retain that hosted deviation. A4 is a deviation on
 WebGPU: WebGL2 loses its canvas through the real `WEBGL_lose_context`, but the
 WebGPU run calls the renderer's `onDeviceLost` callback directly, because a page
 has no standard way to lose a WebGPU device other than `GPUDevice.destroy()`,
-whose loss Three ignores. The scenario matrix records A4 as partial. The runtime evidence
-JSON records the local browser source and backends separately from hosted
-qualification. Golden-capture approval and the §19 independent review remain
-maintainer steps; these browser proofs do not qualify the whole wave.
+whose loss Three ignores. The scenario matrix records A4 as partial. Golden-capture
+approval and the §19 independent review remain maintainer steps; these browser
+proofs do not qualify the whole wave.
+
+Amended (2026-12-02, issue 595): the living-hall browser journey is deleted. Each
+claim it made is proven at the cheapest level: the runtime's side of the scene
+socket from Node (`apps/runtime/test/scene-admission.postgres.test.ts`,
+`apps/runtime/test/scene-delivery.postgres.test.ts`), the client's side by
+`apps/web` tests fed frames recorded from the runtime, and what needs a GPU
+context (both backends, the scene budgets, context loss and rebuild) by
+`tests/ci/renderer-content.journey.browser.test.mjs`. The shell's own screens
+(the clock bar of S5, the refresh screen of S11, the error boundary of F11) are a
+consuming app's browser journeys (owner decision, 2026-12-01); the matrix records
+those rows as partial or gap.
 
 ### 15.3 Visual regression matrix
 

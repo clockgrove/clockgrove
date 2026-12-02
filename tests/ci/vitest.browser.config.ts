@@ -14,7 +14,6 @@ export default defineConfig({
     environment: "node",
     // The Wave 4 §15.1 browser suites: test:e2e, test:a11y, test:visual, test:realtime:load.
     include: [
-      "tests/e2e/living-hall.journey.browser.test.mjs",
       "tests/e2e/arrival-truth.journey.browser.test.mjs",
       "tests/e2e/mcp-installation.journey.browser.test.mjs",
       "tests/e2e/research.journey.browser.test.mjs",

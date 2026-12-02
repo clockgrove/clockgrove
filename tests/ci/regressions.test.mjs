@@ -317,7 +317,7 @@ it(
     inTemporary("clockgrove-browser-shards-", async (directory) => {
       const browser = await browserShards();
       const { files, shards } = browser;
-      expect(files).toContain("tests/e2e/living-hall.journey.browser.test.mjs");
+      expect(files).toContain("tests/ci/renderer-content.journey.browser.test.mjs");
       const extra = (names) => (names ? [...names, files.find((f) => !names.includes(f))] : files);
       await expect(browserShards(4, extra)).rejects.toThrow("runs exactly its files");
       const record = async (label, command, overrides = {}) => {

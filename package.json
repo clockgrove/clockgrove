@@ -47,7 +47,7 @@
     "test:mcp": "vitest run --config apps/runtime/vitest.runtime.config.ts --no-file-parallelism apps/runtime/test/mcp-installations.postgres.test.ts apps/runtime/test/mcp-installation-service.postgres.test.ts apps/runtime/test/mcp-actor.journey.postgres.test.ts apps/runtime/test/mcp-secrets.postgres.test.ts apps/runtime/test/mcp-read-admission.postgres.test.ts apps/runtime/test/mcp-write-admission.postgres.test.ts apps/runtime/test/research-composition.postgres.test.ts apps/runtime/test/world-mcp-admission.postgres.test.ts apps/runtime/test/world-mcp-auth.postgres.test.ts apps/runtime/test/world-mcp-commands.postgres.test.ts apps/runtime/test/world-mcp-operations.postgres.test.ts apps/runtime/test/world-mcp-public.postgres.test.ts apps/runtime/test/world-mcp-reads.postgres.test.ts apps/runtime/test/world-mcp-server.postgres.test.ts && vitest run --root packages/application --config vitest.config.ts test/mcp-execution.journey.test.ts test/mcp-credentials.journey.test.ts",
     "test:channels": "vitest run --config apps/runtime/vitest.runtime.config.ts --no-file-parallelism apps/runtime/test/channel-conversations.journey.postgres.test.ts apps/runtime/test/cli-conversations.journey.postgres.test.ts apps/runtime/test/governed-delivery.journey.postgres.test.ts apps/runtime/test/delayed-delivery.journey.postgres.test.ts apps/runtime/test/delivery-consent.journey.postgres.test.ts apps/runtime/test/proactive-delivery.journey.postgres.test.ts apps/runtime/test/actor-mute.journey.postgres.test.ts apps/runtime/test/external-effects.postgres.test.ts apps/runtime/test/effects.postgres.test.ts",
     "test:security:mcp": "vitest run --root packages/application --config vitest.config.ts test/mcp-http.journey.test.ts && vitest run --root packages/contracts --config vitest.config.ts context-privacy && vitest run --config vitest.workspace.ts --project infra tests/infra/secrets.test.mjs",
-    "test:e2e:chat": "vitest run --config tests/ci/vitest.browser.config.ts tests/e2e/conversation-states tests/e2e/living-hall tests/accessibility/text-path",
+    "test:e2e:chat": "vitest run --config tests/ci/vitest.browser.config.ts tests/e2e/conversation-states tests/accessibility/text-path",
     "test:e2e:approvals": "vitest run --config tests/ci/vitest.browser.config.ts tests/e2e/research tests/e2e/mcp-installation",
     "verify:runtime-scenario-parity": "vitest run --config apps/runtime/vitest.long-run.config.ts apps/runtime/test/native-parity.long-run.test.ts apps/runtime/test/autonomous-parity.long-run.test.ts",
     "verify:docs": "python3 schemas/doc_validator.py adr docs/adr/*.md && python3 schemas/doc_validator.py wave docs/waves/*.md && python3 -m unittest schemas.test_doc_validator",
@@ -65,6 +65,7 @@
     "qualify:wave4": "node scripts/ci/qualify-wave4.mjs",
     "qualify:wave5": "node scripts/ci/qualify-wave5.mjs",
     "dev:world": "node scripts/dev-world.mjs",
+    "record:scene-messages": "vitest run --config scripts/record-scene-messages.vitest.config.ts",
     "playground": "node scripts/playground.mjs",
     "shadow:decision": "node scripts/decision-shadow.mjs"
   },
