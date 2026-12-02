@@ -66,7 +66,13 @@ One run, `main`, whose steps are:
 - **Harm keeps history.** The keeper sees the dependent eat at the dish it is walking to. That `harm` perception (`perception:13b4cdbe…`, event `eventid_f308f4564f97077a`) gives keeper → dependent `trust` revision 22 (`relationship-revision:d392689d…`) at 2100 − 2500 → 0. It cites the perception, and its `previousRevisionId` is revision 21 (`relationship-revision:cbafbf8e…`, 2100, `presence`), which stays in the record. The same perception forms `fear` revision 1 at 1500.
 - **Decay in simulation time.** The companion's `familiarity` toward the dependent was last reinforced at 8700155435. It decays to 9750 at 9304955435 and to 9500 at 9909755435 (revisions 22 and 23, `reinforcedAt` 8700155435, no evidence), and its `trust` decays from 2100 to 2000 and then 1900 at the same times. The keeper's familiarity, reinforced by the dependent's routine arrival at 8939405254, decays once, to 9750 at 9544205254. In the later days the dependent eats daily at the dish the keeper walks to, and each meal is a new harm, so the keeper's `fear` reaches the cap and its trust, raised by 100 at that arrival, is back at 0.
 
-`packages/simulator/test/scenario/relationships.journey.test.ts` runs the scenario twice with every model route disabled and asserts both bundles equal the golden byte for byte. It also replays the scenario with `recordedRelationshipPolicy: null`, a journal recorded before this Objective: relationships are off (policy `none`, no revisions), and the decisions, commands and final state hash are the live run's.
+The scenario's own assertions pin the first arrival, the cap, the theft's trust and fear revisions, and both of the companion's decay steps (`first-week-decay-*`, `second-week-decay-*`), so the conformance suite checks them each time it runs the scenario and matches its golden.
+
+`packages/simulator/test/scenario/relationships.journey.test.ts` does not replay the whole scenario. It runs the shortest span of its steps that shows each claim, in-process:
+
+- **Arrivals, cap and harm.** The steps up to `theft`, run twice with every model route disabled. The two bundles are byte-identical, and the test makes the familiarity, asymmetry and harm assertions above on them.
+- **Decay.** `before-visits`, `meal` and `visit-01`, then one decay interval. The companion's `familiarity` and `trust` each lose their type's declared amount (250 and 100) exactly 604800000 ms after their only reinforcement.
+- **Replay.** The steps up to `theft` again, with `recordedRelationshipPolicy: null`, a journal recorded before this Objective. Relationships are off (policy `none`, no revisions), and the decisions (the keeper's hungry walk to the dish included), commands and final state hash are the live run's.
 
 ## Parity harnesses
 
