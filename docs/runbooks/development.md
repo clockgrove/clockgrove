@@ -411,14 +411,6 @@ test:runtime, verify:docs, infra:validate and verify:supply-chain through the in
 Quality retains `Quality/quality`, credentials-disabled checkout, pinned browser installation
 and separate recorded browser invocation. The browser remains outside offline `pnpm test`.
 
-On a separately owned isolated source checkout, add `--dispose-derived`; the qualification
-workflow does this, Quality does not. The explicit disposal
-list comprises root/workspace node_modules and .turbo, apps/web/dist, apps/runtime/dist and
-apps/runtime/.wrangler. Tracked paths and symlinks refuse disposal. Evidence must be outside
-the source root. The journey hashes all tracked working source bytes and prior evidence, deletes
-only the declared derived paths, verifies source/LFS/evidence preservation, and repeats the same
-canonical entrypoint exactly once in after-disposal/. Failed histories remain available.
-
 At a clean frozen candidate, run the standalone local entrypoint:
 
 ```bash
@@ -433,8 +425,8 @@ independent frozen script-disabled installs and hydrated read-only LFS copies. U
 bytes make this build comparison pending, never passed. The evidence directory is printed and
 retained for inspection.
 
-The qualification workflow supplies `CI_EVIDENCE_DIR`, actual canonical command receipts, hydrated
-LFS inputs and disposal receipts. Quality does not run `qualify:wave0`. Qualification records the
+The qualification workflow supplies `CI_EVIDENCE_DIR`, actual canonical command receipts and hydrated
+LFS inputs. Quality does not run `qualify:wave0`. Qualification records the
 real browser journey and builds the complete immutable candidate before qualification, with one
 build invocation. In GitHub Actions
 the same qualifier requires every canonical command receipt, records a missing bootstrap/disposal

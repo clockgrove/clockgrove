@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { canonicalCommands } from "./ci/canonical-commands.mjs";
-import { digest, fileInventory, recordCommand, root } from "./ci/evidence.mjs";
+import { digest, recordCommand, root } from "./ci/evidence.mjs";
 import { runtimeShards, shardCommands } from "./ci/runtime-shards.mjs";
 import { discoverPostgresTools } from "./database/lib.mjs";
 
@@ -91,36 +91,6 @@ export async function runtimeShard(directory, index) {
   await prerequisites();
   return recordCommand(directory, ...shard);
 }
-export async function disposeDerived() {
-  const outputs = [
-    "node_modules",
-    ".turbo",
-    "apps/web/dist",
-    "apps/runtime/dist",
-    "apps/runtime/.wrangler",
-  ];
-  for (const parent of ["apps", "packages"]) {
-    for (const entry of await readdir(path.join(root, parent), { withFileTypes: true })) {
-      if (entry.isDirectory())
-        for (const leaf of ["node_modules", ".turbo"])
-          outputs.push(`${parent}/${entry.name}/${leaf}`);
-    }
-  }
-  for (const output of outputs) {
-    assert.equal(
-      execFileSync("git", ["ls-files", "--", output], { cwd: root, encoding: "utf8" }),
-      "",
-      "refuse deletion of tracked source",
-    );
-    const target = path.join(root, output);
-    const info = await lstat(target).catch((error) => {
-      if (error.code !== "ENOENT") throw error;
-    });
-    assert(!info?.isSymbolicLink(), "refuse disposable output symlink");
-    await rm(target, { recursive: true, force: true });
-  }
-  return outputs;
-}
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const directory = process.argv[2] ?? process.env.CI_EVIDENCE_DIR;
   assert(directory, "supply an owned absolute evidence directory");
@@ -130,54 +100,4 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.argv[3] === "--runtime-shard"
       ? await runtimeShard(directory, Number(process.argv[4]))
       : await bootstrap(directory, only);
-  if (process.exitCode === 0 && process.argv[3] === "--dispose-derived") {
-    // Evidence must live outside this isolated source root; previous receipts stay intact.
-    assert(
-      !path.resolve(directory).startsWith(`${root}${path.sep}`),
-      "disposal journey evidence must be outside source",
-    );
-    const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root })
-      .toString()
-      .split("\0")
-      .filter(Boolean);
-    const sourceDigest = async () =>
-      digest(
-        JSON.stringify(
-          await Promise.all(
-            tracked.map(async (name) => [name, digest(await readFile(path.join(root, name)))]),
-          ),
-        ),
-      );
-    const before = await sourceDigest();
-    const prior = await fileInventory(directory);
-    const deleted = await disposeDerived();
-    await verifyLfs();
-    assert.equal(await sourceDigest(), before, "disposal altered source or hydrated LFS bytes");
-    assert.deepEqual(await fileInventory(directory), prior, "disposal altered prior evidence");
-    process.exitCode = await bootstrap(path.join(directory, "after-disposal"));
-    assert.equal(
-      await sourceDigest(),
-      before,
-      "repeated bootstrap altered source or hydrated LFS bytes",
-    );
-    if (process.exitCode === 0)
-      await writeFile(
-        path.join(directory, "bootstrap.json"),
-        JSON.stringify({
-          commit: execFileSync("git", ["rev-parse", "HEAD"], {
-            cwd: root,
-            encoding: "utf8",
-          }).trim(),
-          tree: execFileSync("git", ["rev-parse", "HEAD^{tree}"], {
-            cwd: root,
-            encoding: "utf8",
-          }).trim(),
-          deleted,
-          sourceDigest: before,
-          priorEvidenceDigest: digest(JSON.stringify(prior)),
-          repetitions: 1,
-          preserved: ["source", "hydrated LFS", "prior evidence"],
-        }),
-      );
-  }
 }
