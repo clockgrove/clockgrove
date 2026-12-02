@@ -1,0 +1,25 @@
+// Per-file time limit (docs/runbooks/testing.md): no test file runs longer than 60 s. Every test
+// config loads this module as a setup file, so it runs first in each test file, before the file is
+// imported, and its afterAll runs last (Vitest's default "stack" hook order). A file that took
+// longer than scripts/test-file-limit.json allows fails, naming the file and its duration, unless
+// the list's exceptions name it. scripts/check-test-file-limit.mjs keeps every config loading this
+// module and lets the exception list only shrink.
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { afterAll } from "vitest";
+
+const root = path.resolve(import.meta.dirname, "..");
+const { limitSeconds, exceptions } = JSON.parse(
+  readFileSync(path.join(root, "scripts/test-file-limit.json"), "utf8"),
+);
+const started = performance.now();
+
+// biome-ignore lint/correctness/noEmptyPattern: Vitest parses the first argument as a fixture pattern.
+afterAll(({}, suite) => {
+  const seconds = (performance.now() - started) / 1000;
+  const file = path.relative(root, suite.file?.filepath ?? suite.filepath).replaceAll("\\", "/");
+  if (seconds > limitSeconds && !exceptions.includes(file))
+    throw new Error(
+      `${file} took ${seconds.toFixed(1)} s, over the ${limitSeconds} s per-file limit (docs/runbooks/testing.md)`,
+    );
+});
