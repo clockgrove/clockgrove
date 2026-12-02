@@ -24,11 +24,15 @@ import {
 } from "./journal-parity.js";
 import type { DatabaseFixture } from "./world-fixture.js";
 
-/** The per-PR subset; all committed scenarios and the long runs run in `pnpm test:long-run`. */
+/**
+ * The per-PR subset, cut to stay under the 60 s per-file limit with rules executing (owner decision,
+ * 2026-12-02, issue 525): the conformance run the negative controls tamper with, the rule chain
+ * (firings at depth, its stop, a restart and an uninterrupted variant) and one live-versus-offline
+ * pair. All committed scenarios and the long runs run in `pnpm test:long-run`.
+ */
 const PER_PR = [
   ["fixture", "neutral-conformance"],
-  ["fixture/reference", "food-decay-and-conservation"],
-  ["fixture/reference", "birth-and-parentage"],
+  ["fixture", "rule-chain"],
   ["fixture/reference", "rain-shelter-comfort"],
 ] as const;
 
@@ -88,9 +92,8 @@ describe("Wave 1 scenarios through the Journal match the pure simulator", () => 
       expect(failedChecks(results)).toEqual([]);
       expect(results.map((run) => `${run.scenario}:${run.run}`)).toEqual([
         "neutral-conformance:main",
-        "food-decay-and-conservation:main",
-        "birth-and-parentage:main",
-        "birth-and-parentage:uninterrupted",
+        "rule-chain:main",
+        "rule-chain:uninterrupted",
         "rain-shelter-comfort:main",
         "rain-shelter-comfort:offline",
       ]);
