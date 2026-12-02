@@ -170,7 +170,7 @@ defining an in-world [offer](usage.md#offers) with its checkout link, need
 `runtime:world-purchase`, which a world's owner holds by default and may delegate in the same
 way, and which no other grant implies (`runtime:world-command`, `runtime:world-operate` and
 `runtime:world-clock` never do; an actor or system identity never holds it by ownership)
-([purchase grants](usage.md#purchase-grants)). The isolated secret-provider role confers no installation or capability authority.
+([purchase grants](usage.md#purchase-grants)). Posting a source to a world needs `runtime:world-ingest`, a runtime grant that no other grant implies and no actor capability carries ([context ingestion](context-ingestion.md)). The isolated secret-provider role confers no installation or capability authority.
 Provider-session loss fences old credentials and requires reconnect; see the
 [provider contract](mcp.md#postgresql-secret-provider). Credential-backed discovery now has an
 owned coordinator, including OAuth, composed through local authenticated routes and retained provider

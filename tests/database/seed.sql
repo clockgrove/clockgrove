@@ -477,3 +477,18 @@ BEGIN
    WHERE tenant_id = 'tenant-a' AND command_id = 'trusted:fork:fork-a';
 END;
 $$;
+
+-- Ingestion attacks (0102) need a requester holding the ingest grant, and no operate grant.
+UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-ingest')
+ WHERE tenant_id='tenant-a' AND principal_id='principal-a';
+
+-- An ingest membership not yet committed (committed_at an hour ahead): it admits no request (0102).
+INSERT INTO clockgrove_management.principals (principal_id) VALUES ('principal-later');
+INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-later');
+INSERT INTO clockgrove.world_memberships (
+  tenant_id, world_id, timeline_id, space_id, principal_id, membership_id, persona_id,
+  roles, grants, privacy_ceiling, committed_at
+) VALUES
+  ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-later', 'world-membership-later',
+   'persona-later', ARRAY['member'], ARRAY['read', 'runtime:world-ingest'],
+   '{"version":1,"allowedCategories":["conversation"]}', statement_timestamp() + interval '1 hour');

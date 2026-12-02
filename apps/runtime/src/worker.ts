@@ -6,6 +6,9 @@ import {
   encodeCanonicalNode,
   GraphNodeNotFoundError,
   GraphTraversalRefusedError,
+  IngestionRequestConflictError,
+  IngestionRequestRefusedError,
+  IngestionSourceLimitError,
   InspectedCommandNotFoundError,
   InspectedEventNotFoundError,
   InspectedScheduleNotFoundError,
@@ -28,6 +31,7 @@ import {
   resolveInboundSourceIdentity,
   runtimeLogRecord,
   safeMcpNetworkRefusal,
+  WORLD_INGEST_GRANT,
   type WorldCommandResult,
   WorldContinuationPendingError,
 } from "@clockgrove/application";
@@ -58,6 +62,7 @@ import {
   decodeFlashbackMarksRequest,
   decodeFlashbackRequest,
   decodeInfluenceRequest,
+  decodeIngestionRequest,
   decodeObservationRequest,
   decodeOpaqueId,
   decodePurchaseRequest,
@@ -83,7 +88,11 @@ import {
   type FlashbackMarksRequest,
   type FollowDisposition,
   type GraphTraversal,
+  INGESTION_MAX_REQUEST_BYTES,
   type InfluenceRequest,
+  IngestionMediaTypeError,
+  type IngestionRequestInput,
+  IngestionSourceTooLargeError,
   type LivingScene,
   type PrincipalId,
   type PurchaseRequest,
@@ -149,6 +158,7 @@ import {
   GRAPH_ROUTES,
   type GraphTraversalInput,
 } from "./graph-inspector.js";
+import type { IngestionAccepted } from "./ingestion.js";
 import {
   type CausalEntryInput,
   type CausalEntryView,
@@ -354,6 +364,8 @@ export interface RuntimeOwnerBindings {
   readonly runtimeState?: AuditedPort<RuntimeStateInput, RuntimeStateView>;
   /** The audited operator actions under `runtime:world-operate`. */
   readonly operator?: AuditedPort<RuntimeActionInput, RuntimeOperatorActionOutcome>;
+  /** Source ingestion requests (#544) under `runtime:world-ingest`. */
+  readonly ingestion?: AuditedPort<IngestionRequestInput, IngestionAccepted>;
 }
 
 /** An authorized read or action, and the record of its refusal. */
@@ -468,7 +480,57 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   runtime_action_rate_limited: "refused",
   runtime_action_unavailable: "unavailable",
   runtime_action_failed: "failed",
+  invalid_ingestion_request: "refused",
+  unsupported_media_type: "refused",
+  source_too_large: "refused",
+  ingestion_request_conflict: "conflict",
+  world_source_limit_reached: "refused",
 };
+
+/**
+ * The request body as UTF-8 text, or undefined when it is longer than `max` bytes: a declared
+ * Content-Length over the bound is refused unread, and a streamed body stops being read at the bound.
+ */
+/** A bounded body exceeded its bound; answered by the route's `tooLarge`, unparsed. */
+class BodyTooLargeError extends Error {
+  constructor() {
+    super("request body exceeds its bound");
+    this.name = "BodyTooLargeError";
+  }
+}
+
+async function readBoundedText(request: Request, max: number): Promise<string | undefined> {
+  const declared = Number(request.headers.get("content-length") ?? Number.NaN);
+  if (Number.isFinite(declared) && declared > max) return undefined;
+  if (request.body === null) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.byteLength;
+    if (length > max) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  // Released before decoding, so at most the joined bytes and their text are held together.
+  chunks.length = 0;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    // Invalid UTF-8 is a malformed body, answered by the route's `invalid` like malformed JSON.
+    throw new SyntaxError("request body is not UTF-8");
+  }
+}
 
 /** The logged IDs of a traversal entry: its scope, and its command when it starts from one. */
 function entryLogIds(input: CausalEntryInput): RuntimeLogIds {
@@ -698,6 +760,8 @@ export class RuntimeWorker {
       return this.answer("runtime_action_answered", (note) => this.documentChange(request, note));
     if (request.method === "POST" && url.pathname === "/v1/runtime/actor-mute")
       return this.answer("runtime_action_answered", (note) => this.actorMute(request, note));
+    if (request.method === "POST" && url.pathname === "/v1/runtime/ingestion/requests")
+      return this.answer("runtime_action_answered", (note) => this.ingestionRequest(request, note));
     if (request.method === "POST" && url.pathname === "/v1/runtime/actions")
       return this.answer("runtime_action_answered", (note) => this.runtimeAction(request, note));
     if (request.method !== "POST" || url.pathname !== "/v1/runtime/no-op") {
@@ -2060,6 +2124,49 @@ export class RuntimeWorker {
   }
 
   /**
+   * A source ingestion request under `runtime:world-ingest`: 202 with the request's ID and state. A
+   * refused media type or oversized source is answered by its own code and writes nothing.
+   */
+  private ingestionRequest(request: Request, note: RequestNote): Promise<Response> {
+    return this.audited(request, note, {
+      decode: decodeIngestionRequest,
+      invalid: "invalid_ingestion_request",
+      decodeRefusal: (error) =>
+        error instanceof IngestionMediaTypeError
+          ? refusal(note, "unsupported_media_type", 415)
+          : error instanceof IngestionSourceTooLargeError
+            ? refusal(note, "source_too_large", 413)
+            : undefined,
+      // Read once, within the bound, after the session is verified and before it is parsed or the grant checked.
+      maxBodyBytes: INGESTION_MAX_REQUEST_BYTES,
+      tooLarge: () => refusal(note, "source_too_large", 413),
+      port: this.bindings.ingestion,
+      grant: WORLD_INGEST_GRANT,
+      seed: () => crypto.randomUUID(),
+      ids: (input) => ({ ...input.scope }),
+      answer: (accepted) => {
+        note.outcome = "committed";
+        return jsonResponse(accepted, 202);
+      },
+      refuse: (error) => {
+        if (error instanceof IngestionRequestConflictError)
+          return refusal(note, "ingestion_request_conflict", 409);
+        if (error instanceof IngestionRequestRefusedError) {
+          note.authorization = "denied";
+          return refusal(note, "authorization_refused", 403);
+        }
+        if (error instanceof IngestionSourceLimitError)
+          return refusal(note, "world_source_limit_reached", 429);
+        if (error instanceof InspectorRateLimitedError)
+          return refusal(note, "inspection_rate_limited", 429);
+        return undefined;
+      },
+      unavailable: "inspector_unavailable",
+      failed: ["runtime_action_failed", "runtime_action_failed"],
+    });
+  }
+
+  /**
    * One audited inspector read or operator action. Authentication and malformed requests are refused
    * before anything is recorded; an authorization refusal is recorded by the port, then answered 403.
    */
@@ -2069,6 +2176,11 @@ export class RuntimeWorker {
     route: {
       readonly decode: (value: unknown) => I;
       readonly invalid: RuntimeResponseCode;
+      /** A decode error answered by its own code instead of `invalid`. */
+      readonly decodeRefusal?: (error: unknown) => Response | undefined;
+      /** The most body bytes read; a larger body is answered by `tooLarge` unparsed. */
+      readonly maxBodyBytes?: number;
+      readonly tooLarge?: () => Response;
       readonly port: AuditedPort<I, O> | undefined;
       readonly grant: string;
       /** The ID the request's trusted metadata derives from. */
@@ -2080,14 +2192,32 @@ export class RuntimeWorker {
       readonly failed: readonly [RuntimeResponseCode, RuntimeLogEvent];
     },
   ): Promise<Response> {
+    // A bounded body is read and parsed once, after the session is verified and before any copy:
+    // its scope is taken from the parsed body, so the request is never cloned.
+    const maxBodyBytes = route.maxBodyBytes;
+    let bounded: Promise<unknown> | undefined;
+    const readBounded = (max: number) => {
+      bounded ??= readBoundedText(request, max).then((text) => {
+        if (text === undefined) throw new BodyTooLargeError();
+        return JSON.parse(text) as unknown;
+      });
+      return bounded;
+    };
     try {
-      const identified = await this.authenticator.identify(request.clone());
+      const identified =
+        maxBodyBytes === undefined
+          ? await this.authenticator.identify(request.clone())
+          : await this.authenticator.identifyWith(request, () => readBounded(maxBodyBytes));
       let input: I;
       try {
-        input = route.decode(await request.json());
+        input = route.decode(
+          maxBodyBytes === undefined ? await request.json() : await readBounded(maxBodyBytes),
+        );
       } catch (error) {
         // A well-formed request over a bound has its own typed refusal; any other is invalid.
-        return route.refuse(error) ?? refusal(note, route.invalid, 400);
+        return (
+          route.decodeRefusal?.(error) ?? route.refuse(error) ?? refusal(note, route.invalid, 400)
+        );
       }
       note.ids = route.ids(input);
       const port = route.port;
@@ -2112,6 +2242,8 @@ export class RuntimeWorker {
       };
       return route.answer(await port.inspect(input, context), input);
     } catch (error) {
+      if (error instanceof BodyTooLargeError)
+        return route.tooLarge?.() ?? refusal(note, route.invalid, 413);
       if (error instanceof AuthenticationRefusedError) {
         note.authorization = "unauthenticated";
         return refusal(note, "authentication_refused", 401);

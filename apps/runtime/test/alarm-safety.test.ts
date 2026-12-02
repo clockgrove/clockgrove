@@ -85,7 +85,7 @@ const environment: RuntimeEnvironment = {
   WORLD_PROVISIONING_WORKFLOW: lifecycleWorkflow,
   WORLD_READINESS_WORKFLOW: lifecycleWorkflow,
   WORLD_PACK_UPGRADE_WORKFLOW: workflow,
-  INGESTION_WORKFLOW: workflow,
+  INGESTION_WORKFLOW: lifecycleWorkflow,
   CONSOLIDATION_WORKFLOW: workflow,
   AUTHORING_WORKFLOW: workflow,
   AGENT_JOB_WORKFLOW: workflow,
