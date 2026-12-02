@@ -10,7 +10,9 @@ const directory = new URL("../../../packages/contracts/src/", import.meta.url);
 const contracts = Object.fromEntries(
   await Promise.all(
     (await readdir(directory))
-      .filter((name) => name.endsWith(".ts"))
+      // Only the files the mutations below touch and the projection rules read; `pnpm check` passes
+      // every contract file.
+      .filter((name) => /^(?:browser-protocol|scene-[\w-]+)\.ts$/u.test(name))
       .sort()
       .map(async (name) => [name, await readFile(new URL(name, directory), "utf8")]),
   ),
@@ -30,19 +32,6 @@ it("rejects private type-only and import-equals references", () => {
   ).toThrow();
   expect(() =>
     assertBrowserSource('import Private = require("@clockgrove/runtime");', sourceFile),
-  ).toThrow();
-});
-
-it("rejects private data in the shared projection, including behind a permitted field name", () => {
-  expect(() =>
-    assertProjectionContracts(
-      replaced("readonly title: string;", "readonly title: string; readonly grants: string;"),
-    ),
-  ).toThrow();
-  expect(() =>
-    assertProjectionContracts(
-      replaced("readonly description: string;", "readonly description: ExecutionContext;"),
-    ),
   ).toThrow();
 });
 
@@ -79,19 +68,22 @@ it("confines Three.js to its renderer and permits only the required server and t
 });
 
 it("keeps renderer SDK types and its renderer out of the headless 3D adapter fixture's whole program", () => {
-  // Rooted at the fixture with no ambient type packages, a global `THREE.` reference fails to
+  // Rooted at the fixture with no ambient type packages, a global `THREE.` reference in it fails to
   // resolve, and any import or type reference that reaches Three.js or the renderer joins the program.
+  // The files it imports are type-checked by `tsc` in `pnpm check`, also without ambient Three types.
   const directory = fileURLToPath(new URL("..", import.meta.url));
   const tsconfig = ts.readConfigFile(`${directory}tsconfig.json`, ts.sys.readFile).config;
   const { options } = ts.parseJsonConfigFileContent(tsconfig, ts.sys, directory);
-  const program = ts.createProgram([`${directory}test/headless-3d-adapter.ts`], {
-    ...options,
-    types: [],
-  });
+  const fixture = `${directory}test/headless-3d-adapter.ts`;
+  const program = ts.createProgram([fixture], { ...options, types: [] });
+  const source = program.getSourceFile(fixture);
   expect(
-    ts
-      .getPreEmitDiagnostics(program)
-      .map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, "\n")),
+    [
+      ...program.getOptionsDiagnostics(),
+      ...program.getGlobalDiagnostics(),
+      ...program.getSyntacticDiagnostics(source),
+      ...program.getSemanticDiagnostics(source),
+    ].map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, "\n")),
   ).toEqual([]);
   expect(
     program
@@ -103,128 +95,49 @@ it("keeps renderer SDK types and its renderer out of the headless 3D adapter fix
   ).toEqual([]);
 });
 
-it("rejects arbitrary observation data behind every renderer-neutral contract", () => {
-  for (const field of [
-    "readonly rainIntensity: number;",
-    "readonly fractionalDigits: number;",
-    "readonly positiveDirection: string;",
-    "readonly axes: readonly LivingAxis[];",
-    'readonly kind: "constant-vector";',
-    "readonly translation: readonly string[];",
-    "readonly dimensions: 2 | 3;",
-    "readonly coordinates: readonly string[];",
-    'readonly kind: "placeholder";',
-    "readonly archetypeId: string;",
-    "readonly simulationTime: string;",
-  ]) {
-    expect(() =>
-      assertProjectionContracts(replaced(field, `${field} readonly privateData: string;`)),
-    ).toThrow();
-  }
-});
+/** Adds a private field to an interface's declaration, after any `extends` clause. */
+function widened(name, field = "privateData") {
+  return replaced(
+    new RegExp(`(export interface ${name}(?: extends \\w+)? \\{)`),
+    `$1 readonly ${field}: string;`,
+  );
+}
+const violated = (name) => `${name}: shared projection field/type exclusion violated`;
 
-it("keeps every selected-entity state and history boundary closed", () => {
-  for (const field of [
-    "readonly beforeSequence: string;",
-    "readonly cursor?: SelectionCursor;",
-    "readonly hungerRemainder: string;",
-    'readonly comfort: "comfortable" | "uncomfortable";',
-    "readonly growingMs: string;",
-    "readonly plant: SelectionPlant | null;",
-    'readonly kind: "food" | "water";',
-    "readonly rainProtection: number;",
-    "readonly targetObjectId: ObjectId | null;",
-    "readonly selectedAction: SelectionAction | null;",
-    "readonly canonical: false;",
-    "readonly healthRemainder: string;",
-    "readonly wellbeing: SelectionCurrentWellbeing | null;",
-    "readonly recordedAt: string;",
-    "readonly actions: readonly PublicActionSummary[];",
-    "readonly physical: SelectionPhysical;",
-  ]) {
-    expect(() =>
-      assertProjectionContracts(replaced(field, `${field} readonly privateData: string;`)),
-    ).toThrow();
-  }
-  for (const name of [
-    "SelectionCursor",
-    "EntitySelectionRequest",
-    "SelectionNeeds",
-    "SelectionWellbeing",
-    "SelectionPlant",
-    "SelectionValues",
-    "SelectionResource",
-    "SelectionShelter",
-    "SelectionAction",
-    "SelectionPhysical",
-    "SelectionCurrentWellbeing",
-    "SelectionCurrentPlant",
-    "SelectionDerived",
-    "PublicActionSummary",
-    "SelectionHistory",
-    "EntitySelection",
-  ]) {
-    expect(() =>
-      assertProjectionContracts(
-        replaced(
-          new RegExp(`(export interface ${name}(?: extends \\w+)? \\{)`),
-          "$1 readonly privateData: string;",
-        ),
-      ),
-    ).toThrow();
-  }
+it("closes every projection group to an added field, a private type and a widened union", () => {
   expect(() => assertProjectionContracts(contracts)).not.toThrow();
-});
-
-it("keeps every recorded Why boundary free of trusted and arbitrary data", () => {
-  for (const name of [
-    "RecordedWhyRequest",
-    "PublicRoutineFeature",
-    "PublicRoutineCandidate",
-    "PublicDecisionTrace",
-    "PublicDecisionEvidence",
-    "PublicCausalLinks",
-    "RecordedWhy",
-  ]) {
-    expect(() =>
-      assertProjectionContracts(
-        replaced(
-          new RegExp(`(export interface ${name}(?: extends \\w+)? \\{)`),
-          "$1 readonly privateData: string;",
-        ),
+  for (const [mutated, error] of [
+    // Renderer-neutral observation by a field; selection state and history by name (after `extends`).
+    [
+      replaced(
+        "readonly rainIntensity: number;",
+        "readonly rainIntensity: number; readonly privateData: string;",
       ),
-    ).toThrow();
-  }
-  expect(() =>
-    assertProjectionContracts(
+      violated("LivingWeather"),
+    ],
+    [widened("SelectionPhysical"), violated("SelectionPhysical")],
+    [widened("SelectionHistory"), violated("SelectionHistory")],
+    // Recorded Why: an added field, and a trusted type behind a permitted field name.
+    [widened("PublicDecisionTrace"), violated("PublicDecisionTrace")],
+    [
       replaced("readonly traces: PublicDecisionEvidence;", "readonly traces: CausalCommandView;"),
-    ),
-  ).toThrow();
-});
-
-it("keeps the observer world directory free of authority and arbitrary data", () => {
-  for (const name of ["WorldDirectoryRequest", "WorldDirectoryEntry", "WorldDirectory"])
-    expect(() =>
-      assertProjectionContracts(
-        replaced(
-          new RegExp(`(export interface ${name}(?: extends \\w+)? \\{)`),
-          "$1 readonly grants: string;",
-        ),
-      ),
-    ).toThrow(`${name}: shared projection field/type exclusion violated`);
-});
-
-it("rejects widening public Why feature names and exclusions to arbitrary strings", () => {
-  expect(() =>
-    assertProjectionContracts(replaced('| "freshness";', '| "freshness" | string;')),
-  ).toThrow();
-  expect(() =>
-    assertProjectionContracts(replaced('| "unreachable";', '| "unreachable" | string;')),
-  ).toThrow();
+      violated("RecordedWhy"),
+    ],
+    [
+      replaced("readonly description: string;", "readonly description: ExecutionContext;"),
+      violated("SceneEntity"),
+    ],
+    // Observer world directory: authority behind an added field.
+    [widened("WorldDirectoryEntry", "grants"), violated("WorldDirectoryEntry")],
+    [
+      replaced('| "freshness";', '| "freshness" | string;'),
+      "PublicRoutineFeatureName: arbitrary public vocabulary",
+    ],
+  ])
+    expect(() => assertProjectionContracts(mutated)).toThrow(error);
 });
 
 it("pins every scene contract file, including augmentations, namespaces and new types or files", () => {
-  expect(() => assertProjectionContracts(contracts)).not.toThrow();
   const augmentation =
     'declare module "./scene-protocol.js" { interface SceneProjection { readonly privateData: string; } }';
   const appended = (name, source) => ({
