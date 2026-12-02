@@ -209,8 +209,10 @@ After a command step's or an advance part's firings run at a time, a later zero-
 same time (what the firings' commands set in motion there, such as a re-dued decision) runs at the deepest
 committed firing's depth, so a firing it sets off runs at that depth + 1 and the chain stays bounded by
 `maxDepth`. That depth carries across the chunks of a live advance, across advance steps and across a
-`restart` (its snapshot keeps it) until the simulation time moves or a step issues its own command, which
-starts again at depth 0, so a firing's depth never depends on where an advance is cut. One reaction tree (the
+`restart` (its snapshot keeps it) until the simulation time moves or a step's own command commits, which
+starts again at depth 0, so a firing's depth never depends on where an advance is cut. A `command` or
+`retry` step whose command commits no event (refused, or a retry that changes nothing) is no new cause:
+the carried depth stands. One reaction tree (the
 firings one step's or part's transitions set off, at every depth) runs at most the evaluator's
 `RULE_MAX_FIRINGS` (4096) commands. A
 rule's `budget.maxDepth` bounds a chain: a firing past it emits

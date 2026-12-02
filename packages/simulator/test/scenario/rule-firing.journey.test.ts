@@ -106,6 +106,35 @@ describe("rule firings in the scenario engine", () => {
     ]);
   });
 
+  it("keeps the chain's depth across a retry that commits nothing", async () => {
+    // A retry resubmits `rise` unchanged; refused (revision-conflict), it is no new cause, so the
+    // advance's zero-time part still runs `beacon.on-choice` at the carried depth 5.
+    const pack = await loadPack(join(WORLDS_ROOT, "fixture"));
+    const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+    if (!built.ok) throw new Error(`fixture build failed: ${JSON.stringify(built.error)}`);
+    const file = pack.scenarios.find((entry) => entry.name === "rule-chain");
+    if (file === undefined) throw new Error("rule-chain is missing");
+    const scenario = decodeResource(file.bytes, "rule-chain.json") as Rec;
+    const steps = scenario.steps.flatMap((step: Rec) =>
+      step.kind === "restart" ? [{ key: "again", kind: "retry", of: "rise" }] : [step],
+    );
+    const result = await runOk({
+      artifact: built.value.artifact,
+      source: pack.source,
+      scenario: { ...scenario, steps, variants: [], assertions: [] },
+    });
+    const run = (result.bundle as Rec).runs.find((entry: Rec) => entry.name === "main");
+    const retry = run.commands.find((entry: Rec) => entry.step === "again");
+    expect(retry.outcome).toMatchObject({ status: "refused", events: 0 });
+    const onChoice = run.rules.firings.filter(
+      (firing: Rec) => firing.ruleId === "beacon.on-choice" && firing.trigger.firedAt === 100000n,
+    );
+    expect(
+      onChoice.map((firing: Rec) => [firing.depth, firing.disposition, firing.reason]),
+    ).toEqual([[5, "suppressed", "depth"]]);
+    expect(run.finalState.stateHash).toBe(main().finalState.stateHash);
+  }, 120_000);
+
   it("runs each firing at its own time, so live and fast-forward runs commit the same firings", async () => {
     // walk-out-of-den advances live in `main` and fast-forwards in `offline`; its reference rules fire
     // on routine choices, weather transitions and a daily schedule (worlds/fixture/reference).
@@ -240,4 +269,60 @@ describe("a rule whose intent the kernel refuses", () => {
     ]);
     expect(run.events.filter((event: Rec) => event.ruleFiringId === rise[0].firingId)).toEqual([]);
   }, 120_000);
+});
+
+describe("a reaction tree past RULE_MAX_FIRINGS commands", () => {
+  it("records the firings past the tree's budget suppressed: budget, emitting nothing", async () => {
+    // In-process pack: rain-rise and rain-fall each emit 64 alternating intents (maxFanout 64,
+    // maxDepth 2), so `rise` sets off 64 commands at depth 1 and 64 x 64 at depth 2: 4160 in one
+    // tree, past the 4096 the tree may run.
+    const pack = await loadPack(join(WORLDS_ROOT, "fixture"));
+    const manifest = structuredClone(pack.source.manifest);
+    const resources = { ...pack.source.resources };
+    const level = (value: number) => ({
+      op: "literal",
+      type: "integer",
+      value: { $bigint: String(value) },
+    });
+    for (const [name, on, first] of [
+      ["rain-rise", 3000, 4000],
+      ["rain-fall", 4000, 3000],
+    ] as const) {
+      const path = `rules/${name}.json`;
+      const rule = JSON.parse(new TextDecoder().decode(resources[path])) as Rec;
+      rule.budget = { ...rule.budget, maxDepth: 2, maxFanout: 64 };
+      rule.condition.right = level(on);
+      rule.intents = Array.from({ length: 64 }, (_, index) => ({
+        ...rule.intents[0],
+        payload: { rainIntensity: level(index % 2 === 0 ? first : 7000 - first) },
+      }));
+      const bytes = new TextEncoder().encode(JSON.stringify(rule));
+      resources[path] = bytes;
+      for (const entry of manifest.rules) if (entry.path === path) entry.sha256 = sha256Hex(bytes);
+    }
+    const source = { ...pack.source, manifest, resources };
+    const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
+    if (!built.ok) throw new Error(`fixture build failed: ${JSON.stringify(built.error)}`);
+    const file = pack.scenarios.find((entry) => entry.name === "rule-chain");
+    if (file === undefined) throw new Error("rule-chain is missing");
+    const scenario = decodeResource(file.bytes, "rule-chain.json") as Rec;
+    const result = await runOk({
+      artifact: built.value.artifact,
+      source,
+      scenario: {
+        ...scenario,
+        steps: scenario.steps.filter((step: Rec) => step.key === "rise"),
+        variants: [],
+        assertions: [],
+      },
+    });
+    const run = (result.bundle as Rec).runs.find((entry: Rec) => entry.name === "main");
+    const ran = run.rules.firings.filter((firing: Rec) => firing.commandId !== null);
+    const budget = run.rules.firings.filter((firing: Rec) => firing.reason === "budget");
+    expect(ran).toHaveLength(4096);
+    expect(budget).toHaveLength(64);
+    expect(budget.every((firing: Rec) => firing.disposition === "suppressed")).toBe(true);
+    const suppressed = new Set(budget.map((firing: Rec) => firing.firingId));
+    expect(run.events.filter((event: Rec) => suppressed.has(event.ruleFiringId))).toEqual([]);
+  }, 300_000);
 });

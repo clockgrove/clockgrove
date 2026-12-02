@@ -333,6 +333,7 @@ export async function executePlan(
   let runningFiring: string | undefined;
   let pending: PendingFiring[] = [];
   let ranFirings = new Map<string, bigint>();
+  let ranPrunedAt: bigint | undefined;
   // Threshold and geofence rules compare the state at the last point every advance mode stops at
   // with the state at the next; `advanceEnd` is the target of the advance whose chunk is running.
   let endpointBase: WorldState = state;
@@ -1193,7 +1194,11 @@ export async function executePlan(
       const record = (outcome: Rec): void => {
         ruleFirings.push(plain({ ...base, ...outcome }));
       };
-      for (const [id, time] of ranFirings) if (time < state.simulationTime) ranFirings.delete(id);
+      // Prune once per simulation time, not per firing: a large tree at one instant stays linear.
+      if (ranPrunedAt !== state.simulationTime) {
+        for (const [id, time] of ranFirings) if (time < state.simulationTime) ranFirings.delete(id);
+        ranPrunedAt = state.simulationTime;
+      }
       const intent = firing.intent;
       if (intent === null || firing.suppressed !== null) {
         record({ commandId: null, disposition: "suppressed", reason: firing.suppressed });
@@ -1280,8 +1285,16 @@ export async function executePlan(
     const at = `${planPath}[${index}]`;
     // Every step starts where every advance mode stops, so the endpoint rules' base is the state.
     endpointBase = state;
-    // A step's own command is a new cause: it and what it sets off start at depth 0.
+    // A step's own command is a new cause: it and what it sets off start at depth 0. A command
+    // that commits nothing (refused, or a retry that changes nothing) is no cause, so the chain it
+    // interrupted keeps its depth (issue 525).
+    const interrupted = carried;
     if (step.kind === "command" || step.kind === "retry") carried = undefined;
+    const keepDepthUnlessCommitted = (outcome: Rec): Rec => {
+      const events = typeof outcome["events"] === "number" ? outcome["events"] : 0;
+      if (events === 0) carried = interrupted;
+      return outcome;
+    };
     if (step.kind === "command") {
       const verdict =
         step.via === undefined ? null : through(step.via, step.type, step.version, at);
@@ -1308,11 +1321,13 @@ export async function executePlan(
         step.version,
         step.payload,
         expected,
-        verdict === null
-          ? await runChain(command, at)
-          : verdict.ok
-            ? await runChain(command, at, verdict.attribution)
-            : verdict.outcome,
+        keepDepthUnlessCommitted(
+          verdict === null
+            ? await runChain(command, at)
+            : verdict.ok
+              ? await runChain(command, at, verdict.attribution)
+              : verdict.outcome,
+        ),
         verdict?.record,
       );
       await runCarried(at);
@@ -1331,11 +1346,13 @@ export async function executePlan(
         original.version,
         original.payload,
         expected,
-        verdict === null
-          ? await runChain(original.command, at)
-          : verdict.ok
-            ? await runChain(original.command, at, verdict.attribution)
-            : verdict.outcome,
+        keepDepthUnlessCommitted(
+          verdict === null
+            ? await runChain(original.command, at)
+            : verdict.ok
+              ? await runChain(original.command, at, verdict.attribution)
+              : verdict.outcome,
+        ),
         { of: step.of, ...verdict?.record },
       );
       await runCarried(at);
@@ -1497,6 +1514,7 @@ export async function executePlan(
         if (!Array.isArray(restored.ranFirings))
           throw new Error("the restart snapshot lost a member");
         ranFirings = new Map(restored.ranFirings as [string, bigint][]);
+        ranPrunedAt = undefined;
         const kept = restored.carried;
         carried =
           isRecord(kept) && typeof kept.at === "bigint" && typeof kept.depth === "number"
