@@ -43,8 +43,8 @@ const TRUST_REVISION_21 =
 const TRUST_REVISION_22 =
   "relationship-revision:d392689d43be5fdddd9839d43ab1460def4e51111215746770fb1f7588e4ac70";
 const THEFT_PERCEPTION =
-  "perception:13b4cdbe92b89ac102ba8ba2794c9004a6ce2d2f06a0887ad0f5bbd0d5c75c5d";
-const THEFT_EVENT = "eventid_f308f4564f97077a";
+  "perception:0668cc0797fbaa74ecd768e97b1d9d8f947ceab8b2184efaf81bf01330adb293";
+const THEFT_EVENT = "eventid_1624c873a57cc656";
 
 let pack: LoadedPack;
 let artifact: unknown;

@@ -107,10 +107,14 @@ Bindings evaluate in declared order with bigint integer arithmetic only. A false
 `condition-false`.
 
 **Intent.** A frozen `RuleCommandIntent` with exactly `schemaVersion` (1), `ruleId`, `ruleVersion`,
-`commandType`, `commandVersion`, evaluated `payload`, `firedAt`, `depth` (input depth plus one) and `intentKey`
-(`<ruleId>@<ruleVersion>/<firedAt>/<firing ordinal>/<intent index>`).
+`commandType`, `commandVersion`, evaluated `payload`, `firedAt`, `triggerKey`, `depth` (input depth plus one) and
+`intentKey` (`<firingKey>/<intent index>`). `triggerKey` names what fired the rule: for an event trigger, the
+event's string `eventId` when it has one, otherwise `<type>@<schemaVersion>/<at>/<index>` with the event's index
+among the rule's matching events at that time; for a schedule, the occurrence `(at - offsetMs) / everyMs` in
+decimal; for a threshold or geofence, `<to>/<subjectId>`.
 
-**Trace.** One `{ruleId, ruleVersion, firedAt, outcome}` entry per firing; `outcome` is `emitted`,
+**Trace.** One `{ruleId, ruleVersion, firedAt, triggerKey, firingKey, outcome}` entry per firing, where
+`firingKey` is `<ruleId>@<ruleVersion>/<firedAt>/<firing ordinal>`; `outcome` is `emitted`,
 `condition-false`, `binding-failed`, `fanout-exceeded` (the rule's firings at that simulation time would emit
 more than `maxFanout` intents, so they emit none), `depth-exceeded` (input `depth` at or above `maxDepth`) or `cooldown` (the firing is
 earlier than `lastFiredAt + cooldownMs`).
@@ -131,9 +135,19 @@ test-side interpreter derives from this document's expression, cooldown, fanout 
 rule that emitted (emissions dropped by `fanout-exceeded` do not count); a rule that emitted nothing keeps its
 entry. The input is never changed.
 
-**Where rules run.** Nothing here executes intents. Packs declare rules
-([collections](../../world-pack-sdk/docs/collections.md)), and the simulator's scenario runner evaluates them
-and records their intents without executing them ([scenarios](../../simulator/docs/scenarios.md)). The live
+**Firing identity.** `ruleFiringId({worldId, timelineId, ruleId, ruleVersion, triggerKey, intentKey})` is
+`rule-firing:` and the SHA-256 of the canonical `[worldId, timelineId, ruleId, ruleVersion, triggerKey,
+intentKey]`, so one intent of one firing on one timeline has one ID however often it is evaluated. That holds
+only for a firing whose `triggerKey` is unique on the timeline: an event's `eventId`, a schedule occurrence, or a
+threshold or geofence endpoint. The fallback key of an event without a string `eventId` (its type, time and index)
+is unique only within one `evaluateRules` call, so two such events at one instant, evaluated in two calls, can
+share a firing ID. A caller that executes firings by their ID must therefore give every trigger event an
+`eventId`. The scenario runner does (every kernel event has one) and uses the ID when it executes intents
+([scenarios](../../simulator/docs/scenarios.md)).
+
+**Where rules run.** `evaluateRules` executes nothing. Packs declare rules
+([collections](../../world-pack-sdk/docs/collections.md)), and the simulator's scenario runner evaluates them and
+executes each intent as a world command (details in [scenarios](../../simulator/docs/scenarios.md)). The live
 runtime does not evaluate rules.
 
 **Deferred.** To Wave 7 RW-0702 ("Durable rule reactions"): durable reaction dispatch and live activation

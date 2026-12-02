@@ -1,8 +1,8 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeCanonicalNode } from "@clockgrove/application";
 import type { CommandEnvelope } from "@clockgrove/contracts";
 import {
+  canonicalBytes,
   executeWorldKernel,
   sha256Hex,
   type WorldKernelInput,
@@ -11,19 +11,22 @@ import {
 import { runScenario, type ScenarioKernelDriver } from "@clockgrove/simulator";
 import { REPO_ROOT } from "../../../../packages/simulator/cli/repo.js";
 import { decodeCanonicalBytes } from "../../../../packages/simulator/src/canonical-decode.js";
-import { goldenReference, scenarioDocument } from "../journal-parity.js";
+import { scenarioDocument } from "../journal-parity.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 
 // Native-owner parity: a committed Wave 1 scenario's plans (main and each variant) run through the
 // simulator's scenario engine with a driver that sends every command to POST /v1/runtime/commands,
 // every continuation chunk to the trusted owner RPC, and every restart step to a replaced runtime
 // that has lost its local storage. The engine still steps with the pure kernel; the native side is
-// checked where it is authoritative: the final state hash PostgreSQL holds, against the golden's.
+// checked where it is authoritative: the final state hash PostgreSQL holds, against a pure run's.
+// The native owner executes no pack rules until the native-owner Objective (issue 525), so both runs
+// record rule intents without running them, and the reference is the pure run with rules off, not
+// the golden, which runs them (docs/w7-rule-golden-review.md).
 // Live decisions read the beliefs the owner's post-commit perception pass has recorded by their
 // command's start (issue 498), and the pass may lag; the driver lets it settle after each command
 // and continuation chunk, as the scenario engine settles cognition after each step. A run whose
-// golden records beliefs is also checked on them: the stored `BeliefRevised` rows, and each routine
-// decision's choice with the learned belief and memory refs it read, against the golden's.
+// pure reference records beliefs is also checked on them: the stored `BeliefRevised` rows, and each
+// routine decision's choice with the learned belief and memory refs it read, against the reference's.
 
 /** One run's result: coverage identity and counts, and the actual versus expected final hash. */
 export interface NativeRunParity {
@@ -176,8 +179,8 @@ const routine = (traces: readonly { decision?: Rec }[]) =>
     .map(({ decision }) => decision)
     .filter((decision): decision is Rec => decision?.selectedAction !== undefined);
 
-/** The golden run's beliefs and decisions; undefined when the run records no belief. */
-function goldenLearned(run: Rec | undefined): string | undefined {
+/** A reference run's beliefs and decisions; undefined when the run records no belief. */
+function referenceLearned(run: Rec | undefined): string | undefined {
   const cognition = run?.cognition as Rec | undefined;
   const beliefs = (cognition?.beliefs ?? []) as Rec[];
   if (run === undefined || beliefs.length === 0) return undefined;
@@ -221,8 +224,8 @@ async function nativeLearned(owner: NativeWorldOwner): Promise<string> {
 }
 
 /**
- * Runs every plan of `worlds/<pack>/<directory>/<scenario>` through the native owner. A committed
- * scenario is checked against its golden; a long run (no golden) against the pure kernel's run.
+ * Runs every plan of `worlds/<pack>/<directory>/<scenario>` through the native owner, with rule
+ * execution off, and checks each against the pure kernel's run of the same document.
  */
 export async function nativeScenarioParity(
   owner: NativeWorldOwner,
@@ -237,10 +240,18 @@ export async function nativeScenarioParity(
   // opt-out per world), and a document's `learning: "off"` has no native counterpart. The pure side
   // therefore runs such a document (the Wave 1 long runs, which opt out for their small-step-vs-
   // aggregate equivalence, not checked here) under the world's policy too, so both sides learn alike.
-  const { learning: _optOut, ...document } = recorded as Rec;
-  const golden = directory === "scenarios" ? await goldenReference(pack, scenario) : undefined;
-  const goldenRecorded =
-    directory === "scenarios" ? await goldenRunsOf(pack, scenario) : new Map<string, Rec>();
+  const { learning: _optOut, ...learning } = recorded as Rec;
+  const document = { ...learning, rules: "off" };
+  const reference = await runScenario(
+    { artifact: owner.world.artifact, source: owner.world.source, scenario: document },
+    { sha256: async (bytes) => sha256Hex(bytes) },
+  );
+  if (!reference.ok)
+    throw new Error(`the pure run refused: ${reference.error.code} ${reference.error.path}`);
+  const pure = new Map(
+    reference.value.bundle.runs.map((run) => [String(run.name), String(run.finalStateHash)]),
+  );
+  const pureRecorded = referenceRunsOf(reference.value.bundle);
   const learned = new Map<string, string>();
   const drivers = new Map<string, NativeDriver>();
   const actual = new Map<string, string>();
@@ -276,11 +287,8 @@ export async function nativeScenarioParity(
     drivers.get(last)!.ms = performance.now() - drivers.get(last)!.started;
   }
   if (!ran.ok) throw new Error(`the native run refused: ${ran.error.code} ${ran.error.path}`);
-  const pure = new Map(
-    ran.value.bundle.runs.map((run) => [String(run.name), String(run.finalStateHash)]),
-  );
   return [...drivers].map(([run, driver]) => {
-    const expected = goldenLearned(goldenRecorded.get(run));
+    const expected = referenceLearned(pureRecorded.get(run));
     return {
       pack,
       scenario,
@@ -291,8 +299,7 @@ export async function nativeScenarioParity(
       restarts: driver.restarts,
       ms: Math.round(driver.ms),
       actual: actual.get(run) ?? "missing",
-      expected:
-        (golden === undefined ? pure.get(run) : golden.get(run)?.finalStateHash) ?? "missing",
+      expected: pure.get(run) ?? "missing",
       ...(expected === undefined
         ? {}
         : { learned: { actual: learned.get(run) ?? "missing", expected } }),
@@ -300,12 +307,10 @@ export async function nativeScenarioParity(
   });
 }
 
-/** The golden's runs by name, decoded. */
-async function goldenRunsOf(pack: string, scenario: string): Promise<Map<string, Rec>> {
-  const decoded = decodeCanonicalBytes(
-    new Uint8Array(await readFile(join(REPO_ROOT, "worlds", pack, "goldens", `${scenario}.json`))),
-  );
-  if (!decoded.ok) throw new Error(`the ${scenario} golden is not canonical bytes`);
+/** A pure run's bundle by run name, decoded from its canonical bytes as a golden is. */
+function referenceRunsOf(bundle: unknown): Map<string, Rec> {
+  const decoded = decodeCanonicalBytes(canonicalBytes(bundle));
+  if (!decoded.ok) throw new Error("the pure reference is not canonical bytes");
   return new Map(((decoded.value as Rec).runs as Rec[]).map((run) => [String(run.name), run]));
 }
 

@@ -20,7 +20,7 @@ are never part of the bundle.
 ## Scenario document
 
 Required: `kind` (`"clockgrove.scenario"`), `schemaVersion` (`1`), `name`, `pack` (`{ id, version }`, which
-must equal the artifact's), `steps`. Optional: `variants`, `equivalences`, `perception`, `learning`, `assertions`,
+must equal the artifact's), `steps`. Optional: `variants`, `equivalences`, `perception`, `learning`, `rules`, `assertions`,
 `recording` (`"full"` or `"summarised"`, see [Summarised recording](#summarised-recording); any other value
 is `MALFORMED_INPUT` at `scenario.recording`). Unknown fields are refused. A document without `recording`
 records in full and decodes, and therefore bundles, exactly as before the field existed.
@@ -48,7 +48,7 @@ Every step has a unique `key` within its plan.
   current simulation time.
 - `retry`: `{ kind, key, of }` resubmits the earlier command `of` unchanged. The kernel outcome
   (accepted, or refused with code and path) is recorded.
-- `restart`: `{ kind, key }` round-trips state, schedules, random state, cooldowns and held rule groups
+- `restart`: `{ kind, key }` round-trips state, schedules, random state, cooldowns, held rule groups and the rule firings already run at the current time
   through canonical bytes and records the byte length, bytes hash and state hashes before and after.
 
 ### Capability steps
@@ -71,17 +71,20 @@ command's type and version.
 A `retry` of a capability step repeats its verdict.
 
 Command ids are derived deterministically from the pack identity and the stream name
-`scenario:<scenario name>:<step key>` (`<step key>:<chunk>` for advances); the plan name is not part of the
+`scenario:<scenario name>:<step key>` (`<step key>:<chunk>` for advances, and `<step key>:<chunk>:<part>`
+for the second and later parts of a stopped advance, below); the plan name is not part of the
 id, so a variant step with the same key as a main step gets the same command id. Unknown step kinds are
 `UNKNOWN_STEP_KIND`.
 
 ## Kernel driver
 
 `ports.driver` (optional) is `(run) => ({ call, restart? })`, one driver per plan, by run name (`main`
-and each variant). Each kernel call of that plan goes to `call(input)` instead of the pure kernel; it
+and each variant). Each kernel call of that plan goes to `call(input, context?)` instead of the pure kernel; it
 returns the kernel outcome, or `undefined` when the call was answered from a stored outcome (recorded
 as `{ status: "stored", calls: 0, events: 0 }`; nothing changes). `restart()` runs at each `restart`
-step after the snapshot round trip. A driver that calls the pure kernel leaves the bundle
+step after the snapshot round trip. A rule firing's command, and each continuation of it, comes with
+`context` `{ ruleFiringId }`, the firing's ID, for the driver to put on the command's event drafts (the
+Journal's `ruleFiringId`); other calls come without it. A driver that calls the pure kernel leaves the bundle
 byte-identical. The Journal parity harness (`apps/runtime/test/journal-parity.ts`) uses it to run the
 same plans through the world-command use cases against PostgreSQL. A driver that is not a function is
 `MALFORMED_INPUT` at `ports.driver`.
@@ -196,6 +199,85 @@ choice to the snack dish, and the dish emptied in front of it revises the belief
 `operator` is one of `eq ne lt lte gt gte`. Each assertion is recorded as `passed: true|false`; a failing
 assertion never causes a refusal.
 
+## Rules
+
+Pack rules run by default (issue 525). After every kernel call the runner evaluates the pack's rules over
+that call's transition with kernel `evaluateRules` ([rules](../../kernel/docs/rules.md)), at the causal
+depth of the command that made it: 0 for a step's own command. Event and schedule rules read every call.
+Threshold and geofence rules compare two states, so they read only the calls that end where every advance
+mode stops: a command's or a firing's call, the call that reaches an advance's target, and the call that
+reaches a time an event or schedule rule fires at. They compare that call's state with the state at the
+previous such point (each step starts one), so a live advance's extra chunk boundaries never change what
+they see.
+
+A firing runs at its own simulation time, after that time's transitions. Before each advance call the runner
+looks ahead: it runs the advance through the kernel without recording anything, finds the first time at or
+after now at which an event or schedule rule emits an intent, and stops the advance there (a new part of the
+same chunk). The chunk keeps one `commands` record, with the chunk's own command ID and `targetTime`; when
+it ran in more than one part, the record adds `parts`, the number of parts, and `partCommands`, each part's
+`{ commandId, targetTime }` in order (a summarised run, which keeps its records bounded, records `parts` only): the first part runs under the chunk's command ID with its own, earlier
+`targetTime`, each later part under its own ID, and the events of each part carry that part's ID. An advance
+stopped more than the chunk bound times without the simulation time moving is refused
+`SCENARIO_BOUND_EXCEEDED`. The calls of the
+parts read the learned cognition the chunk started with, as the uncut call would. A live and a fast-forward
+advance, or one advance and two halves, therefore run the same firings at the same times from the same
+state. Once a call (or part) has finished, each firing it queued runs, in the evaluator's order (time, rule
+id, version, firing, intent), as an ordinary world command at that time: its payload is the intent's
+evaluated payload with `schemaVersion` set to the intent's command version. A rule integer in a top-level
+field whose command contract takes a bigint (`at`, `observeUntil`, `targetTime`, `unitsPerSecond`: simulation
+times and fixed-point quantities) or inside a nested value stays a bigint; elsewhere one within the
+safe-integer range is passed as a number. The kernel validates and executes it as it does any step command.
+The firings its own transitions queue run at its depth + 1, right after it and before the next firing.
+After a command step's or an advance part's firings run at a time, a later zero-time kernel call at that
+same time (what the firings' commands set in motion there, such as a re-dued decision) runs at the deepest
+committed firing's depth, so a firing it sets off runs at that depth + 1 and the chain stays bounded by
+`maxDepth`. That depth carries across the chunks of a live advance, across advance steps and across a
+`restart` (its snapshot keeps it) until the simulation time moves or a step's own command commits, which
+starts again at depth 0, so a firing's depth never depends on where an advance is cut. A `command` or
+`retry` step whose command commits no event (refused, or a retry that changes nothing) is no new cause:
+the carried depth stands. One reaction tree (the
+firings one step's or part's transitions set off, at every depth) runs at most the evaluator's
+`RULE_MAX_FIRINGS` (4096) commands (`SCENARIO_RULE_TREE_BUDGET`; the internal
+`ruleTreeBudget` port may only lower it, so a test reaches the bound without 4096 commands). A
+rule's `budget.maxDepth` bounds a chain: a firing past it emits
+nothing. A refused intent is recorded and never retried.
+
+Each firing is one record of `rules.firings`, in the order it ran: `{ call, firingId, ruleId, ruleVersion,
+depth, trigger: { kind, key, firedAt }, intent: { intentKey, commandType, commandVersion, payload },
+commandId, disposition, ... }`. `call` is the kernel call whose transition fired it. `firingId` is kernel
+`ruleFiringId`: `rule-firing:` and the SHA-256 of the canonical `[worldId, timelineId, ruleId, ruleVersion,
+triggerKey, intentKey]`, where `triggerKey` (`trigger.key`) is the trigger event's ID, the schedule
+occurrence, or `<time>/<subject>` for a threshold or geofence endpoint. `commandId` is the scenario's
+deterministic command ID for `rule:<firingId>`, and every event that command produces carries `ruleFiringId`.
+`disposition` is one of:
+
+- `committed`, with the command's `calls` and `events`;
+- `stored`, only under a kernel driver that stores a command without running it (its `call` returns
+  nothing): the command was accepted for storage and its outcome is not known to the runner;
+- `refused`, with the kernel's `code`, `path` and `check`;
+- `suppressed` (`commandId: null`, no `payload`), with `reason`: `depth` (past `maxDepth`), `fanout`
+  (past `maxFanout`), `cooldown` (inside `cooldownMs`), one record per intent the rule would have emitted;
+  `budget` (past the reaction tree's `RULE_MAX_FIRINGS` commands); or `duplicate`, a firing ID that
+  already ran, so no firing runs twice, a restart included.
+
+Firings of `condition-false` and `binding-failed` trace entries are not firings and stay in `trace` only.
+
+An equivalence over `rules` compares each firing's `ruleId`, `ruleVersion`, `trigger.firedAt`, `depth`,
+`disposition`, `reason` and `code`, in order, beside `intents`, `trace` and `cooldowns`. The firing,
+trigger and command IDs are left out: they derive from the command that made the trigger, which differs
+between a live chunk and an aggregate advance of the same span.
+
+A document may set `rules: "off"` (the only value it takes) to record intents without running them, as
+before issue 525: the run then records `disposition: "recorded-not-executed"` and no `firings`, byte for byte
+as before. The five Wave 1 long-run documents set it, as they set `learning: "off"`, by the owner's decision on issue
+525 (2026-12-02). The long runs prove one claim: a long horizon stays identical across runtimes and across
+small-step and aggregate advance. Rule execution is proven elsewhere, by the rule-firing journeys and the
+reference scenarios. Running rules in them would cost about 223 s against the 73.6 s budget of one 30-day
+run, and a claim already proven by something cheaper is not run again at length; no long-run budget is
+raised. A simulator CLI state file recorded before issue 525 (its run says
+`recorded-not-executed`) is verified and extended with rules off, so it reaches its recorded hashes
+([CLI](cli.md)).
+
 ## Bundle
 
 Closed top-level fields: `kind` (`clockgrove.scenario-bundle`), `version`, `versions` (simulator, pack
@@ -208,9 +290,9 @@ policy, scripted cognition, scenario schema, genesis bundle), `pack`, `artifact`
 Each entry of `runs` records: `name`; `randomState` before and after; `commands` (ordered, with retry and
 restart outcomes); `scheduledInputs`; `scheduleMutations`; `schedule` (initial, remaining, next due);
 `events` (with reducer versions); `decisions` (candidates, features, exclusions, draws, selection and
-scripted references); `rules` (`evaluated`, intents, trace, cooldowns, `disposition:
-"recorded-not-executed"`: pack rules are evaluated over every kernel transition with kernel
-`evaluateRules` and no intent is executed); `perception`; `eventCounts`; `startStateHash`; `finalState`;
+scripted references); `rules` (`evaluated`, `rules`, `evaluations`, `intents`, `trace`, `cooldowns`,
+and `firings`, see [Rules](#rules); with `rules: "off"`, `disposition: "recorded-not-executed"` in place
+of `firings`); `perception`; `eventCounts`; `startStateHash`; `finalState`;
 `finalStateHash`; `replay`; and, for a pack that declares cognitive actors, `cognition`.
 
 `scriptedInputs` lists every scripted cognitive input as `{ scripted: true, origin: "cognitive-seed", ref,
@@ -234,11 +316,12 @@ the document recorded in the bundle says which mode produced it. The bundle is c
 usual, so Node and workerd produce byte-identical summarised bundles.
 
 In a summarised run, each ordered record list (`events`, `decisions`, `scheduledInputs`,
-`scheduleMutations`, `perception`, `cognition.episodes`, `cognition.beliefs`, and `rules.evaluations`, `rules.intents`, `rules.trace`) is replaced by
+`scheduleMutations`, `perception`, `cognition.episodes`, `cognition.beliefs`, and `rules.evaluations`, `rules.intents`, `rules.trace`, `rules.firings`) is replaced by
 `{ count, digest }`. `digest` chains SHA-256 over consecutive batches of 1024 records,
 `digest = sha256(canonicalBytes([previous, batch]))` from `previous = null`, closed by the last (possibly
 empty) batch. It digests the records a full recording would list, so call and chunk boundaries do not
-change it. Every other run field (`commands`, `schedule`, `randomState`, `eventCounts`,
+change it. Every other run field (`commands`, except that a chunk run in parts keeps `parts` without its
+`partCommands` list, which grows with the parts; `schedule`, `randomState`, `eventCounts`,
 `scriptedInputsUsed`, `startStateHash`, `finalState`, `finalStateHash`, `replay`) is the same as in a full
 recording. `replay` replays each kernel call's events as they arrive instead of the whole list at the end.
 The run also carries `recording: "summarised"` and `summary`:
@@ -267,7 +350,7 @@ The run also carries `recording: "summarised"` and `summary`:
 - `undispatchedDecisions`: consumed `world.decision` schedule entries that could not be dispatched.
 - `equivalenceViews`: for each declared equivalence the run takes part in, `{ id, events, decisions, rules }`:
   the `{ count, digest }` of exactly the compared view of that field (`rules` is `{ intents, trace,
-  cooldowns }`). Equivalences over `events`, `decisions` and `rules` compare these; `eventCounts` and
+  firings, cooldowns }`). Equivalences over `events`, `decisions` and `rules` compare these; `eventCounts` and
   `finalState` compare as in full recording. Each equivalence result equals the full recording's.
 - `eventCountAssertions`: `{ id, observed }` for each `eventCount` assertion on the run, counted while
   recording. `path` assertions read the summarised run, so a path into a replaced list finds `{ count,

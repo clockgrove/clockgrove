@@ -60,6 +60,7 @@
     "version": "1.1.0"
   },
   "recording": "summarised",
+  "rules": "off",
   "schemaVersion": 1,
   "steps": [
     {

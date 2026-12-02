@@ -601,9 +601,13 @@ export async function autonomousScenarioParity(
   scenario: string,
   observe?: (observation: AutonomousCommandObservation) => void,
 ): Promise<AutonomousParity[]> {
-  const { document } = await scenarioDocument(
+  const { document: committed } = await scenarioDocument(
     join(REPO_ROOT, "worlds", owner.packName, "scenarios", `${scenario}.json`),
   );
+  // The native owner executes no pack rules until the native-owner Objective (issue 525), so both
+  // the reference and the native runs record rule intents without running them
+  // (docs/w7-rule-golden-review.md).
+  const document = { ...(committed as Record<string, unknown>), rules: "off" };
   // Each run's terminal reference is its last committed outcome; a call changing nothing keeps it.
   const reference = new Map<string, string>();
   const headless = new Map<string, string>();

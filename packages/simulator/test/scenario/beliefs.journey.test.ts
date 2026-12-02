@@ -8,16 +8,19 @@ import { ports } from "./harness.js";
 type Rec = Record<string, any>;
 
 // Literal IDs of the learned-snack-dish golden (worlds/fixture/reference/goldens/learned-snack-dish.json).
+// The episodes cite the partition revision, which the rule tally's commands advance (issue 525).
 const DISH_BELIEF = "belief:48c68890c9bc72810c331fce4e0547713f0c0e49fbbb19fd2012c7d02afc7dc0";
 const REVISION_1 =
   "belief-revision:6ae30f76883b3bbaf8cb69846f7857df8ee32e87735cf02b6313c13ac7fc7462";
 const REVISION_2 =
   "belief-revision:f60b2440c87354400f6897693152331682fa1422a59b521afc98dc34ed903f76";
-const MEAL = "episode:a5cd09790d187d824176f974c950419d2ed3b00fd27396c88f7129863a13aaa1";
-const EMPTYING = "episode:8185b0a22084437e9db460a3050e8d36cea37041abf43e1492e18fd952b1a9f5";
+const MEAL = "episode:b0fd71c87e87ea3ba22ce3a931f7fc03594e6427512cfa71dd7bbbbcc11f30cf";
+const EMPTYING = "episode:f63ddf2bf7aa16af85c219706938b6d3c8e35c3b7a8fb3f220d5b9ab423c5576";
 // rain-shelter-comfort's final state hashes in its golden before #485 (a481772), when no run
 // learned: one per run that golden recorded, `main` and `offline`.
 const PRE_485_FINAL_STATE = "064b5f1f8023b54a5aefa033bfe5e50fc3cde007544dc3f3ed8cfa8c5f8b8d49";
+// The reference pack's seed projection before issue 525 added the rule tally object.
+const PRE_525_SEED_PROJECTION = "aeb375b68506e9f31591fca515228ca51f8ea4dd6e01f0b94d535bc6b6d91751";
 const PRE_485_OFFLINE_FINAL_STATE =
   "288d5cb7fddc8ca164933b73ba3d8a3055ffc5ce836d2d3656b47af797077e83";
 
@@ -37,6 +40,25 @@ beforeAll(async () => {
   if (!built.ok) throw new Error(`reference build failed: ${JSON.stringify(built.error)}`);
   artifact = built.value.artifact;
 }, 120_000);
+
+/** The reference pack as recorded before issue 525: without the rule tally object it added. */
+async function before525(): Promise<{ source: LoadedPack["source"]; recorded: unknown }> {
+  const manifest = pack.source.manifest;
+  const source = {
+    ...pack.source,
+    manifest: {
+      ...manifest,
+      actors: manifest.actors.filter((actor: Rec) => actor.id !== "fixture.rule-tally"),
+      expectedSeedProjectionHash: PRE_525_SEED_PROJECTION,
+    },
+    resources: Object.fromEntries(
+      Object.entries(pack.source.resources).filter(([path]) => path !== "actors/rule-tally.json"),
+    ),
+  };
+  const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
+  if (!built.ok) throw new Error(`pre-525 reference build failed: ${JSON.stringify(built.error)}`);
+  return { source, recorded: built.value.artifact };
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -112,6 +134,14 @@ describe("experience forms a revisable belief that changes a later choice", () =
   }, 120_000);
 
   it("replays a journal recorded before #485 with learning off to its recorded hashes", async () => {
+    // That journal predates issue 525 too: it replays on the pack it was recorded with (without the
+    // rule tally #525 added) and with rule execution off, as every pre-525 journal does.
+    const { source, recorded } = await before525();
+    const run = (name: string, extra: Record<string, unknown> = {}) =>
+      runScenario(
+        { artifact: recorded, source, scenario: { ...scenario(name), rules: "off" } },
+        { ...ports, ...extra },
+      );
     const replayed = await run("rain-shelter-comfort", { recordedBeliefPolicy: null });
     if (!replayed.ok) throw new Error("rain-shelter-comfort refused");
     const runs = (replayed.value.bundle as Rec).runs as Rec[];

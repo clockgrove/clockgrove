@@ -17,7 +17,8 @@ uses the `beacon.` prefix.
 - resource holders `beacon.larder` (food) and `beacon.cistern` (water);
 - a scripted memory entry (`cognition/memory.json`);
 - rules `beacon.on-choice` (event trigger) and `beacon.on-tide` (schedule trigger), each emitting a
-  weather command intent;
+  weather command intent, and `beacon.rain-rise` and `beacon.rain-fall`, which answer a `weather.changed` at
+  rain 3000 with 4000 and at 4000 with 3000, so each triggers the other, with `maxDepth` 4 and no cooldown;
 - clock and behaviour policies, and a `weather` random stream.
 
 ## Scenario
@@ -30,8 +31,14 @@ same binding is refused `CAPABILITY_COMMAND_UNDECLARED`, because `beacon.speak` 
 `world.weather.set` v2; a weather command through `beacon.speak@1` by `beacon.master`, which holds no such
 binding, is refused `CAPABILITY_NOT_HELD`; the subject eats once from the larder and drinks once from the
 cistern (leaving it with 4 units), finally chooses to seek water using the scripted memory of the cistern and
-reaches it; the choice rule and the tide rule each record a weather intent, which is recorded and not
-executed (disposition `recorded-not-executed`); and replay reproduces the final state. Its reviewed golden
+reaches it; the choice rule's weather intent runs as a command and commits; and replay reproduces the final
+state.
+
+`scenarios/rule-chain.json` (issue 525) sets rain 3000. `beacon.rain-rise` and `beacon.rain-fall` then
+answer each other at depths 1 to 4, each firing a committed weather command whose events carry its
+`ruleFiringId`; the fifth `weather.changed` fires both rules past `maxDepth`, so both are recorded
+`suppressed: depth` and the chain stops. A `restart` follows, and the `uninterrupted` variant without it
+records the same firings. Its reviewed golden
 is `goldens/neutral-conformance.json`.
 
 The larder and the lamp's rain shelter are part of the pack for contract coverage and for the subject's

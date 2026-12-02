@@ -531,8 +531,10 @@ from a fresh copy of the provisioned database. Each run prints its coverage iden
 (`pack/scenario:run`), its command, chunk, retry and restart counts, and the actual and expected
 hashes.
 
-- **Per PR:** `test:db` runs `native-parity.postgres.test.ts`. It runs one raccoons scenario per
-  command path (new command and restart, exact retry) plus a mismatched-hash control, in about 16 s.
+- **Per PR:** `test:db` runs `native-parity.postgres.test.ts`. It runs one native process per pack,
+  the two in parallel: `fixture/rule-chain` (the rule path, a restart step and its uninterrupted
+  variant) and, in `fixture/reference`, `food-decay-and-conservation` (an exact retry) and
+  `learned-snack-dish` (learned beliefs), plus a mismatched-hash control, in about 30 s.
 - **Exhaustive:** `test:long-run` runs `native-parity.long-run.test.ts`. It runs every committed
   scenario and variant of both packs, plus each pack's 30-day run (the fixture pack's run is the one
   that chains continuation chunks). It takes about 75 s, with one native process per pack, in

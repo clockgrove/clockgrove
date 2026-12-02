@@ -72,11 +72,11 @@ describe("simulate diff", () => {
         "document.assertions[0].observed",
         "document.bundleHash",
         "document.runs[0].commands.length (4 != 2)",
-        "document.runs[0].decisions.length (10 != 6)",
+        "document.runs[0].decisions.length (20 != 12)",
         "document.runs[0].eventCounts.growth.integrated",
+        "document.runs[0].eventCounts.location.changed",
         "document.runs[0].eventCounts.movement.completed",
         "document.runs[0].eventCounts.movement.region-exited",
-        "document.runs[0].eventCounts.needs.changed",
       ],
     });
   });

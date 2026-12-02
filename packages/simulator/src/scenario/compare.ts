@@ -84,9 +84,29 @@ function view(
       return {
         intents: records(run.rules.intents).map(omitCall),
         trace: records(run.rules.trace).map(omitCall),
+        firings: records(run.rules.firings).map(firingView),
         cooldowns: run.rules.cooldowns,
       };
   }
+}
+
+/**
+ * The comparable part of one `rules.firings` record: the rule, when and at what depth it fired, and what
+ * became of it. The command, trigger and firing IDs are left out: they derive from the command that
+ * made the trigger, which differs between runs that are otherwise the same (a live chunk against an
+ * aggregate advance).
+ */
+export function firingView(firing: Rec): Rec {
+  const trigger = isRecord(firing.trigger) ? firing.trigger : {};
+  return plain({
+    ruleId: firing.ruleId,
+    ruleVersion: firing.ruleVersion,
+    firedAt: trigger.firedAt ?? null,
+    depth: firing.depth,
+    disposition: firing.disposition,
+    reason: firing.reason ?? null,
+    code: firing.code ?? null,
+  });
 }
 
 /** Whether a recorded event record matches an `eventCount` assertion's type, time window and clauses. */

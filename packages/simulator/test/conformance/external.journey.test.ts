@@ -66,8 +66,12 @@ it(
       ).toEqual([
         ["sample", "neutral-conformance"],
         ["sample", "neutral-conformance"],
+        ["sample", "rule-chain"],
+        ["sample", "rule-chain"],
       ]);
       expect(result.reports.map((report: { runtime: string }) => report.runtime)).toEqual([
+        `node/${process.version}`,
+        "Cloudflare-Workers (workerd)",
         `node/${process.version}`,
         "Cloudflare-Workers (workerd)",
       ]);

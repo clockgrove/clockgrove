@@ -129,6 +129,12 @@ export interface ScenarioDocument {
    * episodes, but form no beliefs and get no learned decision input. Present only when set.
    */
   readonly learning?: "off";
+  /**
+   * `"off"` opts the scenario out of rule execution: pack rules are still evaluated and their
+   * intents and trace recorded, but no intent runs (`disposition: "recorded-not-executed"`, the
+   * behaviour before issue 525). Present only when set.
+   */
+  readonly rules?: "off";
 }
 
 const KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u;
@@ -395,6 +401,7 @@ export function decodeScenario(value: unknown): ScenarioDocument {
         "assertions",
         "recording",
         "learning",
+        "rules",
       ].includes(name)
     )
       refuse("UNKNOWN_FIELD", `${root}.${name}`, "unknown scenario field");
@@ -418,6 +425,8 @@ export function decodeScenario(value: unknown): ScenarioDocument {
     );
   if (Object.hasOwn(value, "learning") && value.learning !== "off")
     refuse("MALFORMED_INPUT", `${root}.learning`, 'learning is "off" when set');
+  if (Object.hasOwn(value, "rules") && value.rules !== "off")
+    refuse("MALFORMED_INPUT", `${root}.rules`, 'rules is "off" when set');
   const packRaw = exact(value.pack, `${root}.pack`, ["id", "version"]);
   const pack = {
     id: text(packRaw.id, `${root}.pack.id`, 256),
@@ -641,5 +650,6 @@ export function decodeScenario(value: unknown): ScenarioDocument {
     assertions,
     ...(isOneOf(RECORDING_MODES, value.recording) ? { recording: value.recording } : {}),
     ...(value.learning === "off" ? { learning: "off" as const } : {}),
+    ...(value.rules === "off" ? { rules: "off" as const } : {}),
   };
 }

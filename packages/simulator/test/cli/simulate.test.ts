@@ -28,6 +28,7 @@ interface StateFile {
   genesis: Record<string, unknown> & { bundleHash: string };
   steps: unknown[];
   run: {
+    rules: { firings: unknown[] };
     finalStateHash: string;
     events: unknown[];
     commands: { commandId: string; outcome: { status: string } }[];
@@ -218,11 +219,14 @@ describe("simulate command and advance", () => {
     const advanced = await advance(out, "170000");
     state = await readState(out);
     expect(advanced.run.exitCode).toBe(0);
+    expect(state.run.rules.firings.length).toBeGreaterThan(0);
     expect(state.steps).toEqual([commandStep("step-1"), advanceStep("step-2", 170000n)]);
     expect(advanced.envelope.result).toMatchObject({
       to: 170000n,
       events: state.run.events.slice(previous),
-      ruleDisposition: "recorded-not-executed",
+      ruleDisposition: "executed",
+      // The weather command fired no rule; the advance's choice and tide firings ran.
+      ruleFirings: state.run.rules.firings,
       finalStateHash: state.finalStateHash,
       stateBundleHash: state.bundleHash,
     });

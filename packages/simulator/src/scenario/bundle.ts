@@ -65,8 +65,15 @@ export interface ScenarioRun {
     readonly evaluations: RecordList;
     readonly intents: RecordList;
     readonly trace: RecordList;
+    /**
+     * With rule execution on (the default): each firing, in execution order, with its ID, rule,
+     * trigger, intent and disposition (`committed`, `refused` with its code, `suppressed` with its
+     * reason, or `stored` when a kernel driver stored the command without running it). Absent when the scenario sets `rules: "off"`.
+     */
+    readonly firings?: RecordList;
     readonly cooldowns: readonly unknown[];
-    readonly disposition: "recorded-not-executed";
+    /** Present only when the scenario sets `rules: "off"`: intents are recorded, never executed. */
+    readonly disposition?: "recorded-not-executed";
   };
   readonly perception: RecordList;
   /**

@@ -79,6 +79,16 @@ export function decodeOpaqueId<Name extends string>(
   return decoded as OpaqueId<Name>;
 }
 
+export const RULE_FIRING_ID_PATTERN = /^rule-firing:[0-9a-f]{64}$/;
+
+/** A rule firing ID in the form the kernel's `ruleFiringId` derives. */
+export function decodeRuleFiringId(value: unknown, path = "ruleFiringId"): RuleFiringId {
+  const decoded = decodeOpaqueId(value, "RuleFiringId", path);
+  if (!RULE_FIRING_ID_PATTERN.test(decoded))
+    throw new ContractDecodeError(path, "expected rule-firing: and a lowercase SHA-256 hex digest");
+  return decoded;
+}
+
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 export function decodeExternallyInitiatedId<Name extends string>(

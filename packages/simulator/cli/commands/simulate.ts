@@ -165,7 +165,7 @@ async function extendState(
     const step = plan(verified.run, `step-${state.steps.length + 1}`);
     if (!("kind" in step)) return failed(step);
     const steps = [...state.steps, step];
-    const executed = await runSession(verified.pack, state.scenarioName, steps);
+    const executed = await runSession(verified.pack, state.scenarioName, steps, verified.rules);
     if (!executed.ok) return failed(executed.refusal);
     const added = deltaSince(verified.run, executed.run);
     const refused = refusedStep(added.commands, what);
@@ -257,6 +257,7 @@ const advance: CommandSpec = {
         scheduleMutations: added.scheduleMutations,
         ruleEvaluations: added.ruleEvaluations,
         ruleIntents: added.ruleIntents,
+        ruleFirings: added.ruleFirings,
         ruleDisposition: next.ruleDisposition,
         remainingSchedule: next.remainingSchedule,
         nextDueAt: next.nextDueAt,
