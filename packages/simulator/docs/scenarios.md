@@ -179,13 +179,25 @@ assertion never causes a refusal.
 
 Pack rules run by default (issue 525). After every kernel call the runner evaluates the pack's rules over
 that call's transition with kernel `evaluateRules` ([rules](../../kernel/docs/rules.md)), at the causal
-depth of the command that made it: 0 for a step's own command. Once the step's command (each chunk of an
-advance, each command or retry) has finished its kernel calls, each firing those calls queued runs, in the
-evaluator's order (time, rule id, version, firing, intent), as an ordinary world command at the current
-simulation time: its payload is the intent's evaluated payload with `schemaVersion` set to the intent's
-command version, and a rule integer within the safe-integer range is passed as a number. The kernel validates
-and executes it as it does any step command. The firings its own transitions queue run at its depth + 1,
-right after it and before the next firing. A rule's `budget.maxDepth` bounds a chain: a firing past it emits
+depth of the command that made it: 0 for a step's own command. Event and schedule rules read every call.
+Threshold and geofence rules compare two states, so they read only the calls that end where every advance
+mode stops: a command's or a firing's call, the call that reaches an advance's target, and the call that
+reaches a time an event or schedule rule fires at. They compare that call's state with the state at the
+previous such point (each step starts one), so a live advance's extra chunk boundaries never change what
+they see.
+
+A firing runs at its own simulation time, after that time's transitions. Before each advance call the runner
+looks ahead: it runs the advance through the kernel without recording anything, finds the first time at or
+after now at which an event or schedule rule emits an intent, and stops the advance there (a new part of the
+same chunk, recorded with its `part` index, the first part keeping the chunk's command ID). The calls of the
+parts read the learned cognition the chunk started with, as the uncut call would. A live and a fast-forward
+advance, or one advance and two halves, therefore run the same firings at the same times from the same
+state. Once a call (or part) has finished, each firing it queued runs, in the evaluator's order (time, rule
+id, version, firing, intent), as an ordinary world command at that time: its payload is the intent's
+evaluated payload with `schemaVersion` set to the intent's command version, and a rule integer within the
+safe-integer range is passed as a number. The kernel validates and executes it as it does any step command.
+The firings its own transitions queue run at its depth + 1, right after it and before the next firing. A
+rule's `budget.maxDepth` bounds a chain: a firing past it emits
 nothing. A refused intent is recorded and never retried.
 
 Each firing is one record of `rules.firings`, in the order it ran: `{ call, firingId, ruleId, ruleVersion,
@@ -204,8 +216,6 @@ deterministic command ID for `rule:<firingId>`, and every event that command pro
   or `duplicate`, a firing ID that already ran, so no firing runs twice, a restart included.
 
 Firings of `condition-false` and `binding-failed` trace entries are not firings and stay in `trace` only.
-Because a firing runs after the transition that fired it, a fast-forward runs it at the end of the advance
-and a live advance at the end of its chunk: rule commands make live and fast-forward runs differ.
 
 A document may set `rules: "off"` (the only value it takes) to record intents without running them, as
 before issue 525: the run then records `disposition: "recorded-not-executed"` and no `firings`, byte for byte

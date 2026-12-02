@@ -33,6 +33,14 @@ collects rainfall up to its authored capacity. No scheduled source or unbacked o
 holder. Physical changes and authored values are recorded in the
 [closed-world golden review](../../../docs/187-closed-world-golden-review.md).
 
+Five rules demonstrate one trigger kind each (`fixture.storm-watch`, event `weather.transitioned`;
+`fixture.on-choice`, event `routine.selected`; `fixture.daily-offer`, a daily schedule;
+`fixture.hunger-alarm`, a `needs.hunger` threshold; `fixture.snack-entered`, the dependent entering
+`snack-house`). Each committed firing moves one unit of water from the household store into
+`fixture.rule-tally`, a rule-owned water holder in the same store that nothing else reads, so the tally
+counts the rules' committed firings without changing what the residents see or do
+([rule golden review](../../../docs/w7-rule-golden-review.md)).
+
 Presentation uses synthetic rectangle placeholders from `../assets`. Their fixture review records
 are test data, not approval of artwork for a deployed external world. Normal license, manifest,
 atlas, golden and upload refusal checks still apply.

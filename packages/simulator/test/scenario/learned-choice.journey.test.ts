@@ -23,8 +23,7 @@ beforeAll(async () => {
   artifact = built.value.artifact;
   const file = pack.scenarios.find((entry) => entry.name === "rain-shelter-comfort");
   if (file === undefined) throw new Error("rain-shelter-comfort is missing");
-  // Learning apart from the pack's rules, which run by default since issue 525.
-  document = { ...(decodeResource(file.bytes, "rain-shelter-comfort.json") as Rec), rules: "off" };
+  document = decodeResource(file.bytes, "rain-shelter-comfort.json") as Rec;
 }, 120_000);
 
 const hungryChoice = (bundle: Rec) => {

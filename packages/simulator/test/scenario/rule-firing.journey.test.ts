@@ -104,6 +104,40 @@ describe("rule firings in the scenario engine", () => {
     ]);
   });
 
+  it("runs each firing at its own time, so live and fast-forward runs commit the same firings", async () => {
+    // walk-out-of-den advances live in `main` and fast-forwards in `offline`; its reference rules fire
+    // on routine choices, weather transitions and a daily schedule (worlds/fixture/reference).
+    const reference = await loadPack(join(WORLDS_ROOT, "fixture", "reference"));
+    const built = await buildWorldPack(reference.source, createSimulatorPackPorts(ports));
+    if (!built.ok) throw new Error(`reference build failed: ${JSON.stringify(built.error)}`);
+    const file = reference.scenarios.find((entry) => entry.name === "walk-out-of-den");
+    if (file === undefined) throw new Error("walk-out-of-den is missing");
+    const ran = (
+      await runOk({
+        artifact: built.value.artifact,
+        source: reference.source,
+        scenario: decodeResource(file.bytes, "walk-out-of-den.json"),
+      })
+    ).bundle as Rec;
+    const runs = new Map(ran.runs.map((run: Rec) => [run.name, run]));
+    const committed = (name: string) =>
+      (runs.get(name) as Rec).rules.firings
+        .filter((firing: Rec) => firing.disposition === "committed")
+        .map((firing: Rec) => [firing.ruleId, firing.trigger.firedAt]);
+    // Each committed firing's command ran at the time its rule fired.
+    const ranAt = (name: string) =>
+      (runs.get(name) as Rec).events
+        .filter((event: Rec) => event.ruleFiringId !== undefined)
+        .map((event: Rec) => event.simulationTime);
+    expect(committed("main").length).toBeGreaterThan(0);
+    expect(committed("offline")).toEqual(committed("main"));
+    expect(ranAt("main")).toEqual(committed("main").map(([, at]: [string, bigint]) => at));
+    expect(ranAt("offline")).toEqual(ranAt("main"));
+    expect(ran.equivalences.map((entry: Rec) => [entry.id, entry.equivalent])).toEqual([
+      ["live-vs-fast-forward", true],
+    ]);
+  }, 120_000);
+
   it("replays a journal recorded before rules ran with execution off, to its recorded hashes", async () => {
     const journal = join(scratch.path, "pre-rule-execution-state.json");
     await copyFile(

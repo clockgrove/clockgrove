@@ -324,7 +324,13 @@ export async function goldenReference(
     if (!Array.isArray(run.events))
       throw new Error(`the ${scenario} golden is not a full recording`);
     const events = new EventStream();
-    for (const { call: _call, reducer: _reducer, ...event } of run.events as Rec[])
+    // `call`, `reducer` and a rule command's `ruleFiringId` annotate the record, not the kernel event.
+    for (const {
+      call: _call,
+      reducer: _reducer,
+      ruleFiringId: _firing,
+      ...event
+    } of run.events as Rec[])
       events.add(event);
     references.set(String(run.name), referenceOf(run, events));
   }

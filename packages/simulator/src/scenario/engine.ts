@@ -14,6 +14,7 @@ import {
   type LearnedCognition,
   type NamedRandomState,
   physicalWorldState,
+  type RuleDefinition,
   replayWorldEvents,
   type WorldBehaviorPack,
   type WorldEvent,
@@ -201,6 +202,10 @@ interface PendingFiring {
   readonly suppressed: string | null;
 }
 
+/** Event and schedule rules fire at their trigger's own time; threshold and geofence rules at an endpoint. */
+const isFlowRule = (rule: RuleDefinition): boolean =>
+  rule.trigger.kind === "event" || rule.trigger.kind === "schedule";
+
 /** A rule's integer as a command payload value: a number when safe, as the rule convention allows. */
 const payloadValue = (value: unknown): unknown =>
   typeof value === "bigint" &&
@@ -296,12 +301,16 @@ export async function executePlan(
   let callCount = 0;
   // Rule execution: the causal depth of the transition running now (0 for a step's own command),
   // the firing whose command is running, the firings queued by the transitions since the last
-  // step or firing ran, and the firing IDs already run at or after the current simulation time
-  // (an ID at an earlier time can never recur), so a firing never runs twice.
+  // step or firing ran, and the firing IDs already run, each with the simulation time it ran at
+  // (a trigger before that time is never evaluated again), so a firing never runs twice.
   let depth = 0;
   let runningFiring: string | undefined;
   let pending: PendingFiring[] = [];
   let ranFirings = new Map<string, bigint>();
+  // Threshold and geofence rules compare the state at the last point every advance mode stops at
+  // with the state at the next; `advanceEnd` is the target of the advance whose chunk is running.
+  let endpointBase: WorldState = state;
+  let advanceEnd: bigint | undefined;
 
   const summarised = scenario.recording === "summarised";
   const streams: DigestStream[] = [];
@@ -342,6 +351,8 @@ export async function executePlan(
   const beliefHistory: BeliefHistoryRevision[] = [];
   const latestBeliefs = new Map<string, BeliefRevisedPayload>();
   let learned: LearnedCognition | undefined;
+  // The learned cognition the chunk being cut at firing times started with, else null.
+  let heldLearned: { readonly value: LearnedCognition | undefined } | null = null;
 
   // Summarised recording only: what the §9.3 long-run invariants and declared equivalences need,
   // in memory that does not grow with the horizon.
@@ -454,53 +465,57 @@ export async function executePlan(
       payload,
     }) as unknown as WorldCommand;
 
-  function evaluateTransition(
+  /**
+   * Evaluates `subset` of the pack's rules over one transition, records each pass, and returns the
+   * firings it queues (only while executing). `threaded` threads the held group of an incomplete
+   * kernel call, which only the event and schedule rules read.
+   */
+  function evaluatePasses(
     call: number,
-    before: WorldState,
-    after: WorldState,
-    events: readonly unknown[],
-    complete: boolean,
-  ): void {
-    if (rules.length === 0) return;
+    firstPass: number,
+    subset: readonly RuleDefinition[],
+    transition: {
+      readonly from: bigint;
+      readonly to: bigint;
+      readonly before: WorldState;
+      readonly after: WorldState;
+      readonly events: readonly unknown[];
+    },
+    holdEnd: boolean,
+    threaded: boolean,
+    endpoint: boolean,
+  ): { readonly passes: number; readonly queued: readonly PendingFiring[] } {
+    const queued: PendingFiring[] = [];
     let continuation: unknown;
-    for (let pass = 0; pass < SCENARIO_LIMITS.chunksPerAdvance; pass += 1) {
+    for (let pass = firstPass; pass < firstPass + SCENARIO_LIMITS.chunksPerAdvance; pass += 1) {
       const outcome = evaluateRules({
-        rules,
+        rules: subset,
         catalog,
-        transition: {
-          from: before.simulationTime,
-          to: after.simulationTime,
-          before,
-          after,
-          events,
-        },
+        transition,
         cooldowns,
         depth,
-        holdEnd: !complete,
+        holdEnd,
         ...(continuation === undefined ? {} : { continuation }),
-        ...(heldGroup === undefined ? {} : { heldGroup }),
+        ...(!threaded || heldGroup === undefined ? {} : { heldGroup }),
       });
+      const span = {
+        call,
+        pass,
+        from: transition.from,
+        to: transition.to,
+        ...(executing ? { depth } : {}),
+        ...(endpoint ? { endpoint: true } : {}),
+      };
       if (!outcome.ok) {
         ruleEvaluations.push(
-          plain({
-            call,
-            pass,
-            from: before.simulationTime,
-            to: after.simulationTime,
-            ...(executing ? { depth } : {}),
-            refusal: { code: outcome.error.code, path: outcome.error.path },
-          }),
+          plain({ ...span, refusal: { code: outcome.error.code, path: outcome.error.path } }),
         );
-        return;
+        return { passes: pass + 1 - firstPass, queued };
       }
       const result = outcome.result;
       ruleEvaluations.push(
         plain({
-          call,
-          pass,
-          from: before.simulationTime,
-          to: after.simulationTime,
-          ...(executing ? { depth } : {}),
+          ...span,
           complete: result.complete,
           intents: result.intents.length,
           trace: result.trace.length,
@@ -526,7 +541,7 @@ export async function executePlan(
           const intent = emitted ? result.intents[next++] : undefined;
           if (emitted && intent === undefined) throw new Error("an emitting firing lost an intent");
           if (!executing) return;
-          pending.push({
+          queued.push({
             call,
             depth: depth + 1,
             ruleId: entry.ruleId,
@@ -543,12 +558,130 @@ export async function executePlan(
       }
       cooldowns = result.cooldowns;
       if (result.complete) {
-        heldGroup = result.heldGroup;
-        return;
+        if (threaded) heldGroup = result.heldGroup;
+        return { passes: pass + 1 - firstPass, queued };
       }
       continuation = result.continuation;
     }
     throw new Error("rule evaluation did not converge");
+  }
+
+  /**
+   * Evaluates the pack's rules over one kernel call. With rules executing, event and schedule rules
+   * read every call, and threshold and geofence rules, which compare two states, read only the
+   * calls that end where a run stops in every advance mode: a command's call, the end of an
+   * advance, or the time a rule fires. They compare that state with the state at the last such
+   * point, so a live run's extra chunk boundaries never change what they see (issue 525).
+   */
+  function evaluateTransition(
+    call: number,
+    before: WorldState,
+    after: WorldState,
+    events: readonly unknown[],
+    complete: boolean,
+  ): void {
+    if (rules.length === 0) return;
+    const transition = {
+      from: before.simulationTime,
+      to: after.simulationTime,
+      before,
+      after,
+      events,
+    };
+    if (!executing) {
+      evaluatePasses(call, 0, rules, transition, !complete, true, false);
+      return;
+    }
+    const flow = rules.filter(isFlowRule);
+    const ends = rules.filter((rule) => !isFlowRule(rule));
+    const evaluated =
+      flow.length === 0
+        ? { passes: 0, queued: [] }
+        : evaluatePasses(call, 0, flow, transition, !complete, true, false);
+    const queued = [...evaluated.queued];
+    const to = after.simulationTime;
+    const settled =
+      complete &&
+      (advanceEnd === undefined ||
+        to === advanceEnd ||
+        queued.some((firing) => firing.suppressed === null && firing.firedAt === to));
+    if (settled) {
+      if (ends.length > 0) {
+        const base = endpointBase;
+        queued.push(
+          ...evaluatePasses(
+            call,
+            evaluated.passes,
+            ends,
+            { from: base.simulationTime, to, before: base, after, events: [] },
+            false,
+            false,
+            true,
+          ).queued,
+        );
+      }
+      endpointBase = after;
+    }
+    // The evaluator's order across both evaluations: time, rule id, version (the sort is stable).
+    queued.sort(
+      (left, right) =>
+        (left.firedAt < right.firedAt ? -1 : left.firedAt > right.firedAt ? 1 : 0) ||
+        compareText(left.ruleId, right.ruleId) ||
+        left.ruleVersion - right.ruleVersion,
+    );
+    pending.push(...queued);
+  }
+
+  /**
+   * A pure look-ahead: runs the advance `command` through the kernel without recording anything and
+   * returns the times from now on at which an event or schedule rule emits an intent, ascending. The
+   * advance then stops at the first, so each firing runs at its own simulation time, after that
+   * time's transitions, whatever the step size (issue 525).
+   */
+  function firingTimes(command: WorldCommand): bigint[] {
+    const flow = rules.filter(isFlowRule);
+    const now = state.simulationTime;
+    const times = new Set<bigint>();
+    let at = { state, schedules, random };
+    let ahead = { cooldowns, heldGroup };
+    let continuation: unknown;
+    for (let attempt = 0; attempt < SCENARIO_LIMITS.chunksPerAdvance; attempt += 1) {
+      const outcome = executeWorldKernel(kernelInput(command, continuation, attribution, at));
+      if (!outcome.ok) break;
+      const result = outcome.result;
+      let passContinuation: unknown;
+      for (let pass = 0; pass < SCENARIO_LIMITS.chunksPerAdvance; pass += 1) {
+        const evaluated = evaluateRules({
+          rules: flow,
+          catalog,
+          transition: {
+            from: at.state.simulationTime,
+            to: result.state.simulationTime,
+            before: at.state,
+            after: result.state,
+            events: result.events,
+          },
+          cooldowns: ahead.cooldowns,
+          depth,
+          holdEnd: !result.complete,
+          ...(passContinuation === undefined ? {} : { continuation: passContinuation }),
+          ...(ahead.heldGroup === undefined ? {} : { heldGroup: ahead.heldGroup }),
+        });
+        if (!evaluated.ok) break;
+        for (const entry of evaluated.result.trace)
+          if (entry.outcome === "emitted" && entry.firedAt >= now) times.add(entry.firedAt);
+        if (evaluated.result.complete) {
+          ahead = { cooldowns: evaluated.result.cooldowns, heldGroup: evaluated.result.heldGroup };
+          break;
+        }
+        ahead = { cooldowns: evaluated.result.cooldowns, heldGroup: ahead.heldGroup };
+        passContinuation = evaluated.result.continuation;
+      }
+      if (result.complete || result.continuation === undefined) break;
+      at = { state: result.state, schedules: result.schedules, random: result.updatedRandomState };
+      continuation = result.continuation;
+    }
+    return [...times].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
   }
 
   function resolvePerception(
@@ -687,20 +820,26 @@ export async function executePlan(
     );
   }
 
-  async function applyCall(
+  /**
+   * The kernel input for one call from `at` (the state, schedule queue and random state the call
+   * starts from). The kernel validates every member of its input; the runner only assembles it.
+   * While an advance is cut at firing times, every call reads the learned cognition its chunk
+   * started with, as the uncut call would.
+   */
+  function kernelInput(
     command: WorldCommand,
     continuation: unknown,
     by: AttributionEnvelope,
-  ): Promise<Accepted | Refused | Stored> {
-    // Unreachable: a plan without a behaviour policy has no steps.
-    if (behavior === null)
-      return refuse(
-        "MISSING_BEHAVIOR_POLICY",
-        "manifest.policies",
-        "steps need a behaviour policy",
-      );
-    // The kernel validates every member of its input; the runner only assembles it.
-    const input = {
+    at: {
+      readonly state: WorldState;
+      readonly schedules: unknown;
+      readonly random: NamedRandomState;
+    },
+  ): WorldKernelInput {
+    const { state, schedules, random } = at;
+    if (behavior === null) throw new Error("a kernel call needs a behaviour policy");
+    const reads = heldLearned === null ? learned : heldLearned.value;
+    return {
       partition: {
         schemaVersion: 1,
         partitionId: state.partitionId,
@@ -729,10 +868,23 @@ export async function executePlan(
       }),
       schedules,
       ...(continuation === undefined ? {} : { continuation }),
-      ...(learned === undefined || learned.entries.length === 0
-        ? {}
-        : { learnedCognition: learned }),
+      ...(reads === undefined || reads.entries.length === 0 ? {} : { learnedCognition: reads }),
     } as unknown as WorldKernelInput;
+  }
+
+  async function applyCall(
+    command: WorldCommand,
+    continuation: unknown,
+    by: AttributionEnvelope,
+  ): Promise<Accepted | Refused | Stored> {
+    // Unreachable: a plan without a behaviour policy has no steps.
+    if (behavior === null)
+      return refuse(
+        "MISSING_BEHAVIOR_POLICY",
+        "manifest.policies",
+        "steps need a behaviour policy",
+      );
+    const input = kernelInput(command, continuation, by, { state, schedules, random });
     const outcome = driver === undefined ? executeWorldKernel(input) : await driver.call(input);
     if (outcome === undefined) return { ok: "stored" };
     if (!outcome.ok)
@@ -963,7 +1115,7 @@ export async function executePlan(
         record({ commandId: null, disposition: "suppressed", reason: "duplicate" });
         continue;
       }
-      ranFirings.set(firingId, firing.firedAt);
+      ranFirings.set(firingId, state.simulationTime);
       const payload: Rec = { schemaVersion: intent.commandVersion };
       for (const [key, value] of Object.entries(intent.payload)) payload[key] = payloadValue(value);
       const command = makeCommand(idFor(`rule:${firingId}`), intent.commandType, payload);
@@ -1027,6 +1179,8 @@ export async function executePlan(
 
   for (const [index, step] of steps.entries()) {
     const at = `${planPath}[${index}]`;
+    // Every step starts where every advance mode stops, so the endpoint rules' base is the state.
+    endpointBase = state;
     if (step.kind === "command") {
       const verdict =
         step.via === undefined ? null : through(step.via, step.type, step.version, at);
@@ -1108,33 +1262,80 @@ export async function executePlan(
         }
         if (targets.length === 0) targets.push(step.to);
       }
-      for (const [chunk, target] of targets.entries()) {
+      // With event or schedule rules executing, a look-ahead stops the advance at each time a rule
+      // emits, so its firing runs there, after that time's transitions, in either advance mode.
+      const lookAhead = executing && rules.some(isFlowRule);
+      const advanceCommand = (key: string, targetTime: bigint): [WorldCommand, Rec] => {
         const payload: Rec = {
           schemaVersion: 1,
-          targetTime: target,
+          targetTime,
           maxInputs: step.maxInputs,
           maxEvents: step.maxEvents,
         };
-        const command = makeCommand(
-          idFor(`${step.key}:${chunk}`),
-          "world.advance",
-          clonePlain(payload),
-        );
-        const outcome = await runChain(command, `${at}.maxInputs`);
+        return [makeCommand(idFor(key), "world.advance", clonePlain(payload)), payload];
+      };
+      let refused = false;
+      for (const [chunk, target] of targets.entries()) {
+        let predicted: bigint[] = [];
+        // The chunk is recorded once: its own command and target, its parts' calls and events summed.
+        const [chunkCommand, chunkPayload] = advanceCommand(`${step.key}:${chunk}`, target);
+        let parts = 0;
+        let calls = 0;
+        let events = 0;
+        let last: Rec = { status: "accepted" };
+        heldLearned = lookAhead ? { value: learned } : null;
+        try {
+          for (let part = 0; ; part += 1) {
+            const now = state.simulationTime;
+            const horizon = predicted.find((time) => time > now && time < target) ?? target;
+            let end = horizon;
+            if (lookAhead) {
+              const times = firingTimes(
+                advanceCommand(`${step.key}:${chunk}:look-ahead`, horizon)[0],
+              );
+              const first = times.find((time) => time < horizon);
+              if (first !== undefined) end = first;
+              predicted = [
+                ...times.filter((time) => time > end),
+                ...predicted.filter((time) => time > horizon),
+              ];
+            }
+            const command =
+              part === 0 && end === target
+                ? chunkCommand
+                : advanceCommand(
+                    part === 0 ? `${step.key}:${chunk}` : `${step.key}:${chunk}:${part}`,
+                    end,
+                  )[0];
+            advanceEnd = step.to;
+            try {
+              last = await runChain(command, `${at}.maxInputs`);
+            } finally {
+              advanceEnd = undefined;
+            }
+            parts += 1;
+            calls += Number(last.calls ?? 0);
+            events += Number(last.events ?? 0);
+            await runFirings(`${at}.maxInputs`);
+            if (last.status === "refused") refused = true;
+            if (refused || end === target || (end > now && state.simulationTime <= now)) break;
+          }
+        } finally {
+          heldLearned = null;
+        }
         entry(
           step,
           "advance",
           chunk,
-          command,
+          chunkCommand,
           "world.advance",
           1,
-          payload,
-          expectedRevisionOf(command),
-          outcome,
-          { mode: step.mode },
+          chunkPayload,
+          expectedRevisionOf(chunkCommand),
+          last.status === "stored" ? last : { ...last, calls, events },
+          { mode: step.mode, ...(parts > 1 ? { parts } : {}) },
         );
-        await runFirings(`${at}.maxInputs`);
-        if (outcome.status === "refused") break;
+        if (refused) break;
       }
     } else {
       const hashOf = async (value: WorldState): Promise<string> =>

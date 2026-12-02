@@ -50,8 +50,7 @@ function hallDocument(recording: "full" | "summarised"): Rec {
         kind: "equivalence",
         id: "progression-agrees",
         equivalence: "small-vs-aggregate",
-        // The hall's rules run after each transition (issue 525), so live and fast-forward differ.
-        expect: false,
+        expect: true,
       },
     ],
   });
@@ -69,9 +68,9 @@ describe("summarised recording", () => {
     const full = (await runOk({ artifact, source, scenario: hallDocument("full") })).bundle;
     const summarised = (await runOk({ artifact, source, scenario: hallDocument("summarised") }))
       .bundle;
-    // Rule commands run after each transition, so live and fast-forward differ; so does rain.
+    // Integration bookkeeping alone leaves live and fast-forward equal; rain is a real difference.
     expect(full.equivalences.map((entry: Rec) => [entry.id, entry.equivalent])).toEqual([
-      ["small-vs-aggregate", false],
+      ["small-vs-aggregate", true],
       ["dry-vs-rainy", false],
     ]);
     expect(summarised.equivalences).toEqual(full.equivalences);
