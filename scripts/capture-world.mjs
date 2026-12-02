@@ -25,6 +25,10 @@ const usage =
 const RUN_DEADLINE_MS = 540_000;
 // The harness's own teardown margin: PostgreSQL's 12 s stop and the native owner's settling.
 const STOP_GRACE_MS = 60_000;
+if (process.argv.length === 3 && process.argv[2] === "--help") {
+  console.log(usage);
+  process.exit(0);
+}
 const root = await realpath(fileURLToPath(new URL("../", import.meta.url)));
 let options;
 try {
@@ -127,7 +131,7 @@ if (options && process.exitCode === undefined) {
         vitest,
         "run",
         "--config",
-        "tests/ci/vitest.browser.config.ts",
+        "scripts/capture-world.vitest.config.ts",
         "tests/visual/golden-states.journey.browser.test.mjs",
       ],
       { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] },

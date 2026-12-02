@@ -1,23 +1,20 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { expect, it } from "vitest";
-import {
-  advanceCommand,
-  provisionTestWorld,
-  truthOf,
-} from "../../../apps/runtime/test/world-fixture.ts";
-import {
-  isNativeWorldOwnerChild,
-  runNativeWorldOwnerProcess,
-  withNativeWorldOwner,
-} from "../../../apps/runtime/test/world-owner/native-harness.ts";
+import type { RuntimeMetricPoint } from "@clockgrove/application";
 import {
   encodeSceneConnectionControl,
   SCENE_CREDENTIAL_PREFIX,
   SCENE_PROTOCOL,
-} from "../../../packages/contracts/src/index.ts";
+} from "@clockgrove/contracts";
+import { expect, it } from "vitest";
+import { advanceCommand, provisionTestWorld, truthOf } from "./world-fixture.js";
+import {
+  isNativeWorldOwnerChild,
+  runNativeWorldOwnerProcess,
+  withNativeWorldOwner,
+} from "./world-owner/native-harness.js";
 
-const FILE = "tests/load/realtime/fanout.journey.browser.test.mjs";
+const FILE = "apps/runtime/test/scene-fanout.journey.postgres.test.ts";
 /**
  * Decision: 16 observers with the per-principal maximum of 4 sockets each
  * (SCENE_SOCKET_BOUNDS.perPrincipal) is 64 sockets, a quarter of one space's 256
@@ -28,18 +25,21 @@ const PRINCIPALS = 16;
 const PER_PRINCIPAL = 4;
 const SOCKETS = PRINCIPALS * PER_PRINCIPAL;
 
-const sum = (points) => points.reduce((total, point) => total + point.value, 0);
+type Frame = { type: string; revision: string; bytes: number; at: number };
+const sum = (points: readonly RuntimeMetricPoint[]) =>
+  points.reduce((total, point) => total + point.value, 0);
+const of = (points: readonly RuntimeMetricPoint[], name: string, label: string) =>
+  points.filter((point) => point.name === name && point.label === label);
 
 // issue 814 (Wave 4 §15.1 test:realtime:load, §17): one committed change fans out to every scene socket
 // of a space, and the server's scene measurements agree with what the sockets themselves received.
 it("fans one committed change out to every scene socket and measures it per turn", async () => {
   if (!isNativeWorldOwnerChild()) {
     await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
-      vitestConfig: "tests/ci/vitest.browser.config.ts",
       timeoutMs: 150_000,
       inheritOutput: true,
-      prepare: (fixture) =>
-        truthOf(fixture)(
+      prepare: async (fixture) => {
+        await truthOf(fixture)(
           `INSERT INTO clockgrove_auth."user" (id,name,email,"emailVerified","createdAt","updatedAt")
             SELECT 'load-subject-'||n,'Load '||n,'load'||n||'@example.test',true,now(),now() FROM generate_series(1,${PRINCIPALS}) n;
           INSERT INTO clockgrove_auth.session (id,token,"userId","expiresAt","createdAt","updatedAt")
@@ -56,7 +56,8 @@ it("fans one committed change out to every scene socket and measures it per turn
             FROM clockgrove.world_memberships, generate_series(1,${PRINCIPALS}) n WHERE principal_id='principal-runtime';
           UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe','runtime:world-command'] WHERE principal_id='principal-runtime';
           UPDATE clockgrove_auth.session SET token='hall-inspect' WHERE token='local-reader-session'`,
-        ),
+        );
+      },
     });
     return;
   }
@@ -69,25 +70,23 @@ it("fans one committed change out to every scene socket and measures it per turn
         `SELECT revision FROM clockgrove.partition_states WHERE partition_id = '${provisioned.partition.route.partitionId}'`,
       );
     const drain = async () =>
-      ((await native.request("/owner-metrics", { scope })).body ?? []).filter(({ name }) =>
-        name.startsWith("scene_"),
-      );
-    const of = (points, name, label) =>
-      points.filter((point) => point.name === name && point.label === label);
+      (
+        ((await native.request("/owner-metrics", { scope })).body ?? []) as RuntimeMetricPoint[]
+      ).filter(({ name }) => name.startsWith("scene_"));
     const url = new URL("/v1/projection", (await native.origin()).replace(/^http/u, "ws"));
-    for (const key of ["tenantId", "worldId", "timelineId", "spaceId"])
+    for (const key of ["tenantId", "worldId", "timelineId", "spaceId"] as const)
       url.searchParams.set(key, scope[key]);
     await drain();
 
     // Each socket resumes from nothing, then acknowledges every frame it applies, as the web does.
-    const sockets = [];
-    for (let n = 1; n <= PRINCIPALS; n += 1)
+    const sockets: { socket: { close(): void }; frames: Frame[] }[] = [];
+    for (let n = 1; n <= PRINCIPALS; n += 1) {
       for (let k = 0; k < PER_PRINCIPAL; k += 1) {
         const socket = new WebSocket(url, [
           SCENE_PROTOCOL,
           `${SCENE_CREDENTIAL_PREFIX}load-token-${n}`,
         ]);
-        const frames = [];
+        const frames: Frame[] = [];
         socket.addEventListener("open", () =>
           socket.send(
             encodeSceneConnectionControl({
@@ -98,7 +97,8 @@ it("fans one committed change out to every scene socket and measures it per turn
             }),
           ),
         );
-        socket.addEventListener("message", ({ data }) => {
+        socket.addEventListener("message", (event) => {
+          const data = String(event.data);
           const message = JSON.parse(data);
           if (message.type !== "snapshot" && message.type !== "patch") return;
           frames.push({
@@ -117,10 +117,14 @@ it("fans one committed change out to every scene socket and measures it per turn
           );
         });
         sockets.push({ socket, frames });
-        // Sockets join one at a time: each upgrade's authentication holds its own PostgreSQL
-        // connection, and the harness allows 16 (native-harness.ts), so a burst would be refused.
-        await expect.poll(() => frames.length).toBeGreaterThan(0);
       }
+      // One principal's sockets join together: each upgrade's authentication holds its own
+      // PostgreSQL connection, and the harness allows 16 (native-harness.ts), so all 64 at once
+      // would be refused.
+      await expect
+        .poll(() => sockets.slice(-PER_PRINCIPAL).every(({ frames }) => frames.length > 0))
+        .toBe(true);
+    }
     try {
       const joined = await revision();
       await expect
@@ -138,7 +142,7 @@ it("fans one committed change out to every scene socket and measures it per turn
         SOCKETS,
         SOCKETS,
         SOCKETS,
-        sockets.reduce((total, { frames }) => total + frames[0].bytes, 0),
+        sockets.reduce((total, { frames }) => total + (frames[0]?.bytes ?? 0), 0),
       ]);
 
       const committedAt = performance.now();
@@ -156,10 +160,10 @@ it("fans one committed change out to every scene socket and measures it per turn
       await expect
         .poll(() => sockets.filter(({ frames }) => frames.at(-1)?.revision === changed).length)
         .toBe(SOCKETS);
-      const patches = sockets.map(({ frames }) => frames.at(-1));
+      const patches = sockets.map(({ frames }) => frames.at(-1) as Frame);
       expect(new Set(patches.map(({ type }) => type))).toEqual(new Set(["patch"]));
       // Every acknowledgement of the change is in before the turn's points are read.
-      const fanout = [];
+      const fanout: RuntimeMetricPoint[] = [];
       await expect
         .poll(async () => {
           fanout.push(...(await drain()));
@@ -171,7 +175,7 @@ it("fans one committed change out to every scene socket and measures it per turn
       expect([
         sum(of(fanout, "scene_fanout_recipients", "projection")),
         sum(of(fanout, "scene_patch_bytes", "patch")),
-        of(fanout, "scene_patch_bytes", "patch").reduce((total, point) => total + point.count, 0),
+        of(fanout, "scene_patch_bytes", "patch").reduce((total, p) => total + (p.count ?? 0), 0),
         Math.max(...of(fanout, "scene_revision", "current").map(({ value }) => value)),
       ]).toEqual([
         SOCKETS,

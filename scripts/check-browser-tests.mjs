@@ -8,6 +8,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 const BROWSER_CONFIG = "tests/ci/vitest.browser.config.ts";
+/** The capture tool's config, run by hand (scripts/capture-world.mjs, qualify:wave4), never by CI tests. */
+const CAPTURE_CONFIG = "scripts/capture-world.vitest.config.ts";
 const RULE = `tests that launch a browser live in the include of ${BROWSER_CONFIG}, run only where CI installs Chromium`;
 /**
  * Besides the browser config's include: the browser toolchain probe and this check's fixtures.
@@ -65,13 +67,18 @@ export async function sourceFiles(root, keep) {
   return files;
 }
 
-export async function checkBrowserTests(root) {
-  const config = await readFile(path.join(root, BROWSER_CONFIG), "utf8");
+const includeOf = async (root, file) => {
+  const config = await readFile(path.join(root, file), "utf8");
   const include = [
     ...(/\binclude:\s*\[([^\]]*)\]/u.exec(config)?.[1] ?? "").matchAll(/["']([^"']+)["']/gu),
   ].map((match) => match[1]);
-  assert.ok(include.length > 0, `${BROWSER_CONFIG} names no include`);
-  const allowed = [...include, ...TOOLS];
+  assert.ok(include.length > 0, `${file} names no include`);
+  return include;
+};
+
+export async function checkBrowserTests(root) {
+  const include = await includeOf(root, BROWSER_CONFIG);
+  const allowed = [...include, ...(await includeOf(root, CAPTURE_CONFIG)), ...TOOLS];
   // Negative control: the issue 800 replay's journey is refused under a runtime test directory and in a
   // tests/ci/ file another share runs, a helper's split dynamic import and launchServer are refused
   // while a dependency name and a comment are not, and the journey in the browser include passes.

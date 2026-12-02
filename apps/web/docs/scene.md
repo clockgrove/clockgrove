@@ -766,7 +766,7 @@ inspection denial. An authorized response displays the recorded command receipt
 identity and status; public Why remains available under `runtime:world-observe`.
 Closing or changing the panel cancels pending inspection work.
 
-The viewport browser proof in `tests/visual/golden-states.journey.browser.test.mjs` exercises
+The viewport proof in `tests/ci/renderer-content.journey.browser.test.mjs` exercises
 the 390×844 DPR 3 profile on both backends, each tier and live resize.
 It asserts backing/scene dimensions and accounted texture allocation. Phone emulation establishes
 correctness of the lower tier; recent-phone hardware cadence and GPU-complete timing still need
