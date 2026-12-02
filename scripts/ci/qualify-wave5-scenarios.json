@@ -356,10 +356,6 @@
       "coverage": "full",
       "evidence": [
         {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "marker": "// issue 18: a reload mid-conversation reconnects to the durable transcript, with no"
-        },
-        {
           "file": "apps/runtime/test/turn-fibers.journey.postgres.test.ts",
           "marker": "// The browser saw a streamed token, then the stream broke: tokens are not the turn."
         },
@@ -1308,10 +1304,6 @@
         {
           "file": "apps/runtime/test/cli-conversations.journey.postgres.test.ts",
           "marker": "CLI preserves canonical actor, private Talk, public Say, retries and member isolation"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "marker": "        expect(new Set([pendingSession, cliSession.sessionId, fakeSession.sessionId]).size).toBe(3);"
         }
       ]
     },

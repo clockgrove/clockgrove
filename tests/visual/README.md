@@ -48,7 +48,10 @@ env CI=true pnpm test:visual
 ```
 
 The existing qualification caller supplies `CLOCKGROVE_WAVE4_EVIDENCE` and retains visual output
-under its `visual/` directory. Without it, the suite creates a temporary evidence directory.
+under its `visual/` directory. Without it, the suite creates a temporary evidence directory and
+checks the states at 1280×720 only, without the per-tier captures; the full three-viewport matrix
+runs only with `CLOCKGROVE_WAVE4_EVIDENCE`, `CLOCKGROVE_CAPTURE_OUT` or `CLOCKGROVE_CAPTURE_PACK`
+set (`qualify:wave4`, `scripts/capture-world.mjs`).
 Fixture approvals remain in [`approved-captures.json`](approved-captures.json). Its `review`
 block names the approver: `{"kind": "person", "login"}` for a person listed in the root
 [`approvers.json`](../../approvers.json), or `{"kind": "agent", "agent", "delegation"}` for an

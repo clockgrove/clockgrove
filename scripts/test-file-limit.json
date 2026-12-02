@@ -1,0 +1,26 @@
+{
+  "limitSeconds": 60,
+  "exceptions": [
+    "apps/runtime/test/activations.journey.postgres.test.ts",
+    "apps/runtime/test/autonomous-parity.long-run.test.ts",
+    "apps/runtime/test/autonomous-parity.postgres.test.ts",
+    "apps/runtime/test/delayed-delivery.journey.postgres.test.ts",
+    "apps/runtime/test/durable-provisioning.postgres.test.ts",
+    "apps/runtime/test/journal-parity-one-year.long-run.test.ts",
+    "apps/runtime/test/journal-parity.long-run.test.ts",
+    "apps/runtime/test/load-curves.long-run.test.ts",
+    "apps/runtime/test/native-parity.long-run.test.ts",
+    "apps/runtime/test/perceptions.journey.postgres.test.ts",
+    "apps/runtime/test/research.journey.postgres.test.ts",
+    "apps/web/test/boundaries.test.mjs",
+    "packages/kernel/test/lifecycle-generations.test.ts",
+    "packages/kernel/test/surface.journey.test.ts",
+    "packages/simulator/test/cli/pack.long-run.test.ts",
+    "packages/simulator/test/cli/scenario.long-run.test.ts",
+    "packages/simulator/test/conformance/conformance.long-run.test.ts",
+    "packages/simulator/test/conformance/conformance.test.ts",
+    "packages/simulator/test/decision-shadow.journey.test.ts",
+    "tests/ci/qualify-wave1-long-runs.test.mjs",
+    "tests/ci/regressions.test.mjs"
+  ]
+}

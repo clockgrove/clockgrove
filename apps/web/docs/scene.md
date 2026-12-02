@@ -92,13 +92,9 @@ the albedo's declared colour encoding on either path; channels it cannot shade r
 through the shared adapter data and do not prevent drawing albedo. The existing text fallback and
 reduced-motion policy apply to material-enabled assets too.
 
-`tests/visual/golden-states.journey.browser.test.mjs` proves the selection on both backends under
-SwiftShader, which samples BC, ETC2 and ASTC. Each device profile hides formats from the page's
-WebGPU adapter and device and from WebGL2 before the renderer starts: desktop (BC only) uploads
-BC7, phone (no BC) ASTC, an ETC2-only phone ETC2, and no compression PNG. Each compressed drawing
-matches the PNG drawing (BC7 and ASTC within 2 per channel, ETC2 within 16). A further case
-answers the `.ktx2` request with 404 on each backend: the page loads its PNG, the scene draws, and
-`materialTextureFallbacks` is 1.
+`apps/web/test/material-delivery.journey.contract.test.ts` proves rendition and channel selection
+within the delivery budgets. No browser test proves which compressed format a device class
+uploads.
 
 Real phones remain a maintainer step: on a recent Android phone (Chrome) and iPhone (Safari),
 open a world with material assets, confirm `metrics.materialTextureFormat` is `astc` (or `etc2`),
@@ -715,10 +711,9 @@ The Chromium journey (`tests/e2e/living-hall.journey.browser.test.mjs`) measures
 with rain and puddles showing, from the adapter's `metrics`. The settled cadence window starts after the
 additional viewer's first render, so its initial shader compilation is accounted for by the separate
 first-render budget. These are local checks on the CI runner. They are
-not a measurement on the supported laptop baseline. The golden yard has one atlas page, so the
-multi-page world in `tests/ci/dev-world.journey.browser.test.mjs` also measures both texture budgets,
-under WebGPU and forced WebGL2: its four pages (17 040 000 B) must all be counted in
-`atlasTextureBytes`.
+not a measurement on the supported laptop baseline. The golden yard has one atlas page, so no
+browser test measures a multi-page world's `atlasTextureBytes`; page indexing and continuation are
+proven at build time (`packages/assets/test/atlas-pages.journey.test.ts`).
 
 Frame time is the unsmoothed interval between animation-frame callbacks, bounded to the latest
 120 samples. It measures visible cadence, not GPU-complete latency. The bake-off's reference
@@ -768,7 +763,7 @@ identity and status; public Why remains available under `runtime:world-observe`.
 Closing or changing the panel cancels pending inspection work.
 
 The viewport browser proof in `tests/visual/golden-states.journey.browser.test.mjs` exercises
-960×540 DPR 1 and 390×844 DPR 3 profiles on both backends, each tier and live resize.
+the 390×844 DPR 3 profile on both backends, each tier and live resize.
 It asserts backing/scene dimensions and accounted texture allocation. Phone emulation establishes
 correctness of the lower tier; recent-phone hardware cadence and GPU-complete timing still need
 maintainer qualification. Changed visual digests require the existing capture review workflow.

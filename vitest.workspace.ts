@@ -1,5 +1,8 @@
 import { defineConfig } from "vitest/config";
 
+// Each package project loads the per-file time limit from its own config.
+const limit = `${import.meta.dirname}/scripts/test-file-limit.mjs`;
+
 export default defineConfig({
   test: {
     testTimeout: 30_000,
@@ -13,6 +16,7 @@ export default defineConfig({
           testTimeout: 30_000,
           hookTimeout: 30_000,
           expect: { poll: { timeout: 30_000 } },
+          setupFiles: [limit],
           environment: "node",
           include: ["tests/infra/**/*.test.ts", "tests/infra/**/*.test.mjs"],
         },
@@ -23,6 +27,7 @@ export default defineConfig({
           testTimeout: 30_000,
           hookTimeout: 30_000,
           expect: { poll: { timeout: 30_000 } },
+          setupFiles: [limit],
           environment: "node",
           include: ["tests/cloud/**/*.test.mjs"],
         },
@@ -33,6 +38,7 @@ export default defineConfig({
           testTimeout: 30_000,
           hookTimeout: 30_000,
           expect: { poll: { timeout: 30_000 } },
+          setupFiles: [limit],
           environment: "node",
           include: [
             "tests/ci/regressions.test.mjs",

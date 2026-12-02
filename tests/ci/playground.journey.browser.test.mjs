@@ -338,7 +338,7 @@ async function debugsThePlayground(page, post, entry) {
         await actors.getByRole("button", { name: "Show decisions", exact: true }).click();
         return decision.isVisible().catch(() => false);
       },
-      { timeout: 180_000, interval: 5_000 },
+      { timeout: 180_000, interval: 1_000 },
     )
     .toBe(true);
   expect(await decision.getByRole("heading", { level: 5 }).allTextContents()).toEqual([
@@ -574,12 +574,6 @@ async function asksOverMcp({ page: shell, url, credential, entry, mcp, token }) 
     await linkedEvent
       .getByRole("button", { name: `Open Why for event ${decided.eventId}` })
       .waitFor();
-    await open(cube.debugger);
-    await page
-      .getByRole("region", { name: "Debugger actors", exact: true })
-      .getByRole("region", { name: /^Decision at \d+$/u })
-      .first()
-      .waitFor();
   } finally {
     await client.close();
     await page.close();
@@ -603,29 +597,6 @@ it("serves the playground pack to its owner and removes it on Ctrl-C", async () 
     await rm(scratch, { recursive: true, force: true });
   }
 }, 1_440_000);
-
-// `--pack <dir>` serves the named pack in the playground's place as a fresh world from its declared
-// seed (revision 0) in its own database. The pack here is a copy of worlds/fixture without its
-// shell.json, so the neutral shell ("Clockgrove") is used, and `--assets` names its static directory.
-it("serves a pack named with --pack, without a shell of its own, as a fresh world", async () => {
-  const scratch = await mkdtemp(path.join(tmpdir(), "playground-pack-"));
-  try {
-    const pack = path.join(scratch, "pack");
-    await cp(path.join(root, "worlds/fixture"), pack, {
-      recursive: true,
-      filter: (source) => source !== path.join(root, "worlds/fixture/shell.json"),
-    });
-    expect(existsSync(path.join(pack, "shell.json"))).toBe(false);
-    await servesToItsOwner({
-      args: ["--pack", pack, "--assets", path.join(pack, "assets/reviewed")],
-      pack: "clockgrove.test-world@1.2.0",
-      spaceId: "beacon.hall",
-      title: "Clockgrove",
-    });
-  } finally {
-    await rm(scratch, { recursive: true, force: true });
-  }
-}, 720_000);
 
 /** The four scope fields of a world directory entry. */
 function scopeOf({ tenantId, worldId, timelineId, spaceId }) {

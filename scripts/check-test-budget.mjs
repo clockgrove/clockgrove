@@ -11,7 +11,7 @@ const isIntegrationTest = (file) =>
   /\.(postgres|long-run|journey)\.[a-z.]*test\.[a-z]+$/u.test(file);
 const isTestFile = (file) => /\.test\.(ts|tsx|mjs|js)$/u.test(file);
 
-function git(root, args) {
+export function git(root, args) {
   const result = spawnSync("git", args, {
     cwd: root,
     encoding: "utf8",
@@ -20,7 +20,7 @@ function git(root, args) {
   return result.status === 0 ? result.stdout : undefined;
 }
 
-function baseCommit(root) {
+export function baseCommit(root) {
   const declared = process.env.CONTRACT_BASE_COMMIT;
   if (declared && /^[0-9a-f]{40}$/u.test(declared) && !/^0+$/u.test(declared)) {
     if (git(root, ["cat-file", "-e", `${declared}^{commit}`]) !== undefined) return declared;
