@@ -3132,7 +3132,15 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
         }),
       );
       const next = ingestionStepFor(state);
-      if (next === undefined) return { version: 1, state } as const;
+      if (next === undefined) {
+        // Every run ends here: a due end (deletion, supersession, retirement) is moved and each
+        // tombstoned artifact's bytes erased. When its retries run out the instance errors and the
+        // scheduled sweep restarts it; settling never writes `failed`.
+        const settled = await step.do(`ingestion-settle-v1-${index}`, this.stepConfig(), () =>
+          this.withPorts((ports) => workflow.settle(envelope, ports)),
+        );
+        return { version: 1, state: settled } as const;
+      }
       try {
         await step.do(`ingestion-${next}-v1-${index}`, this.stepConfig(), () =>
           this.withPorts(async (ports) => {
@@ -3147,10 +3155,10 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
         // `failed` when the step's attempts are spent; a later state when the last attempt committed
         // but its reply was lost, and the run carries on from it. If this write cannot be made either,
         // the instance errors with the request open, and the scheduled sweep restarts it.
-        const after = await step.do(`ingestion-fail-${next}-v1-${index}`, () =>
+        // A failed request is settled by the next iteration (it may have stored an artifact).
+        await step.do(`ingestion-fail-${next}-v1-${index}`, () =>
           this.withPorts((ports) => workflow.fail(envelope, ports, next)),
         );
-        if (ingestionStepFor(after) === undefined) return { version: 1, state: after } as const;
       }
     }
   }

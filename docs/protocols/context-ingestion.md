@@ -37,10 +37,8 @@ capability: no actor proposes ingestion, and no other grant implies it. The body
   `runtime:world-operate` grant (an operator's), never a participant's.
 - `retention` is `durable` or `ephemeral`, recorded on the request; `refresh` is `none` or
   `supersede`. Neither changes how the bytes are stored: the artifact is always of the store's
-  `durable` class, so an `available` request's bytes are readable until the request leaves
-  `available`. Expiring an `ephemeral` source (retiring it and tombstoning its artifact once no live
-  request cites it) is the Objective's second part; until then an `ephemeral` source is kept like a
-  `durable` one.
+  `durable` class. They decide only whether the source is later `retired` or `superseded`
+  ([ends](#ends)).
 - `clientRequestKey` is 1 to 128 characters of `[A-Za-z0-9._:-]`.
 
 Media types are `text/plain`, `text/markdown` (valid UTF-8) and `application/pdf` (starting with
@@ -60,8 +58,8 @@ not copied. The step then holds the source and either its sealed copy for the pu
 ciphertext and its plaintext for the reuse check (about 60 MB). These are counted, not measured in a
 workerd isolate.
 
-The route needs `ARTIFACT_KEYRING` and `ARTIFACTS_BUCKET` (a sealed source over the store's 128 KiB
-inline limit is kept in the bucket); without either it answers 503 `inspector_unavailable`.
+The route needs `ARTIFACT_KEYRING` and `ARTIFACTS_BUCKET` (every ingested source is kept in the
+bucket); without either it answers 503 `inspector_unavailable`.
 
 Answers:
 
@@ -103,6 +101,43 @@ adds only that class to the session's ceiling, for its own write and the read of
 authority decision records the requester's real ceiling. The requester supplied the bytes, so nothing
 it could not read is shown to it, and the policy step rejects the request, clearing the bytes.
 
+## Deletion
+
+`POST /v1/runtime/ingestion/deletions` orders one source deleted. The body is JSON:
+
+```json
+{ "version": 1, "tenantId": "…", "worldId": "…", "timelineId": "…", "spaceId": "…", "requestId": "ingestion:…" }
+```
+
+Only the request's own requester may order it, holding a live, committed `runtime:world-ingest`
+membership of the request's scope, not as an actor (`clockgrove.ingestion_deletion_admitted`, 0103).
+Operators deleting other principals' sources is not part of this contract. A request is deletable
+when it is `available`, or `failed` with a stored artifact.
+
+The order is one immutable row in `clockgrove.ingestion_deletions` (at most one per request), written
+in the same transaction as an attributed command receipt (`trusted:ingestion:<request>:deletion`) and
+its allowing authority decision: the binding of migration 0094. The route then starts (or restarts)
+the request's Workflow, whose settle step moves it to `deleted` ([ends](#ends)). The order takes
+effect whatever retention the request declared.
+
+Answers:
+
+| Status | Body | When |
+| --- | --- | --- |
+| 202 | `{ "requestId", "state" }` | Recorded, or a repeat of a recorded order, answered with the state the request holds now |
+| 400 | `invalid_ingestion_deletion` | Malformed body, or a `requestId` that is not `ingestion:` and 64 hex |
+| 401 | `authentication_refused` | No verified session |
+| 403 | `authorization_refused` | No live `runtime:world-ingest` membership in the scope, or held only as an actor |
+| 404 | `ingestion_request_not_found` | No request of the caller's at that ID and scope |
+| 409 | `ingestion_request_not_deletable` | Any state but `available`, or `failed` without a stored artifact |
+| 429 | `inspection_rate_limited` | The caller's shared inspector audit limit is spent while its refusal is recorded |
+| 503 | `inspector_unavailable` | No `ARTIFACT_KEYRING` or `ARTIFACTS_BUCKET`, or PostgreSQL down |
+| 500 | `runtime_action_failed` | A server failure |
+
+Each 403 is audited in `clockgrove.inspector_accesses` with subject `ingestion`, as the request
+route's are. A 500 or 503 may follow a recorded order: the order commits before the Workflow is
+started. Repeating the body is safe, and the cron sweep restarts the run after 15 minutes.
+
 ## Lifecycle
 
 ```text
@@ -110,6 +145,7 @@ requested → policy_validated → artifact_stored → available
 requested → rejected
 requested | policy_validated | artifact_stored → failed
 available → superseded | retired | deleted
+artifact_stored | failed → deleted
 ```
 
 The requester writes `requested`. The `IngestionWorkflow`, as the world's system principal
@@ -136,7 +172,8 @@ decision. This is the binding of migration 0094; no world event, schedule or dis
   first 32 hex of the SHA-256 of the length-framed `clockgrove-ingestion-artifact-v3`, world,
   timeline, space and class: the bytes and their scope, nothing else. Every field the store keeps is
   a function of those: the class `durable`, and the media type `application/pdf` for bytes starting
-  `%PDF-`, else `text/plain`. Each request keeps its own declared media type and retention. The step
+  `%PDF-`, else `text/plain`. After `n` tombstones of that ID, the step stores generation
+  `<artifact id>:<n+1>` instead, so re-ingesting deleted bytes stores a new artifact. Each request keeps its own declared media type and retention. The step
   first reads the artifact by its ID and, when it is stored and holds the same bytes, reuses it
   without a put, so a second request with the same bytes and scope records only a second request and
   writes no second bucket object. Only when it is not stored does the step put it. Leaving
@@ -165,15 +202,41 @@ request still cites its stored copy.
 A request's Workflow instance ID frames its tenant and request ID (`docs/runbooks/runtime.md`). The
 route starts it; a repeat of a still-open request restarts an instance that errored, was terminated
 or completed. A cron sweep (`clockgrove.open_ingestion_requests`, `reconcileOpenIngestion`) restarts
-the instance of each request no step has moved for 15 minutes, 25 a run, so a request whose launch
-was lost, or whose run ended with the database down, still reaches a terminal state without another
-client request. Each pick stamps the request in `clockgrove.ingestion_reconcile_picks`, a narrow
+the instance of each request no step has moved for 15 minutes, 25 a run: an open request, or an
+`available` or `failed` one whose end is due. So a request whose launch was lost, or whose run ended
+with the database down, still reaches its state without another client request. Each pick stamps the request in `clockgrove.ingestion_reconcile_picks`, a narrow
 table kept off the request row so the sweep never rewrites (and rehashes) a staged source, and the
 page takes the least recently picked first, so requests a restart does not move rotate behind the
 rest and never starve newer stalled requests. Asking for a page claims it.
 
-Deleting a source, and supersession and retirement, come in the Objective's second part. Requests of
-different principals in one scope share an artifact when their bytes match, whatever media type and
-retention each declared. Deleting a source therefore tombstones its artifact, making its bytes unreadable, and moves
-every live request citing that artifact to `deleted` in the same transaction; each request's history
-and source hash stay. The index `ingestion_requests_artifact` (0102) finds those requests.
+### Ends
+
+Every run ends with one **settle** step (retried 3 times like the others), for a request in
+`available`, `failed`, `superseded`, `retired` or `deleted`. In one transaction it moves this
+request, the requests citing its artifact and its refresh siblings to each end that
+`clockgrove.ingestion_end_due` names, each with its receipt, decision and event, then tombstones each
+artifact no live request cites. The guard refuses an end the function does not name:
+
+- `deleted`: a deletion order names any request citing the same artifact. Requests of different
+  principals in one scope share an artifact when their bytes match, whatever media type and retention
+  each declared, so one order moves every `artifact_stored`, `available` or `failed` request citing
+  it (the index `ingestion_requests_artifact`, 0102, finds them).
+- `superseded`: the request declared `refresh: "supersede"` and a newer request of the same
+  principal, world, timeline, space, target spaces, class and `clientRequestKey` is `available`.
+- `retired`: the request declared `retention: "ephemeral"` and has been `available` for 30 days, the
+  `ephemeral/` expiry that every environment's `retention.artifactDays` sets
+  (`infra/environments/*.json`). A `durable` source is never retired.
+
+Settling never writes `failed`. When its retries run out the instance errors and the sweep restarts
+it.
+
+An artifact is tombstoned (`clockgrove.artifact_tombstones`, through
+`clockgrove.tombstone_ingestion_artifact`, by the world's system principal) once no `artifact_stored`
+or `available` request cites it. The store then refuses every read of it with
+`ArtifactTombstonedError`, and a put at its ID. The settle step erases the artifact's bucket object
+after the tombstone commits, and again on every replay, so a crash between the two is repaired by the
+run's retry or restart. `clockgrove.artifact_references` is unchanged and append-only (0012): the
+row and its content hash stay. From 0103 the ingestion Workflow's store (`ingestionArtifactStore`,
+inline limit 0) keeps every source as a bucket object; a source stored inline before 0103 keeps its
+ciphertext in its row, unreadable through the store once tombstoned. Each ended request's history,
+events and source hash stay.

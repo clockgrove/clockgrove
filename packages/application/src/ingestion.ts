@@ -20,7 +20,12 @@ import {
   type TimelineId,
   type WorldId,
 } from "@clockgrove/contracts";
-import { ArtifactConflictError, ArtifactNotFoundError, type ArtifactStore } from "./artifacts.js";
+import {
+  ArtifactConflictError,
+  type ArtifactEraser,
+  ArtifactNotFoundError,
+  type ArtifactStore,
+} from "./artifacts.js";
 import { lifecycleRecord } from "./lifecycle-workflows.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 
@@ -232,6 +237,45 @@ export interface NewIngestionRequest
   readonly personaId?: string;
 }
 
+/** A requester's order to delete its source (`ingestion_deletions`, 0103). */
+export interface IngestionDeletionInput {
+  readonly tenantId: TenantId;
+  readonly worldId: WorldId;
+  readonly timelineId: TimelineId;
+  readonly spaceId: SpaceId;
+  readonly requestId: string;
+  readonly principalId: PrincipalId;
+  readonly correlationId: string;
+  readonly membershipId?: string;
+  readonly personaId?: string;
+}
+
+/** What a settle moved: the request's state after it, and each artifact now tombstoned. */
+export interface IngestionSettlement {
+  readonly state: IngestionState;
+  /** Tombstoned artifacts whose bytes the caller erases: those it ended, and the request's own. */
+  readonly tombstoned: readonly ArtifactId[];
+}
+
+/** No request of the caller's at this ID and scope. */
+export class IngestionRequestNotFoundError extends Error {
+  constructor(readonly requestId: string) {
+    super("ingestion request not found");
+    this.name = "IngestionRequestNotFoundError";
+  }
+}
+
+/** Only an `available` source, or a `failed` one that stored its artifact, may be deleted. */
+export class IngestionRequestNotDeletableError extends Error {
+  constructor(
+    readonly requestId: string,
+    readonly state: IngestionState,
+  ) {
+    super(`ingestion request in ${state} cannot be deleted`);
+    this.name = "IngestionRequestNotDeletableError";
+  }
+}
+
 /** The request ID already names a request with a different body. */
 export class IngestionRequestConflictError extends Error {
   constructor(readonly requestId: string) {
@@ -289,11 +333,36 @@ export interface IngestionStore {
     authorization: RuntimeAuthorizationContext,
     envelope: IngestionWorkflowEnvelope,
   ): Promise<readonly IngestionEventRecord[]>;
+  /**
+   * The requester's deletion order, with its receipt and allowing decision. A repeat answers the
+   * request as it is. Throws `IngestionRequestNotFoundError` for a request that is not the caller's
+   * in this scope, `IngestionRequestNotDeletableError`, or `IngestionRequestRefusedError` when the
+   * database refuses the requester (no live ingest membership of the request's scope).
+   */
+  requestDeletion(
+    authorization: RuntimeAuthorizationContext,
+    input: IngestionDeletionInput,
+  ): Promise<IngestionRequestRecord>;
+  /**
+   * One transaction: every request among this one, the requests citing its artifact and its refresh
+   * siblings whose end is due (`clockgrove.ingestion_end_due`) moves to it, each with its receipt,
+   * decision and event, and each artifact no live request cites any more is tombstoned.
+   */
+  settle(
+    authorization: RuntimeAuthorizationContext,
+    envelope: IngestionWorkflowEnvelope,
+  ): Promise<IngestionSettlement>;
+  /** `base` while it is not tombstoned, else `base:<n + 1>` after `n` tombstoned generations. */
+  currentArtifactId(
+    authorization: RuntimeAuthorizationContext,
+    envelope: IngestionWorkflowEnvelope,
+    base: ArtifactId,
+  ): Promise<ArtifactId>;
 }
 
 export interface IngestionPorts {
   readonly store: IngestionStore;
-  readonly artifacts: ArtifactStore;
+  readonly artifacts: ArtifactStore & ArtifactEraser;
 }
 
 export type IngestionStepOutcome =
@@ -378,7 +447,11 @@ async function storeSource(
   const bytes = await ports.store.stagedSource(authorization, envelope);
   if (bytes === undefined)
     throw new Error(`ingestion request ${record.requestId} has no staged source`);
-  const artifactId = await requestArtifactId(record);
+  const artifactId = await ports.store.currentArtifactId(
+    authorization,
+    envelope,
+    await requestArtifactId(record),
+  );
   const locator = {
     tenantId: record.tenantId,
     worldId: record.worldId,
@@ -439,10 +512,53 @@ export async function failIngestion(
     authorization,
     envelope,
     step === "store"
-      ? { from, to: "failed", step, artifactId: await requestArtifactId(record) }
+      ? {
+          from,
+          to: "failed",
+          step,
+          artifactId: await ports.store.currentArtifactId(
+            authorization,
+            envelope,
+            await requestArtifactId(record),
+          ),
+        }
       : { from, to: "failed", step },
   );
   return (await readRequest(envelope, ports)).state;
+}
+
+/** States a run ends by settling: an end may be due for them, or their artifact may need erasing. */
+const SETTLED_STATES: readonly IngestionState[] = [
+  "available",
+  "failed",
+  "superseded",
+  "retired",
+  "deleted",
+];
+
+/**
+ * The step every run ends with: moves each due end (deletion, supersession, retirement) and erases
+ * the bucket object of each artifact tombstoned, the request's own included, so a replay after a
+ * crash between the two erases it again. Answers the request's state after it; never writes `failed`.
+ */
+export async function settleIngestion(
+  envelope: IngestionWorkflowEnvelope,
+  ports: IngestionPorts,
+): Promise<IngestionState> {
+  const record = await readRequest(envelope, ports);
+  if (!SETTLED_STATES.includes(record.state)) return record.state;
+  const authorization = ingestionSystemAuthorization(envelope);
+  const { state, tombstoned } = await ports.store.settle(authorization, envelope);
+  for (const artifactId of tombstoned)
+    await ports.artifacts.erase(authorization, {
+      tenantId: record.tenantId,
+      worldId: record.worldId,
+      timelineId: record.timelineId,
+      partitionId: record.partitionId,
+      spaceId: record.spaceId,
+      artifactId,
+    });
+  return state;
 }
 
 /** Retries after the first attempt of each step (issue decision). */

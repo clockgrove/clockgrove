@@ -145,7 +145,10 @@ export type RuntimeResponseCode =
   | "unsupported_media_type"
   | "source_too_large"
   | "ingestion_request_conflict"
-  | "world_source_limit_reached";
+  | "world_source_limit_reached"
+  | "invalid_ingestion_deletion"
+  | "ingestion_request_not_found"
+  | "ingestion_request_not_deletable";
 
 /**
  * A failure's class, from typed errors and structured driver codes, never exception text. The

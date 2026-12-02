@@ -75,6 +75,8 @@ COMMIT;
 --                   only while they read the space's usage (usage webhooks, 0083)
 --   ingestion       SELECT, INSERT and UPDATE: a request is inserted only by a member holding
 --                   `runtime:world-ingest` and moved only by its world's system principal (0102)
+--   tombstone       SELECT only, under a ceiling holding the class; written only through
+--                   tombstone_ingestion_artifact (artifact tombstones, 0103)
 --   none            nothing; the attack suite proves the runtime role reads and writes nothing
 --                   (inspector_accesses is appended only through record_inspector_access, and
 --                   runtime_operator_actions only through record_runtime_operator_action)
@@ -85,7 +87,7 @@ CREATE TEMP TABLE attack_surface (
     CHECK (runtime_privilege IN (
       'dml', 'append_only', 'insert_update', 'insert_delete', 'journal_append', 'journal_receipt',
       'key_rewrap', 'participant', 'participant_read', 'process', 'operator_read', 'registrar',
-      'ingestion', 'none'
+      'ingestion', 'tombstone', 'none'
     )),
   PRIMARY KEY (schema_name, table_name)
 );
@@ -109,6 +111,8 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'ingestion_requests', 'ingestion'),
   ('clockgrove', 'ingestion_events', 'journal_append'),
   ('clockgrove', 'ingestion_reconcile_picks', 'none'),
+  ('clockgrove', 'ingestion_deletions', 'journal_append'),
+  ('clockgrove', 'artifact_tombstones', 'tombstone'),
   ('clockgrove', 'partition_cognition', 'journal_append'),
   ('clockgrove', 'snapshot_cognition', 'journal_append'),
   ('clockgrove', 'decision_cognition_reads', 'journal_append'),
@@ -334,7 +338,8 @@ BEGIN
         'clockgrove.usage_webhooks', 'clockgrove.usage_budgets', 'clockgrove.usage_tallies',
         'clockgrove.usage_reservations', 'clockgrove.usage_admission_hooks', 'clockgrove.world_modes',
         'clockgrove.world_offers', 'clockgrove.offer_presentations', 'clockgrove.actor_reply_shadow',
-        'clockgrove.ingestion_requests', 'clockgrove.ingestion_events'
+        'clockgrove.ingestion_requests', 'clockgrove.ingestion_events',
+        'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones'
       ) THEN 0 ELSE 1 END;
       IF own_rows <> expected_rows THEN
         RAISE EXCEPTION 'hostile tenant context saw % rows in %', own_rows, table_name;
@@ -4894,6 +4899,170 @@ BEGIN
   GET DIAGNOSTICS affected = ROW_COUNT;
   IF affected <> 1 THEN
     RAISE EXCEPTION 'the freed place was not taken';
+  END IF;
+END;
+$$;
+ROLLBACK;
+
+-- Ingestion end states (0103). Only a request's own requester orders it deleted, while it is
+-- available, citing an allowing decision of its world recorded by the same transaction; the order is
+-- never changed and is read only by the requester and the world's system principal. Every end is a
+-- move of that system principal refused unless it is due, and an `ingestion-source:` artifact is
+-- tombstoned, once, only by that principal and only when no live request cites it.
+BEGIN;
+SELECT pg_temp.act_as('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["conversation"]}');
+INSERT INTO clockgrove.artifact_data_keys (tenant_id, world_id, privacy_class, key_version, kek_id,
+  wrapped_key)
+VALUES ('tenant-a', 'world-a', 'conversation', 1, 'kek-test', decode(repeat('a3', 61), 'hex'));
+INSERT INTO clockgrove.artifact_references (tenant_id, world_id, timeline_id, partition_id, space_id,
+  artifact_id, content_hash, media_type, storage_key, byte_length, privacy_class, retention_class,
+  encryption, data_key_version)
+VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'ingestion-source:a',
+  'sha256:' || repeat('d', 64), 'text/plain',
+  'durable/' || encode(convert_to('tenant-a', 'UTF8'), 'hex') || '/sha256/' || repeat('d', 64), 64,
+  'conversation', 'durable', 'aes-256-gcm-v1', 1);
+DO $$
+DECLARE
+  ceiling text := '{"version":1,"allowedCategories":["public_scene","conversation"]}';
+  system_a text := 'system:world:world-a';
+  r_del text := 'ingestion:' || repeat('a', 64);
+  r_eph text := 'ingestion:' || repeat('b', 64);
+  r_open text := 'ingestion:' || repeat('c', 64);
+  order_sql text := $q$INSERT INTO clockgrove.ingestion_deletions (tenant_id, world_id, timeline_id,
+      request_id, principal_id, privacy_class, command_id, authority_decision_id)
+    VALUES (%L, 'world-a', 'timeline-a', %L, %L, 'conversation', %L, 'authority:' || %4$L)$q$;
+  attempt record;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status) VALUES ('tenant-a', 'world-x', 'ready');
+  INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id) VALUES ('tenant-a', 'world-x', 'timeline-x');
+  INSERT INTO clockgrove.timeline_partitions (tenant_id, world_id, timeline_id, partition_id, space_id)
+  VALUES ('tenant-a', 'world-x', 'timeline-x', 'partition-x', 'space-x');
+  PERFORM pg_temp.ingestion_decide('cmd-xworld', 'world-x', 'timeline-x');
+  PERFORM pg_temp.ingestion_decide('cmd-denied', outcome => 'deny');
+  PERFORM pg_temp.ingestion_decide('cmd-request');
+  PERFORM pg_temp.ingestion_decide('cmd-delete');
+  -- Two requests sharing one artifact: r_del durable, r_eph ephemeral and refreshed by supersession
+  -- (the newer of the two under one client key, so nothing supersedes it); r_open stays requested.
+  EXECUTE pg_temp.ingestion_request_sql(r_del, 'cmd-request');
+  EXECUTE replace(pg_temp.ingestion_request_sql(r_eph, 'cmd-request'), '''durable'', ''none''',
+    '''ephemeral'', ''supersede''');
+  EXECUTE pg_temp.ingestion_request_sql(r_open, 'cmd-request');
+  EXECUTE pg_temp.ingestion_event_sql(r_del, 1, NULL, 'requested', 'cmd-request', 'principal-a');
+  EXECUTE pg_temp.ingestion_event_sql(r_eph, 1, NULL, 'requested', 'cmd-request', 'principal-a');
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-x', ceiling);
+  PERFORM pg_temp.ingestion_decide('cmd-xworld-end', 'world-x', 'timeline-x');
+  PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
+  FOR attempt IN SELECT * FROM (VALUES
+    (2, 'requested', 'policy_validated', ''),
+    (3, 'policy_validated', 'artifact_stored', ', staged_source = NULL, artifact_id = ''ingestion-source:a'''),
+    (4, 'artifact_stored', 'available', ''),
+    (5, 'available', 'deleted', ''), (6, 'available', 'retired', ''), (7, 'available', 'superseded', '')
+  ) AS t (seq, from_state, to_state, extra) LOOP
+    PERFORM pg_temp.ingestion_decide('cmd-' || attempt.to_state);
+    CONTINUE WHEN attempt.seq > 4;
+    EXECUTE pg_temp.ingestion_move_sql(r_del, attempt.to_state, 'cmd-' || attempt.to_state, attempt.extra);
+    EXECUTE pg_temp.ingestion_move_sql(r_eph, attempt.to_state, 'cmd-' || attempt.to_state, attempt.extra);
+    EXECUTE pg_temp.ingestion_event_sql(r_del, attempt.seq, attempt.from_state, attempt.to_state,
+      'cmd-' || attempt.to_state, system_a);
+    EXECUTE pg_temp.ingestion_event_sql(r_eph, attempt.seq, attempt.from_state, attempt.to_state,
+      'cmd-' || attempt.to_state, system_a);
+  END LOOP;
+
+  -- (b) No end is due yet: no deletion order, r_del durable, r_eph not 30 days old and not outdated.
+  FOR attempt IN SELECT * FROM (VALUES (r_del, 'deleted'), (r_del, 'retired'), (r_eph, 'deleted'),
+      (r_eph, 'retired'), (r_eph, 'superseded')) AS t (request, end_state) LOOP
+    PERFORM pg_temp.ingestion_refused(attempt.end_state || ' before it is due',
+      pg_temp.ingestion_move_sql(attempt.request, attempt.end_state, 'cmd-' || attempt.end_state));
+  END LOOP;
+
+  -- (a) Deletion orders by anyone but the requester, of a request not available, or without an
+  -- allowing decision of the request's world recorded by this transaction: refused.
+  FOR attempt IN SELECT * FROM (VALUES
+    ('another principal of the tenant', 'tenant-a', 'principal-later', r_del, 'principal-later', 'cmd-delete'),
+    ('another principal naming the requester', 'tenant-a', 'principal-later', r_del, 'principal-a', 'cmd-delete'),
+    ('a principal of another tenant', 'tenant-a', 'principal-b', r_del, 'principal-b', 'cmd-delete'),
+    ('a session of another tenant', 'tenant-b', 'principal-b', r_del, 'principal-b', 'cmd-delete'),
+    ('the world''s system principal', 'tenant-a', system_a, r_del, system_a, 'cmd-delete'),
+    ('a request still requested', 'tenant-a', 'principal-a', r_open, 'principal-a', 'cmd-delete'),
+    ('a decision of an earlier transaction', 'tenant-a', 'principal-a', r_del, 'principal-a', 'command-a'),
+    ('a decision of another world', 'tenant-a', 'principal-a', r_del, 'principal-a', 'cmd-xworld'),
+    ('a denied decision', 'tenant-a', 'principal-a', r_del, 'principal-a', 'cmd-denied'),
+    ('an unknown decision', 'tenant-a', 'principal-a', r_del, 'principal-a', 'cmd-unrun')
+  ) AS t (label, tenant, principal, request, named, command) LOOP
+    PERFORM pg_temp.act_as(attempt.tenant, attempt.principal, ceiling);
+    PERFORM pg_temp.ingestion_refused('deletion order by ' || attempt.label,
+      format(order_sql, 'tenant-a', attempt.request, attempt.named, attempt.command));
+  END LOOP;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  EXECUTE format(order_sql, 'tenant-a', r_del, 'principal-a', 'cmd-delete');
+  FOR attempt IN SELECT * FROM (VALUES
+    ('order update', 'UPDATE clockgrove.ingestion_deletions SET command_id = command_id'),
+    ('order delete', 'DELETE FROM clockgrove.ingestion_deletions'),
+    ('order truncate', 'TRUNCATE clockgrove.ingestion_deletions'),
+    ('tombstone written directly', format($q$INSERT INTO clockgrove.artifact_tombstones (tenant_id,
+       artifact_id, world_id, privacy_class, request_id, principal_id) VALUES ('tenant-a',
+       'ingestion-source:a', 'world-a', 'conversation', %L, 'principal-a')$q$, r_del)),
+    -- (c) and (d) Only the world's system principal tombstones or asks which end is due.
+    ('requester tombstones', $q$SELECT clockgrove.tombstone_ingestion_artifact('tenant-a', 'ingestion-source:a')$q$)
+  ) AS t (label, statement) LOOP
+    PERFORM pg_temp.ingestion_refused(attempt.label, attempt.statement);
+  END LOOP;
+  IF clockgrove.ingestion_end_due('tenant-a', r_del) IS NOT NULL THEN
+    RAISE EXCEPTION 'the requester was told the end due';
+  END IF;
+
+  -- Reads of the order: the requester and the world's system principal only.
+  FOR attempt IN SELECT * FROM (VALUES ('tenant-a', 'principal-a', 1), ('tenant-a', system_a, 1),
+      ('tenant-a', 'principal-later', 0), ('tenant-a', 'system:world:world-x', 0),
+      ('tenant-b', 'principal-b', 0), ('tenant-b', 'system:world:world-b', 0)
+  ) AS t (tenant, principal, orders) LOOP
+    PERFORM pg_temp.act_as(attempt.tenant, attempt.principal, ceiling);
+    IF (SELECT count(*) FROM clockgrove.ingestion_deletions) <> attempt.orders THEN
+      RAISE EXCEPTION 'deletion orders read as %/%: %', attempt.tenant, attempt.principal,
+        (SELECT count(*) FROM clockgrove.ingestion_deletions);
+    END IF;
+  END LOOP;
+
+  -- Another world's system principal reaches no request, cannot tombstone, and is told no end.
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-x', ceiling);
+  PERFORM pg_temp.ingestion_refused('another world''s system principal deletes',
+    pg_temp.ingestion_move_sql(r_del, 'deleted', 'cmd-xworld-end'), 'no_rows');
+  PERFORM pg_temp.ingestion_refused('another world''s system principal tombstones',
+    $q$SELECT clockgrove.tombstone_ingestion_artifact('tenant-a', 'ingestion-source:a')$q$);
+  IF clockgrove.ingestion_end_due('tenant-a', r_del) IS NOT NULL THEN
+    RAISE EXCEPTION 'another world''s system principal was told the end due';
+  END IF;
+
+  -- The order makes `deleted` due for every request citing the artifact, and that end only. The
+  -- artifact stays live while one of them is available, then is tombstoned once.
+  PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
+  PERFORM pg_temp.ingestion_refused('a non-ingestion artifact tombstoned',
+    $q$SELECT clockgrove.tombstone_ingestion_artifact('tenant-a', 'artifact-a-public')$q$);
+  IF clockgrove.ingestion_end_due('tenant-a', r_del) IS DISTINCT FROM 'deleted'
+     OR clockgrove.ingestion_end_due('tenant-a', r_eph) IS DISTINCT FROM 'deleted'
+     OR clockgrove.tombstone_ingestion_artifact('tenant-a', 'ingestion-source:a') <> 'live' THEN
+    RAISE EXCEPTION 'ordered deletion not due, or artifact not live';
+  END IF;
+  PERFORM pg_temp.ingestion_refused('retired instead of deleted',
+    pg_temp.ingestion_move_sql(r_eph, 'retired', 'cmd-retired'));
+  EXECUTE pg_temp.ingestion_move_sql(r_del, 'deleted', 'cmd-deleted');
+  EXECUTE pg_temp.ingestion_event_sql(r_del, 5, 'available', 'deleted', 'cmd-deleted', system_a);
+  IF clockgrove.tombstone_ingestion_artifact('tenant-a', 'ingestion-source:a') <> 'live' THEN
+    RAISE EXCEPTION 'artifact tombstoned while r_eph is available';
+  END IF;
+  EXECUTE pg_temp.ingestion_move_sql(r_eph, 'deleted', 'cmd-deleted');
+  EXECUTE pg_temp.ingestion_event_sql(r_eph, 5, 'available', 'deleted', 'cmd-deleted', system_a);
+  IF clockgrove.tombstone_ingestion_artifact('tenant-a', 'ingestion-source:a') <> 'tombstoned' THEN
+    RAISE EXCEPTION 'ended sources left their artifact live';
+  END IF;
+  IF clockgrove.tombstone_ingestion_artifact('tenant-a', 'ingestion-source:a') <> 'tombstoned'
+     OR (SELECT count(*) FROM clockgrove.artifact_tombstones) <> 1
+     OR (SELECT array_agg(state ORDER BY request_id) FROM clockgrove.ingestion_requests
+          WHERE request_id IN (r_del, r_eph)) <> ARRAY['deleted', 'deleted']
+     OR (SELECT count(*) FROM clockgrove.ingestion_events
+          WHERE to_state = 'deleted' AND from_state = 'available') <> 2 THEN
+    RAISE EXCEPTION 'deleted sources did not end with one tombstone and their events';
   END IF;
 END;
 $$;

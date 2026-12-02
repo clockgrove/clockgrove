@@ -8,6 +8,7 @@ import {
   NO_PRIVACY_CEILING,
 } from "@clockgrove/application";
 import type {
+  IngestionDeletionRequestInput,
   IngestionRejectionReason,
   IngestionRequestInput,
   IngestionState,
@@ -18,6 +19,29 @@ import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/cont
 import type { InspectorAccessReason, PostgreSqlInspectorAudit } from "@clockgrove/persistence";
 
 import type { AuditedPort } from "./worker.js";
+
+function refusedWith(
+  withAudit: <T>(operation: (audit: PostgreSqlInspectorAudit) => Promise<T>) => Promise<T>,
+) {
+  return (
+    scope: IngestionRequestInput["scope"],
+    principalId: PrincipalId,
+    reasonCode: InspectorAccessReason,
+  ) =>
+    withAudit((audit) =>
+      audit.record(
+        { tenantId: scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+        {
+          worldId: scope.worldId,
+          timelineId: scope.timelineId,
+          spaceId: scope.spaceId,
+          decision: "deny",
+          reasonCode,
+          subject: "ingestion",
+        },
+      ),
+    );
+}
 
 export interface IngestionAccepted {
   readonly requestId: string;
@@ -38,24 +62,12 @@ export function ingestionPort(options: {
   /** The inspector audit over one connection, where a refused caller is recorded. */
   readonly withAudit: <T>(operation: (audit: PostgreSqlInspectorAudit) => Promise<T>) => Promise<T>;
 }): AuditedPort<IngestionRequestInput, IngestionAccepted> {
+  const audited = refusedWith(options.withAudit);
   const refused = (
     input: IngestionRequestInput,
     principalId: PrincipalId,
     reasonCode: InspectorAccessReason,
-  ) =>
-    options.withAudit((audit) =>
-      audit.record(
-        { tenantId: input.scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
-        {
-          worldId: input.scope.worldId,
-          timelineId: input.scope.timelineId,
-          spaceId: input.scope.spaceId,
-          decision: "deny",
-          reasonCode,
-          subject: "ingestion",
-        },
-      ),
-    );
+  ) => audited(input.scope, principalId, reasonCode);
   return {
     inspect: async (input, context) => {
       let record: Awaited<ReturnType<IngestionStore["request"]>>;
@@ -100,6 +112,61 @@ export function ingestionPort(options: {
     // `ingestion`, as the inspector's routes audit theirs, under the requested tenant and scope.
     deny: (input, principalId: PrincipalId, denial) =>
       refused(input, principalId, denial?.reasonCode ?? "authority-mismatch"),
+  };
+}
+
+/**
+ * The deletion route's port: records the requester's order, then starts (or restarts) the request's
+ * Workflow, whose settle step moves it to `deleted` and tombstones its artifact. Refusals are audited
+ * as the request route's are.
+ */
+export function ingestionDeletionPort(options: {
+  readonly withStore: <T>(operation: (store: IngestionStore) => Promise<T>) => Promise<T>;
+  readonly startWorkflow: (envelope: IngestionWorkflowEnvelope) => Promise<void>;
+  readonly withAudit: <T>(operation: (audit: PostgreSqlInspectorAudit) => Promise<T>) => Promise<T>;
+}): AuditedPort<IngestionDeletionRequestInput, IngestionAccepted> {
+  const refused = refusedWith(options.withAudit);
+  return {
+    inspect: async (input, context) => {
+      let record: Awaited<ReturnType<IngestionStore["requestDeletion"]>>;
+      try {
+        record = await options.withStore((store) =>
+          store.requestDeletion(
+            {
+              tenantId: context.tenantId,
+              principalId: context.principalId,
+              privacyCeiling: context.privacyCeiling,
+            },
+            {
+              ...input.scope,
+              requestId: input.requestId,
+              principalId: context.principalId,
+              correlationId: context.correlationId,
+              ...(context.worldMembershipId === undefined
+                ? {}
+                : { membershipId: context.worldMembershipId }),
+              ...(context.personaId === undefined ? {} : { personaId: context.personaId }),
+            },
+          ),
+        );
+      } catch (error) {
+        if (error instanceof IngestionRequestRefusedError)
+          await refused(input.scope, context.principalId, "runtime-grant-missing");
+        throw error;
+      }
+      await options.startWorkflow({
+        version: 1,
+        tenantId: record.tenantId,
+        worldId: record.worldId,
+        timelineId: record.timelineId,
+        spaceId: record.spaceId,
+        requestId: record.requestId,
+        privacyClass: record.privacyClass,
+      });
+      return { requestId: record.requestId, state: record.state };
+    },
+    deny: (input, principalId: PrincipalId, denial) =>
+      refused(input.scope, principalId, denial?.reasonCode ?? "authority-mismatch"),
   };
 }
 

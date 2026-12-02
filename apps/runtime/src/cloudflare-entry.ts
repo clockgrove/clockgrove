@@ -51,6 +51,7 @@ import {
   activationPerceptionSubscribers,
   conversationMessageLimit,
   type EffectIntentMetadata,
+  ingestionArtifactStore,
   PostgreSqlActivations,
   PostgreSqlActorProcesses,
   PostgreSqlArtifactStore,
@@ -73,6 +74,7 @@ import {
   PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
   type R2BucketLike,
+  type R2ObjectEraser,
   type SelfCapabilityResult,
   sessionSelfResults,
   WebCryptoKeyring,
@@ -123,7 +125,7 @@ import {
   HyperdrivePostgreSqlClient,
   withHyperdrivePostgreSqlClient,
 } from "./hyperdrive-postgres.js";
-import { ingestionPort } from "./ingestion.js";
+import { ingestionDeletionPort, ingestionPort } from "./ingestion.js";
 import {
   PostgreSqlCausalInspector,
   PostgreSqlRuntimeOperator,
@@ -225,9 +227,12 @@ export interface IngestionWorkflowBinding {
 }
 
 /**
- * Starts the request's Workflow, or restarts it when its instance already ended: errored, terminated,
- * or complete while the request it ran is still open (a caller asks only for an open request). A run
- * in progress is left alone. `createBatch` skips an ID that already exists.
+ * Starts the request's Workflow, or restarts it when its instance already ended: errored, terminated
+ * or complete, whatever the request's state. Callers ask for open requests (the ingestion route, the
+ * stalled-request sweep) and also for `available`, `failed` and ended ones (the deletion route on
+ * every order and its repeats, the due-end sweep of `reconcileOpenIngestion`), whose run settles the
+ * end that is due; so never restrict a restart to open requests. A run in progress is left alone.
+ * `createBatch` skips an ID that already exists.
  */
 export async function startIngestionWorkflow(
   binding: IngestionWorkflowBinding,
@@ -375,9 +380,17 @@ export interface R2BucketBinding {
     options: { readonly sha256: string; readonly httpMetadata: { readonly contentType: string } },
   ): Promise<unknown>;
   get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
+  delete(key: string): Promise<void>;
 }
 
-/** Only `put` and `get` reach the store: it can neither list nor delete objects. */
+/**
+ * Only `put` and `get` reach the store: it can neither list nor delete objects. Only the ingestion
+ * Workflow's store also gets `workersR2Eraser`, to erase a tombstoned source (0103).
+ */
+export function workersR2Eraser(binding: R2BucketBinding): R2ObjectEraser {
+  return { delete: (key) => binding.delete(key) };
+}
+
 export function workersR2Bucket(binding: R2BucketBinding): R2BucketLike {
   return {
     put: (key, value, options) => binding.put(key, value, options),
@@ -747,7 +760,24 @@ export function composeIngestion(
   >,
 ): RuntimeOwnerBindings["ingestion"] {
   if (env.ARTIFACT_KEYRING === undefined || env.ARTIFACTS_BUCKET === undefined) return undefined;
-  return ingestionPort({
+  return ingestionPort(ingestionOptions(env));
+}
+
+/** A requester's deletion of its source (#544): absent exactly when the request route is. */
+export function composeIngestionDeletion(
+  env: Pick<
+    RuntimeEnvironment,
+    "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS" | "HYPERDRIVE" | "INGESTION_WORKFLOW"
+  >,
+): RuntimeOwnerBindings["ingestionDeletion"] {
+  if (env.ARTIFACT_KEYRING === undefined || env.ARTIFACTS_BUCKET === undefined) return undefined;
+  return ingestionDeletionPort(ingestionOptions(env));
+}
+
+function ingestionOptions(
+  env: Pick<RuntimeEnvironment, "HYPERDRIVE" | "INGESTION_WORKFLOW">,
+): Parameters<typeof ingestionPort>[0] {
+  return {
     withStore: (operation) =>
       withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
         operation(new PostgreSqlIngestionStore(client)),
@@ -759,7 +789,7 @@ export function composeIngestion(
       withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
         operation(new PostgreSqlInspectorAudit(client)),
       ),
-  });
+  };
 }
 
 /** One connection's ingestion store and artifact store, for one Workflow step. */
@@ -767,7 +797,7 @@ export function withIngestionPorts<T>(
   env: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS" | "HYPERDRIVE">,
   operation: (ports: IngestionPorts) => Promise<T>,
 ): Promise<T> {
-  const session = artifactSession(env);
+  const session = artifactSession(env, true);
   if (session === undefined) throw new Error("ingestion requires ARTIFACT_KEYRING");
   return session((client, artifacts) =>
     operation({ store: new PostgreSqlIngestionStore(client), artifacts }),
@@ -878,8 +908,10 @@ export function composeCognition(
 }
 
 /** One PostgreSQL connection with the artifact store under the conversations' keyring. */
+/** `ingestion`: the ingestion Workflow's store, every source a bucket object it may erase (0103). */
 function artifactSession(
   env: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS" | "HYPERDRIVE">,
+  ingestion = false,
 ) {
   const secret = env.ARTIFACT_KEYRING;
   if (secret === undefined) return undefined;
@@ -894,11 +926,17 @@ function artifactSession(
     const loaded = await keyring;
     return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) => {
       const bucket = env.ARTIFACTS_BUCKET;
-      const artifacts = new PostgreSqlArtifactStore(client, {
+      const options = {
         keyring: loaded,
         metrics: analyticsEngineMetrics(env.METRICS),
         ...(bucket === undefined ? {} : { bucket: workersR2Bucket(bucket) }),
-      });
+      };
+      const artifacts = ingestion
+        ? ingestionArtifactStore(client, {
+            ...options,
+            ...(bucket === undefined ? {} : { eraser: workersR2Eraser(bucket) }),
+          })
+        : new PostgreSqlArtifactStore(client, options);
       return operation(client, artifacts);
     });
   };
@@ -1746,6 +1784,7 @@ export default {
     const worldModes = composeWorldModes(env);
     const worldOffers = composeWorldOffers(env);
     const ingestion = composeIngestion(env);
+    const ingestionDeletion = composeIngestionDeletion(env);
     const cognition = composeCognition(env);
     const inspector = <T>(operation: (inspector: PostgreSqlCausalInspector) => Promise<T>) =>
       withHyperdrivePostgreSqlClient(connection, (client) =>
@@ -1816,6 +1855,7 @@ export default {
         ...(worldModes === undefined ? {} : { worldModes }),
         ...(worldOffers === undefined ? {} : { worldOffers }),
         ...(ingestion === undefined ? {} : { ingestion }),
+        ...(ingestionDeletion === undefined ? {} : { ingestionDeletion }),
         ...(cognition === undefined ? {} : { cognition }),
         changeViewedSpace: (request, authorize) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>

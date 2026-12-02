@@ -15,6 +15,15 @@ export interface R2BucketLike {
   get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
 }
 
+/**
+ * The `delete` subset of the Workers R2 binding, kept apart from `R2BucketLike` so the general
+ * artifact store cannot delete objects; only an eraser of tombstoned artifacts is given one.
+ */
+export interface R2ObjectEraser {
+  /** Deletes the object at the key; deleting a missing key is not an error. */
+  delete(key: string): Promise<void>;
+}
+
 export function lowercaseHex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
