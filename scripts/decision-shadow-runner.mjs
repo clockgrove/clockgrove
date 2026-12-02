@@ -107,20 +107,25 @@ function topTwoGaps(subjects) {
  * every utility decision (the margin is the span's largest top-two gap). Classification: the
  * operator's cohort margin when stated, else the pack's declared score-margin, else none.
  * The operator's margins are raw top-two gaps, so they sample through a version-1 declaration;
- * a version-2 pack's novelty rule (no evidence at all) cannot ride in it, so only a version-1
- * pack's novelty condition is carried over. A version-2 pack's own margin is basis points of each
- * decision's best score (`marginBp`).
+ * a version-1 pack's novelty condition rides in it, and a version-2 pack's (no evidence at all)
+ * samples beside it as its own version-2 declaration (`novelty`). A version-2 pack's own margin is
+ * basis points of each decision's best score (`marginBp`).
  */
-function shadowMargins(simulation, margin, cohortMargin) {
+export function shadowMargins(simulation, margin, cohortMargin) {
   const utility = simulation.pack.behaviorPolicy?.utility;
   if (utility === undefined) throw new Error("World needs a utility policy");
   const declared = utility.ambiguity?.conditions.find(
     (condition) => condition.kind === "score-margin",
   );
-  const novelty =
-    utility.ambiguity?.schemaVersion === 1
-      ? utility.ambiguity.conditions.filter((condition) => condition.kind !== "score-margin")
-      : [];
+  const packNovelty = (utility.ambiguity?.conditions ?? []).filter(
+    (condition) => condition.kind !== "score-margin",
+  );
+  const versionOne = utility.ambiguity?.schemaVersion === 1;
+  const novelty = versionOne ? packNovelty : [];
+  const beside =
+    versionOne || packNovelty.length === 0
+      ? {}
+      : { novelty: { schemaVersion: 2, conditions: packNovelty } };
   const packMargin =
     declared === undefined
       ? null
@@ -140,6 +145,7 @@ function shadowMargins(simulation, margin, cohortMargin) {
         schemaVersion: 1,
         conditions: [{ kind: "score-margin", maxMargin: margin }, ...novelty],
       },
+      ...beside,
       cohort,
     };
   if (utility.decisionPoints !== undefined && utility.ambiguity !== undefined)
@@ -158,6 +164,7 @@ function shadowMargins(simulation, margin, cohortMargin) {
       schemaVersion: 1,
       conditions: [{ kind: "score-margin", maxMargin: widest }, ...novelty],
     },
+    ...beside,
     cohort,
   };
 }
@@ -170,7 +177,7 @@ function reportedMargin(margin) {
     : { margin: null, marginBp: margin.maxMarginBp };
 }
 
-function declarations(simulation, alias, margins, maxCalls, spend) {
+export function declarations(simulation, alias, margins, maxCalls, spend) {
   const utility = simulation.pack.behaviorPolicy?.utility;
   if (utility === undefined) throw new Error("World needs a utility policy");
   const raw = (value) => (typeof value === "bigint" ? value : null);
@@ -195,6 +202,7 @@ function declarations(simulation, alias, margins, maxCalls, spend) {
   };
   return {
     ambiguity: margins.ambiguity,
+    ...(margins.novelty === undefined ? {} : { novelty: margins.novelty }),
     cohortMargin: margins.cohort.margin,
     decisionPoints: {
       schemaVersion: 1,

@@ -250,6 +250,41 @@ it("classifies within and outside the pack's declared margin apart from sampling
   });
 });
 
+it("samples a version-2 pack's no-evidence target beside the operator's raw margin", async () => {
+  const { simulate, shadowMargins, declarations } = await import(runnerUrl);
+  const { decisionShadowSkips } = await import(applicationUrl);
+  const simulation = await simulate(fixturePack, BigInt(TEN_DAYS));
+  type Candidate = {
+    score: bigint;
+    excludedReason?: string;
+    action: { targetObjectId?: string };
+    features: { perceived: bigint; remembered: bigint; expectation: bigint };
+  };
+  type Subject = { commandId: string; trace: { candidates: Candidate[] } };
+  const best = (subject: Subject) =>
+    subject.trace.candidates
+      .filter((candidate) => candidate.excludedReason === undefined)
+      .sort((left, right) => (left.score > right.score ? -1 : left.score < right.score ? 1 : 0))[0];
+  // A target chosen unperceived, with evidence (a memory or a belief), so not novel.
+  const believed = (simulation.subjects as Subject[]).find((subject) => {
+    const top = best(subject);
+    return (
+      top?.action.targetObjectId !== undefined &&
+      top.features.perceived === 0n &&
+      (top.features.remembered > 0n || top.features.expectation > 0n)
+    );
+  });
+  if (believed === undefined) throw new Error("expected an unperceived target with evidence");
+  // The same decision with no evidence at all about the chosen target.
+  const unknown = structuredClone(believed);
+  const target = best(unknown)!;
+  target.features = { ...target.features, perceived: 0n, remembered: 0n, expectation: 0n };
+  unknown.commandId = `${believed.commandId}-unknown`;
+  const declared = declarations(simulation, alias, shadowMargins(simulation, 0n), 1, 1);
+  const skips = decisionShadowSkips({ subjects: [believed, unknown], declarations: declared });
+  expect(skips.map((skip: { commandId: string }) => skip.commandId)).toEqual([believed.commandId]);
+});
+
 it("charges an unknown cost against the point's spend budget and reports a shared-budget refusal as over budget", async () => {
   const { simulate } = await import(runnerUrl);
   const { runDecisionShadow, decisionShadowReport } = await import(applicationUrl);

@@ -1669,9 +1669,10 @@ Sampling (which decisions are asked) and cohorts (which count as close calls) ar
 run gives both cohorts:
 
 - **Sampling.** `--margin <gap>` samples decisions whose top-two utility score gap is at most it,
-  through a version-1 (raw gap) ambiguity declaration; a version-1 pack's novelty condition still
-  applies there, a version-2 pack's does not (its no-evidence rule has no version-1 form), and world
-  decision-point scopes and triggers still apply. Without `--margin`, a pack that declares decision points samples exactly as
+  through a version-1 (raw gap) ambiguity declaration. The pack's novelty conditions (an
+  unperceived target) still apply: a version-1 pack's ride in that declaration, and a version-2
+  pack's no-evidence rule, which has no version-1 form, samples beside it as its own version-2
+  declaration. World decision-point scopes and triggers still apply. Without `--margin`, a pack that declares decision points samples exactly as
   they and its ambiguity declaration say. Otherwise the default samples every utility decision with
   two or more eligible candidates (the margin is the span's largest top-two gap). The report's
   `sampling` names the rule (`operator-margin`, `pack-decision-points` or `every-decision`) and margin

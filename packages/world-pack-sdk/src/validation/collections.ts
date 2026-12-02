@@ -342,23 +342,32 @@ export function parseSeedCommands(
 }
 
 /**
- * This engine takes the version-2 ambiguity declaration, whose `score-margin` is `maxMarginBp`
- * (basis points of the best score). The raw `maxMargin` of version 1 grows with the actor's need;
- * the domain still reads it for recorded worlds, but a pack may no longer declare it.
+ * This engine takes the version-2 ambiguity declaration: `unperceived-target` holds only when the
+ * actor has no evidence about the target, and `score-margin` is `maxMarginBp` (basis points of the
+ * best score). The raw `maxMargin` of version 1 grows with the actor's need, and version 1's novelty
+ * rule counts a believed target as novel; the domain still reads version 1 for recorded worlds, but
+ * a pack may declare neither.
  */
-function refuseRawMargin(policy: Rec, loc: string): void {
+function refuseVersionOneAmbiguity(policy: Rec, loc: string): void {
   const utility = policy.utility;
   const ambiguity = isRecord(utility) ? utility.ambiguity : undefined;
-  const conditions = isRecord(ambiguity) ? ambiguity.conditions : undefined;
-  if (!Array.isArray(conditions)) return;
-  conditions.forEach((condition: unknown, index) => {
-    if (isRecord(condition) && Object.hasOwn(condition, "maxMargin"))
-      fail(
-        "INVALID_POLICY",
-        `${loc}#policy.utility.ambiguity.conditions[${index}].maxMargin`,
-        "maxMargin is replaced by maxMarginBp, basis points (0..10000) of the best score, in ambiguity schema version 2",
-      );
-  });
+  if (!isRecord(ambiguity)) return;
+  const conditions = ambiguity.conditions;
+  if (Array.isArray(conditions))
+    conditions.forEach((condition: unknown, index) => {
+      if (isRecord(condition) && Object.hasOwn(condition, "maxMargin"))
+        fail(
+          "INVALID_POLICY",
+          `${loc}#policy.utility.ambiguity.conditions[${index}].maxMargin`,
+          "maxMargin is replaced by maxMarginBp, basis points (0..10000) of the best score, in ambiguity schema version 2",
+        );
+    });
+  if (ambiguity.schemaVersion === 1)
+    fail(
+      "INVALID_POLICY",
+      `${loc}#policy.utility.ambiguity.schemaVersion`,
+      "ambiguity schema version 1 is read only for recorded worlds; a pack declares version 2, where unperceived-target means no evidence at all",
+    );
 }
 
 /** A world behaviour policy resource: `{ type, policy }` validated by the domain. */
@@ -370,7 +379,7 @@ export function parseBehaviorPolicy(
 ): WorldBehaviorPolicy {
   const record = exact(decoded, ["type", "policy"], [], loc, "MALFORMED_RESOURCE");
   if (!isRecord(record.policy)) fail("INVALID_POLICY", `${loc}#policy`, "expected a policy record");
-  refuseRawMargin(record.policy, loc);
+  refuseVersionOneAmbiguity(record.policy, loc);
   const policy = record.policy as unknown as WorldBehaviorPolicy;
   try {
     validateWorldBehaviorPack({

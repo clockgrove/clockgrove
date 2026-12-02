@@ -195,6 +195,12 @@ export type CohortMargin = bigint | Readonly<{ maxMarginBp: number }>;
 export interface DecisionShadowDeclarations {
   /** Samples: the kernel raises a planning request only where one of its conditions holds. */
   readonly ambiguity: AmbiguityDeclaration;
+  /**
+   * Also samples, tried when `ambiguity` raises no request. An operator's raw sampling margin is a
+   * version-1 declaration, which cannot carry a version-2 pack's novelty rule (no evidence at all),
+   * so that rule samples through this one.
+   */
+  readonly novelty?: AmbiguityDeclaration;
   readonly decisionPoints: DecisionPointsDeclaration;
   /**
    * Classifies, apart from sampling: a record is within the margin when its top-two score gap is
@@ -287,7 +293,11 @@ function selectSubject(
     2
   )
     return { kind: "skipped", reason: "single-candidate" };
-  const request = planningRequestFor(subject.trace, declarations.ambiguity, subject.commandId);
+  const request =
+    planningRequestFor(subject.trace, declarations.ambiguity, subject.commandId) ??
+    (declarations.novelty === undefined
+      ? undefined
+      : planningRequestFor(subject.trace, declarations.novelty, subject.commandId));
   if (request === undefined) return { kind: "skipped", reason: "no-ambiguity-condition" };
   const point = matchingDecisionPoint(request, declarations.decisionPoints, subject.archetype);
   if (point !== undefined) return { kind: "sampled", request, point };

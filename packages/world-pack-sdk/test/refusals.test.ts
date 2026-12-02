@@ -625,6 +625,21 @@ describe("world pack refusals", () => {
     expect(result.ok ? "" : result.error.message).toMatch(/maxMargin is replaced by maxMarginBp/);
   });
 
+  it("refuses an ambiguity declaration of version 1, whose novelty rule counts a believed target", async () => {
+    const result = await buildWorldPack(
+      await build((c) => {
+        behaviorPolicy(c).utility = {
+          ambiguity: { schemaVersion: 1, conditions: [{ kind: "unperceived-target" }] },
+        };
+      }),
+      ports,
+    );
+    expect(result).toEqual(
+      refusal("INVALID_POLICY", "manifest.policies[1]#policy.utility.ambiguity.schemaVersion"),
+    );
+    expect(result.ok ? "" : result.error.message).toMatch(/a pack declares version 2/);
+  });
+
   it("states the declared and actual hash of a tampered resource", async () => {
     const source = await build();
     const bytes = source.resources["assets/badge.svg"]!.slice();

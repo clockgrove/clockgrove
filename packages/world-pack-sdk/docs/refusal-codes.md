@@ -45,8 +45,10 @@ declaration is `INVALID_POLICY` at its path. Nothing is dropped to fit a budget.
 A behaviour policy whose utility ambiguity declaration carries the raw `maxMargin` (version 1, issue 523) is
 `INVALID_POLICY` at `manifest.policies[i]#policy.utility.ambiguity.conditions[j].maxMargin`, with a message
 naming its replacement: this engine takes version 2, whose `score-margin` is `maxMarginBp`, basis points
-(0..10000) of the best score ([utility](../../domain/docs/utility.md)). Worlds recorded under version 1
-still replay under it; only a pack may no longer declare it.
+(0..10000) of the best score ([utility](../../domain/docs/utility.md)). A declaration of `schemaVersion: 1`
+without `maxMargin` is `INVALID_POLICY` at `manifest.policies[i]#policy.utility.ambiguity.schemaVersion`:
+version 1's `unperceived-target` counts a believed target as novel. Worlds recorded under version 1
+still replay under it in the kernel; only a pack may no longer declare it.
 
 Seed commands that offer unbacked material or create an object with positive resource inventory
 are `INVALID_SEED_COMMAND` at `manifest.seedCommands[i].payload`. Initial inventory belongs in
