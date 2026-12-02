@@ -2219,9 +2219,7 @@ export class RuntimeWorker {
       } catch (error) {
         // A well-formed request over a bound has its own typed refusal; any other is invalid.
         return (
-          route.decodeRefusal?.(error) ??
-          route.refuse(error) ??
-          refusal(note, route.invalid, 400)
+          route.decodeRefusal?.(error) ?? route.refuse(error) ?? refusal(note, route.invalid, 400)
         );
       }
       note.ids = route.ids(input);
