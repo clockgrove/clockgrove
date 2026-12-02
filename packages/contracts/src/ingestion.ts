@@ -41,6 +41,7 @@ export const INGESTION_STATES = [
 ] as const;
 export const INGESTION_STEPS = ["policy", "store", "publish"] as const;
 export const INGESTION_REJECTION_REASONS = [
+  "ingest_grant_not_held",
   "privacy_class_not_granted",
   "authority_mode_not_granted",
   "target_scope_not_readable",
@@ -50,6 +51,11 @@ export const INGESTION_RETENTIONS = ["durable", "ephemeral"] as const;
 export const INGESTION_REFRESH_POLICIES = ["none", "supersede"] as const;
 /** 20 MiB of decoded source bytes. */
 export const INGESTION_MAX_SOURCE_BYTES = 20_971_520;
+/**
+ * The largest request body the route reads: the base64 of a 20 MiB source plus 64 KiB for the rest of
+ * the JSON envelope (every other field is bounded far below that).
+ */
+export const INGESTION_MAX_REQUEST_BYTES = Math.ceil(INGESTION_MAX_SOURCE_BYTES / 3) * 4 + 65_536;
 export const INGESTION_MAX_LIVE_SOURCES_PER_WORLD = 1_000;
 export const INGESTION_MAX_TARGET_SPACES = 16;
 export const INGESTION_MAX_CLIENT_KEY_LENGTH = 128;
@@ -124,6 +130,9 @@ export function decodeIngestionRequest(value: unknown): IngestionRequestInput {
   const privacyClass = decodePrivacyCategory(input.privacyClass, `${path}.privacyClass`);
   if (privacyClass === "credential")
     throw new ContractDecodeError(`${path}.privacyClass`, "credential sources are refused");
+  // The artifact store keeps public_scene bytes unencrypted; every ingested source is sealed.
+  if (privacyClass === "public_scene")
+    throw new ContractDecodeError(`${path}.privacyClass`, "public_scene sources are refused");
   if (typeof input.clientRequestKey !== "string" || !CLIENT_KEY.test(input.clientRequestKey))
     throw new ContractDecodeError(`${path}.clientRequestKey`, "expected 1-128 of [A-Za-z0-9._:-]");
   const source = decodeSource(input.source, `${path}.source`);

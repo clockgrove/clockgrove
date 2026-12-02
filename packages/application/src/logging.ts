@@ -46,6 +46,7 @@ export type RuntimeLogEvent =
   | "world_reactions_publication_failed"
   | "world_provisioning_reconcile_failed"
   | "world_catch_up_reconcile_failed"
+  | "ingestion_reconcile_failed"
   // The scheduled snapshot sweep: a partition whose replay does not reproduce its live state, and
   // any other failure of one partition's verification or snapshot.
   | "partition_replay_verification_failed"

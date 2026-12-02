@@ -14,7 +14,7 @@ import {
   type WorldGenesisPort,
   type WorldProvisioningPorts,
 } from "@clockgrove/application";
-import type { IngestionStep, RunId } from "@clockgrove/contracts";
+import type { IngestionState, IngestionStep, RunId } from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/kernel";
 import { createSimulatorPackPorts, seedGenesis } from "@clockgrove/simulator";
 import {
@@ -70,7 +70,7 @@ export class IngestionWorkflow {
     envelope: IngestionWorkflowEnvelope,
     ports: IngestionPorts,
     step: IngestionStep,
-  ): Promise<void> {
+  ): Promise<IngestionState> {
     return failIngestion(envelope, ports, step);
   }
 }

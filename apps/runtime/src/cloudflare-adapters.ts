@@ -3134,10 +3134,13 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
           }),
         );
       } catch {
-        await step.do(`ingestion-fail-${next}-v1`, () =>
+        // `failed` when the step's attempts are spent; a later state when the last attempt committed
+        // but its reply was lost, and the run carries on from it. If this write cannot be made either,
+        // the instance errors with the request open, and the scheduled sweep restarts it.
+        const after = await step.do(`ingestion-fail-${next}-v1-${index}`, () =>
           withIngestionPorts(this.env, (ports) => workflow.fail(envelope, ports, next)),
         );
-        return { version: 1, state: "failed" } as const;
+        if (ingestionStepFor(after) === undefined) return { version: 1, state: after } as const;
       }
     }
   }

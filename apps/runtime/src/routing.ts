@@ -45,9 +45,15 @@ export async function stableWorkflowInstanceId(workflow: string, runId: RunId): 
   return `v1-${workflow}-${await sha256Hex(frame(WORKFLOW_VERSION, workflow, runId))}`;
 }
 
-/** One Workflow instance per ingestion request; request IDs are not run IDs. */
-export async function ingestionWorkflowInstanceId(requestId: string): Promise<string> {
-  return `v1-IngestionWorkflow-${await sha256Hex(frame(WORKFLOW_VERSION, "IngestionWorkflow", "request", requestId))}`;
+/**
+ * One Workflow instance per ingestion request. A request is keyed by tenant and request ID (its ID
+ * hashes no tenant), so the tenant is framed in too; request IDs are not run IDs.
+ */
+export async function ingestionWorkflowInstanceId(
+  tenantId: string,
+  requestId: string,
+): Promise<string> {
+  return `v1-IngestionWorkflow-${await sha256Hex(frame(WORKFLOW_VERSION, "IngestionWorkflow", "request", tenantId, requestId))}`;
 }
 
 function frame(...parts: readonly string[]): string {

@@ -220,6 +220,54 @@ export interface IngestionWorkflowBinding {
   createBatch(
     inputs: readonly { readonly id: string; readonly params: IngestionWorkflowEnvelope }[],
   ): Promise<readonly unknown[]>;
+  get(id: string): Promise<LifecycleWorkflowInstance>;
+}
+
+/**
+ * Starts the request's Workflow, or restarts it when its instance already ended: errored, terminated,
+ * or complete while the request it ran is still open (a caller asks only for an open request). A run
+ * in progress is left alone. `createBatch` skips an ID that already exists.
+ */
+export async function startIngestionWorkflow(
+  binding: IngestionWorkflowBinding,
+  envelope: IngestionWorkflowEnvelope,
+): Promise<string> {
+  const id = await ingestionWorkflowInstanceId(envelope.tenantId, envelope.requestId);
+  await binding.createBatch([{ id, params: envelope }]);
+  const instance = await binding.get(id);
+  const execution = await instance.status();
+  if (["errored", "terminated", "complete"].includes(execution.status)) await instance.restart();
+  return id;
+}
+
+/** The scheduled sweep: restarts the Workflow of each request no step has moved for 15 minutes. */
+export async function reconcileOpenIngestion(env: RuntimeEnvironment) {
+  const open = await withHyperdrivePostgreSqlClient(
+    env.HYPERDRIVE?.connectionString ?? "",
+    (client) => new PostgreSqlIngestionStore(client).openRequests(PROVISIONING_RECONCILE_LIMIT),
+  );
+  const counts = { reconciled: 0, caseFailures: 0 };
+  const logger = runtimeLogger(env);
+  for (const envelope of open) {
+    try {
+      await startIngestionWorkflow(env.INGESTION_WORKFLOW, envelope);
+      counts.reconciled += 1;
+    } catch (error) {
+      counts.caseFailures += 1;
+      logWorkflowReconcileFailure(
+        logger,
+        "ingestion_reconcile_failed",
+        {
+          tenantId: envelope.tenantId,
+          worldId: envelope.worldId,
+          timelineId: envelope.timelineId,
+          spaceId: envelope.spaceId,
+        },
+        queueFailureClass(error),
+      );
+    }
+  }
+  return counts;
 }
 export interface LifecycleWorkflowInstance {
   status(): Promise<{
@@ -686,8 +734,10 @@ export function composeWorldModes(
 }
 
 /**
- * Ingestion requests (#544) under the conversations' keyring, which seals the stored source. Absent
- * without it, so the route fails closed as `inspector_unavailable`.
+ * Ingestion requests (#544) under the conversations' keyring, which seals the stored source, and the
+ * artifact bucket, which holds a sealed source over the inline limit (128 KiB). Absent without
+ * either, so the route fails closed as `inspector_unavailable` rather than accepting a source its
+ * store step cannot keep.
  */
 export function composeIngestion(
   env: Pick<
@@ -695,17 +745,14 @@ export function composeIngestion(
     "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS" | "HYPERDRIVE" | "INGESTION_WORKFLOW"
   >,
 ): RuntimeOwnerBindings["ingestion"] {
-  if (env.ARTIFACT_KEYRING === undefined) return undefined;
+  if (env.ARTIFACT_KEYRING === undefined || env.ARTIFACTS_BUCKET === undefined) return undefined;
   return ingestionPort({
     withStore: (operation) =>
       withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
         operation(new PostgreSqlIngestionStore(client)),
       ),
     startWorkflow: async (envelope) => {
-      // Native createBatch is idempotent for existing IDs.
-      await env.INGESTION_WORKFLOW.createBatch([
-        { id: await ingestionWorkflowInstanceId(envelope.requestId), params: envelope },
-      ]);
+      await startIngestionWorkflow(env.INGESTION_WORKFLOW, envelope);
     },
   });
 }
@@ -2023,24 +2070,28 @@ export default {
     if (controller.cron === runtimeBindingManifest.crons.snapshots)
       return { snapshots: await sweepPartitionSnapshots(env) };
     // Independent recoveries: one failing does not stop the others.
-    const [reactions, provisioning, catchUp, research, usageWebhooks] = await Promise.allSettled([
-      processWorldReactionDispatches(env),
-      reconcileOpenWorldProvisioning(env),
-      reconcileOpenWorldCatchUp(env),
-      composeRuntime(env).research?.sweep(),
-      deliverUsageWebhooks(env),
-    ]);
+    const [reactions, provisioning, catchUp, research, usageWebhooks, ingestion] =
+      await Promise.allSettled([
+        processWorldReactionDispatches(env),
+        reconcileOpenWorldProvisioning(env),
+        reconcileOpenWorldCatchUp(env),
+        composeRuntime(env).research?.sweep(),
+        deliverUsageWebhooks(env),
+        reconcileOpenIngestion(env),
+      ]);
     if (reactions.status === "rejected") throw reactions.reason;
     if (provisioning.status === "rejected") throw provisioning.reason;
     if (catchUp.status === "rejected") throw catchUp.reason;
     if (research.status === "rejected") throw research.reason;
     if (usageWebhooks.status === "rejected") throw usageWebhooks.reason;
+    if (ingestion.status === "rejected") throw ingestion.reason;
     return {
       reactions: reactions.value,
       provisioning: provisioning.value,
       catchUp: catchUp.value,
       research: research.value,
       usageWebhooks: usageWebhooks.value,
+      ingestion: ingestion.value,
     };
   },
 };

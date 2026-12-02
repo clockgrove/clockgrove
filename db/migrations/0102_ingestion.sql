@@ -32,8 +32,9 @@ CREATE TABLE clockgrove.ingestion_requests (
   source_sha256 text NOT NULL CHECK (source_sha256 ~ '^[0-9a-f]{64}$'),
   media_type text NOT NULL CHECK (media_type IN ('text/plain', 'text/markdown', 'application/pdf')),
   byte_length integer NOT NULL CHECK (byte_length BETWEEN 1 AND 20971520),
+  -- Never public_scene: the artifact store keeps that class unencrypted, and a source is sealed.
   privacy_class text NOT NULL
-    CHECK (privacy_class IN ('public_scene', 'private_cognition', 'conversation', 'operator_evidence')),
+    CHECK (privacy_class IN ('private_cognition', 'conversation', 'operator_evidence')),
   authority_mode text NOT NULL CHECK (authority_mode IN ('unverified-artifact', 'participant-testimony',
     'actor-directed-message', 'creator-reference', 'trusted-external-observation')),
   target_space_ids text[] NOT NULL CHECK (clockgrove.ingestion_target_spaces_valid(target_space_ids)),
@@ -44,7 +45,7 @@ CREATE TABLE clockgrove.ingestion_requests (
   state text NOT NULL CHECK (state IN ('requested', 'policy_validated', 'artifact_stored', 'available',
     'rejected', 'failed', 'superseded', 'retired', 'deleted')),
   failed_step text CHECK (failed_step IN ('policy', 'store', 'publish')),
-  rejection_reason text CHECK (rejection_reason IN ('privacy_class_not_granted',
+  rejection_reason text CHECK (rejection_reason IN ('ingest_grant_not_held', 'privacy_class_not_granted',
     'authority_mode_not_granted', 'target_scope_not_readable', 'world_source_limit_reached')),
   artifact_id text,
   staged_source bytea,
@@ -78,6 +79,16 @@ CREATE TABLE clockgrove.ingestion_requests (
 CREATE INDEX ingestion_requests_live ON clockgrove.ingestion_requests (tenant_id, world_id)
   WHERE state IN ('policy_validated', 'artifact_stored', 'available');
 
+-- The requests citing an artifact. Requests of different principals in one scope share an artifact
+-- when their bytes, media type and retention match, so deleting a source (part 2) tombstones the
+-- artifact and moves every live request found here to `deleted`, keeping each one's history and hash.
+CREATE INDEX ingestion_requests_artifact ON clockgrove.ingestion_requests (tenant_id, artifact_id)
+  WHERE artifact_id IS NOT NULL;
+
+-- Requests no step has moved for a while: candidates for the scheduled restart of their Workflow.
+CREATE INDEX ingestion_requests_open ON clockgrove.ingestion_requests (updated_at)
+  WHERE state IN ('requested', 'policy_validated', 'artifact_stored');
+
 -- One row per state a request entered, never changed.
 CREATE TABLE clockgrove.ingestion_events (
   tenant_id text NOT NULL,
@@ -93,7 +104,8 @@ CREATE TABLE clockgrove.ingestion_events (
   command_id text NOT NULL CHECK (octet_length(command_id) BETWEEN 1 AND 1024),
   authority_decision_id text NOT NULL,
   step text CHECK (step IN ('policy', 'store', 'publish')),
-  reason text CHECK (reason IN ('privacy_class_not_granted', 'authority_mode_not_granted',
+  reason text CHECK (reason IN ('ingest_grant_not_held', 'privacy_class_not_granted',
+    'authority_mode_not_granted',
     'target_scope_not_readable', 'world_source_limit_reached')),
   privacy_class text NOT NULL,
   recorded_at timestamptz NOT NULL DEFAULT statement_timestamp(),
@@ -123,6 +135,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, clockgrove AS
       SELECT 1 FROM clockgrove.world_memberships m
        WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = s
          AND m.principal_id = p AND m.revoked_at IS NULL
+         AND m.committed_at <= statement_timestamp()
          AND 'runtime:world-ingest' = ANY(m.grants)
          AND NOT ('actor' = ANY(m.roles))),
     false)
@@ -132,8 +145,11 @@ GRANT EXECUTE ON FUNCTION clockgrove.ingestion_requester_admitted(text, text, te
   TO clockgrove_runtime;
 
 -- Why the request may not be validated, or NULL when it may, from the requester's memberships as they
--- are now. Only the request's world system principal, under a ceiling holding the request's class,
--- asks. A membership's ceiling must be a category array holding the class. The world's live sources
+-- are now (live and committed, as every reader of world_memberships counts them). Only the request's
+-- world system principal, under a ceiling holding the request's class, asks. The requester must still
+-- hold `runtime:world-ingest` in the request's scope, as at insert, so a grant withdrawn before the
+-- policy step (or before a stalled request is restarted) rejects it. A membership's ceiling must be a
+-- category array holding the class. The world's live sources
 -- are counted under a per-world lock, so two validations cannot both take the last place.
 CREATE FUNCTION clockgrove.ingestion_policy_refusal(t text, r text) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, clockgrove AS $$
@@ -149,8 +165,12 @@ BEGIN
   END IF;
   SELECT * INTO m FROM clockgrove.world_memberships AS x
    WHERE x.tenant_id = t AND x.world_id = q.world_id AND x.timeline_id = q.timeline_id
-     AND x.space_id = q.space_id AND x.principal_id = q.principal_id AND x.revoked_at IS NULL;
-  IF NOT FOUND OR jsonb_typeof(m.privacy_ceiling->'allowedCategories') IS DISTINCT FROM 'array'
+     AND x.space_id = q.space_id AND x.principal_id = q.principal_id AND x.revoked_at IS NULL
+     AND x.committed_at <= statement_timestamp();
+  IF NOT FOUND OR NOT ('runtime:world-ingest' = ANY(m.grants)) OR 'actor' = ANY(m.roles) THEN
+    RETURN 'ingest_grant_not_held';
+  END IF;
+  IF jsonb_typeof(m.privacy_ceiling->'allowedCategories') IS DISTINCT FROM 'array'
      OR NOT (m.privacy_ceiling->'allowedCategories' ? q.privacy_class) THEN
     RETURN 'privacy_class_not_granted';
   END IF;
@@ -164,7 +184,7 @@ BEGIN
        SELECT 1 FROM clockgrove.world_memberships AS x
         WHERE x.tenant_id = t AND x.world_id = q.world_id AND x.timeline_id = q.timeline_id
           AND x.space_id = target.space_id AND x.principal_id = q.principal_id
-          AND x.revoked_at IS NULL
+          AND x.revoked_at IS NULL AND x.committed_at <= statement_timestamp()
           AND jsonb_typeof(x.privacy_ceiling->'allowedCategories') = 'array'
           AND x.privacy_ceiling->'allowedCategories' ? q.privacy_class)
   ) THEN
@@ -182,6 +202,23 @@ END;
 $$;
 REVOKE ALL ON FUNCTION clockgrove.ingestion_policy_refusal(text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.ingestion_policy_refusal(text, text) TO clockgrove_runtime;
+
+-- Requests whose state has not moved for 15 minutes, oldest first: the scheduled sweep restarts their
+-- Workflows, so a request whose launch was lost or whose run stopped short still reaches a terminal
+-- state without another client request. A run in progress is not restarted (the sweep reads its status).
+CREATE FUNCTION clockgrove.open_ingestion_requests(p_limit integer)
+RETURNS TABLE (tenant_id text, world_id text, timeline_id text, space_id text, request_id text,
+  privacy_class text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+  SELECT r.tenant_id, r.world_id, r.timeline_id, r.space_id, r.request_id, r.privacy_class
+    FROM clockgrove.ingestion_requests AS r
+   WHERE r.state IN ('requested', 'policy_validated', 'artifact_stored')
+     AND r.updated_at < statement_timestamp() - interval '15 minutes'
+   ORDER BY r.updated_at, r.tenant_id, r.request_id
+   LIMIT greatest(p_limit, 0)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.open_ingestion_requests(integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.open_ingestion_requests(integer) TO clockgrove_runtime;
 
 -- A request's identity and bytes never change; it moves only along the lifecycle's edges, and into
 -- policy_validated only when its policy holds.

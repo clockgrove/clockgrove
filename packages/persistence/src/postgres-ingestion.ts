@@ -8,6 +8,7 @@ import type {
   RuntimeAuthorizationContext,
 } from "@clockgrove/application";
 import {
+  decodeIngestionWorkflowEnvelope,
   IngestionRequestConflictError,
   IngestionRequestRefusedError,
   mintAuthorityDecisionId,
@@ -27,6 +28,7 @@ import {
   INGESTION_STEPS,
   type IngestionState,
   type PrincipalId,
+  type PrivacyCategory,
 } from "@clockgrove/contracts";
 
 import type { PostgreSqlClient } from "./postgres-transaction.js";
@@ -34,6 +36,22 @@ import { withClientTransaction } from "./postgres-transaction.js";
 import { sha256Hex } from "./r2-bucket.js";
 
 type Row = Readonly<Record<string, unknown>>;
+
+/** The requester's authorization with the declared class added to its ceiling. */
+function admitDeclaredClass(
+  authorization: RuntimeAuthorizationContext,
+  privacyClass: PrivacyCategory,
+): RuntimeAuthorizationContext {
+  const allowed = authorization.privacyCeiling.allowedCategories;
+  if (allowed.includes(privacyClass)) return authorization;
+  return {
+    ...authorization,
+    privacyCeiling: {
+      ...authorization.privacyCeiling,
+      allowedCategories: [...allowed, privacyClass],
+    },
+  };
+}
 
 const REQUEST_COLUMNS = `request_id, tenant_id, world_id, timeline_id, space_id, partition_id,
   target_space_ids, principal_id, source_sha256, media_type, byte_length, privacy_class,
@@ -186,8 +204,14 @@ export class PostgreSqlIngestionStore implements IngestionStore {
         throw new IngestionRequestConflictError(input.requestId);
       return { record: decodeRequest(row), created: false };
     };
+    // The request is recorded at its declared class even when that class is outside the requester's
+    // ceiling, so the policy step rejects it as `privacy_class_not_granted` (from the requester's
+    // membership, not this session) rather than the door refusing it unrecorded. The session's
+    // ceiling gains only that class, only for this write and the read of the requester's own row;
+    // the decision records the requester's real ceiling.
+    const writer = admitDeclaredClass(authorization, input.privacyClass);
     try {
-      return await this.transaction(authorization, async () => {
+      return await this.transaction(writer, async () => {
         const existing = await this.readRow(input.tenantId, input.requestId);
         if (existing !== undefined) return repeat(existing);
         const partition = await this.client.query(
@@ -280,8 +304,30 @@ export class PostgreSqlIngestionStore implements IngestionStore {
     }
     // A concurrent identical request committed between the read and the insert.
     return repeat(
-      await this.transaction(authorization, () => this.readRow(input.tenantId, input.requestId)),
+      await this.transaction(writer, () => this.readRow(input.tenantId, input.requestId)),
     );
+  }
+
+  /** Envelopes of requests no step has moved for 15 minutes, oldest first, at most `limit`. */
+  async openRequests(limit: number): Promise<readonly IngestionWorkflowEnvelope[]> {
+    return withClientTransaction(this.client, {}, async () => {
+      const result = await this.client.query(
+        "SELECT * FROM clockgrove.open_ingestion_requests($1)",
+        [limit],
+      );
+      return result.rows.map((value) => {
+        const row = value as Row;
+        return decodeIngestionWorkflowEnvelope({
+          version: 1,
+          tenantId: row.tenant_id,
+          worldId: row.world_id,
+          timelineId: row.timeline_id,
+          spaceId: row.space_id,
+          requestId: row.request_id,
+          privacyClass: row.privacy_class,
+        });
+      });
+    });
   }
 
   async read(

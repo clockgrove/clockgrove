@@ -114,20 +114,27 @@ export async function ingestionRequestId(input: {
   return `ingestion:${await ingestionSourceSha256(utf8.encode(framed))}`;
 }
 
-/** One artifact per source bytes and scope, so a retried store step puts the same artifact. */
+/**
+ * One artifact per source bytes, scope and stored metadata, so a retried store step puts the same
+ * artifact and every request it serves agrees with the artifact's immutable media type and retention.
+ */
 export async function ingestionArtifactId(input: {
   readonly sourceSha256Hex: string;
   readonly worldId: WorldId;
   readonly timelineId: TimelineId;
   readonly spaceId: SpaceId;
   readonly privacyClass: PrivacyCategory;
+  readonly mediaType: IngestionMediaType;
+  readonly retention: IngestionRetention;
 }): Promise<ArtifactId> {
   const framed = frame([
-    "clockgrove-ingestion-artifact-v1",
+    "clockgrove-ingestion-artifact-v2",
     input.worldId,
     input.timelineId,
     input.spaceId,
     input.privacyClass,
+    input.mediaType,
+    input.retention,
   ]);
   const scopeHash = await ingestionSourceSha256(utf8.encode(framed));
   return `ingestion-source:${input.sourceSha256Hex}:${scopeHash.slice(0, 32)}` as ArtifactId;
@@ -354,6 +361,8 @@ async function storeSource(
     timelineId: record.timelineId,
     spaceId: record.spaceId,
     privacyClass: record.privacyClass,
+    mediaType: record.mediaType,
+    retention: record.retention,
   });
   const ref = await ports.artifacts.put(authorization, {
     tenantId: record.tenantId,
@@ -370,17 +379,22 @@ async function storeSource(
   return ref.artifactId;
 }
 
-/** Records `failed` with the step named; no-op when the request already moved past it. */
+/**
+ * Records `failed` with the step named and answers the request's state after it. When the request
+ * already moved past the step (the last attempt committed but its reply was lost), nothing is written
+ * and the state it holds is answered, so the caller can carry on from it.
+ */
 export async function failIngestion(
   envelope: IngestionWorkflowEnvelope,
   ports: IngestionPorts,
   step: IngestionStep,
-): Promise<void> {
+): Promise<IngestionState> {
   const authorization = ingestionSystemAuthorization(envelope);
-  const record = await ports.store.read(authorization, envelope);
+  const record = await readRequest(envelope, ports);
   const from = STEP_STATE[step];
-  if (record?.state !== from) return;
+  if (record.state !== from) return record.state;
   await ports.store.transition(authorization, envelope, { from, to: "failed", step });
+  return (await readRequest(envelope, ports)).state;
 }
 
 /** Retries after the first attempt of each step (issue decision). */
@@ -419,8 +433,10 @@ export async function runIngestionWorkflow(
       failures += 1;
       if (failures > INGESTION_STEP_RETRIES) {
         if (step === undefined) throw error;
-        await failIngestion(envelope, ports, step);
-        return "failed";
+        const state = await failIngestion(envelope, ports, step);
+        // The last attempt moved the request on before failing to answer: carry on from there.
+        if (ingestionStepFor(state) === undefined) return state;
+        continue;
       }
       await sleep(INGESTION_RETRY_BASE_DELAY_MS * 2 ** (failures - 1));
     }

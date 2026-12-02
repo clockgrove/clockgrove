@@ -1033,6 +1033,7 @@ removed or changes meaning, so queries can tell record shapes apart. Filter Work
 | `perception_pass_failed` | the post-commit perception pass, per failed pass over a partition | `tenantId`, `worldId`, `timelineId`, failure class; the cursor stays and the next pass records the gap |
 | `world_provisioning_reconcile_failed` | the cron provisioning reconcile, per failed case | `tenantId`, `runId`, failure class, `disposition: retried-by-cron` |
 | `world_catch_up_reconcile_failed` | the cron catch-up reconcile, per failed case | scope, `runId`, failure class, `disposition: retried-by-cron` |
+| `ingestion_reconcile_failed` | the cron ingestion sweep, per stalled request whose Workflow could not be started or restarted | scope, failure class, `disposition: retried-by-cron` |
 | `partition_replay_verification_failed` | the cron snapshot sweep, per mismatch or typed integrity error | `tenantId`, `worldId`, `timelineId`, `partitionId`; `failureClass: integrity`, `integrityCheck`, `disposition: reported-not-repaired`, error for a typed error |
 | `partition_snapshot_failed` | the cron snapshot sweep, per partition that failed otherwise | `tenantId`, `worldId`, `timelineId`, `partitionId`; failure class, `disposition: retried-by-cron` |
 | `capability_adapter_called` | `runBoundedCapabilityFixture` (testkit), per model or tool call, and `ScriptedMcpTransport` (testkit), per MCP discovery or invocation, when given a logger | `runId`, `port`, `step`, `outcome` |
@@ -1269,9 +1270,18 @@ Before readiness, authenticated tenant members receive `409 world_not_ready` fro
 checks precede readiness disclosure. Unauthenticated callers and tenant outsiders cannot use that
 response to discover world state.
 
-The remaining six Workflow classes preserve their shell-only deterministic identity behavior:
-`WorldPackUpgradeWorkflow`, `IngestionWorkflow`, `ConsolidationWorkflow`, `AuthoringWorkflow`,
-`AgentJobWorkflow` and `TransferRecoveryWorkflow`. Their later domain jobs are not implemented.
+`IngestionWorkflow` runs a source ingestion request's steps (policy, store, publish) as
+`docs/protocols/context-ingestion.md` describes. The route starts it through the `INGESTION_WORKFLOW`
+binding's `createBatch([{ id, params }])` with the instance ID
+`v1-IngestionWorkflow-<sha256(frame("clockgrove-workflow-v1", "IngestionWorkflow", "request", tenantId, requestId))>`
+and the envelope `{version: 1, tenantId, worldId, timelineId, spaceId, requestId, privacyClass}`.
+When that instance already exists and is `errored`, `terminated` or `complete` while its request is
+still open, it calls `get(id)` and `restart()`. The cron sweep (`reconcileOpenIngestion`) does the
+same for each request no step has moved for 15 minutes, 25 a run.
+
+The remaining five Workflow classes preserve their shell-only deterministic identity behavior:
+`WorldPackUpgradeWorkflow`, `ConsolidationWorkflow`, `AuthoringWorkflow`, `AgentJobWorkflow` and
+`TransferRecoveryWorkflow`. Their later domain jobs are not implemented.
 
 Finite native-local Workflow/PostgreSQL tests use production adapters and disposable resources to
 check canonical recovery, counts and hashes. They establish local implementation evidence only;

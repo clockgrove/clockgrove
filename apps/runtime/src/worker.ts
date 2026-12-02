@@ -87,6 +87,7 @@ import {
   type FlashbackMarksRequest,
   type FollowDisposition,
   type GraphTraversal,
+  INGESTION_MAX_REQUEST_BYTES,
   type InfluenceRequest,
   IngestionMediaTypeError,
   type IngestionRequestInput,
@@ -486,6 +487,36 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   source_too_large: "refused",
   ingestion_request_conflict: "conflict",
 };
+
+/**
+ * The request body as UTF-8 text, or undefined when it is longer than `max` bytes: a declared
+ * Content-Length over the bound is refused unread, and a streamed body stops being read at the bound.
+ */
+async function readBoundedText(request: Request, max: number): Promise<string | undefined> {
+  const declared = Number(request.headers.get("content-length") ?? Number.NaN);
+  if (Number.isFinite(declared) && declared > max) return undefined;
+  if (request.body === null) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.byteLength;
+    if (length > max) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
 
 /** The logged IDs of a traversal entry: its scope, and its command when it starts from one. */
 function entryLogIds(input: CausalEntryInput): RuntimeLogIds {
@@ -2092,6 +2123,9 @@ export class RuntimeWorker {
           : error instanceof IngestionSourceTooLargeError
             ? refusal(note, "source_too_large", 413)
             : undefined,
+      // Bounded before the body is buffered or parsed, and before the grant is checked.
+      maxBodyBytes: INGESTION_MAX_REQUEST_BYTES,
+      tooLarge: () => refusal(note, "source_too_large", 413),
       port: this.bindings.ingestion,
       grant: WORLD_INGEST_GRANT,
       seed: () => crypto.randomUUID(),
@@ -2126,6 +2160,9 @@ export class RuntimeWorker {
       readonly invalid: RuntimeResponseCode;
       /** A decode error answered by its own code instead of `invalid`. */
       readonly decodeRefusal?: (error: unknown) => Response | undefined;
+      /** The most body bytes read; a larger body is answered by `tooLarge` unparsed. */
+      readonly maxBodyBytes?: number;
+      readonly tooLarge?: () => Response;
       readonly port: AuditedPort<I, O> | undefined;
       readonly grant: string;
       /** The ID the request's trusted metadata derives from. */
@@ -2141,7 +2178,14 @@ export class RuntimeWorker {
       const identified = await this.authenticator.identify(request.clone());
       let input: I;
       try {
-        input = route.decode(await request.json());
+        let body: unknown;
+        if (route.maxBodyBytes === undefined) body = await request.json();
+        else {
+          const text = await readBoundedText(request, route.maxBodyBytes);
+          if (text === undefined) return route.tooLarge?.() ?? refusal(note, route.invalid, 413);
+          body = JSON.parse(text);
+        }
+        input = route.decode(body);
       } catch (error) {
         // A well-formed request over a bound has its own typed refusal; any other is invalid.
         return (

@@ -4518,7 +4518,7 @@ $f$;
 
 -- The INSERT of a request row staging the bytes 'source', as a statement.
 CREATE FUNCTION pg_temp.ingestion_request_sql(request text, command text,
-  privacy text DEFAULT 'public_scene', mode text DEFAULT 'unverified-artifact',
+  privacy text DEFAULT 'conversation', mode text DEFAULT 'unverified-artifact',
   targets text[] DEFAULT ARRAY['space-a'], principal text DEFAULT 'principal-a',
   tenant text DEFAULT 'tenant-a', world text DEFAULT 'world-a', timeline text DEFAULT 'timeline-a',
   part_id text DEFAULT 'partition-a', space text DEFAULT 'space-a', state text DEFAULT 'requested')
@@ -4538,7 +4538,7 @@ $f$;
 
 -- The INSERT of a tenant-a world-a event, as a statement.
 CREATE FUNCTION pg_temp.ingestion_event_sql(request text, seq integer, from_state text,
-  to_state text, command text, principal text, privacy text DEFAULT 'public_scene',
+  to_state text, command text, principal text, privacy text DEFAULT 'conversation',
   step text DEFAULT NULL, reason text DEFAULT NULL) RETURNS text
 LANGUAGE sql AS $f$
   SELECT format(
@@ -4587,9 +4587,22 @@ END;
 $f$;
 
 BEGIN;
+-- For this transaction only: a conversation-class artifact standing for a stored source (ingestion
+-- never stores public_scene, which the artifact store keeps unencrypted).
+SELECT pg_temp.act_as('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["conversation"]}');
+INSERT INTO clockgrove.artifact_data_keys (tenant_id, world_id, privacy_class, key_version, kek_id,
+  wrapped_key)
+VALUES ('tenant-a', 'world-a', 'conversation', 1, 'kek-test', decode(repeat('a3', 61), 'hex'));
+INSERT INTO clockgrove.artifact_references (tenant_id, world_id, timeline_id, partition_id, space_id,
+  artifact_id, content_hash, media_type, storage_key, byte_length, privacy_class, retention_class,
+  encryption, data_key_version)
+VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'artifact-a-conversation',
+  'sha256:' || repeat('c', 64), 'text/plain',
+  'durable/' || encode(convert_to('tenant-a', 'UTF8'), 'hex') || '/sha256/' || repeat('c', 64), 64,
+  'conversation', 'durable', 'aes-256-gcm-v1', 1);
 DO $$
 DECLARE
-  ceiling text := '{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}';
+  ceiling text := '{"version":1,"allowedCategories":["conversation","operator_evidence"]}';
   system_a text := 'system:world:world-a';
   r_ok text := 'ingestion:' || repeat('1', 64);
   r_class text := 'ingestion:' || repeat('2', 64);
@@ -4655,12 +4668,12 @@ BEGIN
 
   -- The requester records its requests, each with its own decision and `requested` event.
   FOR attempt IN SELECT * FROM (VALUES
-    (r_ok, 'public_scene', 'unverified-artifact', ARRAY['space-a']),
+    (r_ok, 'conversation', 'unverified-artifact', ARRAY['space-a']),
     (r_class, 'operator_evidence', 'unverified-artifact', ARRAY['space-a']),
-    (r_creator, 'public_scene', 'creator-reference', ARRAY['space-a']),
-    (r_trusted, 'public_scene', 'trusted-external-observation', ARRAY['space-a']),
-    (r_foreign_space, 'public_scene', 'participant-testimony', ARRAY['space-a', 'space-b']),
-    (r_unknown_space, 'public_scene', 'actor-directed-message', ARRAY['space-a', 'space-unknown'])
+    (r_creator, 'conversation', 'creator-reference', ARRAY['space-a']),
+    (r_trusted, 'conversation', 'trusted-external-observation', ARRAY['space-a']),
+    (r_foreign_space, 'conversation', 'participant-testimony', ARRAY['space-a', 'space-b']),
+    (r_unknown_space, 'conversation', 'actor-directed-message', ARRAY['space-a', 'space-unknown'])
   ) AS t (request, privacy, mode, targets) LOOP
     PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
     PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || attempt.request || ':requested');
@@ -4728,7 +4741,7 @@ BEGIN
   -- (e) Illegal edge: requested -> available.
   PERFORM pg_temp.ingestion_refused('requested -> available',
     pg_temp.ingestion_move_sql(r_ok, 'available', 'trusted:ingestion:' || r_ok || ':available',
-      ', staged_source = NULL, artifact_id = ''artifact-a-public'''), 'CG006');
+      ', staged_source = NULL, artifact_id = ''artifact-a-conversation'''), 'CG006');
 
   -- (d) Validation beyond the requester's grants is refused, whatever the writer claims.
   FOR attempt IN SELECT * FROM (VALUES
@@ -4750,6 +4763,13 @@ BEGIN
     END IF;
   END LOOP;
 
+  -- (h) Only a committed membership counts, as for every reader of world_memberships: one whose
+  -- committed_at is still ahead (seed.sql's principal-later) admits no request.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-later', ceiling);
+  PERFORM pg_temp.ingestion_refused('an ingest membership not yet committed',
+    pg_temp.ingestion_request_sql(r_refused, 'cmd-request', principal => 'principal-later'));
+  PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
+
   -- A refused request is rejected with its reason by the world's system principal.
   EXECUTE pg_temp.ingestion_move_sql(r_class, 'rejected', 'trusted:ingestion:' || r_class || ':rejected',
     ', staged_source = NULL, rejection_reason = ''privacy_class_not_granted''');
@@ -4758,10 +4778,10 @@ BEGIN
     'privacy_class_not_granted');
 
   -- The forward path: requested -> policy_validated -> artifact_stored -> available, each move with
-  -- its event. A seeded public_scene artifact stands for the stored source.
+  -- its event. The conversation artifact recorded above stands for the stored source.
   FOR attempt IN SELECT * FROM (VALUES
     (2, 'requested', 'policy_validated', ''),
-    (3, 'policy_validated', 'artifact_stored', ', staged_source = NULL, artifact_id = ''artifact-a-public'''),
+    (3, 'policy_validated', 'artifact_stored', ', staged_source = NULL, artifact_id = ''artifact-a-conversation'''),
     (4, 'artifact_stored', 'available', '')
   ) AS t (seq, from_state, to_state, extra) LOOP
     EXECUTE pg_temp.ingestion_move_sql(r_ok, attempt.to_state,
@@ -4803,8 +4823,8 @@ BEGIN
   FOR attempt IN SELECT * FROM (VALUES
     ('tenant-a', 'principal-a', ceiling, 6, 10),
     ('tenant-a', system_a, ceiling, 6, 10),
-    ('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["public_scene"]}', 5, 8),
-    ('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["conversation"]}', 0, 0),
+    ('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["conversation"]}', 5, 8),
+    ('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["private_cognition"]}', 0, 0),
     ('tenant-a', 'system:world:world-x', ceiling, 0, 0),
     ('tenant-a', 'principal-b', ceiling, 0, 0),
     ('tenant-b', 'principal-b', ceiling, 0, 0),

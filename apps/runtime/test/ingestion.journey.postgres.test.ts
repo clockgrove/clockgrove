@@ -6,8 +6,9 @@ import {
   type IngestionWorkflowEnvelope,
   runIngestionWorkflow,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, INGESTION_MAX_REQUEST_BYTES } from "@clockgrove/contracts";
 import {
+  MemoryR2Bucket,
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
   PostgreSqlIngestionStore,
@@ -21,22 +22,25 @@ import {
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
 import { DeterministicTestAuthProvider } from "../local/test-auth.js";
+import { startIngestionWorkflow } from "../src/cloudflare-entry.js";
 import { ingestionPort } from "../src/ingestion.js";
 import { RuntimeWorker } from "../src/worker.js";
 import { observationAuthenticator } from "./living-hall-fixture.js";
 import { type DatabaseFixture, holdCluster, truthOf, withClient } from "./world-fixture.js";
 
-// One migrated, seeded database: principal-a of tenant-a holds `runtime:world-ingest` with the ceiling
-// public_scene + conversation; principal-b of tenant-b holds no ingest grant.
+// One migrated, seeded database: principal-a of tenant-a holds `runtime:world-ingest` in space-a with
+// the ceiling public_scene + conversation; principal-b of tenant-b holds no ingest grant.
 let cluster: Awaited<ReturnType<typeof holdCluster>>;
 let truth: (sql: string) => Promise<string>;
 let worker: RuntimeWorker;
 let keyring: WebCryptoKeyring;
+// Sources over the inline limit spill to the bucket, as with ARTIFACTS_BUCKET in production.
+const bucket = new MemoryR2Bucket();
 let starter: (envelope: IngestionWorkflowEnvelope) => Promise<unknown>;
 let started: IngestionWorkflowEnvelope | undefined;
 const healthy = (client: PostgreSqlClient): IngestionPorts => ({
   store: new PostgreSqlIngestionStore(client),
-  artifacts: new PostgreSqlArtifactStore(client, { keyring }),
+  artifacts: new PostgreSqlArtifactStore(client, { keyring, bucket }),
 });
 const run = (envelope: IngestionWorkflowEnvelope, wrap = (ports: IngestionPorts) => ports) =>
   withClient(cluster.fixture.environment, (client) =>
@@ -117,8 +121,8 @@ const SYSTEM = "system:world:world-a";
 /** The documented request ID: sorted targets joined by commas. */
 const requestIdOf = (text: string, key: string, targets = ["space-a"]) =>
   `ingestion:${sha(frame(["clockgrove-ingestion-request-v1", "principal-a", "world-a", sha(text), "timeline-a", "space-a", targets.join(","), key]))}`;
-const artifactIdOf = (text: string, privacyClass = "conversation") =>
-  `ingestion-source:${sha(text)}:${sha(frame(["clockgrove-ingestion-artifact-v1", "world-a", "timeline-a", "space-a", privacyClass])).slice(0, 32)}`;
+const artifactIdOf = (text: string | Buffer, mediaType = "text/plain", retention = "durable") =>
+  `ingestion-source:${sha(text)}:${sha(frame(["clockgrove-ingestion-artifact-v2", "world-a", "timeline-a", "space-a", "conversation", mediaType, retention])).slice(0, 32)}`;
 
 const body = (text: string | Buffer, key: string, change: Record<string, unknown> = {}) => ({
   version: 1,
@@ -209,11 +213,26 @@ it("records a second request for the same bytes and scope over one artifact, ans
     status: 202,
     body: { requestId: first, state: "available" },
   });
-  expect(await post(body("beta source", "beta-1", { privacyClass: "public_scene" }))).toEqual({
-    status: 409,
-    body: { error: "ingestion_request_conflict" },
-  });
+  expect(
+    await post(body("beta source", "beta-1", { authorityMode: "unverified-artifact" })),
+  ).toEqual({ status: 409, body: { error: "ingestion_request_conflict" } });
   expect(await rows()).toBe(before);
+  // The same bytes and scope under another media type or retention are their own artifact, since an
+  // artifact's media type and retention never change.
+  const markdown = requestIdOf("beta source", "beta-3");
+  await post(
+    body("beta source", "beta-3", {
+      retention: "ephemeral",
+      source: {
+        mediaType: "text/markdown",
+        contentBase64: Buffer.from("beta source").toString("base64"),
+      },
+    }),
+  );
+  const other = artifactIdOf("beta source", "text/markdown", "ephemeral");
+  expect(await row(markdown)).toBe(`available - - ${other}`);
+  expect(await artifact(other)).toBe("1 aes-256-gcm-v1");
+  expect(await artifact(artifactIdOf("beta source"))).toBe("1 aes-256-gcm-v1");
 }, 60_000);
 
 it("refuses an unsupported media type with 415 and an oversized source with 413, writing nothing", async () => {
@@ -226,24 +245,47 @@ it("refuses an unsupported media type with 415 and an oversized source with 413,
     status: 413,
     body: { error: "source_too_large" },
   });
+  // A body over the bound is refused before it is parsed or the grant is checked.
+  const padded = { ...body("x", "padded"), padding: "a".repeat(INGESTION_MAX_REQUEST_BYTES) };
+  expect(await post(padded, "session-b")).toEqual({
+    status: 413,
+    body: { error: "source_too_large" },
+  });
+  expect(await post(body("x", "public", { privacyClass: "public_scene" }))).toEqual({
+    status: 400,
+    body: { error: "invalid_ingestion_request" },
+  });
   expect(await rows()).toBe(before);
 }, 60_000);
 
+it("stores a source of exactly 20 MiB", async () => {
+  const limit = Buffer.alloc(20 * 1024 * 1024, 0x61);
+  const id = requestIdOf(limit.toString(), "limit");
+  expect((await post(body(limit, "limit"))).body).toEqual({ requestId: id, state: "requested" });
+  expect(await row(id)).toBe(`available - - ${artifactIdOf(limit)}`);
+  expect(await artifact(artifactIdOf(limit))).toBe("1 aes-256-gcm-v1");
+}, 120_000);
+
 it("rejects with typed reasons and refuses a principal without the ingest grant", async () => {
-  // A class outside the ceiling cannot even be requested; the policy step judges the live ceiling,
-  // so a ceiling narrowed after the request rejects it.
-  const ceiling = (classes: string) =>
+  // The policy step judges the requester's live membership: a grant withdrawn after the request
+  // rejects it.
+  const grants = (change: string) =>
     truth(
-      `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":[${classes}]}' WHERE principal_id='principal-a'`,
+      `UPDATE clockgrove.world_memberships SET grants=${change} WHERE tenant_id='tenant-a' AND principal_id='principal-a'`,
     );
   starter = async () => undefined;
-  await post(body("gamma class", "class"));
-  await ceiling('"public_scene"');
-  await run(started!);
-  await ceiling('"public_scene","conversation"');
-  starter = realRun;
+  const withdrawn = requestIdOf("gamma grant", "grant");
+  await post(body("gamma grant", "grant"));
+  await grants("array_remove(grants,'runtime:world-ingest')");
+  try {
+    expect(await run(started!)).toBe("rejected");
+  } finally {
+    await grants("array_append(grants,'runtime:world-ingest')");
+    starter = realRun;
+  }
+  expect(await row(withdrawn)).toBe("rejected - ingest_grant_not_held -");
   const cases = [
-    ["class", {}, ["space-a"], "privacy_class_not_granted"],
+    ["class", { privacyClass: "operator_evidence" }, ["space-a"], "privacy_class_not_granted"],
     ["creator", { authorityMode: "creator-reference" }, ["space-a"], "authority_mode_not_granted"],
     [
       "target",
@@ -256,7 +298,7 @@ it("rejects with typed reasons and refuses a principal without the ingest grant"
     const id = requestIdOf(`gamma ${key}`, key, [...targets]);
     expect(await post(body(`gamma ${key}`, key, change))).toEqual({
       status: 202,
-      body: { requestId: id, state: key === "class" ? "rejected" : "requested" },
+      body: { requestId: id, state: "requested" },
     });
     expect(await row(id)).toBe(`rejected - ${reason} -`);
     expect(await events(id)).toBe(
@@ -274,9 +316,7 @@ it("rejects with typed reasons and refuses a principal without the ingest grant"
   };
   const refused = { status: 403, body: { error: "authorization_refused" } };
   expect(await post(foreign, "session-b")).toEqual(refused);
-  expect(await post(body("delta", "delta", { privacyClass: "operator_evidence" }))).toEqual(
-    refused,
-  );
+  expect(await post(body("delta", "delta", { spaceId: "space-unknown" }))).toEqual(refused);
   expect(await rows()).toBe(before);
 }, 60_000);
 
@@ -342,7 +382,98 @@ it("resumes a workflow killed after any transition to the same final state, and 
     expect((await post(body("zeta", "zeta-2"))).body).toMatchObject({ requestId: retried });
     expect(await row(retried)).toBe(`available - - ${artifactIdOf("zeta")}`);
     expect(await artifact(artifactIdOf("zeta"))).toBe("1 aes-256-gcm-v1");
+    // The last attempt commits but its reply is lost: the run carries on from the committed state.
+    let attempts = 0;
+    starter = (envelope) =>
+      run(envelope, (ports) => ({
+        store: new Proxy(ports.store, {
+          get: (target, name) => {
+            const method = Reflect.get(target, name) as (...args: unknown[]) => Promise<unknown>;
+            return async (...args: unknown[]) => {
+              const result = await method.apply(target, args);
+              if (
+                name === "transition" &&
+                (args[2] as IngestionTransition).to === "artifact_stored"
+              )
+                throw new Error("reply lost");
+              return result;
+            };
+          },
+        }),
+        artifacts: new Proxy(ports.artifacts, {
+          get: (target, name) => {
+            const method = Reflect.get(target, name) as (...args: unknown[]) => Promise<unknown>;
+            return async (...args: unknown[]) => {
+              if (name === "put" && ++attempts < 4) throw new Error("artifact store down");
+              return method.apply(target, args);
+            };
+          },
+        }),
+      }));
+    const lost = requestIdOf("eta", "eta");
+    await post(body("eta", "eta"));
+    expect(attempts).toBe(4);
+    expect(await row(lost)).toBe(`available - - ${artifactIdOf("eta")}`);
+    expect(await events(lost)).toBe(AVAILABLE_EVENTS);
   } finally {
     starter = realRun;
   }
 }, 90_000);
+
+it("restarts an ended instance of an open request, tenant-scoped, and sweeps stalled requests", async () => {
+  const calls: string[] = [];
+  const binding = (status: string) => ({
+    createBatch: async (inputs: readonly { readonly id: string }[]) => {
+      calls.push(`create ${inputs.map((input) => input.id).join(",")}`);
+      return [];
+    },
+    get: async (id: string) => ({
+      status: async () => ({ status }),
+      terminate: async () => undefined,
+      restart: async () => {
+        calls.push(`restart ${id}`);
+      },
+    }),
+  });
+  starter = async () => undefined;
+  try {
+    await post(body("theta", "theta"));
+  } finally {
+    starter = realRun;
+  }
+  const envelope = started!;
+  const id = await startIngestionWorkflow(binding("running"), envelope);
+  expect(id).toBe(
+    `v1-IngestionWorkflow-${sha(frame(["clockgrove-workflow-v1", "IngestionWorkflow", "request", "tenant-a", envelope.requestId]))}`,
+  );
+  for (const status of ["errored", "terminated", "complete", "queued"])
+    await startIngestionWorkflow(binding(status), envelope);
+  expect(calls).toEqual([
+    `create ${id}`,
+    `create ${id}`,
+    `restart ${id}`,
+    `create ${id}`,
+    `restart ${id}`,
+    `create ${id}`,
+    `restart ${id}`,
+    `create ${id}`,
+  ]);
+  expect(
+    await startIngestionWorkflow(binding("running"), {
+      ...envelope,
+      tenantId: decodeOpaqueId("tenant-b", "TenantId"),
+    }),
+  ).not.toBe(id);
+  // The sweep finds the request once no step has moved it for 15 minutes.
+  const open = () =>
+    withClient(cluster.fixture.environment, (client) =>
+      new PostgreSqlIngestionStore(client).openRequests(25),
+    );
+  expect((await open()).map((found) => found.requestId)).not.toContain(envelope.requestId);
+  await truth(
+    `SET session_replication_role = replica; UPDATE clockgrove.ingestion_requests SET updated_at = updated_at - interval '16 minutes' WHERE request_id = '${envelope.requestId}'`,
+  );
+  expect(await open()).toContainEqual(envelope);
+  expect(await run(envelope)).toBe("available");
+  expect((await open()).map((found) => found.requestId)).not.toContain(envelope.requestId);
+}, 60_000);
