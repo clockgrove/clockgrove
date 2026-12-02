@@ -1,5 +1,8 @@
+import { branchTimelineId, decodeForkRequest } from "@clockgrove/application";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { PostgreSqlArtifactStore, PostgreSqlTimelineForks } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
-import { advanceCommand } from "./world-fixture.js";
+import { advanceCommand, connect } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   type NativeWorldOwner,
@@ -23,7 +26,7 @@ it.skipIf(isNativeWorldOwnerChild())(
         const { truthOf } = await import("./world-fixture.js");
         await truthOf(fixture)(
           `UPDATE clockgrove.world_memberships
-              SET grants = grants || ARRAY['runtime:world-observe', 'runtime:world-inspect'];
+              SET grants = grants || ARRAY['runtime:world-observe', 'runtime:world-inspect', 'runtime:world-author'];
            ${ceiling(["public_scene", "operator_evidence", "private_cognition"])}`,
         );
       },
@@ -46,10 +49,11 @@ type Row = Record<string, unknown> & {
   readonly episodeId?: string;
   readonly payload: Record<string, unknown>;
 };
-const inspect = (owner: NativeWorldOwner, decision: Decision, page?: number) =>
+const inspect = (owner: NativeWorldOwner, decision: Decision, page?: number, timelineId?: string) =>
   owner.request("/v1/runtime/decision-cognition", {
     version: 1,
     ...owner.scope,
+    ...(timelineId === undefined ? {} : { timelineId }),
     ...decision,
     ...(page === undefined ? {} : { page }),
   });
@@ -242,6 +246,234 @@ fixtureIt(
   300_000,
 );
 
+// Draft indexes of the seeded read records: past any draft the fixture's commands give.
+const BRANCH_DRAFT = 1000;
+const PAGED_DRAFT = 1001;
+
+/** A belief revision event ID (`belief-revision:` and 64 hex digits) for a seeded row. */
+const revisionId = (seed: string) =>
+  `'belief-revision:' || encode(sha256('${seed}'::bytea), 'hex')`;
+
+/**
+ * Seeds, as the database owner, a copy of the stored row `from` with `payload`, on `timelineId`,
+ * at the keeper's next actor sequence there.
+ */
+const seedRow = (from: string, eventId: string, timelineId: string, payload: string) => `
+  CREATE TEMP TABLE seeded AS
+    SELECT * FROM clockgrove.cognitive_events WHERE event_id = ${from};
+  UPDATE seeded SET event_id = ${eventId}, timeline_id = '${timelineId}', payload = ${payload},
+    actor_sequence = 1 + coalesce((SELECT max(actor_sequence) FROM clockgrove.cognitive_events
+                        WHERE timeline_id = '${timelineId}' AND actor_id = '${KEEPER}'), 0);
+  INSERT INTO clockgrove.cognitive_events SELECT * FROM seeded;
+  DROP TABLE seeded;`;
+
+/**
+ * Seeds a copy of the `history` decision's read record as its command's draft `draftIndex` (the
+ * record cites the command's authority decision), its document `document`.
+ */
+const seedRecord = (draftIndex: number, timelineId: string, document: string) => `
+  CREATE TEMP TABLE seeded AS SELECT * FROM clockgrove.decision_cognition_reads
+   WHERE command_id = '${history.commandId}' AND draft_index = ${history.draftIndex};
+  UPDATE seeded SET draft_index = ${draftIndex}, timeline_id = '${timelineId}',
+    document = ${document};
+  INSERT INTO clockgrove.decision_cognition_reads SELECT * FROM seeded;
+  DROP TABLE seeded;`;
+
+/** Forks the live timeline as the world member holding runtime:world-author. */
+async function fork(owner: NativeWorldOwner, forkRequestId: string) {
+  const member = JSON.parse(
+    await owner.sql(
+      `SELECT row_to_json(m) FROM (SELECT principal_id, membership_id, roles, grants, privacy_ceiling
+         FROM clockgrove.world_memberships
+        WHERE world_id = '${owner.scope.worldId}' AND revoked_at IS NULL
+          AND 'runtime:world-author' = ANY(grants) ORDER BY principal_id LIMIT 1) m`,
+    ),
+  );
+  const request = decodeForkRequest({
+    version: 1,
+    forkRequestId,
+    tenantId: owner.scope.tenantId,
+    worldId: owner.scope.worldId,
+    parentTimelineId: owner.scope.timelineId,
+  });
+  const context = constructTrustedExecutionContext({
+    version: 1,
+    tenantId: owner.scope.tenantId,
+    principalId: member.principal_id,
+    worldMembershipId: member.membership_id,
+    worldId: owner.scope.worldId,
+    timelineId: owner.scope.timelineId,
+    roles: member.roles,
+    grants: member.grants,
+    privacyCeiling: member.privacy_ceiling,
+    correlationId: forkRequestId,
+    requestId: forkRequestId,
+    codeVersion: "test",
+    protocolVersion: 1,
+  });
+  const client = connect(owner.fixture.environment);
+  try {
+    const forks = new PostgreSqlTimelineForks(client, {
+      artifacts: new PostgreSqlArtifactStore(client),
+    });
+    await forks.fork(context, request);
+    return branchTimelineId(request);
+  } finally {
+    await client.close();
+  }
+}
+
+fixtureIt(
+  "walks a branch decision back into the revisions the branch inherits, up to its fork cut",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      const live = owner.scope.timelineId;
+      const branch = await fork(owner, "fork-cognition");
+      const third = `(SELECT event_id FROM clockgrove.cognitive_events WHERE event_type = 'BeliefRevised'
+                       AND payload->>'beliefId' = '${beliefId}' AND (payload->>'revision')::int = 3)`;
+      const fourth = `jsonb_set(jsonb_set(payload, '{revision}', '4'), '{previousRevisionId}', to_jsonb(${third}))`;
+      // The parent's revision 4 is past the branch's cut; the branch's own revision 4 cites the
+      // parent's revision 3, which the branch inherits.
+      await owner.sql(seedRow(third, revisionId("parent-4"), live, fourth));
+      // The branch's first partition, which its read record names, and the inspector's membership
+      // there copy the parent's.
+      await owner.sql(`
+        CREATE TEMP TABLE heads AS SELECT * FROM clockgrove.timeline_partitions WHERE timeline_id = '${live}';
+        UPDATE heads SET timeline_id = '${branch}';
+        INSERT INTO clockgrove.timeline_partitions SELECT * FROM heads;
+        CREATE TEMP TABLE states AS SELECT * FROM clockgrove.partition_states WHERE timeline_id = '${live}';
+        UPDATE states SET timeline_id = '${branch}';
+        INSERT INTO clockgrove.partition_states SELECT * FROM states;
+        CREATE TEMP TABLE members AS SELECT * FROM clockgrove.world_memberships
+         WHERE timeline_id = '${live}' AND revoked_at IS NULL;
+        UPDATE members SET timeline_id = '${branch}', membership_id = membership_id || '-branch';
+        INSERT INTO clockgrove.world_memberships SELECT * FROM members;`);
+      await owner.sql(seedRow(third, revisionId("branch-4"), branch, fourth));
+      await owner.sql(
+        seedRecord(
+          BRANCH_DRAFT,
+          branch,
+          `replace(document::text, '${beliefId}@3', '${beliefId}@4')::jsonb`,
+        ),
+      );
+      const decision = { commandId: history.commandId, draftIndex: BRANCH_DRAFT };
+      const response = await inspect(owner, decision, undefined, branch);
+      const branchRow = await json<Row>(
+        owner,
+        `SELECT json_build_object('eventId', event_id, 'payload', payload)
+           FROM clockgrove.cognitive_events WHERE event_id = ${revisionId("branch-4")}`,
+      );
+      const inherited = (await chainOf(owner, 3)).map((revision) => ({
+        ...revision,
+        ref: `learned:${beliefId}@4`,
+        read: false,
+      }));
+      expect(response.status).toBe(200);
+      const { revisions } = response.body as { revisions: Row[] };
+      expect(revisions.map(({ eventId, revision, read }) => [eventId, revision, read])).toEqual([
+        [branchRow.eventId, 4, true],
+        ...inherited.map(({ eventId, revision }) => [eventId, revision, false]),
+      ]);
+      expect(revisions[0]?.payload).toEqual(branchRow.payload);
+      expect(revisions.slice(1)).toEqual(inherited);
+    });
+  },
+  300_000,
+);
+
+fixtureIt(
+  "pages a long walk: at most 64 revisions a page, cut inside one belief's history",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      const live = owner.scope.timelineId;
+      // A second belief of the keeper with 70 revisions, each citing the one before.
+      const seeded = `belief:${"5".repeat(64)}`;
+      const first = `(SELECT event_id FROM clockgrove.cognitive_events WHERE event_type = 'BeliefRevised'
+                       AND payload->>'beliefId' = '${beliefId}' AND (payload->>'revision')::int = 1)`;
+      for (let revision = 1; revision <= 70; revision += 1) {
+        const previous =
+          revision === 1 ? "'null'::jsonb" : `to_jsonb(${revisionId(`seed-${revision - 1}`)})`;
+        await owner.sql(
+          seedRow(
+            first,
+            revisionId(`seed-${revision}`),
+            live,
+            `jsonb_set(jsonb_set(jsonb_set(payload, '{beliefId}', '"${seeded}"'),
+               '{revision}', '${revision}'), '{previousRevisionId}', ${previous})`,
+          ),
+        );
+      }
+      // A decision that read it at 70, then the keeper's belief at 3: 73 revisions in the walk.
+      const { decodeCanonicalNode, encodeCanonicalNode } = await import("@clockgrove/application");
+      const document = decodeCanonicalNode(
+        await json(
+          owner,
+          `SELECT document FROM clockgrove.decision_cognition_reads
+            WHERE command_id = '${history.commandId}' AND draft_index = ${history.draftIndex}`,
+        ),
+      ) as { reads: { ref: string }[] };
+      const read = document.reads.find(({ ref }) => ref === `learned:${beliefId}@3`);
+      expect(read).toBeDefined();
+      const paged = encodeCanonicalNode({
+        ...document,
+        reads: [{ ...read, ref: `learned:${seeded}@70` }, ...document.reads],
+      });
+      await owner.sql(
+        seedRecord(PAGED_DRAFT, live, `'${JSON.stringify(paged).replaceAll("'", "''")}'::jsonb`),
+      );
+      const decision = { commandId: history.commandId, draftIndex: PAGED_DRAFT };
+      const pages = [];
+      for (let page = 0; page <= 2; page += 1) pages.push(await inspect(owner, decision, page));
+      const walk = (response: { body: unknown }) => {
+        const body = response.body as { page: number; nextPage: number | null; revisions: Row[] };
+        return {
+          page: body.page,
+          nextPage: body.nextPage,
+          revisions: body.revisions.map(({ beliefId: id, revision, read: isRead }) => [
+            id === seeded ? "seeded" : "keeper",
+            revision,
+            isRead,
+          ]),
+        };
+      };
+      const seededWalk = (from: number, to: number) =>
+        Array.from({ length: from - to + 1 }, (_, index) => [
+          "seeded",
+          from - index,
+          from - index === 70,
+        ]);
+      expect(pages.map(({ status }) => status)).toEqual([200, 200, 200]);
+      expect(pages.map(walk)).toEqual([
+        { page: 0, nextPage: 1, revisions: seededWalk(70, 7) },
+        {
+          page: 1,
+          nextPage: null,
+          revisions: [
+            ...seededWalk(6, 1),
+            ["keeper", 3, true],
+            ["keeper", 2, false],
+            ["keeper", 1, false],
+          ],
+        },
+        { page: 2, nextPage: null, revisions: [] },
+      ]);
+      // The page boundary falls inside the seeded walk: page 1 starts at the revision page 0's
+      // last one cites, and every seeded revision is its stored row.
+      const [zero, one] = pages.map(({ body }) => (body as { revisions: Row[] }).revisions);
+      expect(zero?.at(-1)?.previousRevisionId).toBe(one?.[0]?.eventId);
+      const stored = await json<string[]>(
+        owner,
+        `SELECT json_agg(event_id ORDER BY (payload->>'revision')::int DESC)
+           FROM clockgrove.cognitive_events WHERE payload->>'beliefId' = '${seeded}'`,
+      );
+      expect([...(zero ?? []), ...(one ?? []).slice(0, 6)].map(({ eventId }) => eventId)).toEqual(
+        stored,
+      );
+    });
+  },
+  300_000,
+);
+
 fixtureIt(
   "withholds the chain without private cognition, refuses it without the grant, and audits each",
   async () => {
@@ -268,6 +500,11 @@ fixtureIt(
           `${entry(history)} allow served`,
           `${entry(history)} allow served`,
           '["advance-1",0] allow not-found',
+          `${entry({ commandId: history.commandId, draftIndex: BRANCH_DRAFT })} allow served`,
+          ...[0, 1, 2].map(
+            () =>
+              `${entry({ commandId: history.commandId, draftIndex: PAGED_DRAFT })} allow served`,
+          ),
           `${entry(history)} allow served`,
           `${entry(history)} deny runtime-grant-missing`,
         ].join(", "),

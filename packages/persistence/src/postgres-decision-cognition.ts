@@ -101,13 +101,49 @@ function payloadOf(row: Row): Readonly<Record<string, unknown>> {
   return value as Readonly<Record<string, unknown>>;
 }
 
+/** The timelines whose cognition a timeline's actor sees, each up to its fork cut. */
+interface Visible {
+  readonly timelineIds: readonly string[];
+  readonly throughSequences: readonly string[];
+}
+
+/**
+ * The actor's visible cognition on a timeline (`packages/kernel/docs/beliefs.md`): all of its own
+ * rows, and on each fork ancestor the rows up to the cut its child's fork manifest recorded (0096,
+ * the actor's head in `cognitiveHeads`; none when it had no stream there). The rule
+ * `actor_memory_scope` (0098) applies to a turn. A sibling branch is never an ancestor.
+ */
+const VISIBLE = `WITH RECURSIVE ancestry (timeline_id, through_sequence) AS (
+    SELECT $3::text, 9223372036854775807::bigint
+    UNION
+    SELECT parent.timeline_id, coalesce((
+             SELECT (head ->> 'actorSequence')::bigint
+               FROM jsonb_array_elements(manifest.manifest -> 'cognitiveHeads') AS listed (head)
+              WHERE head ->> 'actorId' = $4), 0)
+      FROM ancestry
+      JOIN clockgrove.timelines AS child
+        ON child.tenant_id = $1 AND child.world_id = $2 AND child.timeline_id = ancestry.timeline_id
+      JOIN clockgrove.timelines AS parent
+        ON parent.tenant_id = child.tenant_id AND parent.world_id = child.world_id
+       AND parent.timeline_id = child.parent_timeline_id
+      LEFT JOIN clockgrove.fork_manifests AS manifest
+        ON manifest.tenant_id = child.tenant_id AND manifest.world_id = child.world_id
+       AND manifest.branch_timeline_id = child.timeline_id
+       AND manifest.parent_timeline_id = parent.timeline_id
+  )
+  SELECT coalesce(array_agg(timeline_id), '{}') AS timeline_ids,
+         coalesce(array_agg(through_sequence::text), '{}') AS through_sequences
+    FROM ancestry`;
+
 /**
  * Reads one routine decision's cognition chain (issue 499) under the caller's own authorization,
- * which must hold `private_cognition` for any row to be visible (RLS on both tables). One
- * transaction of four statements, whatever the history: the decision's read record
- * (`decision_cognition_reads` by its key, in the scope's world, timeline and space), the page's
- * belief revisions (`cognitive_events_belief_history`), their episodes and those episodes'
- * perceptions (each by event ID). At most `DECISION_COGNITION_PAGE_SIZE` revisions a page.
+ * which must hold `private_cognition` for any row to be visible (RLS on every table read). One
+ * transaction of five statements, whatever the history: the decision's read record
+ * (`decision_cognition_reads` by its key, in the scope's world, timeline and space), the actor's
+ * visible timelines (its own and its fork ancestors up to their cuts, so a branch decision walks
+ * back into the revisions it inherits), the page's belief revisions on them
+ * (`cognitive_events_belief_history`), their episodes and those episodes' perceptions (each by
+ * event ID). At most `DECISION_COGNITION_PAGE_SIZE` revisions a page.
  */
 export class PostgreSqlDecisionCognitionReader {
   constructor(private readonly client: PostgreSqlClient) {}
@@ -134,7 +170,10 @@ export class PostgreSqlDecisionCognitionReader {
       if (record === undefined) throw new DecisionNotFoundError();
       const objectId = text(record, "object_id");
       const { items, nextPage } = pageOf(readRevisions(record.document), page);
-      const revisions = await this.revisions(scope, objectId, items);
+      const revisions =
+        items.length === 0
+          ? []
+          : await this.revisions(scope, await this.visible(scope, objectId), objectId, items);
       return {
         version: 1,
         status: "available",
@@ -150,17 +189,35 @@ export class PostgreSqlDecisionCognitionReader {
     });
   }
 
+  private async visible(scope: BrowserScope, actorId: string): Promise<Visible> {
+    const result = await this.client.query(VISIBLE, [
+      scope.tenantId,
+      scope.worldId,
+      scope.timelineId,
+      actorId,
+    ]);
+    const row = result.rows[0] as Row | undefined;
+    const timelineIds = row?.timeline_ids;
+    const throughSequences = row?.through_sequences;
+    if (!Array.isArray(timelineIds) || !Array.isArray(throughSequences))
+      throw new TypeError("PostgreSQL returned a malformed ancestry");
+    return { timelineIds: timelineIds.map(String), throughSequences: throughSequences.map(String) };
+  }
+
   private async revisions(
     scope: BrowserScope,
+    visible: Visible,
     actorId: string,
     items: ReturnType<typeof pageOf>["items"],
   ): Promise<readonly DecisionCognitionRevision[]> {
-    if (items.length === 0) return [];
     const stored = await this.client.query(
       `SELECT revision.event_id, revision.schema_version, revision.payload
          FROM unnest($5::text[], $6::integer[]) AS wanted (belief_id, revision)
+        CROSS JOIN unnest($3::text[], $7::bigint[]) AS visible (timeline_id, through_sequence)
          JOIN clockgrove.cognitive_events AS revision
-           ON revision.tenant_id = $1 AND revision.world_id = $2 AND revision.timeline_id = $3
+           ON revision.tenant_id = $1 AND revision.world_id = $2
+          AND revision.timeline_id = visible.timeline_id
+          AND revision.actor_sequence <= visible.through_sequence
           AND revision.actor_id = $4
           AND (revision.payload->>'beliefId') = wanted.belief_id
           AND ((revision.payload->>'revision')::integer) = wanted.revision
@@ -168,18 +225,23 @@ export class PostgreSqlDecisionCognitionReader {
       [
         scope.tenantId,
         scope.worldId,
-        scope.timelineId,
+        visible.timelineIds,
         actorId,
         items.map((item) => item.read.beliefId),
         items.map((item) => item.revision),
+        visible.throughSequences,
       ],
     );
     const byKey = new Map<string, Row>();
     for (const row of stored.rows as Row[]) {
       const payload = decodeOrThrow("revision", () => decodeBeliefRevised(payloadOf(row)));
-      byKey.set(`${payload.beliefId}@${payload.revision}`, row);
+      const key = `${payload.beliefId}@${payload.revision}`;
+      // Two visible rows of one revision mean two timelines' histories were mixed.
+      if (byKey.has(key)) throw new DecisionCognitionIntegrityError("revision");
+      byKey.set(key, row);
     }
     const episodes = await this.episodes(
+      visible,
       scope,
       [...byKey.values()].map((row) => String(payloadOf(row).episodeId)),
     );
@@ -212,16 +274,19 @@ export class PostgreSqlDecisionCognitionReader {
 
   /** The episodes by event ID, each with its perceptions and their source world events. */
   private async episodes(
+    visible: Visible,
     scope: BrowserScope,
     episodeIds: readonly string[],
   ): Promise<ReadonlyMap<string, DecisionCognitionEpisode>> {
-    const stored = await this.cognitive(scope, "EpisodeRecorded", [...new Set(episodeIds)]);
+    const stored = await this.cognitive(visible, scope, "EpisodeRecorded", [
+      ...new Set(episodeIds),
+    ]);
     const decoded = stored.map((row) => ({
       row,
       payload: decodeOrThrow("episode", () => decodeEpisodeRecorded(payloadOf(row))),
     }));
     const perceptions = new Map<string, DecisionCognitionPerception>();
-    for (const row of await this.cognitive(scope, "PerceptionRecorded", [
+    for (const row of await this.cognitive(visible, scope, "PerceptionRecorded", [
       ...new Set(decoded.flatMap(({ payload }) => payload.perceptionIds)),
     ])) {
       const payload = decodeOrThrow("perception", () => decodePerceptionRecorded(payloadOf(row)));
@@ -255,18 +320,31 @@ export class PostgreSqlDecisionCognitionReader {
     );
   }
 
+  /** Rows by event ID on the visible timelines: a revision's episode may be an ancestor's. */
   private async cognitive(
+    visible: Visible,
     scope: BrowserScope,
     type: "EpisodeRecorded" | "PerceptionRecorded",
     eventIds: readonly string[],
   ): Promise<readonly Row[]> {
     if (eventIds.length === 0) return [];
     const result = await this.client.query(
-      `SELECT event_id, schema_version, simulation_time::text AS simulation_time, payload
-         FROM clockgrove.cognitive_events
-        WHERE tenant_id = $1 AND event_id = ANY($4::text[]) AND world_id = $2 AND timeline_id = $3
-          AND event_type = $5 AND schema_version = 2`,
-      [scope.tenantId, scope.worldId, scope.timelineId, eventIds, type],
+      `SELECT event.event_id, event.schema_version,
+              event.simulation_time::text AS simulation_time, event.payload
+         FROM clockgrove.cognitive_events AS event
+         JOIN unnest($3::text[], $6::bigint[]) AS visible (timeline_id, through_sequence)
+           ON event.timeline_id = visible.timeline_id
+          AND event.actor_sequence <= visible.through_sequence
+        WHERE event.tenant_id = $1 AND event.event_id = ANY($4::text[]) AND event.world_id = $2
+          AND event.event_type = $5 AND event.schema_version = 2`,
+      [
+        scope.tenantId,
+        scope.worldId,
+        visible.timelineIds,
+        eventIds,
+        type,
+        visible.throughSequences,
+      ],
     );
     return result.rows as Row[];
   }
