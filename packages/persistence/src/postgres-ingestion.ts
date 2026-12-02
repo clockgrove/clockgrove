@@ -308,7 +308,12 @@ export class PostgreSqlIngestionStore implements IngestionStore {
     );
   }
 
-  /** Envelopes of requests no step has moved for 15 minutes, oldest first, at most `limit`. */
+  /**
+   * Claims the sweep's next page: envelopes of at most `limit` requests no step has moved for 15
+   * minutes, least recently picked first, then oldest. Not a plain read: each call stamps every
+   * request it returns as picked (`clockgrove.ingestion_reconcile_picks`), so the next call, the cron
+   * sweep's included, takes the requests behind them. Only `reconcileOpenIngestion` should call it.
+   */
   async openRequests(limit: number): Promise<readonly IngestionWorkflowEnvelope[]> {
     return withClientTransaction(this.client, {}, async () => {
       const result = await this.client.query(

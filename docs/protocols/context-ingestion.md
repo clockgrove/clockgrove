@@ -53,7 +53,7 @@ Answers:
 | --- | --- | --- |
 | 202 | `{ "requestId", "state" }` | Recorded, or an exact repeat of a recorded request |
 | 400 | `invalid_ingestion_request` | Malformed body, or class `credential` or `public_scene` |
-| 403 | `authorization_refused` | No live `runtime:world-ingest` membership in the scope |
+| 403 | `authorization_refused` | No live `runtime:world-ingest` membership in the request's tenant, world, timeline and space (another tenant or world, an unknown space, or a grant withdrawn) |
 | 409 | `ingestion_request_conflict` | Same request ID, different body |
 | 413 | `source_too_large` | Over 20 MiB, or a body over `INGESTION_MAX_REQUEST_BYTES` |
 | 503 | `inspector_unavailable` | No `ARTIFACT_KEYRING` or `ARTIFACTS_BUCKET`, or PostgreSQL down |
@@ -119,9 +119,10 @@ route starts it; a repeat of a still-open request restarts an instance that erro
 or completed. A cron sweep (`clockgrove.open_ingestion_requests`, `reconcileOpenIngestion`) restarts
 the instance of each request no step has moved for 15 minutes, 25 a run, so a request whose launch
 was lost, or whose run ended with the database down, still reaches a terminal state without another
-client request. Each pick stamps the request's `reconcile_attempted_at` and the page takes the least
-recently picked first, so requests a restart does not move rotate behind the rest and never starve
-newer stalled requests.
+client request. Each pick stamps the request in `clockgrove.ingestion_reconcile_picks`, a narrow
+table kept off the request row so the sweep never rewrites (and rehashes) a staged source, and the
+page takes the least recently picked first, so requests a restart does not move rotate behind the
+rest and never starve newer stalled requests. Asking for a page claims it.
 
 Deleting a source, and supersession and retirement, come in the Objective's second part. Requests of
 different principals in one scope share an artifact when their bytes, media type and retention

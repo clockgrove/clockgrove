@@ -108,6 +108,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'cognitive_search', 'journal_append'),
   ('clockgrove', 'ingestion_requests', 'ingestion'),
   ('clockgrove', 'ingestion_events', 'journal_append'),
+  ('clockgrove', 'ingestion_reconcile_picks', 'none'),
   ('clockgrove', 'partition_cognition', 'journal_append'),
   ('clockgrove', 'snapshot_cognition', 'journal_append'),
   ('clockgrove', 'decision_cognition_reads', 'journal_append'),

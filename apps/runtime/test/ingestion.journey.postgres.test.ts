@@ -346,9 +346,19 @@ it("rejects with typed reasons and refuses a principal without the ingest grant"
     spaceId: "space-b",
     targetSpaceIds: ["space-b"],
   };
+  // A scope the caller holds no live `runtime:world-ingest` membership in (another tenant, an
+  // unknown space, or its own space once the grant is withdrawn) is refused before anything is
+  // written: there is no request to reject. The class, authority mode and target scopes above
+  // exceed a grant the caller holds, so those requests are recorded and rejected with a reason.
   const refused = { status: 403, body: { error: "authorization_refused" } };
   expect(await post(foreign, "session-b")).toEqual(refused);
   expect(await post(body("delta", "delta", { spaceId: "space-unknown" }))).toEqual(refused);
+  await grants("array_remove(grants,'runtime:world-ingest')");
+  try {
+    expect(await post(body("delta", "delta"))).toEqual(refused);
+  } finally {
+    await grants("array_append(grants,'runtime:world-ingest')");
+  }
   expect(await rows()).toBe(before);
 }, 60_000);
 
@@ -518,18 +528,15 @@ it("restarts an ended instance of an open request, tenant-scoped, and sweeps sta
   await truth(
     `SET session_replication_role = replica; UPDATE clockgrove.ingestion_requests SET updated_at = updated_at - CASE request_id WHEN '${envelope.requestId}' THEN interval '20 minutes' ELSE interval '16 minutes' END WHERE request_id IN ('${envelope.requestId}', '${other.requestId}')`,
   );
-  // Each pick rotates the request behind requests not yet picked, without moving updated_at.
-  const before = await truth(
-    `SELECT string_agg(updated_at::text, ',' ORDER BY request_id) FROM clockgrove.ingestion_requests WHERE request_id IN ('${envelope.requestId}', '${other.requestId}')`,
-  );
+  // Each pick rotates the request behind requests not yet picked without writing its row: the row
+  // version (xmin) and updated_at stay, so the staged source is never re-checked or rehashed.
+  const rows = `SELECT string_agg(xmin::text || ' ' || updated_at::text, ',' ORDER BY request_id) FROM clockgrove.ingestion_requests WHERE request_id IN ('${envelope.requestId}', '${other.requestId}')`;
+  const before = await truth(rows);
   expect(await open(1)).toEqual([envelope]);
   expect(await open(1)).toEqual([other]);
   expect(await open(1)).toEqual([envelope]);
-  expect(
-    await truth(
-      `SELECT string_agg(updated_at::text, ',' ORDER BY request_id) FROM clockgrove.ingestion_requests WHERE request_id IN ('${envelope.requestId}', '${other.requestId}')`,
-    ),
-  ).toBe(before);
+  expect(await truth(rows)).toBe(before);
+  expect(await truth("SELECT count(*) FROM clockgrove.ingestion_reconcile_picks")).toBe("2");
   // The cron's sweep starts each stalled request's Workflow and counts a restart that throws.
   const thetaId = await ingestionWorkflowInstanceId(envelope.tenantId, envelope.requestId);
   const iotaId = await ingestionWorkflowInstanceId(other.tenantId, other.requestId);
@@ -563,6 +570,8 @@ it("restarts an ended instance of an open request, tenant-scoped, and sweeps sta
   expect(await run(envelope)).toBe("available");
   expect(await run(other)).toBe("available");
   expect(await open()).toEqual([]);
+  // The sweep removes the picks of requests that are no longer open.
+  expect(await truth("SELECT count(*) FROM clockgrove.ingestion_reconcile_picks")).toBe("0");
   expect(await reconcileOpenIngestion(env)).toEqual({
     reconciled: 0,
     caseFailures: 0,
