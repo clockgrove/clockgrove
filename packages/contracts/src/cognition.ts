@@ -155,20 +155,42 @@ export const CONTEXT_EXCLUSION_RULES = [
   "other_session_private",
   "document_archived",
   "token_budget",
+  "retrieval_unavailable",
 ] as const;
 export type ContextExclusionRule = (typeof CONTEXT_EXCLUSION_RULES)[number];
+
+/**
+ * What a manifest entry cites: a document version, a message of the session, the turn's input, one
+ * of the actor's own belief revisions or `direct` episodes found by search (issue 486), or the
+ * search itself when it was unavailable (`retrieval_unavailable`).
+ */
+export const CONTEXT_SOURCE_KINDS = [
+  "document",
+  "message",
+  "input",
+  "belief",
+  "episode",
+  "retrieval",
+] as const;
+export type ContextSourceKind = (typeof CONTEXT_SOURCE_KINDS)[number];
+
+/** Why a retrieved item ranked where it did: `ts_rank` in millionths, and its place from 1. */
+export interface ContextRankFeatures {
+  readonly score: number;
+  readonly position: number;
+}
 
 /**
  * One candidate source of a turn's context: what it was (a document version, a message of the
  * session, or the turn's input), the metadata its authorization decision read, and the decision.
  */
 export interface ContextManifestEntry {
-  readonly source: "document" | "message" | "input";
-  /** A document's stable ID, or a message ID. */
+  readonly source: ContextSourceKind;
+  /** A document's stable ID, a message ID, a belief ID or an episode ID. */
   readonly sourceId: string;
-  /** A document version, or a message's sequence in its session. */
+  /** A document version, a message's sequence in its session, or a belief's revision. */
   readonly version: number;
-  /** A document path, or a message's role. */
+  /** A document path, a message's role, or a retrieved item's kind. */
   readonly label: string;
   readonly scope: "actor" | "session";
   readonly writeClass: WriteClass | null;
@@ -183,6 +205,8 @@ export interface ContextManifestEntry {
   readonly trust: "trusted" | "untrusted";
   /** Position in the prompt from 1; `null` when excluded. */
   readonly promptOrder: number | null;
+  /** Only on a retrieved `belief` or `episode`: absent on every other source, so they hash as before. */
+  readonly rank?: ContextRankFeatures;
 }
 
 export interface ContextManifest {

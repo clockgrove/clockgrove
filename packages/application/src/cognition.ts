@@ -41,6 +41,12 @@ export const CONTEXT_HISTORY_WINDOW = 16;
  */
 export const CONTEXT_HISTORY_SHARE = 0.25;
 export const CONTEXT_PROMPT_VERSION = "context-prompt-v1";
+/**
+ * Decision (issue 486): a turn's search yields at most 20 of the actor's own beliefs and episodes,
+ * from the 4,096-token budget at about 200 tokens a short item. The search itself applies it
+ * (`actor_memory_candidates`, migration 0098); a manifest therefore holds at most 20 such entries.
+ */
+export const RETRIEVAL_CANDIDATE_LIMIT = 20;
 
 const encoder = new TextEncoder();
 
@@ -111,6 +117,26 @@ export interface DocumentCandidate {
   readonly tokens: number | null;
 }
 
+/**
+ * One of the actor's own current belief revisions or `direct` episodes the turn's search found,
+ * already scoped to the turn (migration 0098): its key, its text's hash and estimate, and its rank.
+ */
+export interface MemoryCandidate {
+  readonly kind: "belief" | "episode";
+  readonly sourceId: string;
+  readonly revision: number;
+  readonly sourceHash: string;
+  /** The text's estimated tokens, from its stored byte length. */
+  readonly tokens: number;
+  /** `ts_rank` in millionths. */
+  readonly score: number;
+}
+
+/** The key a retrieved memory's text is read under. */
+export function memoryKey(memory: Pick<MemoryCandidate, "kind" | "sourceId" | "revision">): string {
+  return `${memory.kind}:${memory.sourceId}@${memory.revision}`;
+}
+
 export interface MessageCandidate {
   readonly messageId: string;
   readonly sequence: number;
@@ -135,6 +161,11 @@ export interface ContextInputs {
    * before the shares ran under. Only a reassembly names `whole_budget`.
    */
   readonly decisionRule?: ContextDecisionRule;
+  /**
+   * The turn's retrieved memories, most relevant first, or `unavailable` when the search failed or
+   * passed its deadline. Absent or empty, the turn assembles exactly as before retrieval existed.
+   */
+  readonly retrieved?: readonly MemoryCandidate[] | "unavailable";
 }
 
 /** The document decision rules, newest first; a reassembly tries each until one reproduces. */
@@ -144,6 +175,12 @@ export type ContextDecisionRule = (typeof CONTEXT_DECISION_RULES)[number];
 export type ContextSource =
   | { readonly source: "document"; readonly documentId: string; readonly version: number }
   | { readonly source: "message"; readonly sequence: number }
+  | {
+      readonly source: "memory";
+      readonly kind: MemoryCandidate["kind"];
+      readonly sourceId: string;
+      readonly revision: number;
+    }
   | { readonly source: "input" };
 
 export interface PromptPart {
@@ -219,8 +256,7 @@ export function documentDecisions(
 ): readonly DocumentDecision[] {
   const budget = inputs.tokenBudget;
   const shares = (inputs.decisionRule ?? "shares") === "shares";
-  const historyReserve =
-    shares && historyCandidates(inputs).length ? Math.floor(budget * CONTEXT_HISTORY_SHARE) : 0;
+  const reserve = historyReserve(inputs);
   const summary = inputs.documents.find(
     (document) =>
       ownSummary(document, inputs.sessionId) &&
@@ -234,7 +270,7 @@ export function documentDecisions(
     const tokens = document.tokens ?? 0;
     let limit = budget;
     if (shares && document.writeClass === "actor_writable") {
-      limit -= historyReserve;
+      limit -= reserve;
       // The summary's room is kept only while the summary itself would still be admitted.
       if (document !== summary && used + summaryTokens <= limit) limit -= summaryTokens;
     }
@@ -242,6 +278,13 @@ export function documentDecisions(
     used += tokens;
     return { document, rule: null };
   });
+}
+
+/** The budget kept for history under the shares, whenever the session has history; else 0. */
+function historyReserve(inputs: ContextInputs): number {
+  return (inputs.decisionRule ?? "shares") === "shares" && historyCandidates(inputs).length
+    ? Math.floor(inputs.tokenBudget * CONTEXT_HISTORY_SHARE)
+    : 0;
 }
 
 /** The session's own summary, the one document the summary share is kept for. */
@@ -269,8 +312,9 @@ interface Draft {
 
 /**
  * Decides every candidate, reads only the admitted ones through `read`, then orders and truncates
- * them under the budget: the input first, then documents by kind and path, then history newest
- * first, keeping a contiguous newest suffix. Protected documents can only enter the protected
+ * them under the budget: the input first, then documents by kind and path, then retrieved memories
+ * in rank order against the budget less the history reserve, then history newest first, keeping a
+ * contiguous newest suffix. Protected documents can only enter the protected
  * section and every untrusted source carries the untrusted label.
  */
 export async function assembleContext(
@@ -335,6 +379,71 @@ export async function assembleContext(
       text,
       order: 1 + ["protected", "governed", "untrusted"].indexOf(section),
     });
+  }
+  const retrieved = inputs.retrieved ?? [];
+  if (retrieved === "unavailable")
+    drafts.push({
+      entry: {
+        source: "retrieval",
+        sourceId: "actor_memory",
+        version: 0,
+        label: "retrieval",
+        scope: "actor",
+        writeClass: null,
+        sessionId: null,
+        state: "active",
+        sourceHash: null,
+        tokens: 0,
+        decision: "excluded",
+        rule: "retrieval_unavailable",
+        section: null,
+        trust: "untrusted",
+      },
+      text: "",
+      order: 0,
+    });
+  else {
+    const limit = inputs.tokenBudget - historyReserve(inputs);
+    for (const [index, memory] of retrieved.entries()) {
+      const base = {
+        source: memory.kind,
+        sourceId: memory.sourceId,
+        version: memory.revision,
+        label: memory.kind,
+        scope: "actor" as const,
+        writeClass: null,
+        sessionId: null,
+        state: "active" as const,
+        sourceHash: memory.sourceHash,
+        tokens: memory.tokens,
+        trust: "untrusted" as const,
+      };
+      const rank = { score: memory.score, position: index + 1 };
+      if (used + memory.tokens > limit) {
+        // Never read, as a document over the budget is not.
+        drafts.push({
+          entry: { ...base, decision: "excluded", rule: "token_budget", section: null, rank },
+          text: "",
+          order: 0,
+        });
+        continue;
+      }
+      const text = await read({
+        source: "memory",
+        kind: memory.kind,
+        sourceId: memory.sourceId,
+        revision: memory.revision,
+      });
+      if (estimateTokens(text) !== memory.tokens || sourceHash(text) !== memory.sourceHash)
+        throw new Error("retrieved memory differs from its candidate metadata");
+      used += memory.tokens;
+      drafts.push({
+        entry: { ...base, decision: "included", rule: null, section: "untrusted", rank },
+        text,
+        // After the actor-writable documents, before history.
+        order: 3.5,
+      });
+    }
   }
   const history = historyCandidates(inputs);
   let truncated = false;
@@ -435,6 +544,8 @@ export function recordedInputs(
 ): ContextInputs {
   const documents: DocumentCandidate[] = [];
   const messages: MessageCandidate[] = [];
+  const memories: { readonly memory: MemoryCandidate; readonly position: number }[] = [];
+  let unavailable = false;
   for (const entry of manifest.entries) {
     if (entry.source === "document") {
       if (entry.writeClass === null) continue;
@@ -460,7 +571,23 @@ export function recordedInputs(
         sequence: entry.version,
         role: entry.label === "actor" ? "actor" : "caretaker",
       });
+    else if ((entry.source === "belief" || entry.source === "episode") && entry.rank)
+      memories.push({
+        memory: {
+          kind: entry.source,
+          sourceId: entry.sourceId,
+          revision: entry.version,
+          sourceHash: entry.sourceHash ?? "",
+          tokens: entry.tokens,
+          score: entry.rank.score,
+        },
+        position: entry.rank.position,
+      });
+    else if (entry.source === "retrieval") unavailable = true;
   }
+  const retrieved = unavailable
+    ? ("unavailable" as const)
+    : memories.sort((a, b) => a.position - b.position).map(({ memory }) => memory);
   return {
     sessionId: manifest.sessionId,
     inputMessageId: manifest.inputMessageId,
@@ -470,6 +597,7 @@ export function recordedInputs(
     messages,
     // The recorded history entries are the turn's window, whatever the world's window was.
     historyWindow: messages.length,
+    ...(unavailable || memories.length ? { retrieved } : {}),
   };
 }
 
