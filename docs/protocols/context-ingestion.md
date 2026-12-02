@@ -86,7 +86,7 @@ attributed command receipt (`trusted:ingestion:<request>:<state>`) and its allow
 decision. This is the binding of migration 0094; no world event, schedule or dispatch is written.
 
 - **policy** decides `policy_validated` or `rejected` with a reason. PostgreSQL decides from the
-  requester's live, committed membership (`clockgrove.ingestion_policy_refusal`, 0098):
+  requester's live, committed membership (`clockgrove.ingestion_policy_refusal`, 0099):
   - `ingest_grant_not_held`: the requester no longer holds `runtime:world-ingest` in the request's
     scope (withdrawn, revoked or not yet committed), or now holds it only as an actor;
   - `privacy_class_not_granted`: the class is not in the requester's membership ceiling;
@@ -128,4 +128,4 @@ Deleting a source, and supersession and retirement, come in the Objective's seco
 different principals in one scope share an artifact when their bytes, media type and retention
 match. Deleting a source therefore tombstones its artifact, making its bytes unreadable, and moves
 every live request citing that artifact to `deleted` in the same transaction; each request's history
-and source hash stay. The index `ingestion_requests_artifact` (0098) finds those requests.
+and source hash stay. The index `ingestion_requests_artifact` (0099) finds those requests.

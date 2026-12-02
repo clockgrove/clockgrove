@@ -478,11 +478,11 @@ BEGIN
 END;
 $$;
 
--- Ingestion attacks (0098) need a requester holding the ingest grant, and no operate grant.
+-- Ingestion attacks (0099) need a requester holding the ingest grant, and no operate grant.
 UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-ingest')
  WHERE tenant_id='tenant-a' AND principal_id='principal-a';
 
--- An ingest membership not yet committed (committed_at an hour ahead): it admits no request (0098).
+-- An ingest membership not yet committed (committed_at an hour ahead): it admits no request (0099).
 INSERT INTO clockgrove_management.principals (principal_id) VALUES ('principal-later');
 INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-later');
 INSERT INTO clockgrove.world_memberships (
