@@ -205,9 +205,12 @@ field whose command contract takes a bigint (`at`, `observeUntil`, `targetTime`,
 times and fixed-point quantities) or inside a nested value stays a bigint; elsewhere one within the
 safe-integer range is passed as a number. The kernel validates and executes it as it does any step command.
 The firings its own transitions queue run at its depth + 1, right after it and before the next firing.
-When an advance stopped at a firing time goes on, a zero-time kernel call at that same time (what the firings'
-commands set in motion there, such as a re-dued decision) runs at the deepest committed firing's depth, so a
-firing it sets off runs at that depth + 1 and the chain stays bounded by `maxDepth`. One reaction tree (the
+After a command step's or an advance part's firings run at a time, a later zero-time kernel call at that
+same time (what the firings' commands set in motion there, such as a re-dued decision) runs at the deepest
+committed firing's depth, so a firing it sets off runs at that depth + 1 and the chain stays bounded by
+`maxDepth`. That depth carries across the chunks of a live advance, across advance steps and across a
+`restart` (its snapshot keeps it) until the simulation time moves or a step issues its own command, which
+starts again at depth 0, so a firing's depth never depends on where an advance is cut. One reaction tree (the
 firings one step's or part's transitions set off, at every depth) runs at most the evaluator's
 `RULE_MAX_FIRINGS` (4096) commands. A
 rule's `budget.maxDepth` bounds a chain: a firing past it emits
@@ -235,10 +238,12 @@ Firings of `condition-false` and `binding-failed` trace entries are not firings 
 
 A document may set `rules: "off"` (the only value it takes) to record intents without running them, as
 before issue 525: the run then records `disposition: "recorded-not-executed"` and no `firings`, byte for byte
-as before. The Wave 1 long-run documents set it, as they set `learning: "off"`: not for their
-small-step-vs-aggregate equivalence, which holds with rules executing, but for their declared qualification
-wall-time budgets, which the fixture and playground packs' rules (a firing on every routine choice) exceed
-about threefold; whether they should run with rules is an open question on issue 525. A simulator CLI state file recorded before issue 525 (its run says
+as before. The five Wave 1 long-run documents set it, as they set `learning: "off"`, by the owner's decision on issue
+525 (2026-12-02). The long runs prove one claim: a long horizon stays identical across runtimes and across
+small-step and aggregate advance. Rule execution is proven elsewhere, by the rule-firing journeys and the
+reference scenarios. Running rules in them would cost about 223 s against the 73.6 s budget of one 30-day
+run, and a claim already proven by something cheaper is not run again at length; no long-run budget is
+raised. A simulator CLI state file recorded before issue 525 (its run says
 `recorded-not-executed`) is verified and extended with rules off, so it reaches its recorded hashes
 ([CLI](cli.md)).
 

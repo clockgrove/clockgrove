@@ -321,8 +321,10 @@ export async function executePlan(
   // step or firing ran, and the firing IDs already run, each with the simulation time it ran at
   // (a trigger before that time is never evaluated again), so a firing never runs twice.
   let depth = 0;
-  // The deepest committed firing run at `at` by a stopped advance's part; the next part's
-  // zero-time transitions at `at` continue that chain (see evaluatePasses).
+  // The deepest committed firing run at `at` by a command step or an advance's part; later
+  // zero-time transitions at `at` continue that chain (see evaluatePasses), across chunks, advance
+  // steps and restarts, until time moves or a step issues its own command, so a firing's depth
+  // never depends on where an advance is cut (issue 525).
   let carried: { readonly at: bigint; readonly depth: number } | undefined;
   let firedDepth = 0;
   // The commands the reaction tree being run has executed, and how deep runFirings is nested.
@@ -1131,6 +1133,14 @@ export async function executePlan(
     );
   }
 
+  /** Runs the queued firings of a command step or an advance part, then carries their depth. */
+  async function runCarried(at: string): Promise<void> {
+    firedDepth = 0;
+    await runFirings(at);
+    const deepest = Math.max(firedDepth, carried?.at === state.simulationTime ? carried.depth : 0);
+    carried = deepest === 0 ? undefined : { at: state.simulationTime, depth: deepest };
+  }
+
   /**
    * Runs the queued firings in the evaluator's order, each as an ordinary world command at the
    * current simulation time; the firings its own transitions queue (at its depth + 1) run right
@@ -1270,6 +1280,8 @@ export async function executePlan(
     const at = `${planPath}[${index}]`;
     // Every step starts where every advance mode stops, so the endpoint rules' base is the state.
     endpointBase = state;
+    // A step's own command is a new cause: it and what it sets off start at depth 0.
+    if (step.kind === "command" || step.kind === "retry") carried = undefined;
     if (step.kind === "command") {
       const verdict =
         step.via === undefined ? null : through(step.via, step.type, step.version, at);
@@ -1303,7 +1315,7 @@ export async function executePlan(
             : verdict.outcome,
         verdict?.record,
       );
-      await runFirings(at);
+      await runCarried(at);
     } else if (step.kind === "retry") {
       const original = envelopes.get(step.of);
       if (original === undefined)
@@ -1326,7 +1338,7 @@ export async function executePlan(
             : verdict.outcome,
         { of: step.of, ...verdict?.record },
       );
-      await runFirings(at);
+      await runCarried(at);
     } else if (step.kind === "advance") {
       if (step.to < state.simulationTime)
         refuse(
@@ -1413,13 +1425,7 @@ export async function executePlan(
             if (!summarised) partCommands.push({ commandId: command.commandId, targetTime: end });
             calls += Number(last.calls ?? 0);
             events += Number(last.events ?? 0);
-            firedDepth = 0;
-            await runFirings(`${at}.maxInputs`);
-            const deepest = Math.max(
-              firedDepth,
-              carried?.at === state.simulationTime ? carried.depth : 0,
-            );
-            carried = deepest === 0 ? undefined : { at: state.simulationTime, depth: deepest };
+            await runCarried(`${at}.maxInputs`);
             if (last.status === "refused") refused = true;
             if (refused || end === target || (end > now && state.simulationTime <= now)) break;
             stalled = state.simulationTime > now ? 0 : stalled + 1;
@@ -1432,7 +1438,6 @@ export async function executePlan(
           }
         } finally {
           heldLearned = null;
-          carried = undefined;
         }
         entry(
           step,
@@ -1466,6 +1471,9 @@ export async function executePlan(
         cooldowns,
         heldGroup: heldGroup ?? null,
         ...(executing ? { ranFirings: [...ranFirings] } : {}),
+        ...(executing && carried !== undefined
+          ? { carried: { at: carried.at, depth: carried.depth } }
+          : {}),
       });
       const decoded = decodeCanonicalBytes(snapshot);
       if (!decoded.ok)
@@ -1489,6 +1497,11 @@ export async function executePlan(
         if (!Array.isArray(restored.ranFirings))
           throw new Error("the restart snapshot lost a member");
         ranFirings = new Map(restored.ranFirings as [string, bigint][]);
+        const kept = restored.carried;
+        carried =
+          isRecord(kept) && typeof kept.at === "bigint" && typeof kept.depth === "number"
+            ? { at: kept.at, depth: kept.depth }
+            : undefined;
       }
       await driver?.restart?.();
       const hashAfter = await hashOf(state);

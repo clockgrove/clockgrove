@@ -83,8 +83,8 @@ describe("rule firings in the scenario engine", () => {
     const uninterrupted = bundle.runs.find((entry: Rec) => entry.name === "uninterrupted");
     expect(canonicalBytes(run.rules.firings)).toEqual(canonicalBytes(uninterrupted.rules.firings));
     const commands = run.rules.firings.flatMap((firing: Rec) => firing.commandId ?? []);
-    expect(commands).toHaveLength(7);
-    expect(new Set(commands).size).toBe(7);
+    expect(commands).toHaveLength(6);
+    expect(new Set(commands).size).toBe(6);
     expect(new Set(run.rules.firings.map((firing: Rec) => firing.firingId)).size).toBe(9);
   });
 
@@ -100,7 +100,9 @@ describe("rule firings in the scenario engine", () => {
       // The fourth command's `weather.changed` fires both rules past maxDepth: nothing is emitted.
       ["beacon.rain-fall", 5, "suppressed", "depth"],
       ["beacon.rain-rise", 5, "suppressed", "depth"],
-      ["beacon.on-choice", 1, "committed", undefined],
+      // The advance's zero-time part at 100000 runs the decision the fourth command re-dued, so
+      // `beacon.on-choice` continues the chain at depth 5, past its maxDepth (the carried depth).
+      ["beacon.on-choice", 5, "suppressed", "depth"],
     ]);
   });
 
@@ -158,6 +160,50 @@ describe("rule firings in the scenario engine", () => {
       ruleFirings: [],
     });
   });
+});
+
+describe("a firing's depth across advance cuts", () => {
+  it("is the same whether a live chunk ends at the firing's time or the advance fast-forwards", async () => {
+    // neutral-conformance: `beacon.on-tide` fires at 120000 and its command re-dues the master's
+    // decision there, so `beacon.on-choice` at 120000 runs at depth 2. With `stepMs` 20000 a live
+    // chunk ends at 120000; the next chunk's zero-time part must continue that chain.
+    const pack = await loadPack(join(WORLDS_ROOT, "fixture"));
+    const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+    if (!built.ok) throw new Error(`fixture build failed: ${JSON.stringify(built.error)}`);
+    const file = pack.scenarios.find((entry) => entry.name === "neutral-conformance");
+    if (file === undefined) throw new Error("neutral-conformance is missing");
+    const scenario = decodeResource(file.bytes, "neutral-conformance.json") as Rec;
+    const firings = async (advance: (step: Rec) => Rec) => {
+      const steps = scenario.steps.map((step: Rec) =>
+        step.kind === "advance" ? advance(step) : step,
+      );
+      const result = await runOk({
+        artifact: built.value.artifact,
+        source: pack.source,
+        scenario: { ...scenario, steps, assertions: [] },
+      });
+      const run = (result.bundle as Rec).runs.find((entry: Rec) => entry.name === "main");
+      // The trigger event's ID (so the firing ID) names the chunk's command; the rest is the same.
+      return run.rules.firings.map((firing: Rec) => [
+        firing.ruleId,
+        firing.trigger.firedAt,
+        firing.depth,
+        firing.disposition,
+      ]);
+    };
+    const whole = await firings((step) => step);
+    const cut = await firings((step) => ({ ...step, stepMs: 20_000n }));
+    const fastForward = await firings(({ stepMs: _stepMs, ...step }) => ({
+      ...step,
+      mode: "fast-forward",
+    }));
+    const onChoice = whole.filter(
+      (row: unknown[]) => row[0] === "beacon.on-choice" && row[1] === 120_000n,
+    );
+    expect(onChoice.map((row: unknown[]) => row[2])).toEqual([2]);
+    expect(cut).toEqual(whole);
+    expect(fastForward).toEqual(whole);
+  }, 120_000);
 });
 
 describe("a rule whose intent the kernel refuses", () => {

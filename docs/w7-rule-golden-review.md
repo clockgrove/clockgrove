@@ -42,7 +42,7 @@ The reference scenarios are back to their claims on `main`. Every assertion the 
 - `learned-snack-dish`: `belief-formed-cites-meal`, `hungry-learned-memory-ref` and `revised-cites-emptying` cite the same meal and emptying episodes under new IDs (`episode:b0fd71c8…`, `episode:f63ddf2b…`): an episode's provenance cites the partition revision, which the earlier tally commands advance. The belief, its revisions and the choices are unchanged (`beliefs.journey.test.ts` pins them).
 - `months-fast-forward`: `food-transferred` counts every `resource.transferred`, now 205 household transfers and 206 tally transfers (411), and the new `rule-tally-transfers` pins the 206. `rules-intents-recorded` and `rules-trace-length` read the first rule evaluation, which now ends at the first firing (1 intent, 3 trace entries; it covered the whole span when nothing ran). `hunger-alarm-cooldown` is 11642400000, the endpoint at which the threshold is now read. `rules-not-executed` becomes `on-choice-firing-committed`.
 - `favorite-snack-house`: `rule-intents-not-executed` becomes `on-choice-firing-committed`.
-- `neutral-conformance` (`rule-intents-not-executed` → `choice-rule-firing-committed`), `weathered-rock` (→ `drizzle-firing-committed`), and `rule-chain` (new; `chain-weather-changes` is 6: the chain's five and the choice rule's at 100000, which now runs at its own time).
+- `neutral-conformance` (`rule-intents-not-executed` → `choice-rule-firing-committed`), `weathered-rock` (→ `drizzle-firing-committed`), and `rule-chain` (new; `chain-weather-changes` is 5: the step's command and the chain's four committed firings at 100000; the choice rule's firing there continues the chain past its `maxDepth`, see the last review pass below).
 
 ## Changed goldens
 
@@ -65,8 +65,8 @@ New golden.
 
 | Run | Events before → after | Final state hash before → after | Firings: committed / refused / suppressed |
 | --- | --- | --- | --- |
-| `main` | — → 30 | `—` → `f8b117749934` | 7 / 0 / 2 |
-| `uninterrupted` | — → 30 | `—` → `f8b117749934` | 7 / 0 / 2 |
+| `main` | — → 29 | `—` → `8b6f1b38b252` | 6 / 0 / 3 |
+| `uninterrupted` | — → 29 | `—` → `8b6f1b38b252` | 6 / 0 / 3 |
 
 Run `main` firings:
 
@@ -76,7 +76,8 @@ Run `main` firings:
 | `beacon.rain-fall@1` | committed | 2 | `rule-firing:0a6dfe0a3d50…` | event, 100000 |
 | `beacon.rain-fall@1` | suppressed (depth) | 1 | `rule-firing:4e30cf6bf5be…` | event, 100000 |
 | `beacon.rain-rise@1` | suppressed (depth) | 1 | `rule-firing:c181f39ddd1f…` | event, 100000 |
-| `beacon.on-choice@1` | committed | 2 | `rule-firing:0ee5cc66497e…` | event, 100000 |
+| `beacon.on-choice@1` | suppressed (depth) | 1 | `rule-firing:0ee5cc66497e…` | event, 100000 |
+| `beacon.on-choice@1` | committed | 1 | `rule-firing:9a47855599d8…` | event, 120000 |
 | `beacon.on-tide@1` | committed | 1 | `rule-firing:d34bb9c52f27…` | schedule, 120000 |
 
 ### `worlds/playground/goldens/weathered-rock.json`
@@ -361,7 +362,7 @@ Run `main` firings:
 - `packages/simulator/test/scenario/beliefs.journey.test.ts`: the meal and emptying episode IDs, as in `learned-snack-dish` above.
 - `apps/runtime/test/journal-parity.ts`: the golden's event records carry the engine's `ruleFiringId` annotation, which the Journal's kernel events do not, so the reference digest leaves it out as it leaves out `call` and `reducer`; `fixture/rule-chain` joins the long-run scenario list.
 - `apps/runtime/test/goldens/world-graph.json` (issue 543's graph projection of the `birth-and-parentage` and `favorite-snack-house` journals, added on `main` after this change began): the graph has one more node, `fixture.rule-tally`, with its provisioning `located-in` edge to `fixture.zz-household-store`. That edge takes ordinal `#13`, so the later provisioning edges (sky, snack dish, trash can, water bowl) move up by one. The moves and births keep their kinds, endpoints and valid times. Their causing events carry different command and event IDs, because the journal now also holds the rule firings' commands, which shifts the IDs derived from it. The graph pins no rule edge: a tally transfer is a resource change, not a graph fact.
-- The Wave 1 long-run documents (`worlds/*/long-runs/`) keep `rules: "off"`, as they keep `learning: "off"`: they are qualification documents without goldens, and a year of look-ahead stops is outside this change's per-PR budget.
+- The Wave 1 long-run documents (`worlds/*/long-runs/`) keep `rules: "off"`, as they keep `learning: "off"`, by the owner's decision on issue 525 (2026-12-02): they prove horizon identity across runtimes and advance sizes, rule execution is proven by the rule-firing journeys and the reference scenarios, and no long-run budget is raised ([scenarios](../packages/simulator/docs/scenarios.md)).
 
 ## Native parity: the expected divergence
 
@@ -373,3 +374,11 @@ The native owner executes no pack rules until the native-owner Objective. `apps/
 
 - **Every golden:** each advance chunk run in more than one part now records `partCommands`, each part's `{ commandId, targetTime }`, beside `parts`. No event, decision, state or hash changed.
 - **`fixture/goldens/rule-chain.json` and `fixture/goldens/neutral-conformance.json`:** besides `partCommands`, only depths changed (nine values across both). `beacon.on-tide`'s weather command at 120000 re-dues the decision at 120000. The advance's next part runs that zero-time decision at the tide firing's depth 1, so `beacon.on-choice`, which the decision's `routine.selected` fires, now runs at depth 2, not 1. Its evaluation records depth 1, and its intent depth 2. The firing still commits, so its events and every hash are unchanged.
+
+## Review pass: depth carried across cuts and steps
+
+The carried depth of a zero-time continuation no longer resets at the end of an advance chunk or step: it lasts while the simulation time stays at the firings' time, a command step's firings seed it, a `restart` snapshot keeps it, and a step's own command starts again at depth 0 ([scenarios › Rules](../packages/simulator/docs/scenarios.md#rules)). `rule-firing.journey.test.ts` › "a firing's depth across advance cuts" runs `neutral-conformance` with `stepMs` 70000, `stepMs` 20000 (a chunk ends at 120000, where `beacon.on-tide` fires) and fast-forward, and records the same firings at the same depths. `pnpm run goldens:regenerate` rewrote three goldens:
+
+- **`fixture/goldens/rule-chain.json`:** the `rise` step's command sets off the rain chain at 100000, whose fourth committed command (depth 4) re-dues the master's decision. The advance's first zero-time call at 100000 now runs that decision at depth 4, so `beacon.on-choice` fires at depth 5, past its `maxDepth`, and is `suppressed: depth` (it committed at depth 1 when the command step's chain did not carry). Its weather command no longer runs: one `weather.changed` fewer (29 events; `chain-weather-changes` 6 → 5), one decision fewer, and a new final state hash in both runs, which still agree. The restart snapshot now holds the carried depth, so its `byteLength` and `bytesHash` change. `beacon.on-choice` at 120000 still commits at depth 2.
+- **`fixture/reference/goldens/walk-crossings.json`:** the `death-walk` command step runs to 10800000000, where `fixture.daily-offer` and `fixture.storm-watch` commit at depth 1. The `after-death` advance's zero-time call there runs the decision their transfers re-due at depth 1, so the two `fixture.on-choice` firings at 10800000000 (one committed, one `suppressed: cooldown`) record depth 2, not 1, in `main` and `offline` alike, with their evaluation and intent depths. Their dispositions, every event, decision and hash are unchanged.
+- **`fixture/reference/goldens/birth-and-parentage.json`:** the restart snapshot holds the carried depth at the restart's time, so the `restart` record's `byteLength` and `bytesHash` change. Nothing else.
