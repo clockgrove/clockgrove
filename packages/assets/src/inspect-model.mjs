@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { Extension, GLB_BUFFER, getBounds, Logger, NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { MeshoptDecoder } from "meshoptimizer";
@@ -15,8 +16,11 @@ class ModelLod extends Extension {
   }
 }
 
-try {
-  const bytes = new Uint8Array(readFileSync(0));
+/**
+ * The facts of one GLB's bytes; throws with the reason when the GLB is invalid. `inspectModel` runs
+ * this in a child process; a caller that can await runs it in its own (`inspectModelInProcess`).
+ */
+export async function inspectGlb(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (
     bytes.length < 20 ||
@@ -282,21 +286,24 @@ try {
     new Set(clips.map((clip) => clip.name)).size !== clips.length
   )
     throw new Error("animation names must be nonempty and unique");
-  process.stdout.write(
-    JSON.stringify({
-      triangles,
-      levelTriangles,
-      textureMaxPx,
-      materials: root.listMaterials().length,
-      bones: joints.size,
-      lods,
-      clips,
-      bounds,
-      rig: json.asset.extras?.rig,
-      imageUris,
-    }),
-  );
-} catch (error) {
-  process.stderr.write(error instanceof Error ? error.message : "invalid GLB");
-  process.exitCode = 1;
+  return {
+    triangles,
+    levelTriangles,
+    textureMaxPx,
+    materials: root.listMaterials().length,
+    bones: joints.size,
+    lods,
+    clips,
+    bounds,
+    rig: json.asset.extras?.rig,
+    imageUris,
+  };
 }
+
+if (process.argv[1] === fileURLToPath(import.meta.url))
+  try {
+    process.stdout.write(JSON.stringify(await inspectGlb(new Uint8Array(readFileSync(0)))));
+  } catch (error) {
+    process.stderr.write(error instanceof Error ? error.message : "invalid GLB");
+    process.exitCode = 1;
+  }
