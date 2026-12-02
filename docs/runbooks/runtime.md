@@ -209,7 +209,9 @@ subject `decision-cognition`; see
 mutes or unmutes an actor or one conversation of it. Each change is recorded in
 `actor_mute_changes` with its principal, under its own budget of 300 an hour rather than the
 inspector's; a refusal is audited with subject `actor-mute`. See
-[context assembly](../protocols/context-assembly.md).
+[context assembly](../protocols/context-assembly.md). A caller refused
+`POST /v1/runtime/ingestion/requests` (no live `runtime:world-ingest` membership in the requested
+scope) is audited with subject `ingestion`; see [context ingestion](../protocols/context-ingestion.md).
 
 - **Scope:** only a command of the requested world, timeline and space is found. The space is the
   one the command's events were committed in, so a command without events the caller may read
@@ -1279,7 +1281,9 @@ When that instance already exists and is `errored`, `terminated` or `complete` w
 still open, it calls `get(id)` and `restart()`. The cron sweep (`reconcileOpenIngestion`) does the
 same for each request no step has moved for 15 minutes, 25 a run, least recently picked first
 (each pick stamps the request in `clockgrove.ingestion_reconcile_picks`, off the request row, so
-stuck requests rotate behind the rest without rewriting their staged bytes).
+stuck requests rotate behind the rest without rewriting their staged bytes). The class's own
+`run` is the only driver of the steps: the ingestion journey test runs it with a stand-in `step`
+whose attempts follow each `step.do` config.
 
 The remaining five Workflow classes preserve their shell-only deterministic identity behavior:
 `WorldPackUpgradeWorkflow`, `ConsolidationWorkflow`, `AuthoringWorkflow`, `AgentJobWorkflow` and

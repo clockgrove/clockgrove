@@ -25,6 +25,7 @@ import {
   decodeIngestionWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
   INGESTION_STEP_RETRIES,
+  type IngestionPorts,
   type IngestionWorkflowEnvelope,
   type InternalGrantView,
   ingestionStepFor,
@@ -3108,13 +3109,22 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
     return ingestionWorkflowStepConfig;
   }
 
+  /** One connection's ports for one step attempt. */
+  protected withPorts<T>(operation: (ports: IngestionPorts) => Promise<T>): Promise<T> {
+    return withIngestionPorts(this.env, operation);
+  }
+
+  /**
+   * The only ingestion driver: each step attempt re-reads canonical progress, so a run restarted
+   * after a crash, with or without its step history, resumes from the request's row.
+   */
   override async run(event: { readonly payload: IngestionWorkflowEnvelope }, step: WorkflowStep) {
     const envelope = decodeIngestionWorkflowEnvelope(event.payload);
     const workflow = new workflows.IngestionWorkflow();
     const authorization = ingestionSystemAuthorization(envelope);
     for (let index = 0; ; index += 1) {
       const state = await step.do(`ingestion-read-v1-${index}`, () =>
-        withIngestionPorts(this.env, async (ports) => {
+        this.withPorts(async (ports) => {
           const record = await ports.store.read(authorization, envelope);
           if (record === undefined)
             throw new NonRetryableError(`ingestion request ${envelope.requestId} not found`);
@@ -3125,7 +3135,7 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
       if (next === undefined) return { version: 1, state } as const;
       try {
         await step.do(`ingestion-${next}-v1-${index}`, this.stepConfig(), () =>
-          withIngestionPorts(this.env, async (ports) => {
+          this.withPorts(async (ports) => {
             // An attempt whose transition committed before it crashed leaves the next step to the
             // next iteration, so this step's retries and failure stay this step's.
             const record = await ports.store.read(authorization, envelope);
@@ -3138,7 +3148,7 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
         // but its reply was lost, and the run carries on from it. If this write cannot be made either,
         // the instance errors with the request open, and the scheduled sweep restarts it.
         const after = await step.do(`ingestion-fail-${next}-v1-${index}`, () =>
-          withIngestionPorts(this.env, (ports) => workflow.fail(envelope, ports, next)),
+          this.withPorts((ports) => workflow.fail(envelope, ports, next)),
         );
         if (ingestionStepFor(after) === undefined) return { version: 1, state: after } as const;
       }

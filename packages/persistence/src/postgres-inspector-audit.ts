@@ -38,7 +38,8 @@ export type InspectorAccess = {
         | "journal"
         | "context-manifest"
         | "actor-documents"
-        | "actor-mute";
+        | "actor-mute"
+        | "ingestion";
       readonly commandId?: undefined;
       readonly entryId?: undefined;
     }

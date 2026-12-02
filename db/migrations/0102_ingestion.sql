@@ -80,7 +80,7 @@ CREATE INDEX ingestion_requests_live ON clockgrove.ingestion_requests (tenant_id
   WHERE state IN ('policy_validated', 'artifact_stored', 'available');
 
 -- The requests citing an artifact. Requests of different principals in one scope share an artifact
--- when their bytes, media type and retention match, so deleting a source (part 2) tombstones the
+-- when their bytes match, so deleting a source (part 2) tombstones the
 -- artifact and moves every live request found here to `deleted`, keeping each one's history and hash.
 CREATE INDEX ingestion_requests_artifact ON clockgrove.ingestion_requests (tenant_id, artifact_id)
   WHERE artifact_id IS NOT NULL;
@@ -442,3 +442,15 @@ CREATE POLICY ingestion_event_writer ON clockgrove.ingestion_events FOR INSERT
   );
 REVOKE ALL ON clockgrove.ingestion_events FROM PUBLIC, clockgrove_runtime;
 GRANT SELECT, INSERT ON clockgrove.ingestion_events TO clockgrove_runtime;
+
+-- A caller refused the ingest grant is audited as its own subject, as the inspector's routes are.
+ALTER TABLE clockgrove.inspector_accesses
+  DROP CONSTRAINT inspector_accesses_subject_check,
+  ADD CONSTRAINT inspector_accesses_subject_check CHECK (
+    subject IN (
+      'causal-chain', 'runtime-state', 'event', 'scheduled-action', 'client-view', 'agent-runs',
+      'context-manifest', 'actor-documents', 'usage-events', 'actor-mute', 'journal',
+      'usage-webhook', 'usage-budget', 'usage-admission-hook', 'world-mode', 'world-offer',
+      'ingestion'
+    )
+  );

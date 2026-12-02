@@ -35,14 +35,23 @@ capability: no actor proposes ingestion, and no other grant implies it. The body
 - `authorityMode` is `unverified-artifact`, `participant-testimony`, `actor-directed-message`,
   `creator-reference` or `trusted-external-observation`. The last two need the requester's explicit
   `runtime:world-operate` grant (an operator's), never a participant's.
-- `retention` is `durable` or `ephemeral` (the artifact store's retention class); `refresh` is `none`
-  or `supersede`.
+- `retention` is `durable` or `ephemeral`, recorded on the request; `refresh` is `none` or
+  `supersede`. Neither changes how the bytes are stored: the artifact is always of the store's
+  `durable` class, so an `available` request's bytes are readable until the request leaves
+  `available`. Expiring an `ephemeral` source (retiring it and tombstoning its artifact once no live
+  request cites it) is the Objective's second part; until then an `ephemeral` source is kept like a
+  `durable` one.
 - `clientRequestKey` is 1 to 128 characters of `[A-Za-z0-9._:-]`.
 
 Media types are `text/plain`, `text/markdown` (valid UTF-8) and `application/pdf` (starting with
 `%PDF-`). A source is at most 20 MiB (20,971,520 decoded bytes). The route reads at most the base64
 of 20 MiB plus 64 KiB of body (`INGESTION_MAX_REQUEST_BYTES`): a longer body, by its Content-Length
-or as it streams, is answered 413 before it is parsed or the grant is checked.
+or as it streams, is answered 413 before it is parsed or the grant is checked. The body is read once,
+after the session is verified (an unauthenticated caller's body is never read), and parsed once; the
+scope the authenticator needs is taken from that parse, and the request is never cloned. The base64
+is decoded straight into the source bytes and UTF-8 is checked in 64 KiB slices, so at most about two
+copies of the body (its bytes and its text, then its text and the parsed base64, then the base64 and
+the decoded source) are held at once: about 56 MB at the bound, under a Worker isolate's 128 MB.
 
 The route needs `ARTIFACT_KEYRING` and `ARTIFACTS_BUCKET` (a sealed source over the store's 128 KiB
 inline limit is kept in the bucket); without either it answers 503 `inspector_unavailable`.
@@ -54,12 +63,15 @@ Answers:
 | 202 | `{ "requestId", "state" }` | Recorded, or an exact repeat of a recorded request |
 | 400 | `invalid_ingestion_request` | Malformed body, or class `credential` or `public_scene` |
 | 403 | `authorization_refused` | No live `runtime:world-ingest` membership in the request's tenant, world, timeline and space (another tenant or world, an unknown space, or a grant withdrawn) |
+| 429 | `inspection_rate_limited` | The caller's shared inspector audit limit is spent while its refusal is recorded |
 | 409 | `ingestion_request_conflict` | Same request ID, different body |
 | 413 | `source_too_large` | Over 20 MiB, or a body over `INGESTION_MAX_REQUEST_BYTES` |
 | 503 | `inspector_unavailable` | No `ARTIFACT_KEYRING` or `ARTIFACTS_BUCKET`, or PostgreSQL down |
 | 415 | `unsupported_media_type` | Any other media type, or bytes that are not the declared type |
 
-A refused request writes nothing.
+A refused request writes no ingestion row. A 403 is audited in `clockgrove.inspector_accesses` with
+subject `ingestion`, decision `deny`, the requested tenant, world, timeline and space and the
+refusal's reason, as the inspector's routes audit theirs (0099 adds the subject).
 
 The request ID is `ingestion:` and the SHA-256 of the length-framed principal, world, source
 SHA-256, timeline, space, sorted target spaces and client request key. A retry with the same body
@@ -96,13 +108,16 @@ decision. This is the binding of migration 0094; no world event, schedule or dis
   - `world_source_limit_reached`: the world already has 1,000 live sources.
 
   The database refuses `policy_validated` whenever that function names a reason.
-- **store** puts the staged bytes in the artifact store, encrypted (`aes-256-gcm-v1`) like every
+- **store** keeps the staged bytes in the artifact store, encrypted (`aes-256-gcm-v1`) like every
   non-public artifact. The artifact ID is `ingestion-source:<source sha256>:<digest>`, the digest's
-  first 32 hex of the SHA-256 of the length-framed `clockgrove-ingestion-artifact-v2`, world,
-  timeline, space, class, media type and retention. A second request with the same bytes and scope
-  (and the same media type and retention, which an artifact never changes) reuses the artifact and
-  records only a second request; the same bytes as another media type or retention are their own
-  artifact. Leaving `policy_validated` clears the staged bytes.
+  first 32 hex of the SHA-256 of the length-framed `clockgrove-ingestion-artifact-v3`, world,
+  timeline, space and class: the bytes and their scope, nothing else. Every field the store keeps is
+  a function of those: the class `durable`, and the media type `application/pdf` for bytes starting
+  `%PDF-`, else `text/plain`. Each request keeps its own declared media type and retention. The step
+  first reads the artifact by its ID and, when it is stored and holds the same bytes, reuses it
+  without a put, so a second request with the same bytes and scope records only a second request and
+  writes no second bucket object. Only when it is not stored does the step put it. Leaving
+  `policy_validated` clears the staged bytes.
 - **publish** marks the source `available`.
 
 Each step is retried 3 times with exponential backoff from 1 s. After that the request ends `failed`
@@ -112,7 +127,15 @@ failed and the run carries on from the committed state. A failed request is retr
 
 Every step re-reads the request's state before acting, and every transition writes only from its
 expected state. A workflow killed between any two steps and restarted therefore reaches the same
-final state, with no duplicate artifact or event.
+final state, with no duplicate artifact or event. The Cloudflare `IngestionWorkflow` class
+(`apps/runtime/src/cloudflare-adapters.ts`) is the only driver of these steps; its step attempts
+retry under `step.do`.
+
+A put can still leave a bucket object no artifact row references in two cases: an attempt killed
+between the bucket write and the row's insert, and two store steps that find the same artifact
+missing at once (the second put's sealed copy loses the insert). Each such object is one sealed copy
+of a source, at most 20 MiB, under `durable/<tenant>/sha256/`; nothing removes it yet
+(`db/retention.json`, `clockgrove.artifact_references`).
 
 A request's Workflow instance ID frames its tenant and request ID (`docs/runbooks/runtime.md`). The
 route starts it; a repeat of a still-open request restarts an instance that errored, was terminated
@@ -125,7 +148,7 @@ page takes the least recently picked first, so requests a restart does not move 
 rest and never starve newer stalled requests. Asking for a page claims it.
 
 Deleting a source, and supersession and retirement, come in the Objective's second part. Requests of
-different principals in one scope share an artifact when their bytes, media type and retention
-match. Deleting a source therefore tombstones its artifact, making its bytes unreadable, and moves
+different principals in one scope share an artifact when their bytes match, whatever media type and
+retention each declared. Deleting a source therefore tombstones its artifact, making its bytes unreadable, and moves
 every live request citing that artifact to `deleted` in the same transaction; each request's history
 and source hash stay. The index `ingestion_requests_artifact` (0099) finds those requests.

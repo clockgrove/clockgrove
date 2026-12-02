@@ -492,6 +492,14 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
  * The request body as UTF-8 text, or undefined when it is longer than `max` bytes: a declared
  * Content-Length over the bound is refused unread, and a streamed body stops being read at the bound.
  */
+/** A bounded body exceeded its bound; answered by the route's `tooLarge`, unparsed. */
+class BodyTooLargeError extends Error {
+  constructor() {
+    super("request body exceeds its bound");
+    this.name = "BodyTooLargeError";
+  }
+}
+
 async function readBoundedText(request: Request, max: number): Promise<string | undefined> {
   const declared = Number(request.headers.get("content-length") ?? Number.NaN);
   if (Number.isFinite(declared) && declared > max) return undefined;
@@ -515,6 +523,8 @@ async function readBoundedText(request: Request, max: number): Promise<string | 
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
+  // Released before decoding, so at most the joined bytes and their text are held together.
+  chunks.length = 0;
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
@@ -2123,7 +2133,7 @@ export class RuntimeWorker {
           : error instanceof IngestionSourceTooLargeError
             ? refusal(note, "source_too_large", 413)
             : undefined,
-      // Bounded before the body is buffered or parsed, and before the grant is checked.
+      // Read once, within the bound, after the session is verified and before it is parsed or the grant checked.
       maxBodyBytes: INGESTION_MAX_REQUEST_BYTES,
       tooLarge: () => refusal(note, "source_too_large", 413),
       port: this.bindings.ingestion,
@@ -2141,6 +2151,8 @@ export class RuntimeWorker {
           note.authorization = "denied";
           return refusal(note, "authorization_refused", 403);
         }
+        if (error instanceof InspectorRateLimitedError)
+          return refusal(note, "inspection_rate_limited", 429);
         return undefined;
       },
       unavailable: "inspector_unavailable",
@@ -2174,18 +2186,27 @@ export class RuntimeWorker {
       readonly failed: readonly [RuntimeResponseCode, RuntimeLogEvent];
     },
   ): Promise<Response> {
+    // A bounded body is read and parsed once, after the session is verified and before any copy:
+    // its scope is taken from the parsed body, so the request is never cloned.
+    const maxBodyBytes = route.maxBodyBytes;
+    let bounded: Promise<unknown> | undefined;
+    const readBounded = (max: number) => {
+      bounded ??= readBoundedText(request, max).then((text) => {
+        if (text === undefined) throw new BodyTooLargeError();
+        return JSON.parse(text) as unknown;
+      });
+      return bounded;
+    };
     try {
-      const identified = await this.authenticator.identify(request.clone());
+      const identified =
+        maxBodyBytes === undefined
+          ? await this.authenticator.identify(request.clone())
+          : await this.authenticator.identifyWith(request, () => readBounded(maxBodyBytes));
       let input: I;
       try {
-        let body: unknown;
-        if (route.maxBodyBytes === undefined) body = await request.json();
-        else {
-          const text = await readBoundedText(request, route.maxBodyBytes);
-          if (text === undefined) return route.tooLarge?.() ?? refusal(note, route.invalid, 413);
-          body = JSON.parse(text);
-        }
-        input = route.decode(body);
+        input = route.decode(
+          maxBodyBytes === undefined ? await request.json() : await readBounded(maxBodyBytes),
+        );
       } catch (error) {
         // A well-formed request over a bound has its own typed refusal; any other is invalid.
         return (
@@ -2217,6 +2238,8 @@ export class RuntimeWorker {
       };
       return route.answer(await port.inspect(input, context), input);
     } catch (error) {
+      if (error instanceof BodyTooLargeError)
+        return route.tooLarge?.() ?? refusal(note, route.invalid, 413);
       if (error instanceof AuthenticationRefusedError) {
         note.authorization = "unauthenticated";
         return refusal(note, "authentication_refused", 401);

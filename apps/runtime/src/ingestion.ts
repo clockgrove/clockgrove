@@ -4,9 +4,11 @@ import {
   ingestionRequestId,
   ingestionSourceSha256,
   ingestionStepFor,
+  NO_PRIVACY_CEILING,
 } from "@clockgrove/application";
-import type { IngestionRequestInput, IngestionState } from "@clockgrove/contracts";
+import type { IngestionRequestInput, IngestionState, PrincipalId } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import type { PostgreSqlInspectorAudit } from "@clockgrove/persistence";
 
 import type { AuditedPort } from "./worker.js";
 
@@ -22,6 +24,8 @@ export interface IngestionAccepted {
 export function ingestionPort(options: {
   readonly withStore: <T>(operation: (store: IngestionStore) => Promise<T>) => Promise<T>;
   readonly startWorkflow: (envelope: IngestionWorkflowEnvelope) => Promise<void>;
+  /** The inspector audit over one connection, where a refused caller is recorded. */
+  readonly withAudit: <T>(operation: (audit: PostgreSqlInspectorAudit) => Promise<T>) => Promise<T>;
 }): AuditedPort<IngestionRequestInput, IngestionAccepted> {
   return {
     inspect: async (input, context) => {
@@ -49,8 +53,22 @@ export function ingestionPort(options: {
       }
       return { requestId: record.record.requestId, state: record.record.state };
     },
-    // No ingestion row is written for a caller without the grant; the worker logs the refusal.
-    deny: async () => undefined,
+    // A caller refused the grant writes no ingestion row: the refusal is audited with subject
+    // `ingestion`, as the inspector's routes audit theirs, under the requested tenant and scope.
+    deny: (input, principalId: PrincipalId, denial) =>
+      options.withAudit((audit) =>
+        audit.record(
+          { tenantId: input.scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+          {
+            worldId: input.scope.worldId,
+            timelineId: input.scope.timelineId,
+            spaceId: input.scope.spaceId,
+            decision: "deny",
+            reasonCode: denial?.reasonCode ?? "authority-mismatch",
+            subject: "ingestion",
+          },
+        ),
+      ),
   };
 }
 

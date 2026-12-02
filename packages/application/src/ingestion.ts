@@ -20,7 +20,7 @@ import {
   type TimelineId,
   type WorldId,
 } from "@clockgrove/contracts";
-import type { ArtifactStore } from "./artifacts.js";
+import { ArtifactConflictError, ArtifactNotFoundError, type ArtifactStore } from "./artifacts.js";
 import { lifecycleRecord } from "./lifecycle-workflows.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 
@@ -115,8 +115,9 @@ export async function ingestionRequestId(input: {
 }
 
 /**
- * One artifact per source bytes, scope and stored metadata, so a retried store step puts the same
- * artifact and every request it serves agrees with the artifact's immutable media type and retention.
+ * One artifact per source bytes and scope (world, timeline, space, privacy class): every field the
+ * artifact store keeps is a function of these, so every request for the same bytes and scope agrees
+ * with the stored artifact and reuses it. The declared media type and retention stay on each request.
  */
 export async function ingestionArtifactId(input: {
   readonly sourceSha256Hex: string;
@@ -124,20 +125,28 @@ export async function ingestionArtifactId(input: {
   readonly timelineId: TimelineId;
   readonly spaceId: SpaceId;
   readonly privacyClass: PrivacyCategory;
-  readonly mediaType: IngestionMediaType;
-  readonly retention: IngestionRetention;
 }): Promise<ArtifactId> {
   const framed = frame([
-    "clockgrove-ingestion-artifact-v2",
+    "clockgrove-ingestion-artifact-v3",
     input.worldId,
     input.timelineId,
     input.spaceId,
     input.privacyClass,
-    input.mediaType,
-    input.retention,
   ]);
   const scopeHash = await ingestionSourceSha256(utf8.encode(framed));
   return `ingestion-source:${input.sourceSha256Hex}:${scopeHash.slice(0, 32)}` as ArtifactId;
+}
+
+const PDF_SIGNATURE = [0x25, 0x50, 0x44, 0x46, 0x2d];
+
+/**
+ * The stored artifact's media type, from its bytes alone so two requests can never disagree on it:
+ * `application/pdf` for the PDF signature, else `text/plain`. The request keeps its declared type.
+ */
+export function ingestionArtifactMediaType(bytes: Uint8Array): "application/pdf" | "text/plain" {
+  return PDF_SIGNATURE.every((byte, index) => bytes[index] === byte)
+    ? "application/pdf"
+    : "text/plain";
 }
 
 /** The world's system principal, with a ceiling of exactly the request's class. */
@@ -361,22 +370,37 @@ async function storeSource(
     timelineId: record.timelineId,
     spaceId: record.spaceId,
     privacyClass: record.privacyClass,
-    mediaType: record.mediaType,
-    retention: record.retention,
   });
-  const ref = await ports.artifacts.put(authorization, {
+  const locator = {
     tenantId: record.tenantId,
     worldId: record.worldId,
     timelineId: record.timelineId,
     partitionId: record.partitionId,
     spaceId: record.spaceId,
     artifactId,
+  };
+  // Stored already (another request, or an earlier attempt whose transition did not commit): reuse
+  // it. A put would seal under a fresh nonce and write a new bucket object the row never references.
+  try {
+    const stored = await ports.artifacts.get(authorization, locator);
+    if (!sameBytes(stored.bytes, bytes)) throw new ArtifactConflictError(artifactId);
+    return stored.ref.artifactId;
+  } catch (error) {
+    if (!(error instanceof ArtifactNotFoundError)) throw error;
+  }
+  const ref = await ports.artifacts.put(authorization, {
+    ...locator,
     bytes,
-    mediaType: record.mediaType,
+    mediaType: ingestionArtifactMediaType(bytes),
     privacyClass: record.privacyClass,
-    retentionClass: record.retention,
+    // The declared retention is the request's; the bytes stay readable while any request cites them.
+    retentionClass: "durable",
   });
   return ref.artifactId;
+}
+
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((byte, index) => byte === right[index]);
 }
 
 /**
@@ -399,46 +423,3 @@ export async function failIngestion(
 
 /** Retries after the first attempt of each step (issue decision). */
 export const INGESTION_STEP_RETRIES = 3;
-/** The first retry's delay; each later retry doubles it. */
-export const INGESTION_RETRY_BASE_DELAY_MS = 1_000;
-
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/**
- * Local driver: runs steps until a terminal state, retrying each step with backoff, then records
- * `failed` naming the step. Each attempt re-reads canonical progress, so a rerun after a crash resumes.
- */
-export async function runIngestionWorkflow(
-  envelope: IngestionWorkflowEnvelope,
-  ports: IngestionPorts,
-  options: { readonly sleep?: (ms: number) => Promise<void> } = {},
-): Promise<IngestionState> {
-  const sleep = options.sleep ?? defaultSleep;
-  let step: IngestionStep | undefined;
-  let failures = 0;
-  for (;;) {
-    try {
-      const record = await readRequest(envelope, ports);
-      const next = ingestionStepFor(record.state);
-      if (next === undefined) return record.state;
-      if (next !== step) {
-        step = next;
-        failures = 0;
-      }
-      const outcome = await stepFrom(envelope, ports, record);
-      if (outcome.disposition === "done") return outcome.state;
-    } catch (error) {
-      failures += 1;
-      if (failures > INGESTION_STEP_RETRIES) {
-        if (step === undefined) throw error;
-        const state = await failIngestion(envelope, ports, step);
-        // The last attempt moved the request on before failing to answer: carry on from there.
-        if (ingestionStepFor(state) === undefined) return state;
-        continue;
-      }
-      await sleep(INGESTION_RETRY_BASE_DELAY_MS * 2 ** (failures - 1));
-    }
-  }
-}

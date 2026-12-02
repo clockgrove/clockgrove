@@ -60,6 +60,7 @@ import {
   PostgreSqlDispatchStore,
   PostgreSqlGovernedDelivery,
   PostgreSqlIngestionStore,
+  PostgreSqlInspectorAudit,
   PostgreSqlJournal,
   PostgreSqlJournalRangeSource,
   PostgreSqlLifecycleWorkflowStore,
@@ -754,6 +755,10 @@ export function composeIngestion(
     startWorkflow: async (envelope) => {
       await startIngestionWorkflow(env.INGESTION_WORKFLOW, envelope);
     },
+    withAudit: (operation) =>
+      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+        operation(new PostgreSqlInspectorAudit(client)),
+      ),
   });
 }
 

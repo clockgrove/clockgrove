@@ -190,12 +190,33 @@ function decodeBase64(value: unknown, path: string): Uint8Array {
   if (value.length > MAX_BASE64_LENGTH) throw new IngestionSourceTooLargeError();
   if (!isCanonicalBase64(value))
     throw new ContractDecodeError(path, "expected non-empty canonical base64");
-  const binary = atob(value);
-  if (binary.length > INGESTION_MAX_SOURCE_BYTES) throw new IngestionSourceTooLargeError();
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  // Decoded straight into the bytes: no binary string beside the base64 and the result.
+  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+  const length = (value.length / 4) * 3 - padding;
+  if (length > INGESTION_MAX_SOURCE_BYTES) throw new IngestionSourceTooLargeError();
+  const bytes = new Uint8Array(length);
+  let out = 0;
+  for (let index = 0; index < value.length; index += 4) {
+    const word =
+      (BASE64_VALUES[value.charCodeAt(index)]! << 18) |
+      (BASE64_VALUES[value.charCodeAt(index + 1)]! << 12) |
+      (BASE64_VALUES[value.charCodeAt(index + 2)]! << 6) |
+      BASE64_VALUES[value.charCodeAt(index + 3)]!;
+    bytes[out++] = word >> 16;
+    if (out < length) bytes[out++] = (word >> 8) & 0xff;
+    if (out < length) bytes[out++] = word & 0xff;
+  }
   return bytes;
 }
+
+/** Each base64 character's 6-bit value; `=` and every other code unit read 0. */
+const BASE64_VALUES = (() => {
+  const values = new Uint8Array(128);
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  for (let index = 0; index < alphabet.length; index += 1)
+    values[alphabet.charCodeAt(index)] = index;
+  return values;
+})();
 
 /** Linear check: a backtracking pattern overflows the stack on a 27 MB string. */
 function isCanonicalBase64(value: string): boolean {
@@ -207,14 +228,20 @@ function isCanonicalBase64(value: string): boolean {
   );
 }
 
+const UTF8_CHECK_SLICE = 65_536;
+
 function checkMediaContent(mediaType: IngestionMediaType, bytes: Uint8Array): void {
   if (mediaType === "application/pdf") {
     if (!PDF_MAGIC.every((byte, index) => bytes[index] === byte))
       throw new IngestionMediaTypeError("PDF source must start with %PDF-");
     return;
   }
+  // Checked in 64 KiB slices, so no string of the whole source is ever held.
+  const decoder = new TextDecoder("utf-8", { fatal: true });
   try {
-    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    for (let offset = 0; offset < bytes.length; offset += UTF8_CHECK_SLICE)
+      decoder.decode(bytes.subarray(offset, offset + UTF8_CHECK_SLICE), { stream: true });
+    decoder.decode();
   } catch {
     throw new IngestionMediaTypeError("text source must be valid UTF-8");
   }

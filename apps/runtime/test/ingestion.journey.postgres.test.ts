@@ -4,7 +4,6 @@ import {
   type IngestionPorts,
   type IngestionTransition,
   type IngestionWorkflowEnvelope,
-  runIngestionWorkflow,
 } from "@clockgrove/application";
 import { decodeOpaqueId, INGESTION_MAX_REQUEST_BYTES } from "@clockgrove/contracts";
 import {
@@ -12,6 +11,7 @@ import {
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
   PostgreSqlIngestionStore,
+  PostgreSqlInspectorAudit,
   PostgreSqlWorldAuthorizationReader,
   WebCryptoKeyring,
 } from "@clockgrove/persistence";
@@ -22,6 +22,7 @@ import {
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
 import { DeterministicTestAuthProvider } from "../local/test-auth.js";
+import { IngestionWorkflow } from "../src/cloudflare-adapters.js";
 import {
   type RuntimeEnvironment,
   reconcileOpenIngestion,
@@ -53,12 +54,45 @@ const healthy = (client: PostgreSqlClient): IngestionPorts => ({
   store: new PostgreSqlIngestionStore(client),
   artifacts: new PostgreSqlArtifactStore(client, { keyring, bucket }),
 });
-const run = (envelope: IngestionWorkflowEnvelope, wrap = (ports: IngestionPorts) => ports) =>
-  withClient(cluster.fixture.environment, (client) =>
-    runIngestionWorkflow(envelope, wrap(healthy(client)), {
-      sleep: async () => undefined,
-    }),
-  );
+type Wrap = (ports: IngestionPorts) => IngestionPorts;
+/** The production Workflow class; only its ports are this test's, one connection per step attempt. */
+class TestIngestionWorkflow extends IngestionWorkflow {
+  readonly #wrap: Wrap;
+  constructor(wrap: Wrap) {
+    super(undefined as never, undefined as never);
+    this.#wrap = wrap;
+  }
+  protected override withPorts<T>(operation: (ports: IngestionPorts) => Promise<T>): Promise<T> {
+    return withClient(cluster.fixture.environment, (client) =>
+      operation(this.#wrap(healthy(client))),
+    );
+  }
+}
+/**
+ * Cloudflare's `step.do` without its delays and history: a step without config retries 5 times (the
+ * platform default), one with config `retries.limit` times; a NonRetryableError is not retried.
+ */
+const step = {
+  async do<T>(_name: string, config: unknown, callback?: () => Promise<T>): Promise<T> {
+    const work = (callback ?? config) as () => Promise<T>;
+    const limit =
+      callback === undefined
+        ? 5
+        : (config as { readonly retries: { readonly limit: number } }).retries.limit;
+    let last: unknown;
+    for (let attempt = 0; attempt <= limit; attempt += 1) {
+      try {
+        return await work();
+      } catch (error) {
+        if ((error as Error).name === "NonRetryableError") throw error;
+        last = error;
+      }
+    }
+    throw last;
+  },
+};
+const run = async (envelope: IngestionWorkflowEnvelope, wrap: Wrap = (ports) => ports) =>
+  (await new TestIngestionWorkflow(wrap).run({ payload: envelope }, step as never)).state;
 const realRun = (envelope: IngestionWorkflowEnvelope) => run(envelope);
 
 beforeAll(async () => {
@@ -118,6 +152,8 @@ beforeAll(async () => {
         started = envelope;
         await starter(envelope);
       },
+      withAudit: (operation) =>
+        withClient(environment, (client) => operation(new PostgreSqlInspectorAudit(client))),
     }),
   });
 }, 120_000);
@@ -138,8 +174,9 @@ const SYSTEM = "system:world:world-a";
 /** The documented request ID: sorted targets joined by commas. */
 const requestIdOf = (text: string, key: string, targets = ["space-a"]) =>
   `ingestion:${sha(frame(["clockgrove-ingestion-request-v1", "principal-a", "world-a", sha(text), "timeline-a", "space-a", targets.join(","), key]))}`;
-const artifactIdOf = (text: string | Buffer, mediaType = "text/plain", retention = "durable") =>
-  `ingestion-source:${sha(text)}:${sha(frame(["clockgrove-ingestion-artifact-v2", "world-a", "timeline-a", "space-a", "conversation", mediaType, retention])).slice(0, 32)}`;
+/** The documented artifact ID: the source's hash and its scope, nothing else. */
+const artifactIdOf = (text: string | Buffer) =>
+  `ingestion-source:${sha(text)}:${sha(frame(["clockgrove-ingestion-artifact-v3", "world-a", "timeline-a", "space-a", "conversation"])).slice(0, 32)}`;
 
 const body = (text: string | Buffer, key: string, change: Record<string, unknown> = {}) => ({
   version: 1,
@@ -216,46 +253,58 @@ it("accepts a text source with 202 and carries it to available through attribute
 }, 60_000);
 
 it("records a second request for the same bytes and scope over one artifact, answers an exact repeat, and refuses a changed body", async () => {
-  const first = requestIdOf("beta source", "beta-1");
-  const second = requestIdOf("beta source", "beta-2");
-  expect((await post(body("beta source", "beta-1"))).body).toEqual({
+  // Over the 128 KiB inline limit, so the sealed source spills to the bucket: a reuse that sealed it
+  // again would leave a second object there.
+  const beta = `beta ${"b".repeat(200 * 1024)}`;
+  const objects = bucket.objects.size;
+  const first = requestIdOf(beta, "beta-1");
+  const second = requestIdOf(beta, "beta-2");
+  expect((await post(body(beta, "beta-1"))).body).toEqual({
     requestId: first,
     state: "requested",
   });
-  expect((await post(body("beta source", "beta-2"))).body).toEqual({
+  expect(bucket.objects.size).toBe(objects + 1);
+  expect((await post(body(beta, "beta-2"))).body).toEqual({
     requestId: second,
     state: "requested",
   });
   expect([await row(first), await row(second)]).toEqual([
-    `available - - ${artifactIdOf("beta source")}`,
-    `available - - ${artifactIdOf("beta source")}`,
+    `available - - ${artifactIdOf(beta)}`,
+    `available - - ${artifactIdOf(beta)}`,
   ]);
-  expect(await artifact(artifactIdOf("beta source"))).toBe("1 aes-256-gcm-v1");
+  expect(await artifact(artifactIdOf(beta))).toBe("1 aes-256-gcm-v1");
   const before = await rows();
-  expect(await post(body("beta source", "beta-1"))).toEqual({
+  expect(await post(body(beta, "beta-1"))).toEqual({
     status: 202,
     body: { requestId: first, state: "available" },
   });
-  expect(
-    await post(body("beta source", "beta-1", { authorityMode: "unverified-artifact" })),
-  ).toEqual({ status: 409, body: { error: "ingestion_request_conflict" } });
+  expect(await post(body(beta, "beta-1", { authorityMode: "unverified-artifact" }))).toEqual({
+    status: 409,
+    body: { error: "ingestion_request_conflict" },
+  });
   expect(await rows()).toBe(before);
-  // The same bytes and scope under another media type or retention are their own artifact, since an
-  // artifact's media type and retention never change.
-  const markdown = requestIdOf("beta source", "beta-3");
+  // Another declared media type and retention over the same bytes and scope reuse the artifact too:
+  // they stay on the request.
+  const markdown = requestIdOf(beta, "beta-3");
   await post(
-    body("beta source", "beta-3", {
+    body(beta, "beta-3", {
       retention: "ephemeral",
-      source: {
-        mediaType: "text/markdown",
-        contentBase64: Buffer.from("beta source").toString("base64"),
-      },
+      source: { mediaType: "text/markdown", contentBase64: Buffer.from(beta).toString("base64") },
     }),
   );
-  const other = artifactIdOf("beta source", "text/markdown", "ephemeral");
-  expect(await row(markdown)).toBe(`available - - ${other}`);
-  expect(await artifact(other)).toBe("1 aes-256-gcm-v1");
-  expect(await artifact(artifactIdOf("beta source"))).toBe("1 aes-256-gcm-v1");
+  expect(await row(markdown)).toBe(`available - - ${artifactIdOf(beta)}`);
+  expect(
+    await truth(
+      `SELECT string_agg(media_type||' '||retention, ',' ORDER BY client_request_key) FROM clockgrove.ingestion_requests WHERE request_id IN ('${first}','${markdown}')`,
+    ),
+  ).toBe("text/plain durable,text/markdown ephemeral");
+  expect(
+    await truth(
+      `SELECT count(*)||' '||min(media_type)||' '||min(retention_class) FROM clockgrove.artifact_references WHERE artifact_id='${artifactIdOf(beta)}'`,
+    ),
+  ).toBe("1 text/plain durable");
+  // Three requests, one stored object.
+  expect(bucket.objects.size).toBe(objects + 1);
 }, 60_000);
 
 it("refuses an unsupported media type with 415 and an oversized source with 413, writing nothing", async () => {
@@ -271,15 +320,29 @@ it("refuses an unsupported media type with 415 and an oversized source with 413,
     status: 413,
     body: { error: "source_too_large" },
   });
-  // A body over the bound is refused before it is parsed or the grant is checked.
-  const padded = {
-    ...body("x", "padded"),
-    padding: "a".repeat(INGESTION_MAX_REQUEST_BYTES),
-  };
-  expect(await post(padded, "session-b")).toEqual({
+  // A body over the bound, from a caller with a valid session, is read no further than the bound and
+  // refused before it is parsed or the grant is checked: nothing reads it whole first.
+  const chunk = new Uint8Array(1024 * 1024).fill(0x61);
+  let pulled = 0;
+  const padded = await worker.fetch(
+    new Request("http://local.test/v1/runtime/ingestion/requests", {
+      method: "POST",
+      headers: { authorization: "Bearer session-a", "content-type": "application/json" },
+      body: new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled += chunk.byteLength;
+          controller.enqueue(chunk);
+          if (pulled > 2 * INGESTION_MAX_REQUEST_BYTES) controller.close();
+        },
+      }),
+      duplex: "half",
+    } as RequestInit),
+  );
+  expect({ status: padded.status, body: await padded.json() }).toEqual({
     status: 413,
     body: { error: "source_too_large" },
   });
+  expect(pulled).toBeLessThanOrEqual(INGESTION_MAX_REQUEST_BYTES + 2 * chunk.byteLength);
   expect(await post(body("x", "public", { privacyClass: "public_scene" }))).toEqual({
     status: 400,
     body: { error: "invalid_ingestion_request" },
@@ -351,6 +414,11 @@ it("rejects with typed reasons and refuses a principal without the ingest grant"
   // written: there is no request to reject. The class, authority mode and target scopes above
   // exceed a grant the caller holds, so those requests are recorded and rejected with a reason.
   const refused = { status: 403, body: { error: "authorization_refused" } };
+  const audited = () =>
+    truth(
+      "SELECT count(*) FROM clockgrove.inspector_accesses WHERE subject = 'ingestion' AND decision = 'deny'",
+    );
+  const auditedBefore = Number(await audited());
   expect(await post(foreign, "session-b")).toEqual(refused);
   expect(await post(body("delta", "delta", { spaceId: "space-unknown" }))).toEqual(refused);
   await grants("array_remove(grants,'runtime:world-ingest')");
@@ -360,12 +428,15 @@ it("rejects with typed reasons and refuses a principal without the ingest grant"
     await grants("array_append(grants,'runtime:world-ingest')");
   }
   expect(await rows()).toBe(before);
+  // Each refusal is audited, as the inspector's routes audit theirs.
+  expect(Number(await audited())).toBe(auditedBefore + 3);
 }, 60_000);
 
 /** A process killed right after the transition into `point` commits: every later call fails. */
-function killedAfter(point: string) {
+function killedAfter(point: string): Wrap {
+  // Shared by every step attempt's ports: once dead, every later call of the run fails.
+  let dead = false;
   return (ports: IngestionPorts): IngestionPorts => {
-    let dead = false;
     const store = new Proxy(ports.store, {
       get: (target, name) => {
         const method = Reflect.get(target, name) as (...args: unknown[]) => Promise<unknown>;
@@ -403,20 +474,21 @@ it("resumes a workflow killed after any transition to the same final state, and 
       expect(await receipts(id)).toBe("4");
       expect(await artifact(artifactIdOf(text))).toBe("1 aes-256-gcm-v1");
     }
-    let puts = 0;
+    let attemptsDown = 0;
     starter = (envelope) =>
       run(envelope, (ports) => ({
         ...ports,
         artifacts: new Proxy(ports.artifacts, {
+          // Every store attempt calls the artifact store once before it fails.
           get: () => async () => {
-            puts += 1;
+            attemptsDown += 1;
             throw new Error("artifact store down");
           },
         }),
       }));
     const failed = requestIdOf("zeta", "zeta-1");
     expect((await post(body("zeta", "zeta-1"))).status).toBe(202);
-    expect(puts).toBe(4);
+    expect(attemptsDown).toBe(4);
     expect(await row(failed)).toBe("failed store - -");
     expect(await events(failed)).toBe(
       `1 requested principal-a committed allow,2 policy_validated ${SYSTEM} committed allow,3 failed ${SYSTEM} committed allow`,
