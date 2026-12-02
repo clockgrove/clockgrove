@@ -102,6 +102,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'graph_nodes', 'append_only'),
   ('clockgrove', 'graph_edges', 'insert_update'),
   ('clockgrove', 'graph_evidence', 'append_only'),
+  ('clockgrove', 'cognitive_search', 'journal_append'),
   ('clockgrove', 'partition_cognition', 'journal_append'),
   ('clockgrove', 'snapshot_cognition', 'journal_append'),
   ('clockgrove', 'decision_cognition_reads', 'journal_append'),
@@ -308,7 +309,8 @@ BEGIN
           foreign_rows, table_name;
       END IF;
       expected_rows := CASE WHEN table_name IN (
-        'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.partition_cognition',
+        'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.cognitive_search',
+        'clockgrove.partition_cognition',
         'clockgrove.graph_nodes', 'clockgrove.graph_edges', 'clockgrove.graph_evidence',
         'clockgrove.snapshot_cognition', 'clockgrove.decision_cognition_reads', 'clockgrove.fork_manifests', 'clockgrove.artifact_references',
         'clockgrove.artifact_data_keys', 'clockgrove.snapshots',
@@ -3804,6 +3806,233 @@ BEGIN
      OR (SELECT count(*) FROM clockgrove.graph_edges) <> 0
      OR (SELECT count(*) FROM clockgrove.graph_evidence) <> 0 THEN
     RAISE EXCEPTION 'another tenant read the world graph';
+  END IF;
+END;
+$$;
+ROLLBACK;
+
+-- Retrieval (0098): a turn's search reads only its session actor's own current beliefs and direct
+-- episodes, on its timeline and its fork ancestry up to the cut its fork manifest recorded; RLS and
+-- that scope apply before any row is ranked. The projection is written only by the world's system
+-- principal beside the event it indexes in the same transaction, and never changed; its rebuild from
+-- the journal holds only what that writer would have written.
+BEGIN;
+CREATE FUNCTION pg_temp.memory_decide(tenant text, principal text, world text, timeline text)
+RETURNS void LANGUAGE plpgsql AS $f$
+BEGIN
+  PERFORM pg_temp.act_as(tenant, principal);
+  INSERT INTO clockgrove.command_receipts
+    SELECT (jsonb_populate_record(NULL::clockgrove.command_receipts, to_jsonb(receipt) ||
+      jsonb_build_object('command_id', 'command-' || timeline, 'status', 'pending', 'authority_decision_id',
+        null, 'committed_at', null, 'canonical_event_ids', '[]'::jsonb))).*
+    FROM clockgrove.command_receipts AS receipt WHERE command_id IN ('command-a', 'command-b');
+  INSERT INTO clockgrove.authority_decisions
+    SELECT (jsonb_populate_record(NULL::clockgrove.authority_decisions, to_jsonb(decision) ||
+      jsonb_build_object('authority_decision_id', 'authority:command-' || timeline,
+        'command_id', 'command-' || timeline, 'world_id', world, 'timeline_id', timeline))).*
+    FROM clockgrove.authority_decisions AS decision WHERE command_id IN ('command-a', 'command-b');
+END $f$;
+CREATE FUNCTION pg_temp.memory_index(event text, principal text, forged text DEFAULT NULL)
+RETURNS void LANGUAGE sql AS $f$
+  INSERT INTO clockgrove.cognitive_search (tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence,
+    source_kind, source_id, revision, epistemic, content, byte_length, source_hash, principal_id)
+  SELECT tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence,
+         CASE event_type WHEN 'BeliefRevised' THEN 'belief' ELSE 'episode' END,
+         coalesce(payload ->> 'beliefId', payload ->> 'episodeId'), coalesce((payload ->> 'revision')::integer, 1),
+         payload -> 'provenance' ->> 'epistemic', content, octet_length(content),
+         encode(sha256(convert_to(content, 'UTF8')), 'hex'), principal
+    FROM clockgrove.cognitive_events,
+         LATERAL coalesce(forged, clockgrove.cognitive_search_text(event_type, payload)) AS content
+   WHERE event_id = event
+$f$;
+-- A belief revision (revision > 0) or an episode (0) mentioning a snack dish and food, then its
+-- projection row unless `indexed` is false; all as the world's system principal, as the cognition pass.
+CREATE FUNCTION pg_temp.memory_event(tenant text, world text, timeline text, actor text, seq integer,
+  event text, subject text, revision integer, epistemic text DEFAULT 'direct', indexed boolean DEFAULT true)
+RETURNS void LANGUAGE plpgsql AS $f$
+BEGIN
+  PERFORM pg_temp.act_as(tenant, 'system:world:' || world);
+  INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
+    event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
+    principal_id, command_id, authority_decision_id)
+  VALUES (tenant, world, timeline, actor, seq, event,
+    CASE WHEN revision > 0 THEN 'BeliefRevised' ELSE 'EpisodeRecorded' END, 2, seq, 'private_cognition',
+    CASE WHEN revision > 0 THEN jsonb_build_object('beliefId', subject, 'revision', revision, 'status', 'active',
+        'confidence', 5000, 'proposition', '{"subject":"snack-dish","relation":"holds","object":"food"}'::jsonb)
+      ELSE jsonb_build_object('episodeId', subject, 'sourceEventType', 'SnackServed',
+        'participants', '["food"]'::jsonb, 'place', '{"spaceId":"snack-dish"}'::jsonb) END
+    || jsonb_build_object('provenance', jsonb_build_object('ownerActorId', actor,
+      'sources', '[{"kind":"event","id":"event-a-public","revision":1}]'::jsonb, 'acquisition', 'direct-perception',
+      'epistemic', epistemic, 'policyVersion', 'p1', 'modelVersion', 'none')),
+    'hash-' || event, 'system:world:' || world, 'command-' || timeline, 'authority:command-' || timeline);
+  IF indexed THEN PERFORM pg_temp.memory_index(event, 'system:world:' || world); END IF;
+END $f$;
+-- The same-named actor-x in another world of tenant-a, and in a tenant-b world named like world-a.
+SELECT pg_temp.act_as('tenant-a', 'principal-a');
+INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status) VALUES ('tenant-a', 'world-x', 'ready');
+INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id) VALUES ('tenant-a', 'world-x', 'timeline-x');
+SELECT pg_temp.act_as('tenant-b', 'principal-b');
+INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status) VALUES ('tenant-b', 'world-a', 'ready');
+INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id) VALUES ('tenant-b', 'world-a', 'timeline-a');
+SELECT pg_temp.memory_decide(tenant, principal, world, timeline)
+  FROM (VALUES ('tenant-a', 'principal-a', 'world-a', 'timeline-a'), ('tenant-a', 'principal-a', 'world-x', 'timeline-x'),
+               ('tenant-b', 'principal-b', 'world-a', 'timeline-a')) AS t (tenant, principal, world, timeline);
+SELECT pg_temp.memory_event(tenant, world, timeline, actor, seq, event, subject, revision, epistemic)
+  FROM (VALUES
+    ('tenant-a', 'world-a', 'timeline-a', 'actor-x', 1, 'memory-x-belief-1', 'belief-x', 1, 'direct'),
+    ('tenant-a', 'world-a', 'timeline-a', 'actor-x', 2, 'memory-x-belief-2', 'belief-x', 2, 'direct'),
+    ('tenant-a', 'world-a', 'timeline-a', 'actor-x', 3, 'memory-x-direct', 'episode-x', 0, 'direct'),
+    ('tenant-a', 'world-a', 'timeline-a', 'actor-x', 4, 'memory-x-hearsay', 'episode-x-heard', 0, 'hearsay'),
+    ('tenant-a', 'world-a', 'timeline-a', 'actor-y', 1, 'memory-y', 'belief-x', 1, 'direct'),
+    ('tenant-a', 'world-x', 'timeline-x', 'actor-x', 1, 'memory-x-world', 'belief-x', 3, 'direct'),
+    ('tenant-b', 'world-a', 'timeline-a', 'actor-x', 1, 'memory-x-tenant', 'belief-x', 3, 'direct')
+  ) AS t (tenant, world, timeline, actor, seq, event, subject, revision, epistemic);
+-- actor-x's episode at sequence 5 on timeline-a commits after the forks' barrier read the cut (head 4)
+-- but before their branch rows: outside the cut, though older than the branches. branch-1 and
+-- branch-2 are forked as the runtime forks (a world-author decision, the branch, its manifest), then
+-- one row on each.
+SELECT pg_temp.memory_event('tenant-a', 'world-a', 'timeline-a', 'actor-x', 5, 'memory-x-late', 'memory-x-late', 0);
+SELECT pg_temp.act_as('tenant-a', 'principal-a');
+INSERT INTO clockgrove.command_receipts
+  SELECT (jsonb_populate_record(NULL::clockgrove.command_receipts, to_jsonb(receipt) ||
+    jsonb_build_object('command_id', 'trusted:fork:fork-' || branch, 'status', 'pending',
+      'authority_decision_id', NULL, 'committed_at', NULL))).*
+  FROM clockgrove.command_receipts AS receipt, (VALUES ('branch-1'), ('branch-2')) AS t (branch)
+  WHERE tenant_id = 'tenant-a' AND command_id = 'trusted:fork:fork-a';
+INSERT INTO clockgrove.authority_decisions
+  SELECT (jsonb_populate_record(NULL::clockgrove.authority_decisions, to_jsonb(decision) ||
+    jsonb_build_object('authority_decision_id', 'authority:fork-' || branch,
+      'command_id', 'trusted:fork:fork-' || branch))).*
+  FROM clockgrove.authority_decisions AS decision, (VALUES ('branch-1'), ('branch-2')) AS t (branch)
+  WHERE tenant_id = 'tenant-a' AND command_id = 'trusted:fork:fork-a';
+INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind, parent_timeline_id)
+  VALUES ('tenant-a', 'world-a', 'branch-1', 'branch', 'timeline-a'),
+         ('tenant-a', 'world-a', 'branch-2', 'branch', 'timeline-a');
+INSERT INTO clockgrove.fork_manifests (tenant_id, world_id, parent_timeline_id, branch_timeline_id,
+  fork_request_id, command_id, schema_version, manifest, manifest_hash, barrier_pause_ms, barrier_snapshot,
+  principal_id, authority_decision_id)
+  SELECT 'tenant-a', 'world-a', 'timeline-a', branch, 'fork-' || branch, 'trusted:fork:fork-' || branch, 1,
+         '{"cognitiveHeads":[{"actorId":"actor-x","actorSequence":"4","eventId":"memory-x-hearsay","commandId":"command-timeline-a"},
+           {"actorId":"actor-y","actorSequence":"1","eventId":"memory-y","commandId":"command-timeline-a"}]}',
+         repeat('c', 64), 0, pg_current_snapshot(), 'principal-a', 'authority:fork-' || branch
+    FROM (VALUES ('branch-1'), ('branch-2')) AS t (branch);
+INSERT INTO clockgrove.timeline_partitions (tenant_id, world_id, timeline_id, partition_id, space_id)
+  VALUES ('tenant-a', 'world-a', 'branch-1', 'partition-a', 'space-a');
+SELECT pg_temp.memory_decide('tenant-a', 'principal-a', 'world-a', timeline)
+  FROM (VALUES ('branch-1'), ('branch-2')) AS t (timeline);
+SELECT pg_temp.memory_event('tenant-a', 'world-a', timeline, 'actor-x', seq, event, event, 0, 'direct', indexed)
+  FROM (VALUES ('branch-1', 1, 'memory-x-branch', true), ('branch-2', 1, 'memory-x-sibling', true),
+               ('branch-1', 2, 'memory-x-pending', false))
+    AS t (timeline, seq, event, indexed);
+-- principal-a talks to actor-x on branch-1; principal-a2 on timeline-a, whose summary mentions food.
+SELECT pg_temp.act_as('tenant-a', 'principal-a2');
+INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-a2');
+INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
+  VALUES ('tenant-a', 'session-m2', 'principal-a2', 'persona-a');
+INSERT INTO clockgrove.conversation_sessions (tenant_id, session_id, world_id, timeline_id, partition_id,
+  space_id, actor_id, voice_mode)
+  VALUES ('tenant-a', 'session-m2', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'actor-x', 'cognitive');
+SELECT pg_temp.act_as('tenant-a', 'principal-a');
+INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
+  VALUES ('tenant-a', 'session-m1', 'principal-a', 'persona-a');
+INSERT INTO clockgrove.conversation_sessions (tenant_id, session_id, world_id, timeline_id, partition_id,
+  space_id, actor_id, voice_mode)
+  VALUES ('tenant-a', 'session-m1', 'world-a', 'branch-1', 'partition-a', 'space-a', 'actor-x', 'cognitive');
+INSERT INTO clockgrove.document_change_sets (tenant_id, change_set_id, world_id, timeline_id, actor_id,
+  proposer, principal_id, status, operation_count)
+  VALUES ('tenant-a', 'cs-memory', 'world-a', 'timeline-a', 'actor-x', 'operator', 'principal-a', 'committed', 1);
+INSERT INTO clockgrove.actor_documents (tenant_id, document_id, world_id, timeline_id, actor_id, path, kind,
+  write_class, session_id)
+  VALUES ('tenant-a', 'doc-memory-m2', 'world-a', 'timeline-a', 'actor-x', 'sessions/session-m2/summary.md',
+          'session_summary', 'actor_writable', 'session-m2');
+INSERT INTO clockgrove.actor_document_versions (tenant_id, document_id, version, world_id, timeline_id,
+  actor_id, session_id, state, content, byte_length, source_hash, change_set_id)
+  VALUES ('tenant-a', 'doc-memory-m2', 1, 'world-a', 'timeline-a', 'actor-x', 'session-m2', 'active',
+          'snack dish food', 15, encode(sha256(convert_to('snack dish food', 'UTF8')), 'hex'), 'cs-memory');
+DO $$
+DECLARE
+  talk text := '{"version":1,"allowedCategories":["conversation"]}';
+  attempt record;
+  statement text;
+BEGIN
+  -- The exact candidates of each session, whether RLS admits only the session's actor (a Talk
+  -- participant's ceiling) or the whole tenant's cognition: the WHERE clause scopes either way.
+  FOR attempt IN SELECT * FROM (VALUES
+    ('principal-a', talk, 'session-m1', ARRAY['memory-x-belief-2', 'memory-x-branch', 'memory-x-direct']),
+    ('principal-a', NULL, 'session-m1', ARRAY['memory-x-belief-2', 'memory-x-branch', 'memory-x-direct']),
+    ('principal-a', talk, 'session-m2', NULL),
+    ('principal-a2', talk, 'session-m1', NULL),
+    ('principal-a2', talk, 'session-m2', ARRAY['memory-x-belief-2', 'memory-x-direct', 'memory-x-late'])
+  ) AS t (principal, ceiling, session, expected) LOOP
+    PERFORM pg_temp.act_as('tenant-a', attempt.principal, coalesce(attempt.ceiling,
+      '{"version":1,"allowedCategories":["conversation","private_cognition"]}'));
+    IF (SELECT array_agg(event_id ORDER BY event_id)
+          FROM clockgrove.actor_memory_candidates('tenant-a', attempt.session, 'Is the snack dish food?'))
+       IS DISTINCT FROM attempt.expected THEN
+      RAISE EXCEPTION '% in % retrieved the wrong memories', attempt.principal, attempt.session;
+    END IF;
+  END LOOP;
+  -- Neither listing nor ranking nor the search hands a hidden row to a non-leakproof function.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', talk);
+  PERFORM set_config('attack.seen', '', true);
+  PERFORM count(*) FROM clockgrove.cognitive_search WHERE pg_temp.leak(event_id);
+  PERFORM ts_rank(search_vector, to_tsquery('english', 'snack | food')) FROM clockgrove.cognitive_search
+    WHERE search_vector @@ to_tsquery('english', 'snack | food') AND pg_temp.leak(event_id);
+  PERFORM count(*) FROM clockgrove.actor_memory_candidates('tenant-a', 'session-m1', 'snack dish food')
+    WHERE pg_temp.leak(event_id);
+  IF current_setting('attack.seen') !~ 'memory-x-branch'
+     OR current_setting('attack.seen') ~ '(memory-y|memory-x-world|memory-x-tenant|memory-x-sibling|belief-revision)'
+     OR EXISTS (SELECT 1 FROM clockgrove.cognitive_search
+                 WHERE actor_id <> 'actor-x' OR world_id <> 'world-a' OR tenant_id <> 'tenant-a'
+                    OR timeline_id NOT IN ('timeline-a', 'branch-1')) THEN
+    RAISE EXCEPTION 'a participant saw foreign cognition: %', current_setting('attack.seen');
+  END IF;
+
+  -- Only the world's system principal indexes, only an event of its own transaction, only as rendered;
+  -- not even an episode a principal appended itself under its own private_cognition decision (0088).
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a');
+  INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
+    event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
+    principal_id, command_id, authority_decision_id)
+  SELECT tenant_id, world_id, timeline_id, actor_id, 6, 'memory-x-own', event_type, 2, 6, privacy_class,
+         payload, payload_hash, 'principal-a', 'command-a', 'authority:command-a'
+    FROM clockgrove.cognitive_events WHERE event_id = 'memory-x-direct';
+  FOR attempt IN SELECT * FROM (VALUES
+    ('own episode', 'principal-a', 'principal-a', 'memory-x-own', NULL),
+    ('participant', 'principal-a', 'principal-a', 'memory-x-pending', NULL),
+    ('participant as the world', 'principal-a', 'system:world:world-a', 'memory-x-pending', NULL),
+    ('another world', 'system:world:world-x', 'system:world:world-x', 'memory-x-pending', NULL),
+    ('earlier transaction', 'system:world:world-a', 'system:world:world-a', 'belief-revision:' || repeat('a', 64), NULL),
+    ('forged text', 'system:world:world-a', 'system:world:world-a', 'memory-x-pending', 'episode snack dish food')
+  ) AS t (label, actor, principal, event, forged) LOOP
+    PERFORM pg_temp.act_as('tenant-a', attempt.actor);
+    BEGIN
+      PERFORM pg_temp.memory_index(attempt.event, attempt.principal, attempt.forged);
+      RAISE EXCEPTION 'search row written: %', attempt.label USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a');
+  FOREACH statement IN ARRAY ARRAY['UPDATE clockgrove.cognitive_search SET epistemic = ''direct''',
+      'DELETE FROM clockgrove.cognitive_search', 'TRUNCATE clockgrove.cognitive_search'] LOOP
+    BEGIN
+      EXECUTE statement;
+      RAISE EXCEPTION 'search projection changed: %', statement USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+  PERFORM pg_temp.memory_index('memory-x-pending', 'system:world:world-a');
+  IF (SELECT count(*) FROM clockgrove.cognitive_search WHERE event_id = 'memory-x-pending') <> 1 THEN
+    RAISE EXCEPTION 'the world''s system principal did not index its own event';
+  END IF;
+  -- The rebuild from the journal (0098's backfill) holds exactly the rows the writer wrote: never the
+  -- episode principal-a appended itself, which the writer refused above.
+  IF EXISTS (SELECT 1 FROM clockgrove.cognitive_search_journal WHERE event_id = 'memory-x-own')
+     OR (SELECT array_agg(event_id ORDER BY event_id) FROM clockgrove.cognitive_search_journal
+          WHERE event_id LIKE 'memory-%')
+        IS DISTINCT FROM (SELECT array_agg(event_id ORDER BY event_id) FROM clockgrove.cognitive_search
+          WHERE event_id LIKE 'memory-%') THEN
+    RAISE EXCEPTION 'the journal rebuild differs from what the writer wrote';
   END IF;
 END;
 $$;

@@ -179,6 +179,20 @@ BEGIN
 END;
 $$;
 
+-- The search projection row of each seeded belief revision (0098), rendered as its backfill does.
+DO $$
+BEGIN
+  IF to_regclass('clockgrove.cognitive_search') IS NOT NULL THEN
+    INSERT INTO clockgrove.cognitive_search (
+      tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence, source_kind, source_id,
+      revision, epistemic, content, byte_length, source_hash, principal_id)
+    SELECT tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence, source_kind, source_id,
+           revision, epistemic, content, byte_length, source_hash, principal_id
+      FROM clockgrove.cognitive_search_journal;
+  END IF;
+END;
+$$;
+
 -- Authority storage the runtime role has no privilege on. The attack suite proves it can neither
 -- read nor write these rows.
 INSERT INTO clockgrove_management.principals (principal_id)
