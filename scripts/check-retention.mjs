@@ -1,7 +1,7 @@
 // Retention registry (docs/runbooks/design-checklist.md, "Growth and retention"): every table whose
 // rows can never be removed is named in db/retention.json with what bounds or retires it.
 //
-// A table is append-only when a migration gives it a BEFORE trigger on DELETE or TRUNCATE. In this
+// A table is append-only when the db/schema baseline gives it a BEFORE trigger on DELETE or TRUNCATE. In this
 // schema such triggers exist only to reject removal (reject_mutation, reject_journal_mutation and
 // the guard_* functions). Static CREATE TRIGGER statements are parsed, and so are the
 // `FOREACH ... IN ARRAY ARRAY[...] LOOP EXECUTE format('CREATE TRIGGER %I ...')` blocks that create
@@ -60,10 +60,10 @@ function expandLoops(sql) {
   return statements;
 }
 
-export function appendOnlyTables(migrations) {
+export function appendOnlyTables(schemaFiles) {
   const tables = new Set();
   const triggers = new Map(); // "table trigger" -> events
-  for (const source of migrations) {
+  for (const source of schemaFiles) {
     const sql = source.replace(/--[^\n]*/gu, "");
     const text = [sql, ...expandLoops(sql)].join(";\n");
     const statements = [
@@ -114,12 +114,12 @@ export function appendOnlyTables(migrations) {
 }
 
 export async function checkRetention(root) {
-  const directory = path.join(root, "db/migrations");
+  const directory = path.join(root, "db/schema");
   const files = (await readdir(directory)).filter((name) => name.endsWith(".sql")).sort();
-  const migrations = await Promise.all(
+  const schemaFiles = await Promise.all(
     files.map((name) => readFile(path.join(directory, name), "utf8")),
   );
-  const { tables, appendOnly } = appendOnlyTables(migrations);
+  const { tables, appendOnly } = appendOnlyTables(schemaFiles);
   const registry = JSON.parse(await readFile(path.join(root, "db/retention.json"), "utf8"));
   const problems = [];
   for (const table of [...appendOnly].sort())

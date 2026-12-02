@@ -58,7 +58,7 @@ installed pack (`WorldBehaviorMismatchError` otherwise).
   `PartitionStateIntegrityError` and nothing runs on it.
 - The document and its state hash are physical: actors' private cognition (`scriptedCognition`) is
   never in them (issue 483). It is the partition's `private_cognition` record
-  (`clockgrove.partition_cognition`, migration 0089), written once at the birth handoff. The world
+  (`clockgrove.partition_cognition`), written once at the birth handoff. The world
   command transaction reads it as the world owner (its ceiling plus `private_cognition`) and joins it
   into the kernel's input; any other reader gets it only under its own ceiling. A snapshot's artifact
   is the physical document; its cognition, when its creator could read it, is a separate
@@ -331,7 +331,7 @@ nothing writes it back to the live projection.
   one `public_scene` artifact (`<snapshotId>:artifact:<compatibility>`) and indexed by a `snapshots`
   row. Both IDs derive from the covered head, so a retry after a crash at any point gives one artifact
   and one row. The artifact ID also carries the first 16 hex digits of the SHA-256 of the canonical
-  compatibility: after a kernel registry change (migration 0029) the same head encodes differently,
+  compatibility: after a kernel registry change the same head encodes differently,
   and the old artifact at that head stays, because artifacts are append-only.
 - **Restore:** `loadPartitionSnapshot(authorization, ref, packContentHash, ports)` checks, in order:
   - the artifact's length and hash (`ArtifactIntegrityError`);

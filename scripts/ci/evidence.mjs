@@ -456,7 +456,7 @@ export async function collectEvidence(directory, execution, buildDirectory) {
       },
       lockfileDigest: digest(await readFile(path.join(root, "pnpm-lock.yaml"))),
       contracts,
-      databaseMigrations: await fileInventory(path.join(root, "db/migrations")),
+      databaseSchema: await fileInventory(path.join(root, "db/schema")),
       infrastructureRevision: tree,
       runtime: JSON.parse(await readFile(path.join(root, "infra/wrangler/ci.json"), "utf8")),
       worldPacks: null,

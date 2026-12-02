@@ -300,8 +300,9 @@ export async function applyMigrations(tools, environment, _options = {}) {
   ).trim();
   assertSupportedPgvectorVersion(availableVersion, "available pgvector extension");
   if (
-    (await psqlQuery(tools, environment, "SELECT to_regnamespace('clockgrove') IS NOT NULL")).trim() ===
-    "t"
+    (
+      await psqlQuery(tools, environment, "SELECT to_regnamespace('clockgrove') IS NOT NULL")
+    ).trim() === "t"
   )
     throw new Error(
       "the database already holds the clockgrove schema; before 1.0 a database is recreated from the baseline in db/schema, never changed in place",

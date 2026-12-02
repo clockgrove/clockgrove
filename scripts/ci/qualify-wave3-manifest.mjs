@@ -495,7 +495,7 @@ function exitDecision(checklist) {
 }
 
 /**
- * `schema` is the migrated database's schema identity, measured by the caller (qualify-wave3.mjs);
+ * `schema` is the schema identity of a database with the db/schema baseline applied, measured by the caller (qualify-wave3.mjs);
  * `decode` reads canonical golden bytes.
  */
 export async function buildWave3Manifest({
@@ -513,8 +513,8 @@ export async function buildWave3Manifest({
     clean: git("status", "--porcelain", "--untracked-files=no") === "",
   };
   const rootManifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
-  const migrations = (await readdir(path.join(root, "db/migrations")))
-    .filter((name) => /^\d+.*\.sql$/u.test(name))
+  const baseline = (await readdir(path.join(root, "db/schema")))
+    .filter((name) => name.endsWith(".sql"))
     .sort();
   const tests = [];
   for (const [name, command] of RECEIPTS)
@@ -524,7 +524,8 @@ export async function buildWave3Manifest({
   const { checklist, hosted } = await literalItems(root);
   const manifest = {
     kind: "clockgrove.wave3-evidence-manifest",
-    version: 1,
+    // 2: the database section digests the db/schema baseline; there is no migration head.
+    version: 2,
     candidate,
     execution,
     versions: {
@@ -536,10 +537,9 @@ export async function buildWave3Manifest({
     },
     runtime: await runtime(root, rootManifest),
     database: {
-      migrationHead: migrations.at(-1).slice(0, -".sql".length),
-      migrations: await files(
+      baseline: await files(
         root,
-        migrations.map((name) => `db/migrations/${name}`),
+        baseline.map((name) => `db/schema/${name}`),
       ),
       schema,
     },
@@ -567,15 +567,15 @@ export async function buildWave3Manifest({
  */
 export async function validateWave3Manifest(manifest, root, decode) {
   assert.equal(manifest.kind, "clockgrove.wave3-evidence-manifest", "manifest kind");
-  assert.equal(manifest.version, 1, "manifest version");
+  assert.equal(manifest.version, 2, "manifest version");
   assert.match(manifest.candidate.commit, /^[0-9a-f]{40}$/u, "candidate commit");
   assert.match(manifest.versions.lockfileDigest, DIGEST, "lockfile digest");
   assert.match(manifest.database.schema.hash, DIGEST, "schema hash");
-  assert.equal(
-    `db/migrations/${manifest.database.migrationHead}.sql`,
-    manifest.database.migrations.at(-1)?.path,
-    "migration head",
-  );
+  assert(manifest.database.baseline.length > 0, "schema baseline files required");
+  for (const file of manifest.database.baseline) {
+    assert.match(file.path, /^db\/schema\/[^/]+\.sql$/u, "schema baseline path");
+    assert.match(file.digest, DIGEST, file.path);
+  }
   assert.equal(
     manifest.runtime.bindingManifest.digest,
     digest(JSON.stringify(manifest.runtime.bindingManifest.files)),

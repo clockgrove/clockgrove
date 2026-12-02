@@ -19,7 +19,6 @@ import {
   scramVerifier,
   withDisposableDatabase,
 } from "./lib.mjs";
-import { restoredSchemaPolicy, withRestoredHistory } from "./restore.mjs";
 
 await testDisposableDatabaseLifecycle();
 
@@ -291,30 +290,6 @@ await withDisposableDatabase(async ({ tools, environment }) => {
   );
   const retained = await psqlQuery(tools, environment, `BEGIN; ${retention} ROLLBACK;`);
   assertStrict.ok(retained.includes("schedule_retention_ok"), "schedule retention checks failed");
-});
-
-// The Wave 0 restored-history check requires forced RLS on every clockgrove tenant table, without a
-// table count: it passes on the migrated schema and fails once a tenant table lacks forced RLS.
-await withDisposableDatabase(async (fixture) => {
-  const { tools, environment } = fixture;
-  await applyMigrations(tools, environment);
-  assertStrict.equal(await restoredSchemaPolicy(tools, environment), "t|t|t");
-  await withRestoredHistory(fixture, async () => undefined);
-  await psql(
-    tools,
-    environment,
-    `SET ROLE clockgrove_migrator;
-     CREATE TABLE clockgrove.restore_rls_control (tenant_id text NOT NULL);
-     ALTER TABLE clockgrove.restore_rls_control ENABLE ROW LEVEL SECURITY;`,
-  );
-  await assertStrict.rejects(
-    withRestoredHistory(fixture, async () => undefined),
-    (error) => {
-      assertStrict.equal(error.code, "ERR_ASSERTION");
-      assertStrict.equal(error.actual, "t|f|t");
-      return true;
-    },
-  );
 });
 
 async function testJournal(tools, environment) {
@@ -722,7 +697,6 @@ await new Promise((resolve, reject) => {
       "apps/runtime/test/activation-periods.postgres.test.ts",
       "apps/runtime/test/journal-isolation.postgres.test.ts",
       "apps/runtime/test/journal-range.postgres.test.ts",
-      "apps/runtime/test/attributed-receipts.postgres.test.ts",
       "apps/runtime/test/runtime.postgres.test.ts",
       "apps/runtime/test/world-provisioning.postgres.test.ts",
       "apps/runtime/test/world-readiness.postgres.test.ts",
@@ -735,8 +709,6 @@ await new Promise((resolve, reject) => {
       "apps/runtime/test/artifact-store.postgres.test.ts",
       "apps/runtime/test/partition-snapshot.postgres.test.ts",
       "apps/runtime/test/causal-inspector.postgres.test.ts",
-      "apps/runtime/test/prior-release-fixtures.postgres.test.ts",
-      "apps/runtime/test/migration-safety.postgres.test.ts",
       "apps/runtime/test/mcp-installations.postgres.test.ts",
       ...(writeReport
         ? ["--reporter=default", "--reporter=json", `--outputFile.json=${wave2Report}`]

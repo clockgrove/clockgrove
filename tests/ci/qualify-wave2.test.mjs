@@ -10,12 +10,11 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { digest } from "../../scripts/ci/evidence.mjs";
 import {
   buildWave2Manifest,
+  exitChecklist,
   JOURNAL_LONG_RUNS,
   JOURNAL_RESULT,
-  PRIOR_RELEASE,
   RECEIPTS,
   REQUIRED_CHECKS,
-  TEST_DB_REPORT,
   validateWave2Manifest,
 } from "../../scripts/ci/qualify-wave2-manifest.mjs";
 import { worldPackDirectories } from "../../scripts/ci/world-packs.mjs";
@@ -112,11 +111,11 @@ const dispositions = (manifest) => manifest.exitChecklist.map((entry) => entry.d
 
 it("passes only what receipts and journal results show and refuses an upgrade", async () => {
   const receiptsOnly = await validateWave2Manifest(await build(), root);
-  // Items 2 and 11 need test:db's prior-release cases; items 4, 9 and 12 need the journal results;
-  // item 14 needs the bootstrap record.
+  // Items 2 and 11 lost their prior-release evidence to issue 584; items 4, 9 and 12 need the journal
+  // results; item 14 needs the bootstrap record.
   expect(dispositions(receiptsOnly)).toEqual([
     "review",
-    "missing",
+    "deferred",
     "passed",
     "pending",
     "review",
@@ -125,7 +124,7 @@ it("passes only what receipts and journal results show and refuses an upgrade", 
     "review",
     "pending",
     "review",
-    "missing",
+    "deferred",
     "pending",
     "review",
     "pending",
@@ -158,30 +157,28 @@ it("refuses a journal run whose final hash is not its golden's, and an incomplet
   expect((await build()).journal.status).toBe("incomplete");
 });
 
-it("passes RW-0209's items only from passed prior-release cases in test:db's report", async () => {
-  const report = (statuses) =>
-    writeFile(
-      path.join(directory, TEST_DB_REPORT),
-      JSON.stringify({
-        success: !Object.values(statuses).includes("failed"),
-        testResults: [
-          {
-            name: path.join(root, PRIOR_RELEASE.suite),
-            assertionResults: Object.entries(statuses).map(([key, status]) => ({
-              fullName: PRIOR_RELEASE[key],
-              status,
-            })),
-          },
-        ],
-      }),
-    );
-  const items = (manifest) => [1, 10].map((index) => manifest.exitChecklist[index].disposition);
-  await report({ migration: "passed", upcaster: "passed" });
-  const passed = await validateWave2Manifest(await build(), root);
-  expect(items(passed)).toEqual(["passed", "passed"]);
-  expect(passed.exitChecklist[10].deferred.map((part) => part.issues)).toEqual([[677]]);
-  await report({ migration: "passed", upcaster: "skipped" });
-  expect(items(await build())).toEqual(["passed", "missing"]);
-  await report({ migration: "failed", upcaster: "passed" });
-  expect(items(await build())).toEqual(["failed", "failed"]);
+it("defers RW-0209's prior-release items to issue 584, never passes them, and digests db/schema", async () => {
+  const manifest = await validateWave2Manifest(await build(), root);
+  expect(manifest.database.baseline.map((file) => file.path)).toEqual(
+    (await readdir(path.join(root, "db/schema")))
+      .filter((name) => name.endsWith(".sql"))
+      .sort()
+      .map((name) => `db/schema/${name}`),
+  );
+  expect([1, 10].map((index) => manifest.exitChecklist[index].disposition)).toEqual([
+    "deferred",
+    "deferred",
+  ]);
+  expect(manifest.exitChecklist[1].deferred.map((part) => part.issues)).toEqual([[584]]);
+  expect(manifest.exitChecklist[10].deferred.map((part) => part.issues)).toEqual([[584], [677]]);
+
+  const upgraded = structuredClone(manifest);
+  upgraded.exitChecklist[1].disposition = "passed";
+  await expect(validateWave2Manifest(upgraded, root)).rejects.toThrow("dispositions exceed");
+
+  const failedReceipt = structuredClone(manifest);
+  failedReceipt.tests.find((item) => item.name === "db-verify").status = "failed";
+  await expect(validateWave2Manifest(failedReceipt, root)).rejects.toThrow("dispositions exceed");
+  const items = manifest.exitChecklist.map((entry) => entry.item);
+  expect(exitChecklist(failedReceipt, items)[1].disposition).toBe("failed");
 });

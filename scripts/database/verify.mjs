@@ -21,7 +21,7 @@ const birthTables = [
   "birth_cognitive_seed_refs",
 ];
 
-// The migrator-owned dispatch lease functions (0009). Only the runtime role may execute them.
+// The migrator-owned dispatch lease functions. Only the runtime role may execute them.
 const dispatchFunctions = [
   "'clockgrove.claim_dispatches(text, integer, text, integer)'::regprocedure",
   "'clockgrove.settle_dispatch(text, integer, text, text, integer)'::regprocedure",
@@ -38,7 +38,10 @@ const journalTriggers = [
 ];
 
 await withDisposableDatabase(async ({ tools, environment }) => {
+  const started = performance.now();
   await applyMigrations(tools, environment);
+  const elapsed = Math.round(performance.now() - started);
+  console.log(`created a database from the db/schema baseline in ${elapsed} ms`);
   await verifySchema(tools, environment, { worldsEmpty: true });
 
   await psql(tools, { ...environment, PGDATABASE: "postgres" }, "DROP DATABASE clockgrove;");
@@ -47,22 +50,6 @@ await withDisposableDatabase(async ({ tools, environment }) => {
     { ...environment, PGDATABASE: "postgres" },
     "CREATE DATABASE clockgrove OWNER clockgrove_migrator TEMPLATE template0 ENCODING 'UTF8';",
   );
-  // Apply the immutable baseline first, then exercise the additive forward migration.
-  const { mkdtemp, copyFile, rm } = await import("node:fs/promises");
-  const path = await import("node:path");
-  const baseline = await mkdtemp(
-    path.join((await import("node:os")).tmpdir(), "clockgrove-forward-"),
-  );
-  try {
-    await copyFile(
-      new URL("../../db/migrations/0001_wave0_journal.sql", import.meta.url),
-      path.join(baseline, "0001_wave0_journal.sql"),
-    );
-    await applyMigrations(tools, environment, { migrationDirectory: baseline });
-  } finally {
-    await rm(baseline, { recursive: true, force: true });
-  }
-  await applyMigrations(tools, environment);
   await applyMigrations(tools, environment);
   await applySqlFile(tools, environment, "db/fixtures/current-schema.sql");
   await verifySchema(tools, environment, { worldsEmpty: false });
@@ -74,7 +61,7 @@ await withDisposableDatabase(async ({ tools, environment }) => {
   if (representative.trim() !== "1") throw new Error("representative fixture was not loaded");
 });
 
-console.log("database migrations verified on empty and representative current-schema databases");
+console.log("database schema verified on empty and representative baseline databases");
 
 async function verifySchema(tools, environment, { worldsEmpty }) {
   await verifyPgvectorVersion(tools, environment);
@@ -391,7 +378,7 @@ async function refuseInserts(tools, environment, refused) {
 }
 
 // The world birth table families: forced RLS with a tenant column, immutability grants, and no rows
-// from migrations alone. The upgraded representative database may already hold fixture worlds.
+// from the baseline alone. The representative database may already hold fixture worlds.
 async function verifyBirthSchema(tools, environment, worldsEmpty) {
   const names = birthTables.map((table) => `'${table}'`).join(", ");
   const structure = await psqlQuery(
@@ -429,10 +416,10 @@ async function verifyBirthSchema(tools, environment, worldsEmpty) {
     `SELECT ${birthTables.map((table) => `(SELECT count(*) FROM clockgrove_birth.${table})`).join(" + ")}`,
   );
   if (counts.trim() !== "0")
-    throw new Error("migrations alone must leave the world birth tables empty");
+    throw new Error("the baseline alone must leave the world birth tables empty");
   if (worldsEmpty) {
     const worlds = await psqlQuery(tools, environment, "SELECT count(*) FROM clockgrove.worlds");
     if (worlds.trim() !== "0")
-      throw new Error("migrations alone must leave clockgrove.worlds empty");
+      throw new Error("the baseline alone must leave clockgrove.worlds empty");
   }
 }
