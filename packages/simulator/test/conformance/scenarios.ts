@@ -1,7 +1,3 @@
-import { fromBase64, toWireRequest, type WireResponse } from "../../cli/wire.js";
-import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
-import { packRuleIds } from "./checks.js";
-import { CHECKS, type ConformanceProblem, throwIfProblems } from "./failure.js";
 import {
   compareWithReference,
   describeMismatch,
@@ -10,6 +6,10 @@ import {
   referenceBytes,
   scenarioReference,
 } from "../../cli/reference.js";
+import { fromBase64, toWireRequest, type WireResponse } from "../../cli/wire.js";
+import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
+import { packRuleIds } from "./checks.js";
+import { CHECKS, type ConformanceProblem, throwIfProblems } from "./failure.js";
 import {
   bytesEqual,
   describeDifference,
@@ -233,7 +233,12 @@ export async function checkScenarios(
 
     const golden = goldens.get(scenario.name);
     const referenceHash = golden === undefined ? null : (parseReference(golden)?.sha256 ?? null);
-    const outputPath = await keepOutput(pack.directory, scenario.name, checked.bytes, referenceHash);
+    const outputPath = await keepOutput(
+      pack.directory,
+      scenario.name,
+      checked.bytes,
+      referenceHash,
+    );
     if (golden === undefined) {
       const path = await writeActualReference(
         pack,

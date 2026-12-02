@@ -156,7 +156,8 @@ A reference (`packages/simulator/cli/reference.ts`) is JSON with sorted keys and
 ```
 
 A part's hash is the SHA-256 of that field's canonical node as JSON text. A run matches its reference
-only when its whole-bundle `sha256` is the recorded one, so a reference is as strict as the bundle bytes
+only when the committed file is byte for byte the reference of its bundle, whose `sha256` covers the whole
+bundle, so a reference is as strict as the bundle bytes
 were; the field and part hashes only name what differs. The committed packs are
 `worlds/fixture/` (`clockgrove.test-world@1.2.0`) and `worlds/fixture/reference/`
 (`clockgrove.fixture-hall@1.6.0`).
@@ -187,7 +188,7 @@ Failures are `pack "<dir>": check "<check>": <detail>`, one line per problem.
 | `node-workers-parity` | each scenario runs in Node and in actual workerd and yields byte-identical bundles with equal bundle hashes |
 | `workers-runtime` | workerd (Miniflare from the pinned root Wrangler, bundled with `wrangler deploy --dry-run`) starts and answers as `Cloudflare-Workers`; the resolved Wrangler equals the root `package.json` pin |
 | `scenario-assertions` | every assertion recorded in the bundle passed |
-| `golden-match` | the bundle's SHA-256 equals the one its committed reference records |
+| `golden-match` | the committed reference is byte for byte the reference of the bundle, so the bundle's SHA-256 is the recorded one |
 | `rule-intent-coverage` | at least one of the pack's rules emits an intent in some committed scenario. Coverage means an emitted intent, whatever its firing's disposition: the runner executes it as a command and records the firing `committed`, `refused` or `suppressed` in `rules.firings` ([scenarios](scenarios.md)), and the reference pins that disposition |
 | `run-observations` | every run has a runtime identifier, duration and peak memory (or a stated reason for null), next to its bundle hash |
 | `presentation-bindings` | when the pack has `presentation.json`, it decodes as `PackPresentation` ([shared contracts](../../../docs/protocols/shared-contracts.md#asset-manifests-and-pack-presentation)), names the pack's id and version, binds only declared actors, and every binding and effect resolves to a decodable `assets/manifests/<assetId>/<family>.json` that depicts that actor (its `semantic.entity`) or, for a shared variant with a null entity, the actor's archetype. When it has `surfaces`, the pack's behaviour policy must declare `surfaces`; every labelled zone must be a zone of the pack and every treatment a channel band of the pack, and the decals must hold every mark (`SURFACE_DECAL_BUDGET_EXCEEDED` when a tier's summed `markCapacity` of the labelled zones whose treatments draw marks there exceeds that tier's budget; [world presentation](../../../docs/protocols/world-presentation.md)). The file is outside the pack source, so `seed-genesis` and `golden-match` prove the state hashes do not depend on it |

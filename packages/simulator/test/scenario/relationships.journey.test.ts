@@ -7,6 +7,7 @@ import {
 } from "@clockgrove/kernel";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { compareWithReference } from "../../cli/reference.js";
 import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
 import { createSimulatorPackPorts, runScenario } from "../../src/index.js";
 import { type LoadedPack, loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
@@ -30,7 +31,7 @@ vi.mock("@clockgrove/kernel", async (importOriginal) => {
   };
 });
 
-// Literal IDs of the familiar-neighbour golden (worlds/fixture/reference/goldens/familiar-neighbour.json).
+// Literal IDs of the familiar-neighbour output (its reference: worlds/fixture/reference/goldens/familiar-neighbour.json).
 const KEEPER_FAMILIARITY =
   "relationship:2ba142edcb4fa104907450c7b5d4e56d2a7e8f58fb7b8243f36776a5ab40b224";
 const KEEPER_TRUST =
@@ -49,14 +50,13 @@ const THEFT_EVENT = "eventid_1624c873a57cc656";
 let pack: LoadedPack;
 let artifact: unknown;
 let familiarNeighbour: Rec;
-let golden: Rec;
 const step = (key: string): Rec => {
   const found = (familiarNeighbour.steps as Rec[]).find((entry) => entry.key === key);
   if (found === undefined) throw new Error(`familiar-neighbour has no step ${key}`);
   return found;
 };
-// The shortest span of familiar-neighbour that shows a claim, run in-process. The whole scenario,
-// two decay intervals included, is the golden's, which the conformance suite runs and matches.
+// The shortest span of familiar-neighbour that shows a claim, run in-process. Only the decay claim
+// runs the whole scenario, two decay intervals included, and matches it with the reference.
 const runSpan = (steps: Rec[]) =>
   runScenario(
     { artifact, source: pack.source, scenario: { ...familiarNeighbour, assertions: [], steps } },
@@ -75,12 +75,22 @@ beforeAll(async () => {
   const file = pack.scenarios.find((entry) => entry.name === "familiar-neighbour");
   if (file === undefined) throw new Error("familiar-neighbour is missing");
   familiarNeighbour = decodeResource(file.bytes, "familiar-neighbour.json") as Rec;
-  const goldenFile = pack.goldens.find((entry) => entry.name === "familiar-neighbour");
-  if (goldenFile === undefined) throw new Error("the familiar-neighbour golden is missing");
-  const decoded = decodeCanonicalBytes(goldenFile.bytes);
-  if (!decoded.ok) throw new Error("the familiar-neighbour golden does not decode");
-  golden = decoded.value as Rec;
 }, 60_000);
+
+/** The whole familiar-neighbour output, decoded, after checking it is the one its reference records. */
+async function wholeScenario(): Promise<Rec> {
+  const result = await runScenario(
+    { artifact, source: pack.source, scenario: familiarNeighbour },
+    ports,
+  );
+  if (!result.ok) throw new Error(`familiar-neighbour refused: ${JSON.stringify(result.error)}`);
+  const reference = pack.goldens.find((entry) => entry.name === "familiar-neighbour");
+  if (reference === undefined) throw new Error("the familiar-neighbour reference is missing");
+  expect(compareWithReference(reference.bytes, result.value.bytes)).toEqual({ match: true });
+  const decoded = decodeCanonicalBytes(result.value.bytes);
+  if (!decoded.ok) throw new Error("the familiar-neighbour output does not decode");
+  return decoded.value as Rec;
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -188,11 +198,11 @@ describe("actors form attributed, asymmetric relationships from their own experi
     });
   }, 60_000);
 
-  it("decays an edge by its type's declared amount exactly one interval after its last reinforcement, not a millisecond before", () => {
-    // The world state the golden holds just before the companion's first decay: each of its edges
+  it("decays an edge by its type's declared amount exactly one interval after its last reinforcement, not a millisecond before", async () => {
+    // The world state the scenario's output holds just before the companion's first decay: each of its edges
     // toward the dependent, last reinforced by its final sighting of an arrival. Nothing is replayed:
     // the kernel's relationship fold, as the runner calls it, advances only that edge's clock.
-    const run = (golden.runs as Rec[])[0] as Rec;
+    const run = ((await wholeScenario()).runs as Rec[])[0] as Rec;
     const scope = { worldId: run.finalState.worldId, timelineId: run.finalState.timelineId };
     const records = run.cognition.relationships as Rec[];
     const policy = relationshipPolicyOf([
@@ -240,7 +250,7 @@ describe("actors form attributed, asymmetric relationships from their own experi
       // Just under the interval: no decay revision.
       expect(fold(latest.reinforcedAt + interval - 1)).toEqual([]);
       // At the interval: one revision, the type's declared decay, no evidence, the same
-      // reinforcement time; it is the revision the runner settled in the golden.
+      // reinforcement time; it is the revision the runner settled in the output.
       const decayed = fold(latest.reinforcedAt + interval);
       expect(decayed).toHaveLength(1);
       const { draft } = decayed[0] as { draft: Rec };

@@ -46,9 +46,8 @@ import {
 } from "@clockgrove/persistence";
 import { runScenario, type ScenarioKernelDriver } from "@clockgrove/simulator";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
-
-import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
 import { compareWithReference } from "../../../packages/simulator/cli/reference.js";
+import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
 import {
   applyMigrations,
   psql,

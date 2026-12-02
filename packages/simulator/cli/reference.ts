@@ -49,7 +49,9 @@ function recordEntries(node: unknown, what: string): [string, Node][] {
 /** A plain value of a canonical node (only strings and records of strings, as the copied fields are). */
 function plain(node: Node): unknown {
   if (node[0] === "record")
-    return Object.fromEntries(recordEntries(node, "value").map(([key, value]) => [key, plain(value)]));
+    return Object.fromEntries(
+      recordEntries(node, "value").map(([key, value]) => [key, plain(value)]),
+    );
   if (node[0] === "null") return null;
   return node[1];
 }
@@ -161,18 +163,22 @@ function differingKeys(
     .filter((key) => expected[key] !== actual[key]);
 }
 
+const sameBytes = (left: Uint8Array, right: Uint8Array) =>
+  left.length === right.length && left.every((byte, index) => byte === right[index]);
+
 /**
  * Compares a scenario's canonical output with its committed reference bytes. Equal only when the
- * output's SHA-256 is the recorded one; otherwise the differing parts are named. A reference that is
- * not a reference file differs in every part.
+ * committed file is byte for byte the reference of the output, so the output's SHA-256 is the
+ * recorded one and every copied value is right; otherwise the differing parts are named. A reference
+ * that is not a reference file differs in every part.
  */
 export function compareWithReference(
   referenceFile: Uint8Array,
   output: Uint8Array,
 ): ReferenceComparison {
-  const expected = parseReference(referenceFile);
-  if (expected !== null && expected.sha256 === outputHash(output)) return { match: true };
   const actual = scenarioReference(output);
+  if (sameBytes(referenceFile, referenceBytes(actual))) return { match: true };
+  const expected = parseReference(referenceFile);
   if (expected === null)
     return { match: false, actual, fields: ["<reference is not a reference file>"], parts: [] };
   const parts = differingKeys(expected.fields, actual.fields);
@@ -187,12 +193,16 @@ export function compareWithReference(
     const left = expectedRuns.get(name);
     const right = actualRuns.get(name);
     if (left === undefined || right === undefined) continue;
-    for (const part of differingKeys(left.parts, right.parts)) runParts.push(`runs[${name}].${part}`);
+    for (const part of differingKeys(left.parts, right.parts))
+      runParts.push(`runs[${name}].${part}`);
   }
   if (runParts.length > 0) fields.push("runs");
   parts.push(...runParts);
-  // Equal parts with different bytes: only the canonical encoding header can differ.
-  if (parts.length === 0) parts.push("<canonical encoding>");
+  // Equal field and part hashes: the whole-output hash, a copied value or the file's layout differs.
+  if (parts.length === 0)
+    parts.push(
+      expected.sha256 === actual.sha256 ? "<reference file contents>" : "<canonical encoding>",
+    );
   return { match: false, actual, fields: fields.sort(), parts };
 }
 

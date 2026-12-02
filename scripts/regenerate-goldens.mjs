@@ -216,7 +216,9 @@ try {
           `goldens:regenerate: ${actuals.length} reference(s) rewritten; their diff shows which parts changed, and the failures above name both full outputs.`,
         );
       } else {
-        fail(`the conformance suite still fails after accepting the references:\n${summary(second)}`);
+        fail(
+          `the conformance suite still fails after accepting the references:\n${summary(second)}`,
+        );
       }
     }
   }

@@ -1,9 +1,10 @@
 import { join, relative } from "node:path";
 import { decodeCanonicalBytes } from "../src/canonical-decode.js";
 import { isRecord } from "../src/scenario/support.js";
-import { type BundleDifference, bytesEqual, describeDifference } from "./difference.js";
+import type { BundleDifference } from "./difference.js";
 import { failed, type HostRuntime, type Outcome, type Refusal, succeed } from "./envelope.js";
 import { directoryEntries, readPackDirectory } from "./pack-source.js";
+import { compareWithReference } from "./reference.js";
 import {
   ResourceLedger,
   type RuntimeRun,
@@ -72,14 +73,14 @@ export interface GoldenReport {
 
 function goldenReport(golden: Uint8Array | undefined, actual: Uint8Array): GoldenReport {
   if (golden === undefined) return { status: "missing", difference: null };
-  if (bytesEqual(golden, actual)) return { status: "match", difference: null };
-  const difference = describeDifference(golden, actual);
+  const comparison = compareWithReference(golden, actual);
+  if (comparison.match) return { status: "match", difference: null };
   return {
     status: "mismatch",
-    difference:
-      difference === "golden-not-canonical"
-        ? { fields: ["<golden is not canonical bytes>"], paths: [] }
-        : difference,
+    difference: {
+      fields: comparison.fields,
+      paths: comparison.parts.map((part) => `bundle.${part}`),
+    },
   };
 }
 

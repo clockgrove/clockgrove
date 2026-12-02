@@ -1,10 +1,10 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { sha256Hex } from "@clockgrove/kernel";
+import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import { expect } from "vitest";
 import { walk } from "../../cli/pack-source.js";
+import { compareWithReference } from "../../cli/reference.js";
 import { WORLDS_ROOT } from "../../cli/repo.js";
-import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
 import { discoverPackDirectories } from "../conformance/pack-source.js";
 import { invoke } from "./helpers.js";
 
@@ -24,15 +24,9 @@ export async function treeDigest(root: string): Promise<Record<string, string>> 
   return Object.fromEntries(Object.entries(files).map(([path, bytes]) => [path, sha256Hex(bytes)]));
 }
 
-async function canonicalFile(path: string): Promise<Rec> {
-  const decoded = decodeCanonicalBytes(new Uint8Array(await readFile(path)));
-  if (!decoded.ok) throw new Error(`${path} is not canonical bytes`);
-  return decoded.value as Rec;
-}
-
 /**
  * Runs each named committed scenario through `simulate scenario --runtime node` and expects its
- * golden, passing assertions and Node observations, without changing anything under worlds/.
+ * reference golden, passing assertions and Node observations, without changing anything under worlds/.
  */
 export async function expectCommittedScenariosMatch(
   scenarios: readonly { pack: string; name: string }[],
@@ -43,9 +37,12 @@ export async function expectCommittedScenariosMatch(
     expect(run.exitCode, name).toBe(0);
     const result = envelope.result as Rec;
     expect(result.golden).toEqual({ status: "match", difference: null });
-    expect(result.bundle).toEqual(
-      await canonicalFile(join(WORLDS_ROOT, pack, "goldens", `${name}.json`)),
+    const reference = new Uint8Array(
+      await readFile(join(WORLDS_ROOT, pack, "goldens", `${name}.json`)),
     );
+    expect(compareWithReference(reference, canonicalBytes(result.bundle)), name).toEqual({
+      match: true,
+    });
     expect((result.assertions as Rec[]).every((assertion) => assertion.passed === true)).toBe(true);
     expect(envelope.observations.runtime).toMatch(/^node\/v\d+\.\d+\.\d+/u);
   }

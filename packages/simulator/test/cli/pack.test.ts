@@ -135,7 +135,7 @@ describe("pack test", () => {
     readonly edit: (document: ArtifactDocument) => void;
     readonly failing: CheckRow["name"];
     readonly scenario: string | null;
-    readonly refusal: { readonly code: string; readonly path: string };
+    readonly refusal: { readonly code: string; readonly path: string; readonly message?: string };
     readonly skipped: readonly string[];
   }[] = [
     {
@@ -146,6 +146,24 @@ describe("pack test", () => {
       failing: "golden-match",
       scenario: "neutral-conformance",
       refusal: { code: "GOLDEN_MISMATCH", path: "goldens/neutral-conformance.json" },
+      skipped: [],
+    },
+    {
+      name: "a reference that records another output",
+      edit: (document) => {
+        const golden = document.goldens[0]!;
+        const reference = JSON.parse(Buffer.from(golden.bytes, "base64").toString("utf8"));
+        reference.sha256 = "0".repeat(64);
+        reference.runs[0].parts.events = "0".repeat(64);
+        golden.bytes = Buffer.from(JSON.stringify(reference)).toString("base64");
+      },
+      failing: "golden-match",
+      scenario: "neutral-conformance",
+      refusal: {
+        code: "GOLDEN_MISMATCH",
+        path: "goldens/neutral-conformance.json",
+        message: "the scenario bundle differs from the embedded reference: runs[main].events",
+      },
       skipped: [],
     },
     {
