@@ -15,8 +15,8 @@ const { limitSeconds, exceptions } = JSON.parse(
 );
 // Capture mode is not a test run: scripts/capture-world.mjs and qualify:wave4 (manual dispatch) drive
 // the golden-states journey through its full approval matrix (13 states x 3 viewports x 2 backends
-// with tier captures), which this limit does not bound. Every other run, including nightly
-// Qualification, checks that file like any other. Open question on #578's PR.
+// with tier captures), which this limit does not bound (owner decision, 2026-12-02, issue 578).
+// Every CI run, Quality and nightly Qualification, checks that file like any other.
 const CAPTURE_MATRIX_FILE = "tests/visual/golden-states.journey.browser.test.mjs";
 const captureRun = [
   "CLOCKGROVE_CAPTURE_PACK",

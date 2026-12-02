@@ -1,8 +1,9 @@
 // Per-file time limit (docs/runbooks/testing.md): every test config loads scripts/test-file-limit.mjs,
 // which fails a test file that runs longer than scripts/test-file-limit.json allows. Its exception
 // list only shrinks: an entry the base's list lacks, a file that no longer exists, a browser journey
-// (tests/ci/vitest.browser.config.ts) or a raised limit is refused. The long-run configs and the
-// scripts' session and evaluation configs run no per-PR test files and stay outside the limit.
+// (tests/ci/vitest.browser.config.ts) or a raised limit is refused. The long-run and load-curve
+// configs, which nightly Qualification runs, are held to it like the rest; only the scripts' session
+// and evaluation configs (scripts/*.vitest.config.ts), which hold no test file of a CI run, are not.
 // `pnpm check` runs this through scripts/check-boundaries.mjs.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -16,7 +17,7 @@ const LIST = "scripts/test-file-limit.json";
 const MODULE = "scripts/test-file-limit.mjs";
 const RULE = "every test file runs within the per-file limit (docs/runbooks/testing.md)";
 const CONFIG = /(?:^|\/)vitest(?:\.[\w-]+)*\.(?:config|workspace)\.[cm]?[jt]s$/u;
-const UNLIMITED = /(?:\.long-run\.|\.load-curves\.)|^scripts\//u;
+const UNLIMITED = /^scripts\//u;
 const BROWSER_CONFIG = "tests/ci/vitest.browser.config.ts";
 
 /** One problem per `test` options block that does not load the limit module. */
@@ -78,8 +79,9 @@ export function exceptionListProblems(list, baseList, { exists, browserFiles }) 
 }
 
 export async function checkTestFileLimit(root) {
-  // Negative controls: a config block without the module, an added, missing, duplicate or browser
-  // entry and a raised limit are refused; a workspace's projects block and a constant are not.
+  // Negative controls: a config block without the module (a long-run config's included), an added,
+  // missing, duplicate or browser entry and a raised limit are refused; a workspace's projects
+  // block, a constant and a scripts session config are not.
   assert.deepEqual(
     configLimitProblems([
       [
@@ -87,8 +89,12 @@ export async function checkTestFileLimit(root) {
         `const limit = "x/${MODULE}";\nexport default { test: { projects: [{ test: { setupFiles: [limit] } }, { test: {} }] } };`,
       ],
       ["packages/kernel/vitest.long-run.config.ts", "export default { test: {} };"],
+      ["scripts/dev-world.vitest.config.ts", "export default { test: {} };"],
     ]),
-    [`vitest.workspace.ts:2: test does not load ${MODULE}; ${RULE}`],
+    [
+      `vitest.workspace.ts:2: test does not load ${MODULE}; ${RULE}`,
+      `packages/kernel/vitest.long-run.config.ts:1: test does not load ${MODULE}; ${RULE}`,
+    ],
     "per-file limit config negative control",
   );
   assert.deepEqual(
