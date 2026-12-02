@@ -1,14 +1,16 @@
 name: Quality
 
-# Per-PR, merge-queue and main gate: the fast canonical commands (check, test, the database suites)
-# and the candidate build. Decision (owner, 2026-12-01): no per-PR job runs 10 minutes or more, so
+# Per-PR and main gate: the fast canonical commands (check, test, the database suites) and the
+# candidate build. A pull request runs the dependency and infrastructure checks only when its change
+# touches them, and its gate is the result of its shares; a main push runs everything and builds the
+# evidence manifest. Decision (owner, 2026-12-01): no per-PR job runs 10 minutes or more, so
 # test:runtime and the browser journeys run only in qualification.yml (nightly and on dispatch),
 # with pnpm test:long-run and full Wave qualification.
 # Parallel jobs run shares of the canonical commands, each recording its receipts; the required
-# quality job merges every receipt into one evidence manifest, and fails unless every job passed.
+# quality job fails unless every share passed, and on a main push merges the receipts into one
+# evidence manifest.
 on:
   pull_request:
-  merge_group:
   push:
     branches: [main]
 
@@ -79,13 +81,34 @@ jobs:
         if: ${{ !contains(matrix.commands, 'install') }}
         run: pnpm install --frozen-lockfile --ignore-scripts
 
+      # A pull request runs what its change can affect. The licence, SBOM and advisory checks run
+      # when it touches a dependency manifest; infrastructure validation and the plan run when it
+      # touches infrastructure. Main pushes and the nightly run always run all of them, so a new
+      # advisory turns main red once, not every open pull request.
+      - name: Choose what this pull request's checks share runs
+        if: ${{ matrix.share == 'checks' && github.event_name == 'pull_request' }}
+        run: |
+          changed="$(git diff --name-only "$CONTRACT_BASE_COMMIT" HEAD)"
+          commands=install,check,verify-docs,supply-chain
+          if ! printf '%s\n' "$changed" | grep -Eq '(^|/)package\.json$|^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$|^\.npmrc$|^scripts/supply-chain\.mjs$'; then
+            printf 'CLOCKGROVE_SUPPLY_CHAIN_SCOPE=tree\n' >> "$GITHUB_ENV"
+          fi
+          if printf '%s\n' "$changed" | grep -Eq '^infra/|^tests/infra/|^scripts/infra|^scripts/test-cloud\.mjs$|^\.github/'; then
+            commands="$commands,infra-validate"
+            printf 'RUN_INFRASTRUCTURE=true\n' >> "$GITHUB_ENV"
+          fi
+          printf 'SHARE_COMMANDS=%s\n' "$commands" >> "$GITHUB_ENV"
+          printf 'checks share runs: %s\n' "$commands"
+
       - name: Bootstrap canonical local capability (${{ matrix.share }})
         if: ${{ matrix.commands != '' }}
-        run: node scripts/bootstrap.mjs "$CI_EVIDENCE_DIR" --only "${{ matrix.commands }}"
+        env:
+          ALL_COMMANDS: ${{ matrix.commands }}
+        run: node scripts/bootstrap.mjs "$CI_EVIDENCE_DIR" --only "${SHARE_COMMANDS:-$ALL_COMMANDS}"
 
       # Read-only and credential-free: the ci environment owns no cloud resources.
       - name: Zero-resource infrastructure plan and cloud suite
-        if: ${{ matrix.share == 'checks' }}
+        if: ${{ matrix.share == 'checks' && (github.event_name != 'pull_request' || env.RUN_INFRASTRUCTURE == 'true') }}
         run: |
           pnpm run infra:plan ci
           pnpm run test:cloud ci
@@ -119,7 +142,11 @@ jobs:
       - name: Initialize runner-local evidence directory
         run: printf 'CI_EVIDENCE_DIR=%s/quality-evidence\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
+      # A pull request's gate is the result of its shares, nothing more. The evidence manifest is
+      # built from the receipts only for a main push (owner decision, 2026-12-01: release evidence is
+      # built for releases, not for every pull request).
       - name: Check out candidate with Git LFS
+        if: ${{ github.event_name == 'push' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
@@ -133,17 +160,21 @@ jobs:
           base="$PUSH_BEFORE"
           if [ "$GITHUB_EVENT_NAME" != push ]; then base="$(git rev-parse --verify HEAD^1)"; fi
           printf 'CONTRACT_BASE_COMMIT=%s\n' "$base" >> "$GITHUB_ENV"
+        if: ${{ github.event_name == 'push' }}
 
       - name: Set up repository Node.js
+        if: ${{ github.event_name == 'push' }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.21.0
           package-manager-cache: false
 
       - name: Install the locked dependencies
+        if: ${{ github.event_name == 'push' }}
         run: corepack enable && pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Collect every share's receipts
+        if: ${{ github.event_name == 'push' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: quality-receipts-*
@@ -152,7 +183,7 @@ jobs:
 
       - name: Generate evidence from actual CI results
         id: evidence
-        if: ${{ always() && !cancelled() }}
+        if: ${{ always() && !cancelled() && github.event_name == 'push' }}
         run: node scripts/ci/evidence.mjs generate "$CI_EVIDENCE_DIR" "$CI_EVIDENCE_DIR/build"
 
       - name: Retain candidate evidence and useful failure artifacts
@@ -164,11 +195,14 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # A canonical command no share recorded stays in the manifest's missingCommands; test:runtime
-      # and the browser journeys are Qualification's, so this gate does not require them.
+      # On a main push, a canonical command no share recorded stays in the manifest's
+      # missingCommands; test:runtime and the browser journeys are Qualification's, so this gate does
+      # not require them.
       - name: Require every share to pass
         env:
           RESULT: ${{ needs.commands.result }}
         run: |
           test "$RESULT" = success
-          jq -e '.extensions.missingCommands - ["test:runtime"] == []' "$CI_EVIDENCE_DIR/evidence-manifest.json"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            jq -e '.extensions.missingCommands - ["test:runtime"] == []' "$CI_EVIDENCE_DIR/evidence-manifest.json"
+          fi

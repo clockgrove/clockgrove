@@ -296,7 +296,16 @@ export async function lockedComponents(directory) {
   assert(components.length > 0, "workspace dependency inventory is empty");
   return components;
 }
-export async function verifySupplyChain(directory = root, output = process.env.CI_EVIDENCE_DIR) {
+// Scope "tree" runs the checks that read only the working tree: dependency policy, secrets and
+// provenance. The licence, SBOM and advisory checks read the lockfile and the advisory database, so
+// a pull request that leaves the dependency manifests alone skips them (Quality sets
+// CLOCKGROVE_SUPPLY_CHAIN_SCOPE=tree); main pushes and the nightly run always run every check.
+export async function verifySupplyChain(
+  directory = root,
+  output = process.env.CI_EVIDENCE_DIR,
+  scope = process.env.CLOCKGROVE_SUPPLY_CHAIN_SCOPE || "all",
+) {
+  assert(["all", "tree"].includes(scope), `unknown supply-chain scope: ${scope}`);
   const failures = [];
   const run = async (name, operation) => {
     try {
@@ -310,70 +319,73 @@ export async function verifySupplyChain(directory = root, output = process.env.C
   await run("dependency policy", () => checkDependencyPolicy(directory));
   await run("complete-tree secrets", () => checkRepositorySecrets(directory));
   await run("provenance inventory", () => checkProvenanceInventory(directory));
-  await run("license allowlist and SBOM", async () => {
-    const components = await lockedComponents(directory);
-    const sbom = { bomFormat: "CycloneDX", specVersion: "1.6", version: 1, components };
-    if (output) {
-      await mkdir(output, { recursive: true });
-      await writeFile(path.join(output, "sbom.json"), JSON.stringify(sbom, null, 2));
-    }
-    await run("license allowlist", async () => {
-      const errors = [];
-      for (const component of components) {
-        try {
-          checkLicense(component.licenses[0]?.expression, component["bom-ref"]);
-        } catch (error) {
-          errors.push(error.message);
-        }
+  if (scope === "tree")
+    console.log("license allowlist, SBOM and dependency vulnerabilities: skipped (tree scope)");
+  else
+    await run("license allowlist and SBOM", async () => {
+      const components = await lockedComponents(directory);
+      const sbom = { bomFormat: "CycloneDX", specVersion: "1.6", version: 1, components };
+      if (output) {
+        await mkdir(output, { recursive: true });
+        await writeFile(path.join(output, "sbom.json"), JSON.stringify(sbom, null, 2));
       }
+      await run("license allowlist", async () => {
+        const errors = [];
+        for (const component of components) {
+          try {
+            checkLicense(component.licenses[0]?.expression, component["bom-ref"]);
+          } catch (error) {
+            errors.push(error.message);
+          }
+        }
+        if (output)
+          await writeFile(
+            path.join(output, "licenses.json"),
+            JSON.stringify({ allowed: [...allowedLicenses], errors }),
+          );
+        assert.equal(errors.length, 0, errors.join("; "));
+      });
+      const versions = {};
+      for (const { name, version } of components) {
+        versions[name] ??= [];
+        versions[name].push(version);
+      }
+      const advisories = JSON.parse(
+        execFileSync(
+          "curl",
+          [
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--retry",
+            "2",
+            "--header",
+            "Content-Type: application/json",
+            "--data-binary",
+            "@-",
+            "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+          ],
+          { input: JSON.stringify(versions), maxBuffer: 32 * 1024 * 1024 },
+        ).toString(),
+      );
       if (output)
         await writeFile(
-          path.join(output, "licenses.json"),
-          JSON.stringify({ allowed: [...allowedLicenses], errors }),
+          path.join(output, "vulnerabilities.json"),
+          JSON.stringify(advisories, null, 2),
         );
-      assert.equal(errors.length, 0, errors.join("; "));
-    });
-    const versions = {};
-    for (const { name, version } of components) {
-      versions[name] ??= [];
-      versions[name].push(version);
-    }
-    const advisories = JSON.parse(
-      execFileSync(
-        "curl",
-        [
-          "--fail",
-          "--silent",
-          "--show-error",
-          "--retry",
-          "2",
-          "--header",
-          "Content-Type: application/json",
-          "--data-binary",
-          "@-",
-          "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
-        ],
-        { input: JSON.stringify(versions), maxBuffer: 32 * 1024 * 1024 },
-      ).toString(),
-    );
-    if (output)
-      await writeFile(
-        path.join(output, "vulnerabilities.json"),
-        JSON.stringify(advisories, null, 2),
+      const open = openAdvisories(advisories, versions);
+      assert.equal(
+        Object.keys(open).length,
+        0,
+        "dependency vulnerability scan: advisories found; inspect vulnerabilities.json",
       );
-    const open = openAdvisories(advisories, versions);
-    assert.equal(
-      Object.keys(open).length,
-      0,
-      "dependency vulnerability scan: advisories found; inspect vulnerabilities.json",
-    );
-    for (const [name, list] of Object.entries(advisories))
-      for (const advisory of list)
-        console.log(
-          `dependency vulnerabilities: accepted ${name} ${advisoryId(advisory)} (acceptedAdvisories)`,
-        );
-    console.log(`dependency vulnerabilities: passed; ${components.length} locked components`);
-  });
+      for (const [name, list] of Object.entries(advisories))
+        for (const advisory of list)
+          console.log(
+            `dependency vulnerabilities: accepted ${name} ${advisoryId(advisory)} (acceptedAdvisories)`,
+          );
+      console.log(`dependency vulnerabilities: passed; ${components.length} locked components`);
+    });
   if (output)
     await writeFile(
       path.join(output, "supply-chain.json"),
