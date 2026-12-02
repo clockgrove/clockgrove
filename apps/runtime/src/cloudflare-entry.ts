@@ -110,6 +110,7 @@ import {
 import { type AnalyticsEngineDataset, analyticsEngineMetrics } from "./cloudflare-metrics.js";
 import { PostgreSqlCognitionInspector } from "./cognition.js";
 import type { ConversationStores, TurnOwners } from "./conversations.js";
+import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
 import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
@@ -1783,6 +1784,16 @@ export default {
           recordedWhy: (input, context) => inspector((owner) => owner.recordedWhy(input, context)),
           deny: (input, principalId, denial) =>
             inspector((owner) => owner.deny(input, principalId, denial)),
+        },
+        decisionCognition: {
+          inspect: (input, context) =>
+            withHyperdrivePostgreSqlClient(connection, (client) =>
+              new PostgreSqlDecisionCognitionInspector(client).inspect(input, context),
+            ),
+          deny: (input, principalId, denial) =>
+            withHyperdrivePostgreSqlClient(connection, (client) =>
+              new PostgreSqlDecisionCognitionInspector(client).deny(input, principalId, denial),
+            ),
         },
         viewTrace: {
           inspect: (input, context) =>
