@@ -50,7 +50,7 @@ export type InspectorAccess = {
         | "usage-admission-hook"
         | "world-mode"
         | "world-offer"
-        /** A world graph traversal (0098) names its start node. */
+        /** A world graph traversal (0100) names its start node. */
         | "world-graph";
       readonly commandId?: undefined;
       readonly entryId: string;

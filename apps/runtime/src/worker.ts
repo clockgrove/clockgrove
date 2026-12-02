@@ -314,7 +314,7 @@ export interface RuntimeOwnerBindings {
   readonly usage?: AuditedPort<UsageQueryRequest, UsagePage>;
   /** The world debugger's journal window and replay (0080), under the inspector's grant and audit. */
   readonly journalPages?: AuditedPort<JournalInput, JournalPage>;
-  /** The world graph's bounded traversal (0098), under the inspector's grant, limit and audit. */
+  /** The world graph's bounded traversal (0100), under the inspector's grant, limit and audit. */
   readonly graphTraversal?: AuditedPort<GraphTraversalInput, GraphTraversal>;
   /** Registers the caller's signed usage webhook; absent without `USAGE_WEBHOOK_SECRET`. */
   readonly usageWebhooks?: AuditedPort<UsageWebhookRequest, UsageWebhookRegistration>;

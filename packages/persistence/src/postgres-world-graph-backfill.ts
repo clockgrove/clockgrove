@@ -46,7 +46,7 @@ function decodeCursor(value: unknown): Readonly<Record<string, string>> {
   return cursor;
 }
 
-/** The legacy world-graph backfill queue of migration 0098. */
+/** The legacy world-graph backfill queue of migration 0100. */
 export class PostgreSqlWorldGraphBackfillStore {
   constructor(private readonly client: PostgreSqlClient) {}
 

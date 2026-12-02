@@ -79,7 +79,7 @@ export class PostgreSqlWorldGraphStore implements WorldGraphStore {
 }
 
 /**
- * The bounded traversal (0098): one statement under the caller's own authorization, so row-level
+ * The bounded traversal (0100): one statement under the caller's own authorization, so row-level
  * security drops every row of another tenant or of a class the ceiling lacks, with the decided 2 s
  * statement deadline. A walk over its node cap (`CG028`) or past the deadline (`57014`) is a typed
  * refusal; nothing of it is returned.

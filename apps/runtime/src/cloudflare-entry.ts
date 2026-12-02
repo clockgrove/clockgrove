@@ -595,7 +595,7 @@ export function composeJournalInspector(
   };
 }
 
-/** The world graph's bounded traversal (0098); reads only the graph and the events it cites. */
+/** The world graph's bounded traversal (0100); reads only the graph and the events it cites. */
 export function composeGraphInspector(
   env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
 ): RuntimeOwnerBindings["graphTraversal"] {
@@ -1968,7 +1968,7 @@ export default {
         reconcileOpenWorldCatchUp(env),
         composeRuntime(env).research?.sweep(),
         deliverUsageWebhooks(env),
-        // Worlds older than the graph (0097) are projected from their journals, once each (0098).
+        // Worlds older than the graph (0097) are projected from their journals, once each (0100).
         withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
           backfillWorldGraphs(client),
         ),

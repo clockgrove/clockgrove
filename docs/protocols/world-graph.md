@@ -2,7 +2,7 @@
 
 **Status:** issue 543: projection, rebuild, temporal validity, the bounded traversal read and the legacy backfill.
 **Contract:** `packages/contracts/src/graph/` (`@clockgrove/contracts`).
-**Storage:** migrations `0097_world_graph.sql` (tables, writer) and `0098_world_graph_reads.sql` (traversal, backfill).
+**Storage:** migrations `0097_world_graph.sql` (tables, writer) and `0100_world_graph_reads.sql` (traversal, backfill).
 **Code:** `packages/application/src/world-graph.ts`, `packages/persistence/src/postgres-world-graph.ts`, `apps/runtime/src/graph-inspector.ts`, `apps/runtime/src/world-graph-backfill.ts`.
 
 The world graph answers graph-shaped questions about public world facts (who is whose parent, where something is, which event put a fact there) from relational tables. Each edge is typed and time-bounded, carries the evidence that put it there, and has an access class (RW-0604). It is a projection: PostgreSQL's journal (`clockgrove.events`) stays the authority, and the graph can be rebuilt from it at any time.
@@ -58,7 +58,7 @@ A row is visible only when `runtime_can_access(tenant_id, access_class)` holds: 
 
 ## Traversal
 
-`POST /v1/runtime/graph/traverse` walks one world timeline's graph from a node. It needs `runtime:world-inspect` in the request's exact scope and shares the inspector's per-principal rate limit. Each authenticated, decodable request writes one `clockgrove.inspector_accesses` row with subject `world-graph`, its entry the start node (0098). The request is strict:
+`POST /v1/runtime/graph/traverse` walks one world timeline's graph from a node. It needs `runtime:world-inspect` in the request's exact scope and shares the inspector's per-principal rate limit. Each authenticated, decodable request writes one `clockgrove.inspector_accesses` row with subject `world-graph`, its entry the start node (0100). The request is strict:
 
 ```json
 { "schemaVersion": 1, "tenantId": "…", "worldId": "…", "timelineId": "…", "spaceId": "…",
@@ -87,6 +87,6 @@ A request refused before any read writes no audit row, like a malformed one (400
 
 ## Backfill
 
-Migration 0098 inserts a `clockgrove.graph_backfills` row for every live timeline whose journal holds a world birth. The recoveries Cron Trigger runs `backfillWorldGraphs`. Each run, `graph_backfill_due` hands out up to 4 pending timelines of ready worlds, least recently attempted first, and stamps each pick. The job rebuilds each one as its world's system principal, from its stored cursor, for at most 5 pages (10,000 events). It then stores the cursor through `graph_backfill_checkpoint`, which only that principal may call, and marks the row done once the rebuild has reached every partition's head. A world that fails is counted, and its stamp puts it behind the others next run. The runtime role has no privilege on the table itself.
+Migration 0100 inserts a `clockgrove.graph_backfills` row for every live timeline whose journal holds a world birth. The recoveries Cron Trigger runs `backfillWorldGraphs`. Each run, `graph_backfill_due` hands out up to 4 pending timelines of ready worlds, least recently attempted first, and stamps each pick. The job rebuilds each one as its world's system principal, from its stored cursor, for at most 5 pages (10,000 events). It then stores the cursor through `graph_backfill_checkpoint`, which only that principal may call, and marks the row done once the rebuild has reached every partition's head. A world that fails is counted, and its stamp puts it behind the others next run. The runtime role has no privilege on the table itself.
 
 A world committing after 0097 and before its backfill has rows the command path wrote for its newer events. The rebuild reconciles those rows (see Redelivery above), so live projection is never held back for the backfill. A world born after 0097 has a row too: its rebuild finds every row already there and adds nothing. Branch timelines are not backfilled.

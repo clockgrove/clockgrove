@@ -77,7 +77,7 @@ export interface WorldGraphScope {
   readonly timelineId: string;
 }
 
-/** A bounded walk of one world timeline's graph from `startNodeId` (`traverse_world_graph`, 0098). */
+/** A bounded walk of one world timeline's graph from `startNodeId` (`traverse_world_graph`, 0100). */
 export interface WorldGraphTraversalRequest {
   readonly startNodeId: string;
   readonly edgeTypes: readonly GraphEdgeType[];
