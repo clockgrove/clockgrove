@@ -8,5 +8,6 @@ export default defineConfig({
     testTimeout: 240000,
     hookTimeout: 240000,
     expect: { poll: { timeout: 30_000 } },
+    setupFiles: [`${import.meta.dirname}/../../scripts/test-file-limit.mjs`],
   },
 });

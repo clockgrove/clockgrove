@@ -553,8 +553,9 @@ it("journey scope follows what the journey tests and apps load; the load-curve b
     [
       "packages/contracts/src/scene.ts",
       "apps/web/src/x.ts",
-      // Loaded by the journey tests, not by an app: the asset package, the migrations and database
-      // helpers the native harness applies, and the dev-world launcher the journey spawns.
+      // Loaded by the journey tests, not by an app: the migrations and database helpers the native
+      // harness applies, and the dev-world launcher the journey spawns. Since #578 no journey loads
+      // the asset package.
       "packages/assets/src/cli.ts",
       "db/migrations/0999_x.sql",
       "scripts/database/lib.mjs",
@@ -568,7 +569,6 @@ it("journey scope follows what the journey tests and apps load; the load-curve b
   expect(scope.map((reason) => reason.file)).toEqual([
     "packages/contracts/src/scene.ts",
     "apps/web/src/x.ts",
-    "packages/assets/src/cli.ts",
     "db/migrations/0999_x.sql",
     "scripts/database/lib.mjs",
     "scripts/dev-world.mjs",

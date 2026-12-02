@@ -27,6 +27,7 @@ import { checkRetention } from "./check-retention.mjs";
 import { checkRuntimeCommands } from "./check-runtime-commands.mjs";
 import { checkRepositorySecrets } from "./check-secrets.mjs";
 import { checkTestBudget } from "./check-test-budget.mjs";
+import { checkTestFileLimit } from "./check-test-file-limit.mjs";
 import { checkTestTimeouts } from "./check-test-timeouts.mjs";
 import { checkWorldBoundaries } from "./check-world-boundaries.mjs";
 import { assertCloudflareBoundary } from "./cloudflare-boundaries.mjs";
@@ -469,7 +470,7 @@ async function assertRendererLibrariesStayInWeb() {
           `${violation.from} -> ${violation.to.replace(/^node_modules\/\.pnpm\/[^/]+\/(node_modules\/(?:@types\/)?[^/]+\/).*$/u, "$1")}`,
       )
       .sort(),
-    ["@types/react", "@types/three", "phaser", "react-dom", "three"].map(
+    ["@types/react", "@types/three", "react-dom", "three"].map(
       (target) => `${rendererFixture} -> node_modules/${target}/`,
     ),
     `exactly ${rendererFixture}'s imports must be rejected by ${rule}`,
@@ -1092,6 +1093,7 @@ await checkFaultMatrix(repositoryRoot);
 await checkRuntimeCommands(repositoryRoot);
 await checkBrowserTests(repositoryRoot);
 await checkTestTimeouts(repositoryRoot);
+await checkTestFileLimit(repositoryRoot);
 await checkWorldBoundaries(repositoryRoot);
 await checkRepositorySecrets(repositoryRoot);
 assertDocumentationLinkFixturesAreRejected();
