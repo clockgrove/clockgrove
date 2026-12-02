@@ -105,7 +105,6 @@ import {
   logQueueDeadLetter,
   logQueueDeliveryFailure,
   logWorkflowReconcileFailure,
-  logWorldGraphBackfillFailure,
   logWorldReactionSweepFailure,
 } from "./cloudflare-logs.js";
 import { type AnalyticsEngineDataset, analyticsEngineMetrics } from "./cloudflare-metrics.js";
@@ -165,7 +164,6 @@ import { PostgreSqlClientViewInspector } from "./view-trace.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
 import { callWorldOwner, PostgreSqlCommandOwner, unwrapWorldCommandRpc } from "./world-commands.js";
-import { backfillWorldGraphs } from "./world-graph-backfill.js";
 import { handleWorldMcpEndpoint, isWorldMcpRoute } from "./world-mcp-endpoint.js";
 
 /**
@@ -1962,38 +1960,24 @@ export default {
     if (controller.cron === runtimeBindingManifest.crons.snapshots)
       return { snapshots: await sweepPartitionSnapshots(env) };
     // Independent recoveries: one failing does not stop the others.
-    const [reactions, provisioning, catchUp, research, usageWebhooks, graphBackfill] =
-      await Promise.allSettled([
-        processWorldReactionDispatches(env),
-        reconcileOpenWorldProvisioning(env),
-        reconcileOpenWorldCatchUp(env),
-        composeRuntime(env).research?.sweep(),
-        deliverUsageWebhooks(env),
-        // Worlds older than the graph (0097) are projected from their journals, once each (0100).
-        withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-          backfillWorldGraphs(client, {
-            onFailure: ({ tenantId, worldId, timelineId }, error) =>
-              logWorldGraphBackfillFailure(
-                runtimeLogger(env),
-                { tenantId, worldId, timelineId },
-                queueFailureClass(error),
-              ),
-          }),
-        ),
-      ]);
+    const [reactions, provisioning, catchUp, research, usageWebhooks] = await Promise.allSettled([
+      processWorldReactionDispatches(env),
+      reconcileOpenWorldProvisioning(env),
+      reconcileOpenWorldCatchUp(env),
+      composeRuntime(env).research?.sweep(),
+      deliverUsageWebhooks(env),
+    ]);
     if (reactions.status === "rejected") throw reactions.reason;
     if (provisioning.status === "rejected") throw provisioning.reason;
     if (catchUp.status === "rejected") throw catchUp.reason;
     if (research.status === "rejected") throw research.reason;
     if (usageWebhooks.status === "rejected") throw usageWebhooks.reason;
-    if (graphBackfill.status === "rejected") throw graphBackfill.reason;
     return {
       reactions: reactions.value,
       provisioning: provisioning.value,
       catchUp: catchUp.value,
       research: research.value,
       usageWebhooks: usageWebhooks.value,
-      graphBackfill: graphBackfill.value,
     };
   },
 };

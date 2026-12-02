@@ -103,7 +103,6 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'graph_edges', 'insert_update'),
   ('clockgrove', 'graph_evidence', 'append_only'),
   ('clockgrove', 'cognitive_search', 'journal_append'),
-  ('clockgrove', 'graph_backfills', 'none'),
   ('clockgrove', 'partition_cognition', 'journal_append'),
   ('clockgrove', 'snapshot_cognition', 'journal_append'),
   ('clockgrove', 'decision_cognition_reads', 'journal_append'),
@@ -4065,8 +4064,7 @@ ROLLBACK;
 
 -- World graph traversal (0100): the walk reads under the caller's own authority, so it never returns
 -- an edge or node whose access class the ceiling lacks, nor one of another world or tenant; a walk
--- over its node cap or a request outside the bounds is refused whole; and only the world's system
--- principal checkpoints its backfill.
+-- over its node cap or a request outside the bounds is refused whole.
 BEGIN;
 DO $$
 DECLARE
@@ -4132,18 +4130,6 @@ BEGIN
       PERFORM clockgrove.traverse_world_graph('tenant-a', 'world-a', 'timeline-a', 'object-a', attempt.edge_types, 'both', attempt.depth, attempt.cap, NULL);
       RAISE EXCEPTION 'a traversal outside the bounds answered: %', attempt USING ERRCODE = 'XX999';
     EXCEPTION WHEN SQLSTATE 'CG029' THEN NULL;
-    END;
-  END LOOP;
-
-  -- The backfill checkpoint: no principal but the world's own system principal stores a cursor.
-  FOR attempt IN SELECT * FROM (VALUES
-    ('tenant-a', 'principal-a'), ('tenant-a', 'system:world:world-x'), ('tenant-b', 'system:world:world-a')
-  ) AS t (tenant, principal) LOOP
-    PERFORM pg_temp.act_as(attempt.tenant, attempt.principal, public_only);
-    BEGIN
-      PERFORM clockgrove.graph_backfill_checkpoint('tenant-a', 'world-a', 'timeline-a', '{}', true);
-      RAISE EXCEPTION 'graph backfill checkpointed by %', attempt.principal USING ERRCODE = 'XX999';
-    EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
   END LOOP;
 END;

@@ -6,15 +6,9 @@ import {
 } from "./world-owner/native-harness.js";
 
 // Issue 543: the world graph's bounded traversal through the runtime's HTTP surface, with every typed
-// refusal, the caller's ceiling and the audit; and the backfill that projects a world older than the
-// graph from its journal, once.
+// refusal, the caller's ceiling and the audit.
 
-const ROWS = `SELECT md5(concat_ws('|',
-  (SELECT string_agg(row_to_json(n)::text, ',' ORDER BY node_id) FROM clockgrove.graph_nodes AS n),
-  (SELECT string_agg(row_to_json(e)::text, ',' ORDER BY edge_id) FROM clockgrove.graph_edges AS e),
-  (SELECT string_agg(row_to_json(v)::text, ',' ORDER BY edge_id, role) FROM clockgrove.graph_evidence AS v)))`;
-
-describe("world graph traversal and backfill", () => {
+describe("world graph traversal", () => {
   it.skipIf(isNativeWorldOwnerChild())(
     "owns PostgreSQL resources",
     async () => {
@@ -24,7 +18,7 @@ describe("world graph traversal and backfill", () => {
   );
 
   it.skipIf(!isNativeWorldOwnerChild())(
-    "walks the graph within its bounds under the caller's ceiling, and backfills an older world once",
+    "walks the graph within its bounds under the caller's ceiling",
     async () => {
       await withNativeWorldOwner(async (owner) => {
         const { sql, scope } = owner;
@@ -181,56 +175,6 @@ describe("world graph traversal and backfill", () => {
             "beacon.hall|allow|not-found",
           ].join(","),
         );
-
-        // Backfill: a world older than the graph has no projection and a pending backfill. One
-        // recovery run rebuilds it from the journal, as it was, and marks it done; the next does
-        // nothing. Its partition also holds a runtime no-op's `operator_evidence` event, which the
-        // rebuild reads past without projecting.
-        await ceiling(["public_scene", "operator_evidence"]);
-        const head = await sql(
-          `SELECT head_sequence FROM clockgrove.timeline_partitions WHERE space_id = '${scope.spaceId}'`,
-        );
-        expect(
-          (
-            await owner.request("/v1/runtime/no-op", {
-              ...scope,
-              commandId: "graph-noop",
-              actionId: "graph-noop",
-              eventId: "graph-noop",
-              authorityDecisionId: "graph-noop",
-              routingEpoch: "1",
-              authorityEpoch: "1",
-              expectedProjectionRevision: head,
-              issuedAt: "2026-10-01T00:00:00.000Z",
-            })
-          ).status,
-        ).toBe(200);
-        expect(
-          await sql("SELECT privacy_class FROM clockgrove.events WHERE event_id = 'graph-noop'"),
-        ).toBe("operator_evidence");
-        await sql(
-          `SET session_replication_role = replica; UPDATE clockgrove.graph_edges SET access_class = 'public_scene'; UPDATE clockgrove.graph_evidence SET access_class = 'public_scene'`,
-        );
-        const projected = await sql(ROWS);
-        await sql(
-          `SET session_replication_role = replica; DELETE FROM clockgrove.graph_evidence; DELETE FROM clockgrove.graph_edges; DELETE FROM clockgrove.graph_nodes; INSERT INTO clockgrove.graph_backfills (tenant_id, world_id, timeline_id) VALUES ('${scope.tenantId}', '${scope.worldId}', '${scope.timelineId}')`,
-        );
-        expect(await sql("SELECT count(*) FROM clockgrove.graph_edges")).toBe("0");
-        await owner.reconcileDispatches();
-        expect(await sql(ROWS)).toBe(projected);
-        expect(owner.logs().filter((line) => line.includes("world_graph_backfill_failed"))).toEqual(
-          [],
-        );
-        const marker = () =>
-          sql(
-            "SELECT concat_ws('|', rebuild_cursor::text, attempted_at, completed_at) FROM clockgrove.graph_backfills",
-          );
-        const done = await marker();
-        expect(done).toMatch(/^\{"[^"]+": "\d+"\}\|[^|]+\|[^|]+$/u);
-        await owner.reconcileDispatches();
-        expect(await marker()).toBe(done);
-        expect(await sql(ROWS)).toBe(projected);
-        expect(await traverse()).toEqual({ status: 200, body: star });
       });
     },
     150_000,

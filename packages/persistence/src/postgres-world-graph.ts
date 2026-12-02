@@ -10,7 +10,10 @@ import {
 import {
   decodeOpaqueId,
   GRAPH_TRAVERSAL_DEADLINE_MS,
+  GRAPH_TRAVERSAL_MAX_DEPTH,
+  GRAPH_TRAVERSAL_MAX_NODES,
   type GraphTraversal,
+  type GraphTraversalRefusal,
 } from "@clockgrove/contracts";
 
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
@@ -81,8 +84,8 @@ export class PostgreSqlWorldGraphStore implements WorldGraphStore {
 /**
  * The bounded traversal (0100): one statement under the caller's own authorization, so row-level
  * security drops every row of another tenant or of a class the ceiling lacks, with the decided 2 s
- * statement deadline. A walk over its node cap (`CG028`) or past the deadline (`57014`) is a typed
- * refusal; nothing of it is returned.
+ * statement deadline. A walk over its node cap (`CG028`), a request the SQL bound check refuses
+ * (`CG029`) or a walk past the deadline (`57014`) is a typed refusal; nothing of it is returned.
  */
 export async function traverseWorldGraph(
   client: PostgreSqlClient,
@@ -115,7 +118,20 @@ export async function traverseWorldGraph(
   } catch (error) {
     const code = (error as { code?: unknown }).code;
     if (code === "CG028") throw new GraphTraversalRefusedError("graph_node_cap_exceeded");
+    if (code === "CG029") throw new GraphTraversalRefusedError(boundRefusal(request));
     if (code === "57014") throw new GraphTraversalRefusedError("graph_deadline_exceeded");
     throw error;
   }
+}
+
+/**
+ * Which bound a request the SQL check refused (`CG029`) is over. The runtime's decoder refuses these
+ * first; this keeps the answer typed if the SQL's copy of the edge-type list ever lags the contract.
+ */
+function boundRefusal(request: WorldGraphTraversalRequest): GraphTraversalRefusal {
+  if (!Number.isInteger(request.maxDepth) || request.maxDepth < 1) return "graph_depth_exceeded";
+  if (request.maxDepth > GRAPH_TRAVERSAL_MAX_DEPTH) return "graph_depth_exceeded";
+  if (!Number.isInteger(request.maxNodes) || request.maxNodes < 1) return "graph_node_cap_exceeded";
+  if (request.maxNodes > GRAPH_TRAVERSAL_MAX_NODES) return "graph_node_cap_exceeded";
+  return "graph_edge_type_unknown";
 }

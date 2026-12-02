@@ -50,8 +50,6 @@ export type RuntimeLogEvent =
   // any other failure of one partition's verification or snapshot.
   | "partition_replay_verification_failed"
   | "partition_snapshot_failed"
-  // The cron world-graph backfill: one world's rebuild failed; it stays pending.
-  | "world_graph_backfill_failed"
   // A model, tool or MCP adapter call exercised by a fixture.
   | "capability_adapter_called";
 

@@ -142,24 +142,6 @@ export function logPartitionSnapshotFailure(
 }
 
 /**
- * One world's graph backfill (0100) failed; it stays pending and the next cron resumes it from its
- * stored checkpoint. Only its opaque IDs and the error class are logged.
- */
-export function logWorldGraphBackfillFailure(
-  logger: RuntimeLogger,
-  ids: Pick<RuntimeLogFields, "tenantId" | "worldId" | "timelineId">,
-  failureClass: QueueFailureClass,
-): void {
-  logger.log(
-    runtimeLogRecord("warn", "world_graph_backfill_failed", {
-      ...ids,
-      failureClass,
-      disposition: "retried-by-cron",
-    }),
-  );
-}
-
-/**
  * One open Workflow case could not be reconciled by cron; it stays open. Only its accepted
  * operation's opaque identity and the error class are logged.
  */

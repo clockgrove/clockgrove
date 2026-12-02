@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   GraphNodeNotFoundError,
+  GraphTraversalRefusedError,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   rebuildWorldGraph,
@@ -302,6 +303,13 @@ describe("world facts project into an attributed, bounded graph", () => {
         // The SQL bound check's copy of the closed edge-type list admits every contract type.
         await expect(walk("fixture.nowhere", GRAPH_EDGE_TYPES)).rejects.toThrow(
           GraphNodeNotFoundError,
+        );
+        // A request the SQL bound check refuses (CG029) is a typed refusal, never an untyped error.
+        await expect(walk("fixture.dependent", ["trusts"])).rejects.toEqual(
+          new GraphTraversalRefusedError("graph_edge_type_unknown"),
+        );
+        await expect(walk("fixture.dependent", [])).rejects.toEqual(
+          new GraphTraversalRefusedError("graph_edge_type_unknown"),
         );
       } finally {
         await client.close();

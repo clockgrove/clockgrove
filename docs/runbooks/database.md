@@ -978,9 +978,7 @@ Migration `0097_world_graph.sql` adds `clockgrove.graph_nodes`, `clockgrove.grap
 `clockgrove.graph_evidence`, written only by a world's system principal. Migration
 `0100_world_graph_reads.sql` adds the bounded traversal `clockgrove.traverse_world_graph`, a SECURITY
 INVOKER read under the caller's ceiling that refuses a walk over its node cap (`CG028`) or outside the
-decided bounds (`CG029`). It also adds the inspector access subject `world-graph` and
-`clockgrove.graph_backfills`, the legacy backfill's per-timeline cursor. The runtime role reaches that
-table only through `graph_backfill_due` and `graph_backfill_checkpoint`. See the
+decided bounds (`CG029`). It also adds the inspector access subject `world-graph`. See the
 [world graph protocol](../protocols/world-graph.md).
 
 ## Fixture policy and exact commands
