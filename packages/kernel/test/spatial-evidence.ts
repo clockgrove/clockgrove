@@ -2372,10 +2372,15 @@ const EXCLUSIONS = [
   "unreachable",
 ] as const;
 
-/** Committed literals of the `favorite-snack-house` golden; any change here is a reviewed change. */
+/**
+ * Committed literals of the `favorite-snack-house` golden; any change here is a reviewed change.
+ * materialEventHash moved with 99b3bb5 (#403, owner decision of 2026-11-17): each of the golden's
+ * seven arrival consumptions gains `consumerId: "resident-x"`, and nothing else in its material
+ * events, traces or final state differs (issue #580).
+ */
 export const DECISIONS_GOLDEN = {
   name: "favorite-snack-house",
-  materialEventHash: "f5d3895045f6183481893a9447a54e074a62634107a2f5e20f60d1d6fe05c3db",
+  materialEventHash: "073fc1dc7def9a845f11298a161480016d32b21be2f93c826bd915223470b414",
   traceHash: "2ab47c3e28099545192816a083f1a1ace65211f87d8e86bd5f64249a36a5dfa9",
   finalStateHash: "782d938a93353e05bc0f6784ce26f3b5ee2cbbe5b2365bba0a31b5bf587a7deb",
 } as const;
