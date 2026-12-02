@@ -209,10 +209,13 @@ exits 3 with `refusal.path` `<a>` or `<b>`.
   `scheduleMutations` are those this step added.
 - `simulate advance --state <bundle> --to <sim-time>`: advances simulated time to `<sim-time>` in fast-forward
   mode and replaces the state file. `result` is `{ to, commandId, outcome, scheduledInputs, events,
-  decisionTraces, scheduleMutations, ruleEvaluations, ruleIntents, ruleDisposition, remainingSchedule,
-  nextDueAt, randomState, counters, finalStateHash, stateBundleHash }`. Those lists hold what this step added;
-  `ruleEvaluations` and `ruleIntents` are recorded and never executed (`ruleDisposition` is
-  `recorded-not-executed`); `remainingSchedule` and `nextDueAt` are the schedule after the step.
+  decisionTraces, scheduleMutations, ruleEvaluations, ruleIntents, ruleFirings, ruleDisposition,
+  remainingSchedule, nextDueAt, randomState, counters, finalStateHash, stateBundleHash }`. Those lists hold
+  what this step added; `ruleFirings` are the rule firings it ran or suppressed, each with its disposition
+  ([scenarios](scenarios.md#rules)), and `ruleDisposition` is `executed`. A state file recorded before
+  issue 525 keeps recording intents without running them: it is verified, replayed and extended with rules
+  off, `ruleFirings` is empty and `ruleDisposition` is `recorded-not-executed`. `remainingSchedule` and
+  `nextDueAt` are the schedule after the step.
 - `simulate verify --bundle <bundle>`: `result` is `{ bundleHash, finalStateHash, steps }` of the state file.
 
 `counters` is `{ steps, commands, events, decisions, scheduleMutations, scheduledInputs, ruleEvaluations,

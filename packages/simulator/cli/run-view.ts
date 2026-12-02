@@ -14,6 +14,9 @@ export interface RunView {
   readonly scheduledInputs: readonly unknown[];
   readonly ruleEvaluations: readonly unknown[];
   readonly ruleIntents: readonly unknown[];
+  /** Each executed or suppressed firing; empty for a run recorded with rules off. */
+  readonly ruleFirings: readonly unknown[];
+  /** `executed`, or `recorded-not-executed` for a run recorded with rules off. */
   readonly ruleDisposition: unknown;
   /** The named random state after the run. */
   readonly randomState: unknown;
@@ -55,7 +58,8 @@ export function viewRun(run: ScenarioRun): RunView {
     scheduledInputs: listOf(member(raw, "scheduledInputs")),
     ruleEvaluations: listOf(member(rules, "evaluations")),
     ruleIntents: listOf(member(rules, "intents")),
-    ruleDisposition: member(rules, "disposition"),
+    ruleFirings: Object.hasOwn(rules, "firings") ? listOf(rules.firings) : [],
+    ruleDisposition: Object.hasOwn(rules, "disposition") ? rules.disposition : "executed",
     randomState: member(recordOf(member(raw, "randomState")), "after"),
     remainingSchedule: listOf(member(schedule, "remaining")),
     nextDueAt: member(schedule, "nextDueAt"),
@@ -73,6 +77,7 @@ export interface RunDelta {
   readonly scheduledInputs: readonly unknown[];
   readonly ruleEvaluations: readonly unknown[];
   readonly ruleIntents: readonly unknown[];
+  readonly ruleFirings: readonly unknown[];
 }
 
 export function deltaSince(previous: RunView, next: RunView): RunDelta {
@@ -84,6 +89,7 @@ export function deltaSince(previous: RunView, next: RunView): RunDelta {
     scheduledInputs: next.scheduledInputs.slice(previous.scheduledInputs.length),
     ruleEvaluations: next.ruleEvaluations.slice(previous.ruleEvaluations.length),
     ruleIntents: next.ruleIntents.slice(previous.ruleIntents.length),
+    ruleFirings: next.ruleFirings.slice(previous.ruleFirings.length),
   };
 }
 

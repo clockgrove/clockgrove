@@ -7,6 +7,7 @@ import {
   type ScenarioBundle,
   verifyGenesisBundle,
 } from "../src/index.js";
+import { isRecord } from "../src/scenario/support.js";
 import { type PackArtifact, readPackArtifact } from "./artifact.js";
 import { checkIntegrity } from "./commands/pack-checks.js";
 import type { Refusal } from "./envelope.js";
@@ -51,12 +52,14 @@ function mainRun(bundle: ScenarioBundle): RunView {
 
 /**
  * The state after `steps` is, by definition, the `runScenario` main run of a scenario with exactly
- * those steps. A step the library refuses is returned as that refusal, unchanged.
+ * those steps, with `rules: "off"` for a state file recorded before rules ran (issue 525). A step
+ * the library refuses is returned as that refusal, unchanged.
  */
 export async function runSession(
   pack: SessionPack,
   scenarioName: string,
   steps: readonly unknown[],
+  rules?: "off",
 ): Promise<SessionRun> {
   const scenario = {
     kind: SCENARIO_KIND,
@@ -64,6 +67,7 @@ export async function runSession(
     name: scenarioName,
     pack: { id: pack.artifact.packId, version: pack.artifact.version },
     steps,
+    ...(rules === undefined ? {} : { rules }),
   };
   const result = await runScenario(
     { artifact: pack.artifact, source: pack.source, scenario },
@@ -74,7 +78,13 @@ export async function runSession(
 }
 
 export type VerifiedState =
-  | { readonly ok: true; readonly pack: SessionPack; readonly run: RunView }
+  | {
+      readonly ok: true;
+      readonly pack: SessionPack;
+      readonly run: RunView;
+      /** `"off"` for a state file recorded before rules ran: it replays and grows without them. */
+      readonly rules: "off" | undefined;
+    }
   | { readonly ok: false; readonly refusal: Refusal };
 
 function mismatch(
@@ -132,7 +142,10 @@ export async function verifyState(state: StateDocument): Promise<VerifiedState> 
     return { ok: false, refusal: { code, path: relocated, message } };
   }
 
-  const executed = await runSession(pack, state.scenarioName, state.steps);
+  // A run recorded before issue 525 says its intents were recorded and not executed; it replays so.
+  const recorded = isRecord(state.run) && isRecord(state.run.rules) ? state.run.rules : {};
+  const rules = recorded.disposition === "recorded-not-executed" ? "off" : undefined;
+  const executed = await runSession(pack, state.scenarioName, state.steps, rules);
   if (!executed.ok) return executed;
   if (!sameBytes(state.run, executed.run.raw))
     return mismatch(
@@ -146,5 +159,5 @@ export async function verifyState(state: StateDocument): Promise<VerifiedState> 
       "finalStateHash",
       "finalStateHash differs from the re-executed run",
     );
-  return { ok: true, pack, run: executed.run };
+  return { ok: true, pack, run: executed.run, rules };
 }

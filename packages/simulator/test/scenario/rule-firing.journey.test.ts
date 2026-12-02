@@ -1,0 +1,127 @@
+import { copyFile } from "node:fs/promises";
+import { join } from "node:path";
+import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createSimulatorPackPorts } from "../../src/index.js";
+import { invoke, REPO_ROOT, temporaryDirectory } from "../cli/helpers.js";
+import { loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
+import { ports, runOk } from "./harness.js";
+
+type Rec = Record<string, any>;
+
+// Issue 525: pack rules fire and their commands run in the scenario engine. `rule-chain` (neutral
+// fixture pack) sets rain 3000; `beacon.rain-rise` answers 4000 and `beacon.rain-fall` 3000 again,
+// each on the other's `weather.changed`, until `maxDepth` 4 stops them.
+
+let bundle: Rec;
+let again: Rec;
+let scratch: Awaited<ReturnType<typeof temporaryDirectory>>;
+
+beforeAll(async () => {
+  const pack = await loadPack(join(WORLDS_ROOT, "fixture"));
+  const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+  if (!built.ok) throw new Error(`fixture build failed: ${JSON.stringify(built.error)}`);
+  const file = pack.scenarios.find((entry) => entry.name === "rule-chain");
+  if (file === undefined) throw new Error("rule-chain is missing");
+  const input = {
+    artifact: built.value.artifact,
+    source: pack.source,
+    scenario: decodeResource(file.bytes, "rule-chain.json"),
+  };
+  bundle = (await runOk(input)).bundle as Rec;
+  again = (await runOk(input)).bundle as Rec;
+  scratch = await temporaryDirectory();
+}, 120_000);
+
+afterAll(() => scratch?.dispose());
+
+const main = () => bundle.runs.find((run: Rec) => run.name === "main");
+
+describe("rule firings in the scenario engine", () => {
+  it("runs a fired intent as a command whose events carry the firing ID", () => {
+    const run = main();
+    const [rise] = run.rules.firings;
+    const trigger = run.events.find(
+      (event: Rec) => event.call === 0 && event.type === "weather.changed",
+    );
+    expect(rise).toEqual({
+      call: 0,
+      firingId: "rule-firing:7d59dc57a9ae8a99675fb0b24614157fff48f9097b3298fbc9f3db7f237597c7",
+      ruleId: "beacon.rain-rise",
+      ruleVersion: 1,
+      depth: 1,
+      trigger: { kind: "event", key: trigger.eventId, firedAt: 100000n },
+      intent: {
+        intentKey: "beacon.rain-rise@1/100000/0/0",
+        commandType: "world.weather.set",
+        commandVersion: 2,
+        payload: { rainIntensity: 4000n },
+      },
+      commandId: "commandid_44e7c55bf4204dbf",
+      disposition: "committed",
+      calls: 1,
+      events: 1,
+    });
+    const caused = run.events.filter((event: Rec) => event.ruleFiringId === rise.firingId);
+    expect(
+      caused.map((event: Rec) => [event.call, event.type, event.payload.rainIntensity]),
+    ).toEqual([[1, "weather.changed", 4000]]);
+  });
+
+  it("derives each ID from its parts, and a re-run or a restart gives the same firings once", () => {
+    const run = main();
+    const { worldId, timelineId } = run.finalState;
+    for (const firing of run.rules.firings) {
+      const parts = [worldId, timelineId, firing.ruleId, firing.ruleVersion];
+      const digest = sha256Hex(
+        canonicalBytes([...parts, firing.trigger.key, firing.intent.intentKey]),
+      );
+      expect(firing.firingId).toBe(`rule-firing:${digest}`);
+    }
+    expect(canonicalBytes(again)).toEqual(canonicalBytes(bundle));
+    const uninterrupted = bundle.runs.find((entry: Rec) => entry.name === "uninterrupted");
+    expect(canonicalBytes(run.rules.firings)).toEqual(canonicalBytes(uninterrupted.rules.firings));
+    const commands = run.rules.firings.flatMap((firing: Rec) => firing.commandId ?? []);
+    expect(commands).toHaveLength(7);
+    expect(new Set(commands).size).toBe(7);
+    expect(new Set(run.rules.firings.map((firing: Rec) => firing.firingId)).size).toBe(9);
+  });
+
+  it("runs a chain at depth parent + 1 and suppresses it past maxDepth", () => {
+    const chain = main().rules.firings.filter((firing: Rec) => firing.trigger.firedAt === 100000n);
+    expect(
+      chain.map((firing: Rec) => [firing.ruleId, firing.depth, firing.disposition, firing.reason]),
+    ).toEqual([
+      ["beacon.rain-rise", 1, "committed", undefined],
+      ["beacon.rain-fall", 2, "committed", undefined],
+      ["beacon.rain-rise", 3, "committed", undefined],
+      ["beacon.rain-fall", 4, "committed", undefined],
+      // The fourth command's `weather.changed` fires both rules past maxDepth: nothing is emitted.
+      ["beacon.rain-fall", 5, "suppressed", "depth"],
+      ["beacon.rain-rise", 5, "suppressed", "depth"],
+      ["beacon.on-choice", 1, "committed", undefined],
+    ]);
+  });
+
+  it("replays a journal recorded before rules ran with execution off, to its recorded hashes", async () => {
+    const journal = join(scratch.path, "pre-rule-execution-state.json");
+    await copyFile(
+      join(REPO_ROOT, "packages/simulator/test/fixtures/pre-rule-execution-state.json"),
+      journal,
+    );
+    const verified = await invoke(["simulate", "verify", "--bundle", journal]);
+    expect(verified.run.exitCode).toBe(0);
+    expect(verified.envelope.result).toEqual({
+      bundleHash: "ed6f6e27d5ae479c2764831a810dcaf29f7b49843cb5eaae63642a85979fea4b",
+      finalStateHash: "644a07de66e8ee1644d26862382950b05d145591cdd856be43391c52db066620",
+      steps: 2,
+    });
+    const extended = await invoke(["simulate", "advance", "--state", journal, "--to", "400000"]);
+    expect(extended.run.exitCode).toBe(0);
+    expect(extended.envelope.result).toMatchObject({
+      ruleDisposition: "recorded-not-executed",
+      ruleFirings: [],
+    });
+  });
+});

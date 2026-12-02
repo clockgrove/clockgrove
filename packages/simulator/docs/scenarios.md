@@ -20,7 +20,7 @@ are never part of the bundle.
 ## Scenario document
 
 Required: `kind` (`"clockgrove.scenario"`), `schemaVersion` (`1`), `name`, `pack` (`{ id, version }`, which
-must equal the artifact's), `steps`. Optional: `variants`, `equivalences`, `perception`, `learning`, `assertions`,
+must equal the artifact's), `steps`. Optional: `variants`, `equivalences`, `perception`, `learning`, `rules`, `assertions`,
 `recording` (`"full"` or `"summarised"`, see [Summarised recording](#summarised-recording); any other value
 is `MALFORMED_INPUT` at `scenario.recording`). Unknown fields are refused. A document without `recording`
 records in full and decodes, and therefore bundles, exactly as before the field existed.
@@ -48,7 +48,7 @@ Every step has a unique `key` within its plan.
   current simulation time.
 - `retry`: `{ kind, key, of }` resubmits the earlier command `of` unchanged. The kernel outcome
   (accepted, or refused with code and path) is recorded.
-- `restart`: `{ kind, key }` round-trips state, schedules, random state, cooldowns and held rule groups
+- `restart`: `{ kind, key }` round-trips state, schedules, random state, cooldowns, held rule groups and the rule firings already run at the current time
   through canonical bytes and records the byte length, bytes hash and state hashes before and after.
 
 ### Capability steps
@@ -175,6 +175,45 @@ choice to the snack dish, and the dish emptied in front of it revises the belief
 `operator` is one of `eq ne lt lte gt gte`. Each assertion is recorded as `passed: true|false`; a failing
 assertion never causes a refusal.
 
+## Rules
+
+Pack rules run by default (issue 525). After every kernel call the runner evaluates the pack's rules over
+that call's transition with kernel `evaluateRules` ([rules](../../kernel/docs/rules.md)), at the causal
+depth of the command that made it: 0 for a step's own command. Once the step's command (each chunk of an
+advance, each command or retry) has finished its kernel calls, each firing those calls queued runs, in the
+evaluator's order (time, rule id, version, firing, intent), as an ordinary world command at the current
+simulation time: its payload is the intent's evaluated payload with `schemaVersion` set to the intent's
+command version, and a rule integer within the safe-integer range is passed as a number. The kernel validates
+and executes it as it does any step command. The firings its own transitions queue run at its depth + 1,
+right after it and before the next firing. A rule's `budget.maxDepth` bounds a chain: a firing past it emits
+nothing. A refused intent is recorded and never retried.
+
+Each firing is one record of `rules.firings`, in the order it ran: `{ call, firingId, ruleId, ruleVersion,
+depth, trigger: { kind, key, firedAt }, intent: { intentKey, commandType, commandVersion, payload },
+commandId, disposition, ... }`. `call` is the kernel call whose transition fired it. `firingId` is kernel
+`ruleFiringId`: `rule-firing:` and the SHA-256 of the canonical `[worldId, timelineId, ruleId, ruleVersion,
+triggerKey, intentKey]`, where `triggerKey` (`trigger.key`) is the trigger event's ID, the schedule
+occurrence, or `<time>/<subject>` for a threshold or geofence endpoint. `commandId` is the scenario's
+deterministic command ID for `rule:<firingId>`, and every event that command produces carries `ruleFiringId`.
+`disposition` is one of:
+
+- `committed`, with the command's `calls` and `events`;
+- `refused`, with the kernel's `code`, `path` and `check`;
+- `suppressed` (`commandId: null`, no `payload`), with `reason`: `depth` (past `maxDepth`), `fanout`
+  (past `maxFanout`), `cooldown` (inside `cooldownMs`), one record per intent the rule would have emitted;
+  or `duplicate`, a firing ID that already ran, so no firing runs twice, a restart included.
+
+Firings of `condition-false` and `binding-failed` trace entries are not firings and stay in `trace` only.
+Because a firing runs after the transition that fired it, a fast-forward runs it at the end of the advance
+and a live advance at the end of its chunk: rule commands make live and fast-forward runs differ.
+
+A document may set `rules: "off"` (the only value it takes) to record intents without running them, as
+before issue 525: the run then records `disposition: "recorded-not-executed"` and no `firings`, byte for byte
+as before. The Wave 1 long-run documents set it, as they set `learning: "off"`, for their
+small-step-vs-aggregate equivalence. A simulator CLI state file recorded before issue 525 (its run says
+`recorded-not-executed`) is verified and extended with rules off, so it reaches its recorded hashes
+([CLI](cli.md)).
+
 ## Bundle
 
 Closed top-level fields: `kind` (`clockgrove.scenario-bundle`), `version`, `versions` (simulator, pack
@@ -187,9 +226,9 @@ policy, scripted cognition, scenario schema, genesis bundle), `pack`, `artifact`
 Each entry of `runs` records: `name`; `randomState` before and after; `commands` (ordered, with retry and
 restart outcomes); `scheduledInputs`; `scheduleMutations`; `schedule` (initial, remaining, next due);
 `events` (with reducer versions); `decisions` (candidates, features, exclusions, draws, selection and
-scripted references); `rules` (`evaluated`, intents, trace, cooldowns, `disposition:
-"recorded-not-executed"`: pack rules are evaluated over every kernel transition with kernel
-`evaluateRules` and no intent is executed); `perception`; `eventCounts`; `startStateHash`; `finalState`;
+scripted references); `rules` (`evaluated`, `rules`, `evaluations`, `intents`, `trace`, `cooldowns`,
+and `firings`, see [Rules](#rules); with `rules: "off"`, `disposition: "recorded-not-executed"` in place
+of `firings`); `perception`; `eventCounts`; `startStateHash`; `finalState`;
 `finalStateHash`; `replay`; and, for a pack that declares cognitive actors, `cognition`.
 
 `scriptedInputs` lists every scripted cognitive input as `{ scripted: true, origin: "cognitive-seed", ref,
@@ -213,7 +252,7 @@ the document recorded in the bundle says which mode produced it. The bundle is c
 usual, so Node and workerd produce byte-identical summarised bundles.
 
 In a summarised run, each ordered record list (`events`, `decisions`, `scheduledInputs`,
-`scheduleMutations`, `perception`, `cognition.episodes`, `cognition.beliefs`, and `rules.evaluations`, `rules.intents`, `rules.trace`) is replaced by
+`scheduleMutations`, `perception`, `cognition.episodes`, `cognition.beliefs`, and `rules.evaluations`, `rules.intents`, `rules.trace`, `rules.firings`) is replaced by
 `{ count, digest }`. `digest` chains SHA-256 over consecutive batches of 1024 records,
 `digest = sha256(canonicalBytes([previous, batch]))` from `previous = null`, closed by the last (possibly
 empty) batch. It digests the records a full recording would list, so call and chunk boundaries do not

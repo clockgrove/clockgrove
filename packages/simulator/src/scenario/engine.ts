@@ -5,6 +5,7 @@ import {
   decodeEpisodeRecorded,
   decodeExecutionContextRef,
   decodeOpaqueId,
+  decodeRuleFiringId,
   type EpisodeRecordedPayload,
 } from "@clockgrove/contracts";
 import {
@@ -37,8 +38,11 @@ import {
   PERCEIVABLE_EVENT_TYPES,
   RESOURCE_CONSERVATION_INVARIANT,
   RESOURCE_CONSERVATION_VERSION,
+  type RuleCommandIntent,
+  type RuleTraceEntry,
   resolveAudience,
   restoreNamedRandomState,
+  ruleFiringId,
   type ScheduledItem,
   serializeNamedRandomState,
   type WorldCommand,
@@ -169,6 +173,42 @@ const omitCall = (entry: Rec): Rec => {
   return rest;
 };
 
+/** An intent or trace entry as the run records it: without the identity keys its firing carries. */
+const unkeyed = (entry: RuleCommandIntent | RuleTraceEntry): Rec => {
+  const { triggerKey: _trigger, firingKey: _firing, ...rest } = entry as unknown as Rec;
+  return rest;
+};
+
+/** The trace outcomes recorded as suppressed firings, by the reason recorded. */
+const SUPPRESSED: ReadonlyMap<string, string> = new Map([
+  ["depth-exceeded", "depth"],
+  ["fanout-exceeded", "fanout"],
+  ["cooldown", "cooldown"],
+]);
+
+/** A firing waiting to run after the transition that fired it: an intent, or a suppression. */
+interface PendingFiring {
+  readonly call: number;
+  readonly depth: number;
+  readonly ruleId: string;
+  readonly ruleVersion: number;
+  readonly firedAt: bigint;
+  readonly triggerKey: string;
+  readonly intentKey: string;
+  readonly intent: RuleCommandIntent | null;
+  readonly commandType: string;
+  readonly commandVersion: number;
+  readonly suppressed: string | null;
+}
+
+/** A rule's integer as a command payload value: a number when safe, as the rule convention allows. */
+const payloadValue = (value: unknown): unknown =>
+  typeof value === "bigint" &&
+  value >= BigInt(Number.MIN_SAFE_INTEGER) &&
+  value <= BigInt(Number.MAX_SAFE_INTEGER)
+    ? Number(value)
+    : value;
+
 const sortedCounts = (counts: ReadonlyMap<string, number>): Record<string, number> =>
   Object.fromEntries([...counts].sort(([left], [right]) => compareText(left, right)));
 
@@ -227,6 +267,9 @@ export async function executePlan(
     (seed.state.scriptedCognition?.entries ?? []).map((entry) => entry.ref),
   );
   const rules = pack.rules;
+  // Rules run by default (issue 525); `rules: "off"` records their intents without running them.
+  const executing = scenario.rules !== "off";
+  const ruleDefinitions = new Map(rules.map((rule) => [`${rule.id}@${rule.version}`, rule]));
 
   const idFor = (stepKey: string): string =>
     createDeterministicIdSource({
@@ -251,6 +294,14 @@ export async function executePlan(
   let cooldowns: readonly unknown[] = [];
   let heldGroup: unknown;
   let callCount = 0;
+  // Rule execution: the causal depth of the transition running now (0 for a step's own command),
+  // the firing whose command is running, the firings queued by the transitions since the last
+  // step or firing ran, and the firing IDs already run at or after the current simulation time
+  // (an ID at an earlier time can never recur), so a firing never runs twice.
+  let depth = 0;
+  let runningFiring: string | undefined;
+  let pending: PendingFiring[] = [];
+  let ranFirings = new Map<string, bigint>();
 
   const summarised = scenario.recording === "summarised";
   const streams: DigestStream[] = [];
@@ -276,6 +327,7 @@ export async function executePlan(
   const ruleEvaluations = sink();
   const ruleIntents = sink();
   const ruleTrace = sink();
+  const ruleFirings = sink();
   const perceptionRecords = sink();
   const cognitive = ctx.cognition ?? null;
   const episodeRecords = sink();
@@ -423,7 +475,7 @@ export async function executePlan(
           events,
         },
         cooldowns,
-        depth: 0,
+        depth,
         holdEnd: !complete,
         ...(continuation === undefined ? {} : { continuation }),
         ...(heldGroup === undefined ? {} : { heldGroup }),
@@ -435,6 +487,7 @@ export async function executePlan(
             pass,
             from: before.simulationTime,
             to: after.simulationTime,
+            ...(executing ? { depth } : {}),
             refusal: { code: outcome.error.code, path: outcome.error.path },
           }),
         );
@@ -447,20 +500,46 @@ export async function executePlan(
           pass,
           from: before.simulationTime,
           to: after.simulationTime,
+          ...(executing ? { depth } : {}),
           complete: result.complete,
           intents: result.intents.length,
           trace: result.trace.length,
         }),
       );
       for (const intent of result.intents) {
-        const record = plain({ call, ...intent });
+        const record = plain({ call, ...unkeyed(intent) });
         ruleIntents.push(record);
         for (const view of views) view.intents.push(omitCall(record));
       }
+      let next = 0;
       for (const entry of result.trace) {
-        const record = plain({ call, ...entry });
+        const record = plain({ call, ...unkeyed(entry) });
         ruleTrace.push(record);
         for (const view of views) view.trace.push(omitCall(record));
+        // The firings in the evaluator's order: an emitting entry owns the rule's next intents.
+        const rule = ruleDefinitions.get(`${entry.ruleId}@${entry.ruleVersion}`);
+        if (rule === undefined) throw new Error("a trace entry names no rule of the pack");
+        const emitted = entry.outcome === "emitted";
+        const reason = SUPPRESSED.get(entry.outcome) ?? null;
+        if (!emitted && reason === null) continue;
+        rule.intents.forEach((declared, index) => {
+          const intent = emitted ? result.intents[next++] : undefined;
+          if (emitted && intent === undefined) throw new Error("an emitting firing lost an intent");
+          if (!executing) return;
+          pending.push({
+            call,
+            depth: depth + 1,
+            ruleId: entry.ruleId,
+            ruleVersion: entry.ruleVersion,
+            firedAt: entry.firedAt,
+            triggerKey: entry.triggerKey,
+            intentKey: intent?.intentKey ?? `${entry.firingKey}/${index}`,
+            intent: intent ?? null,
+            commandType: declared.commandType,
+            commandVersion: declared.commandVersion,
+            suppressed: reason,
+          });
+        });
       }
       cooldowns = result.cooldowns;
       if (result.complete) {
@@ -689,6 +768,7 @@ export async function executePlan(
         call,
         ...event,
         reducer: reducers.has(`${type}@${version}`) ? { type, version } : null,
+        ...(runningFiring === undefined ? {} : { ruleFiringId: runningFiring }),
       });
       eventRecords.push(record);
       if (!summarised) continue;
@@ -831,6 +911,92 @@ export async function executePlan(
     );
   }
 
+  /**
+   * Runs the queued firings in the evaluator's order, each as an ordinary world command at the
+   * current simulation time; the firings its own transitions queue (at its depth + 1) run right
+   * after it, before the next. Every firing is recorded: `committed`, `refused` with its code, or
+   * `suppressed` with its reason. A refused intent is never retried.
+   */
+  async function runFirings(at: string): Promise<void> {
+    const queue = pending;
+    pending = [];
+    for (const firing of queue) {
+      const firingId = decodeRuleFiringId(
+        ruleFiringId({
+          worldId: state.worldId,
+          timelineId: state.timelineId,
+          ruleId: firing.ruleId,
+          ruleVersion: firing.ruleVersion,
+          triggerKey: firing.triggerKey,
+          intentKey: firing.intentKey,
+        }),
+      );
+      const rule = ruleDefinitions.get(`${firing.ruleId}@${firing.ruleVersion}`);
+      const base = {
+        call: firing.call,
+        firingId,
+        ruleId: firing.ruleId,
+        ruleVersion: firing.ruleVersion,
+        depth: firing.depth,
+        trigger: {
+          kind: rule?.trigger.kind ?? null,
+          key: firing.triggerKey,
+          firedAt: firing.firedAt,
+        },
+        intent: {
+          intentKey: firing.intentKey,
+          commandType: firing.commandType,
+          commandVersion: firing.commandVersion,
+          ...(firing.intent === null ? {} : { payload: firing.intent.payload }),
+        },
+      };
+      const record = (outcome: Rec): void => {
+        ruleFirings.push(plain({ ...base, ...outcome }));
+      };
+      for (const [id, time] of ranFirings) if (time < state.simulationTime) ranFirings.delete(id);
+      const intent = firing.intent;
+      if (intent === null || firing.suppressed !== null) {
+        record({ commandId: null, disposition: "suppressed", reason: firing.suppressed });
+        continue;
+      }
+      if (ranFirings.has(firingId)) {
+        record({ commandId: null, disposition: "suppressed", reason: "duplicate" });
+        continue;
+      }
+      ranFirings.set(firingId, firing.firedAt);
+      const payload: Rec = { schemaVersion: intent.commandVersion };
+      for (const [key, value] of Object.entries(intent.payload)) payload[key] = payloadValue(value);
+      const command = makeCommand(idFor(`rule:${firingId}`), intent.commandType, payload);
+      const outer = { depth, runningFiring };
+      depth = firing.depth;
+      runningFiring = firingId;
+      let outcome: Rec;
+      try {
+        outcome = await runChain(command, at);
+      } finally {
+        depth = outer.depth;
+        runningFiring = outer.runningFiring;
+      }
+      record(
+        outcome.status === "refused"
+          ? {
+              commandId: command.commandId,
+              disposition: "refused",
+              code: outcome.code,
+              path: outcome.path,
+              check: outcome.check,
+            }
+          : {
+              commandId: command.commandId,
+              disposition: "committed",
+              calls: outcome.calls,
+              events: outcome.events,
+            },
+      );
+      await runFirings(at);
+    }
+  }
+
   const entry = (
     step: ScenarioStep,
     role: string,
@@ -894,6 +1060,7 @@ export async function executePlan(
             : verdict.outcome,
         verdict?.record,
       );
+      await runFirings(at);
     } else if (step.kind === "retry") {
       const original = envelopes.get(step.of);
       if (original === undefined)
@@ -916,6 +1083,7 @@ export async function executePlan(
             : verdict.outcome,
         { of: step.of, ...verdict?.record },
       );
+      await runFirings(at);
     } else if (step.kind === "advance") {
       if (step.to < state.simulationTime)
         refuse(
@@ -965,6 +1133,7 @@ export async function executePlan(
           outcome,
           { mode: step.mode },
         );
+        await runFirings(`${at}.maxInputs`);
         if (outcome.status === "refused") break;
       }
     } else {
@@ -980,6 +1149,7 @@ export async function executePlan(
         randomState: randomBefore2,
         cooldowns,
         heldGroup: heldGroup ?? null,
+        ...(executing ? { ranFirings: [...ranFirings] } : {}),
       });
       const decoded = decodeCanonicalBytes(snapshot);
       if (!decoded.ok)
@@ -999,6 +1169,11 @@ export async function executePlan(
       random = restoreNamedRandomState(restored.randomState);
       cooldowns = restored.cooldowns;
       heldGroup = restored.heldGroup === null ? undefined : restored.heldGroup;
+      if (executing) {
+        if (!Array.isArray(restored.ranFirings))
+          throw new Error("the restart snapshot lost a member");
+        ranFirings = new Map(restored.ranFirings as [string, bigint][]);
+      }
       await driver?.restart?.();
       const hashAfter = await hashOf(state);
       entry(step, "restart", 0, null, null, null, null, null, {
@@ -1090,8 +1265,10 @@ export async function executePlan(
       evaluations: await finish(ruleEvaluations),
       intents: await finish(ruleIntents),
       trace: await finish(ruleTrace),
+      ...(executing
+        ? { firings: await finish(ruleFirings) }
+        : { disposition: "recorded-not-executed" as const }),
       cooldowns,
-      disposition: "recorded-not-executed",
     },
     perception: await finish(perceptionRecords),
     ...(cognitive === null

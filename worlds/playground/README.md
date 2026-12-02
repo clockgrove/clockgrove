@@ -34,6 +34,6 @@ through `playground.rock`'s `playground.voice@1` and its one `weather.changed` e
 rock, initiated by the scenario; a `movement.interrupt` through the same binding is refused
 `CAPABILITY_COMMAND_UNDECLARED`; the same weather command by `playground.cube`, which holds no such binding,
 is refused `CAPABILITY_NOT_HELD`; the cube uses the scripted memory of the puddle, chooses to seek water,
-reaches the puddle and drinks twice, leaving it with 3 units; the `playground.drizzle` rule records a weather
-intent at 120000, recorded and not executed; and replay reproduces the final state. Its reviewed golden is
+reaches the puddle and drinks twice, leaving it with 3 units; the `playground.drizzle` rule fires at 120000 and its weather
+command commits; and replay reproduces the final state. Its reviewed golden is
 `goldens/weathered-rock.json`.
