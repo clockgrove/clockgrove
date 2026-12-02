@@ -67,6 +67,6 @@ export async function checkRuntimeClock(root) {
   const problems = runtimeClockProblems(files);
   assert.deepEqual(problems, [], problems.join("\n"));
   console.log(
-    `runtime clock: ${files.filter(([file]) => file !== CLOCK).length} runtime files read wall-clock time through ${CLOCK}`,
+    `runtime clock: ${files.filter(([file]) => file !== CLOCK).length} runtime source files read no wall clock outside ${CLOCK}`,
   );
 }
