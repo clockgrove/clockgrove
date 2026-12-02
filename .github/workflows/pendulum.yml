@@ -35,7 +35,7 @@ env:
   PENDULUM_SUBAGENT_MODEL: claude-opus-5-5
   PENDULUM_REVIEWER_MODEL: claude-fable-5-2
   PENDULUM_CREDENTIAL: plan # api; plan only for your own repository
-  PENDULUM_MAX_CONCURRENT: 8
+  PENDULUM_MAX_CONCURRENT: 1 # one lane: one Objective stage at a time, oldest first (owner, 2026-12-01)
   PENDULUM_DAILY_USD: 500
   PENDULUM_MAX_USD: 25
   PENDULUM_MAX_OBJECTIVE_USD: "" # one Objective's dollars across all its stages and parts; empty: no cap
