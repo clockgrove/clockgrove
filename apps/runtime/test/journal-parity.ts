@@ -48,7 +48,7 @@ import { runScenario, type ScenarioKernelDriver } from "@clockgrove/simulator";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 
 import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
-import { decodeCanonicalBytes } from "../../../packages/simulator/src/canonical-decode.js";
+import { compareWithReference } from "../../../packages/simulator/cli/reference.js";
 import {
   applyMigrations,
   psql,
@@ -310,39 +310,28 @@ const referenceOf = (run: Rec, events: EventStream): Reference => ({
   commands: run.commands,
 });
 
-/** The pure reference of every run, from the committed golden (full recording). */
+/**
+ * The pure reference of every run of a committed scenario: the pure kernel's run, after its output is
+ * checked against the scenario's committed reference (`goldens/<scenario>.json`, a file of hashes).
+ */
 export async function goldenReference(
+  world: ParityWorld,
   pack: string,
   scenario: string,
 ): Promise<Map<string, Reference>> {
-  const decoded = decodeCanonicalBytes(
-    new Uint8Array(await readFile(join(REPO_ROOT, "worlds", pack, "goldens", `${scenario}.json`))),
+  const { document } = await scenarioDocument(
+    join(REPO_ROOT, "worlds", pack, "scenarios", `${scenario}.json`),
   );
-  if (!decoded.ok) throw new Error(`the ${scenario} golden is not canonical bytes`);
-  const references = new Map<string, Reference>();
-  for (const run of (decoded.value as Rec).runs as Rec[]) {
-    if (!Array.isArray(run.events))
-      throw new Error(`the ${scenario} golden is not a full recording`);
-    const events = new EventStream();
-    // `call`, `reducer` and a rule command's `ruleFiringId` annotate the record, not the kernel event.
-    // The runner hands this driver a firing's ID (`call`'s context); the Journal's event drafts take it
-    // when the native owner stores firings (the next Objective), and this comparison then keeps it.
-    for (const {
-      call: _call,
-      reducer: _reducer,
-      ruleFiringId: _firing,
-      ...event
-    } of run.events as Rec[])
-      events.add(event);
-    references.set(String(run.name), referenceOf(run, events));
-  }
-  return references;
+  const committed = new Uint8Array(
+    await readFile(join(REPO_ROOT, "worlds", pack, "goldens", `${scenario}.json`)),
+  );
+  return pureReference(world, document, { scenario, committed });
 }
 
-/** The pure reference of every run, from a pure run of the scenario whose kernel events are hashed. */
 async function pureReference(
   world: ParityWorld,
   document: unknown,
+  golden?: { readonly scenario: string; readonly committed: Uint8Array },
 ): Promise<Map<string, Reference>> {
   const streams = new Map<string, EventStream>();
   const ran = await runScenario(
@@ -363,6 +352,13 @@ async function pureReference(
     },
   );
   if (!ran.ok) throw new Error(`the pure run refused: ${ran.error.code} ${ran.error.path}`);
+  if (golden !== undefined) {
+    const comparison = compareWithReference(golden.committed, ran.value.bytes);
+    if (!comparison.match)
+      throw new Error(
+        `the pure run of ${golden.scenario} differs from its committed reference in ${comparison.parts.join(", ")}`,
+      );
+  }
   const runs = ran.value.bundle.runs as unknown as Rec[];
   return new Map(
     runs.map((run) => [String(run.name), referenceOf(run, streams.get(String(run.name))!)]),
@@ -439,7 +435,7 @@ export class ParityCluster {
 
   /**
    * Runs every plan of a committed scenario (`worlds/<pack>/scenarios` or `long-runs`) through the
-   * Journal and checks each against the golden, or against the pure run when the scenario has none.
+   * Journal and checks each against the pure run, which for a committed scenario must match its reference.
    */
   async scenario(
     pack: string,
@@ -456,7 +452,7 @@ export class ParityCluster {
     for (const run of runs) databases.set(run, await this.clone(world.template));
     const references =
       directory === "scenarios"
-        ? await goldenReference(pack, scenario)
+        ? await goldenReference(world, pack, scenario)
         : await pureReference(world, document);
     const drivers = new Map<string, JournalDriver>();
     let ran: Awaited<ReturnType<typeof runScenario>>;
@@ -528,7 +524,7 @@ export class ParityCluster {
     database: string,
     details = false,
   ): Promise<string[]> {
-    const reference = (await goldenReference(pack, scenario)).get(run);
+    const reference = (await goldenReference(await this.world(pack), pack, scenario)).get(run);
     if (reference === undefined) throw new Error(`the ${scenario} golden has no run ${run}`);
     const { checks } = await this.projectionChecks(await this.world(pack), database, reference);
     return checks
