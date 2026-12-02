@@ -66,6 +66,23 @@ export interface ArtifactStore {
 }
 
 /**
+ * Deletes the stored bytes of a tombstoned artifact (migration 0103): its bucket object, when it has
+ * one. Idempotent; refuses an artifact that is not tombstoned. Only the ingestion Workflow's store
+ * has one.
+ */
+export interface ArtifactEraser {
+  erase(authorization: RuntimeAuthorizationContext, locator: ArtifactLocator): Promise<void>;
+}
+
+/** The artifact is tombstoned (migration 0103): its metadata stays, its bytes are never returned. */
+export class ArtifactTombstonedError extends Error {
+  constructor(readonly artifactId: string) {
+    super("artifact is tombstoned");
+    this.name = "ArtifactTombstonedError";
+  }
+}
+
+/**
  * No artifact is readable at this locator. A missing ID, another tenant, a ceiling without the class
  * and an altered scope field give the same error, so it never reveals that an artifact exists.
  */

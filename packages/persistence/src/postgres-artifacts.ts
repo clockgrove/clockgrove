@@ -1,5 +1,6 @@
 import type {
   ArtifactEncryption,
+  ArtifactEraser,
   ArtifactInput,
   ArtifactLocator,
   ArtifactRef,
@@ -19,6 +20,7 @@ import {
   ArtifactIntegrityError,
   ArtifactKeyUnavailableError,
   ArtifactNotFoundError,
+  ArtifactTombstonedError,
   KeyEncryptionKeyUnavailableError,
   recordMetric,
 } from "@clockgrove/application";
@@ -33,7 +35,7 @@ import {
 } from "./artifact-crypto.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
-import { lowercaseHex, type R2BucketLike, sha256Hex } from "./r2-bucket.js";
+import { lowercaseHex, type R2BucketLike, type R2ObjectEraser, sha256Hex } from "./r2-bucket.js";
 
 type Row = Readonly<Record<string, unknown>>;
 
@@ -48,6 +50,10 @@ const REF_COLUMNS = `tenant_id, world_id, timeline_id, partition_id, space_id, a
   encryption, data_key_version`;
 const SCOPE_FILTER = `tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND partition_id = $4
   AND space_id = $5 AND artifact_id = $6`;
+const TOMBSTONED = `EXISTS (
+  SELECT 1 FROM clockgrove.artifact_tombstones AS tombstone
+   WHERE tombstone.tenant_id = artifact.tenant_id AND tombstone.artifact_id = artifact.artifact_id
+) AS tombstoned`;
 
 /** The bytes as stored: the plaintext of a public artifact, the ciphertext envelope otherwise. */
 interface StoredForm {
@@ -157,10 +163,15 @@ function sameRef(left: ArtifactRef, right: ArtifactRef): boolean {
  * unknown KEK, private puts and gets fail closed. Data keys are not cached. `metrics` hears each
  * stored artifact's size by placement, each integrity failure, and each RLS refusal it can tell
  * apart without a query: a put refused with 42501, and a get of another tenant's locator.
+ *
+ * A tombstoned artifact (migration 0103) keeps its row and hash, but a get, or a put of its ID, is
+ * `ArtifactTombstonedError` without reading its bytes. `erase` deletes a tombstoned artifact's bucket
+ * object through `eraser`; it refuses a live artifact.
  */
-export class PostgreSqlArtifactStore implements ArtifactStore {
+export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
   private readonly inlineLimitBytes: number;
   private readonly bucket: R2BucketLike | undefined;
+  private readonly eraser: R2ObjectEraser | undefined;
   private readonly keyring: KeyEncryptionKeys | undefined;
   private readonly metrics: RuntimeMetrics | undefined;
 
@@ -169,10 +180,12 @@ export class PostgreSqlArtifactStore implements ArtifactStore {
     options: {
       readonly inlineLimitBytes?: number;
       readonly bucket?: R2BucketLike;
+      readonly eraser?: R2ObjectEraser;
       readonly keyring?: KeyEncryptionKeys;
       readonly metrics?: RuntimeMetrics;
     } = {},
   ) {
+    this.eraser = options.eraser;
     this.keyring = options.keyring;
     this.metrics = options.metrics;
     const limit = options.inlineLimitBytes ?? ARTIFACT_INLINE_LIMIT_BYTES;
@@ -224,15 +237,17 @@ export class PostgreSqlArtifactStore implements ArtifactStore {
         httpMetadata: { contentType: ref.mediaType },
       });
     }
-    const find = async (): Promise<ArtifactRef | "hidden"> => {
+    const find = async (): Promise<ArtifactRef | "hidden" | "tombstoned"> => {
       const found = await this.client.query(
-        `SELECT ${REF_COLUMNS} FROM clockgrove.artifact_references
+        `SELECT ${REF_COLUMNS}, ${TOMBSTONED} FROM clockgrove.artifact_references AS artifact
           WHERE tenant_id = $1 AND artifact_id = $2`,
         [input.tenantId, input.artifactId],
       );
-      return found.rows.length === 1 ? decodeRef(found.rows[0] as Row) : "hidden";
+      const row = found.rows[0] as Row | undefined;
+      if (row === undefined) return "hidden";
+      return row.tombstoned === true ? "tombstoned" : decodeRef(row);
     };
-    let existing: ArtifactRef | "inserted" | "hidden";
+    let existing: ArtifactRef | "inserted" | "hidden" | "tombstoned";
     try {
       existing = await this.transaction(authorization, async () => {
         const inserted = await this.client.query(
@@ -278,6 +293,8 @@ export class PostgreSqlArtifactStore implements ArtifactStore {
       });
       return ref;
     }
+    // A tombstoned ID is never reused, even with its original content.
+    if (existing === "tombstoned") throw new ArtifactTombstonedError(input.artifactId);
     if (
       existing !== "hidden" &&
       (await this.sameContent(authorization, existing, ref, input.bytes))
@@ -312,6 +329,30 @@ export class PostgreSqlArtifactStore implements ArtifactStore {
     }
   }
 
+  /**
+   * Deletes a tombstoned artifact's bucket object; an inline artifact has none. The row stays
+   * (0012 is append-only). A live artifact is `ArtifactConflictError`. Idempotent. Only sealed
+   * ingestion sources are tombstoned (0103), and each sealed envelope carries a fresh nonce, so no
+   * other artifact shares its content-addressed object.
+   */
+  async erase(authorization: RuntimeAuthorizationContext, locator: ArtifactLocator): Promise<void> {
+    const row = await this.transaction(authorization, async () => {
+      const result = await this.client.query(
+        `SELECT storage_key, ${TOMBSTONED}
+           FROM clockgrove.artifact_references AS artifact
+          WHERE ${SCOPE_FILTER}`,
+        scope(locator),
+      );
+      return result.rows[0] as Row | undefined;
+    });
+    if (row === undefined) throw new ArtifactNotFoundError(locator.artifactId);
+    if (row.tombstoned !== true) throw new ArtifactConflictError(locator.artifactId);
+    if (row.storage_key === null) return;
+    if (this.eraser === undefined)
+      throw new ArtifactBlobStorageUnavailableError(locator.artifactId);
+    await this.eraser.delete(text(row, "storage_key"));
+  }
+
   /** Attributed to the refused principal's tenant and the world it asked for. */
   private denied(
     authorization: RuntimeAuthorizationContext,
@@ -334,7 +375,8 @@ export class PostgreSqlArtifactStore implements ArtifactStore {
     const row = await this.transaction(authorization, async () => {
       // The wrapped data key is joined in the same authorized SELECT; RLS hides it from a lower ceiling.
       const result = await this.client.query(
-        `SELECT ${REF_COLUMNS}, inline_content, storage_key, data_key.kek_id, data_key.wrapped_key
+        `SELECT ${REF_COLUMNS}, inline_content, storage_key, data_key.kek_id, data_key.wrapped_key,
+                ${TOMBSTONED}
            FROM clockgrove.artifact_references AS artifact
            LEFT JOIN LATERAL (
              SELECT kek_id, wrapped_key FROM clockgrove.artifact_data_keys AS key
@@ -348,6 +390,7 @@ export class PostgreSqlArtifactStore implements ArtifactStore {
       return result.rows[0] as Row | undefined;
     });
     if (row === undefined) throw new ArtifactNotFoundError(locator.artifactId);
+    if (row.tombstoned === true) throw new ArtifactTombstonedError(locator.artifactId);
     const ref = decodeRef(row);
     const inline = await this.storedBytes(row, ref);
     if (inline.byteLength !== ref.byteLength)
@@ -574,4 +617,20 @@ export class PostgreSqlArtifactStore implements ArtifactStore {
   ): Promise<T> {
     return withClientTransaction(this.client, { authorization }, operation);
   }
+}
+
+/**
+ * The ingestion Workflow's store: every ingested source is stored as a bucket object, never inline,
+ * so erasing a tombstoned source deletes its bytes (the artifact row stays append-only, 0012).
+ */
+export function ingestionArtifactStore(
+  client: PostgreSqlClient,
+  options: {
+    readonly keyring?: KeyEncryptionKeys;
+    readonly bucket?: R2BucketLike;
+    readonly eraser?: R2ObjectEraser;
+    readonly metrics?: RuntimeMetrics;
+  },
+): PostgreSqlArtifactStore {
+  return new PostgreSqlArtifactStore(client, { ...options, inlineLimitBytes: 0 });
 }

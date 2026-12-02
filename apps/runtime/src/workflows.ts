@@ -11,6 +11,7 @@ import {
   provisionWorldToVerified,
   readyProvisionedWorld,
   runIngestionStep,
+  settleIngestion,
   type WorldGenesisPort,
   type WorldProvisioningPorts,
 } from "@clockgrove/application";
@@ -72,6 +73,11 @@ export class IngestionWorkflow {
     step: IngestionStep,
   ): Promise<IngestionState> {
     return failIngestion(envelope, ports, step);
+  }
+
+  /** The step every run ends with: due ends (deletion, supersession, retirement) and erasure. */
+  settle(envelope: IngestionWorkflowEnvelope, ports: IngestionPorts): Promise<IngestionState> {
+    return settleIngestion(envelope, ports);
   }
 }
 export class ConsolidationWorkflow extends WorkflowShell {

@@ -235,3 +235,30 @@ function checkMediaContent(mediaType: IngestionMediaType, bytes: Uint8Array): vo
     throw new IngestionMediaTypeError("text source must be valid UTF-8");
   }
 }
+
+/** `POST /v1/runtime/ingestion/deletions`: the requester's order to delete one of its sources. */
+export interface IngestionDeletionRequestInput {
+  readonly scope: IngestionRequestInput["scope"];
+  readonly requestId: string;
+}
+
+const DELETION_FIELDS = ["version", "tenantId", "worldId", "timelineId", "spaceId", "requestId"];
+const REQUEST_ID = /^ingestion:[0-9a-f]{64}$/u;
+
+export function decodeIngestionDeletion(value: unknown): IngestionDeletionRequestInput {
+  const path = "ingestionDeletion";
+  const input = record(value, path);
+  exactKeys(input, DELETION_FIELDS, [], path);
+  literalVersion(input.version, 1, `${path}.version`);
+  if (typeof input.requestId !== "string" || !REQUEST_ID.test(input.requestId))
+    throw new ContractDecodeError(`${path}.requestId`, "expected an ingestion request ID");
+  return freeze({
+    scope: freeze({
+      tenantId: decodeOpaqueId(input.tenantId, "TenantId", `${path}.tenantId`),
+      worldId: decodeOpaqueId(input.worldId, "WorldId", `${path}.worldId`),
+      timelineId: decodeOpaqueId(input.timelineId, "TimelineId", `${path}.timelineId`),
+      spaceId: decodeOpaqueId(input.spaceId, "SpaceId", `${path}.spaceId`),
+    }),
+    requestId: input.requestId,
+  });
+}

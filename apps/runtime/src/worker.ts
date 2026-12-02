@@ -7,6 +7,8 @@ import {
   GraphNodeNotFoundError,
   GraphTraversalRefusedError,
   IngestionRequestConflictError,
+  IngestionRequestNotDeletableError,
+  IngestionRequestNotFoundError,
   IngestionRequestRefusedError,
   IngestionSourceLimitError,
   InspectedCommandNotFoundError,
@@ -62,6 +64,7 @@ import {
   decodeFlashbackMarksRequest,
   decodeFlashbackRequest,
   decodeInfluenceRequest,
+  decodeIngestionDeletion,
   decodeIngestionRequest,
   decodeObservationRequest,
   decodeOpaqueId,
@@ -90,6 +93,7 @@ import {
   type GraphTraversal,
   INGESTION_MAX_REQUEST_BYTES,
   type InfluenceRequest,
+  type IngestionDeletionRequestInput,
   IngestionMediaTypeError,
   type IngestionRequestInput,
   IngestionSourceTooLargeError,
@@ -366,6 +370,8 @@ export interface RuntimeOwnerBindings {
   readonly operator?: AuditedPort<RuntimeActionInput, RuntimeOperatorActionOutcome>;
   /** Source ingestion requests (#544) under `runtime:world-ingest`. */
   readonly ingestion?: AuditedPort<IngestionRequestInput, IngestionAccepted>;
+  /** A requester's deletion of its source (#544), under `runtime:world-ingest`. */
+  readonly ingestionDeletion?: AuditedPort<IngestionDeletionRequestInput, IngestionAccepted>;
 }
 
 /** An authorized read or action, and the record of its refusal. */
@@ -485,6 +491,9 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   source_too_large: "refused",
   ingestion_request_conflict: "conflict",
   world_source_limit_reached: "refused",
+  invalid_ingestion_deletion: "refused",
+  ingestion_request_not_found: "refused",
+  ingestion_request_not_deletable: "conflict",
 };
 
 /**
@@ -762,6 +771,10 @@ export class RuntimeWorker {
       return this.answer("runtime_action_answered", (note) => this.actorMute(request, note));
     if (request.method === "POST" && url.pathname === "/v1/runtime/ingestion/requests")
       return this.answer("runtime_action_answered", (note) => this.ingestionRequest(request, note));
+    if (request.method === "POST" && url.pathname === "/v1/runtime/ingestion/deletions")
+      return this.answer("runtime_action_answered", (note) =>
+        this.ingestionDeletion(request, note),
+      );
     if (request.method === "POST" && url.pathname === "/v1/runtime/actions")
       return this.answer("runtime_action_answered", (note) => this.runtimeAction(request, note));
     if (request.method !== "POST" || url.pathname !== "/v1/runtime/no-op") {
@@ -2157,6 +2170,40 @@ export class RuntimeWorker {
         }
         if (error instanceof IngestionSourceLimitError)
           return refusal(note, "world_source_limit_reached", 429);
+        if (error instanceof InspectorRateLimitedError)
+          return refusal(note, "inspection_rate_limited", 429);
+        return undefined;
+      },
+      unavailable: "inspector_unavailable",
+      failed: ["runtime_action_failed", "runtime_action_failed"],
+    });
+  }
+
+  /**
+   * The requester's order to delete one of its sources, under `runtime:world-ingest`: 202 with the
+   * request's ID and state; its Workflow then moves it to `deleted` and tombstones its artifact.
+   */
+  private ingestionDeletion(request: Request, note: RequestNote): Promise<Response> {
+    return this.audited(request, note, {
+      decode: decodeIngestionDeletion,
+      invalid: "invalid_ingestion_deletion",
+      port: this.bindings.ingestionDeletion,
+      grant: WORLD_INGEST_GRANT,
+      seed: () => crypto.randomUUID(),
+      ids: (input) => ({ ...input.scope }),
+      answer: (accepted) => {
+        note.outcome = "committed";
+        return jsonResponse(accepted, 202);
+      },
+      refuse: (error) => {
+        if (error instanceof IngestionRequestNotFoundError)
+          return refusal(note, "ingestion_request_not_found", 404);
+        if (error instanceof IngestionRequestNotDeletableError)
+          return refusal(note, "ingestion_request_not_deletable", 409);
+        if (error instanceof IngestionRequestRefusedError) {
+          note.authorization = "denied";
+          return refusal(note, "authorization_refused", 403);
+        }
         if (error instanceof InspectorRateLimitedError)
           return refusal(note, "inspection_rate_limited", 429);
         return undefined;
