@@ -5,9 +5,11 @@ import { ResourceLedger } from "./runtime.js";
 import { checkScenarios } from "./scenarios.js";
 
 /**
- * Long-run suite (pnpm test:long-run): workerd parity for every committed pack that the per-PR
- * conformance suite runs in Node only. Each scenario runs once, in workerd, against its golden; the
- * per-PR suite matched the same golden in Node, so equal bytes here are Node/workerd parity.
+ * Long-run suite (pnpm test:long-run): every scenario of every committed pack outside the small
+ * fixture packs runs once, in workerd, against its golden. The goldens are written in Node by
+ * `pnpm run goldens:regenerate`; per PR the conformance suite replays only its fixed set
+ * (`PR_SCENARIOS`) in Node. So equal bytes here are Node/workerd parity at the goldens' last
+ * regeneration for every scenario, and per-PR Node parity only for that set.
  */
 const directories = discoverPackDirectories().filter(
   (directory) => !SMALL_PACKS.includes(basename(directory)),
@@ -22,7 +24,7 @@ describe("pack conformance", () => {
   for (const directory of directories) {
     describe(`pack ${basename(directory)}`, () => {
       it(
-        "runs every scenario in workerd and matches the golden Node matches per PR",
+        "runs every scenario in workerd and matches the golden Node wrote at regeneration",
         async () => {
           await checkScenarios(await loadPack(directory), new ResourceLedger(), {
             node: false,

@@ -23,8 +23,44 @@ export interface ModelFacts {
   imageUris?: readonly string[];
 }
 
-/** A separate process keeps the existing synchronous CLI API while the glTF decoders initialize. */
+/**
+ * Facts or refusals `inspectModelInProcess` found, by the GLB's SHA-256. Nothing bounds or clears
+ * it: one entry per distinct GLB for the life of the process, which is why that function is for
+ * short-lived test processes and is not exported from the package index.
+ */
+const inspected = new Map<string, ModelFacts | Error>();
+
+/**
+ * For tests: inspects a GLB in this process and keeps the result, so a later `inspectModel` of the
+ * same bytes (by `validateModel` or the CLI) reuses it rather than starting a child process. Unlike
+ * `inspectModel`'s child, it has no 60-second deadline, and its results are never evicted.
+ */
+export async function inspectModelInProcess(bytes: Uint8Array): Promise<ModelFacts> {
+  const key = sha256Hex(bytes);
+  if (!inspected.has(key)) {
+    // Loaded on first use: a CLI command that inspects in a child process never pays for it.
+    const { inspectGlb } = await import("./inspect-model.mjs");
+    inspected.set(
+      key,
+      await inspectGlb(bytes).catch(
+        (error: unknown) =>
+          new Error(`MODEL_GLB_INVALID: ${error instanceof Error ? error.message : "invalid GLB"}`),
+      ),
+    );
+  }
+  const facts = inspected.get(key)!;
+  if (facts instanceof Error) throw facts;
+  return facts;
+}
+
+/**
+ * A separate process keeps the existing synchronous CLI API while the glTF decoders initialize,
+ * unless `inspectModelInProcess` already inspected the same bytes.
+ */
 export function inspectModel(bytes: Uint8Array): ModelFacts {
+  const known = inspected.get(sha256Hex(bytes));
+  if (known instanceof Error) throw known;
+  if (known) return known;
   const result = spawnSync(
     process.execPath,
     [fileURLToPath(new URL("./inspect-model.mjs", import.meta.url))],

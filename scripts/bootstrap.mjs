@@ -5,7 +5,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { canonicalCommands } from "./ci/canonical-commands.mjs";
 import { digest, recordCommand, root } from "./ci/evidence.mjs";
-import { runtimeShards, shardCommands } from "./ci/runtime-shards.mjs";
 import { discoverPostgresTools } from "./database/lib.mjs";
 
 export { canonicalCommands };
@@ -81,23 +80,10 @@ export async function bootstrap(directory, names = canonicalCommands.map(([name]
   }
   return failure;
 }
-// One of Quality's test:runtime shards (scripts/ci/runtime-shards.mjs), recorded as its own receipt.
-export async function runtimeShard(directory, index) {
-  assert(path.isAbsolute(directory), "explicit absolute evidence directory required");
-  const runtime = await runtimeShards();
-  const shard = shardCommands(runtime)[index - 1];
-  assert(shard, `unknown runtime shard: ${index}`);
-  await mkdir(directory, { recursive: true });
-  await prerequisites();
-  return recordCommand(directory, ...shard);
-}
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const directory = process.argv[2] ?? process.env.CI_EVIDENCE_DIR;
   assert(directory, "supply an owned absolute evidence directory");
   const only = process.argv[3] === "--only" ? process.argv[4]?.split(",") : undefined;
   assert(process.argv[3] !== "--only" || only?.length, "--only requires command names");
-  process.exitCode =
-    process.argv[3] === "--runtime-shard"
-      ? await runtimeShard(directory, Number(process.argv[4]))
-      : await bootstrap(directory, only);
+  process.exitCode = await bootstrap(directory, only);
 }

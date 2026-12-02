@@ -4,6 +4,12 @@ One shared suite, `packages/simulator/test/conformance/`, runs under `pnpm test`
 committed world pack. Packs are data under `worlds/`. The suite is not a production loader; the
 `clockgrove pack` commands ([CLI](cli.md)) read the same layout byte-exact.
 
+Per pull request every pack gets every check, but scenario replay is cut: the small fixture pack
+(`SMALL_PACKS`) runs every scenario in Node and workerd, and each other pack runs a fixed set in Node
+that covers every scenario step kind (`PR_SCENARIOS` in `conformance.test.ts`). The nightly
+`conformance.long-run.test.ts` replays every scenario of those packs in workerd against the same
+goldens, and `pnpm run goldens:regenerate` runs every scenario in Node.
+
 ## External worlds from a pinned checkout
 
 An external world consumes a Clockgrove source checkout at an exact commit; no npm publishing

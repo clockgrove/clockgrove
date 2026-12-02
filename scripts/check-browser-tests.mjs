@@ -10,7 +10,7 @@ import path from "node:path";
 const BROWSER_CONFIG = "tests/ci/vitest.browser.config.ts";
 const RULE = `tests that launch a browser live in the include of ${BROWSER_CONFIG}, run only where CI installs Chromium`;
 /**
- * Besides the browser config's include: the browser shards' toolchain probe and this check's fixtures.
+ * Besides the browser config's include: the browser toolchain probe and this check's fixtures.
  * An entry ending in "/" allows a directory.
  */
 const TOOLS = ["scripts/ci/browser-toolchain.mjs", "scripts/check-browser-tests.mjs"];

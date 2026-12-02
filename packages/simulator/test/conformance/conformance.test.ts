@@ -21,6 +21,17 @@ import { checkScenarios } from "./scenarios.js";
  */
 const directories = discoverPackDirectories();
 const RUNTIME_TIMEOUT = 240000;
+/**
+ * Per PR the small packs run every scenario; the other packs run this fixed set, which covers every
+ * scenario step kind (command, advance live and fast-forward, retry; restart is in the fixture pack's
+ * rule-chain). conformance.long-run.test.ts replays every scenario nightly, and
+ * `pnpm run goldens:regenerate` sets CLOCKGROVE_CONFORMANCE_EVERY_SCENARIO to run them all here.
+ */
+const PR_SCENARIOS: Readonly<Record<string, readonly string[]>> = {
+  reference: ["food-decay-and-conservation"],
+  playground: ["weathered-rock"],
+};
+const everyScenario = process.env.CLOCKGROVE_CONFORMANCE_EVERY_SCENARIO === "1";
 
 describe("pack conformance", () => {
   it("discovers every committed pack under worlds/ (none is a pass)", async () => {
@@ -65,16 +76,22 @@ describe("pack conformance", () => {
         checkScenarioGoldenLayout(await loadPack(directory));
       });
 
-      // Per PR every committed scenario runs once in Node against its golden; only the small
-      // fixture pack also runs in workerd. conformance.long-run.test.ts runs the rest in workerd
-      // only, against the same goldens.
-      const workers = SMALL_PACKS.includes(basename(directory));
+      const name = basename(directory);
+      const workers = SMALL_PACKS.includes(name);
+      const selected = workers || everyScenario ? undefined : (PR_SCENARIOS[name] ?? []);
       it(
         workers
           ? "runs every scenario identically in Node and workerd and matches its golden"
-          : "runs every scenario in Node and matches its golden",
+          : "runs its per-PR scenarios in Node and matches their goldens",
         async () => {
-          await checkScenarios(await loadPack(directory), new ResourceLedger(), { workers });
+          const pack = await loadPack(directory);
+          const scenarios =
+            selected === undefined
+              ? pack.scenarios
+              : pack.scenarios.filter((scenario) => selected.includes(scenario.name));
+          if (selected !== undefined)
+            expect(scenarios.map((scenario) => scenario.name)).toEqual(selected);
+          await checkScenarios({ ...pack, scenarios }, new ResourceLedger(), { workers });
         },
         RUNTIME_TIMEOUT,
       );

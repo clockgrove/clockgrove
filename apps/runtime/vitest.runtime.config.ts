@@ -5,8 +5,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 // config. A bare `pnpm test:runtime` leaves exactly those files to it, so no file runs twice and a
 // file test:db does not name still runs here. A run that names its files (test:db, the recovery
 // journeys) excludes nothing. Such a run also runs its files in parallel: each file owns its
-// disposable PostgreSQL cluster. Quality's test:runtime shards name the bare run's files with
-// --no-file-parallelism, so they keep its serial order (scripts/ci/runtime-shards.mjs).
+// disposable PostgreSQL cluster.
 const databaseOwned = [
   ...readFileSync(new URL("../../scripts/database/test.mjs", import.meta.url), "utf8").matchAll(
     /"apps\/runtime\/(test\/[\w.-]+\.postgres\.test\.ts)"/gu,

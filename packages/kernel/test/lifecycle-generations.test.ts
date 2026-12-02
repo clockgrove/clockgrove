@@ -1,98 +1,94 @@
 // Population over generations (#358): the 128 bound counts what a birth cannot free, not every
-// life so far, and the dead stay explainable from the lineage.
+// life so far, and the dead stay explainable from the lineage. The cap is proven from a state
+// built at it (one living founder and 127 dead), not by simulating up to it.
 import { replayWorldEvents, resolveLifecycleLinks } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import { canonicalBytes } from "../src/index.js";
 import { executeWorldKernel } from "../src/world.js";
 import {
   eventsOf,
+  type LifeWorld,
+  type Loose,
   lifeChain,
-  lifeWorld,
+  lifecycleSample,
+  lifeWorldFromSample,
   payloadOf,
   SURE_SPEC,
   timeOf,
 } from "./lifecycle.scenario.js";
 import { movementInput } from "./spatial.scenario.js";
 
+const DEAD = Array.from({ length: 127 }, (_, index) => `d-${String(index).padStart(3, "0")}`);
+const deadEntities = (state: LifeWorld["state"]) =>
+  state.entities.filter((entity) => DEAD.includes(entity.objectId)).length;
+
+/** The founder `a-resident`, child of `d-000`, and 127 lifespan-dead adults: 128 entries. */
+async function atCap(): Promise<LifeWorld> {
+  const sample = lifecycleSample({
+    ...SURE_SPEC,
+    actors: [["a-resident", null], ...DEAD.map((id) => [id, null] as const)],
+  });
+  const state = sample.initialState;
+  for (const entity of state.entities as Loose[])
+    if (DEAD.includes(entity.objectId)) entity.lifecycle = { status: "dead" };
+  const death = { diedAt: "0", cause: "lifespan" };
+  for (const entry of state.lifecycle.entries as Loose[])
+    Object.assign(
+      entry,
+      entry.objectId === "a-resident"
+        ? { parentIds: ["d-000"], generation: 1 }
+        : { bornAt: "-5000", stageIndex: 2, death },
+    );
+  return lifeWorldFromSample(sample);
+}
+
 describe("population over generations", () => {
-  it("keeps reproducing past 128 cumulative births with the living under the cap", async () => {
-    const start = await lifeWorld(SURE_SPEC);
-    const run = lifeChain(start, "generations", 600_000n, 1024, 4096);
-    const births = eventsOf(run.events, "lifecycle.born");
-    const deaths = eventsOf(run.events, "lifecycle.died");
+  it("moves the dead to the lineage at the cap instead of refusing the birth", async () => {
+    const start = await atCap();
+    expect(start.state.lifecycle!.entries.length).toBe(128);
+    const run = lifeChain(start, "generations", 5000n);
     const state = run.world.state;
     const lifecycle = state.lifecycle!;
+    const births = eventsOf(run.events, "lifecycle.born");
+    expect(births.map(timeOf)).toEqual([4000n]);
 
-    // Before #358 the 128th life (founder plus 127 births) stopped every later conception.
-    // The run is deterministic: a change in who reproduces or how many dead move fails these.
-    expect([births.length, deaths.length]).toEqual([238, 233]);
-    const last = births.at(-1)!;
-    expect(timeOf(last)).toBe(599_000n);
-    const living = lifecycle.entries.filter((entry) => entry.death === null);
-    expect(living.length).toBe(6);
-    expect([state.entities.length, lifecycle.entries.length]).toEqual([116, 116]);
-
-    // Every death is a life in `entries` or the lineage; nobody counted twice or lost.
     const lineage = lifecycle.lineage ?? [];
-    expect(lineage.length).toBe(123);
-    expect(lifecycle.entries.length + lineage.length).toBe(births.length + 1);
-    expect(timeOf(deaths.at(-1)!)).toBe(596_000n);
-    expect(lineage.every((dead) => dead.death.diedAt <= 596_000n)).toBe(true);
-    expect(lineage[0]).toMatchObject({
-      objectId: "a-resident",
-      archetypeId: "reference.weather@1",
-      gestation: null,
-    });
+    expect(lineage.map((dead) => dead.objectId)).toEqual(DEAD);
+    // The living (founder and child) stay under maxPopulation 6.
+    expect(lifecycle.entries.map((entry) => entry.death)).toEqual([null, null]);
+    expect(deadEntities(state)).toBe(0);
 
-    // Family links of the latest child resolve through its dead ancestors in the lineage.
-    const child = payloadOf(last).childId as string;
-    expect(child).toBe("child_f5a4e6a83ccc9cc1");
+    // The child's links resolve through its parent to the dead grandparent in the lineage.
+    const child = payloadOf(births[0]!).childId as string;
     const links = resolveLifecycleLinks(state, child as never)!;
     expect(links.entity?.objectId).toBe(child);
-    const parent = links.parents[0]!;
-    expect(parent.objectId).toBe(payloadOf(last).gestatingParentId);
-    let ancestor = parent;
-    let depth = 0;
-    while (ancestor.parentIds.length > 0 && depth < 1000) {
-      const up = resolveLifecycleLinks(state, ancestor.objectId as never);
-      if (up === undefined) break;
-      ancestor = up.parents[0]!;
-      depth += 1;
-    }
-    expect(depth).toBe(84);
-    const deadLinks = resolveLifecycleLinks(state, lineage[0]!.objectId);
+    expect(links.parents.map((parent) => parent.objectId)).toEqual(["a-resident"]);
+    const up = resolveLifecycleLinks(state, "a-resident" as never)!;
+    expect(up.parents.map((parent) => parent.objectId)).toEqual(["d-000"]);
+    const deadLinks = resolveLifecycleLinks(state, "d-000" as never);
     expect(deadLinks?.entity).toBeUndefined();
-    expect(deadLinks?.entry.death).not.toBeNull();
+    expect(deadLinks?.entry.death).toEqual({ diedAt: 0n, cause: "lifespan" });
 
-    // Replay of the journaled events from the saved initial state reproduces the final state.
     const replayed = replayWorldEvents(start.state, run.events as never);
-    expect(Buffer.from(canonicalBytes(replayed)).toString("hex")).toBe(
-      Buffer.from(canonicalBytes(state)).toString("hex"),
-    );
-  }, 300_000);
+    expect(canonicalBytes(replayed)).toEqual(canonicalBytes(state));
+  });
 
   it("commits a movement whose passed time crosses the birth that moves the dead to the lineage", async () => {
-    const start = await lifeWorld(SURE_SPEC);
-    // The founder plus 127 births fill the 128-entry record; the 128th birth moves the dead out.
-    const filled = lifeChain(start, "generations-fill", 330_000n, 1024, 4096);
-    const births = eventsOf(filled.events, "lifecycle.born");
-    const crossing = timeOf(births[127]!);
-    expect(crossing).toBe(324_000n);
-    const before = lifeChain(start, "generations-before", crossing - 1n, 1024, 4096).world;
+    const start = await atCap();
+    const crossing = 4000n;
+    const before = lifeChain(start, "generations-before", crossing - 1n).world;
     expect(before.state.lifecycle!.entries.length).toBe(128);
     expect(before.state.lifecycle!.lineage).toBeUndefined();
+    expect(deadEntities(before.state)).toBe(127);
 
-    const mover = before.state.lifecycle!.entries.find(
-      (entry) => entry.death === null && entry.gestation === null,
-    )!.objectId;
-    const pose = before.state.entities.find((entity) => entity.objectId === mover)!.pose;
-    const command = (world: typeof before, type: string, payload: object, id: string) =>
+    const { template } = before;
+    const command = (world: Omit<LifeWorld, "template">, type: string, payload: object) =>
       executeWorldKernel(
         movementInput(
           {
-            ...world.template,
+            ...template,
             partition: {
-              ...world.template.partition,
+              ...template.partition,
               revision: world.state.revision,
               state: world.state,
             },
@@ -101,51 +97,31 @@ describe("population over generations", () => {
             randomState: world.random,
           },
           type,
-          payload,
-          id,
+          { schemaVersion: 1, objectId: "a-resident", ...payload },
+          `generations-${type}`,
         ) as never,
         { mode: "test" },
       );
-    const started = command(
-      before,
-      "movement.start",
-      {
-        schemaVersion: 1,
-        objectId: mover,
-        destination: { kind: "pose", pose: { ...pose, coordinates: [500n, 0n] } },
-        unitsPerSecond: 1n,
-        observeUntil: before.state.simulationTime,
-      },
-      "generations-start",
-    );
-    if (!started.ok)
-      throw new Error(`${started.error.code} ${started.error.path} ${started.error.check}`);
-    const moving = {
-      ...before,
-      state: started.result.state,
-      schedules: started.result.schedules,
-      random: started.result.updatedRandomState,
-    };
+    const pose = before.state.entities.find((entity) => entity.objectId === "a-resident")!.pose;
+    const started = command(before, "movement.start", {
+      destination: { kind: "pose", pose: { ...pose, coordinates: [500n, 0n] } },
+      unitsPerSecond: 1n,
+      observeUntil: before.state.simulationTime,
+    });
+    if (!started.ok) throw new Error(`${started.error.code} ${started.error.path}`);
+    const { state: moved, schedules, updatedRandomState: random } = started.result;
     // The interrupt passes world time up to the birth that finds the record full.
-    const outcome = command(
-      moving,
-      "movement.interrupt",
-      { schemaVersion: 1, objectId: mover, at: crossing },
-      "generations-interrupt",
-    );
+    const outcome = command({ state: moved, schedules, random }, "movement.interrupt", {
+      at: crossing,
+    });
     // Before movement.scope@5 this was invariant-violated at state.entities: no entity removed.
     expect(outcome.ok ? undefined : outcome.error).toBeUndefined();
     if (!outcome.ok) return;
     const { events, state } = outcome.result;
     expect(eventsOf(events, "movement.interrupted").map(timeOf)).toEqual([crossing]);
-    const born = eventsOf(events, "lifecycle.born");
-    expect(born.map(timeOf)).toEqual([crossing]);
+    expect(eventsOf(events, "lifecycle.born").map(timeOf)).toEqual([crossing]);
     const lineage = state.lifecycle!.lineage ?? [];
-    expect([lineage.length, state.lifecycle!.entries.length]).toEqual([123, 6]);
-    for (const dead of lineage) {
-      expect(before.state.entities.some((entity) => entity.objectId === dead.objectId)).toBe(true);
-      expect(state.entities.some((entity) => entity.objectId === dead.objectId)).toBe(false);
-    }
-    expect(lineage[0]).toMatchObject({ objectId: "a-resident" });
-  }, 300_000);
+    expect([lineage.length, state.lifecycle!.entries.length]).toEqual([127, 2]);
+    expect(deadEntities(state)).toBe(0);
+  });
 });

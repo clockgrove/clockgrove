@@ -1,16 +1,14 @@
 // CI guards nothing else exercises: the contract checker refuses drift, evidence never promotes an
-// unobserved or failed command to a pass, test:runtime and browser journey shards run each file
-// once and count only as a complete set, Quality measures a pull request against the main it merges
-// into, and deadlines settle termination-resistant descendants; the license check reads SPDX expressions, npm's legacy
-// licenses array and exact-version verified records.
+// unobserved or failed command to a pass, Quality measures a pull request against the main it
+// merges into, and deadlines settle termination-resistant descendants; the license check reads SPDX
+// expressions, npm's legacy licenses array and exact-version verified records.
 import { execFileSync, spawnSync } from "node:child_process";
-import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, it } from "vitest";
-import { browserShardCommands, browserShards } from "../../scripts/ci/browser-shards.mjs";
 import {
   collectEvidence,
   commandLimitsMs,
@@ -29,12 +27,6 @@ import {
   fixtureWallTimeBound,
   hostWallTimeBound,
 } from "../../scripts/ci/qualify-wave3-load-curves.mjs";
-import {
-  assertRuntimePartition,
-  partitionRuntimeFiles,
-  runtimeShards,
-  shardCommands,
-} from "../../scripts/ci/runtime-shards.mjs";
 import { checkContractDrift, generateContractInventory } from "../../scripts/contract-drift.mjs";
 import { journeyPaths, journeyReasons } from "../../scripts/journey-scope.mjs";
 import { checkLicense, componentLicenses, openAdvisories } from "../../scripts/supply-chain.mjs";
@@ -51,7 +43,7 @@ async function inTemporary(prefix, operation) {
     await rm(directory, { recursive: true, force: true });
   }
 }
-// Spawns scripts/contract-drift.mjs twice and reprints every contract source.
+// Reprints every contract source in-process; spawns scripts/contract-drift.mjs once for its refusal.
 it(
   "contract checker ignores reformatting, rejects unregenerated drift and derives a new version",
   () =>
@@ -65,7 +57,6 @@ it(
         path.join(root, "scripts/contracts.generated.json"),
         path.join(directory, "scripts/contracts.generated.json"),
       );
-      const baseline = await checkContractDrift(directory);
       const sources = path.join(directory, "packages/contracts/src");
       // The contract sources the checker reads (scripts/contract-drift.mjs `inventory`): `.ts` files, contract directories included.
       for (const name of await readdir(sources, { recursive: true })) {
@@ -77,7 +68,8 @@ it(
           ts.createPrinter({ removeComments: true }).printFile(file),
         );
       }
-      expect(await checkContractDrift(directory)).toEqual(baseline);
+      // The committed inventory still matches the reprinted sources (the check compares the two).
+      const baseline = await checkContractDrift(directory);
       await writeFile(
         path.join(directory, "packages/contracts/src/drift.ts"),
         "export interface ChangedSchema { readonly newField: string }\n",
@@ -85,61 +77,52 @@ it(
       const drift = run("node", [path.join(root, "scripts/contract-drift.mjs"), directory]);
       expect(drift.status).not.toBe(0);
       expect(`${drift.stdout}${drift.stderr}`).toContain("contract drift: regenerate");
-      expect(
-        run("node", [path.join(root, "scripts/contract-drift.mjs"), directory, "--generate"])
-          .status,
-      ).toBe(0);
-      expect((await checkContractDrift(directory)).version).not.toBe(baseline.version);
+      const changed = await generateContractInventory(directory);
+      expect(changed.version).not.toBe(baseline.version);
+      // What the checker compares: the written inventory is exactly the regenerated files.
+      const written = path.join(directory, "scripts/contracts.generated.json");
+      expect(JSON.parse(await readFile(written, "utf8"))).toEqual({ files: changed.files });
     }),
   60_000,
 );
-// Two pull requests from one base change neighbouring contracts; Quality's candidate for each is its
-// merge onto the base it lands on, so this replays PR CI and both merge-queue orders.
-it(
-  "contract-changing pull requests from one base pass PR CI and the merge queue in either order",
-  () =>
-    inTemporary("clockgrove-contract-race-", async (directory) => {
-      const git = (...args) => {
-        const result = run(
-          "git",
-          ["-c", "user.name=ci", "-c", "user.email=ci@invalid", ...args],
-          directory,
-        );
-        expect(result.status, result.stderr).toBe(0);
-      };
-      const sources = path.join(directory, "packages/contracts/src");
-      await cp(path.join(root, "packages/contracts/src"), sources, { recursive: true });
-      await cp(
-        path.join(root, "scripts/contracts.generated.json"),
-        path.join(directory, "scripts/contracts.generated.json"),
-      );
-      git("init", "-b", "main");
-      git("add", ".");
-      git("commit", "-m", "base");
-      const versions = new Set([(await checkContractDrift(directory)).version]);
-      for (const [branch, file] of [
-        ["a", "channels.ts"],
-        ["b", "cognition.ts"],
-      ]) {
-        git("switch", "-c", branch, "main");
-        await writeFile(path.join(sources, file), `export type Race${branch} = "${branch}";\n`, {
-          flag: "a",
-        });
-        await generateContractInventory(directory);
-        git("commit", "-am", branch);
-      }
-      for (const order of [["a"], ["b"], ["a", "b"], ["b", "a"]]) {
-        git("switch", "--detach", "main");
-        for (const branch of order) {
-          git("merge", "--no-ff", "-m", `queue ${branch}`, branch);
-          versions.add((await checkContractDrift(directory)).version);
-        }
-      }
-      // Base, a, b, and a+b reached in either order: every change is a new version.
-      expect(versions.size).toBe(4);
-    }),
-  60_000,
-);
+// Two pull requests from one base regenerate the inventory for neighbouring contracts; a three-way
+// merge of the two inventories (one `git merge-file` spawn) is clean and equals the inventory of
+// both changes, so they land in either order with a new version each. Each file's digest is its
+// own, so the contracts around the two changed ones (the `c*.ts` files) stand for the whole set.
+it("inventories of different contract changes from one base merge cleanly into both", () =>
+  inTemporary("clockgrove-contract-merge-", async (directory) => {
+    const sources = path.join(directory, "packages/contracts/src");
+    await mkdir(sources, { recursive: true });
+    for (const name of await readdir(path.join(root, "packages/contracts/src")))
+      if (/^c.*\.ts$/u.test(name))
+        await cp(path.join(root, "packages/contracts/src", name), path.join(sources, name));
+    await mkdir(path.join(directory, "scripts"));
+    const inventoryFile = path.join(directory, "scripts/contracts.generated.json");
+    const snapshot = async (name) => {
+      const { version } = await generateContractInventory(directory);
+      await cp(inventoryFile, path.join(directory, name));
+      return version;
+    };
+    const change = (file, branch) =>
+      writeFile(path.join(sources, file), `export type Race${branch} = "${branch}";\n`, {
+        flag: "a",
+      });
+    const original = await Promise.all(
+      ["channels.ts", "cognition.ts"].map((file) => readFile(path.join(sources, file), "utf8")),
+    );
+    const versions = new Set([await snapshot("base.json")]);
+    await change("channels.ts", "a");
+    versions.add(await snapshot("a.json"));
+    await writeFile(path.join(sources, "channels.ts"), original[0]);
+    await change("cognition.ts", "b");
+    versions.add(await snapshot("b.json"));
+    await change("channels.ts", "a");
+    versions.add(await snapshot("both.json"));
+    expect(versions.size).toBe(4);
+    const merged = run("git", ["merge-file", "-p", "a.json", "base.json", "b.json"], directory);
+    expect(merged.status, merged.stderr).toBe(0);
+    expect(merged.stdout).toBe(await readFile(path.join(directory, "both.json"), "utf8"));
+  }));
 it(
   "evidence binds receipts to the observed command and never promotes an unobserved outcome",
   () =>
@@ -261,96 +244,6 @@ it(
     }),
   60_000,
 );
-// Spawns `vitest list` once for the bare run and once per shard, serially (scripts/ci/runtime-shards.mjs):
-// about 3 s idle; on a loaded Quality runner it timed out at 31 s (run 41385415754), so its budget grows with the shard count.
-it(
-  "test:runtime shards run every bare-run file exactly once and count only as a complete set",
-  () =>
-    inTemporary("clockgrove-runtime-shards-", async (directory) => {
-      expect(partitionRuntimeFiles(["a", "b", "c", "d"], { a: 5, b: 4, c: 3 }, 2)).toEqual([
-        ["a", "c"],
-        ["b", "d"],
-      ]);
-      const runtime = await runtimeShards();
-      const { files, shards } = runtime;
-      expect(files).toContain("apps/runtime/test/native.postgres.test.ts");
-      expect(files).not.toContain("apps/runtime/test/runtime.postgres.test.ts");
-      const [first, ...rest] = shards;
-      expect(() => assertRuntimePartition(files, [first.slice(1), ...rest])).toThrow();
-      expect(() => assertRuntimePartition(files, [...shards, []])).toThrow("names a file");
-      const alsoDatabase = (names) =>
-        names ? [...names, "apps/runtime/test/runtime.postgres.test.ts"].sort() : files;
-      await expect(runtimeShards(4, alsoDatabase)).rejects.toThrow("runs exactly its files");
-      expect(shardCommands(runtime)[0][1].slice(0, 4)).toEqual([
-        "pnpm",
-        "run",
-        "test:runtime",
-        "--no-file-parallelism",
-      ]);
-      const missing = async () => (await collectEvidence(directory, execution)).extensions;
-      for (const [index, [label, command]] of shardCommands(runtime).entries()) {
-        if (index > 0) expect((await missing()).missingCommands).toContain("test:runtime");
-        await recordCommand(directory, label, ["node", "--version"]);
-        const file = path.join(directory, `${label}.result.json`);
-        await writeFile(
-          file,
-          JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), command }),
-        );
-      }
-      const manifest = await collectEvidence(directory, execution);
-      expect(manifest.extensions.missingCommands).not.toContain("test:runtime");
-      expect(manifest.extensions.runtimeShards).toEqual(runtime);
-      const doubled = { files, shards: [[...first, rest[0][0]], ...rest] };
-      await expect(
-        validateEvidence({
-          ...manifest,
-          extensions: { ...manifest.extensions, runtimeShards: doubled },
-        }),
-      ).rejects.toThrow("exactly one shard");
-    }),
-  120_000,
-);
-// Spawns `vitest list` once for the config and once per shard (scripts/ci/browser-shards.mjs); no browser launches.
-it(
-  "browser shards run every journey exactly once and count as passed only as a complete set",
-  () =>
-    inTemporary("clockgrove-browser-shards-", async (directory) => {
-      const browser = await browserShards();
-      const { files, shards } = browser;
-      expect(files).toContain("tests/ci/renderer-content.journey.browser.test.mjs");
-      const extra = (names) => (names ? [...names, files.find((f) => !names.includes(f))] : files);
-      await expect(browserShards(4, extra)).rejects.toThrow("runs exactly its files");
-      const record = async (label, command, overrides = {}) => {
-        await recordCommand(directory, label, ["node", "--version"]);
-        const file = path.join(directory, `${label}.result.json`);
-        const receipt = { ...JSON.parse(await readFile(file, "utf8")), command, ...overrides };
-        await writeFile(file, JSON.stringify(receipt));
-      };
-      const commands = browserShardCommands(browser);
-      for (const [index, [label, command]] of commands.entries()) {
-        if (index > 0)
-          expect((await collectEvidence(directory, execution)).browser.status).not.toBe("passed");
-        await record(label, command);
-      }
-      const manifest = await collectEvidence(directory, execution);
-      expect(manifest.browser).toEqual({
-        status: "passed",
-        evidence: commands.map(([label]) => `${label}.result.json`),
-      });
-      expect(manifest.extensions.browserShards).toEqual(browser);
-      const doubled = { files, shards: [[...shards[0], shards[1][0]], ...shards.slice(1)] };
-      await expect(
-        validateEvidence({
-          ...manifest,
-          extensions: { ...manifest.extensions, browserShards: doubled },
-        }),
-      ).rejects.toThrow("exactly one shard");
-      await rm(path.join(directory, `${commands[3][0]}.result.json`));
-      await record(commands[3][0], commands[3][1], { exitCode: 1, status: "failed" });
-      expect((await collectEvidence(directory, execution)).browser.status).toBe("failed");
-    }),
-  180_000,
-);
 it("Quality measures a pull request against the main its merge commit was built on, not the event's base.sha", () =>
   inTemporary("clockgrove-contract-base-", async (directory) => {
     const quality = await readFile(path.join(root, ".github/workflows/quality.yml"), "utf8");
@@ -392,11 +285,17 @@ it("the browser journey's command limit exceeds the default and fits Quality's j
 it("CI deadlines settle termination-resistant descendants without promoting timeout to pass", () =>
   inTemporary("clockgrove-deadline-", async (directory) => {
     const descendant = `const net = require('node:net'); process.on('SIGTERM', () => {}); const server = net.createServer(); server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ pid: process.pid, port: server.address().port })));`;
-    const leader = `const { spawn } = require('node:child_process'); process.on('SIGTERM', () => process.exit(0)); spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], { stdio: ['ignore', 'inherit', 'inherit'] }); setInterval(() => {}, 1000);`;
+    // The leader relays the descendant's report and leaves on SIGTERM only once it has, so a runner
+    // too slow to start the descendant before the deadline cannot leave the log empty. The leader's
+    // exit closes the pipes; the descendant, which ignores SIGTERM, is left to the group SIGKILL.
+    // The descendant's source is passed as an argument, not built into the leader's code.
+    // (The SIGKILL after the grace is proven by tests/infra/configuration.test.ts, "stops a tofu
+    // that never returns".)
+    const leader = `const { spawn } = require('node:child_process'); let reported = false; let stopping = false; process.on('SIGTERM', () => { stopping = true; if (reported) process.exit(0); }); spawn(process.execPath, ['-e', process.argv[1]], { stdio: ['ignore', 'pipe', 'ignore'] }).stdout.on('data', (chunk) => process.stdout.write(chunk, () => { reported ||= chunk.includes(10); if (reported && stopping) process.exit(0); })); setInterval(() => {}, 1000);`;
     expect(
-      await recordCommand(directory, "stalled", [process.execPath, "-e", leader], {
+      await recordCommand(directory, "stalled", [process.execPath, "-e", leader, descendant], {
         timeoutMs: 500,
-        killGraceMs: 100,
+        killGraceMs: 10_000,
       }),
     ).not.toBe(0);
     const receipt = JSON.parse(await readFile(path.join(directory, "stalled.result.json"), "utf8"));
