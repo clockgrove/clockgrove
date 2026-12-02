@@ -551,7 +551,9 @@ it.each(["webgpu", "webgl2"])(
       const metrics = f.adapter.metrics;
       for (let frame = 0; frame < 120; frame++) await new Promise(requestAnimationFrame);
       const frames = [...metrics.frameMs].sort((a, b) => a - b);
-      // Each move is a patch on the drawn scope, so its draw is what patchMs measures.
+      // Each move is a patch on the drawn scope, so its draw is what patchMs measures; a rebuild
+      // would release the drawn body and leave patchMs at 0.
+      const body = f.adapter.drawn.get("object-fixture").body;
       const patchDraws = [];
       for (let move = 0; move < 9; move++) {
         metrics.patchMs = 0;
@@ -560,22 +562,26 @@ it.each(["webgpu", "webgl2"])(
       }
       return {
         drawn: [frames.length, f.snapshot.entities.length, f.adapter.drawn.size],
+        patched: f.adapter.drawn.get("object-fixture").body === body,
         patchDraws,
         measured: {
           firstSceneRenderMs: metrics.firstRenderMs,
           frameTimeMs: frames[Math.floor(frames.length * 0.95)],
           textureBytes: metrics.textureBytes,
-          atlasTextureBytes: metrics.atlasTextureBytes,
           entityCount: metrics.entityCount,
           patchApplicationMs: [...patchDraws].sort((a, b) => a - b)[4],
         },
       };
     });
     const { measured, patchDraws } = runtime;
-    // The snapshot's whole map is drawn and counted. A rebuild leaves patchMs at 0, so a positive
-    // median shows the moves were drawn as patches (one tiny draw may round to 0 on a coarse clock).
-    expect(runtime.drawn).toEqual([120, measured.entityCount, measured.entityCount]);
-    expect(measured.patchApplicationMs).toBeGreaterThan(0);
+    // The snapshot's whole map is drawn and counted, and the moves kept the drawn body. This page
+    // loads no atlas (neutral shell), so atlasTextureBytes is not measured here.
+    expect([...runtime.drawn, runtime.patched]).toEqual([
+      120,
+      measured.entityCount,
+      measured.entityCount,
+      true,
+    ]);
     for (const [name, value] of Object.entries(measured))
       expect(
         [name, value <= budgets[name].limit],
@@ -594,7 +600,6 @@ it.each(["webgpu", "webgl2"])(
           parent.querySelectorAll("canvas").length,
           parent.contains(globalThis.lostCanvas),
           globalThis.boundsReads > 0,
-          globalThis.lostAdapter.atlasTextures.length,
         ];
       });
     const retained = await page.evaluate(() => {
@@ -609,7 +614,7 @@ it.each(["webgpu", "webgl2"])(
       };
       return String(globalThis.fixtureRenderer.snapshot.revision);
     });
-    expect((await released()).slice(0, 3)).toEqual([1, true, true]);
+    expect(await released()).toEqual([1, true, true]);
     await page.evaluate(() => {
       globalThis.boundsReads = 0;
       const adapter = globalThis.lostAdapter;
@@ -633,7 +638,7 @@ it.each(["webgpu", "webgl2"])(
     expect([...lost, await released()]).toEqual([
       "Canvas unavailable",
       [{ name: "client_errors", category: "context_lost", value: 1 }],
-      [0, false, false, 0],
+      [0, false, false],
     ]);
     await page.evaluate(() => globalThis.fixtureRenderer.retry());
     // The new renderer's ready callback loads the retained snapshot; drawing is proven above, so
