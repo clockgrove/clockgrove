@@ -109,6 +109,7 @@ export type RuntimeResponseCode =
   | "run_not_found"
   | "manifest_not_found"
   | "document_not_found"
+  | "decision_not_found"
   | "conversation_not_found"
   | "inspection_rate_limited"
   /** The world graph traversal's start node is absent or above the caller's ceiling (issue 543). */

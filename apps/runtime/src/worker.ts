@@ -41,6 +41,8 @@ import {
   type ContextInspection,
   type ContextInspectRequest,
   ContractDecodeError,
+  type DecisionCognitionRequest,
+  type DecisionCognitionView,
   type DocumentChangeRequest,
   type DocumentReadRequest,
   type DocumentVersionView,
@@ -49,6 +51,7 @@ import {
   decodeChangeViewedSpace,
   decodeClientViewTraceRequest,
   decodeContextInspectRequest,
+  decodeDecisionCognitionRequest,
   decodeDocumentChangeRequest,
   decodeDocumentReadRequest,
   decodeEntitySelectionRequest,
@@ -138,6 +141,7 @@ import {
   lastTalkFrame,
   type TurnOwners,
 } from "./conversations.js";
+import { DecisionNotFoundError } from "./decision-cognition.js";
 import { type DeliveryStores, deliveryConsentCall } from "./delivery-routes.js";
 import type { FlashbackInput } from "./flashback.js";
 import {
@@ -341,6 +345,11 @@ export interface RuntimeOwnerBindings {
     /** Operator mutes (issue 374, G8); absent in compositions that predate it, so it fails closed. */
     readonly mute?: AuditedPort<ActorMuteRequest, ActorMuteView>;
   };
+  /**
+   * One routine decision's cognition chain (issue 499) under `runtime:world-inspect`, its content
+   * only under `private_cognition`; audited and rate limited as the causal inspector.
+   */
+  readonly decisionCognition?: AuditedPort<DecisionCognitionRequest, DecisionCognitionView>;
   /** The audited runtime-state inspector, under the same grant, limit and audit. */
   readonly runtimeState?: AuditedPort<RuntimeStateInput, RuntimeStateView>;
   /** The audited operator actions under `runtime:world-operate`. */
@@ -426,6 +435,7 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   run_not_found: "refused",
   manifest_not_found: "refused",
   document_not_found: "refused",
+  decision_not_found: "refused",
   conversation_not_found: "refused",
   inspection_rate_limited: "refused",
   graph_node_not_found: "refused",
@@ -674,6 +684,15 @@ export class RuntimeWorker {
     if (request.method === "POST" && url.pathname === "/v1/runtime/actor-documents/read")
       return this.answer("causal_chain_inspection_answered", (note) =>
         this.cognitionRead(request, note, decodeDocumentReadRequest, this.bindings.cognition?.read),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/decision-cognition")
+      return this.answer("causal_chain_inspection_answered", (note) =>
+        this.cognitionRead(
+          request,
+          note,
+          decodeDecisionCognitionRequest,
+          this.bindings.decisionCognition,
+        ),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/actor-documents/change")
       return this.answer("runtime_action_answered", (note) => this.documentChange(request, note));
@@ -1844,7 +1863,7 @@ export class RuntimeWorker {
     });
   }
 
-  /** A context manifest or document read: the run inspector's grant, codes and audit. */
+  /** A context manifest, document or decision-cognition read: the run inspector's grant, codes and audit. */
   private cognitionRead<I extends { readonly scope: RuntimeScope }, O>(
     request: Request,
     note: RequestNote,
@@ -1867,9 +1886,11 @@ export class RuntimeWorker {
           ? refusal(note, "manifest_not_found", 404)
           : error instanceof DocumentNotFoundError
             ? refusal(note, "document_not_found", 404)
-            : error instanceof InspectorRateLimitedError
-              ? refusal(note, "inspection_rate_limited", 429)
-              : undefined,
+            : error instanceof DecisionNotFoundError
+              ? refusal(note, "decision_not_found", 404)
+              : error instanceof InspectorRateLimitedError
+                ? refusal(note, "inspection_rate_limited", 429)
+                : undefined,
       unavailable: "inspector_unavailable",
       failed: ["inspection_failed", "causal_chain_inspection_failed"],
     });
