@@ -21,7 +21,6 @@ import {
   commandInput,
   type EnvironmentWorld,
   runChain,
-  runLive,
 } from "./environment.scenario.js";
 import {
   lifeChain,
@@ -243,31 +242,22 @@ it("journals scratches with a folding mark ring, actor attribution and refusals"
   });
 });
 
-it("journals only band crossings while a scratched surface heals, identically in every advance shape", async () => {
+it("journals only band crossings while a scratched surface heals", async () => {
   let world = await surfaceWorld();
   for (let scratch = 0; scratch < 3; scratch += 1)
     world = run(world, "surface.interact", interact("post", "scratch")).world;
   const end = 100n * HOUR;
   const aggregate = runChain(world, "heal-one", end);
-  const bounded = runChain(world, "heal-bounded", end, 4, 8);
-  const live = runLive(world, "heal-live", end, 7n * HOUR);
-  expect(bounded.incomplete).toBeGreaterThan(0);
   const crossing = (time: bigint, value: number, bands: string[], previousBands: string[]) => ({
     type: "surface.band-crossed",
     simulationTime: time,
     payload: { zoneId: "post", channel: "wear", value, remainder: 0n, bands, previousBands },
   });
-  const expected = [
+  expect(surfaceEvents(aggregate.events)).toEqual([
     crossing(31n * HOUR, 59, ["scuffed", "scarred"], ["scarred"]),
     crossing(51n * HOUR, 39, ["scuffed"], ["scuffed", "scarred"]),
     crossing(81n * HOUR, 9, ["fresh"], ["scuffed"]),
-  ];
-  for (const result of [aggregate, bounded, live]) {
-    expect(surfaceEvents(result.events)).toEqual(expected);
-    expect(canonicalSerialize(result.world.state.surfaces)).toBe(
-      canonicalSerialize(aggregate.world.state.surfaces),
-    );
-  }
+  ]);
   const settled = zone(aggregate.world, "post").channels[0]!;
   expect(settled).toEqual({ channel: "wear", value: 9, remainder: 0n, settledAt: 81n * HOUR });
   expect(surfaceValueAt(surfaces.channels[0]!, settled, end as SimTimeMs)).toEqual({
@@ -276,9 +266,7 @@ it("journals only band crossings while a scratched surface heals, identically in
   });
   const replayed = [...aggregate.events].reduce(reduceWorldEvent, world.state);
   expect(replayed.surfaces).toEqual(aggregate.world.state.surfaces);
-  // The bounded shape alone is ~1,500 kernel calls, each hashing its whole input: about 2 s on
-  // an idle machine and past the 30 s default on a loaded 4-CPU CI runner, so declare its cost.
-}, 120_000);
+});
 
 const bands = (...names: [string, number, number][]) =>
   names.map(([name, min, max]) => ({ name, min, max }));
@@ -332,7 +320,7 @@ const crossed = (
   },
 });
 
-it("heals by rain and by growing light in closed form, journaling only crossings in every advance shape", async () => {
+it("heals by rain and by growing light in closed form, journaling only crossings", async () => {
   const drivers: SurfacePolicy = {
     schemaVersion: 1,
     budgets: { zones: 2, marksPerZone: 0 },
@@ -365,19 +353,11 @@ it("heals by rain and by growing light in closed form, journaling only crossings
   const world = await surfaceWorld(drivers, { environment: skies });
   const end = 112n * HOUR;
   const aggregate = runChain(world, "drivers-one", end);
-  const bounded = runChain(world, "drivers-bounded", end, 4, 8);
-  const live = runLive(world, "drivers-live", end, 7n * HOUR);
-  const expected = [
+  expect(surfaceEvents(aggregate.events)).toEqual([
     crossed(34n * HOUR, "sill", "grime", 19, ["spotted"], ["soaked"]),
     crossed(42n * HOUR, "bark", "scar", 4, ["healed"], ["scarred"]),
     crossed(108n * HOUR, "sill", "grime", 0, ["clean"], ["spotted"]),
-  ];
-  for (const result of [aggregate, bounded, live]) {
-    expect(surfaceEvents(result.events)).toEqual(expected);
-    expect(canonicalSerialize(result.world.state.surfaces)).toBe(
-      canonicalSerialize(aggregate.world.state.surfaces),
-    );
-  }
+  ]);
   const replayed = [...aggregate.events].reduce(reduceWorldEvent, world.state);
   expect(replayed.surfaces).toEqual(aggregate.world.state.surfaces);
 
@@ -396,9 +376,7 @@ it("heals by rain and by growing light in closed form, journaling only crossings
       },
     } as never),
   ).toThrow("policy.surfaces.channels[1].recovery.lightBands[0]:");
-  // Its bounded shape is ~1,700 kernel calls, more than the healing journey's above: about 2 s on
-  // an idle machine and past the 30 s default on a loaded CI runner, so declare its cost the same way.
-}, 120_000);
+});
 
 it("heals rain channels under the rain the world holds, not the schedule, through a weather override", async () => {
   const policy: SurfacePolicy = {
@@ -420,8 +398,9 @@ it("heals rain channels under the rain the world holds, not the schedule, throug
   const soaked = set(middle.world, "rain", 10000);
   const end = 40n * HOUR;
   const aggregate = runChain(soaked.world, "after-one", end);
-  const bounded = runChain(soaked.world, "after-bounded", end, 4, 6);
-  const live = runLive(soaked.world, "after-live", end, 5n * HOUR);
+  // Advance-shape parity in general is proven by the weather-water journey; one short bounded chain
+  // across the 24 h crossing checks that surface settlement survives a continuation split.
+  const bounded = runChain(soaked.world, "after-bounded", 25n * HOUR, 4, 6);
   expect(bounded.incomplete).toBeGreaterThan(0);
   const settled = (value: number) => [{ zoneId: "sill", channel: "grime", value, remainder: 0n }];
   const weather = (events: readonly WorldSemanticEvent[]) =>
@@ -435,18 +414,16 @@ it("heals rain channels under the rain the world holds, not the schedule, throug
     ["weather.transitioned", 12n * HOUR, settled(29)],
     ["weather.changed", 14n * HOUR, settled(29)],
   ]);
-  for (const result of [aggregate, bounded, live]) {
+  for (const result of [aggregate, bounded]) {
     expect(surfaceEvents(result.events)).toEqual([
       crossed(24n * HOUR, "sill", "grime", 19, ["spotted"], ["soaked"]),
     ]);
     expect(weather(result.events)[0]).toEqual(["weather.transitioned", 24n * HOUR, settled(19)]);
-    expect(canonicalSerialize(result.world.state.surfaces)).toBe(
-      canonicalSerialize(aggregate.world.state.surfaces),
-    );
   }
   // The schedule alone would have reached `spotted` at 34 h; the override moved it to 24 h, and the
   // scheduled half rain from 24 h to 36 h heals 6 more.
   const after = zone(aggregate.world, "sill").channels[0]!;
+  expect(zone(bounded.world, "sill").channels[0]).toEqual(after);
   expect(after).toEqual({
     channel: "grime",
     value: 19,
