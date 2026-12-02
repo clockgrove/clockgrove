@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   AiSdkDecisionAdapter,
   createModelGateway,
@@ -396,6 +396,9 @@ describe("decide on the model gateway port", () => {
     // Admitted while closed, it answers only after three overloads opened the route and its
     // cooldown elapsed: its success closes an open breaker; no trial ran.
     const straggler = ask("straggler");
+    // The request hash is asynchronous (WebCrypto), so the straggler must hold the gated step
+    // before the others are asked, or o-1 could take it and hang until the call timeout.
+    await vi.waitFor(() => expect(decider.calls).toHaveLength(1));
     for (const callId of ["o-1", "o-2", "o-3"]) await ask(callId);
     clock += 31_000;
     release();

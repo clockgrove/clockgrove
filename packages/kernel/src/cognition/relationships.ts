@@ -155,17 +155,8 @@ export const DEFAULT_RELATIONSHIP_POLICY: RelationshipPolicy = decodeRelationshi
   "clockgrove.default-relationship-policy@1",
 );
 
-/** The policy a journal recorded before this Objective replays with: no version, so relationships off. */
-export const UNRECORDED_RELATIONSHIP_POLICY: RelationshipPolicy = decodeRelationshipPolicy(
-  { ...DEFAULT_RELATIONSHIP_POLICY_RESOURCE, relationships: "off" },
-  "none",
-);
-
 /**
- * The world's one installed relationship policy, versioned `<id>@<version>`, else the default. A
- * replay passes `recordedVersion`, the relationship-policy version its journal recorded: `null` or
- * `"none"` replays with relationships off (`UNRECORDED_RELATIONSHIP_POLICY`); any other version must
- * name the policy the world resolves to, else the replay is refused. A live run passes nothing.
+ * The world's one installed relationship policy, versioned `<id>@<version>`, else the default.
  */
 export function relationshipPolicyOf(
   installed: readonly {
@@ -173,10 +164,7 @@ export function relationshipPolicyOf(
     readonly version: number;
     readonly value: unknown;
   }[],
-  recordedVersion?: string | null,
 ): RelationshipPolicy {
-  if (recordedVersion === null || recordedVersion === UNRECORDED_RELATIONSHIP_POLICY.policyVersion)
-    return UNRECORDED_RELATIONSHIP_POLICY;
   const found = installed.filter(
     (entry) =>
       typeof entry.value === "object" &&
@@ -186,16 +174,9 @@ export function relationshipPolicyOf(
   if (found.length > 1)
     throw new RelationshipPolicyError("policies", "more than one relationship policy");
   const [only] = found;
-  const policy =
-    only === undefined
-      ? DEFAULT_RELATIONSHIP_POLICY
-      : decodeRelationshipPolicy(only.value, `${only.id}@${only.version}`);
-  if (recordedVersion !== undefined && recordedVersion !== policy.policyVersion)
-    throw new RelationshipPolicyError(
-      "recordedVersion",
-      `the journal recorded ${recordedVersion}, but the world's relationship policy is ${policy.policyVersion}`,
-    );
-  return policy;
+  return only === undefined
+    ? DEFAULT_RELATIONSHIP_POLICY
+    : decodeRelationshipPolicy(only.value, `${only.id}@${only.version}`);
 }
 
 /** Whether the policy lets `actorId` hold relationships: on, and the actor not opted out. */

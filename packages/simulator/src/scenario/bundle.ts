@@ -70,8 +70,8 @@ export interface ScenarioRun {
   };
   readonly perception: RecordList;
   /**
-   * Present only for a pack that declares cognitive actors: the perception and belief policy
-   * versions, and each `direct` episode and belief revision settled after a kernel call, in order,
+   * Present only for a pack that declares cognitive actors: the perception, belief and relationship
+   * policy versions, and each `direct` episode and belief revision settled after a kernel call, in order,
    * as `{ call, eventId, payloadHash, ...payload }`.
    */
   readonly cognition?: {
@@ -79,8 +79,15 @@ export interface ScenarioRun {
     readonly beliefPolicy: string;
     /** `off` when the policy turns learning off for the whole world or the scenario opts out. */
     readonly learning: "on" | "off";
+    /** The relationship policy version. */
+    readonly relationshipPolicy: string;
     readonly episodes: RecordList;
     readonly beliefs: RecordList;
+    /**
+     * Each relationship revision settled after a kernel call, in order, as
+     * `{ call, eventId, payloadHash, ...payload }`: evidence revisions, then the call's decay.
+     */
+    readonly relationships: RecordList;
   };
   readonly eventCounts: Readonly<Record<string, number>>;
   readonly startStateHash: string;

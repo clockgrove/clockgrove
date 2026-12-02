@@ -40,8 +40,8 @@ exactly these members:
 | `evidence` | exactly `presence` and `harm`, each exactly the four types: the signed change one such experience makes, integers -10000 to 10000 |
 
 `decodeRelationshipPolicy(value, policyVersion)` throws a `RelationshipPolicyError` (a `RangeError`
-with a `path`, such as `policy.types.trust.cap`) on any breach. `relationshipPolicyOf(installed,
-recordedVersion?)` behaves as `beliefPolicyOf`: the one installed policy, versioned `<id>@<version>`;
+with a `path`, such as `policy.types.trust.cap`) on any breach. `relationshipPolicyOf(installed)`
+gives the one installed policy, versioned `<id>@<version>`;
 a second throws; none gives `DEFAULT_RELATIONSHIP_POLICY`, decoded from
 `DEFAULT_RELATIONSHIP_POLICY_RESOURCE` at version `clockgrove.default-relationship-policy@1`.
 Relationships are on by default; a world opts out with `relationships` `off`, an actor through
@@ -138,9 +138,8 @@ a relationship.
 
 ## Replay, authorization and storage
 
-A replay passes the relationship-policy version its journal recorded: `null` (a journal recorded
-before #541) or `none` replays under `UNRECORDED_RELATIONSHIP_POLICY`, with relationships off; any
-other version must name the world's policy, else `RelationshipPolicyError` at `recordedVersion`.
+There is no replay of journals recorded before #541: pre-release, earlier data is not kept
+compatible (AGENTS.md), so `relationshipPolicyOf` takes no recorded version.
 
 Relationships never grant authorization: no authority decision reads one.
 
