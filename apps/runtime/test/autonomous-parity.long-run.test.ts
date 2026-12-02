@@ -20,20 +20,28 @@ const FILE = "apps/runtime/test/autonomous-parity.long-run.test.ts";
 // 20 min; its parent test, 2 min longer, still ends before the evidence wrapper's 30 min deadline
 // (scripts/ci/evidence.mjs), so an overrun names its pack.
 const PACK_TIMEOUT_MS = 26 * 60_000;
+// Issue 580: fixture/reference's 16 scenarios take about 51 min one after another (measured
+// locally), past PACK_TIMEOUT_MS, so its scenarios run in four shares of four, each its own child,
+// disposable PostgreSQL and workerd. Share k of n takes the pack's scenarios whose index is k mod n.
+const SHARES: Readonly<Record<string, number>> = { "fixture/reference": 4 };
+const SHARE_VARIABLE = "CLOCKGROVE_AUTONOMOUS_PARITY_SHARE";
 
 describe.concurrent("autonomous native complete scenario parity", () => {
   for (const pack of [...new Set(SCENARIOS.map(([pack]) => pack))]) {
-    it.skipIf(isNativeWorldOwnerChild())(
-      `owns bounded ${pack} native process and disposable PostgreSQL`,
-      async () => {
-        await runNativeWorldOwnerProcess(FILE, pack, {
-          vitestConfig: "apps/runtime/vitest.long-run.config.ts",
-          timeoutMs: PACK_TIMEOUT_MS,
-          inheritOutput: true,
-        });
-      },
-      PACK_TIMEOUT_MS + 120_000,
-    );
+    const shares = SHARES[pack] ?? 1;
+    for (let share = 0; share < shares; share += 1)
+      it.skipIf(isNativeWorldOwnerChild())(
+        `owns bounded ${pack}${shares === 1 ? "" : ` share ${share + 1} of ${shares}`} native process and disposable PostgreSQL`,
+        async () => {
+          await runNativeWorldOwnerProcess(FILE, pack, {
+            vitestConfig: "apps/runtime/vitest.long-run.config.ts",
+            timeoutMs: PACK_TIMEOUT_MS,
+            inheritOutput: true,
+            childEnvironment: { [SHARE_VARIABLE]: `${share}/${shares}` },
+          });
+        },
+        PACK_TIMEOUT_MS + 120_000,
+      );
   }
   it.skipIf(!isNativeWorldOwnerChild())(
     "compares every scenario and variant in all execution modes",
@@ -47,8 +55,13 @@ describe.concurrent("autonomous native complete scenario parity", () => {
         "restart",
         "replacement",
       ]);
+      const [share, shares] = (process.env[SHARE_VARIABLE] ?? "0/1").split("/").map(Number);
       await withNativeWorldOwner(async (owner) => {
-        for (const [, scenario] of SCENARIOS.filter(([pack]) => pack === owner.packName)) {
+        const scenarios = SCENARIOS.filter(([pack]) => pack === owner.packName).filter(
+          (_, index) => index % (shares ?? 1) === share,
+        );
+        expect(scenarios.length).toBeGreaterThan(0);
+        for (const [, scenario] of scenarios) {
           const runs = await autonomousScenarioParity(owner, scenario);
           expect(reportAutonomousParity(runs)).toEqual([]);
           const { runs: variants } = await scenarioDocument(

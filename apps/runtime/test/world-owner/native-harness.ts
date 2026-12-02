@@ -134,6 +134,8 @@ export async function runNativeWorldOwnerProcess(
     prepare = async (_fixture: DatabaseFixture): Promise<void> => undefined,
     /** Concurrent loopback connections to PostgreSQL (16 by default); the server allows 16 more. */
     connections = undefined as number | undefined,
+    /** Extra variables for the child, beside the fixture it inherits. */
+    childEnvironment = {} as Readonly<Record<string, string>>,
   } = {},
 ): Promise<void> {
   await withSubprocessDeadline(async () => {
@@ -260,6 +262,7 @@ export async function runNativeWorldOwnerProcess(
                 echo: inheritOutput,
                 env: {
                   ...inherited,
+                  ...childEnvironment,
                   [fixtureVariable]: JSON.stringify({
                     tools: fixture.tools,
                     environment: fixture.environment,
