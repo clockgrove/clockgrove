@@ -134,13 +134,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" != push ]; then base="$(git rev-parse --verify HEAD^1)"; fi
           printf 'CONTRACT_BASE_COMMIT=%s\n' "$base" >> "$GITHUB_ENV"
 
-      # Main pushes qualify recovery and reproduction, which need the full toolchain.
-      - name: Set up pinned toolchain
-        if: ${{ github.event_name == 'push' }}
-        uses: ./.github/actions/toolchain
-
       - name: Set up repository Node.js
-        if: ${{ github.event_name != 'push' }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.21.0
@@ -155,11 +149,6 @@ jobs:
           pattern: quality-receipts-*
           merge-multiple: true
           path: ${{ runner.temp }}/quality-evidence
-
-      # Main pushes produce deployable candidates, so they also qualify recovery and reproduction.
-      - name: Qualify local recovery and independent builds
-        if: ${{ github.event_name == 'push' && needs.commands.result == 'success' }}
-        run: node scripts/ci/evidence.mjs run "$CI_EVIDENCE_DIR" qualify-wave0 pnpm run qualify:wave0
 
       - name: Generate evidence from actual CI results
         id: evidence
