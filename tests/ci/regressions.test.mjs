@@ -3,7 +3,7 @@
 // merges into, and deadlines settle termination-resistant descendants; the license check reads SPDX
 // expressions, npm's legacy licenses array and exact-version verified records.
 import { execFileSync, spawnSync } from "node:child_process";
-import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -77,10 +77,46 @@ it(
       const drift = run("node", [path.join(root, "scripts/contract-drift.mjs"), directory]);
       expect(drift.status).not.toBe(0);
       expect(`${drift.stdout}${drift.stderr}`).toContain("contract drift: regenerate");
-      expect((await generateContractInventory(directory)).version).not.toBe(baseline.version);
+      const changed = await generateContractInventory(directory);
+      expect(changed.version).not.toBe(baseline.version);
+      expect(await checkContractDrift(directory)).toEqual(changed);
     }),
   60_000,
 );
+// Two pull requests from one base regenerate the inventory for neighbouring contracts; a three-way
+// merge of the two inventories (one `git merge-file` spawn) is clean and equals the inventory of
+// both changes, so they land in either order with a new version each.
+it("inventories of different contract changes from one base merge cleanly into both", () =>
+  inTemporary("clockgrove-contract-merge-", async (directory) => {
+    const sources = path.join(directory, "packages/contracts/src");
+    await cp(path.join(root, "packages/contracts/src"), sources, { recursive: true });
+    await mkdir(path.join(directory, "scripts"));
+    const inventoryFile = path.join(directory, "scripts/contracts.generated.json");
+    const snapshot = async (name) => {
+      const { version } = await generateContractInventory(directory);
+      await cp(inventoryFile, path.join(directory, name));
+      return version;
+    };
+    const change = (file, branch) =>
+      writeFile(path.join(sources, file), `export type Race${branch} = "${branch}";\n`, {
+        flag: "a",
+      });
+    const original = await Promise.all(
+      ["channels.ts", "cognition.ts"].map((file) => readFile(path.join(sources, file), "utf8")),
+    );
+    const versions = new Set([await snapshot("base.json")]);
+    await change("channels.ts", "a");
+    versions.add(await snapshot("a.json"));
+    await writeFile(path.join(sources, "channels.ts"), original[0]);
+    await change("cognition.ts", "b");
+    versions.add(await snapshot("b.json"));
+    await change("channels.ts", "a");
+    versions.add(await snapshot("both.json"));
+    expect(versions.size).toBe(4);
+    const merged = run("git", ["merge-file", "-p", "a.json", "base.json", "b.json"], directory);
+    expect(merged.status, merged.stderr).toBe(0);
+    expect(merged.stdout).toBe(await readFile(path.join(directory, "both.json"), "utf8"));
+  }));
 it(
   "evidence binds receipts to the observed command and never promotes an unobserved outcome",
   () =>

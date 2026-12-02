@@ -114,12 +114,15 @@ it("scores labelled fixture state variations through a scripted provider indepen
       pack: path.join(root, "worlds/fixture/reference"),
       spanMs: "86400000",
       margin: "1000000000000",
+      // The operator's cohort margin goes through the runner into the report (the CLI test covers the pack's).
+      cohortMargin: "5000000",
       spendMicrousd: 5000,
       alias: { alias: "test.shadow", model: "test-model" },
     },
     adapter,
   );
   expect(report.reference).toMatchObject({ total: 3, correct: 3, accuracy: 1 });
+  expect(report.cohortMargin).toEqual({ margin: "5000000", source: "operator" });
   expect(
     report.reference.cases.map((entry: { id: string; record: { trigger: { margin: string } } }) => [
       entry.id,
