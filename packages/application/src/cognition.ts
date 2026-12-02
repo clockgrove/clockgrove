@@ -175,12 +175,6 @@ export type ContextDecisionRule = (typeof CONTEXT_DECISION_RULES)[number];
 export type ContextSource =
   | { readonly source: "document"; readonly documentId: string; readonly version: number }
   | { readonly source: "message"; readonly sequence: number }
-  | {
-      readonly source: "memory";
-      readonly kind: MemoryCandidate["kind"];
-      readonly sourceId: string;
-      readonly revision: number;
-    }
   | { readonly source: "input" };
 
 export interface PromptPart {
@@ -320,6 +314,9 @@ interface Draft {
 export async function assembleContext(
   inputs: ContextInputs,
   read: (source: ContextSource) => Promise<string>,
+  readMemory: (memory: MemoryCandidate) => Promise<string> = async () => {
+    throw new Error("retrieved memory unreadable");
+  },
 ): Promise<AssembledContext> {
   const drafts: Draft[] = [];
   const input = await read({ source: "input" });
@@ -428,12 +425,7 @@ export async function assembleContext(
         });
         continue;
       }
-      const text = await read({
-        source: "memory",
-        kind: memory.kind,
-        sourceId: memory.sourceId,
-        revision: memory.revision,
-      });
+      const text = await readMemory(memory);
       if (estimateTokens(text) !== memory.tokens || sourceHash(text) !== memory.sourceHash)
         throw new Error("retrieved memory differs from its candidate metadata");
       used += memory.tokens;

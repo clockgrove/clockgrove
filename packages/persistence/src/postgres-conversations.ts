@@ -15,6 +15,7 @@ import {
   type DocumentProposal,
   documentDecisions,
   estimateTokens,
+  type MemoryCandidate,
   memoryKey,
   normalizeInboundEnvelope,
   type OpenConversation,
@@ -1512,8 +1513,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
             memories: retrieval.texts,
           };
     });
-    return assembleContext(inputs, (source) =>
-      this.source(participant, stored, messages, texts, source, async () => text, memories),
+    return assembleContext(
+      inputs,
+      (source) => this.source(participant, stored, messages, texts, source, async () => text),
+      async (memory) => memoryText(memories, memory),
     );
   }
 
@@ -1554,8 +1557,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
         ),
         texts: await this.admittedTexts(scope.tenantId, inputs, estimateTokens(input)),
       }));
-      const context = await assembleContext(inputs, (source) =>
-        this.source(reader, stored, messages, texts, source, async () => input, memories),
+      const context = await assembleContext(
+        inputs,
+        (source) => this.source(reader, stored, messages, texts, source, async () => input),
+        async (memory) => memoryText(memories, memory),
       );
       if (context.manifestHash === manifest.manifestHash) return context.manifestHash;
       first ??= context.manifestHash;
@@ -1594,14 +1599,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
     documents: ReadonlyMap<string, string>,
     source: ContextSource,
     input: () => Promise<string>,
-    memories: ReadonlyMap<string, string> = new Map(),
   ): Promise<string> {
     if (source.source === "input") return input();
-    if (source.source === "memory") {
-      const text = memories.get(memoryKey(source));
-      if (text === undefined) throw new Error("context memory unreadable");
-      return text;
-    }
     if (source.source === "message") {
       const row = messages.find((message) => Number(message.sequence) === source.sequence);
       if (row === undefined) throw new Error("context message unreadable");
@@ -2211,4 +2210,11 @@ function statusOf(fiber: TurnFiber): TurnStatus {
     attempt: fiber.attempt,
     outcomeCode: fiber.outcomeCode,
   });
+}
+
+/** A retrieved memory's text, read with the search or re-read for a reassembly. */
+function memoryText(memories: ReadonlyMap<string, string>, memory: MemoryCandidate): string {
+  const text = memories.get(memoryKey(memory));
+  if (text === undefined) throw new Error("context memory unreadable");
+  return text;
 }

@@ -79,6 +79,26 @@ it.skipIf(!isNativeWorldOwnerChild())(
           `SELECT count(*) FROM clockgrove.cognitive_search
             WHERE actor_id = '${KEEPER}' AND content IN ('${BELIEF}', '${EPISODE}')`,
         );
+      // The keeper walks to the dish's corner of the grove first, as the perception journey's does.
+      const toDish = {
+        ...advanceCommand(
+          owner.world,
+          "walk",
+          0n,
+          BigInt(await owner.sql("SELECT revision::text FROM clockgrove.partition_states")),
+        ),
+        type: "movement.start",
+        payload: {
+          schemaVersion: 1,
+          objectId: KEEPER,
+          destination: {
+            kind: "pose",
+            pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [9_000n, 9_000n] },
+          },
+          unitsPerSecond: 1000n,
+        },
+      };
+      expect((await owner.submit(toDish)).status).toBe(200);
       let at = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
       for (let step = 0; (await indexed()).trim() !== "2" && step < 40; step += 1) {
         at += 21_600_000n;

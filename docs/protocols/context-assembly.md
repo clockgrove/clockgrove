@@ -174,6 +174,22 @@ authorization:
    session, hash and length are `null`, so a participant learns neither that session's ID nor its
    summary's hash or size. The history candidates are the newest messages of the session at or
    before its input revision, as many as the world's history window (16 by default). The turn's input is a candidate too.
+   The actor's own memories are candidates too (issue 486): the session actor's current belief
+   revisions and its `direct` episodes on its timeline and the timeline's fork ancestry, up to each
+   fork point and never on a sibling branch, that match any lexeme of the input. At most 20 are
+   returned, in search order (`actor_memory_candidates`, migration 0098). The scope (tenant, world,
+   timeline, actor and session participant) is enforced in the search's `WHERE` clause and by RLS
+   before anything is ranked. Another actor's cognition, another session's private items and the
+   cognition of a same-named entity in another world or tenant are therefore never returned, ranked
+   or listed. This differs from another session's summary, which is still listed as excluded with
+   `null` fields; a retrieved item is never another session's. Session scope is the current
+   session's summary, which the documents already cover. Neighbourhood and world scopes, vectors,
+   the graph, cursors and caches are not retrieved.
+   The search runs in a savepoint inside the assembly transaction, under the context step's existing
+   statement deadline; it adds no deadline of its own. Any failure or cancellation rolls back to the
+   savepoint and records one excluded entry: `source: "retrieval"`, `sourceId: "actor_memory"`,
+   `version: 0`, rule `retrieval_unavailable`, no hash and 0 tokens. The turn and its model call go
+   on without retrieved items.
 2. **Authorization, before any text is read.** A document is excluded `other_session_private` when
    it is another session's summary, or `document_archived` when it is archived. Its hash in the
    manifest is the metadata's (`null` for another session's summary), and its text is never read.
@@ -222,6 +238,11 @@ authorization:
    only once its encrypted text is read, after the documents are decided. A source that would pass its limit is excluded `token_budget`, and a
    document so excluded is never read. History keeps a contiguous newest suffix: after one message
    is excluded, all older ones are too.
+   Retrieved items are decided after the documents and before history, in rank order, against the
+   budget less the history reserve (the reserve only when the session has history). An item that
+   does not fit is excluded `token_budget` and never read. The budget, the quarter reserve and the
+   order of every other source are unchanged, so a turn with nothing retrieved records no retrieval
+   entry and assembles byte for byte as before.
 4. **Read.** Only the admitted sources' text is read: the admitted documents in one query, in the
    same transaction as the candidates and under RLS, and message text decrypted from the session's
    artifacts. A document whose text does not match its candidate hash and length fails the
@@ -229,8 +250,10 @@ authorization:
 5. **Prompt.** The included sources go into three sections:
    - `protected`: `protected` documents only;
    - `governed`: `governed` documents;
-   - `untrusted`: `actor_writable` documents, history oldest first, then the input. Every part here
-     is labelled `trust: "untrusted"`.
+   - `untrusted`: `actor_writable` documents, retrieved memories in rank order, history oldest
+     first, then the input. Every part here is labelled `trust: "untrusted"`. A retrieved memory's
+     part is `{ trust: "untrusted", source: "belief" | "episode", version, text }`, where `version`
+     is its revision.
 
    Protected policy therefore never enters an untrusted section, and untrusted text cannot change
    policy. No grants or capability catalog are assembled yet (RW-0506).
@@ -240,8 +263,8 @@ The prompt, the run's protected model input, is
 Each part is `{ source, version, text }`: a document path or message role, and a document version
 or message sequence.
 
-A prompt that includes any document is stored as a `private_cognition` artifact, under that
-class's retention; a prompt without one stays `conversation`. Document text is never copied into a
+A prompt that includes any document or retrieved memory is stored as a `private_cognition`
+artifact, under that class's retention; a prompt without one stays `conversation`. Document text is never copied into a
 `conversation` artifact. The runtime writes a private prompt as the actor's cognition, with
 `private_cognition` added to the participant's ceiling for that one write only. Reading it back
 through the [run inspector](runs.md#inspector-api) needs a session participant whose own ceiling
@@ -266,6 +289,15 @@ transaction with its `context_retrieval` step (step 1). It holds metadata only:
   - `decision` (`included` or `excluded`), `rule`, `section`, `trust` and `promptOrder` (from 1,
     `null` when excluded).
 
+`source` is one of `document`, `message`, `input`, `belief`, `episode` and `retrieval` (the
+unavailable marker above). A `belief` or `episode` entry has the belief or episode ID as
+`sourceId`, its revision as `version` (1 for an episode), its kind as `label`, scope `actor`, a
+`null` `writeClass` and `sessionId`, the SHA-256 hex of its indexed text as `sourceHash` (the
+search projection's own hash rule) and the estimate from that text's byte length as `tokens`. It
+also has `rank: { score, position }`: `score` is `ts_rank` in millionths, and `position` its place
+in search order, from 1. A manifest holds at most 294 entries (migration 0099): 256 documents, 16
+history messages, the input, 20 retrieved items and one unavailable marker.
+
 `manifestHash` is the SHA-256 of the canonical encoding (`@clockgrove/kernel` `canonicalBytes`) of
 the session, input message, input revision, budget and entries. The budget is the manifest's
 recorded `tokenBudget`, so a reassembly decides and hashes under the budget the turn ran with even
@@ -274,7 +306,9 @@ so a reassembly tries each rule, newest first (`CONTEXT_DECISION_RULES`): `share
 shares below (issue 359), then `whole_budget`, every document against the whole budget, the rule
 manifests recorded before the shares ran under. It answers the first hash that equals
 `manifestHash`, or the `shares` hash when none does, so a manifest recorded before the shares still
-reproduces.
+reproduces. The entries of the older sources have no `rank` field and hash exactly as before, so a
+manifest recorded before retrieval reassembles to its recorded hash; a `belief`, `episode` or
+`retrieval` entry hashes by its own fields.
 
 `POST /v1/runtime/context/inspect` takes `runId`, or `sessionId` with `turn`. It needs
 `runtime:world-inspect` and `operator_evidence`, is audited with subject `context-manifest`, and
@@ -282,7 +316,10 @@ shares the inspector rate limit. It answers `{ manifest, reassembledHash }`. Whe
 session participant whose ceiling holds `conversation`, the route assembles the context again from
 the recorded inputs and answers its hash in `reassembledHash`; anyone else gets `null`. The
 recorded inputs are the entries' candidate metadata, the cited document versions (not the current
-heads), the messages up to the input revision and the stored input message. A reproduced context
+heads), the messages up to the input revision and the stored input message. Retrieved items are
+not searched again: the cited rows are read by kind, ID and revision within the session's scope
+under RLS, and each is checked against its recorded hash and estimate. An unavailable marker
+reassembles as unavailable. A reproduced context
 has `reassembledHash` equal to `manifestHash`. An entry that reaches no manifest of the scope
 answers `404 manifest_not_found`. The document and context routes need the `ARTIFACT_KEYRING`
 secret, and answer `503 inspector_unavailable` without it.
@@ -300,6 +337,7 @@ These are the defaults chosen for the human-owned policy (ADR §6, issue 17):
 | Context budget | 4,096 estimated tokens, or less if the route's input limit leaves less room | A small fixed model window for the local path; never a prompt the gateway refuses |
 | Token estimate | ceil(UTF-8 bytes / 4) | Common English estimate; no tokenizer is bound |
 | History window | 16 messages | Bounds the messages decrypted per turn |
+| Retrieved candidates | 20 a turn | Decided (issue 486): from the 4,096-token budget at about 200 tokens a short item |
 | Reserved shares | actor-writable documents leave a quarter of the budget for history and the session's own summary's size for it | A large working document cannot crowd out recent history or the summary (issue 359). A quarter of the default is 1,024 tokens: four chat lines of the largest size (1,024 bytes, 256 tokens), or 64 tokens for each message of the 16-message window. The three quarters left (3,072 tokens) still admit a full-size version (2,048 tokens) beside the largest input and a summary of up to 768 tokens; past that, a full-size working document gives way to the summary and history |
 
 Versions are kept for the world's life, because manifests cite exact versions. Refused change sets
