@@ -1668,14 +1668,18 @@ simulation.
 Sampling (which decisions are asked) and cohorts (which count as close calls) are separate, so one
 run gives both cohorts:
 
-- **Sampling.** `--margin <gap>` samples decisions whose top-two utility score gap is at most it;
-  the pack's novelty conditions (an unperceived target) still apply, and so do world decision-point
-  scopes and triggers. Without `--margin`, a pack that declares decision points samples exactly as
+- **Sampling.** `--margin <gap>` samples decisions whose top-two utility score gap is at most it,
+  through a version-1 (raw gap) ambiguity declaration. The pack's novelty conditions (an
+  unperceived target) still apply: a version-1 pack's ride in that declaration, and a version-2
+  pack's no-evidence rule, which has no version-1 form, samples beside it as its own version-2
+  declaration. World decision-point scopes and triggers still apply. Without `--margin`, a pack that declares decision points samples exactly as
   they and its ambiguity declaration say. Otherwise the default samples every utility decision with
   two or more eligible candidates (the margin is the span's largest top-two gap). The report's
-  `sampling` names the rule (`operator-margin`, `pack-decision-points` or `every-decision`) and margin.
+  `sampling` names the rule (`operator-margin`, `pack-decision-points` or `every-decision`) and margin
+  (`margin`, a raw gap, or `marginBp` with `margin: null` for a version-2 pack's own points).
 - **Cohorts.** A record is within the margin when its gap is at most the pack's declared score-margin
-  (`policy.utility.ambiguity`), else outside it. `--cohort-margin <gap>` states another bound for
+  (`policy.utility.ambiguity`), else outside it. A version-2 pack declares it as `maxMarginBp`, basis
+  points of each record's best score; the report's `cohortMargin` then shows `marginBp` and `margin: null`. `--cohort-margin <gap>` states another bound for
   classification only. With neither, records are unclassified. The report's `cohortMargin` names the
   bound and its `source` (`pack`, `operator` or `none`).
 

@@ -966,18 +966,19 @@ function decisionPointsDeclaration(input: unknown, path: string): DecisionPoints
 /** Decodes the JSON shape; `validateUtilityPolicy` checks kinds, order and bounds. */
 function ambiguityDeclaration(input: unknown, path: string): AmbiguityDeclaration {
   const raw = object(input, ["schemaVersion", "conditions"], path);
-  version(raw, path);
+  if (raw.schemaVersion !== 1 && raw.schemaVersion !== 2)
+    fail(`${path}.schemaVersion`, "unsupported schema version");
   return {
-    schemaVersion: 1,
+    schemaVersion: raw.schemaVersion,
     conditions: list(raw.conditions, `${path}.conditions`, (value, at) => {
-      const condition = object(value, ["kind"], at, ["maxMargin"]);
+      const condition = object(value, ["kind"], at, ["maxMargin", "maxMarginBp"]);
       return (
-        condition.maxMargin === undefined
-          ? { kind: condition.kind }
-          : { kind: condition.kind, maxMargin: decimal(condition.maxMargin, `${at}.maxMargin`) }
+        condition.maxMargin !== undefined
+          ? { ...condition, maxMargin: decimal(condition.maxMargin, `${at}.maxMargin`) }
+          : { ...condition }
       ) as AmbiguityCondition;
     }),
-  };
+  } as AmbiguityDeclaration;
 }
 
 function scriptedCognitionState(input: unknown, path: string): ScriptedCognitionState {

@@ -60,15 +60,24 @@ every candidate carries features, score and exclusion, `perceptionRefs` are `per
 only for policy-declared ambiguity or novelty (Wave 1 plan §5.7). Under `policy.utility.ambiguity` (see
 [the domain contract](../../domain/docs/utility.md#ambiguity-declaration)) every dispatched `utility`-tier
 decision is checked after its trace is final; a `reflex` decision never is. The declared conditions are tried
-in kind order and the first that holds is recorded: `score-margin` when at least two candidates are eligible
-and the best score minus the second best (in selection order) is at most `maxMargin`; `unperceived-target`
-when the selected action is a seek whose target's `perceived` feature is 0 and `remembered` feature is not 10000, so the target was never
-confirmed and the choice rests on belief alone; a remembered target out of view is not novel. The decision then pushes a second decision draft, kind `planning-request`, directly after its
+in kind order and the first that holds is recorded. Under the current declaration, version 2 (issue 523):
+`score-margin` when at least two candidates are eligible and the best score minus the second best (in
+selection order) is at most `best * maxMarginBp / 10000` (bigint division), so the verdict on a near-tie does
+not change with the actor's need, and `maxMarginBp: 0` holds on exact ties; `unperceived-target` when the
+selected action is a seek whose target's `perceived`, `remembered` and `expectation` features are all 0, so
+the actor has no evidence about it at all, scripted or learned. A remembered or believed target out of view is
+not novel. Under the scorer, an unperceived target without an effective entry is excluded `not-perceived`,
+so a target with no evidence is only selectable through an entry worth 0 that is not a memory. Version 1 is
+kept so recorded worlds replay with their recorded requests: its `score-margin` compares the raw gap with
+`maxMargin`, and its `unperceived-target` holds when `perceived` is 0 and `remembered` is not 10000, so a
+believed target counted as novel. The decision then pushes a second decision draft, kind `planning-request`, directly after its
 `routine` draft, with the decision `{schemaVersion: 1, requestId, status: "recorded", objectId,
-simulationTime, commandId, policyVersion, ambiguityVersion: 1, condition, candidates, fallbackAction}`:
+simulationTime, commandId, policyVersion, ambiguityVersion, condition, candidates, fallbackAction}`:
 `commandId` is the dispatched `world.decision` command of the trace it belongs to and `requestId` is
 `planning_<fnv1a64>` of `["clockgrove-planning-request-v1", commandId]`, so it derives from the schedule
-identity only; `policyVersion` is the trace's; `condition` is `{kind: "score-margin", maxMargin, margin}` or
+identity only; `policyVersion` is the trace's; `ambiguityVersion` is the declaration's `schemaVersion`, 1 or 2;
+`condition` is `{kind: "score-margin", maxMarginBp, margin}` (version 2) or `{kind: "score-margin",
+maxMargin, margin}` (version 1), `margin` being the raw top-two gap in both, or
 `{kind: "unperceived-target", targetObjectId}`; `candidates` are the trace's eligible candidates in trace
 order with their fixed-point features and scores; `fallbackAction` is the trace's `selectedAction`. The
 request is data: the same call has already selected, journaled and planned the fallback, it draws no random
@@ -79,13 +88,14 @@ stopped call's state time lies before it. Nothing in Wave 1 executes, dispatches
 before model escalation). Without the declaration no request is ever produced and outputs are byte-identical.
 `WorldKernelResult.decisionDrafts` keeps its declared `DecisionDraft<DecisionTrace>` type; readers select by
 `kind` (the application keeps only `routine` drafts as receipt evidence). Evidence: `fixture-hall@1` opts
-in. Its committed `cedar-growth` scenario compares small-step with aggregate progression: the live run
-(12-hour steps) records Keeper's and Dependent's `unperceived-target` requests in calls 2 and 6, the
-fast-forward run records both in its one call 0, and the scenario pins each record literally in both runs
-together with those call indexes. `street-dwell` pins Companion's `score-margin` tie request literally in both
-of its runs, which both reach it in their opening fast-forward step. The conformance suite reproduces these
-bytes in Node and workerd. Opting in changed no raccoon golden's events, schedules, random state or final
-state, only its artifact hashes and recorded decisions.
+in with version 2 and `maxMarginBp: 0`. `street-dwell` pins Companion's `score-margin` tie request (staying
+and its den both score 0) literally in both of its runs, which both reach it in their opening fast-forward
+step. `cedar-growth` pins that neither Keeper's remembered snack dish nor Dependent's believed one
+(`expectation` 6000) raises an `unperceived-target` request, in its live and fast-forward runs. The
+conformance suite reproduces these bytes in Node and workerd. Each golden the version-2 migration changed is
+listed in the [golden review](../../../docs/523-ambiguity-golden-review.md); it changed no event, schedule,
+random state or final state, only artifact hashes and recorded planning requests. The kernel journey
+`redecide.journey.test.ts` shows both rules and a version-1 replay.
 The malformed declarations are named refusal cases of the decisions evidence.
 
 **Plans and arrival.** An actor already at the target's coordinates, or seeking a shelter whose declared cover already covers its position (`shelterMatches`), arrives immediately where it stands; such a seek's `travelMs` is 0. Otherwise the
@@ -202,7 +212,7 @@ contract is unchanged.
 | Code | Path | Check |
 | --- | --- | --- |
 | `invalid-input` | `pack.pack.policy.utility` or a field below it (null, wrong type, missing or extra field, unknown `schemaVersion`, `scorer` or `scorerVersion`, no `wellbeing`, a weight outside 0 to 10000 or non-integer, a non-positive `unitsPerSecond` or `biteQuantity`, a negative `perceptionRange`, a relief outside 1 to 10000, wrong types) | - |
-| `invalid-input` | `pack.pack.policy.utility.ambiguity` or a field below it (not an object, missing or extra field, unknown `schemaVersion`, `conditions` empty, longer than the closed set or not a dense array; at `conditions[i].kind` an unknown kind or a kind out of order or repeated; at `conditions[i].maxMargin` a value that is not a bigint from 0 to `FIXED_POINT_LIMIT`; an extra field of a condition at its name) | - |
+| `invalid-input` | `pack.pack.policy.utility.ambiguity` or a field below it (not an object, missing or extra field, unknown `schemaVersion`, `conditions` empty, longer than the closed set or not a dense array; at `conditions[i].kind` an unknown kind or a kind out of order or repeated; at `conditions[i].maxMarginBp` (version 2) a value that is not an integer from 0 to 10000; at `conditions[i].maxMargin` (version 1) a value that is not a bigint from 0 to `FIXED_POINT_LIMIT`; an extra field of a condition at its name) | - |
 | `invalid-input` | `partition.state.scriptedCognition` or a field below it (null, wrong type, missing, extra or wrong-typed field, unknown `schemaVersion`, `source` other than `scripted`, more than 64 entries, `ref` without the `scripted:` prefix or out of order or duplicated, unsupported `kind`, value outside 0 to 10000, negative `effectiveAt`), the record without a `utility` policy, an `actorId` that is unknown, has no needs or is retired (an `actorId` whose actor has died is not refused: the entry no longer applies and is kept) and a `targetObjectId` that is not an active food or water holder or shelter | - |
 | `precondition-failed` | `state.entities[i].movement` (an active movement disagrees with the selected action) | `utility.plan-matches-action@1` |
 | `invariant-violated` | `state.entities[i].movement` | `utility.plan-matches-action@1` (a post-state invariant for every command) |

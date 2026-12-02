@@ -1,5 +1,7 @@
+import type { LearnedCognition, LearnedEntry } from "@clockgrove/domain";
 import { expect, it } from "vitest";
-import { food, SNACK_SPEC, utilityWorld, WITH } from "./decisions.scenario.js";
+import type { PlanningRequest } from "../src/systems/utility/ambiguity.js";
+import { DEFAULT_UTILITY, food, SNACK_SPEC, utilityWorld, WITH } from "./decisions.scenario.js";
 import {
   applyCommand,
   commandInput,
@@ -66,34 +68,117 @@ it("keeps advancing a rule-based policy once a shelter an actor selected is reti
   expect(sheltered).toEqual([]);
 });
 
-it("flags an unperceived target as novel only when the actor holds no memory of it", async () => {
-  const requests = async (kind: "memory" | "belief") => {
+// Issue 523: version 2 escalates on real novelty (no evidence at all) and on close calls in basis
+// points of the best score; version 1 keeps its recorded rules for journals made before it.
+const requestsOf = (run: ReturnType<typeof runChain>, at?: bigint) =>
+  run.calls.flatMap((call) =>
+    call.outcome.ok
+      ? call.outcome.result.decisionDrafts
+          .filter((draft) => draft.kind === "planning-request")
+          .map((draft) => draft.decision as unknown as PlanningRequest)
+          .filter((request) => at === undefined || request.simulationTime === at)
+          .map((request) => [request.ambiguityVersion, request.condition])
+      : [],
+  );
+
+it("raises a novelty request only for a target the actor holds no evidence about", async () => {
+  const NOVELTY = [{ kind: "unperceived-target" }];
+  const den = async (version: 1 | 2, kind: "memory" | "belief" | "learned" | "none") => {
     const world = await utilityWorld({
       ...SNACK_SPEC,
-      ambiguity: { schemaVersion: 1, conditions: [{ kind: "unperceived-target" }] },
-      items: [food("snack-house", [8000, 0], 6)],
-      scripted: [
+      // Hungry enough that the den outscores staying on need alone, with nothing believed of it.
+      hunger: 9000,
+      ambiguity: { schemaVersion: version, conditions: NOVELTY },
+      // Beyond the 3000 perception range: only cognition makes the den a candidate.
+      items: [food("den", [8000, 0], 6)],
+      scripted:
+        kind === "learned"
+          ? []
+          : [
+              {
+                ref: `scripted:${kind === "none" ? "belief" : kind}:den`,
+                kind: kind === "none" ? "belief" : kind,
+                actorId: "resident-x",
+                targetObjectId: "den",
+                // "none": an entry of no value, so nothing is believed (expectation 0).
+                value: kind === "none" ? 0 : 6000,
+                effectiveAt: 0n,
+              },
+            ],
+    });
+    const learned: LearnedCognition = {
+      schemaVersion: 1,
+      source: "learned",
+      entries: [
         {
-          ref: `scripted:${kind}:snack-house`,
-          kind,
+          ref: "learned:belief:den@1",
+          kind: "belief",
           actorId: "resident-x",
-          targetObjectId: "snack-house",
+          targetObjectId: "den",
           value: 6000,
           effectiveAt: 0n,
-        },
+        } as LearnedEntry,
       ],
-    });
-    const { calls } = runChain(world, kind, 500n);
-    return calls.flatMap((call) =>
-      call.outcome.ok
-        ? call.outcome.result.decisionDrafts
-            .filter((draft) => draft.kind === "planning-request")
-            .map((draft) => (draft.decision as unknown as { condition: unknown }).condition)
-        : [],
-    );
+    };
+    const template =
+      kind === "learned" ? { ...world.template, learnedCognition: learned } : world.template;
+    return requestsOf(runChain({ ...world, template }, kind, 500n));
   };
-  expect(await requests("memory")).toEqual([]);
-  expect(await requests("belief")).toEqual([
-    { kind: "unperceived-target", targetObjectId: "snack-house" },
+  const novel = { kind: "unperceived-target", targetObjectId: "den" };
+  expect(await den(2, "memory")).toEqual([]);
+  expect(await den(2, "learned")).toEqual([]);
+  expect(await den(2, "belief")).toEqual([]);
+  expect(await den(2, "none")).toEqual([[2, novel]]);
+  // A journal recorded under version 1 replays with the request it recorded on a belief.
+  expect(await den(1, "learned")).toEqual([[1, novel]]);
+});
+
+it("judges a close call in basis points of the best score, whatever the actor's hunger", async () => {
+  // Two holders at one spot, out of view until remembered at 1000, differing only in freshness
+  // there: both arrived at 0, fresh with a 10000 ms shelf life (9000 bp), stale with 5000 (8000 bp).
+  // With no hunger growth, travel or expectation weight, each score is hunger x 1000 x freshness, so
+  // the gap is 1/9 of the best score (1111.1 bp) at any hunger.
+  const verdicts = async (ambiguity: unknown, hunger: number, staleShelf = 5000) => {
+    const memory = (target: string) => ({
+      ref: `scripted:memory:${target}`,
+      kind: "memory" as const,
+      actorId: "t-weather",
+      targetObjectId: target,
+      value: 0,
+      effectiveAt: 1000n,
+    });
+    const world = await utilityWorld(
+      WITH({
+        hunger,
+        hungerPerInterval: 0,
+        ambiguity,
+        items: [food("fresh", [8000, 0]), food("stale", [8000, 0])],
+        perishables: [
+          ["fresh", 10000, 0],
+          ["stale", staleShelf, 0],
+        ],
+        scripted: [memory("fresh"), memory("stale")],
+        utility: { ...DEFAULT_UTILITY, travelWeight: 0, expectationWeight: 0 },
+      }),
+    );
+    return requestsOf(runChain(world, `hunger-${hunger}`, 1500n), 1000n);
+  };
+  const v2 = (maxMarginBp: number) => ({
+    schemaVersion: 2,
+    conditions: [{ kind: "score-margin", maxMarginBp }],
+  });
+  for (const hunger of [500, 9000]) {
+    expect(await verdicts(v2(1112), hunger)).toEqual([
+      [2, { kind: "score-margin", maxMarginBp: 1112, margin: BigInt(hunger * 100) }],
+    ]);
+    expect(await verdicts(v2(1111), hunger)).toEqual([]);
+  }
+  // The raw version-1 margin that holds at hunger 500 does not at 9000.
+  const raw = { schemaVersion: 1, conditions: [{ kind: "score-margin", maxMargin: "50000" }] };
+  expect(await verdicts(raw, 500)).toHaveLength(1);
+  expect(await verdicts(raw, 9000)).toEqual([]);
+  // An exact tie still holds at 0 basis points.
+  expect(await verdicts(v2(0), 9000, 10000)).toEqual([
+    [2, { kind: "score-margin", maxMarginBp: 0, margin: 0n }],
   ]);
 });
