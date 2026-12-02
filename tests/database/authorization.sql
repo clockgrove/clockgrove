@@ -2100,6 +2100,19 @@ INSERT INTO clockgrove.context_manifests (
   input_revision, token_budget, tokens_used, manifest_hash, entries
 ) VALUES ('tenant-a', 'run-d', 'session-d1', 'world-a', 'timeline-a', 'space-a', 'keeper',
           'message-d', 0, 1000, 10, repeat('a', 64), '[{"source":"input"}]');
+-- Issue 486: a manifest citing a retrieved belief.
+INSERT INTO clockgrove.agent_runs (
+  tenant_id, run_id, world_id, timeline_id, partition_id, space_id, session_id, actor_id,
+  principal_id, persona_id, activation, input_message_id, root_run_id, model, prompt_version,
+  input_revision, status, summary
+) VALUES ('tenant-a', 'run-dm', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'session-d1',
+          'keeper', 'principal-a', 'persona-a', 'conversation_message', 'message-dm', 'run-dm',
+          'scripted-fixture-v1', 'v1', 0, 'running', 'attempt');
+INSERT INTO clockgrove.context_manifests (
+  tenant_id, run_id, session_id, world_id, timeline_id, space_id, actor_id, input_message_id,
+  input_revision, token_budget, tokens_used, manifest_hash, entries
+) VALUES ('tenant-a', 'run-dm', 'session-d1', 'world-a', 'timeline-a', 'space-a', 'keeper',
+          'message-dm', 0, 1000, 10, repeat('b', 64), '[{"source":"input"},{"source":"belief"}]');
 DO $$
 BEGIN
   -- A model proposal cannot write a protected document, and an operator change set needs the ceiling.
@@ -2127,6 +2140,10 @@ BEGIN
      OR (SELECT count(*) FROM clockgrove.actor_context_candidates('tenant-a', 'session-d2')) <> 0 THEN
     RAISE EXCEPTION 'participant reads wrong documents';
   END IF;
+  -- The participant reads its session's manifests, the one citing its actor's belief included.
+  IF (SELECT count(*) FROM clockgrove.context_manifests) <> 2 THEN
+    RAISE EXCEPTION 'participant cannot read its manifests';
+  END IF;
   -- Another session's summary is a redacted candidate: no session ID, hash or length.
   IF (SELECT array_agg(ROW(path, session_id, source_hash, byte_length, version)::text)
         FROM clockgrove.actor_context_candidates('tenant-a', 'session-d1') WHERE foreign_session)
@@ -2150,8 +2167,15 @@ BEGIN
   END IF;
   PERFORM pg_temp.act_as('tenant-a', 'principal-a2',
     '{"version":1,"allowedCategories":["public_scene","operator_evidence"]}');
-  IF (SELECT count(*) FROM clockgrove.context_manifests) <> 1 THEN
-    RAISE EXCEPTION 'inspector cannot read the manifest';
+  -- An inspector without private_cognition never reads a manifest citing a belief or episode,
+  -- whose hash would confirm the actor's cognition (issue 486); with it, it reads both.
+  IF (SELECT array_agg(run_id) FROM clockgrove.context_manifests) IS DISTINCT FROM ARRAY['run-d'] THEN
+    RAISE EXCEPTION 'inspector reads the wrong manifests';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a2',
+    '{"version":1,"allowedCategories":["public_scene","private_cognition","operator_evidence"]}');
+  IF (SELECT count(*) FROM clockgrove.context_manifests) <> 2 THEN
+    RAISE EXCEPTION 'private_cognition inspector cannot read the manifests';
   END IF;
 
   -- Versions never change, skip their head or carry a forged hash; manifests never change.

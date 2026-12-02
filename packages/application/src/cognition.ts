@@ -43,8 +43,9 @@ export const CONTEXT_HISTORY_SHARE = 0.25;
 export const CONTEXT_PROMPT_VERSION = "context-prompt-v1";
 /**
  * Decision (issue 486): a turn's search yields at most 20 of the actor's own beliefs and episodes,
- * from the 4,096-token budget at about 200 tokens a short item. The search itself applies it
- * (`actor_memory_candidates`, migration 0098); a manifest therefore holds at most 20 such entries.
+ * from the 4,096-token budget at about 200 tokens a short item. The search applies it
+ * (`actor_memory_candidates`, migration 0098) and `memoryDecisions` applies it again to whatever
+ * reaches assembly, so a manifest holds at most 20 such entries (0099's entry bound).
  */
 export const RETRIEVAL_CANDIDATE_LIMIT = 20;
 
@@ -274,6 +275,37 @@ export function documentDecisions(
   });
 }
 
+export interface MemoryDecision {
+  readonly memory: MemoryCandidate;
+  /** The memory's place in search order, from 1. */
+  readonly position: number;
+  /** `null` admits it; `token_budget` when it does not fit. */
+  readonly rule: "token_budget" | null;
+}
+
+/**
+ * The decision for each retrieved memory, from its metadata alone (the first
+ * `RETRIEVAL_CANDIDATE_LIMIT`, in rank order): after the admitted documents, against the budget
+ * less the history reserve. A caller can therefore read exactly the admitted texts before
+ * assembling, as it does for documents.
+ */
+export function memoryDecisions(
+  inputs: ContextInputs,
+  inputTokens: number,
+): readonly MemoryDecision[] {
+  const retrieved = inputs.retrieved;
+  if (retrieved === undefined || retrieved === "unavailable") return [];
+  let used = inputTokens;
+  for (const { document, rule } of documentDecisions(inputs, inputTokens))
+    if (rule === null) used += document.tokens ?? 0;
+  const limit = inputs.tokenBudget - historyReserve(inputs);
+  return retrieved.slice(0, RETRIEVAL_CANDIDATE_LIMIT).map((memory, index) => {
+    const fits = used + memory.tokens <= limit;
+    if (fits) used += memory.tokens;
+    return { memory, position: index + 1, rule: fits ? null : ("token_budget" as const) };
+  });
+}
+
 /** The budget kept for history under the shares, whenever the session has history; else 0. */
 function historyReserve(inputs: ContextInputs): number {
   return (inputs.decisionRule ?? "shares") === "shares" && historyCandidates(inputs).length
@@ -321,6 +353,7 @@ export async function assembleContext(
   const drafts: Draft[] = [];
   const input = await read({ source: "input" });
   let used = estimateTokens(input);
+  const memories = memoryDecisions(inputs, used);
   const included = (tokens: number) => used + tokens <= inputs.tokenBudget;
   for (const { document, rule } of documentDecisions(inputs, used)) {
     const base = {
@@ -377,8 +410,7 @@ export async function assembleContext(
       order: 1 + ["protected", "governed", "untrusted"].indexOf(section),
     });
   }
-  const retrieved = inputs.retrieved ?? [];
-  if (retrieved === "unavailable")
+  if (inputs.retrieved === "unavailable")
     drafts.push({
       entry: {
         source: "retrieval",
@@ -400,8 +432,7 @@ export async function assembleContext(
       order: 0,
     });
   else {
-    const limit = inputs.tokenBudget - historyReserve(inputs);
-    for (const [index, memory] of retrieved.entries()) {
+    for (const { memory, position, rule } of memories) {
       const base = {
         source: memory.kind,
         sourceId: memory.sourceId,
@@ -415,11 +446,11 @@ export async function assembleContext(
         tokens: memory.tokens,
         trust: "untrusted" as const,
       };
-      const rank = { score: memory.score, position: index + 1 };
-      if (used + memory.tokens > limit) {
+      const rank = { score: memory.score, position };
+      if (rule !== null) {
         // Never read, as a document over the budget is not.
         drafts.push({
-          entry: { ...base, decision: "excluded", rule: "token_budget", section: null, rank },
+          entry: { ...base, decision: "excluded", rule, section: null, rank },
           text: "",
           order: 0,
         });

@@ -271,6 +271,28 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ["model_attempt", "succeeded"],
         ["commit", "succeeded"],
       ]);
+
+      // The search outlasts its deadline (the runtime's 10 s statement bound): it is cancelled, and
+      // the turn records the same marker and answers.
+      const candidates = "clockgrove.actor_memory_candidates(text, text, text)";
+      await owner.sql(
+        `ALTER FUNCTION ${candidates} RENAME TO actor_memory_candidates_fast;
+         CREATE FUNCTION ${candidates} RETURNS TABLE (source_kind text, source_id text,
+           revision integer, event_id text, content text, byte_length integer, source_hash text,
+           rank integer) LANGUAGE sql AS
+           'SELECT found.* FROM pg_sleep(11), clockgrove.actor_memory_candidates_fast($1, $2, $3) AS found';
+         GRANT EXECUTE ON FUNCTION ${candidates} TO clockgrove_runtime;`,
+      );
+      try {
+        await talk(session, "s4", FOOD);
+      } finally {
+        await owner.sql(
+          `DROP FUNCTION ${candidates};
+           ALTER FUNCTION clockgrove.actor_memory_candidates_fast(text, text, text)
+             RENAME TO actor_memory_candidates;`,
+        );
+      }
+      expect(retrieved(await inspect(session, 4))).toEqual(retrieved(failed));
     });
   },
   480_000,

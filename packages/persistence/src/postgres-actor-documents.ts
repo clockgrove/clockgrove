@@ -3,6 +3,7 @@ import {
   type MemoryCandidate,
   memoryKey,
   operationRefusal,
+  RETRIEVAL_CANDIDATE_LIMIT,
   type RuntimeAuthorizationContext,
   tokensOfBytes,
 } from "@clockgrove/application";
@@ -22,6 +23,7 @@ import {
   resolveDocumentPath,
 } from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import { WORLD_COMMAND_TIMEOUTS } from "./postgres-world-command.js";
 
 type Row = Record<string, unknown>;
 
@@ -151,15 +153,20 @@ export class PostgreSqlActorDocuments {
 
   /**
    * The turn's retrieved memories (issue 486, migration 0098): the session actor's own current
-   * beliefs and `direct` episodes in the turn's scope that match the input, ranked, at most 20, with
-   * their texts keyed by `memoryKey`. It runs inside the caller's transaction, in a savepoint: a
-   * search that fails, or is cancelled at its statement deadline, rolls back to it and answers
-   * `unavailable`, so the turn's own transaction goes on.
+   * beliefs and `direct` episodes in the turn's scope that match the input, ranked, at most
+   * `RETRIEVAL_CANDIDATE_LIMIT`. The search returns their metadata only; `admit` decides from it
+   * which fit the budget, and only those texts are then read, keyed by `memoryKey`, as documents
+   * are. Both reads run in a savepoint of the caller's transaction under one deadline, the
+   * runtime's statement bound (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs`), each statement getting
+   * the time left. A read that fails, or is cancelled at the deadline (`57014`), answers
+   * `unavailable`, and the turn's own transaction goes on. The reads write nothing, so the savepoint
+   * is always rolled back to, which also ends the deadline.
    */
   async retrieve(
     tenantId: string,
     sessionId: string,
     query: string,
+    admit: (candidates: readonly MemoryCandidate[]) => readonly MemoryCandidate[],
   ): Promise<
     | {
         readonly candidates: readonly MemoryCandidate[];
@@ -167,35 +174,37 @@ export class PostgreSqlActorDocuments {
       }
     | "unavailable"
   > {
+    const deadline = Date.now() + WORLD_COMMAND_TIMEOUTS.statementTimeoutMs;
+    const bound = () =>
+      this.client.query("SELECT set_config('statement_timeout', $1, true)", [
+        `${Math.max(1, deadline - Date.now())}ms`,
+      ]);
     await this.client.query("SAVEPOINT actor_memory_retrieval");
-    let rows: Row[];
     try {
-      rows = (
-        await this.client.query(`SELECT * FROM clockgrove.actor_memory_candidates($1, $2, $3)`, [
-          tenantId,
-          sessionId,
-          query,
-        ])
-      ).rows as Row[];
+      await bound();
+      const found = await this.client.query(
+        `SELECT source_kind, source_id, revision, byte_length, source_hash, rank
+           FROM clockgrove.actor_memory_candidates($1, $2, $3)`,
+        [tenantId, sessionId, query],
+      );
+      const candidates: MemoryCandidate[] = (found.rows as Row[])
+        .slice(0, RETRIEVAL_CANDIDATE_LIMIT)
+        .map((row) => ({
+          kind: row.source_kind as MemoryCandidate["kind"],
+          sourceId: String(row.source_id),
+          revision: Number(row.revision),
+          sourceHash: String(row.source_hash),
+          tokens: tokensOfBytes(Number(row.byte_length)),
+          score: Number(row.rank),
+        }));
+      await bound();
+      return { candidates, texts: await this.memories(tenantId, sessionId, admit(candidates)) };
     } catch {
-      await this.client.query("ROLLBACK TO SAVEPOINT actor_memory_retrieval");
       return "unavailable";
+    } finally {
+      await this.client.query("ROLLBACK TO SAVEPOINT actor_memory_retrieval");
+      await this.client.query("RELEASE SAVEPOINT actor_memory_retrieval");
     }
-    await this.client.query("RELEASE SAVEPOINT actor_memory_retrieval");
-    const candidates: MemoryCandidate[] = rows.map((row) => ({
-      kind: row.source_kind as MemoryCandidate["kind"],
-      sourceId: String(row.source_id),
-      revision: Number(row.revision),
-      sourceHash: String(row.source_hash),
-      tokens: tokensOfBytes(Number(row.byte_length)),
-      score: Number(row.rank),
-    }));
-    return {
-      candidates,
-      texts: new Map(
-        candidates.map((memory, index) => [memoryKey(memory), String(rows[index]?.content)]),
-      ),
-    };
   }
 
   /**

@@ -185,9 +185,12 @@ authorization:
    `null` fields; a retrieved item is never another session's. Session scope is the current
    session's summary, which the documents already cover. Neighbourhood and world scopes, vectors,
    the graph, cursors and caches are not retrieved.
-   The search runs in a savepoint inside the assembly transaction, under the context step's existing
-   statement deadline; it adds no deadline of its own. Any failure or cancellation rolls back to the
-   savepoint and records one excluded entry: `source: "retrieval"`, `sourceId: "actor_memory"`,
+   The search returns each match's metadata only: kind, ID, revision, hash, byte length and rank.
+   It runs in a savepoint inside the assembly transaction under the runtime's existing statement
+   bound (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs`, 10 s), set with `statement_timeout` for the
+   search and the read of the admitted items' text (step 4), each getting the time left; it adds no
+   deadline of its own. The savepoint is always rolled back to, since these reads write nothing,
+   which also ends the deadline. Any failure or cancellation (`57014`) records one excluded entry: `source: "retrieval"`, `sourceId: "actor_memory"`,
    `version: 0`, rule `retrieval_unavailable`, no hash and 0 tokens. The turn and its model call go
    on without retrieved items.
 2. **Authorization, before any text is read.** A document is excluded `other_session_private` when
@@ -240,11 +243,13 @@ authorization:
    is excluded, all older ones are too.
    Retrieved items are decided after the documents and before history, in rank order, against the
    budget less the history reserve (the reserve only when the session has history). An item that
-   does not fit is excluded `token_budget` and never read. The budget, the quarter reserve and the
+   does not fit is excluded `token_budget` and its text is never read (`memoryDecisions`, at most
+   `RETRIEVAL_CANDIDATE_LIMIT` items reach it). The budget, the quarter reserve and the
    order of every other source are unchanged, so a turn with nothing retrieved records no retrieval
    entry and assembles byte for byte as before.
 4. **Read.** Only the admitted sources' text is read: the admitted documents in one query, in the
-   same transaction as the candidates and under RLS, and message text decrypted from the session's
+   same transaction as the candidates and under RLS, the admitted retrieved items in one keyed read
+   within the session's scope (step 1's savepoint), and message text decrypted from the session's
    artifacts. A document whose text does not match its candidate hash and length fails the
    assembly.
 5. **Prompt.** The included sources go into three sections:
@@ -297,6 +302,13 @@ search projection's own hash rule) and the estimate from that text's byte length
 also has `rank: { score, position }`: `score` is `ts_rank` in millionths, and `position` its place
 in search order, from 1. A manifest holds at most 294 entries (migration 0099): 256 documents, 16
 history messages, the input, 20 retrieved items and one unavailable marker.
+
+An indexed text is rendered from a small grammar, so its unsalted hash, size and rank would let a
+reader confirm the actor's cognition by enumeration. A manifest with a `belief` or `episode` entry
+is therefore read only by whoever may read the rows it cites (migration 0099's `manifest_reader`,
+the same readers as 0098's `cognitive_search_reader`): a reader whose ceiling holds
+`private_cognition`, or a participant of the turn's session. An inspector with `operator_evidence`
+alone reads every other manifest as before, and gets `404 manifest_not_found` for such a one.
 
 `manifestHash` is the SHA-256 of the canonical encoding (`@clockgrove/kernel` `canonicalBytes`) of
 the session, input message, input revision, budget and entries. The budget is the manifest's

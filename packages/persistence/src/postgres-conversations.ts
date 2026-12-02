@@ -16,6 +16,7 @@ import {
   documentDecisions,
   estimateTokens,
   type MemoryCandidate,
+  memoryDecisions,
   memoryKey,
   normalizeInboundEnvelope,
   type OpenConversation,
@@ -1503,7 +1504,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
         })),
       };
       const texts = await this.admittedTexts(tenantId, inputs, estimateTokens(text));
-      const retrieval = await this.documents.retrieve(tenantId, request.sessionId, text);
+      // Only the memories that fit are read, after their metadata is decided (issue 486).
+      const retrieval = await this.documents.retrieve(tenantId, request.sessionId, text, (found) =>
+        memoryDecisions({ ...inputs, retrieved: found }, estimateTokens(text))
+          .filter(({ rule }) => rule === null)
+          .map(({ memory }) => memory),
+      );
       return retrieval === "unavailable"
         ? { inputs: { ...inputs, retrieved: retrieval }, messages, texts, memories: new Map() }
         : {
