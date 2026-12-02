@@ -1,17 +1,20 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {
+  GraphNodeNotFoundError,
+  GraphTraversalRefusedError,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   rebuildWorldGraph,
   type WorldGraphRebuildCursor,
   type WorldGraphRebuildResult,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { ContractDecodeError, decodeOpaqueId, GRAPH_EDGE_TYPES } from "@clockgrove/contracts";
 import {
   PostgreSqlJournalRangeSource,
   PostgreSqlWorldGraphStore,
   PostgreSqlWorldProvisioningStore,
+  traverseWorldGraph,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -223,6 +226,101 @@ describe("world facts project into an attributed, bounded graph", () => {
             next_from: null,
           },
         ]);
+
+        // The traversal reads the same rule: as of the stay in the den, the dependent's walk out is
+        // the closed den edge, superseded by the move back, its evidence the move in (source) then
+        // the move out (ended).
+        const [tenantId, worldId, timelineId] = (
+          await admin(
+            fixture,
+            "SELECT tenant_id || '|' || world_id || '|' || timeline_id FROM clockgrove.timelines",
+            database,
+          )
+        ).split("|") as [string, string, string];
+        const utc = (column: string) =>
+          `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+        const evidence = (column: string) =>
+          `(SELECT json_build_object('eventId', event_id, 'eventType', event_type,
+              'simulationTime', simulation_time::text, 'recordedAt', ${utc("recorded_at")},
+              'commandId', command_id) FROM clockgrove.events WHERE event_id = edge.${column})`;
+        const den = JSON.parse(
+          await admin(
+            fixture,
+            `SELECT json_build_object('edgeId', edge_id, 'recordedFrom', ${utc("recorded_from")},
+                'recordedTo', ${utc("recorded_to")}, 'supersededBy', superseded_by,
+                'source', ${evidence("source_event_id")}, 'ended', ${evidence("ended_by_event_id")})
+               FROM clockgrove.graph_edges AS edge
+              WHERE from_node = 'fixture.dependent' AND valid_from = 8726400500`,
+            database,
+          ),
+        ) as {
+          edgeId: string;
+          recordedFrom: string;
+          recordedTo: string;
+          supersededBy: string;
+          source: Record<string, string>;
+          ended: Record<string, string>;
+        };
+        expect(den.recordedTo).not.toBeNull();
+        expect(den.supersededBy).not.toBeNull();
+        expect(den.source.simulationTime).toBe("8726400500");
+        expect(den.ended.simulationTime).toBe("8899200000");
+        const scope = { tenantId, worldId, timelineId };
+        const walk = (startNodeId: string, edgeTypes: readonly string[], asOf?: bigint) =>
+          traverseWorldGraph(client, world.authorization, scope, {
+            startNodeId,
+            edgeTypes: edgeTypes as never,
+            direction: "out",
+            maxDepth: 1,
+            maxNodes: 256,
+            ...(asOf === undefined ? {} : { asOf }),
+          });
+        expect(await walk("fixture.dependent", ["located-in"], 8_899_199_999n)).toEqual({
+          schemaVersion: 1,
+          nodes: [
+            { nodeId: "fixture.dependent", kind: "actor", depth: 0 },
+            { nodeId: "fixture.den", kind: "object", depth: 1 },
+          ],
+          edges: [
+            {
+              edgeId: den.edgeId,
+              type: "located-in",
+              from: "fixture.dependent",
+              to: "fixture.den",
+              validFrom: "8726400500",
+              validTo: "8899200000",
+              recordedFrom: den.recordedFrom,
+              recordedTo: den.recordedTo,
+              supersededBy: den.supersededBy,
+              accessClass: "public_scene",
+              evidence: [
+                { role: "source", ...den.source },
+                { role: "ended", ...den.ended },
+              ],
+            },
+          ],
+        });
+        // The SQL bound check's copy of the closed edge-type list admits every contract type.
+        await expect(walk("fixture.nowhere", GRAPH_EDGE_TYPES)).rejects.toThrow(
+          GraphNodeNotFoundError,
+        );
+        // A request the SQL bound check refuses (CG029) is a typed refusal, never an untyped error.
+        await expect(walk("fixture.dependent", ["trusts"])).rejects.toEqual(
+          new GraphTraversalRefusedError("graph_edge_type_unknown"),
+        );
+        // An empty edge-type list is a malformed request, answered as the route's decoder answers it.
+        await expect(walk("fixture.dependent", [])).rejects.toEqual(
+          new ContractDecodeError("request.edgeTypes", "edge types required"),
+        );
+        await expect(
+          traverseWorldGraph(client, world.authorization, scope, {
+            startNodeId: "fixture.dependent",
+            edgeTypes: ["located-in"],
+            direction: "sideways" as never,
+            maxDepth: 1,
+            maxNodes: 256,
+          }),
+        ).rejects.toEqual(new ContractDecodeError("request.direction", "out, in or both"));
       } finally {
         await client.close();
       }

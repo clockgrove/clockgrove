@@ -4062,6 +4062,80 @@ END;
 $$;
 ROLLBACK;
 
+-- World graph traversal (0100): the walk reads under the caller's own authority, so it never returns
+-- an edge or node whose access class the ceiling lacks, nor one of another world or tenant; a walk
+-- over its node cap or a request outside the bounds is refused whole.
+BEGIN;
+DO $$
+DECLARE
+  types text[] := ARRAY['parent-of', 'member-of', 'located-in'];
+  wide text := '{"version":1,"allowedCategories":["public_scene","conversation"]}';
+  public_only text := '{"version":1,"allowedCategories":["public_scene"]}';
+  no_public text := '{"version":1,"allowedCategories":["conversation","private_cognition","operator_evidence"]}';
+  walk jsonb;
+  attempt record;
+BEGIN
+  -- Beside the seeded public edge (object-a located-in space-a), the world's system principal projects
+  -- a node and two edges from the seeded conversation-class event.
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', wide);
+  PERFORM clockgrove.project_world_graph('tenant-a', 'world-a', 'timeline-a', '{"nodes":[{"nodeId":"object-secret","kind":"object","eventId":"event-a-private"}],"ops":[{"op":"open","edgeId":"edge-secret","type":"parent-of","from":"object-a","to":"object-secret","eventId":"event-a-private","validFrom":"1"},{"op":"open","edgeId":"edge-hidden","type":"member-of","from":"object-a","to":"space-a","eventId":"event-a-private","validFrom":"1"}]}');
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["public_scene","conversation"]}');
+  INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status) VALUES ('tenant-a', 'world-x', 'ready');
+  INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id) VALUES ('tenant-a', 'world-x', 'timeline-x');
+
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', wide);
+  walk := clockgrove.traverse_world_graph('tenant-a', 'world-a', 'timeline-a', 'object-a', types, 'both', 4, 256, NULL);
+  IF jsonb_path_query_array(walk, '$.edges[*].edgeId') <> '["edge-hidden", "edge-secret", "edge-a"]'::jsonb
+     AND jsonb_path_query_array(walk, '$.edges[*].edgeId') <> '["edge-a", "edge-hidden", "edge-secret"]'::jsonb
+     OR jsonb_path_query_array(walk, '$.nodes[*].nodeId') <> '["object-a", "object-secret", "space-a"]'::jsonb THEN
+    RAISE EXCEPTION 'a ceiling holding both classes walked %', walk;
+  END IF;
+  IF jsonb_path_query_array(walk, '$.edges[*] ? (@.edgeId == "edge-a").evidence[*].eventId') <> '["event-a-public"]'::jsonb THEN
+    RAISE EXCEPTION 'an edge''s evidence path is not its source event: %', walk;
+  END IF;
+
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', public_only);
+  walk := clockgrove.traverse_world_graph('tenant-a', 'world-a', 'timeline-a', 'object-a', types, 'both', 4, 256, NULL);
+  IF jsonb_path_query_array(walk, '$.edges[*].edgeId') <> '["edge-a"]'::jsonb
+     OR jsonb_path_query_array(walk, '$.nodes[*].nodeId') <> '["object-a", "space-a"]'::jsonb THEN
+    RAISE EXCEPTION 'a public_scene ceiling walked an edge or node above it: %', walk;
+  END IF;
+
+  FOR attempt IN SELECT * FROM (VALUES
+    ('a ceiling without the start node''s class', 'tenant-a', 'principal-a', no_public, 'tenant-a', 'world-a', 'timeline-a'),
+    ('another tenant', 'tenant-b', 'principal-b', wide, 'tenant-a', 'world-a', 'timeline-a'),
+    ('another tenant naming its own tenant', 'tenant-b', 'principal-b', wide, 'tenant-b', 'world-a', 'timeline-a'),
+    ('another tenant''s world principal', 'tenant-b', 'system:world:world-b', wide, 'tenant-a', 'world-a', 'timeline-a'),
+    ('another world of the tenant', 'tenant-a', 'principal-a', wide, 'tenant-a', 'world-x', 'timeline-x'),
+    ('another world naming this timeline', 'tenant-a', 'principal-a', wide, 'tenant-a', 'world-x', 'timeline-a')
+  ) AS t (label, tenant, principal, ceiling, walk_tenant, walk_world, walk_timeline) LOOP
+    PERFORM pg_temp.act_as(attempt.tenant, attempt.principal, attempt.ceiling);
+    walk := clockgrove.traverse_world_graph(attempt.walk_tenant, attempt.walk_world, attempt.walk_timeline, 'object-a', types, 'both', 4, 256, NULL);
+    IF walk IS NOT NULL THEN
+      RAISE EXCEPTION 'graph traversal by % read %', attempt.label, walk;
+    END IF;
+  END LOOP;
+
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', wide);
+  BEGIN
+    PERFORM clockgrove.traverse_world_graph('tenant-a', 'world-a', 'timeline-a', 'object-a', types, 'both', 4, 2, NULL);
+    RAISE EXCEPTION 'a walk over its node cap answered' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN SQLSTATE 'CG028' THEN NULL;
+  END;
+  FOR attempt IN SELECT * FROM (VALUES
+    (ARRAY['located-in'], 5, 256), (ARRAY['located-in'], 0, 256), (ARRAY['located-in'], 4, 257),
+    (ARRAY['trusts'], 4, 256), (ARRAY[]::text[], 4, 256)
+  ) AS t (edge_types, depth, cap) LOOP
+    BEGIN
+      PERFORM clockgrove.traverse_world_graph('tenant-a', 'world-a', 'timeline-a', 'object-a', attempt.edge_types, 'both', attempt.depth, attempt.cap, NULL);
+      RAISE EXCEPTION 'a traversal outside the bounds answered: %', attempt USING ERRCODE = 'XX999';
+    EXCEPTION WHEN SQLSTATE 'CG029' THEN NULL;
+    END;
+  END LOOP;
+END;
+$$;
+ROLLBACK;
+
 -- Partition and snapshot cognition (0089) and decision cognition reads (0090): private_cognition rows, readable only under a ceiling
 -- holding that class, insertable only with it and only in the principal's own tenant, never updated
 -- or deleted. Each record is insertable only by the transaction that owns it (0094): a partition

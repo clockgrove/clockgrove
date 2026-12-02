@@ -4,6 +4,8 @@ import {
   CanonicalNodeError,
   DeliveryRefusedError,
   encodeCanonicalNode,
+  GraphNodeNotFoundError,
+  GraphTraversalRefusedError,
   InspectedCommandNotFoundError,
   InspectedEventNotFoundError,
   InspectedScheduleNotFoundError,
@@ -77,6 +79,7 @@ import {
   type FlashbackMarks,
   type FlashbackMarksRequest,
   type FollowDisposition,
+  type GraphTraversal,
   type InfluenceRequest,
   type LivingScene,
   type PrincipalId,
@@ -137,6 +140,11 @@ import {
 } from "./conversations.js";
 import { type DeliveryStores, deliveryConsentCall } from "./delivery-routes.js";
 import type { FlashbackInput } from "./flashback.js";
+import {
+  decodeGraphTraversalInput,
+  GRAPH_ROUTES,
+  type GraphTraversalInput,
+} from "./graph-inspector.js";
 import {
   type CausalEntryInput,
   type CausalEntryView,
@@ -310,6 +318,8 @@ export interface RuntimeOwnerBindings {
   readonly usage?: AuditedPort<UsageQueryRequest, UsagePage>;
   /** The world debugger's journal window and replay (0080), under the inspector's grant and audit. */
   readonly journalPages?: AuditedPort<JournalInput, JournalPage>;
+  /** The world graph's bounded traversal (0100), under the inspector's grant, limit and audit. */
+  readonly graphTraversal?: AuditedPort<GraphTraversalInput, GraphTraversal>;
   /** Registers the caller's signed usage webhook; absent without `USAGE_WEBHOOK_SECRET`. */
   readonly usageWebhooks?: AuditedPort<UsageWebhookRequest, UsageWebhookRegistration>;
   /** Sets a budget of the caller's space (0084); needs `runtime:world-operate`. */
@@ -418,6 +428,11 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   document_not_found: "refused",
   conversation_not_found: "refused",
   inspection_rate_limited: "refused",
+  graph_node_not_found: "refused",
+  graph_depth_exceeded: "refused",
+  graph_node_cap_exceeded: "refused",
+  graph_edge_type_unknown: "refused",
+  graph_deadline_exceeded: "refused",
   stale_epoch: "conflict",
   noop_command_conflict: "conflict",
   world_command_conflict: "conflict",
@@ -613,6 +628,10 @@ export class RuntimeWorker {
     if (request.method === "POST" && url.pathname === "/v1/runtime/journal")
       return this.answer("causal_chain_inspection_answered", (note) =>
         this.journalPage(request, note),
+      );
+    if (request.method === "POST" && (GRAPH_ROUTES as readonly string[]).includes(url.pathname))
+      return this.answer("causal_chain_inspection_answered", (note) =>
+        this.graphTraversal(request, note),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/usage/query")
       return this.answer("causal_chain_inspection_answered", (note) =>
@@ -1940,6 +1959,36 @@ export class RuntimeWorker {
     });
   }
 
+  /**
+   * A world graph traversal: the journal window's grant and audit. A bound over the decided ones is a
+   * typed 422 before anything is read; the statement deadline a typed 503; never a partial answer.
+   */
+  private graphTraversal(request: Request, note: RequestNote): Promise<Response> {
+    return this.audited(request, note, {
+      decode: decodeGraphTraversalInput,
+      invalid: "invalid_inspection_request",
+      port: this.bindings.graphTraversal,
+      grant: INSPECT_GRANT,
+      // No command names this read: its request ID is its own.
+      seed: () => crypto.randomUUID(),
+      ids: (input) => ({ ...input.scope }),
+      answer: (walk) => {
+        note.outcome = "read";
+        return jsonResponse(walk);
+      },
+      refuse: (error) =>
+        error instanceof GraphTraversalRefusedError
+          ? refusal(note, error.code, error.code === "graph_deadline_exceeded" ? 503 : 422)
+          : error instanceof GraphNodeNotFoundError
+            ? refusal(note, "graph_node_not_found", 404)
+            : error instanceof InspectorRateLimitedError
+              ? refusal(note, "inspection_rate_limited", 429)
+              : undefined,
+      unavailable: "inspector_unavailable",
+      failed: ["inspection_failed", "causal_chain_inspection_failed"],
+    });
+  }
+
   /** The runtime-state view: the causal chain's grant, codes and audit, and 404 for no partition. */
   private runtimeState(request: Request, note: RequestNote): Promise<Response> {
     return this.audited(request, note, {
@@ -2015,8 +2064,9 @@ export class RuntimeWorker {
       let input: I;
       try {
         input = route.decode(await request.json());
-      } catch {
-        return refusal(note, route.invalid, 400);
+      } catch (error) {
+        // A well-formed request over a bound has its own typed refusal; any other is invalid.
+        return route.refuse(error) ?? refusal(note, route.invalid, 400);
       }
       note.ids = route.ids(input);
       const port = route.port;

@@ -49,7 +49,9 @@ export type InspectorAccess = {
         | "usage-budget"
         | "usage-admission-hook"
         | "world-mode"
-        | "world-offer";
+        | "world-offer"
+        /** A world graph traversal (0100) names its start node. */
+        | "world-graph";
       readonly commandId?: undefined;
       readonly entryId: string;
     }

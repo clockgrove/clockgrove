@@ -127,3 +127,59 @@ export const GRAPH_PROJECTED_EVENT_TYPES: readonly string[] = Object.freeze([
 export const GRAPH_TRAVERSAL_MAX_DEPTH = 4;
 export const GRAPH_TRAVERSAL_MAX_NODES = 256;
 export const GRAPH_TRAVERSAL_DEADLINE_MS = 2_000;
+
+export const GRAPH_TRAVERSAL_DIRECTIONS = ["out", "in", "both"] as const;
+
+/** `out` follows edges from a reached node, `in` edges to it, `both` either. */
+export type GraphTraversalDirection = (typeof GRAPH_TRAVERSAL_DIRECTIONS)[number];
+
+/** The typed refusals of a traversal over a bound: never a partial answer. */
+export const GRAPH_TRAVERSAL_REFUSALS = [
+  "graph_depth_exceeded",
+  "graph_node_cap_exceeded",
+  "graph_edge_type_unknown",
+  "graph_deadline_exceeded",
+] as const;
+
+export type GraphTraversalRefusal = (typeof GRAPH_TRAVERSAL_REFUSALS)[number];
+
+/** One event of an edge's evidence path: the event that opened the edge, then the one that ended it. */
+export interface GraphEvidenceStep {
+  readonly role: "source" | "ended";
+  readonly eventId: string;
+  readonly eventType: string;
+  /** Decimal simulation time. */
+  readonly simulationTime: string;
+  readonly recordedAt: string;
+  /** The command that committed the event: the causal chain's entry. */
+  readonly commandId: string;
+}
+
+export interface GraphTraversalEdge {
+  readonly edgeId: string;
+  readonly type: GraphEdgeType;
+  readonly from: string;
+  readonly to: string;
+  /** Decimal simulation times; `validTo` is null while the fact holds. */
+  readonly validFrom: string;
+  readonly validTo: string | null;
+  readonly recordedFrom: string;
+  readonly recordedTo: string | null;
+  readonly supersededBy: string | null;
+  readonly accessClass: string;
+  readonly evidence: readonly GraphEvidenceStep[];
+}
+
+export interface GraphTraversalNode {
+  readonly nodeId: string;
+  readonly kind: GraphNodeKind;
+  /** The fewest edges from the start node. */
+  readonly depth: number;
+}
+
+/** `POST /v1/runtime/graph/traverse`'s answer: every node reached and every edge walked. */
+export interface GraphTraversal {
+  readonly schemaVersion: 1;
+  readonly nodes: readonly GraphTraversalNode[];
+  readonly edges: readonly GraphTraversalEdge[];
+}

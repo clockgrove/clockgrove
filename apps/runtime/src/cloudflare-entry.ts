@@ -113,6 +113,7 @@ import type { ConversationStores, TurnOwners } from "./conversations.js";
 import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
+import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import {
   HyperdrivePostgreSqlClient,
   withHyperdrivePostgreSqlClient,
@@ -590,6 +591,21 @@ export function composeJournalInspector(
     inspect: (input, context) => inspector((journal) => journal.inspect(input, context)),
     deny: (input, principalId, denial) =>
       inspector((journal) => journal.deny(input, principalId, denial)),
+  };
+}
+
+/** The world graph's bounded traversal (0100); reads only the graph and the events it cites. */
+export function composeGraphInspector(
+  env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
+): RuntimeOwnerBindings["graphTraversal"] {
+  const inspector = <T>(operation: (inspector: PostgreSqlGraphInspector) => Promise<T>) =>
+    withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+      operation(new PostgreSqlGraphInspector(client)),
+    );
+  return {
+    inspect: (input, context) => inspector((graph) => graph.inspect(input, context)),
+    deny: (input, principalId, denial) =>
+      inspector((graph) => graph.deny(input, principalId, denial)),
   };
 }
 
@@ -1620,6 +1636,7 @@ export default {
     const runs = composeRunInspector(env);
     const usage = composeUsageInspector(env);
     const journalPages = composeJournalInspector(env);
+    const graphTraversal = composeGraphInspector(env);
     const usageWebhooks = composeUsageWebhooks(env);
     const usageBudgets = composeUsageBudgets(env);
     const usageAdmissionHooks = composeUsageAdmissionHooks(env);
@@ -1688,6 +1705,7 @@ export default {
         ...(runs === undefined ? {} : { runs }),
         ...(usage === undefined ? {} : { usage }),
         ...(journalPages === undefined ? {} : { journalPages }),
+        ...(graphTraversal === undefined ? {} : { graphTraversal }),
         ...(usageWebhooks === undefined ? {} : { usageWebhooks }),
         ...(usageBudgets === undefined ? {} : { usageBudgets }),
         ...(usageAdmissionHooks === undefined ? {} : { usageAdmissionHooks }),

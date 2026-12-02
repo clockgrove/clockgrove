@@ -972,6 +972,15 @@ per-world advisory lock. Branch rows that fixtures insert without a parent are l
 barrier, the manifest and the refusals are in the [timelines protocol](../protocols/timelines.md); the
 database attack suite covers the manifest's readers and writers and the branch rules.
 
+## World graph
+
+Migration `0097_world_graph.sql` adds `clockgrove.graph_nodes`, `clockgrove.graph_edges` and
+`clockgrove.graph_evidence`, written only by a world's system principal. Migration
+`0100_world_graph_reads.sql` adds the bounded traversal `clockgrove.traverse_world_graph`, a SECURITY
+INVOKER read under the caller's ceiling that refuses a walk over its node cap (`CG028`) or outside the
+decided bounds (`CG029`). It also adds the inspector access subject `world-graph`. See the
+[world graph protocol](../protocols/world-graph.md).
+
 ## Fixture policy and exact commands
 
 The base at `2666b16efcd62c6161079cda04248ffca959d7ef` had no supported prior-release database
