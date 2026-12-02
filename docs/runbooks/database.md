@@ -14,7 +14,7 @@ Before 1.0 a schema change edits the baseline in place, in the file that owns th
 preserves earlier schemas or stored data: there are no migrations, backfills, upcasters or
 compatibility tests. A deployed database is recreated from the baseline; `pnpm db:migrate` refuses a
 database that already holds the `clockgrove` schema. `pnpm check` (`scripts/check-boundaries.mjs`)
-refuses, naming it, any file in a migrations directory under `db/`.
+refuses, naming it, any file under `db/migrations/`.
 
 ## Local prerequisites and isolation
 

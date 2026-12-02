@@ -133,7 +133,8 @@ The deploy withholds command output that may hold secrets. What it does print na
 | `OpenTofu <stage> apply failed; <summary> at <resource> (codes …): <provider message>` | The provider refused that resource | Read the message; a 403 or Cloudflare code 10000 is a token permission (step 4) |
 | `… at neon_project.world[0] …: … not permitted on this account` | A setting the Neon plan doesn't allow | Step 6 |
 | `Cloudflare account workers.dev subdomain unavailable …` | The account has no workers.dev subdomain | Step 3a |
-| `database migrations` fails with `available pgvector extension must be exactly one of …; found <version>` | Neon ships a pgvector version the migrations don't accept yet | Check Neon's extension list, then add the version to `supportedPgvectorVersions` in `scripts/database/lib.mjs` |
+| `database migrations` fails with `available pgvector extension must be exactly one of …; found <version>` | Neon ships a pgvector version the baseline doesn't accept yet |
+| `database migrations` fails with `the database already holds the clockgrove schema; …` | The environment was deployed before. Before 1.0 a deployed database is recreated from the baseline, never changed in place ([database runbook](database.md)), so a second deploy stops at this phase; nothing in the database was changed by it | Delete the environment's Neon database in the Neon console (its data is not kept), then dispatch the deploy again: the provision apply recreates the database and this phase creates the schema | Check Neon's extension list, then add the version to `supportedPgvectorVersions` in `scripts/database/lib.mjs` |
 | The release run finds no candidate: no main commit has a successful main Quality run | A main Quality run hasn't finished yet | Wait for the newest main run; pushes to main never cancel it |
 
 ## W0-009 protected deployment and recovery
@@ -293,10 +294,9 @@ or cancelled. Before dispatching another deploy, check the exact environment and
   commit; do not infer rollback from the timeout. The next deploy reapplies role normalization
   and verifies isolation before publication.
 - **`database migrations`:** check for a surviving migration session, active query and held
-  locks, then inspect the migration ledger and schema on the owned database to establish which
-  migrations committed. Compare them with the candidate's migration files. Resolve any
-  incomplete operation before rerunning; do not delete canonical history or assume the entire
-  migration command rolled back.
+  locks. The baseline applies in one transaction, but a lost response can follow a commit: check
+  whether the `clockgrove` schema exists. If it does, the next deploy refuses it, and the database
+  is recreated as in the `already holds the clockgrove schema` row above.
 - **`Wrangler secret publication`:** inspect the environment's named Worker and its versions and
   deployments in Cloudflare to determine whether the secret update created or activated a
   version. Check required secret binding names without printing values. Secret publication may
@@ -312,9 +312,9 @@ Neither publication timeout counts as published or authorizes routing or success
 Retain the unknown evidence; a later inspection does not turn this run into a passed deploy.
 
 A `database migrations` phase that exits non-zero, without a timeout, is also `unknown`, and so is
-the deployment: the migrations apply one file at a time, so earlier files may have committed
-before the one that failed. Inspect the migration ledger and schema as above before dispatching
-again. An apply or publication that exits non-zero is `unknown` in the same way.
+the deployment. The baseline applies in one transaction, so a failure leaves no schema behind; the
+refusal of an existing schema changes nothing. Read the first error line in the log, which names
+why it stopped, before dispatching again. An apply or publication that exits non-zero is `unknown` in the same way.
 
 ### Database roles
 

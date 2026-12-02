@@ -305,8 +305,8 @@ PostgreSQL under the caller's own authority. `operational` values carry `observe
 - **Redaction.** World-reactions dispatches are `public_scene`. Under a ceiling without it,
   `worldReactions` is `redacted: true` with `unconsumed: null` and no rows, so a hidden backlog never
   reads as an empty one; row-level security hides them anyway.
-- **Cost.** The unconsumed list reads through the partial index `event_dispatches_unconsumed_world_reactions`
-  (0031), which holds only rows not yet consumed, so the read does not grow with the world's history.
+- **Cost.** The unconsumed list reads through the partial index `event_dispatches_unconsumed_world_reactions`,
+  which holds only rows not yet consumed, so the read does not grow with the world's history.
   Each dispatch insert adds one entry to it in the command transaction, and its consumption removes it.
 
 ### Runtime operator actions
@@ -339,7 +339,7 @@ defines no other operator grant.
   scope's or tenant's, or hidden by the ceiling), 409 as above, 429 `runtime_action_rate_limited`, 500
   `runtime_action_failed`, 503 `runtime_action_unavailable` (also while PostgreSQL is unreachable).
 - **Audit.** Every authenticated, decodable action writes one immutable row to
-  `clockgrove.runtime_operator_actions` (0031): tenant, principal, world, timeline, space, action,
+  `clockgrove.runtime_operator_actions`: tenant, principal, world, timeline, space, action,
   message ID, time, and `allow` with the outcome (`repaired`, `replayed`, `not-found`, `not-failed`,
   `not-published`, or `failed` for a server failure) or `deny` with the authorization reason. The row
   commits in the same transaction as the repair, and before the replay's send, which a failed send
@@ -422,10 +422,7 @@ durable schedule deadlines, so cap and delivery lateness do not introduce physic
 The earliest non-null declared world-process cursor is also a durable deadline. PostgreSQL stores
 `next_process_due_at` as a derived column maintained from the canonical state document by a database
 trigger, so birth, committed advances and other state updates keep it current without a separate write.
-Expansion adds the nullable hint and trigger first. The migration runner then completes and verifies
-a bounded, checkpointed backfill before returning; deploy the deadline readers only after it succeeds.
-A failed or interrupted backfill must be resumed through the same migration runner before switching
-readers. Full-row inserts may include the hint; the trigger overwrites it from the document. Due-work,
+Full-row inserts may include the hint; the trigger overwrites it from the document. Due-work,
 clock-owner and runtime-operation reads choose the earlier process or indexed actor-schedule deadline;
 actorless worlds can therefore wake, and a process can wake before the next actor decision. The
 ordinary autonomous clock authority admits the advance, while the native kernel attributes each
