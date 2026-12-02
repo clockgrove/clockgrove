@@ -25,8 +25,9 @@ const WITHHELD: DecisionCognitionView = Object.freeze({ version: 1, status: "wit
  * revisions it read back to the perceptions and world events behind them. It is checked and audited
  * as the causal inspector is: `runtime:world-inspect` and membership of the scope, else 403 and a
  * `deny` row; then one admission under the inspector rate limit and one `allow` row, subject
- * `decision-cognition`. Without `private_cognition` in the ceiling it answers `withheld` and reads
- * nothing. It only reads.
+ * `decision-cognition`. Without `private_cognition` in the ceiling it answers `withheld`, reads
+ * nothing and records the reason `withheld`, so a refused disclosure is told apart from a served
+ * chain. It only reads.
  */
 export class PostgreSqlDecisionCognitionInspector {
   private readonly audit: PostgreSqlInspectorAudit;
@@ -50,15 +51,17 @@ export class PostgreSqlDecisionCognitionInspector {
     await this.audit.admit(authorization);
     let reasonCode: InspectorAccess["reasonCode"] = "failed";
     try {
-      const view = authorization.privacyCeiling.allowedCategories.includes("private_cognition")
-        ? await this.reader.page(
-            authorization,
-            input.scope,
-            input.commandId,
-            input.draftIndex,
-            input.page,
-          )
-        : WITHHELD;
+      if (!authorization.privacyCeiling.allowedCategories.includes("private_cognition")) {
+        reasonCode = "withheld";
+        return WITHHELD;
+      }
+      const view = await this.reader.page(
+        authorization,
+        input.scope,
+        input.commandId,
+        input.draftIndex,
+        input.page,
+      );
       reasonCode = "served";
       return view;
     } catch (error) {

@@ -9,6 +9,8 @@ export type InspectorAccessReason =
   | "served"
   | "not-found"
   | "failed"
+  /** A decision-cognition access whose ceiling lacks `private_cognition` (0101): nothing was read. */
+  | "withheld"
   | "world-participation-absent"
   | "runtime-grant-missing"
   | "authority-mismatch";

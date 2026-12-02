@@ -451,9 +451,11 @@ before 0094 are kept as they are, their new columns null; no row is rewritten.
 
 Migration `0101_decision_cognition_audit.sql` (Issue 499) adds the inspector audit subject
 `decision-cognition` to `inspector_accesses`: one row per `POST /v1/runtime/decision-cognition`
-access, its `entry_id` the JSON `[commandId, draftIndex]` of the decision it read. It only widens the
-two subject checks; every earlier subject and row stays valid, and the 90-day retention of 0023
-covers the new rows.
+access, its `entry_id` the JSON `[commandId, draftIndex]` of the decision it read. An access without
+`private_cognition` in its ceiling is answered `withheld` and recorded `allow` with the new reason
+`withheld`, so a withheld access is told apart from a served chain. It only widens the two subject
+checks and the reason check; every earlier subject, reason and row stays valid, and the 90-day
+retention of 0023 covers the new rows.
 
 `partition_states.document_version` moves to 2: the document holds the world state, the named random
 state and the hash of the schedule queue, so a reader that rebuilds the queue from the pending rows
