@@ -397,7 +397,10 @@ output-grant refusals retain the existing deploy codes. Pending human review is
 accepted by `validate`; `check` and shipping retain the manifest's human review gate and the
 golden's approver rule (a listed person, or an agent under a recorded delegation).
 The inspector has a 60-second local process deadline so malformed media cannot
-hold the synchronous validation hook indefinitely.
+hold the synchronous validation hook indefinitely. The package's own tests inspect
+their GLBs in-process instead (`inspectModelInProcess` in `src/model.ts`), with no
+deadline and a cache kept for the life of the process; the package index does not
+export it.
 
 Optional `output.levels` declares ordered triangle counts, either embedded entries
 `{"triangles": 59847}` or separate-file entries with `path` and `sha256` as well.

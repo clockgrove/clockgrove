@@ -23,12 +23,17 @@ export interface ModelFacts {
   imageUris?: readonly string[];
 }
 
-/** Facts or refusals `inspectModelInProcess` found, by the GLB's SHA-256. */
+/**
+ * Facts or refusals `inspectModelInProcess` found, by the GLB's SHA-256. Nothing bounds or clears
+ * it: one entry per distinct GLB for the life of the process, which is why that function is for
+ * short-lived test processes and is not exported from the package index.
+ */
 const inspected = new Map<string, ModelFacts | Error>();
 
 /**
- * Inspects a GLB in this process and keeps the result, so a later `inspectModel` of the same bytes
- * (by `validateModel` or the CLI) reuses it rather than starting a child process.
+ * For tests: inspects a GLB in this process and keeps the result, so a later `inspectModel` of the
+ * same bytes (by `validateModel` or the CLI) reuses it rather than starting a child process. Unlike
+ * `inspectModel`'s child, it has no 60-second deadline, and its results are never evicted.
  */
 export async function inspectModelInProcess(bytes: Uint8Array): Promise<ModelFacts> {
   const key = sha256Hex(bytes);

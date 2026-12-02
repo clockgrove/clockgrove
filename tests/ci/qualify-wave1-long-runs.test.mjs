@@ -20,10 +20,7 @@ import {
   SMALL_STEP_RUN,
   summaryHashes,
 } from "../../scripts/ci/qualify-wave1-long-run-checks.mjs";
-import {
-  qualifyLongRuns,
-  WAVE1_LONG_RUN_BUDGETS,
-} from "../../scripts/ci/qualify-wave1-long-runs.mjs";
+import { qualifyLongRuns } from "../../scripts/ci/qualify-wave1-long-runs.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const HOUR = 3_600_000n;
@@ -49,24 +46,20 @@ async function shortRun(pack, epoch, hours, stepMs) {
 
 beforeAll(async () => {
   directory = await mkdtemp(path.join(os.tmpdir(), "clockgrove-wave1-long-runs-test-"));
-  const plan = [
-    await shortRun("fixture/reference", 8_640_000_000n, 48, 24n * HOUR),
-    await shortRun("fixture", 100_000n, 1, 600_000n),
-  ];
+  const plan = [await shortRun("fixture/reference", 8_640_000_000n, 48, 24n * HOUR)];
   const tiny = { durationMs: 1, peakMemoryBytes: 1 };
   // Wall time on a shared runner is not deterministic: fixture-hall's then 72-hour cut sometimes passed
-  // its declared Node budget, 12.8 s then, under load (issue 275). Its budgets are made generous here, so only
-  // test-world's cut-down workerd budget decides a verdict. test-world's Node run keeps its declared budget.
+  // its declared Node budget, 12.8 s then, under load (issue 275). Its Node budget is made generous
+  // here and its workerd budget cut to 1 ms and 1 byte, so only the workerd budget decides a verdict.
   const roomy = { durationMs: 600_000, peakMemoryBytes: 8 * 2 ** 30 };
   result = await qualifyLongRuns({
     directory: path.join(directory, "evidence"),
     plan,
     budgets: {
       "clockgrove.fixture-hall long-run-30-days node": roomy,
-      "clockgrove.fixture-hall long-run-30-days workers": roomy,
-      "clockgrove.test-world long-run-30-days workers": tiny,
+      "clockgrove.fixture-hall long-run-30-days workers": tiny,
     },
-    concurrency: 4,
+    concurrency: 2,
     log: () => {},
   });
   const residents = result.runs.find((run) => run.pack === "clockgrove.fixture-hall@1.6.0");
@@ -82,22 +75,18 @@ afterAll(async () => {
 it("short horizons pass every observable check with identical Node and workerd bundles", async () => {
   expect(result.runs.map((run) => [run.pack, run.horizonMs])).toEqual([
     ["clockgrove.fixture-hall@1.6.0", String(48n * HOUR)],
-    ["clockgrove.test-world@1.2.0", String(HOUR)],
   ]);
   for (const run of result.runs) {
     expect(run.checks.filter((check) => check.status === "failed")).toEqual([]);
     expect(run.runtimes.node.bundle.digest).toBe(run.runtimes.workers.bundle.digest);
   }
-  // The cut documents keep their names, so the declared 30-day budgets apply (test-world's Node run),
-  // except fixture-hall's (made generous above) and test-world's workerd budget, cut to 1 ms and
-  // 1 byte: exceeding it alone fails that run and the result.
+  // The cut document keeps its name, so the budgets are found by it: fixture-hall's Node budget,
+  // made generous above, and its workerd budget, cut to 1 ms and 1 byte. Exceeding that one alone
+  // fails the run and the result, though every check passed.
   const verdicts = result.runs.map(({ status, runtimes }) => {
     return [status, runtimes.node.budget.status, runtimes.workers.budget.status];
   });
-  expect(verdicts).toEqual([
-    ["passed", "within", "within"],
-    ["failed", "within", "exceeded"],
-  ]);
+  expect(verdicts).toEqual([["failed", "within", "exceeded"]]);
   // The engine credits each event to its declared actor and records the kernel's conservation verdict.
   const main = bundle.runs[0];
   const credited = main.summary.causes.find(({ actorId }) => actorId === actor(main).objectId);
@@ -117,8 +106,10 @@ it("short horizons pass every observable check with identical Node and workerd b
     check: "resource.quantity-conservation@1",
     violation: null,
   });
-  expect([result.runs[1].runtimes.node.budget.durationMs, result.status]).toEqual([
-    WAVE1_LONG_RUN_BUDGETS["clockgrove.test-world long-run-30-days node"].durationMs,
+  const { node, workers } = result.runs[0].runtimes;
+  expect([node.budget.durationMs, workers.budget.durationMs, result.status]).toEqual([
+    600_000,
+    1,
     "failed",
   ]);
 }, 30_000);

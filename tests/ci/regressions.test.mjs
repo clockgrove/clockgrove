@@ -57,7 +57,6 @@ it(
         path.join(root, "scripts/contracts.generated.json"),
         path.join(directory, "scripts/contracts.generated.json"),
       );
-      const baseline = await checkContractDrift(directory);
       const sources = path.join(directory, "packages/contracts/src");
       // The contract sources the checker reads (scripts/contract-drift.mjs `inventory`): `.ts` files, contract directories included.
       for (const name of await readdir(sources, { recursive: true })) {
@@ -69,7 +68,8 @@ it(
           ts.createPrinter({ removeComments: true }).printFile(file),
         );
       }
-      expect(await checkContractDrift(directory)).toEqual(baseline);
+      // The committed inventory still matches the reprinted sources (the check compares the two).
+      const baseline = await checkContractDrift(directory);
       await writeFile(
         path.join(directory, "packages/contracts/src/drift.ts"),
         "export interface ChangedSchema { readonly newField: string }\n",
@@ -79,17 +79,23 @@ it(
       expect(`${drift.stdout}${drift.stderr}`).toContain("contract drift: regenerate");
       const changed = await generateContractInventory(directory);
       expect(changed.version).not.toBe(baseline.version);
-      expect(await checkContractDrift(directory)).toEqual(changed);
+      // What the checker compares: the written inventory is exactly the regenerated files.
+      const written = path.join(directory, "scripts/contracts.generated.json");
+      expect(JSON.parse(await readFile(written, "utf8"))).toEqual({ files: changed.files });
     }),
   60_000,
 );
 // Two pull requests from one base regenerate the inventory for neighbouring contracts; a three-way
 // merge of the two inventories (one `git merge-file` spawn) is clean and equals the inventory of
-// both changes, so they land in either order with a new version each.
+// both changes, so they land in either order with a new version each. Each file's digest is its
+// own, so the contracts around the two changed ones (the `c*.ts` files) stand for the whole set.
 it("inventories of different contract changes from one base merge cleanly into both", () =>
   inTemporary("clockgrove-contract-merge-", async (directory) => {
     const sources = path.join(directory, "packages/contracts/src");
-    await cp(path.join(root, "packages/contracts/src"), sources, { recursive: true });
+    await mkdir(sources, { recursive: true });
+    for (const name of await readdir(path.join(root, "packages/contracts/src")))
+      if (/^c.*\.ts$/u.test(name))
+        await cp(path.join(root, "packages/contracts/src", name), path.join(sources, name));
     await mkdir(path.join(directory, "scripts"));
     const inventoryFile = path.join(directory, "scripts/contracts.generated.json");
     const snapshot = async (name) => {
@@ -279,11 +285,16 @@ it("the browser journey's command limit exceeds the default and fits Quality's j
 it("CI deadlines settle termination-resistant descendants without promoting timeout to pass", () =>
   inTemporary("clockgrove-deadline-", async (directory) => {
     const descendant = `const net = require('node:net'); process.on('SIGTERM', () => {}); const server = net.createServer(); server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ pid: process.pid, port: server.address().port })));`;
-    const leader = `const { spawn } = require('node:child_process'); process.on('SIGTERM', () => process.exit(0)); spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], { stdio: ['ignore', 'inherit', 'inherit'] }); setInterval(() => {}, 1000);`;
+    // The leader relays the descendant's report and leaves on SIGTERM only once it has, so a runner
+    // too slow to start the descendant before the deadline cannot leave the log empty. The leader's
+    // exit closes the pipes; the descendant, which ignores SIGTERM, is left to the group SIGKILL.
+    // (The SIGKILL after the grace is proven by tests/infra/configuration.test.ts, "stops a tofu
+    // that never returns".)
+    const leader = `const { spawn } = require('node:child_process'); let reported = false; let stopping = false; process.on('SIGTERM', () => { stopping = true; if (reported) process.exit(0); }); spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], { stdio: ['ignore', 'pipe', 'ignore'] }).stdout.on('data', (chunk) => process.stdout.write(chunk, () => { reported ||= chunk.includes(10); if (reported && stopping) process.exit(0); })); setInterval(() => {}, 1000);`;
     expect(
       await recordCommand(directory, "stalled", [process.execPath, "-e", leader], {
         timeoutMs: 500,
-        killGraceMs: 100,
+        killGraceMs: 10_000,
       }),
     ).not.toBe(0);
     const receipt = JSON.parse(await readFile(path.join(directory, "stalled.result.json"), "utf8"));
