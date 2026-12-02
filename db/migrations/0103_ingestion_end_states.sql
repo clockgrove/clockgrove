@@ -212,7 +212,8 @@ ALTER TABLE clockgrove.ingestion_events
     'policy_validated', 'artifact_stored', 'available', 'failed'));
 
 -- 0102's guard, with the end edges: a request whose artifact is deleted may be moved to `deleted`
--- from artifact_stored or failed too, and every end must be the one ingestion_due_end names.
+-- from artifact_stored or failed too, and every end must be the one ingestion_due_end names; and a
+-- move to artifact_stored may not cite a tombstoned artifact.
 CREATE OR REPLACE FUNCTION clockgrove.guard_ingestion_request() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -251,6 +252,18 @@ BEGIN
   IF NEW.state = 'policy_validated'
      AND clockgrove.ingestion_policy_refusal(NEW.tenant_id, NEW.request_id) IS NOT NULL THEN
     RAISE EXCEPTION 'ingestion request policy refused' USING ERRCODE = '42501';
+  END IF;
+  -- A store step reads an artifact for reuse before this move commits, while its request still cites
+  -- nothing, so tombstone_ingestion_artifact cannot see it as live. The move takes that function's
+  -- lock and refuses a tombstoned artifact: the step retries and stores the next generation. Each
+  -- statement of this (volatile) trigger reads afresh, so a tombstone committed while it waited is seen.
+  IF NEW.state = 'artifact_stored' AND NEW.artifact_id IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+      'clockgrove.artifact-tombstone:' || NEW.tenant_id || ':' || NEW.artifact_id, 0));
+    IF EXISTS (SELECT 1 FROM clockgrove.artifact_tombstones AS x
+                WHERE x.tenant_id = NEW.tenant_id AND x.artifact_id = NEW.artifact_id) THEN
+      RAISE EXCEPTION 'ingestion artifact % is tombstoned', NEW.artifact_id USING ERRCODE = 'CG006';
+    END IF;
   END IF;
   IF NEW.state IN ('superseded', 'retired', 'deleted')
      AND clockgrove.ingestion_end_due(NEW.tenant_id, NEW.request_id) IS DISTINCT FROM NEW.state THEN

@@ -879,6 +879,53 @@ it("deletes a requester's source: every request citing its artifact ends deleted
   expect(Buffer.from((await readArtifact(again, `${base}:2`)).bytes).toString()).toBe(text);
 }, 60_000);
 
+it("stores the next generation when the artifact a store step read for reuse is tombstoned before its move", async () => {
+  const text = "pi source";
+  const base = artifactIdOf(text);
+  const first = requestIdOf(text, "pi-1");
+  const second = requestIdOf(text, "pi-2");
+  await post(body(text, "pi-1"));
+  starter = async () => undefined;
+  try {
+    await post(body(text, "pi-2"));
+  } finally {
+    starter = realRun;
+  }
+  const envelope = started!;
+  expect(await row(second)).toBe("requested - - -");
+  // The store step reads the stored artifact for reuse; before its move commits, the first source is
+  // deleted, its artifact tombstoned and its bytes erased.
+  let reads = 0;
+  const deletedAfterRead: Wrap = (ports) => ({
+    ...ports,
+    artifacts: new Proxy(ports.artifacts, {
+      get: (target, name) => {
+        const method = (Reflect.get(target, name) as (...args: unknown[]) => unknown).bind(target);
+        if (name !== "get") return method;
+        return async (...args: unknown[]) => {
+          const result = await method(...args);
+          reads += 1;
+          if (reads === 1) {
+            expect(await remove(first)).toEqual({
+              status: 202,
+              body: { requestId: first, state: "available" },
+            });
+          }
+          return result;
+        };
+      },
+    }),
+  });
+  expect(await run(envelope, deletedAfterRead)).toBe("available");
+  expect(await row(first)).toBe(`deleted - - ${base}`);
+  expect(await tombstones(base)).toBe(`1 ${SYSTEM}`);
+  expect(await inBucket(base)).toBe(false);
+  // The move citing the tombstoned artifact was refused; the retry stored the next generation.
+  expect(await row(second)).toBe(`available - - ${base}:2`);
+  expect(await events(second)).toBe(AVAILABLE_EVENTS);
+  expect(Buffer.from((await readArtifact(second, `${base}:2`)).bytes).toString()).toBe(text);
+}, 60_000);
+
 it("supersedes an older source under the same key, and retires an ephemeral source after 30 days", async () => {
   const supersede = { refresh: "supersede" };
   const older = requestIdOf("nu one", "nu");

@@ -227,9 +227,12 @@ export interface IngestionWorkflowBinding {
 }
 
 /**
- * Starts the request's Workflow, or restarts it when its instance already ended: errored, terminated,
- * or complete while the request it ran is still open (a caller asks only for an open request). A run
- * in progress is left alone. `createBatch` skips an ID that already exists.
+ * Starts the request's Workflow, or restarts it when its instance already ended: errored, terminated
+ * or complete, whatever the request's state. Callers ask for open requests (the ingestion route, the
+ * stalled-request sweep) and also for `available`, `failed` and ended ones (the deletion route on
+ * every order and its repeats, the due-end sweep of `reconcileOpenIngestion`), whose run settles the
+ * end that is due; so never restrict a restart to open requests. A run in progress is left alone.
+ * `createBatch` skips an ID that already exists.
  */
 export async function startIngestionWorkflow(
   binding: IngestionWorkflowBinding,
