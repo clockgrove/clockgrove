@@ -213,6 +213,12 @@ export type IngestionTransition =
       readonly from: "requested" | "policy_validated" | "artifact_stored";
       readonly to: "failed";
       readonly step: IngestionStep;
+      /**
+       * A failed store step's derived artifact ID: recorded when an artifact row holds it (its put
+       * committed but the `artifact_stored` transition never did), so the request cites the stored
+       * copy and deleting the source can reach it.
+       */
+      readonly artifactId?: ArtifactId;
     };
 
 export interface NewIngestionRequest
@@ -239,6 +245,14 @@ export class IngestionRequestRefusedError extends Error {
   constructor(readonly requestId: string) {
     super("ingestion request refused");
     this.name = "IngestionRequestRefusedError";
+  }
+}
+
+/** The world already holds 1,000 open or live requests: nothing was recorded. */
+export class IngestionSourceLimitError extends Error {
+  constructor(readonly requestId: string) {
+    super("ingestion world source limit reached");
+    this.name = "IngestionSourceLimitError";
   }
 }
 
@@ -364,13 +378,7 @@ async function storeSource(
   const bytes = await ports.store.stagedSource(authorization, envelope);
   if (bytes === undefined)
     throw new Error(`ingestion request ${record.requestId} has no staged source`);
-  const artifactId = await ingestionArtifactId({
-    sourceSha256Hex: record.sourceSha256,
-    worldId: record.worldId,
-    timelineId: record.timelineId,
-    spaceId: record.spaceId,
-    privacyClass: record.privacyClass,
-  });
+  const artifactId = await requestArtifactId(record);
   const locator = {
     tenantId: record.tenantId,
     worldId: record.worldId,
@@ -399,6 +407,16 @@ async function storeSource(
   return ref.artifactId;
 }
 
+function requestArtifactId(record: IngestionRequestRecord): Promise<ArtifactId> {
+  return ingestionArtifactId({
+    sourceSha256Hex: record.sourceSha256,
+    worldId: record.worldId,
+    timelineId: record.timelineId,
+    spaceId: record.spaceId,
+    privacyClass: record.privacyClass,
+  });
+}
+
 function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
   return left.length === right.length && left.every((byte, index) => byte === right[index]);
 }
@@ -417,7 +435,13 @@ export async function failIngestion(
   const record = await readRequest(envelope, ports);
   const from = STEP_STATE[step];
   if (record.state !== from) return record.state;
-  await ports.store.transition(authorization, envelope, { from, to: "failed", step });
+  await ports.store.transition(
+    authorization,
+    envelope,
+    step === "store"
+      ? { from, to: "failed", step, artifactId: await requestArtifactId(record) }
+      : { from, to: "failed", step },
+  );
   return (await readRequest(envelope, ports)).state;
 }
 

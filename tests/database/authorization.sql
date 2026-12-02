@@ -4843,10 +4843,10 @@ END;
 $$;
 ROLLBACK;
 
--- The cap of 1,000 live sources per world (issue decision). With 1,000 requests of world-a live, the
--- 1,001st is refused `world_source_limit_reached` by the policy, and a validation written past the
--- policy step (a race the step's read lost) is refused by the guard's own check under the world's
--- lock. Only live requests count: one ending `failed` frees a place.
+-- The cap of 1,000 sources per world (issue decision), counted from each request's insert: with
+-- 1,000 requests of world-a open or live, the 1,001st insert is refused `CG028`, so requests waiting
+-- for their Workflow (each staging its bytes) cannot pile up past the limit. Only open and live
+-- requests count: one ending `failed` frees a place.
 BEGIN;
 DO $$
 DECLARE
@@ -4862,37 +4862,35 @@ BEGIN
     authority_mode, target_space_ids, retention, refresh, client_request_key, request_hash, state,
     staged_source, command_id, authority_decision_id)
   SELECT 'tenant-a', 'world-a', 'timeline-a', 'space-a', 'partition-a',
-    CASE WHEN n = 1001 THEN last ELSE 'ingestion:' || lpad(to_hex(n), 64, '0') END, 'principal-a',
+    'ingestion:' || lpad(to_hex(n), 64, '0'), 'principal-a',
     encode(sha256(convert_to('source', 'UTF8')), 'hex'), 'text/plain', 6, 'conversation',
     'unverified-artifact', ARRAY['space-a'], 'durable', 'none', 'key-' || n, repeat('e', 64),
     'requested', convert_to('source', 'UTF8'), 'cmd-bulk', 'authority:cmd-bulk'
-    FROM generate_series(1, 1001) AS n;
+    FROM generate_series(1, 1000) AS n;
+  PERFORM pg_temp.ingestion_refused('the 1,001st request inserted while 1,000 wait',
+    pg_temp.ingestion_request_sql(last, 'cmd-bulk'), 'CG028');
 
   PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
   PERFORM pg_temp.ingestion_decide('cmd-bulk-move');
   UPDATE clockgrove.ingestion_requests
      SET state = 'policy_validated', command_id = 'cmd-bulk-move',
          authority_decision_id = 'authority:cmd-bulk-move'
-   WHERE tenant_id = 'tenant-a' AND request_id <> last AND state = 'requested';
+   WHERE tenant_id = 'tenant-a' AND state = 'requested';
   GET DIAGNOSTICS affected = ROW_COUNT;
   IF affected <> 1000 THEN
     RAISE EXCEPTION 'ingestion cap setup validated % requests, expected 1000', affected;
   END IF;
 
-  IF clockgrove.ingestion_policy_refusal('tenant-a', last) IS DISTINCT FROM 'world_source_limit_reached' THEN
-    RAISE EXCEPTION 'the 1,001st live source answered %, expected world_source_limit_reached',
-      clockgrove.ingestion_policy_refusal('tenant-a', last);
-  END IF;
-  PERFORM pg_temp.ingestion_refused('the 1,001st live source validated past the policy step',
-    pg_temp.ingestion_move_sql(last, 'policy_validated', 'cmd-bulk-move'));
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  PERFORM pg_temp.ingestion_refused('the 1,001st request inserted beside 1,000 live sources',
+    pg_temp.ingestion_request_sql(last, 'cmd-bulk'), 'CG028');
 
-  -- A live request that fails leaves the world's live sources at 999: the last one now validates.
+  -- A live request that fails leaves the world at 999: the last one is now recorded.
+  PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
   EXECUTE pg_temp.ingestion_move_sql('ingestion:' || lpad(to_hex(1), 64, '0'), 'failed',
     'cmd-bulk-move', ', staged_source = NULL, failed_step = ''store''');
-  IF clockgrove.ingestion_policy_refusal('tenant-a', last) IS NOT NULL THEN
-    RAISE EXCEPTION 'a failed request still counted against the cap';
-  END IF;
-  EXECUTE pg_temp.ingestion_move_sql(last, 'policy_validated', 'cmd-bulk-move');
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  EXECUTE pg_temp.ingestion_request_sql(last, 'cmd-bulk');
   GET DIAGNOSTICS affected = ROW_COUNT;
   IF affected <> 1 THEN
     RAISE EXCEPTION 'the freed place was not taken';

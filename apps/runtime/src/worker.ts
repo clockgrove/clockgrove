@@ -8,6 +8,7 @@ import {
   GraphTraversalRefusedError,
   IngestionRequestConflictError,
   IngestionRequestRefusedError,
+  IngestionSourceLimitError,
   InspectedCommandNotFoundError,
   InspectedEventNotFoundError,
   InspectedScheduleNotFoundError,
@@ -486,6 +487,7 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   unsupported_media_type: "refused",
   source_too_large: "refused",
   ingestion_request_conflict: "conflict",
+  world_source_limit_reached: "refused",
 };
 
 /**
@@ -2156,6 +2158,8 @@ export class RuntimeWorker {
           note.authorization = "denied";
           return refusal(note, "authorization_refused", 403);
         }
+        if (error instanceof IngestionSourceLimitError)
+          return refusal(note, "world_source_limit_reached", 429);
         if (error instanceof InspectorRateLimitedError)
           return refusal(note, "inspection_rate_limited", 429);
         return undefined;

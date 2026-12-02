@@ -64,6 +64,7 @@ Answers:
 | 400 | `invalid_ingestion_request` | Malformed body, or class `credential` or `public_scene` |
 | 403 | `authorization_refused` | No live `runtime:world-ingest` membership in the request's tenant, world, timeline and space (another tenant or world, an unknown space, or a grant withdrawn) |
 | 429 | `inspection_rate_limited` | The caller's shared inspector audit limit is spent while its refusal is recorded |
+| 429 | `world_source_limit_reached` | The world already holds 1,000 requests that are open (`requested`, `policy_validated`, `artifact_stored`) or `available` |
 | 409 | `ingestion_request_conflict` | Same request ID, different body |
 | 413 | `source_too_large` | Over 20 MiB, or a body over `INGESTION_MAX_REQUEST_BYTES` |
 | 503 | `inspector_unavailable` | No `ARTIFACT_KEYRING` or `ARTIFACTS_BUCKET`, or PostgreSQL down |
@@ -107,7 +108,9 @@ decision. This is the binding of migration 0094; no world event, schedule or dis
   - `authority_mode_not_granted`: an operator mode without `runtime:world-operate`;
   - `target_scope_not_readable`: a target space where the requester has no membership whose ceiling
     holds the class;
-  - `world_source_limit_reached`: the world already has 1,000 live sources.
+  - `world_source_limit_reached`: the world already has 1,000 live sources. The route's insert
+    already counts open and live requests under the same per-world lock (a 429 before any row is
+    written), so this reason guards the policy step and is not reached in normal operation.
 
   The database refuses `policy_validated` whenever that function names a reason.
 - **store** keeps the staged bytes in the artifact store, encrypted (`aes-256-gcm-v1`) like every
@@ -137,7 +140,9 @@ A put can still leave a bucket object no artifact row references in two cases: a
 between the bucket write and the row's insert, and two store steps that find the same artifact
 missing at once (the second put's sealed copy loses the insert). Each such object is one sealed copy
 of a source, at most 20 MiB, under `durable/<tenant>/sha256/`; nothing removes it yet
-(`db/retention.json`, `clockgrove.artifact_references`).
+(`db/retention.json`, `clockgrove.ingestion_requests`). A store step whose put committed but whose
+`artifact_stored` transition failed on every attempt records `failed` with the artifact ID, so the
+request still cites its stored copy.
 
 A request's Workflow instance ID frames its tenant and request ID (`docs/runbooks/runtime.md`). The
 route starts it; a repeat of a still-open request restarts an instance that errored, was terminated

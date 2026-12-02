@@ -75,9 +75,9 @@ CREATE TABLE clockgrove.ingestion_requests (
     REFERENCES clockgrove.authority_decisions (tenant_id, authority_decision_id, command_id)
 );
 
--- The world's live sources, counted against its limit.
+-- The world's open and live requests, counted against its limit.
 CREATE INDEX ingestion_requests_live ON clockgrove.ingestion_requests (tenant_id, world_id)
-  WHERE state IN ('policy_validated', 'artifact_stored', 'available');
+  WHERE state IN ('requested', 'policy_validated', 'artifact_stored', 'available');
 
 -- The requests citing an artifact. Requests of different principals in one scope share an artifact
 -- when their bytes match, so deleting a source (part 2) tombstones the
@@ -308,6 +308,27 @@ END;
 $$;
 REVOKE ALL ON FUNCTION clockgrove.guard_ingestion_request() FROM PUBLIC;
 
+-- A world holds at most 1,000 requests that are open or live: a request is counted from its insert,
+-- so requests waiting for their Workflow (each staging up to 20 MiB) cannot pile up past the limit
+-- while Workflows are slow or down. Counted under the same per-world lock as the policy step's count;
+-- the definer counts every row, not only those the requester may read.
+CREATE FUNCTION clockgrove.limit_ingestion_requests() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, clockgrove AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(
+    hashtextextended('clockgrove.ingestion:' || NEW.tenant_id || ':' || NEW.world_id, 0));
+  IF (SELECT count(*) FROM clockgrove.ingestion_requests AS x
+       WHERE x.tenant_id = NEW.tenant_id AND x.world_id = NEW.world_id
+         AND x.state IN ('requested', 'policy_validated', 'artifact_stored', 'available')) >= 1000 THEN
+    RAISE EXCEPTION 'ingestion world source limit reached' USING ERRCODE = 'CG028';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.limit_ingestion_requests() FROM PUBLIC;
+
+CREATE TRIGGER ingestion_requests_limit BEFORE INSERT ON clockgrove.ingestion_requests
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.limit_ingestion_requests();
 CREATE TRIGGER ingestion_requests_guard BEFORE UPDATE ON clockgrove.ingestion_requests
   FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_ingestion_request();
 CREATE TRIGGER ingestion_requests_no_delete BEFORE DELETE ON clockgrove.ingestion_requests

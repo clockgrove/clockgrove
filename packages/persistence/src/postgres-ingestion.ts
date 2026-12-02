@@ -11,6 +11,7 @@ import {
   decodeIngestionWorkflowEnvelope,
   IngestionRequestConflictError,
   IngestionRequestRefusedError,
+  IngestionSourceLimitError,
   mintAuthorityDecisionId,
   TRUSTED_ID_PREFIX,
   WORLD_INGEST_GRANT,
@@ -300,6 +301,7 @@ export class PostgreSqlIngestionStore implements IngestionStore {
     } catch (error) {
       const code = sqlState(error);
       if (code === "42501") throw new IngestionRequestRefusedError(input.requestId);
+      if (code === "CG028") throw new IngestionSourceLimitError(input.requestId);
       if (code !== "23505") throw error;
     }
     // A concurrent identical request committed between the read and the insert.
@@ -405,7 +407,12 @@ export class PostgreSqlIngestionStore implements IngestionStore {
       const commandId = ingestionCommandId(envelope.requestId, change.to);
       const step = change.to === "failed" ? change.step : null;
       const reason = change.to === "rejected" ? change.reason : null;
-      const artifactId = change.to === "artifact_stored" ? change.artifactId : null;
+      const artifactId =
+        change.to === "artifact_stored"
+          ? change.artifactId
+          : change.to === "failed" && change.artifactId !== undefined
+            ? await this.storedArtifactId(envelope, change.artifactId)
+            : null;
       const decisionId = await this.decide({
         tenantId: envelope.tenantId,
         worldId: envelope.worldId,
@@ -497,6 +504,19 @@ export class PostgreSqlIngestionStore implements IngestionStore {
       ),
     );
     return result.rows.map((row) => decodeEvent(row as Row));
+  }
+
+  /** The artifact ID when its reference row exists at the request's tenant and class, else null. */
+  private async storedArtifactId(
+    envelope: IngestionWorkflowEnvelope,
+    artifactId: string,
+  ): Promise<string | null> {
+    const result = await this.client.query(
+      `SELECT 1 FROM clockgrove.artifact_references
+        WHERE tenant_id = $1 AND artifact_id = $2 AND privacy_class = $3`,
+      [envelope.tenantId, artifactId, envelope.privacyClass],
+    );
+    return result.rows.length === 0 ? null : artifactId;
   }
 
   private async readRow(tenantId: string, requestId: string): Promise<Row | undefined> {
