@@ -76,6 +76,12 @@ import {
 } from "./timeline-clock.js";
 import type { EncodedWorldContinuation, WorldContinuationRecord } from "./world-continuation.js";
 import { continuationCommandId, encodeWorldContinuation } from "./world-continuation.js";
+import {
+  isEmptyGraphBatch,
+  projectWorldEvents,
+  type WorldGraphBatch,
+  worldGraphEntities,
+} from "./world-graph.js";
 import type { WorldCommandPerceptions, WorldPerceptionPolicy } from "./world-perception.js";
 import { perceiveWorldCognition } from "./world-perception.js";
 
@@ -186,6 +192,11 @@ export interface WorldCommandAppend {
    * the journal counts it as `learned_read_failures`. Absent when the read held.
    */
   readonly learnedReadFailure?: LearnedReadFailure;
+  /**
+   * The world graph rows the committed events project (issue 543), written in this transaction as
+   * the world's system principal; absent when they project none.
+   */
+  readonly graph?: WorldGraphBatch;
 }
 
 /** Why a command that asked for learned cognition read none (`learned_read_failures`). */
@@ -727,6 +738,7 @@ function runKernel(
     continuation,
     // The kernel keeps one routine draft per dispatched input, the quantity `maxInputs` bounds.
     inputs: drafts.length,
+    ...graphOf(events, result.events, state),
     cognitionReads: routineCognitionReads(
       drafts.map((draft) => draft.decision),
       locked.document.state.scriptedCognition,
@@ -779,6 +791,28 @@ function commandPerceptions(
   } catch {
     return beliefs === undefined ? { policy } : { policy, beliefs };
   }
+}
+
+/**
+ * The graph a command's committed events project, keyed by their journal IDs. The entities (node
+ * kinds and spaces) are read from the state the kernel stepped from, as a rebuild reads them from the
+ * birth state and the events before.
+ */
+function graphOf(
+  drafts: readonly JournalEventDraft[],
+  events: readonly WorldSemanticEvent[],
+  state: WorldState,
+): { readonly graph?: WorldGraphBatch } {
+  const graph = projectWorldEvents(
+    drafts.map((draft, index) => ({
+      eventId: draft.eventId,
+      type: draft.type,
+      simulationTime: BigInt(draft.simulationTime),
+      payload: events[index]?.payload,
+    })),
+    worldGraphEntities(state),
+  );
+  return isEmptyGraphBatch(graph) ? {} : { graph };
 }
 
 /**

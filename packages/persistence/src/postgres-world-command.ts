@@ -54,6 +54,7 @@ import {
 import { encodeSchedules, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
+import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
 
 /** Every fault point of a world command: the SQL stages, plus the gap after the kernel call. */
 export type WorldCommandFailureStage = JournalFailureStage | "after-kernel";
@@ -403,6 +404,20 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           [encodeAppend(request, append), appendStage],
         );
         written = append;
+        // The graph the committed events project, in this transaction, as the world's system
+        // principal (issue 543); the caller's authorization is restored after it.
+        if (append.outcome === "committed" && append.graph !== undefined) {
+          await writeWorldGraphInTransaction(
+            this.client,
+            {
+              tenantId: request.authorization.tenantId,
+              worldId: request.command.target.worldId,
+              timelineId: request.command.target.timelineId,
+            },
+            append.graph,
+            request.authorization,
+          );
+        }
         if (append.clockPolicy !== undefined) {
           await this.client.query(
             `UPDATE clockgrove.partition_states SET clock_policy = $4::jsonb

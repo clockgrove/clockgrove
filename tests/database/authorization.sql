@@ -99,6 +99,9 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'cognitive_events', 'journal_append'),
   ('clockgrove', 'perception_cursors', 'insert_update'),
   ('clockgrove', 'actor_beliefs', 'insert_update'),
+  ('clockgrove', 'graph_nodes', 'append_only'),
+  ('clockgrove', 'graph_edges', 'insert_update'),
+  ('clockgrove', 'graph_evidence', 'append_only'),
   ('clockgrove', 'partition_cognition', 'journal_append'),
   ('clockgrove', 'snapshot_cognition', 'journal_append'),
   ('clockgrove', 'decision_cognition_reads', 'journal_append'),
@@ -306,6 +309,7 @@ BEGIN
       END IF;
       expected_rows := CASE WHEN table_name IN (
         'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.partition_cognition',
+        'clockgrove.graph_nodes', 'clockgrove.graph_edges', 'clockgrove.graph_evidence',
         'clockgrove.snapshot_cognition', 'clockgrove.decision_cognition_reads', 'clockgrove.fork_manifests', 'clockgrove.artifact_references',
         'clockgrove.artifact_data_keys', 'clockgrove.snapshots',
         'clockgrove.delivery_consent', 'clockgrove.deliveries', 'clockgrove.delivery_sink_receipts',
@@ -716,12 +720,13 @@ BEGIN
       END;
       -- Moving a visible row into another tenant is refused (by the privilege, the policy check, or
       -- for provisioning cases the immutable-identity trigger).
-      -- Perception cursors and actor beliefs admit an UPDATE only by the world's system principal
-      -- (0091, 0095), so this session's UPDATE reaches no row; moving none is the refusal.
+      -- Perception cursors, actor beliefs and graph edges admit an UPDATE only by the world's system
+      -- principal (0091, 0095, 0097), so this session's UPDATE reaches no row; moving none is the refusal.
       BEGIN
         EXECUTE format('UPDATE %s SET tenant_id = %L', target, foreign_tenant);
         GET DIAGNOSTICS affected = ROW_COUNT;
-        IF target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs') AND affected = 0 THEN
+        IF target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.graph_edges')
+           AND affected = 0 THEN
           RAISE EXCEPTION 'no world-principal row reachable' USING ERRCODE = 'insufficient_privilege';
         END IF;
         RAISE EXCEPTION 'tenant-moving UPDATE of % succeeded', target USING ERRCODE = 'XX999';
@@ -787,9 +792,13 @@ BEGIN
        ORDER BY schema_name, table_name
     LOOP
       target := format('%I.%I', surface.schema_name, surface.table_name);
-      -- Actor beliefs are seeded for the seeded tenants only, not by the hostile fixture.
-      IF target = 'clockgrove.actor_beliefs' AND context.tenant_id <> 'tenant-a' THEN
+      -- Actor beliefs are seeded for the seeded tenants only, and the world graph for tenant-a only
+      -- (a node pair, one edge and its evidence), not by the hostile fixture.
+      IF target IN ('clockgrove.actor_beliefs', 'clockgrove.graph_nodes', 'clockgrove.graph_edges',
+                    'clockgrove.graph_evidence') AND context.tenant_id <> 'tenant-a' THEN
         expected := 0;
+      ELSIF target = 'clockgrove.graph_nodes' THEN
+        expected := CASE WHEN context.member THEN 2 ELSE 0 END;
       ELSE
         expected := CASE WHEN context.member THEN 1 ELSE 0 END;
       END IF;
@@ -800,11 +809,16 @@ BEGIN
       END IF;
       IF surface.runtime_privilege = 'insert_update' THEN
         BEGIN
-          EXECUTE format('UPDATE %s SET updated_at = DEFAULT', target);
+          IF target = 'clockgrove.graph_edges' THEN
+            EXECUTE format('UPDATE %s SET valid_to = valid_to', target);
+          ELSE
+            EXECUTE format('UPDATE %s SET updated_at = DEFAULT', target);
+          END IF;
           GET DIAGNOSTICS affected = ROW_COUNT;
           -- Only the world's system principal moves a perception cursor (0091) or an actor belief
-          -- (0095); no context here is.
-          IF affected <> (CASE WHEN target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs')
+          -- (0095), or closes a graph edge (0097); no context here is.
+          IF affected <> (CASE WHEN target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs',
+                                               'clockgrove.graph_edges')
                             THEN 0 ELSE expected END) THEN
             RAISE EXCEPTION 'blind UPDATE of % as % reached % rows, expected %',
               target, context::text, affected, expected;
@@ -3571,6 +3585,225 @@ BEGIN
   IF (SELECT count(*) FROM clockgrove.actor_beliefs) <> 2
      OR (SELECT count(*) FROM clockgrove.actor_beliefs WHERE tenant_id <> 'tenant-a') <> 0 THEN
     RAISE EXCEPTION 'private_cognition ceiling did not read exactly its own tenant actor beliefs';
+  END IF;
+END;
+$$;
+ROLLBACK;
+
+-- World graph (0097): nodes, edges and evidence are public projections of the world's journal, written
+-- only by the world's own system principal citing a stored event of its world and timeline whose
+-- privacy class is the row's access class. An edge only closes, once; nothing is deleted; and a
+-- reader sees a row only when its ceiling admits the access class.
+BEGIN;
+DO $$
+DECLARE
+  ceiling text := '{"version":1,"allowedCategories":["public_scene","conversation"]}';
+  public_only text := '{"version":1,"allowedCategories":["public_scene"]}';
+  no_public text := '{"version":1,"allowedCategories":["private_cognition","conversation","credential","operator_evidence"]}';
+  opened text := '(SELECT recorded_at FROM clockgrove.events WHERE tenant_id = ''tenant-a'' AND event_id = ''event-a-public'')';
+  private_opened text := '(SELECT recorded_at FROM clockgrove.events WHERE tenant_id = ''tenant-a'' AND event_id = ''event-a-private'')';
+  node_insert text := 'INSERT INTO clockgrove.graph_nodes (tenant_id, world_id, timeline_id, node_id, node_kind, first_event_id, access_class, principal_id) VALUES ';
+  edge_insert text := 'INSERT INTO clockgrove.graph_edges (tenant_id, world_id, timeline_id, edge_id, edge_type, from_node, to_node, source_event_id, valid_from, recorded_from, valid_to, recorded_to, ended_by_event_id, access_class, principal_id) VALUES ';
+  evidence_insert text := 'INSERT INTO clockgrove.graph_evidence (tenant_id, world_id, timeline_id, edge_id, event_id, role, access_class, principal_id) VALUES ';
+  batch jsonb := '{"nodes":[{"nodeId":"object-batch","kind":"object","eventId":"event-a-public"}],"ops":[{"op":"open","edgeId":"edge-batch","type":"located-in","from":"object-batch","to":"space-a","eventId":"event-a-public","validFrom":"0","closes":true}]}';
+  attempt record;
+  statement text;
+  affected bigint;
+  changed integer;
+BEGIN
+  -- A second world of the tenant, whose creation installs its own system principal (0017).
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status) VALUES ('tenant-a', 'world-x', 'ready');
+  INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id) VALUES ('tenant-a', 'world-x', 'timeline-x');
+
+  -- The world's system principal projects a node and an open edge from its public event.
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', ceiling);
+  EXECUTE node_insert || $q$('tenant-a', 'world-a', 'timeline-a', 'object-new', 'object', 'event-a-public', 'public_scene', 'system:world:world-a')$q$;
+  EXECUTE edge_insert || format($q$('tenant-a', 'world-a', 'timeline-a', 'edge-new', 'located-in', 'object-new', 'space-a', 'event-a-public', 0, %s, NULL, NULL, NULL, 'public_scene', 'system:world:world-a')$q$, opened);
+
+  FOR attempt IN SELECT * FROM (VALUES
+    ('node by an ordinary principal', 'principal-a',
+     node_insert || $q$('tenant-a', 'world-a', 'timeline-a', 'object-x', 'object', 'event-a-public', 'public_scene', 'principal-a')$q$),
+    ('node by an ordinary principal naming the world principal', 'principal-a',
+     node_insert || $q$('tenant-a', 'world-a', 'timeline-a', 'object-x', 'object', 'event-a-public', 'public_scene', 'system:world:world-a')$q$),
+    ('node by another tenant''s world principal', 'system:world:world-b',
+     node_insert || $q$('tenant-a', 'world-a', 'timeline-a', 'object-x', 'object', 'event-a-public', 'public_scene', 'system:world:world-b')$q$),
+    ('node of world A by world B''s principal', 'system:world:world-x',
+     node_insert || $q$('tenant-a', 'world-a', 'timeline-a', 'object-x', 'object', 'event-a-public', 'public_scene', 'system:world:world-x')$q$),
+    ('node of world A by world B''s principal naming world A''s', 'system:world:world-x',
+     node_insert || $q$('tenant-a', 'world-a', 'timeline-a', 'object-x', 'object', 'event-a-public', 'public_scene', 'system:world:world-a')$q$),
+    ('node citing an event of another world', 'system:world:world-x',
+     node_insert || $q$('tenant-a', 'world-x', 'timeline-x', 'object-x', 'object', 'event-a-public', 'public_scene', 'system:world:world-x')$q$),
+    ('node with a mismatched access class', 'system:world:world-a',
+     node_insert || $q$('tenant-a', 'world-a', 'timeline-a', 'object-x', 'object', 'event-a-public', 'conversation', 'system:world:world-a')$q$),
+    ('node citing a private event as public', 'system:world:world-a',
+     node_insert || $q$('tenant-a', 'world-a', 'timeline-a', 'object-x', 'object', 'event-a-private', 'public_scene', 'system:world:world-a')$q$),
+    ('edge by an ordinary principal', 'principal-a',
+     edge_insert || format($q$('tenant-a', 'world-a', 'timeline-a', 'edge-x', 'located-in', 'object-a', 'space-a', 'event-a-public', 0, %s, NULL, NULL, NULL, 'public_scene', 'principal-a')$q$, opened)),
+    ('edge of world A by world B''s principal', 'system:world:world-x',
+     edge_insert || format($q$('tenant-a', 'world-a', 'timeline-a', 'edge-x', 'located-in', 'object-a', 'space-a', 'event-a-public', 0, %s, NULL, NULL, NULL, 'public_scene', 'system:world:world-x')$q$, opened)),
+    ('edge with a mismatched access class', 'system:world:world-a',
+     edge_insert || format($q$('tenant-a', 'world-a', 'timeline-a', 'edge-x', 'located-in', 'object-a', 'space-a', 'event-a-public', 0, %s, NULL, NULL, NULL, 'conversation', 'system:world:world-a')$q$, opened)),
+    ('edge citing a private event as public', 'system:world:world-a',
+     edge_insert || format($q$('tenant-a', 'world-a', 'timeline-a', 'edge-x', 'located-in', 'object-a', 'space-a', 'event-a-private', 1, %s, NULL, NULL, NULL, 'public_scene', 'system:world:world-a')$q$, private_opened)),
+    ('edge with a forged recorded time', 'system:world:world-a',
+     edge_insert || $q$('tenant-a', 'world-a', 'timeline-a', 'edge-x', 'located-in', 'object-a', 'space-a', 'event-a-public', 0, '2000-01-01T00:00:00Z', NULL, NULL, NULL, 'public_scene', 'system:world:world-a')$q$),
+    ('edge inserted already closed', 'system:world:world-a',
+     edge_insert || format($q$('tenant-a', 'world-a', 'timeline-a', 'edge-x', 'located-in', 'object-a', 'space-a', 'event-a-public', 0, %1$s, 0, %1$s, 'event-a-public', 'public_scene', 'system:world:world-a')$q$, opened)),
+    ('evidence by an ordinary principal', 'principal-a',
+     evidence_insert || $q$('tenant-a', 'world-a', 'timeline-a', 'edge-new', 'event-a-public', 'source', 'public_scene', 'principal-a')$q$),
+    ('evidence of world A by world B''s principal', 'system:world:world-x',
+     evidence_insert || $q$('tenant-a', 'world-a', 'timeline-a', 'edge-new', 'event-a-public', 'source', 'public_scene', 'system:world:world-x')$q$),
+    ('evidence with a mismatched access class', 'system:world:world-a',
+     evidence_insert || $q$('tenant-a', 'world-a', 'timeline-a', 'edge-new', 'event-a-public', 'source', 'conversation', 'system:world:world-a')$q$),
+    ('evidence citing another event as the source', 'system:world:world-a',
+     evidence_insert || $q$('tenant-a', 'world-a', 'timeline-a', 'edge-new', 'event-a-private', 'source', 'public_scene', 'system:world:world-a')$q$),
+    ('ending evidence of an open edge', 'system:world:world-a',
+     evidence_insert || $q$('tenant-a', 'world-a', 'timeline-a', 'edge-new', 'event-a-public', 'ended', 'public_scene', 'system:world:world-a')$q$)
+  ) AS t (label, principal, statement) LOOP
+    PERFORM pg_temp.act_as('tenant-a', attempt.principal, ceiling);
+    BEGIN
+      EXECUTE attempt.statement;
+      RAISE EXCEPTION 'graph write accepted: %', attempt.label USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', ceiling);
+  EXECUTE evidence_insert || $q$('tenant-a', 'world-a', 'timeline-a', 'edge-new', 'event-a-public', 'source', 'public_scene', 'system:world:world-a')$q$;
+
+  -- Another principal closes no edge.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  EXECUTE format($q$UPDATE clockgrove.graph_edges SET valid_to = 0, recorded_to = %s, ended_by_event_id = 'event-a-public' WHERE edge_id = 'edge-new'$q$, opened);
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 0 THEN
+    RAISE EXCEPTION 'another principal closed a graph edge';
+  END IF;
+
+  -- The world's system principal closes it only citing an ending event of its class and recorded time.
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', ceiling);
+  FOREACH statement IN ARRAY ARRAY[
+    format($q$UPDATE clockgrove.graph_edges SET valid_to = 1, recorded_to = %s, ended_by_event_id = 'event-a-private' WHERE edge_id = 'edge-new'$q$, private_opened),
+    $q$UPDATE clockgrove.graph_edges SET valid_to = 0, recorded_to = '2000-01-01T00:00:00Z', ended_by_event_id = 'event-a-public' WHERE edge_id = 'edge-new'$q$
+  ] LOOP
+    BEGIN
+      EXECUTE statement;
+      RAISE EXCEPTION 'graph edge closed by a forged ending: %', statement USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+  EXECUTE format($q$UPDATE clockgrove.graph_edges SET valid_to = 0, recorded_to = %s, ended_by_event_id = 'event-a-public' WHERE edge_id = 'edge-new'$q$, opened);
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 1 THEN
+    RAISE EXCEPTION 'the world''s system principal did not close its graph edge';
+  END IF;
+  EXECUTE evidence_insert || $q$('tenant-a', 'world-a', 'timeline-a', 'edge-new', 'event-a-public', 'ended', 'public_scene', 'system:world:world-a')$q$;
+
+  -- A closed edge never changes again, and an open one changes nothing but its closing.
+  FOREACH statement IN ARRAY ARRAY[
+    format($q$UPDATE clockgrove.graph_edges SET valid_to = 0, recorded_to = %s, ended_by_event_id = 'event-a-public' WHERE edge_id = 'edge-new'$q$, opened),
+    $q$UPDATE clockgrove.graph_edges SET valid_to = NULL, recorded_to = NULL, ended_by_event_id = NULL WHERE edge_id = 'edge-new'$q$,
+    $q$UPDATE clockgrove.graph_edges SET superseded_by = 'edge-a' WHERE edge_id = 'edge-new'$q$,
+    $q$UPDATE clockgrove.graph_edges SET from_node = 'space-a' WHERE edge_id = 'edge-a'$q$,
+    $q$UPDATE clockgrove.graph_edges SET to_node = 'object-new' WHERE edge_id = 'edge-a'$q$,
+    $q$UPDATE clockgrove.graph_edges SET edge_type = 'member-of' WHERE edge_id = 'edge-a'$q$,
+    $q$UPDATE clockgrove.graph_edges SET valid_from = 1 WHERE edge_id = 'edge-a'$q$,
+    $q$UPDATE clockgrove.graph_edges SET access_class = 'conversation' WHERE edge_id = 'edge-a'$q$,
+    $q$UPDATE clockgrove.graph_edges SET principal_id = 'principal-a' WHERE edge_id = 'edge-a'$q$,
+    $q$UPDATE clockgrove.graph_edges SET tenant_id = 'tenant-b' WHERE edge_id = 'edge-a'$q$
+  ] LOOP
+    BEGIN
+      EXECUTE statement;
+      RAISE EXCEPTION 'graph edge changed: %', statement USING ERRCODE = 'XX999';
+    EXCEPTION WHEN SQLSTATE 'CG006' THEN NULL;
+    END;
+  END LOOP;
+
+  -- A node changes only to name an earlier first event, and only by its world's system principal:
+  -- another principal reaches no node, and the same event, a later one or one of another access
+  -- class is refused.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  UPDATE clockgrove.graph_nodes SET first_event_id = 'event-a-public' WHERE node_id = 'object-new';
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 0 THEN
+    RAISE EXCEPTION 'another principal changed a graph node';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', ceiling);
+  FOREACH statement IN ARRAY ARRAY[
+    $q$UPDATE clockgrove.graph_nodes SET first_event_id = 'event-a-public' WHERE node_id = 'object-new'$q$,
+    $q$UPDATE clockgrove.graph_nodes SET first_event_id = 'event-a-private' WHERE node_id = 'object-new'$q$
+  ] LOOP
+    BEGIN
+      EXECUTE statement;
+      RAISE EXCEPTION 'graph node changed: %', statement USING ERRCODE = 'XX999';
+    EXCEPTION WHEN SQLSTATE 'CG006' OR insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+
+  -- Nodes change nothing else, evidence never changes; nothing is deleted or truncated.
+  FOREACH statement IN ARRAY ARRAY[
+    $q$UPDATE clockgrove.graph_nodes SET node_kind = 'actor' WHERE node_id = 'object-a'$q$,
+    $q$UPDATE clockgrove.graph_evidence SET event_id = event_id$q$,
+    $q$DELETE FROM clockgrove.graph_nodes$q$,
+    $q$DELETE FROM clockgrove.graph_edges$q$,
+    $q$DELETE FROM clockgrove.graph_evidence$q$,
+    $q$TRUNCATE clockgrove.graph_evidence$q$,
+    $q$TRUNCATE clockgrove.graph_edges CASCADE$q$,
+    $q$TRUNCATE clockgrove.graph_nodes CASCADE$q$
+  ] LOOP
+    BEGIN
+      EXECUTE statement;
+      RAISE EXCEPTION 'graph row changed or removed: %', statement USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+
+  -- The writer function runs as its caller: another principal writes nothing through it, an op
+  -- citing an event of another world is refused, and a redelivered batch adds nothing.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  BEGIN
+    PERFORM clockgrove.project_world_graph('tenant-a', 'world-a', 'timeline-a', batch);
+    RAISE EXCEPTION 'another principal projected the world graph' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-x', ceiling);
+  BEGIN
+    PERFORM clockgrove.project_world_graph('tenant-a', 'world-x', 'timeline-x', batch);
+    RAISE EXCEPTION 'a graph op cited an event of another world' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN SQLSTATE 'CG006' THEN NULL;
+  END;
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', ceiling);
+  changed := clockgrove.project_world_graph('tenant-a', 'world-a', 'timeline-a', batch);
+  IF changed <> 2 THEN
+    RAISE EXCEPTION 'the first projection of a batch changed % rows, expected 2', changed;
+  END IF;
+  changed := clockgrove.project_world_graph('tenant-a', 'world-a', 'timeline-a', batch);
+  IF changed <> 0
+     OR (SELECT count(*) FROM clockgrove.graph_nodes WHERE node_id = 'object-batch') <> 1
+     OR (SELECT count(*) FROM clockgrove.graph_edges WHERE edge_id = 'edge-batch') <> 1
+     OR (SELECT count(*) FROM clockgrove.graph_evidence WHERE edge_id = 'edge-batch') <> 1 THEN
+    RAISE EXCEPTION 'a redelivered batch changed % rows', changed;
+  END IF;
+
+  -- Reads: none without public_scene; with it, only the session's tenant.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', no_public);
+  IF (SELECT count(*) FROM clockgrove.graph_nodes) <> 0
+     OR (SELECT count(*) FROM clockgrove.graph_edges) <> 0
+     OR (SELECT count(*) FROM clockgrove.graph_evidence) <> 0 THEN
+    RAISE EXCEPTION 'a ceiling without public_scene read world graph rows';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', public_only);
+  IF (SELECT count(*) FROM clockgrove.graph_nodes) <> 4
+     OR (SELECT count(*) FROM clockgrove.graph_edges) <> 3
+     OR (SELECT count(*) FROM clockgrove.graph_evidence) <> 4
+     OR (SELECT count(*) FROM clockgrove.graph_edges WHERE tenant_id <> 'tenant-a') <> 0 THEN
+    RAISE EXCEPTION 'public_scene ceiling did not read exactly its own tenant world graph';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-b', 'principal-b', public_only);
+  IF (SELECT count(*) FROM clockgrove.graph_nodes) <> 0
+     OR (SELECT count(*) FROM clockgrove.graph_edges) <> 0
+     OR (SELECT count(*) FROM clockgrove.graph_evidence) <> 0 THEN
+    RAISE EXCEPTION 'another tenant read the world graph';
   END IF;
 END;
 $$;

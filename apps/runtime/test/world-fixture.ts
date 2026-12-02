@@ -252,21 +252,25 @@ export function provisioningRequest(
 }
 
 /**
- * A client that writes the partition's cognition record as releases before migration 0094 did: their
- * statement, without the writer columns, which a schema below 0094 lacks. Every other statement is
- * passed through. For provisioning a world on a pre-0094 schema in upgrade tests.
+ * A client that provisions as releases before migration 0094 did. It writes the partition's cognition
+ * record with their statement, without the writer columns, which a schema below 0094 lacks. It writes
+ * no world graph, which those releases did not have (0097): such a world gets its graph by the
+ * rebuild from its journal. Every other statement is passed through. For provisioning a world on a
+ * pre-0094 schema in upgrade tests.
  */
 export function priorCognitionWriter(client: PostgreSqlClient): PostgreSqlClient {
   return {
     query: (text, values) =>
-      text.trimStart().startsWith("INSERT INTO clockgrove.partition_cognition")
-        ? client.query(
-            `INSERT INTO clockgrove.partition_cognition
+      text.includes("clockgrove.project_world_graph(")
+        ? Promise.resolve({ rows: [{ changed: 0 }] })
+        : text.trimStart().startsWith("INSERT INTO clockgrove.partition_cognition")
+          ? client.query(
+              `INSERT INTO clockgrove.partition_cognition
                (tenant_id, timeline_id, partition_id, privacy_class, document_version, document, cognition_hash)
              VALUES ($1, $2, $3, 'private_cognition', $4, $5::jsonb, $6)`,
-            values?.slice(0, 6),
-          )
-        : client.query(text, values),
+              values?.slice(0, 6),
+            )
+          : client.query(text, values),
   };
 }
 

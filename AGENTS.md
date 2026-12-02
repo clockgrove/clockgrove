@@ -6,7 +6,7 @@ This repository owns Clockgrove product/runtime truth. Resolve product/runtime a
 
 ## Documentation map
 
-- `packages/contracts`: [shared contracts](docs/protocols/shared-contracts.md), [private cognitive events](docs/protocols/cognitive-events.md), [world changesets](docs/protocols/changesets.md).
+- `packages/contracts`: [shared contracts](docs/protocols/shared-contracts.md), [private cognitive events](docs/protocols/cognitive-events.md), [world changesets](docs/protocols/changesets.md), [world graph](docs/protocols/world-graph.md).
 - `packages/application`: [capability registry and grants](docs/protocols/capabilities.md), [remote MCP installation](docs/protocols/mcp.md), [decision shadow](docs/protocols/decision-shadow.md).
 - `packages/assets`: [asset pipeline](packages/assets/docs/pipeline.md).
 - `packages/domain`: [spatial](packages/domain/docs/spatial.md), [environment](packages/domain/docs/environment.md), [ecology](packages/domain/docs/ecology.md), [wellbeing](packages/domain/docs/wellbeing.md), [utility](packages/domain/docs/utility.md), [lifecycle](packages/domain/docs/lifecycle.md), [rules](packages/domain/docs/rules.md), [components](packages/domain/docs/components.md), [component catalog](packages/domain/docs/component-catalog.md), [component composition](packages/domain/docs/component-composition.md), [surfaces](packages/domain/docs/surfaces.md).
