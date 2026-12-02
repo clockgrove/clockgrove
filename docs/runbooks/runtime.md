@@ -1030,6 +1030,7 @@ removed or changes meaning, so queries can tell record shapes apart. Filter Work
 | `world_catch_up_reconcile_failed` | the cron catch-up reconcile, per failed case | scope, `runId`, failure class, `disposition: retried-by-cron` |
 | `partition_replay_verification_failed` | the cron snapshot sweep, per mismatch or typed integrity error | `tenantId`, `worldId`, `timelineId`, `partitionId`; `failureClass: integrity`, `integrityCheck`, `disposition: reported-not-repaired`, error for a typed error |
 | `partition_snapshot_failed` | the cron snapshot sweep, per partition that failed otherwise | `tenantId`, `worldId`, `timelineId`, `partitionId`; failure class, `disposition: retried-by-cron` |
+| `world_graph_backfill_failed` | the cron world-graph backfill, per world whose rebuild failed | `tenantId`, `worldId`, `timelineId`; failure class, `disposition: retried-by-cron` |
 | `capability_adapter_called` | `runBoundedCapabilityFixture` (testkit), per model or tool call, and `ScriptedMcpTransport` (testkit), per MCP discovery or invocation, when given a logger | `runId`, `port`, `step`, `outcome` |
 
 - **One request, one answered record.** Every request the Worker answers on the six runtime routes

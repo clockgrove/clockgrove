@@ -2,6 +2,7 @@ import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
   decodeOpaqueId,
   type PartitionId,
+  PRIVACY_CATEGORIES,
   type TenantId,
   type TimelineId,
   type WorldId,
@@ -52,8 +53,10 @@ export class PostgreSqlWorldGraphBackfillStore {
 
   /**
    * Up to `limit` ready worlds whose graph backfill is pending, least recently attempted first; listing
-   * them stamps each as attempted. Each comes with its world's system principal and a `public_scene`
-   * ceiling, the class the rebuild reads and writes.
+   * them stamps each as attempted. Each comes with its world's system principal and a ceiling of
+   * every privacy class: the rebuild reads every row of its partitions, since a row the ceiling hid
+   * would be a sequence gap, and projects only the public ones, which its store writes as
+   * `public_scene`.
    */
   async due(limit: number): Promise<readonly DueWorldGraphBackfill[]> {
     return withClientTransaction(this.client, {}, async () => {
@@ -73,7 +76,7 @@ export class PostgreSqlWorldGraphBackfillStore {
           authorization: {
             tenantId,
             principalId: decodeOpaqueId(text(row, "principal_id"), "PrincipalId"),
-            privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+            privacyCeiling: { version: 1, allowedCategories: [...PRIVACY_CATEGORIES] },
           },
           scope: {
             tenantId,

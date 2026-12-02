@@ -31,6 +31,9 @@ import { assertWorldCommandContext, worldAuthorization } from "./world-commands.
 /** The world graph's bounded traversal (issue 543, `docs/protocols/world-graph.md`). */
 export const GRAPH_ROUTES = ["/v1/runtime/graph/traverse"] as const;
 
+/** The largest simulation time PostgreSQL's `bigint` holds, 2^63 - 1. */
+const SIMULATION_TIME_MAX = 9_223_372_036_854_775_807n;
+
 export interface GraphTraversalInput extends WorldGraphTraversalRequest {
   readonly scope: RuntimeScope;
 }
@@ -88,7 +91,12 @@ export function decodeGraphTraversalInput(value: unknown): GraphTraversalInput {
     throw new ContractDecodeError("request.edgeTypes", "edge types required");
   if (!GRAPH_TRAVERSAL_DIRECTIONS.includes(direction as GraphTraversalDirection))
     throw new ContractDecodeError("request.direction", "out, in or both");
-  if (asOf !== undefined && (typeof asOf !== "string" || !/^(0|[1-9][0-9]{0,18})$/u.test(asOf)))
+  if (
+    asOf !== undefined &&
+    (typeof asOf !== "string" ||
+      !/^(0|[1-9][0-9]{0,18})$/u.test(asOf) ||
+      BigInt(asOf) > SIMULATION_TIME_MAX)
+  )
     throw new ContractDecodeError("request.asOf", "decimal simulation time required");
   const maxDepth = count(input.maxDepth, "request.maxDepth");
   const maxNodes = count(input.maxNodes, "request.maxNodes");

@@ -9,6 +9,7 @@ import {
   PostgreSqlWorldGraphBackfillStore,
   PostgreSqlWorldGraphStore,
   PostgreSqlWorldProvisioningStore,
+  type WorldGraphBackfillScope,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 
@@ -24,8 +25,9 @@ const BACKFILL_START_DEADLINE_MS = 20_000;
 /**
  * Rebuilds the graph projection of worlds older than migration 0097 from their journals, a bounded
  * slice per world per run, each as its world's system principal, resuming from its stored cursor. A
- * failure of one world is counted and the others still run, unless the shared connection is gone;
- * its attempt stamp from `graph_backfill_due` puts it behind the others next run.
+ * failure of one world is counted and handed to `onFailure` with its scope, and the others still
+ * run, unless the shared connection is gone; its attempt stamp from `graph_backfill_due` puts it
+ * behind the others next run.
  */
 export async function backfillWorldGraphs(
   client: PostgreSqlClient,
@@ -34,6 +36,7 @@ export async function backfillWorldGraphs(
     readonly maxPages?: number;
     readonly startDeadlineMs?: number;
     readonly now?: () => number;
+    readonly onFailure?: (scope: WorldGraphBackfillScope, error: unknown) => void;
   } = {},
 ): Promise<{ rebuilt: number; completed: number; failures: number; deferred: number }> {
   const now = options.now ?? Date.now;
@@ -69,6 +72,7 @@ export async function backfillWorldGraphs(
       if (result.done) counts.completed += 1;
     } catch (error) {
       counts.failures += 1;
+      options.onFailure?.(scope, error);
       await client.query("SELECT 1").catch(() => {
         throw error;
       });

@@ -124,6 +124,10 @@ describe("world graph traversal and backfill", () => {
           refused(404, "graph_node_not_found"),
         );
         expect(await traverse({ maxDepth: 0 })).toEqual(refused(400, "invalid_inspection_request"));
+        // A simulation time past PostgreSQL's bigint is malformed, not a failed read.
+        expect(await traverse({ asOf: "9223372036854775808" })).toEqual(
+          refused(400, "invalid_inspection_request"),
+        );
         // The 2 s statement deadline: an administrator holds the edges locked for longer.
         const held = owner.withSqlClient(async (client) => {
           await client.query("BEGIN");
@@ -180,7 +184,30 @@ describe("world graph traversal and backfill", () => {
 
         // Backfill: a world older than the graph has no projection and a pending backfill. One
         // recovery run rebuilds it from the journal, as it was, and marks it done; the next does
-        // nothing.
+        // nothing. Its partition also holds a runtime no-op's `operator_evidence` event, which the
+        // rebuild reads past without projecting.
+        await ceiling(["public_scene", "operator_evidence"]);
+        const head = await sql(
+          `SELECT head_sequence FROM clockgrove.timeline_partitions WHERE space_id = '${scope.spaceId}'`,
+        );
+        expect(
+          (
+            await owner.request("/v1/runtime/no-op", {
+              ...scope,
+              commandId: "graph-noop",
+              actionId: "graph-noop",
+              eventId: "graph-noop",
+              authorityDecisionId: "graph-noop",
+              routingEpoch: "1",
+              authorityEpoch: "1",
+              expectedProjectionRevision: head,
+              issuedAt: "2026-10-01T00:00:00.000Z",
+            })
+          ).status,
+        ).toBe(200);
+        expect(
+          await sql("SELECT privacy_class FROM clockgrove.events WHERE event_id = 'graph-noop'"),
+        ).toBe("operator_evidence");
         await sql(
           `SET session_replication_role = replica; UPDATE clockgrove.graph_edges SET access_class = 'public_scene'; UPDATE clockgrove.graph_evidence SET access_class = 'public_scene'`,
         );
@@ -191,6 +218,9 @@ describe("world graph traversal and backfill", () => {
         expect(await sql("SELECT count(*) FROM clockgrove.graph_edges")).toBe("0");
         await owner.reconcileDispatches();
         expect(await sql(ROWS)).toBe(projected);
+        expect(owner.logs().filter((line) => line.includes("world_graph_backfill_failed"))).toEqual(
+          [],
+        );
         const marker = () =>
           sql(
             "SELECT concat_ws('|', rebuild_cursor::text, attempted_at, completed_at) FROM clockgrove.graph_backfills",

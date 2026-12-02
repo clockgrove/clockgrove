@@ -140,7 +140,11 @@ import {
 } from "./conversations.js";
 import { type DeliveryStores, deliveryConsentCall } from "./delivery-routes.js";
 import type { FlashbackInput } from "./flashback.js";
-import { decodeGraphTraversalInput, type GraphTraversalInput } from "./graph-inspector.js";
+import {
+  decodeGraphTraversalInput,
+  GRAPH_ROUTES,
+  type GraphTraversalInput,
+} from "./graph-inspector.js";
 import {
   type CausalEntryInput,
   type CausalEntryView,
@@ -625,7 +629,7 @@ export class RuntimeWorker {
       return this.answer("causal_chain_inspection_answered", (note) =>
         this.journalPage(request, note),
       );
-    if (request.method === "POST" && url.pathname === "/v1/runtime/graph/traverse")
+    if (request.method === "POST" && (GRAPH_ROUTES as readonly string[]).includes(url.pathname))
       return this.answer("causal_chain_inspection_answered", (note) =>
         this.graphTraversal(request, note),
       );

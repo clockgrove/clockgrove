@@ -105,6 +105,7 @@ import {
   logQueueDeadLetter,
   logQueueDeliveryFailure,
   logWorkflowReconcileFailure,
+  logWorldGraphBackfillFailure,
   logWorldReactionSweepFailure,
 } from "./cloudflare-logs.js";
 import { type AnalyticsEngineDataset, analyticsEngineMetrics } from "./cloudflare-metrics.js";
@@ -1970,7 +1971,14 @@ export default {
         deliverUsageWebhooks(env),
         // Worlds older than the graph (0097) are projected from their journals, once each (0100).
         withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-          backfillWorldGraphs(client),
+          backfillWorldGraphs(client, {
+            onFailure: ({ tenantId, worldId, timelineId }, error) =>
+              logWorldGraphBackfillFailure(
+                runtimeLogger(env),
+                { tenantId, worldId, timelineId },
+                queueFailureClass(error),
+              ),
+          }),
         ),
       ]);
     if (reactions.status === "rejected") throw reactions.reason;
