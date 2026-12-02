@@ -54,8 +54,10 @@ CREATE TABLE clockgrove.cognitive_search (
   world_id text NOT NULL,
   timeline_id text NOT NULL,
   actor_id text NOT NULL CHECK (octet_length(actor_id) BETWEEN 1 AND 1024),
-  -- The indexed cognitive event.
+  -- The indexed cognitive event, and its position on its actor's stream: a branch's fork manifest
+  -- cuts its ancestry's cognition at a head actor sequence (0096, `cognitiveHeads`).
   event_id text NOT NULL,
+  actor_sequence bigint NOT NULL CHECK (actor_sequence > 0),
   source_kind text NOT NULL CHECK (source_kind IN ('belief', 'episode')),
   -- The belief ID, or the episode ID.
   source_id text NOT NULL CHECK (octet_length(source_id) BETWEEN 1 AND 1024),
@@ -70,7 +72,6 @@ CREATE TABLE clockgrove.cognitive_search (
   search_vector tsvector NOT NULL GENERATED ALWAYS AS (clockgrove.cognitive_search_vector(content)) STORED,
   privacy_class text NOT NULL DEFAULT 'private_cognition' CHECK (privacy_class = 'private_cognition'),
   principal_id text NOT NULL CHECK (octet_length(principal_id) BETWEEN 1 AND 1024),
-  created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
   PRIMARY KEY (tenant_id, event_id),
   FOREIGN KEY (tenant_id, world_id, timeline_id)
     REFERENCES clockgrove.timelines (tenant_id, world_id, timeline_id),
@@ -78,29 +79,44 @@ CREATE TABLE clockgrove.cognitive_search (
     REFERENCES clockgrove.cognitive_events (tenant_id, event_id)
 );
 
--- One actor's rows on one timeline, by lexeme.
+-- One actor's rows on one timeline: a belief's revisions in order, and the stream position the fork
+-- cut compares; the lexemes, for the search's match.
 CREATE INDEX cognitive_search_actor ON clockgrove.cognitive_search
   (tenant_id, world_id, timeline_id, actor_id, source_kind, source_id, revision);
 CREATE INDEX cognitive_search_lexemes ON clockgrove.cognitive_search USING gin (search_vector);
 
--- Rebuilt from the journal: every version-2 belief revision and episode already recorded, attributed
--- to the principal that recorded it. The migrator reads and writes past RLS.
-INSERT INTO clockgrove.cognitive_search (
-  tenant_id, world_id, timeline_id, actor_id, event_id, source_kind, source_id, revision, epistemic,
-  content, byte_length, source_hash, principal_id)
+-- What the projection holds, rendered from the journal: every version-2 belief revision and episode
+-- the world's own system principal recorded (the only writer, as the writer policy below requires),
+-- attributed to it. The backfill, the cognition pass and any rebuild all insert these rows, so a
+-- rebuilt projection holds and scopes exactly what the writer would have written. It runs as its
+-- caller (RLS on clockgrove.cognitive_events applies).
+CREATE VIEW clockgrove.cognitive_search_journal WITH (security_invoker = true) AS
 SELECT event.tenant_id, event.world_id, event.timeline_id, event.actor_id, event.event_id,
-       CASE event.event_type WHEN 'BeliefRevised' THEN 'belief' ELSE 'episode' END,
+       event.actor_sequence,
+       CASE event.event_type WHEN 'BeliefRevised' THEN 'belief' ELSE 'episode' END AS source_kind,
        CASE event.event_type WHEN 'BeliefRevised' THEN event.payload ->> 'beliefId'
-         ELSE event.payload ->> 'episodeId' END,
-       CASE event.event_type WHEN 'BeliefRevised' THEN (event.payload ->> 'revision')::integer ELSE 1 END,
-       event.payload -> 'provenance' ->> 'epistemic',
-       text.content, octet_length(text.content),
-       encode(sha256(convert_to(text.content, 'UTF8')), 'hex'), event.principal_id
+         ELSE event.payload ->> 'episodeId' END AS source_id,
+       CASE event.event_type WHEN 'BeliefRevised' THEN (event.payload ->> 'revision')::integer
+         ELSE 1 END AS revision,
+       event.payload -> 'provenance' ->> 'epistemic' AS epistemic,
+       text.content, octet_length(text.content) AS byte_length,
+       encode(sha256(convert_to(text.content, 'UTF8')), 'hex') AS source_hash, event.principal_id
   FROM clockgrove.cognitive_events AS event
  CROSS JOIN LATERAL (
    SELECT clockgrove.cognitive_search_text(event.event_type, event.payload)
  ) AS text (content)
- WHERE event.event_type IN ('BeliefRevised', 'EpisodeRecorded') AND event.schema_version = 2;
+ WHERE event.event_type IN ('BeliefRevised', 'EpisodeRecorded') AND event.schema_version = 2
+   AND event.principal_id = 'system:world:' || event.world_id;
+REVOKE ALL ON clockgrove.cognitive_search_journal FROM PUBLIC;
+GRANT SELECT ON clockgrove.cognitive_search_journal TO clockgrove_runtime;
+
+-- Rebuilt from the journal. The migrator reads and writes past RLS.
+INSERT INTO clockgrove.cognitive_search (
+  tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence, source_kind, source_id,
+  revision, epistemic, content, byte_length, source_hash, principal_id)
+SELECT tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence, source_kind, source_id,
+       revision, epistemic, content, byte_length, source_hash, principal_id
+  FROM clockgrove.cognitive_search_journal;
 
 -- Whether the installed principal participates in a session addressing the actor on this timeline or
 -- on a timeline forked from it (a branch inherits its ancestry's cognition up to its fork). It reads
@@ -156,6 +172,7 @@ CREATE POLICY cognitive_search_writer ON clockgrove.cognitive_search FOR INSERT
         FROM clockgrove.cognitive_events AS event
        WHERE event.tenant_id = cognitive_search.tenant_id
          AND event.event_id = cognitive_search.event_id
+         AND event.actor_sequence = cognitive_search.actor_sequence
          AND event.schema_version = 2
          AND event.world_id = cognitive_search.world_id
          AND event.timeline_id = cognitive_search.timeline_id
@@ -183,12 +200,115 @@ CREATE TRIGGER cognitive_search_no_delete BEFORE DELETE ON clockgrove.cognitive_
 CREATE TRIGGER cognitive_search_no_truncate BEFORE TRUNCATE ON clockgrove.cognitive_search
   FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
--- The retrieval candidates of a session's turn: the session actor's own current belief revisions and
--- `direct` episodes, on the session's timeline and on its fork ancestry (each ancestor only up to the
--- moment its child was forked, so a sibling branch is never read), that match any lexeme of the
--- query; most relevant first, at most 20 (decided, issue 486: about 200 tokens a short item against
--- the 4,096-token budget). It runs as the caller, so RLS and this WHERE clause scope every row before
--- any is ranked. Rank is `ts_rank` in millionths, so no float is recorded; ties by kind, then ID.
+-- The scope of a session's turn: the session actor, on the session's timeline (all of its rows) and on
+-- each fork ancestor up to the cut its child's fork manifest recorded (0096: the actor's head actor
+-- sequence in `cognitiveHeads`; none when the actor had no stream there, or the child has no
+-- manifest). A sibling branch is never an ancestor. Empty unless the installed principal participates
+-- in the session. It reads past RLS (the migrator's bypass) only the session, the timeline chain and
+-- the manifests' cut, never a cognitive row, so a Talk participant's search can take the cut its
+-- ceiling cannot read.
+CREATE FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_session_id text)
+RETURNS TABLE (world_id text, timeline_id text, actor_id text, through_sequence bigint)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, clockgrove
+AS $$
+  WITH RECURSIVE turn AS (
+    SELECT session.tenant_id, session.world_id, session.timeline_id, session.actor_id
+      FROM clockgrove.conversation_sessions AS session
+     WHERE session.tenant_id = row_tenant_id AND session.session_id = row_session_id
+       AND session.state <> 'deleted'
+       AND clockgrove.has_runtime_context(row_tenant_id)
+       AND clockgrove.runtime_conversation_participant(row_tenant_id, row_session_id)
+  ), ancestry (timeline_id, through_sequence) AS (
+    SELECT turn.timeline_id, 9223372036854775807::bigint FROM turn
+    UNION
+    SELECT parent.timeline_id, coalesce((
+             SELECT (head ->> 'actorSequence')::bigint
+               FROM jsonb_array_elements(manifest.manifest -> 'cognitiveHeads') AS listed (head)
+              WHERE head ->> 'actorId' = turn.actor_id), 0)
+      FROM ancestry
+     CROSS JOIN turn
+      JOIN clockgrove.timelines AS child
+        ON child.tenant_id = turn.tenant_id AND child.world_id = turn.world_id
+       AND child.timeline_id = ancestry.timeline_id
+      JOIN clockgrove.timelines AS parent
+        ON parent.tenant_id = child.tenant_id AND parent.world_id = child.world_id
+       AND parent.timeline_id = child.parent_timeline_id
+      LEFT JOIN clockgrove.fork_manifests AS manifest
+        ON manifest.tenant_id = child.tenant_id AND manifest.world_id = child.world_id
+       AND manifest.branch_timeline_id = child.timeline_id
+       AND manifest.parent_timeline_id = parent.timeline_id
+  )
+  SELECT turn.world_id, ancestry.timeline_id, turn.actor_id, ancestry.through_sequence
+    FROM ancestry CROSS JOIN turn
+$$;
+REVOKE ALL ON FUNCTION clockgrove.actor_memory_scope(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.actor_memory_scope(text, text) TO clockgrove_runtime;
+
+-- A turn's query as lexemes, any of which matches: an AND of every word of a chat line would rarely
+-- match.
+CREATE FUNCTION clockgrove.actor_memory_query(row_query text)
+RETURNS tsquery
+LANGUAGE sql
+IMMUTABLE
+PARALLEL SAFE
+SET search_path = pg_catalog
+AS $$
+  SELECT replace(plainto_tsquery('pg_catalog.english'::regconfig,
+           regexp_replace(row_query, '[^[:alnum:]]+', ' ', 'g'))::text, ' & ', ' | ')::tsquery
+$$;
+REVOKE ALL ON FUNCTION clockgrove.actor_memory_query(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.actor_memory_query(text) TO clockgrove_runtime;
+
+-- The matches of a session's turn: the cognitive event of each of the session actor's own current
+-- belief revisions and `direct` episodes within the turn's scope (above) that matches any lexeme of
+-- the query. The scope and the lexeme match are one WHERE clause of one scan of
+-- clockgrove.cognitive_search, and a belief's later revision is one lookup by
+-- `cognitive_search_actor`, so a turn reads the actor's matching rows, never its whole history. It
+-- reads past RLS (the migrator's bypass), because RLS keeps the lexeme match, which is not leakproof,
+-- out of an index scan; it answers event IDs only, which the search below reads, under RLS, before it
+-- ranks any.
+CREATE FUNCTION clockgrove.actor_memory_matches(
+  row_tenant_id text, row_session_id text, row_query text
+)
+RETURNS TABLE (event_id text)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, clockgrove
+AS $$
+  WITH scope AS MATERIALIZED (
+    SELECT * FROM clockgrove.actor_memory_scope(row_tenant_id, row_session_id)
+  )
+  SELECT item.event_id
+    FROM scope
+    JOIN clockgrove.cognitive_search AS item
+      ON item.tenant_id = row_tenant_id AND item.world_id = scope.world_id
+     AND item.timeline_id = scope.timeline_id AND item.actor_id = scope.actor_id
+     AND item.actor_sequence <= scope.through_sequence
+   WHERE item.search_vector @@ clockgrove.actor_memory_query(row_query)
+     AND (item.source_kind = 'episode' AND item.epistemic = 'direct'
+          OR item.source_kind = 'belief'
+             AND NOT EXISTS (
+               SELECT 1
+                 FROM scope AS later_scope
+                 JOIN clockgrove.cognitive_search AS later
+                   ON later.tenant_id = row_tenant_id AND later.world_id = later_scope.world_id
+                  AND later.timeline_id = later_scope.timeline_id
+                  AND later.actor_id = later_scope.actor_id
+                  AND later.source_kind = 'belief' AND later.source_id = item.source_id
+                  AND later.revision > item.revision
+                  AND later.actor_sequence <= later_scope.through_sequence))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.actor_memory_matches(text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.actor_memory_matches(text, text, text) TO clockgrove_runtime;
+
+-- The retrieval candidates of a session's turn: its matches (above), each read by its key as the
+-- caller, so RLS admits it before it is ranked; most relevant first, at most 20 (decided, issue 486:
+-- about 200 tokens a short item against the 4,096-token budget). Rank is `ts_rank` in millionths, so
+-- no float is recorded; ties by kind, then ID.
 CREATE FUNCTION clockgrove.actor_memory_candidates(
   row_tenant_id text, row_session_id text, row_query text
 )
@@ -201,49 +321,13 @@ STABLE
 SECURITY INVOKER
 SET search_path = pg_catalog, clockgrove
 AS $$
-  WITH RECURSIVE turn AS (
-    SELECT session.tenant_id, session.world_id, session.timeline_id, session.actor_id
-      FROM clockgrove.conversation_sessions AS session
-     WHERE session.tenant_id = row_tenant_id AND session.session_id = row_session_id
-       AND session.state <> 'deleted'
-       AND clockgrove.runtime_conversation_participant(row_tenant_id, row_session_id)
-  ), ancestry (timeline_id, parent_timeline_id, forked_at) AS (
-    SELECT timeline.timeline_id, timeline.parent_timeline_id, 'infinity'::timestamptz
-      FROM clockgrove.timelines AS timeline
-      JOIN turn ON timeline.tenant_id = turn.tenant_id AND timeline.world_id = turn.world_id
-               AND timeline.timeline_id = turn.timeline_id
-    UNION
-    SELECT parent.timeline_id, parent.parent_timeline_id, least(ancestry.forked_at, child.created_at)
-      FROM ancestry
-      JOIN clockgrove.timelines AS child
-        ON child.tenant_id = row_tenant_id AND child.timeline_id = ancestry.timeline_id
-      JOIN clockgrove.timelines AS parent
-        ON parent.tenant_id = child.tenant_id AND parent.world_id = child.world_id
-       AND parent.timeline_id = child.parent_timeline_id
-  ), scope (timeline_id, forked_at) AS (
-    SELECT timeline_id, max(forked_at) FROM ancestry GROUP BY timeline_id
-  ), visible AS (
-    SELECT item.*
-      FROM clockgrove.cognitive_search AS item
-      JOIN turn ON item.tenant_id = turn.tenant_id AND item.world_id = turn.world_id
-               AND item.actor_id = turn.actor_id
-      JOIN scope ON item.timeline_id = scope.timeline_id AND item.created_at <= scope.forked_at
-  ), query AS (
-    SELECT replace(plainto_tsquery('pg_catalog.english'::regconfig,
-             regexp_replace(row_query, '[^[:alnum:]]+', ' ', 'g'))::text, ' & ', ' | ')::tsquery
-             AS lexemes
-  )
   SELECT item.source_kind, item.source_id, item.revision, item.event_id, item.content,
          item.byte_length, item.source_hash,
-         round(ts_rank(item.search_vector, query.lexemes) * 1000000)::integer AS rank
-    FROM visible AS item, query
-   WHERE (item.source_kind = 'episode' AND item.epistemic = 'direct'
-          OR item.source_kind = 'belief'
-             AND NOT EXISTS (
-               SELECT 1 FROM visible AS later
-                WHERE later.source_kind = 'belief' AND later.source_id = item.source_id
-                  AND later.revision > item.revision))
-     AND item.search_vector @@ query.lexemes
+         round(ts_rank(item.search_vector, clockgrove.actor_memory_query(row_query)) * 1000000)::integer
+           AS rank
+    FROM clockgrove.actor_memory_matches(row_tenant_id, row_session_id, row_query) AS match
+    JOIN clockgrove.cognitive_search AS item
+      ON item.tenant_id = row_tenant_id AND item.event_id = match.event_id
    ORDER BY rank DESC, item.source_kind, item.source_id
    LIMIT 20
 $$;

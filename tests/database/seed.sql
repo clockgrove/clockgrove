@@ -184,14 +184,11 @@ DO $$
 BEGIN
   IF to_regclass('clockgrove.cognitive_search') IS NOT NULL THEN
     INSERT INTO clockgrove.cognitive_search (
-      tenant_id, world_id, timeline_id, actor_id, event_id, source_kind, source_id, revision, epistemic,
-      content, byte_length, source_hash, principal_id)
-    SELECT tenant_id, world_id, timeline_id, actor_id, event_id, 'belief', payload ->> 'beliefId',
-           (payload ->> 'revision')::integer, payload -> 'provenance' ->> 'epistemic', content,
-           octet_length(content), encode(sha256(convert_to(content, 'UTF8')), 'hex'), principal_id
-      FROM clockgrove.cognitive_events,
-           LATERAL clockgrove.cognitive_search_text(event_type, payload) AS content
-     WHERE event_type = 'BeliefRevised' AND schema_version = 2;
+      tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence, source_kind, source_id,
+      revision, epistemic, content, byte_length, source_hash, principal_id)
+    SELECT tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence, source_kind, source_id,
+           revision, epistemic, content, byte_length, source_hash, principal_id
+      FROM clockgrove.cognitive_search_journal;
   END IF;
 END;
 $$;

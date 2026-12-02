@@ -115,7 +115,7 @@ export class PostgreSqlPerceptionStore {
    * perception formed once, after the episode validator admits it (`EpisodeRefusedError` otherwise,
    * with nothing committed), and each belief revision once with its belief's current-belief row
    * (`clockgrove.actor_beliefs`, migration 0095); each inserted belief revision and episode gets its
-   * search row (`clockgrove.cognitive_search`, migration 0096); moves the cursor to `to` and answers
+   * search row (`clockgrove.cognitive_search`, migration 0098); moves the cursor to `to` and answers
    * "recorded".
    * A `RelationshipRevised` is refused before any transaction (`RelationshipRouteError`): relationships
    * have no writer yet.
@@ -231,27 +231,18 @@ export class PostgreSqlPerceptionStore {
 
   /**
    * Writes the search projection row of a belief revision or episode this transaction just inserted
-   * (the row policy admits no other), rendered from the event row as migration 0096's backfill does.
+   * (the row policy admits no other), as migration 0098's journal rendering
+   * (`clockgrove.cognitive_search_journal`) gives it, the rows its backfill and any rebuild write.
    */
   private async indexForSearch(scope: PerceptionCursorScope, eventId: string): Promise<void> {
     await this.client.query(
       `INSERT INTO clockgrove.cognitive_search (
-         tenant_id, world_id, timeline_id, actor_id, event_id, source_kind, source_id, revision,
-         epistemic, content, byte_length, source_hash, principal_id)
-       SELECT event.tenant_id, event.world_id, event.timeline_id, event.actor_id, event.event_id,
-              CASE event.event_type WHEN 'BeliefRevised' THEN 'belief' ELSE 'episode' END,
-              CASE event.event_type WHEN 'BeliefRevised' THEN event.payload ->> 'beliefId'
-                ELSE event.payload ->> 'episodeId' END,
-              CASE event.event_type WHEN 'BeliefRevised' THEN (event.payload ->> 'revision')::integer
-                ELSE 1 END,
-              event.payload -> 'provenance' ->> 'epistemic',
-              text.content, octet_length(text.content),
-              encode(sha256(convert_to(text.content, 'UTF8')), 'hex'), event.principal_id
-         FROM clockgrove.cognitive_events AS event
-        CROSS JOIN LATERAL (
-          SELECT clockgrove.cognitive_search_text(event.event_type, event.payload)
-        ) AS text (content)
-        WHERE event.tenant_id = $1 AND event.event_id = $2`,
+         tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence, source_kind, source_id,
+         revision, epistemic, content, byte_length, source_hash, principal_id)
+       SELECT tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence, source_kind,
+              source_id, revision, epistemic, content, byte_length, source_hash, principal_id
+         FROM clockgrove.cognitive_search_journal
+        WHERE tenant_id = $1 AND event_id = $2`,
       [scope.tenantId, eventId],
     );
   }

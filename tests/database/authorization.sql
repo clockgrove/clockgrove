@@ -3812,10 +3812,10 @@ $$;
 ROLLBACK;
 
 -- Retrieval (0098): a turn's search reads only its session actor's own current beliefs and direct
--- episodes, on its timeline and its fork ancestry up to the fork; RLS and that scope apply before any
--- row is ranked. The projection is written only by the world's system principal beside the event it
--- indexes in the same transaction, and never changed. Each setup statement is its own, so the rows
--- recorded before the branches were forked are older than they are.
+-- episodes, on its timeline and its fork ancestry up to the cut its fork manifest recorded; RLS and
+-- that scope apply before any row is ranked. The projection is written only by the world's system
+-- principal beside the event it indexes in the same transaction, and never changed; its rebuild from
+-- the journal holds only what that writer would have written.
 BEGIN;
 CREATE FUNCTION pg_temp.memory_decide(tenant text, principal text, world text, timeline text)
 RETURNS void LANGUAGE plpgsql AS $f$
@@ -3834,9 +3834,9 @@ BEGIN
 END $f$;
 CREATE FUNCTION pg_temp.memory_index(event text, principal text, forged text DEFAULT NULL)
 RETURNS void LANGUAGE sql AS $f$
-  INSERT INTO clockgrove.cognitive_search (tenant_id, world_id, timeline_id, actor_id, event_id, source_kind,
-    source_id, revision, epistemic, content, byte_length, source_hash, principal_id)
-  SELECT tenant_id, world_id, timeline_id, actor_id, event_id,
+  INSERT INTO clockgrove.cognitive_search (tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence,
+    source_kind, source_id, revision, epistemic, content, byte_length, source_hash, principal_id)
+  SELECT tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence,
          CASE event_type WHEN 'BeliefRevised' THEN 'belief' ELSE 'episode' END,
          coalesce(payload ->> 'beliefId', payload ->> 'episodeId'), coalesce((payload ->> 'revision')::integer, 1),
          payload -> 'provenance' ->> 'epistemic', content, octet_length(content),
@@ -3887,17 +3887,42 @@ SELECT pg_temp.memory_event(tenant, world, timeline, actor, seq, event, subject,
     ('tenant-a', 'world-x', 'timeline-x', 'actor-x', 1, 'memory-x-world', 'belief-x', 3, 'direct'),
     ('tenant-b', 'world-a', 'timeline-a', 'actor-x', 1, 'memory-x-tenant', 'belief-x', 3, 'direct')
   ) AS t (tenant, world, timeline, actor, seq, event, subject, revision, epistemic);
--- Two branches forked from timeline-a now; then one row after the fork on timeline-a and one on each.
+-- actor-x's episode at sequence 5 on timeline-a commits after the forks' barrier read the cut (head 4)
+-- but before their branch rows: outside the cut, though older than the branches. branch-1 and
+-- branch-2 are forked as the runtime forks (a world-author decision, the branch, its manifest), then
+-- one row on each.
+SELECT pg_temp.memory_event('tenant-a', 'world-a', 'timeline-a', 'actor-x', 5, 'memory-x-late', 'memory-x-late', 0);
 SELECT pg_temp.act_as('tenant-a', 'principal-a');
-INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, parent_timeline_id)
-  VALUES ('tenant-a', 'world-a', 'branch-1', 'timeline-a'), ('tenant-a', 'world-a', 'branch-2', 'timeline-a');
+INSERT INTO clockgrove.command_receipts
+  SELECT (jsonb_populate_record(NULL::clockgrove.command_receipts, to_jsonb(receipt) ||
+    jsonb_build_object('command_id', 'trusted:fork:fork-' || branch, 'status', 'pending',
+      'authority_decision_id', NULL, 'committed_at', NULL))).*
+  FROM clockgrove.command_receipts AS receipt, (VALUES ('branch-1'), ('branch-2')) AS t (branch)
+  WHERE tenant_id = 'tenant-a' AND command_id = 'trusted:fork:fork-a';
+INSERT INTO clockgrove.authority_decisions
+  SELECT (jsonb_populate_record(NULL::clockgrove.authority_decisions, to_jsonb(decision) ||
+    jsonb_build_object('authority_decision_id', 'authority:fork-' || branch,
+      'command_id', 'trusted:fork:fork-' || branch))).*
+  FROM clockgrove.authority_decisions AS decision, (VALUES ('branch-1'), ('branch-2')) AS t (branch)
+  WHERE tenant_id = 'tenant-a' AND command_id = 'trusted:fork:fork-a';
+INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind, parent_timeline_id)
+  VALUES ('tenant-a', 'world-a', 'branch-1', 'branch', 'timeline-a'),
+         ('tenant-a', 'world-a', 'branch-2', 'branch', 'timeline-a');
+INSERT INTO clockgrove.fork_manifests (tenant_id, world_id, parent_timeline_id, branch_timeline_id,
+  fork_request_id, command_id, schema_version, manifest, manifest_hash, barrier_pause_ms, barrier_snapshot,
+  principal_id, authority_decision_id)
+  SELECT 'tenant-a', 'world-a', 'timeline-a', branch, 'fork-' || branch, 'trusted:fork:fork-' || branch, 1,
+         '{"cognitiveHeads":[{"actorId":"actor-x","actorSequence":"4","eventId":"memory-x-hearsay","commandId":"command-timeline-a"},
+           {"actorId":"actor-y","actorSequence":"1","eventId":"memory-y","commandId":"command-timeline-a"}]}',
+         repeat('c', 64), 0, pg_current_snapshot(), 'principal-a', 'authority:fork-' || branch
+    FROM (VALUES ('branch-1'), ('branch-2')) AS t (branch);
 INSERT INTO clockgrove.timeline_partitions (tenant_id, world_id, timeline_id, partition_id, space_id)
   VALUES ('tenant-a', 'world-a', 'branch-1', 'partition-a', 'space-a');
 SELECT pg_temp.memory_decide('tenant-a', 'principal-a', 'world-a', timeline)
   FROM (VALUES ('branch-1'), ('branch-2')) AS t (timeline);
 SELECT pg_temp.memory_event('tenant-a', 'world-a', timeline, 'actor-x', seq, event, event, 0, 'direct', indexed)
-  FROM (VALUES ('timeline-a', 5, 'memory-x-late', true), ('branch-1', 1, 'memory-x-branch', true),
-               ('branch-2', 1, 'memory-x-sibling', true), ('branch-1', 2, 'memory-x-pending', false))
+  FROM (VALUES ('branch-1', 1, 'memory-x-branch', true), ('branch-2', 1, 'memory-x-sibling', true),
+               ('branch-1', 2, 'memory-x-pending', false))
     AS t (timeline, seq, event, indexed);
 -- principal-a talks to actor-x on branch-1; principal-a2 on timeline-a, whose summary mentions food.
 SELECT pg_temp.act_as('tenant-a', 'principal-a2');
@@ -3999,6 +4024,15 @@ BEGIN
   PERFORM pg_temp.memory_index('memory-x-pending', 'system:world:world-a');
   IF (SELECT count(*) FROM clockgrove.cognitive_search WHERE event_id = 'memory-x-pending') <> 1 THEN
     RAISE EXCEPTION 'the world''s system principal did not index its own event';
+  END IF;
+  -- The rebuild from the journal (0098's backfill) holds exactly the rows the writer wrote: never the
+  -- episode principal-a appended itself, which the writer refused above.
+  IF EXISTS (SELECT 1 FROM clockgrove.cognitive_search_journal WHERE event_id = 'memory-x-own')
+     OR (SELECT array_agg(event_id ORDER BY event_id) FROM clockgrove.cognitive_search_journal
+          WHERE event_id LIKE 'memory-%')
+        IS DISTINCT FROM (SELECT array_agg(event_id ORDER BY event_id) FROM clockgrove.cognitive_search
+          WHERE event_id LIKE 'memory-%') THEN
+    RAISE EXCEPTION 'the journal rebuild differs from what the writer wrote';
   END IF;
 END;
 $$;
