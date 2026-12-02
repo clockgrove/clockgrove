@@ -116,7 +116,7 @@ describe("pack build", () => {
 });
 
 describe("pack test", () => {
-  // The committed reference fixture pack runs through pack test in pack.long-run.test.ts.
+  // pack.long-run.test.ts runs pack test on the reference fixture pack, cut to one small scenario.
   it("passes every check for the committed fixture pack", async () => {
     const { run, checks } = await packTest(fixtureArtifact);
     expect(run.exitCode).toBe(0);

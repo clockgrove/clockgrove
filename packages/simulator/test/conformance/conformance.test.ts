@@ -66,7 +66,8 @@ describe("pack conformance", () => {
       });
 
       // Per PR every committed scenario runs once in Node against its golden; only the small
-      // fixture pack also runs in workerd. conformance.long-run.test.ts runs the rest in workerd.
+      // fixture pack also runs in workerd. conformance.long-run.test.ts runs the rest in workerd
+      // only, against the same goldens.
       const workers = SMALL_PACKS.includes(basename(directory));
       it(
         workers

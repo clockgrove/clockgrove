@@ -61,8 +61,8 @@ function isFile(path: string): boolean {
 /** Every directory recursively under `root` that contains a `manifest.json`; none when `root` is absent. */
 /**
  * Committed packs small enough for every pull request to run them in workerd and through each CLI
- * path. The other packs run once in Node per PR; their workerd parity and full CLI runs belong to
- * the long-run suite (pnpm test:long-run).
+ * path. The other packs run once in Node per PR; their workerd parity, and the CLI paths on one
+ * small scenario each, belong to the long-run suite (pnpm test:long-run).
  */
 export const SMALL_PACKS: readonly string[] = ["fixture"];
 
