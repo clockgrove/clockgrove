@@ -1,5 +1,5 @@
-// Browser test placement (docs/runbooks/testing.md): only the CI jobs that install Chromium,
-// Quality's browser-1 to browser-4 shares and Qualification, run tests/ci/vitest.browser.config.ts. Playwright
+// Browser test placement (docs/runbooks/testing.md): only the CI job that installs Chromium,
+// Qualification's, runs tests/ci/vitest.browser.config.ts. Playwright
 // anywhere outside that config's include passes on a host that has browsers, then fails in CI's
 // other shares. `pnpm check` runs this through scripts/check-boundaries.mjs.
 import assert from "node:assert/strict";
