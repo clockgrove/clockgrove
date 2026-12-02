@@ -235,6 +235,8 @@ interface AlarmTestControl {
 interface NativeEnvironment extends RuntimeEnvironment {
   readonly PROVISIONING_ENTRY: Pick<WorldProvisioningEntrypoint, "launch">;
   readonly NATIVE_PROVISIONING_FAULTS_DISABLED: boolean;
+  /** One per `withNativeWorldOwner` call, kept across its restarts (`replace`). */
+  readonly NATIVE_OWNER_SESSION: string;
   readonly WORLD_REACTIONS_QUEUE: RuntimeEnvironment["WORLD_REACTIONS_QUEUE"] & {
     sendBatch(messages: readonly { readonly body: unknown }[]): Promise<void>;
   };
@@ -685,13 +687,16 @@ export class SpaceDO extends ProductionSpaceDO {
   private perceptionFault = false;
   private perceptionsStarted = 0;
   private perceptionsSettled = 0;
+  private readonly ownerSession: string;
   /**
    * Kept in local storage, as the alarm control is: workerd evicts an idle owner, and an incarnation
-   * that forgot the fault would record perceptions mid-run (issue 616).
+   * that forgot the fault would record perceptions mid-run (issue 616). Stored with the owner's
+   * session, so only a restart within one `withNativeWorldOwner` call restores it: a later call in
+   * the same child, over the same storage, starts unfaulted even if the test that set it failed.
    */
   async perceptionFaultTest(on: boolean) {
     this.perceptionFault = on;
-    await this.state.storage.put("native-perception-fault", on);
+    await this.state.storage.put("native-perception-fault", { session: this.ownerSession, on });
     return { fault: on };
   }
   /** Awaits every scheduled pass, then reports how many started and settled. */
@@ -821,11 +826,14 @@ export class SpaceDO extends ProductionSpaceDO {
   constructor(state: NativeSceneState, environment: RuntimeEnvironment) {
     super(state, environment);
     this.nativeSceneState = state;
+    this.ownerSession = (environment as NativeEnvironment).NATIVE_OWNER_SESSION;
     state.blockConcurrencyWhile(async () => {
       this.control =
         (await state.storage.get<AlarmTestControl>("native-alarm-control")) ?? this.control;
-      this.perceptionFault =
-        (await state.storage.get<boolean>("native-perception-fault")) ?? this.perceptionFault;
+      const fault = await state.storage.get<{ session: string; on: boolean }>(
+        "native-perception-fault",
+      );
+      this.perceptionFault = fault?.session === this.ownerSession && fault.on;
     });
   }
   protected override now(): bigint {
