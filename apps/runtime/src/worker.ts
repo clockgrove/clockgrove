@@ -4,11 +4,11 @@ import {
   CanonicalNodeError,
   DeliveryRefusedError,
   encodeCanonicalNode,
+  GraphNodeNotFoundError,
+  GraphTraversalRefusedError,
   InspectedCommandNotFoundError,
   InspectedEventNotFoundError,
   InspectedScheduleNotFoundError,
-  GraphNodeNotFoundError,
-  GraphTraversalRefusedError,
   InspectorRateLimitedError,
   isTrustedId,
   type Journal,
@@ -42,7 +42,6 @@ import {
   type ContextInspectRequest,
   ContractDecodeError,
   type DocumentChangeRequest,
-  type GraphTraversal,
   type DocumentReadRequest,
   type DocumentVersionView,
   decodeActorMuteRequest,
@@ -80,6 +79,7 @@ import {
   type FlashbackMarks,
   type FlashbackMarksRequest,
   type FollowDisposition,
+  type GraphTraversal,
   type InfluenceRequest,
   type LivingScene,
   type PrincipalId,
@@ -140,6 +140,7 @@ import {
 } from "./conversations.js";
 import { type DeliveryStores, deliveryConsentCall } from "./delivery-routes.js";
 import type { FlashbackInput } from "./flashback.js";
+import { decodeGraphTraversalInput, type GraphTraversalInput } from "./graph-inspector.js";
 import {
   type CausalEntryInput,
   type CausalEntryView,
@@ -162,7 +163,6 @@ import {
   sayAudience,
   scriptedSay,
 } from "./interactions.js";
-import { decodeGraphTraversalInput, type GraphTraversalInput } from "./graph-inspector.js";
 import { decodeJournalInput, type JournalInput, type JournalPage } from "./journal-inspector.js";
 import { MemoryRuntimeLocalStorage } from "./local-storage.js";
 import { OwnerMailboxError } from "./mailbox.js";

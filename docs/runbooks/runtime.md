@@ -241,6 +241,14 @@ and audited `deny`, not answered as unknown. No exception names. `inspector_unav
   transaction (migration `0023`), so a tenant's expired rows go on its next access. Rows are never
   updated, and nothing but that function can delete them: no role holds DELETE on the table.
 
+### World graph traversal
+
+`POST /v1/runtime/graph/traverse` (issue 543) walks a world's graph under the same grant, rate limit
+and audit (subject `world-graph`), reading under the caller's own ceiling. Its bounds are typed
+refusals: 422 `graph_depth_exceeded`, `graph_node_cap_exceeded` and `graph_edge_type_unknown`, 503
+`graph_deadline_exceeded`, and 404 `graph_node_not_found`. See the
+[world graph protocol](../protocols/world-graph.md).
+
 ### Runtime-state inspector
 
 `POST /v1/runtime/runtime-state` takes `{ schemaVersion: 1, tenantId, worldId, timelineId, spaceId }`
