@@ -15,11 +15,8 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const require = createRequire(import.meta.url);
 const FILE = "tests/e2e/conversation-states.journey.browser.test.mjs";
 const OFFER = "fixture:offer fixture.water-bowl water";
-const BACKENDS = process.env.CLOCKGROVE_RENDERER_PROOF
-  ? [process.env.CLOCKGROVE_RENDERER_PROOF]
-  : ["webgpu", "webgl2"];
-// Both runs use SwiftShader; the WebGL2 run forces the renderer's WebGL2 backend, as the living-hall
-// and golden-state journeys do.
+// The panel is DOM, not canvas: one run under SwiftShader. Both renderer backends are proven by the
+// living-hall, golden-state and renderer bake-off journeys.
 const ARGS = [
   "--enable-unsafe-webgpu",
   "--enable-unsafe-swiftshader",
@@ -32,25 +29,21 @@ process.env.CLOCKGROVE_WORLD_SHELL = path.join(root, "worlds/fixture/reference/s
 
 it("shows each turn state, cancels, retries a stale offer, opens run details, continues across spaces and revokes an internal grant", async () => {
   if (!isNativeWorldOwnerChild()) {
-    for (const backend of BACKENDS) {
-      process.env.CLOCKGROVE_RENDERER_PROOF = backend;
-      await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
-        vitestConfig: "tests/ci/vitest.browser.config.ts",
-        timeoutMs: 300000,
-        inheritOutput: true,
-        prepare: async (fixture) => {
-          await truthOf(fixture)(
-            `UPDATE clockgrove.world_memberships
-                SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe', 'runtime:world-command'])),
-                    persona_id = 'persona-caretaker',
-                    privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}'`,
-          );
-        },
-      });
-    }
+    await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+      vitestConfig: "tests/ci/vitest.browser.config.ts",
+      timeoutMs: 300000,
+      inheritOutput: true,
+      prepare: async (fixture) => {
+        await truthOf(fixture)(
+          `UPDATE clockgrove.world_memberships
+              SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe', 'runtime:world-command'])),
+                  persona_id = 'persona-caretaker',
+                  privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}'`,
+        );
+      },
+    });
     return;
   }
-  const backend = process.env.CLOCKGROVE_RENDERER_PROOF;
   await withNativeWorldOwner(async (native) => {
     const grant = (sql) =>
       native.sql(
@@ -70,20 +63,6 @@ it("shows each turn state, cancels, retries a stale offer, opens run details, co
     const server = await createServer({
       root: path.join(root, "apps/web"),
       configFile: path.join(root, "apps/web/vite.config.ts"),
-      plugins: [
-        {
-          name: "conversation-states-renderer-backend",
-          transform(code, id) {
-            if (id.split("?")[0] !== path.join(root, "apps/web/src/renderer.ts")) return;
-            return {
-              code: `${backend === "webgl2" ? code.replace("new THREE.WebGPURenderer({", "new THREE.WebGPURenderer({ forceWebGL: true,") : code}
-const statesLoad = ThreeWorldSceneAdapter.prototype.loadSnapshot;
-ThreeWorldSceneAdapter.prototype.loadSnapshot = function (...args) { globalThis.statesAdapter = this; return statesLoad.apply(this, args); };`,
-              map: null,
-            };
-          },
-        },
-      ],
       server: {
         host: "127.0.0.1",
         port: 0,
@@ -117,7 +96,6 @@ ThreeWorldSceneAdapter.prototype.loadSnapshot = function (...args) { globalThis.
         await page.getByRole("button", { name: "Talk", exact: true }).click();
       };
       await openTalk();
-      await expect.poll(() => page.evaluate(() => globalThis.statesAdapter?.backend)).toBe(backend);
       await page.getByRole("button", { name: "New conversation", exact: true }).click();
       const panel = page.getByRole("region", { name: "Private conversation" });
       const history = page.getByRole("list", { name: "Conversation history" });
@@ -215,7 +193,7 @@ ThreeWorldSceneAdapter.prototype.loadSnapshot = function (...args) { globalThis.
         await native.sql("SELECT simulation_time::text FROM clockgrove.partition_states"),
       );
       const advanced = await native.submit(
-        advanceCommand(native.world, `journey-advance-${backend}`, time + 1000n, null),
+        advanceCommand(native.world, "journey-advance", time + 1000n, null),
       );
       expect(advanced.status).toBe(200);
       await keeper({ op: "release" });
@@ -378,7 +356,7 @@ ThreeWorldSceneAdapter.prototype.loadSnapshot = function (...args) { globalThis.
       await state("Thinking…").waitFor();
       const before = await native.sql("SELECT revision FROM clockgrove.partition_states");
       const moved = await native.submit({
-        ...advanceCommand(native.world, `journey-move-${backend}`, 0n, BigInt(before)),
+        ...advanceCommand(native.world, "journey-move", 0n, BigInt(before)),
         type: "movement.start",
         payload: {
           schemaVersion: 1,
@@ -533,4 +511,4 @@ ThreeWorldSceneAdapter.prototype.loadSnapshot = function (...args) { globalThis.
       await server.close();
     }
   });
-}, 660000);
+}, 330000);
