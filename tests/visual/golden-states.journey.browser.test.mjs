@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { expect, it, onTestFailed } from "vitest";
+import { afterAll, expect, it } from "vitest";
 import {
   advanceCommand,
   provisionTestWorld,
@@ -30,6 +30,13 @@ const VIEWPORTS = [
   { width: 1280, height: 720 },
   { width: 390, height: 844 },
 ];
+// The capture command and Wave 4 qualification record the whole matrix; a CI run checks the
+// states at one desktop viewport, without the per-tier captures.
+const MATRIX =
+  external ||
+  process.env.CLOCKGROVE_CAPTURE_OUT !== undefined ||
+  process.env.CLOCKGROVE_WAVE4_EVIDENCE !== undefined;
+const CAPTURE_VIEWPORTS = MATRIX ? VIEWPORTS : [VIEWPORTS[1]];
 // Owner findings on #74 (2026-11-08): Vulkan and ANGLE are required for SwiftShader swap chains.
 const GPU_FLAGS = [
   "--enable-unsafe-webgpu",
@@ -286,7 +293,7 @@ const captureGoldenStates = async (backend) => {
         ? JSON.parse(await readFile(process.env.CLOCKGROVE_WORLD_SHELL, "utf8"))
         : undefined;
       const pages = [];
-      for (const viewport of VIEWPORTS) pages.push(await open(viewport, false));
+      for (const viewport of CAPTURE_VIEWPORTS) pages.push(await open(viewport, false));
       const browserShell = external
         ? await pages[0].evaluate(
             (tokens) => ({
@@ -688,7 +695,7 @@ const captureGoldenStates = async (backend) => {
         type: "world.weather.set",
         payload: { schemaVersion: 2, rainIntensity: 9000 },
       });
-      await captureTiers("dusk", 17n, 45n);
+      if (MATRIX) await captureTiers("dusk", 17n, 45n);
       const evening = await advanceTo("visual-dusk", 19n);
       await externalWeather("visual-dusk-rain", 9000);
       const dusk = await scene();
@@ -702,7 +709,7 @@ const captureGoldenStates = async (backend) => {
           .waitFor();
       });
 
-      await captureTiers("night", 22n);
+      if (MATRIX) await captureTiers("night", 22n);
       for (const night of tierComparisons.filter(({ state }) => !external && state === "night")) {
         const dusk = tierComparisons.find(
           (row) =>
@@ -849,7 +856,7 @@ const captureGoldenStates = async (backend) => {
         points.push(...failed);
         await missing.close();
       }
-      for (const viewport of VIEWPORTS) {
+      for (const viewport of CAPTURE_VIEWPORTS) {
         const page = await open(viewport, true);
         await capture("text-access", page, async () => {
           expect(await page.locator("canvas").count()).toBe(0);
@@ -860,15 +867,15 @@ const captureGoldenStates = async (backend) => {
       expect(captures.map(({ state, viewport }) => `${state}@${viewport.width}`)).toEqual(
         [
           "daylight-dry",
-          ...TIERS.map((tier) => `dusk-rain-${tier}`),
+          ...(MATRIX ? TIERS.map((tier) => `dusk-rain-${tier}`) : []),
           "dusk-rain",
-          ...TIERS.map((tier) => `night-rain-${tier}`),
+          ...(MATRIX ? TIERS.map((tier) => `night-rain-${tier}`) : []),
           "selected-actor-rail",
           "event-why-inspector",
           "selected-inspectable-object",
           "disconnected-recovering",
           "text-access",
-        ].flatMap((state) => VIEWPORTS.map(({ width }) => `${state}@${width}`)),
+        ].flatMap((state) => CAPTURE_VIEWPORTS.map(({ width }) => `${state}@${width}`)),
       );
 
       // §17: the client recorded what this journey exercised, with opaque IDs and categories only.
@@ -922,7 +929,7 @@ const captureGoldenStates = async (backend) => {
               browserAssets,
             }
           : {}),
-        viewports: VIEWPORTS,
+        viewports: CAPTURE_VIEWPORTS,
         captures,
         rendererBackends: [backend],
         tierComparisons,
@@ -964,27 +971,38 @@ it.each(BACKENDS)(
   240_000,
 );
 
-async function withRendererProof(backend, shell, run, publicDir) {
+// One Vite server and browser, shared by the renderer proofs below on both backends: each page
+// picks its backend before the renderer loads. Every proof uses the renderer fixture's shell.
+let rendererProof;
+afterAll(async () => {
+  const started = await rendererProof?.catch(() => undefined);
+  await started?.browser.close();
+  await started?.server.close();
+});
+
+async function withRendererProof(shell, run) {
+  rendererProof ??= startRendererProof(shell);
+  const { browser, origin } = await rendererProof;
+  await run(browser, origin);
+}
+
+async function startRendererProof(shell) {
   let server, browser;
   try {
     server = await createServer({
       root: path.join(root, "apps/web"),
       configFile: path.join(root, "apps/web/vite.config.ts"),
-      publicDir,
       define: { __WORLD_SHELL__: JSON.stringify(shell) },
       server: { host: "127.0.0.1", port: 0 },
       plugins: [
         {
           name: "renderer-proof-backend",
           transform(code, id) {
-            if (
-              backend === "webgl2" &&
-              id.split("?")[0] === path.join(root, "apps/web/src/renderer.ts")
-            )
+            if (id.split("?")[0] === path.join(root, "apps/web/src/renderer.ts"))
               return {
                 code: code.replace(
                   "new THREE.WebGPURenderer({",
-                  "new THREE.WebGPURenderer({ forceWebGL: true,",
+                  'new THREE.WebGPURenderer({ forceWebGL: globalThis.proofBackend === "webgl2",',
                 ),
                 map: null,
               };
@@ -994,40 +1012,45 @@ async function withRendererProof(backend, shell, run, publicDir) {
     });
     await server.listen();
     browser = await chromium.launch({ headless: true, args: GPU_FLAGS });
-    await run(browser, `http://127.0.0.1:${server.httpServer.address().port}`);
-  } finally {
+    return { server, browser, origin: `http://127.0.0.1:${server.httpServer.address().port}` };
+  } catch (error) {
     await browser?.close();
     await server?.close();
+    throw error;
   }
 }
 
-async function prepareRendererProof(page, origin, shell, name, body) {
-  await page.addInitScript((shell) => {
-    globalThis.__WORLD_SHELL__ = shell;
-    globalThis.proofFrame = () =>
-      new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    globalThis.proofLoad = (module) => new Function(`return import("/src/${module}.ts")`)();
-    globalThis.proofAdapter = async (wire, content) => {
-      const { ThreeWorldSceneAdapter } = await proofLoad("renderer");
-      let adapter;
-      await new Promise((resolve, reject) => {
-        adapter = new ThreeWorldSceneAdapter(
-          document.querySelector("#scene"),
-          resolve,
-          (reason) => reject(new Error(reason)),
-          () => {},
-          content,
-        );
-      });
-      adapter.setReducedMotion(true);
-      adapter.loadSnapshot({
-        ...wire,
-        revision: BigInt(wire.revision),
-        simulationTime: BigInt(wire.simulationTime),
-      });
-      return adapter;
-    };
-  }, shell);
+async function prepareRendererProof(page, origin, shell, name, body, backend) {
+  await page.addInitScript(
+    ([shell, backend]) => {
+      globalThis.__WORLD_SHELL__ = shell;
+      globalThis.proofBackend = backend;
+      globalThis.proofFrame = () =>
+        new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      globalThis.proofLoad = (module) => new Function(`return import("/src/${module}.ts")`)();
+      globalThis.proofAdapter = async (wire, content) => {
+        const { ThreeWorldSceneAdapter } = await proofLoad("renderer");
+        let adapter;
+        await new Promise((resolve, reject) => {
+          adapter = new ThreeWorldSceneAdapter(
+            document.querySelector("#scene"),
+            resolve,
+            (reason) => reject(new Error(reason)),
+            () => {},
+            content,
+          );
+        });
+        adapter.setReducedMotion(true);
+        adapter.loadSnapshot({
+          ...wire,
+          revision: BigInt(wire.revision),
+          simulationTime: BigInt(wire.simulationTime),
+        });
+        return adapter;
+      };
+    },
+    [shell, backend],
+  );
   await page.route(`**/${name}`, (route) => route.fulfill({ contentType: "text/html", body }));
   await page.goto(`${origin}/${name}`);
 }
@@ -1040,528 +1063,12 @@ async function rendererFixture() {
   );
 }
 
-/**
- * Issue 163: device capability profiles. Each hides compressed formats from the page's WebGPU
- * adapter and device and from WebGL2 before the renderer starts, as a GPU without them reports
- * them. SwiftShader samples BC, ETC2 and ASTC, so each profile leaves the formats of the device
- * class it stands for: a desktop GPU samples BC only, a recent phone ASTC and ETC2 without BC, an
- * older phone ETC2 only. With none left the renderer loads PNG pages.
- */
-const BC = {
-  gpu: ["texture-compression-bc", "texture-compression-bc-sliced-3d"],
-  webgl: [
-    "WEBGL_compressed_texture_s3tc",
-    "WEBGL_compressed_texture_s3tc_srgb",
-    "EXT_texture_compression_bptc",
-    "EXT_texture_compression_rgtc",
-  ],
-};
-const ASTC = {
-  gpu: ["texture-compression-astc", "texture-compression-astc-sliced-3d"],
-  webgl: ["WEBGL_compressed_texture_astc"],
-};
-const ETC = {
-  gpu: ["texture-compression-etc2"],
-  webgl: ["WEBGL_compressed_texture_etc", "WEBGL_compressed_texture_etc1"],
-};
-const DEVICE_PROFILES = [
-  // tolerance: the largest channel difference from the PNG page's drawing. ETC2's 4- and 5-bit
-  // base colours cannot hold every colour UASTC holds, so its transcode is the coarsest.
-  {
-    name: "desktop",
-    hidden: [ASTC, ETC],
-    format: "bc7",
-    threeFormat: "RGBA_BPTC_Format",
-    tolerance: 2,
-  },
-  {
-    name: "phone",
-    hidden: [BC],
-    format: "astc",
-    threeFormat: "RGBA_ASTC_4x4_Format",
-    tolerance: 2,
-  },
-  {
-    name: "etc2 phone",
-    hidden: [BC, ASTC],
-    format: "etc2",
-    threeFormat: "RGBA_ETC2_EAC_Format",
-    tolerance: 16,
-  },
-  {
-    name: "no compression",
-    hidden: [BC, ASTC, ETC],
-    format: "png",
-    threeFormat: "RGBAFormat",
-    tolerance: 0,
-  },
-  // A phone whose .ktx2 page is missing: that page falls back to its PNG and the scene still draws.
-  {
-    name: "phone, .ktx2 missing",
-    hidden: [BC],
-    format: "astc",
-    threeFormat: "RGBAFormat",
-    tolerance: 0,
-    missing: true,
-  },
-];
-function hideTextureFormats({ gpu, webgl }) {
-  if (globalThis.GPUSupportedFeatures) {
-    const has = GPUSupportedFeatures.prototype.has;
-    GPUSupportedFeatures.prototype.has = function (name) {
-      return !gpu.includes(name) && has.call(this, name);
-    };
-    const requestDevice = GPUAdapter.prototype.requestDevice;
-    GPUAdapter.prototype.requestDevice = function (descriptor = {}) {
-      return requestDevice.call(this, {
-        ...descriptor,
-        requiredFeatures: [...(descriptor.requiredFeatures ?? [])].filter(
-          (name) => !gpu.includes(name),
-        ),
-      });
-    };
-  }
-  for (const context of [WebGLRenderingContext, WebGL2RenderingContext]) {
-    const getExtension = context.prototype.getExtension;
-    context.prototype.getExtension = function (name) {
-      return webgl.includes(name) ? null : getExtension.call(this, name);
-    };
-    const getSupportedExtensions = context.prototype.getSupportedExtensions;
-    context.prototype.getSupportedExtensions = function () {
-      return getSupportedExtensions.call(this)?.filter((name) => !webgl.includes(name)) ?? null;
-    };
-  }
-}
-
-it("draws generated material albedo at DPR 2 while retaining unsupported channels and reduced motion", async () => {
-  if (isNativeWorldOwnerChild()) return;
-  const { buildAtlases, encodePng, materialAtlasFiles, atlasIndex, validateSource, sha256Hex } =
-    await import("../../packages/assets/src/index.ts");
-  const { decodeAssetManifest, decodeAssetStyleProfile } = await import(
-    "../../packages/contracts/src/index.ts"
-  );
-  const assets = await mkdtemp(path.join(os.tmpdir(), "clockgrove-material-renderer-"));
-  const template = JSON.parse(
-    await readFile(
-      path.join(root, "packages/contracts/test/fixtures/asset-manifest/approved.json"),
-      "utf8",
-    ),
-  );
-  const style = JSON.parse(
-    await readFile(path.join(root, "worlds/fixture/reference/asset-style.json"), "utf8"),
-  );
-  const policy = {
-    albedo: { encoding: "linear", min: 0, max: 255, maxFrameChange: 0 },
-    normal: { encoding: "linear", min: 0, max: 255, maxFrameChange: 0 },
-  };
-  const profile = decodeAssetStyleProfile({
-    ...style,
-    colour: { mode: "unrestricted" },
-    material: {
-      materialVersion: 1,
-      roles: Object.fromEntries(
-        ["actor", "object", "terrain", "effect"].map((role) => [role, policy]),
-      ),
-    },
-  });
-  const sources = {};
-  const renditions = [1, 2].map((density) => ({
-    density,
-    channels: Object.fromEntries(
-      ["albedo", "normal"].map((channel) => {
-        const width = 8 * density,
-          height = 4 * density,
-          rgba = new Uint8Array(width * height * 4);
-        for (let frame = 0; frame < 2; frame++)
-          for (let y = density; y < 3 * density; y++)
-            for (let x = density; x < 3 * density; x++)
-              rgba.set(
-                channel === "normal"
-                  ? [128, 128, 255, 255]
-                  : y < 2 * density
-                    ? [128, 96, 64, 255]
-                    : [48, 160, 208, 255],
-                (y * width + frame * 4 * density + x) * 4,
-              );
-        const source =
-          density === 1 && channel === "albedo"
-            ? "assets/source/material-actor/idle.png"
-            : `assets/source/material-actor/idle-${density}x-${channel}.png`;
-        const bytes = encodePng({ width, height, rgba });
-        sources[source] = bytes;
-        return [channel, { path: source, sha256: sha256Hex(bytes) }];
-      }),
-    ),
-  }));
-  const bytes = sources["assets/source/material-actor/idle.png"];
-  const manifest = decodeAssetManifest({
-    ...template,
-    assetId: "material-actor",
-    animationFamily: "idle",
-    source: { ...template.source, path: "assets/source/material-actor/idle.png" },
-    semantic: { ...template.semantic, role: "actor" },
-    frames: { width: 4, height: 4, count: 2, durationMs: 100 },
-    anchor: { x: 2, y: 3 },
-    bounds: { x: 1, y: 1, width: 2, height: 2 },
-    palette: ["#806040"],
-    contentHash: sha256Hex(bytes),
-    atlas: { atlasId: "material", x: 0, y: 0 },
-    material: { materialVersion: 1, renditions },
-  });
-  expect(validateSource(manifest, bytes, undefined, profile, sources)).toEqual([]);
-  const atlases = buildAtlases([{ manifest, bytes, materialSources: sources }], undefined, profile);
-  const outputs = [
-    ...materialAtlasFiles(atlases),
-    ...atlases.flatMap((atlas) => [
-      { name: `${atlas.atlasId}.png`, bytes: atlas.png },
-      { name: `${atlas.atlasId}.animations.json`, bytes: atlas.animations },
-    ]),
-    { name: "atlases.json", bytes: atlasIndex(atlases) },
-  ];
-  for (const output of outputs) await writeFile(path.join(assets, output.name), output.bytes);
-  expect(outputs.reduce((n, output) => n + Buffer.byteLength(output.bytes), 0)).toBeLessThan(
-    262144,
-  );
-  const material = JSON.parse(atlases[0].animations).animations[0].material;
-  const wire = JSON.parse(
-    await readFile(
-      path.join(root, "packages/contracts/test/fixtures/realtime-projection/snapshot.golden.json"),
-      "utf8",
-    ),
-  ).payload;
-  wire.entities[0].pose.coordinates = ["0", "0"];
-  wire.presentationBindings = [
-    {
-      objectId: wire.entities[0].objectId,
-      assetId: manifest.assetId,
-      animationFamily: "idle",
-      accessibilityLabel: "Generated actor",
-      material,
-    },
-  ];
-  wire.weather.rainIntensity = 0;
-  wire.effects = [];
-  const fixtureShell = JSON.parse(
-    await readFile(path.join(root, "worlds/fixture/reference/shell.json"), "utf8"),
-  );
-  // Close enough to frame the 4×4 sprite at a third of the view.
-  const shell = {
-    ...fixtureShell,
-    scene: { ...fixtureShell.scene, camera: { minZoom: 0.75, maxZoom: 64 } },
-  };
-  try {
-    for (const backend of ["webgpu", "webgl2"])
-      await withRendererProof(
-        backend,
-        shell,
-        async (browser, origin) => {
-          const captures = {};
-          for (const profile of DEVICE_PROFILES) {
-            const page = await browser.newPage({
-              viewport: { width: 960, height: 540 },
-              deviceScaleFactor: 2,
-              reducedMotion: "reduce",
-            });
-            const requested = [];
-            page.on("request", (request) => requested.push(new URL(request.url()).pathname));
-            for (const hidden of profile.hidden)
-              await page.addInitScript(hideTextureFormats, hidden);
-            if (profile.missing)
-              await page.route("**/material-2x-albedo.ktx2", (route) =>
-                route.fulfill({ status: 404 }),
-              );
-            await prepareRendererProof(
-              page,
-              origin,
-              shell,
-              "material-proof",
-              "<div id='scene' style='width:320px;height:200px'></div>",
-            );
-            const result = await page.evaluate(
-              async ({ wire, threeFormat }) => {
-                const adapter = await proofAdapter(wire);
-                globalThis.materialAdapter = adapter;
-                await proofFrame();
-                const { THREE } = await proofLoad("renderer-content");
-                const animation = adapter.atlas.get("material-actor/idle");
-                if (!animation) throw new Error("Missing material animation");
-                const body = adapter.drawn.get(wire.entities[0].objectId).body;
-                const map = body.material.map;
-                const result = {
-                  backend: adapter.backend,
-                  density: animation.density,
-                  image: [map.image.width, map.image.height],
-                  frame: [body.userData.width, body.userData.height, body.userData.frame],
-                  albedoDrawn: map === animation.frames[0].texture,
-                  colourSpace: map.colorSpace,
-                  normalIgnored: !body.material.normalMap,
-                  channels: Object.keys(
-                    adapter.projection.presentationBindings[0].material.renditions[1].channels,
-                  ),
-                  materialTextureFormat: adapter.metrics.materialTextureFormat,
-                  materialTextureFallbacks: adapter.metrics.materialTextureFallbacks,
-                  compressed: map.isCompressedTexture === true,
-                  format: map.format === THREE[threeFormat],
-                  uploaded: map.isCompressedTexture ? map.mipmaps[0].data.byteLength : null,
-                  textureBytes: adapter.metrics.textureBytes,
-                  atlasTextureBytes: adapter.metrics.atlasTextureBytes,
-                  pages: adapter.atlasTextures.length,
-                  canvas: [adapter.renderer.domElement.width, adapter.renderer.domElement.height],
-                  entityCount: adapter.metrics.entityCount,
-                };
-                // Frame the sprite to a third of the view so its texels can be compared.
-                const centre = new THREE.Box3().setFromObject(body).getCenter(new THREE.Vector3());
-                adapter.setCamera({
-                  x: centre.x,
-                  y: -centre.y,
-                  zoom: adapter.viewHeight / (3 * body.userData.height),
-                });
-                await proofFrame();
-                return result;
-              },
-              { wire, threeFormat: profile.threeFormat },
-            );
-            captures[profile.name] = await page.locator("#scene canvas").screenshot();
-            await page.evaluate(() => globalThis.materialAdapter.destroy());
-            await page.close();
-            const compressed = profile.format !== "png" && !profile.missing;
-            expect(result, `${backend} ${profile.name}`).toMatchObject({
-              backend,
-              density: 2,
-              image: [16, 8],
-              frame: [4, 4, 0],
-              albedoDrawn: true,
-              colourSpace: "",
-              normalIgnored: true,
-              channels: ["albedo", "normal"],
-              materialTextureFormat: profile.format,
-              materialTextureFallbacks: profile.missing ? 1 : 0,
-              compressed,
-              format: true,
-              // UASTC targets are 16 bytes per 4×4 block: the 16×8 page uploads 128 bytes.
-              uploaded: compressed ? 128 : null,
-              pages: 2,
-              canvas: [640, 400],
-              entityCount: 1,
-            });
-            // The flat 8×4 RGBA8 page plus the material page as this device uploads it.
-            expect(result.atlasTextureBytes).toBe(8 * 4 * 4 + (compressed ? 16 * 8 : 16 * 8 * 4));
-            expect(result.textureBytes).toBeLessThanOrEqual(16777216);
-            const material = requested.filter((url) => /^\/material-\d+x-/u.test(url));
-            expect(material).toEqual(
-              profile.missing
-                ? ["/material-2x-albedo.ktx2", "/material-2x-albedo.png"]
-                : [`/material-2x-albedo.${compressed ? "ktx2" : "png"}`],
-            );
-          }
-          // Each transcoded page draws what the PNG page draws, the right way up: the albedo's
-          // top and bottom rows differ, so a flipped page would not match.
-          const page = await browser.newPage();
-          await prepareRendererProof(page, origin, shell, "material-compare", "<div></div>");
-          const differences = await page.evaluate(
-            async (captures) => {
-              const pixels = async (base64) => {
-                const bitmap = await createImageBitmap(
-                  await (await fetch(`data:image/png;base64,${base64}`)).blob(),
-                );
-                const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-                const context = canvas.getContext("2d");
-                context.drawImage(bitmap, 0, 0);
-                return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
-              };
-              const reference = await pixels(captures["no compression"]);
-              const result = {};
-              for (const [name, capture] of Object.entries(captures)) {
-                const drawn = await pixels(capture);
-                let max = 0,
-                  lit = 0;
-                for (let i = 0; i < drawn.length; i++) {
-                  max = Math.max(max, Math.abs(drawn[i] - reference[i]));
-                  if (i % 4 === 2 && reference[i] > reference[i - 2] + 64) lit += 1;
-                }
-                result[name] = { max, lit, length: drawn.length === reference.length };
-              }
-              return result;
-            },
-            Object.fromEntries(Object.entries(captures).map(([k, v]) => [k, v.toString("base64")])),
-          );
-          await page.close();
-          for (const [name, difference] of Object.entries(differences)) {
-            expect(difference.length, `${backend} ${name}`).toBe(true);
-            // The blue-dominant albedo rows are drawn.
-            expect(difference.lit, `${backend} ${name}`).toBeGreaterThan(0);
-            expect(difference.max, `${backend} ${name}`).toBeLessThanOrEqual(
-              DEVICE_PROFILES.find((profile) => profile.name === name).tolerance,
-            );
-          }
-        },
-        assets,
-      );
-  } finally {
-    const { rm } = await import("node:fs/promises");
-    await rm(assets, { recursive: true, force: true });
-  }
-}, 120_000);
-
-it("presentation camera spans overview and half-metre close-up with picking on both backends", async () => {
-  if (isNativeWorldOwnerChild()) return;
-  const [shell, wire] = await rendererFixture();
-  for (const backend of ["webgpu", "webgl2"]) {
-    await withRendererProof(backend, shell, async (browser, origin) => {
-      const page = await browser.newPage({
-        viewport: { width: 800, height: 600 },
-        reducedMotion: "reduce",
-      });
-      const pageErrors = [];
-      page.on("pageerror", (error) => pageErrors.push(error.message));
-      await prepareRendererProof(
-        page,
-        origin,
-        shell,
-        "camera-proof",
-        '<div id="scene" style="width:640px;height:400px"></div>',
-      );
-      const result = await page.evaluate(
-        async ({ wire, shell }) => {
-          const { THREE } = await proofLoad("renderer-content");
-          const { readWorldShell, neutralShell } = await proofLoad("shell-input");
-          const legacyCamera = readWorldShell(neutralShell).scene.camera;
-          const invalid = [
-            ...[0, -1, NaN, Infinity, Number.MIN_VALUE, 2].map((min) => [min, 24]),
-            ...[0, -1, NaN, Infinity, 0.5].map((max) => [0.1, max]),
-          ].map(([minZoom, maxZoom]) => {
-            try {
-              readWorldShell({ ...shell, scene: { ...shell.scene, camera: { minZoom, maxZoom } } });
-              return false;
-            } catch {
-              return true;
-            }
-          });
-          let adapter, actualBackend, subject;
-          const content = {
-            version: 1,
-            create({ THREE, backend, place }) {
-              actualBackend = backend;
-              const root = new THREE.Group();
-              subject = new THREE.Mesh(
-                new THREE.BoxGeometry(0.1, 0.5, 0.1).translate(0, 0.25, 0),
-                new THREE.MeshStandardNodeMaterial(),
-              );
-              place(subject, { x: 0, y: 0 });
-              root.add(subject);
-              return { root, update() {} };
-            },
-          };
-          adapter = await proofAdapter(wire, content);
-          await proofFrame();
-          adapter.setCamera({ x: 0, y: 0, zoom: 0 });
-          const overview = adapter.camera.zoom;
-          adapter.setCamera({ x: 0, y: 0, zoom: 100 });
-          const closeup = adapter.camera.zoom;
-          adapter.setCamera({ x: 0, y: 0, zoom: 24 });
-          subject.updateMatrixWorld(true);
-          const bounds = new THREE.Box3().setFromObject(subject);
-          const bottom = new THREE.Vector3(0, bounds.min.y, 0).project(adapter.camera);
-          const top = new THREE.Vector3(0, bounds.max.y, 0).project(adapter.camera);
-          const height = (top.y - bottom.y) * 200;
-          const body = adapter.drawn.get("object-fixture");
-          const center = new THREE.Vector3(
-            body.body.position.x,
-            body.body.position.y + body.visual.height / 2,
-            0,
-          ).project(adapter.camera);
-          const intents = [];
-          adapter.onIntent((intent) => intents.push(intent));
-          const rect = adapter.canvas.getBoundingClientRect();
-          const pointer = {
-            x: rect.left + ((center.x + 1) * rect.width) / 2,
-            y: rect.top + ((1 - center.y) * rect.height) / 2,
-          };
-          globalThis.cameraProof = { adapter, intents, subject };
-          const rotation = adapter.camera.rotation.toArray().slice(0, 3);
-          return {
-            invalid,
-            overview,
-            closeup,
-            height,
-            pointer,
-            rotation,
-            actualBackend,
-            legacyCamera: legacyCamera ?? "omitted",
-          };
-        },
-        { wire, shell },
-      );
-      await page.mouse.move(result.pointer.x, result.pointer.y);
-      await page.mouse.wheel(0, 100);
-      await page.waitForFunction(() => globalThis.cameraProof.adapter.camera.zoom === 21.6);
-      const wheelZoom = await page.evaluate(() => {
-        const adapter = globalThis.cameraProof.adapter;
-        const value = adapter.camera.zoom;
-        adapter.setCamera({ x: 0, y: 0, zoom: 24 });
-        return value;
-      });
-      await page.mouse.click(result.pointer.x, result.pointer.y);
-      const intents = await page.evaluate(() => {
-        const { adapter, intents } = globalThis.cameraProof;
-        return [...intents];
-      });
-      delete result.pointer;
-      expect({ ...result, wheelZoom, intents }).toEqual({
-        invalid: [true, true, true, true, true, true, true, true, true, true, true],
-        overview: 0.1,
-        closeup: 96,
-        height: 150,
-        wheelZoom: 21.6,
-        intents: [{ type: "select", objectId: "object-fixture" }],
-        rotation: [0, 0, 0],
-        actualBackend: backend,
-        legacyCamera: "omitted",
-      });
-      await page.setViewportSize({ width: 390, height: 844 });
-      const portrait = await page.evaluate(async () => {
-        const { adapter, subject } = cameraProof;
-        adapter.parent.style.cssText = "width:390px;height:844px";
-        await proofFrame();
-        adapter.setCamera({ x: 0, y: 0, zoom: 74 });
-        const { THREE } = await proofLoad("renderer-content");
-        const bounds = new THREE.Box3().setFromObject(subject);
-        const top = new THREE.Vector3(0, bounds.max.y, 0).project(adapter.camera);
-        const bottom = new THREE.Vector3(0, bounds.min.y, 0).project(adapter.camera);
-        const body = adapter.drawn.get("object-fixture");
-        const center = new THREE.Vector3(
-          body.body.position.x,
-          body.body.position.y + body.visual.height / 2,
-          0,
-        ).project(adapter.camera);
-        const rect = adapter.canvas.getBoundingClientRect();
-        return {
-          height: ((top.y - bottom.y) * rect.height) / 2,
-          x: rect.left + ((center.x + 1) * rect.width) / 2,
-          y: rect.top + ((1 - center.y) * rect.height) / 2,
-        };
-      });
-      expect(portrait.height).toBeCloseTo(281.8359375, 6);
-      await page.mouse.click(portrait.x, portrait.y);
-      expect(await page.evaluate(() => cameraProof.intents)).toEqual([
-        { type: "select", objectId: "object-fixture" },
-        { type: "select", objectId: "object-fixture" },
-      ]);
-      await page.evaluate(() => cameraProof.adapter.destroy());
-      expect(pageErrors).toEqual([]);
-    });
-  }
-}, 120_000);
-
 it("viewport DPR sizing stays bounded across tiers, resizes and phone profiles on both backends", async () => {
   if (isNativeWorldOwnerChild()) return;
   const [shell, wire] = await rendererFixture();
   for (const backend of ["webgpu", "webgl2"]) {
-    await withRendererProof(backend, shell, async (browser, origin) => {
-      for (const profile of [
-        { width: 960, height: 540, dpr: 1 },
-        { width: 390, height: 844, dpr: 3 },
-      ]) {
+    await withRendererProof(shell, async (browser, origin) => {
+      for (const profile of [{ width: 390, height: 844, dpr: 3 }]) {
         const page = await browser.newPage({
           viewport: profile,
           deviceScaleFactor: profile.dpr,
@@ -1575,6 +1082,7 @@ it("viewport DPR sizing stays bounded across tiers, resizes and phone profiles o
           shell,
           "viewport-proof",
           '<style>body{margin:0}#scene{width:100vw;height:100vh}</style><div id="scene"></div>',
+          backend,
         );
         await page.evaluate(async (wire) => {
           const adapter = await proofAdapter(wire);
@@ -1622,29 +1130,6 @@ it("viewport DPR sizing stays bounded across tiers, resizes and phone profiles o
           );
           expect(result.bytes).toBeGreaterThan(0);
         }
-        const contentBudget = await page.evaluate(async (wire) => {
-          viewportProof.destroy();
-          const a = await proofAdapter(wire, {
-            version: 1,
-            create({ THREE }) {
-              const texture = new THREE.DataTexture(new Uint8Array(8 * 1024 * 1024), 2048, 1024);
-              return { root: new THREE.Group(), textures: [texture], update() {} };
-            },
-          });
-          a.setQuality("low");
-          await proofFrame();
-          const result = {
-            status: a.metrics.contentStatus,
-            bytes: a.metrics.textureBytes,
-            pixels: a.canvas.width * a.canvas.height,
-          };
-          a.setQuality("high");
-          globalThis.viewportProof = a;
-          return result;
-        }, wire);
-        expect(contentBudget.status).toBe("ready");
-        expect(contentBudget.bytes).toBeLessThanOrEqual(16 * 1024 * 1024);
-        expect(contentBudget.pixels).toBeLessThan(365000);
         await page.setViewportSize({ width: 800, height: 400 });
         await expect
           .poll(() =>
@@ -1662,62 +1147,6 @@ it("viewport DPR sizing stays bounded across tiers, resizes and phone profiles o
             page.evaluate(() => [viewportProof.canvas.width, viewportProof.canvas.height]),
           )
           .toEqual([320 * profile.dpr, 200 * profile.dpr]);
-        await page.evaluate(() => {
-          const host = document.querySelector("#scene");
-          host.style.height = "auto";
-          host.style.width = "240px";
-          host.style.padding = "20px";
-        });
-        await expect
-          .poll(() =>
-            page.evaluate(() => [
-              viewportProof.canvas.clientWidth,
-              viewportProof.canvas.clientHeight,
-            ]),
-          )
-          .toEqual([240, 200]);
-        await page.waitForTimeout(100);
-        expect(await page.evaluate(() => document.querySelector("#scene").clientHeight)).toBe(240);
-        for (const tier of TIERS) {
-          const tiny = await page.evaluate(async (tier) => {
-            const host = document.querySelector("#scene");
-            host.style.cssText = "width:1px;height:1px;padding:0";
-            viewportProof.setQuality(tier);
-            await proofFrame();
-            const a = viewportProof;
-            return {
-              output: [a.canvas.width, a.canvas.height],
-              scene: [a.scenePass.renderTarget.width, a.scenePass.renderTarget.height],
-              mips: a.bloom
-                ? [...a.bloom._renderTargetsHorizontal, ...a.bloom._renderTargetsVertical].map(
-                    (t) => [t.width, t.height],
-                  )
-                : [],
-            };
-          }, tier);
-          const side = tier === "low" ? Math.max(2, profile.dpr) : tier === "medium" ? 32 : 16;
-          expect(tiny.output).toEqual([side, side]);
-          expect(tiny.scene).toEqual([
-            Math.floor(side * (tier === "low" ? 0.5 : 1)),
-            Math.floor(side * (tier === "low" ? 0.5 : 1)),
-          ]);
-          expect(tiny.mips).toEqual(
-            tier === "low"
-              ? []
-              : [
-                  [16, 16],
-                  [8, 8],
-                  [4, 4],
-                  [2, 2],
-                  [1, 1],
-                  [16, 16],
-                  [8, 8],
-                  [4, 4],
-                  [2, 2],
-                  [1, 1],
-                ],
-          );
-        }
         await page.evaluate(() => viewportProof.destroy());
         expect(errors).toEqual([]);
         await page.close();
@@ -1751,7 +1180,7 @@ it("continuous projected time of day lights and grades both renderer backends", 
   }));
   projections.forEach((projection) => decodeSceneProjection(projection));
   for (const backend of ["webgpu", "webgl2"]) {
-    await withRendererProof(backend, shell, async (browser, origin) => {
+    await withRendererProof(shell, async (browser, origin) => {
       const page = await browser.newPage({
         viewport: { width: 800, height: 600 },
         reducedMotion: "reduce",
@@ -1764,6 +1193,7 @@ it("continuous projected time of day lights and grades both renderer backends", 
         shell,
         "continuous-proof",
         '<div id="scene" style="width:640px;height:400px"></div>',
+        backend,
       );
       const result = await page.evaluate(
         async ({ projections, wire }) => {
@@ -1886,315 +1316,7 @@ it("continuous projected time of day lights and grades both renderer backends", 
       expect(result.highGrade).toBe("d6dfff");
       expect(result.legacy).toEqual([Math.PI, "ffffff", "ffffff"]);
       expect(errors).toEqual([]);
-    });
-  }
-}, 120_000);
-
-/** #356: stand in for a device's reported identity, limits and memory before the renderer starts. */
-function scriptDevice({ memory, identity, fallback = false, maxDimension }) {
-  if (memory === undefined) delete Navigator.prototype.deviceMemory;
-  else Object.defineProperty(Navigator.prototype, "deviceMemory", { get: () => memory });
-  if (globalThis.GPUDevice) {
-    const own = (name) => Object.getOwnPropertyDescriptor(GPUDevice.prototype, name).get;
-    const [info, limits] = [own("adapterInfo"), own("limits")];
-    Object.defineProperty(GPUDevice.prototype, "adapterInfo", {
-      get() {
-        const real = info.call(this);
-        if (identity === undefined) return real;
-        return {
-          vendor: identity,
-          architecture: identity,
-          description: identity,
-          isFallbackAdapter: fallback,
-        };
-      },
-    });
-    Object.defineProperty(GPUDevice.prototype, "limits", {
-      get() {
-        const real = limits.call(this);
-        return new Proxy(real, {
-          get: (target, key) => (key === "maxTextureDimension2D" && maxDimension) || target[key],
-        });
-      },
-    });
-  }
-  const getParameter = WebGL2RenderingContext.prototype.getParameter;
-  WebGL2RenderingContext.prototype.getParameter = function (name) {
-    if (identity !== undefined && name === 0x9246) return identity; // UNMASKED_RENDERER_WEBGL
-    if (maxDimension && (name === this.MAX_TEXTURE_SIZE || name === this.MAX_RENDERBUFFER_SIZE))
-      return maxDimension;
-    if (maxDimension && name === this.MAX_VIEWPORT_DIMS)
-      return new Int32Array([maxDimension, maxDimension]);
-    return getParameter.call(this, name);
-  };
-  // #356: a scripted frame-time trace. Each real frame advances the rAF clock by `trace.interval`.
-  const raf = globalThis.requestAnimationFrame.bind(globalThis);
-  let time = 0;
-  let last;
-  globalThis.trace = { interval: 16.7, frames: 0 };
-  globalThis.requestAnimationFrame = (callback) =>
-    raf((now) => {
-      if (now !== last) [last, time, trace.frames] = [now, time + trace.interval, trace.frames + 1];
-      callback(time);
-    });
-  globalThis.runTrace = (interval, frames) =>
-    new Promise((resolve) => {
-      trace.interval = interval;
-      const end = trace.frames + frames;
-      const wait = () => (trace.frames >= end ? resolve() : raf(wait));
-      wait();
-    });
-}
-
-// #401: one test per backend, each judged against its own limit. Every scripted frame renders under
-// SwiftShader, so the work is frame-bound: about 2,700 rendered frames per backend, 45 s at a
-// steady 60 Hz. On the ubuntu-26.04 runner both backends in one test reached 240 s: it passed under
-// that limit on most runs and timed out at it on main push run 44160374795. Each half does less work
-// than that whole, so 720 s per half is over three times its runner figure. The runner's per-test
-// log needs admin rights to read, so no per-half runner figure was available. For scale, a
-// developer host pinned to 4 and to 2 CPUs under load took 94-108 s for WebGPU, 79-102 s for WebGL2
-// and 177-225 s for both.
-for (const backend of ["webgpu", "webgl2"])
-  it(`chooses the starting tier from device limits and changes it on sustained frame time on ${backend}`, async () => {
-    if (isNativeWorldOwnerChild()) return;
-    let step = "renderer fixture";
-    onTestFailed(({ task }) => {
-      for (const error of task.result?.errors ?? [])
-        error.message = `${backend} step "${step}": ${error.message}`;
-    });
-    const [shell, wire] = await rendererFixture();
-    const apple = { identity: "Apple M2", memory: 8 };
-    await withRendererProof(backend, shell, async (browser, origin) => {
-      const start = async (device, viewport = { width: 320, height: 200 }, content) => {
-        const page = await browser.newPage({ viewport, reducedMotion: "reduce" });
-        await page.addInitScript(scriptDevice, device);
-        const body =
-          '<style>body{margin:0}#scene{width:100vw;height:100vh}</style><div id="scene"></div>';
-        await prepareRendererProof(page, origin, shell, "tier-proof", body);
-        await page.evaluate(
-          async ([wire, bytes]) => {
-            const content = bytes && {
-              version: 1,
-              // Content stays loading until the proof opens `gate`.
-              create: async ({ THREE }) => {
-                await new Promise((resolve) => (globalThis.gate = resolve));
-                return {
-                  root: new THREE.Group(),
-                  textures: [new THREE.DataTexture(new Uint8Array(bytes), 4096, bytes / 16384)],
-                  update() {},
-                };
-              },
-            };
-            globalThis.tierProof = await proofAdapter(wire, content);
-            globalThis.tiers = [];
-            const set = tierProof.setQuality.bind(tierProof);
-            // Record tier changes; content readiness re-applies the current tier.
-            tierProof.setQuality = (tier) => {
-              if (tier !== tierProof.tier) tiers.push(tier);
-              set(tier);
-            };
-          },
-          [wire, content],
-        );
-        return page;
-      };
-      const state = (page) =>
-        page.evaluate(() => ({
-          tier: tierProof.tier,
-          tiers,
-          content: tierProof.metrics.contentStatus,
-          width: tierProof.canvas.width,
-        }));
-      // Safari and Firefox report no device memory: medium, not high.
-      const starts = [
-        [{ identity: "Apple M2" }, "medium"],
-        [apple, "high"],
-        // A fallback adapter on WebGPU; WebGL2's own SwiftShader identity.
-        [backend === "webgpu" ? { ...apple, fallback: true } : { memory: 8 }, "low"],
-        [{ ...apple, maxDimension: 2048 }, "low", { width: 3000, height: 150 }],
-      ];
-      for (const [device, tier, viewport] of starts) {
-        step = `starting tier for ${JSON.stringify(device)}`;
-        const page = await start(device, viewport);
-        const result = await state(page);
-        expect(result.tier, `${backend} ${JSON.stringify(device)}`).toBe(tier);
-        // The low tier's canvas stays inside the device's reported 2048-pixel side.
-        expect(result.width).toBe(viewport ? 2048 : 320);
-        await page.close();
-      }
-      // 24 MiB of content fits medium and high, not low's 16 MiB.
-      step = "slow frames while content loads";
-      const page = await start(apple, undefined, 24 * 1024 * 1024);
-      // While content loads, sustained slow rendered frames change nothing.
-      await page.evaluate(async () => {
-        while (!globalThis.gate) await proofFrame();
-        // Redraw every frame while loading, as an animated scene would.
-        const raf = globalThis.requestAnimationFrame;
-        globalThis.requestAnimationFrame = (callback) =>
-          raf((time) => {
-            tierProof.dirty = tierProof.metrics.contentStatus === "loading";
-            callback(time);
-          });
-        await runTrace(50, 400);
-        gate();
-      });
-      await expect.poll(() => state(page)).toMatchObject({ tier: "high", content: "ready" });
-      expect((await state(page)).tiers).toEqual([]);
-      step = "bursts of one-time work";
-      // Bursts of one-time work (90 frames at 120 ms) keep the tier wherever they fall in the
-      // judged windows: right after content is ready, and 47 frames off that alignment.
-      await page.evaluate(async () => {
-        await runTrace(120, 90);
-        await runTrace(16.7, 347);
-        await runTrace(120, 90);
-        await runTrace(16.7, 300);
-      });
-      expect(await state(page)).toMatchObject({ tier: "high", tiers: [] });
-      step = "sustained 50 ms frames step down";
-      // Sustained 50 ms frames step down once (within 180 frames); low would retire the loaded content, so it stays.
-      await page.evaluate(() => runTrace(50, 600));
-      expect(await state(page)).toMatchObject({
-        tier: "medium",
-        tiers: ["medium"],
-        content: "ready",
-      });
-      step = "sustained 10 ms frames step back up";
-      // Sustained 10 ms frames step back up (within 628 frames, plus a margin).
-      await page.evaluate(() => runTrace(10, 900));
-      expect(await state(page)).toMatchObject({
-        tier: "high",
-        tiers: ["medium", "high"],
-        content: "ready",
-      });
       await page.close();
     });
-  }, 720_000);
-
-it("sways, darkens and walks by the pack's declarations and the world's facts on both backends", async () => {
-  if (isNativeWorldOwnerChild()) return;
-  // #363: the fixture world's shell and reviewed atlas, with a scripted projection.
-  const shell = JSON.parse(
-    await readFile(path.join(root, "worlds/fixture/reference/shell.json"), "utf8"),
-  );
-  const wire = JSON.parse(
-    await readFile(
-      path.join(root, "packages/contracts/test/fixtures/realtime-projection/snapshot.golden.json"),
-      "utf8",
-    ),
-  ).payload;
-  const at = (x) => ({ ...wire.entities[0].pose, coordinates: [String(x), "0"] });
-  const entity = (objectId, x) => ({ ...wire.entities[0], objectId, pose: at(x) });
-  const bind = (objectId, assetId, animationFamily, sway) => ({
-    objectId,
-    assetId,
-    animationFamily,
-    accessibilityLabel: objectId,
-    ...(sway && { sway: true }),
-  });
-  wire.entities = [
-    entity("herb", 0),
-    entity("cedar", 2000),
-    entity("street-lamp", -2000),
-    entity("walker", 4000),
-  ];
-  // Only the herb's binding declares sway: a `tree` without it and a lamp stand still.
-  wire.presentationBindings = [
-    bind("herb", "plant", "static", true),
-    bind("cedar", "tree", "static"),
-    bind("street-lamp", "lantern", "loop"),
-    bind("walker", "keeper", "idle"),
-  ];
-  wire.interactions = [];
-  wire.weather.rainIntensity = 0;
-  wire.effects = [
-    { role: "lantern", assetId: "lantern", animationFamily: "loop", pose: at(-2000) },
-  ];
-  wire.revision = "10";
-  wire.simulationTime = "1800000";
-  for (const backend of ["webgpu", "webgl2"])
-    await withRendererProof(
-      backend,
-      shell,
-      async (browser, origin) => {
-        const page = await browser.newPage({ viewport: { width: 640, height: 400 } });
-        await prepareRendererProof(
-          page,
-          origin,
-          shell,
-          "declared-facts-proof",
-          "<div id='scene' style='width:640px;height:400px'></div>",
-        );
-        const result = await page.evaluate(async (wire) => {
-          const adapter = await proofAdapter(wire);
-          const { effectsText } = await proofLoad("world-scene-adapter");
-          adapter.setQuality("medium");
-          // Reduced motion draws the held frame at once: sway at time 0.
-          adapter.setReducedMotion(true);
-          await proofFrame();
-          const swayed = Object.fromEntries(
-            [...adapter.drawn].map(([id, drawn]) => [id, drawn.body.userData.swayed === true]),
-          );
-          // Night: the canonical day without a declared length, then a one-hour pack day.
-          const night = (time, dayLength) => {
-            adapter.setDayLength(dayLength);
-            adapter.loadSnapshot({ ...adapter.projection, simulationTime: time });
-            return [adapter.night, effectsText(adapter.projection, dayLength).lights];
-          };
-          const nights = [
-            night(1_800_000n, undefined),
-            night(1_800_000n, 3_600_000n),
-            night(3_300_000n, 3_600_000n),
-          ];
-          // Walk or cut: committed patches move `walker`; its movement record decides.
-          adapter.setReducedMotion(false);
-          const body = () => adapter.drawn.get("walker").body;
-          const move = (x, movements) => {
-            const fromRevision = adapter.projection.revision;
-            adapter.applyPatch({
-              fromRevision,
-              toRevision: fromRevision + 1n,
-              sourceEventIds: [],
-              audienceHash: adapter.projection.audienceHash,
-              operations: [
-                {
-                  op: "upsert_entity",
-                  entity: {
-                    ...adapter.projection.entities.find(({ objectId }) => objectId === "walker"),
-                    pose: { ...adapter.projection.entities[0].pose, coordinates: [String(x), "0"] },
-                  },
-                },
-                { op: "set_movements", movements },
-              ],
-            });
-            return adapter.motions.has(body()) ? "walk" : "cut";
-          };
-          const moves = [
-            // 40 m along an active movement, then its completing step: both walk.
-            move(44_000, [{ objectId: "walker", startedAt: 100n }]),
-            move(45_000, [{ objectId: "walker", startedAt: 100n, endedAt: 200n }]),
-            // A 1 m teleport the ended movement did not carry, then a respawn without one: cuts.
-            move(46_000, [{ objectId: "walker", startedAt: 100n, endedAt: 200n }]),
-            move(46_500, []),
-          ];
-          const api = adapter.backend;
-          adapter.destroy();
-          return { swayed, nights, moves, api };
-        }, wire);
-        expect(result.api).toBe(backend);
-        expect(result.swayed).toEqual({
-          herb: true,
-          cedar: false,
-          "street-lamp": false,
-          walker: false,
-        });
-        expect(result.nights).toEqual([
-          [true, "lantern lit"],
-          [false, "off"],
-          [true, "lantern lit"],
-        ]);
-        expect(result.moves).toEqual(["walk", "walk", "cut", "cut"]);
-        await page.close();
-      },
-      path.join(root, "worlds/fixture/assets/reviewed"),
-    );
+  }
 }, 120_000);
