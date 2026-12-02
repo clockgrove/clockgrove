@@ -19,8 +19,8 @@ let forceWebGL = false;
 // contexts after the module graph is invalidated, so the renderer is transformed for that backend.
 beforeAll(async () => {
   const [{ encodeToKTX2 }, { MeshoptEncoder }] = await Promise.all([
-    import("../../spikes/renderer-bakeoff/node_modules/ktx2-encoder/dist/node/index.js"),
-    import("../../spikes/renderer-bakeoff/node_modules/meshoptimizer/meshopt_encoder.js"),
+    import("../../packages/assets/node_modules/ktx2-encoder/dist/node/index.js"),
+    import("../../packages/assets/node_modules/meshoptimizer/meshopt_encoder.js"),
   ]);
   const ktx = await encodeToKTX2(new Uint8Array(), {
     imageDecoder: async () => ({

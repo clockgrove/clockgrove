@@ -12,7 +12,7 @@
 
 Architecture §20.4 pins Phaser 4.2+ with WebGL as the initial renderer. Issue 67 records that Phaser 4 is the initial implementation, not a permanent contract, and that its lighting may cap the look the [reference mockup](https://github.com/clockgrove/raccoon-world/blob/main/docs/design/reference/raccoon-world-reference.png) asks for: painterly storybook realism, dusk in rain and night, lit windows and lanterns, wet ground, fog and soft glow. The owner decided on 2026-11-07 to run a bake-off first and then pick.
 
-The bake-off is the spike in [`spikes/renderer-bakeoff`](../../spikes/renderer-bakeoff/README.md). Every candidate implements the product's `WorldSceneAdapter` (Wave 4 §9.1) for one reference yard slice. Every candidate gets the same committed projection, the same dusk-to-night patch, the same light rig, the same camera and the same synthetic maps: normal, height, emissive, roughness/wetness and wind. The spike left production rendering unchanged; issue 74 carries the selected implementation into the product.
+The bake-off was a throwaway spike, `spikes/renderer-bakeoff`. It was deleted once this decision was accepted; commit `2481e82c` is the last that holds it. Every candidate implements the product's `WorldSceneAdapter` (Wave 4 §9.1) for one reference yard slice. Every candidate gets the same committed projection, the same dusk-to-night patch, the same light rig, the same camera and the same synthetic maps: normal, height, emissive, roughness/wetness and wind. The spike left production rendering unchanged; issue 74 carries the selected implementation into the product.
 
 ## Candidates and why
 
@@ -48,7 +48,7 @@ What the table means:
 
 ## Measurements
 
-The measurement page and script are described in the spike's [README](../../spikes/renderer-bakeoff/README.md#measuring). Every record carries its host, browser user agent and renderer string. A software rasteriser (SwiftShader, llvmpipe) is marked `performance: false` and is never reported as performance.
+The measurement page and script are described in the spike's README (`spikes/renderer-bakeoff/README.md` at commit `2481e82c`). Every record carries its host, browser user agent and renderer string. A software rasteriser (SwiftShader, llvmpipe) is marked `performance: false` and is never reported as performance.
 
 Each frame is timed from the camera change to GPU completion. Completion is `gl.finish()` plus a 1-pixel `readPixels` on WebGL2 (phaser, three-webgl2 and three-webgpu's WebGL2 fallback) and `queue.onSubmittedWorkDone()` on WebGPU. The fences differ in cost, so a WebGPU number and a WebGL2 number differ by that sync as well as by the API. Every number is serialised CPU+GPU latency per frame, not the frame rate a pipelined loop reaches. Frame times come only from the served page: a dumped DOM (`--virtual-time-budget`) runs on a virtual clock, so its numbers are never marked as performance.
 

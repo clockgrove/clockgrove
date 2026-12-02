@@ -278,19 +278,6 @@ newest stable release and the exact selection in `apps/runtime/package.json`. It
 install lifecycle scripts. Node-side Vitest configurations alias `agents` to the local fake, because
 only workerd runs the owner.
 
-Issue 67 added `three` 0.187.0 (MIT, published `2026-10-30T08:09:24Z`, no dependencies and no install
-scripts) to the throwaway `spikes/renderer-bakeoff` workspace package only. It was resolved on `2026-11-07`
-under the unchanged release-age and supply-chain policy. No product package depends on it. The spike
-types it with a local `declare module` shim instead of `@types/three`, whose dependency closure a
-spike does not need.
-
-Issue 77 added the 3D Stevie spike's ship tools (`spikes/renderer-bakeoff/scripts/ship.mjs`) as exact
-devDependencies of the throwaway `spikes/renderer-bakeoff` workspace package only, resolved on `2026-11-08` through
-pnpm under the unchanged release-age, provenance, build and licence controls. No product package depends on them.
-`sharp` runs no install script: its prebuilt `@img/sharp-*` binaries are optional dependencies, and the lockfile
-already carried `sharp` 0.35.5 through `miniflare`. The Khronos validator publishes only `-dev`
-versions on npm; `2.0.0-dev.3.10` is its newest.
-
 | Official package | Exact selection | Publication time (UTC) | License |
 | --- | --- | --- | --- |
 | [@gltf-transform/core](https://registry.npmjs.org/%40gltf-transform%2Fcore) | `4.5.1` | `2026-09-28T12:51:13.194Z` | MIT |

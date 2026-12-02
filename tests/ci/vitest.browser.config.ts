@@ -26,8 +26,8 @@ export default defineConfig({
       "tests/ci/dev-world.journey.browser.test.mjs",
       // Issue 327: pnpm playground serves the playground pack to its owner and tears down.
       "tests/ci/playground.journey.browser.test.mjs",
-      // Issue 67: the renderer bake-off measurement page and script, under SwiftShader.
-      "tests/ci/renderer-bakeoff.journey.browser.test.mjs",
+      // World content drawn by the product renderer on both backends, under SwiftShader.
+      "tests/ci/renderer-content.journey.browser.test.mjs",
     ],
     // Journeys run one at a time, so neither one's measured deadline shares the host with the other.
     fileParallelism: false,

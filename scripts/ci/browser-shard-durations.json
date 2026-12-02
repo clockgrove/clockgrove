@@ -2,7 +2,7 @@
   "tests/accessibility/text-path.journey.browser.test.mjs": 38.9,
   "tests/ci/dev-world.journey.browser.test.mjs": 40,
   "tests/ci/playground.journey.browser.test.mjs": 45,
-  "tests/ci/renderer-bakeoff.journey.browser.test.mjs": 40,
+  "tests/ci/renderer-content.journey.browser.test.mjs": 40,
   "tests/e2e/arrival-truth.journey.browser.test.mjs": 44.1,
   "tests/e2e/conversation-states.journey.browser.test.mjs": 35,
   "tests/e2e/living-hall.journey.browser.test.mjs": 55,
