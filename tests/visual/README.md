@@ -15,7 +15,7 @@ capture traversal for the fixture world and external worlds. Its fixed matrix is
 
 Daylight is 12:00, dusk 17:45 and 19:00, and night 22:00 on the HUD's 24-hour face, which scales
 the world's environment day length; a world needs an environment policy for its clock. The
-fixture caller also retains its renderer qualification assertions. External worlds use their
+fixture caller also retains its tier qualification assertions. External worlds use their
 own pack, shell, static assets and optional runtime presentation; they need not reproduce fixture
 lanterns, puddles or atlas content. Capture success does not establish whole-wave qualification.
 
@@ -44,14 +44,14 @@ shell's reconnect, which reports `connecting` and clears the scene, cannot run f
 After installing the pinned browser and native-runtime toolchain, run from Clockgrove:
 
 ```sh
-env CI=true pnpm test:visual
+pnpm test:visual
 ```
 
-The existing qualification caller supplies `CLOCKGROVE_WAVE4_EVIDENCE` and retains visual output
-under its `visual/` directory. Without it, the suite creates a temporary evidence directory and
-checks the states at 1280×720 only, without the per-tier captures; the full three-viewport matrix
-runs only with `CLOCKGROVE_WAVE4_EVIDENCE`, `CLOCKGROVE_CAPTURE_OUT` or `CLOCKGROVE_CAPTURE_PACK`
-set (`qualify:wave4`, `scripts/capture-world.mjs`).
+`pnpm test:visual` runs the suite through `scripts/capture-world.vitest.config.ts`, which no CI
+test run uses: the suite is a capture tool run by hand, and the renderer claims CI checks live in
+`tests/ci/renderer-content.journey.browser.test.mjs` (issue 619). The existing qualification caller
+supplies `CLOCKGROVE_WAVE4_EVIDENCE` and retains visual output under its `visual/` directory.
+Without it, the suite writes the full matrix to a temporary evidence directory.
 Fixture approvals remain in [`approved-captures.json`](approved-captures.json). Its `review`
 block names the approver: `{"kind": "person", "login"}` for a person listed in the root
 [`approvers.json`](../../approvers.json), or `{"kind": "agent", "agent", "delegation"}` for an

@@ -434,8 +434,8 @@ it("journey scope follows what the journey tests and apps load; the load-curve b
       "packages/contracts/src/scene.ts",
       "apps/web/src/x.ts",
       // Loaded by the journey tests, not by an app: the schema baseline and database helpers the native
-      // harness applies, and the dev-world launcher the journey spawns. Since #578 no journey loads
-      // the asset package.
+      // harness applies. Since #578 no journey loads the asset package, and since #619 none spawns
+      // the dev-world launcher.
       "packages/assets/src/cli.ts",
       "db/schema/99_x.sql",
       "scripts/database/lib.mjs",
@@ -451,7 +451,6 @@ it("journey scope follows what the journey tests and apps load; the load-curve b
     "apps/web/src/x.ts",
     "db/schema/99_x.sql",
     "scripts/database/lib.mjs",
-    "scripts/dev-world.mjs",
   ]);
   expect(
     [CALIBRATION_REFERENCE_MS / 2, CALIBRATION_REFERENCE_MS * 2].map(hostWallTimeBound),

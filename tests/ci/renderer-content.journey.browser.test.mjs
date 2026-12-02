@@ -7,6 +7,8 @@ import { chromium } from "playwright";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createServer } from "../../apps/web/node_modules/vite/dist/node/index.js";
 import { neutralShell } from "../../apps/web/src/shell-input.ts";
+import { effectsText } from "../../apps/web/src/world-scene-adapter.ts";
+import { decodeSceneProjection, defaultSceneLighting } from "../../packages/contracts/src/index.ts";
 
 const root = path.resolve(".");
 let world;
@@ -90,6 +92,14 @@ beforeAll(async () => {
       await writeFile(path.join(world, file), source.replaceAll("../../../", pinned));
     }),
   );
+  // The same page filling the viewport, for the output-sizing proof on a phone profile.
+  await writeFile(
+    path.join(world, "viewport.html"),
+    (await readFile(path.join(world, "index.html"), "utf8")).replace(
+      "#scene { width: 640px; height: 400px; max-width: 100%; }",
+      "body { overflow: hidden; } #scene { position: fixed; inset: 0; }",
+    ),
+  );
   server = await createServer({
     root: world,
     define: { __WORLD_SHELL__: JSON.stringify(neutralShell) },
@@ -166,8 +176,12 @@ it.each(["webgpu", "webgl2"])(
   async (backend) => {
     forceWebGL = backend === "webgl2";
     server.environments.client.moduleGraph.invalidateAll();
-    const open = async (query = "", viewport = { width: 800, height: 600 }) => {
-      const page = await browser.newPage({ viewport });
+    const open = async (
+      query = "",
+      viewport = { width: 800, height: 600 },
+      deviceScaleFactor = 1,
+    ) => {
+      const page = await browser.newPage({ viewport, deviceScaleFactor });
 
       await page.goto(`http://127.0.0.1:${port}/${query}`);
       await page.waitForFunction(
@@ -589,6 +603,120 @@ it.each(["webgpu", "webgl2"])(
           ? `patchApplicationMs median of ${JSON.stringify(patchDraws)}`
           : `${name} ${value}`,
       ).toEqual([name, true]);
+    // Continuous projected time of day: the projection's lighting sets the lights and grade, which
+    // wrap at midnight and change the drawn picture (moved from golden-states, issue 619).
+    const committed = JSON.parse(
+      await readFile(path.join(root, "worlds/fixture/renderer/snapshot.json"), "utf8"),
+    );
+    const pose = committed.entities[0].pose;
+    const wire = {
+      ...committed,
+      effects: [{ role: "lantern", assetId: "fixture-lamp", animationFamily: "static", pose }],
+    };
+    const times = [
+      0, 21600000, 43200000, 64800000, 21599000, 21601000, 64799000, 64801000, 86400000,
+    ];
+    const projections = times.map((time) => ({
+      ...wire,
+      simulationTime: String(time),
+      lighting: defaultSceneLighting(BigInt(time), { rainIntensity: 0 }, wire.effects),
+    }));
+    for (const projection of projections) decodeSceneProjection(projection);
+    expect(
+      projections
+        .slice(0, 4)
+        .map((p) => effectsText({ ...p, simulationTime: BigInt(p.simulationTime) }).lights),
+    ).toEqual(["lantern lit", "lantern lit", "off", "lantern lit"]);
+    const day = await page.evaluate(
+      async ({ projections, wire }) => {
+        const f = globalThis.fixtureRenderer;
+        const adapter = f.adapter;
+        const load = (projection) =>
+          adapter.loadSnapshot({
+            ...projection,
+            revision: BigInt(projection.revision),
+            simulationTime: BigInt(projection.simulationTime),
+          });
+        const rows = [];
+        for (const projection of projections) {
+          load(projection);
+          await new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          );
+          rows.push({
+            image: f.capture(),
+            ambient: adapter.ambient.intensity,
+            colour: adapter.ambient.color.getHexString(),
+            background: adapter.scene.background.getHexString(),
+            fog: adapter.scene.fog.color.getHexString(),
+            grade: adapter.environmentGrade.value.getHexString(),
+            sun: adapter.sky[0].intensity,
+            moon: adapter.sky[1].intensity,
+            key: adapter.scene.userData.gradingKey,
+            lamps: adapter.lights.map((light) => light.intensity),
+          });
+        }
+        const original = f.capture();
+        const [midnight] = projections.slice(-1);
+        const { environment } = midnight.lighting;
+        load({
+          ...midnight,
+          lighting: {
+            ...midnight.lighting,
+            environment: { ...environment, gradeColour: "#ff0000" },
+          },
+        });
+        const gradeChangesPixels = original !== f.capture();
+        load(midnight);
+        adapter.setQuality("high");
+        const highGrade = adapter.environmentGrade.value.getHexString();
+        load({ ...wire, simulationTime: "43200000" });
+        const unlit = [
+          adapter.ambient.intensity,
+          adapter.ambient.color.getHexString(),
+          adapter.environmentGrade.value.getHexString(),
+        ];
+        return { rows, highGrade, unlit, gradeChangesPixels };
+      },
+      { projections, wire },
+    );
+    expect(day.rows.slice(0, 4).map(({ key }) => key)).toEqual(["night", "dawn", "day", "dusk"]);
+    expect(day.rows[0]).toMatchObject({
+      ambient: Math.PI * 0.4,
+      colour: "9caeca",
+      background: "192b20",
+      fog: "25334c",
+      grade: "d6dfff",
+      sun: 0,
+      moon: Math.PI * 0.25,
+      lamps: [1500],
+    });
+    expect(day.rows[2]).toMatchObject({
+      ambient: Math.PI,
+      colour: "ffffff",
+      background: "3f6b3a",
+      fog: "43534b",
+      grade: "ffffff",
+      sun: Math.PI,
+      moon: 0,
+      lamps: [],
+    });
+    for (const index of [1, 3]) {
+      expect(day.rows[index].lamps[0]).toBeCloseTo(750, 8);
+      expect(day.rows[index].sun).toBeCloseTo(Math.PI / 2, 10);
+      expect(day.rows[index].grade).toBe("ffd6b0");
+    }
+    // Continuous: a second either side of dawn and dusk moves the sun and ambient by almost nothing.
+    for (const [before, after] of [
+      [4, 5],
+      [6, 7],
+    ])
+      for (const light of ["sun", "ambient"])
+        expect(Math.abs(day.rows[before][light] - day.rows[after][light])).toBeLessThan(0.002);
+    expect(new Set(day.rows.slice(0, 3).map(({ image }) => image)).size).toBe(3);
+    expect([day.rows[8].image === day.rows[0].image, day.gradeChangesPixels]).toEqual([true, true]);
+    expect([day.highGrade, day.unlit]).toEqual(["d6dfff", [Math.PI, "ffffff", "ffffff"]]);
+    expect(sliderErrors).toEqual([]);
     // Context loss: the page releases the renderer as the shell does, and its retry rebuilds it
     // from the retained snapshot on a new canvas.
     const released = () =>
@@ -657,6 +785,81 @@ it.each(["webgpu", "webgl2"])(
       }),
     ).toEqual([1, true, backend, retained]);
     await page.close();
+    // Output sizing on a DPR-3 phone filling the viewport (moved from golden-states, issue 619): the
+    // renderer arrives at the low tier, each tier's canvas is the host scaled by the device pixel
+    // ratio under its pixel cap (low 512,000, medium 1,000,000, high 3,000,000) with low's scene pass
+    // at half of it, the camera frames the host, and the selection's label pass stays at full size.
+    const phone = await open("viewport.html?content=none", { width: 390, height: 844 }, 3);
+    const errors = [];
+    phone.on("pageerror", (error) => errors.push(error.message));
+    const viewed = () =>
+      phone.evaluate(async () => {
+        const adapter = globalThis.fixtureRenderer.adapter;
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const size = (target) => [target.width, target.height];
+        return {
+          tier: adapter.tier,
+          output: size(adapter.canvas),
+          css: [adapter.canvas.clientWidth, adapter.canvas.clientHeight],
+          scene: size(adapter.scenePass.renderTarget),
+          bytes: adapter.metrics.textureBytes,
+          camera: [
+            adapter.camera.left,
+            adapter.camera.right,
+            adapter.camera.top,
+            adapter.camera.bottom,
+          ],
+        };
+      });
+    expect((await viewed()).tier).toBe("low");
+    await phone.evaluate(() => globalThis.fixtureRenderer.select("object-fixture"));
+    await expect
+      .poll(() =>
+        phone.evaluate(() => {
+          const adapter = globalThis.fixtureRenderer.adapter;
+          const labels = adapter.scene.children.filter((child) =>
+            ["selection-pill", "selection-label"].includes(child.name),
+          );
+          const size = (target) => [target.width, target.height];
+          return [
+            labels.length,
+            size(adapter.scenePass.renderTarget).map(
+              (value, i) => value === Math.floor(size(adapter.labelPass.renderTarget)[i] / 2),
+            ),
+            size(adapter.labelPass.renderTarget).map(
+              (value, i) => value === size(adapter.canvas)[i],
+            ),
+            labels.some((label) => label.layers.test(adapter.camera.layers)),
+            labels.every((label) => !adapter.scenePass._layers.test(label.layers)),
+            labels.every((label) => adapter.labelPass._layers.test(label.layers)),
+          ];
+        }),
+      )
+      .toEqual([2, [true, true], [true, true], true, true, true]);
+    const caps = { low: 512_000, medium: 1_000_000, high: 3_000_000 };
+    const textureMiB = { low: 16, medium: 64, high: 192 };
+    const halfWidth = Math.max(320, (200 * 390) / 844);
+    const halfHeight = Math.max(200, (320 * 844) / 390);
+    for (const tier of ["low", "medium", "high"]) {
+      await phone.evaluate((tier) => globalThis.fixtureRenderer.setQuality(tier), tier);
+      const scale = Math.min(3, Math.sqrt(caps[tier] / (390 * 844)));
+      const output = [Math.floor(390 * scale), Math.floor(844 * scale)];
+      const result = await viewed();
+      expect(result).toMatchObject({
+        tier,
+        output,
+        css: [390, 844],
+        scene: output.map((value) => Math.floor(value * (tier === "low" ? 0.5 : 1))),
+        camera: [-halfWidth, halfWidth, halfHeight, -halfHeight],
+      });
+      expect(result.bytes > 0 && result.bytes <= textureMiB[tier] * 1024 * 1024).toBe(true);
+    }
+    await phone.setViewportSize({ width: 800, height: 400 });
+    await expect.poll(async () => (await viewed()).camera).toEqual([-400, 400, 200, -200]);
+    await phone.setViewportSize({ width: 320, height: 200 });
+    await expect.poll(async () => (await viewed()).output).toEqual([960, 600]);
+    expect(errors).toEqual([]);
+    await phone.close();
   },
   120_000,
 );

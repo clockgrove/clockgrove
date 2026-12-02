@@ -50,7 +50,11 @@ const SUITES = [
   },
   { name: "test:visual", browser: true, files: [/^tests\/visual\//u] },
   { name: "test:a11y", browser: true, files: [/^tests\/accessibility\//u] },
-  { name: "test:realtime:load", browser: true, files: [/^tests\/load\/realtime\//u] },
+  {
+    name: "test:realtime:load",
+    browser: false,
+    files: [/^apps\/runtime\/test\/scene-fanout\.journey/u],
+  },
 ];
 const SUITE_TIMEOUT_MS = 15 * 60_000;
 const GOLDEN_STATES = [

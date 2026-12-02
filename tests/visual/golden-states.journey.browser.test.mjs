@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { afterAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import {
   advanceCommand,
   provisionTestWorld,
@@ -30,13 +30,6 @@ const VIEWPORTS = [
   { width: 1280, height: 720 },
   { width: 390, height: 844 },
 ];
-// The capture command and Wave 4 qualification record the whole matrix; a CI run checks the
-// states at one desktop viewport, without the per-tier captures.
-const MATRIX =
-  external ||
-  process.env.CLOCKGROVE_CAPTURE_OUT !== undefined ||
-  process.env.CLOCKGROVE_WAVE4_EVIDENCE !== undefined;
-const CAPTURE_VIEWPORTS = MATRIX ? VIEWPORTS : [VIEWPORTS[1]];
 // Owner findings on #74 (2026-11-08): Vulkan and ANGLE are required for SwiftShader swap chains.
 const GPU_FLAGS = [
   "--enable-unsafe-webgpu",
@@ -93,7 +86,7 @@ const captureGoldenStates = async (backend) => {
     process.env.CLOCKGROVE_RENDERER_PROOF = backend;
     try {
       await runNativeWorldOwnerProcess(FILE, pack, {
-        vitestConfig: "tests/ci/vitest.browser.config.ts",
+        vitestConfig: "scripts/capture-world.vitest.config.ts",
         timeoutMs: 210_000,
         inheritOutput: true,
         prepare: (fixture) =>
@@ -293,7 +286,7 @@ const captureGoldenStates = async (backend) => {
         ? JSON.parse(await readFile(process.env.CLOCKGROVE_WORLD_SHELL, "utf8"))
         : undefined;
       const pages = [];
-      for (const viewport of CAPTURE_VIEWPORTS) pages.push(await open(viewport, false));
+      for (const viewport of VIEWPORTS) pages.push(await open(viewport, false));
       const browserShell = external
         ? await pages[0].evaluate(
             (tokens) => ({
@@ -695,7 +688,7 @@ const captureGoldenStates = async (backend) => {
         type: "world.weather.set",
         payload: { schemaVersion: 2, rainIntensity: 9000 },
       });
-      if (MATRIX) await captureTiers("dusk", 17n, 45n);
+      await captureTiers("dusk", 17n, 45n);
       const evening = await advanceTo("visual-dusk", 19n);
       await externalWeather("visual-dusk-rain", 9000);
       const dusk = await scene();
@@ -709,7 +702,7 @@ const captureGoldenStates = async (backend) => {
           .waitFor();
       });
 
-      if (MATRIX) await captureTiers("night", 22n);
+      await captureTiers("night", 22n);
       for (const night of tierComparisons.filter(({ state }) => !external && state === "night")) {
         const dusk = tierComparisons.find(
           (row) =>
@@ -856,7 +849,7 @@ const captureGoldenStates = async (backend) => {
         points.push(...failed);
         await missing.close();
       }
-      for (const viewport of CAPTURE_VIEWPORTS) {
+      for (const viewport of VIEWPORTS) {
         const page = await open(viewport, true);
         await capture("text-access", page, async () => {
           expect(await page.locator("canvas").count()).toBe(0);
@@ -867,15 +860,15 @@ const captureGoldenStates = async (backend) => {
       expect(captures.map(({ state, viewport }) => `${state}@${viewport.width}`)).toEqual(
         [
           "daylight-dry",
-          ...(MATRIX ? TIERS.map((tier) => `dusk-rain-${tier}`) : []),
+          ...TIERS.map((tier) => `dusk-rain-${tier}`),
           "dusk-rain",
-          ...(MATRIX ? TIERS.map((tier) => `night-rain-${tier}`) : []),
+          ...TIERS.map((tier) => `night-rain-${tier}`),
           "selected-actor-rail",
           "event-why-inspector",
           "selected-inspectable-object",
           "disconnected-recovering",
           "text-access",
-        ].flatMap((state) => CAPTURE_VIEWPORTS.map(({ width }) => `${state}@${width}`)),
+        ].flatMap((state) => VIEWPORTS.map(({ width }) => `${state}@${width}`)),
       );
 
       // §17: the client recorded what this journey exercised, with opaque IDs and categories only.
@@ -929,7 +922,7 @@ const captureGoldenStates = async (backend) => {
               browserAssets,
             }
           : {}),
-        viewports: CAPTURE_VIEWPORTS,
+        viewports: VIEWPORTS,
         captures,
         rendererBackends: [backend],
         tierComparisons,
@@ -970,353 +963,3 @@ it.each(BACKENDS)(
   captureGoldenStates,
   240_000,
 );
-
-// One Vite server and browser, shared by the renderer proofs below on both backends: each page
-// picks its backend before the renderer loads. Every proof uses the renderer fixture's shell.
-let rendererProof;
-afterAll(async () => {
-  const started = await rendererProof?.catch(() => undefined);
-  await started?.browser.close();
-  await started?.server.close();
-});
-
-async function withRendererProof(shell, run) {
-  rendererProof ??= startRendererProof(shell);
-  const { browser, origin } = await rendererProof;
-  await run(browser, origin);
-}
-
-async function startRendererProof(shell) {
-  let server, browser;
-  try {
-    server = await createServer({
-      root: path.join(root, "apps/web"),
-      configFile: path.join(root, "apps/web/vite.config.ts"),
-      define: { __WORLD_SHELL__: JSON.stringify(shell) },
-      server: { host: "127.0.0.1", port: 0 },
-      plugins: [
-        {
-          name: "renderer-proof-backend",
-          transform(code, id) {
-            if (id.split("?")[0] === path.join(root, "apps/web/src/renderer.ts"))
-              return {
-                code: code.replace(
-                  "new THREE.WebGPURenderer({",
-                  'new THREE.WebGPURenderer({ forceWebGL: globalThis.proofBackend === "webgl2",',
-                ),
-                map: null,
-              };
-          },
-        },
-      ],
-    });
-    await server.listen();
-    browser = await chromium.launch({ headless: true, args: GPU_FLAGS });
-    return { server, browser, origin: `http://127.0.0.1:${server.httpServer.address().port}` };
-  } catch (error) {
-    await browser?.close();
-    await server?.close();
-    throw error;
-  }
-}
-
-async function prepareRendererProof(page, origin, shell, name, body, backend) {
-  await page.addInitScript(
-    ([shell, backend]) => {
-      globalThis.__WORLD_SHELL__ = shell;
-      globalThis.proofBackend = backend;
-      globalThis.proofFrame = () =>
-        new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      globalThis.proofLoad = (module) => new Function(`return import("/src/${module}.ts")`)();
-      globalThis.proofAdapter = async (wire, content) => {
-        const { ThreeWorldSceneAdapter } = await proofLoad("renderer");
-        let adapter;
-        await new Promise((resolve, reject) => {
-          adapter = new ThreeWorldSceneAdapter(
-            document.querySelector("#scene"),
-            resolve,
-            (reason) => reject(new Error(reason)),
-            () => {},
-            content,
-          );
-        });
-        adapter.setReducedMotion(true);
-        adapter.loadSnapshot({
-          ...wire,
-          revision: BigInt(wire.revision),
-          simulationTime: BigInt(wire.simulationTime),
-        });
-        return adapter;
-      };
-    },
-    [shell, backend],
-  );
-  await page.route(`**/${name}`, (route) => route.fulfill({ contentType: "text/html", body }));
-  await page.goto(`${origin}/${name}`);
-}
-
-async function rendererFixture() {
-  return Promise.all(
-    ["shell.json", "snapshot.json"].map(async (name) =>
-      JSON.parse(await readFile(path.join(root, "worlds/fixture/renderer", name), "utf8")),
-    ),
-  );
-}
-
-it("viewport DPR sizing stays bounded across tiers, resizes and phone profiles on both backends", async () => {
-  if (isNativeWorldOwnerChild()) return;
-  const [shell, wire] = await rendererFixture();
-  for (const backend of ["webgpu", "webgl2"]) {
-    await withRendererProof(shell, async (browser, origin) => {
-      for (const profile of [{ width: 390, height: 844, dpr: 3 }]) {
-        const page = await browser.newPage({
-          viewport: profile,
-          deviceScaleFactor: profile.dpr,
-          reducedMotion: "reduce",
-        });
-        const errors = [];
-        page.on("pageerror", (error) => errors.push(error.message));
-        await prepareRendererProof(
-          page,
-          origin,
-          shell,
-          "viewport-proof",
-          '<style>body{margin:0}#scene{width:100vw;height:100vh}</style><div id="scene"></div>',
-          backend,
-        );
-        await page.evaluate(async (wire) => {
-          const adapter = await proofAdapter(wire);
-          globalThis.viewportProof = adapter;
-        }, wire);
-        for (const tier of TIERS) {
-          const result = await page.evaluate(async (tier) => {
-            const a = globalThis.viewportProof;
-            a.setQuality(tier);
-            await proofFrame();
-            const canvas = a.canvas;
-            return {
-              backend: a.backend,
-              tier: a.tier,
-              output: [canvas.width, canvas.height],
-              css: [canvas.clientWidth, canvas.clientHeight],
-              scene: [a.scenePass.renderTarget.width, a.scenePass.renderTarget.height],
-              bytes: a.metrics.textureBytes,
-              camera: [a.camera.left, a.camera.right, a.camera.top, a.camera.bottom],
-            };
-          }, tier);
-          const caps = { low: 512000, medium: 1000000, high: 3000000 };
-          const scale = Math.min(
-            profile.dpr,
-            Math.sqrt(caps[tier] / (profile.width * profile.height)),
-          );
-          const expected = [Math.floor(profile.width * scale), Math.floor(profile.height * scale)];
-          expect(result).toMatchObject({
-            backend,
-            tier,
-            output: expected,
-            css: [profile.width, profile.height],
-            camera: [
-              -Math.max(320, (200 * profile.width) / profile.height),
-              Math.max(320, (200 * profile.width) / profile.height),
-              Math.max(200, (320 * profile.height) / profile.width),
-              -Math.max(200, (320 * profile.height) / profile.width),
-            ],
-          });
-          expect(result.scene).toEqual(
-            expected.map((value) => Math.floor(value * (tier === "low" ? 0.5 : 1))),
-          );
-          expect(result.bytes).toBeLessThanOrEqual(
-            { low: 16, medium: 64, high: 192 }[tier] * 1024 * 1024,
-          );
-          expect(result.bytes).toBeGreaterThan(0);
-        }
-        await page.setViewportSize({ width: 800, height: 400 });
-        await expect
-          .poll(() =>
-            page.evaluate(() => [
-              viewportProof.camera.left,
-              viewportProof.camera.right,
-              viewportProof.camera.top,
-              viewportProof.camera.bottom,
-            ]),
-          )
-          .toEqual([-400, 400, 200, -200]);
-        await page.setViewportSize({ width: 320, height: 200 });
-        await expect
-          .poll(() =>
-            page.evaluate(() => [viewportProof.canvas.width, viewportProof.canvas.height]),
-          )
-          .toEqual([320 * profile.dpr, 200 * profile.dpr]);
-        await page.evaluate(() => viewportProof.destroy());
-        expect(errors).toEqual([]);
-        await page.close();
-      }
-    });
-  }
-}, 120_000);
-
-it("continuous projected time of day lights and grades both renderer backends", async () => {
-  if (isNativeWorldOwnerChild()) return;
-  const { defaultSceneLighting, decodeSceneProjection } = await import(
-    "../../packages/contracts/src/index.ts"
-  );
-  const [shell, originalWire] = await rendererFixture();
-  const wire = {
-    ...originalWire,
-    effects: [
-      {
-        role: "lantern",
-        assetId: "fixture-lamp",
-        animationFamily: "static",
-        pose: originalWire.entities[0].pose,
-      },
-    ],
-  };
-  const times = [0, 21600000, 43200000, 64800000, 21599000, 21601000, 64799000, 64801000, 86400000];
-  const projections = times.map((time) => ({
-    ...wire,
-    simulationTime: String(time),
-    lighting: defaultSceneLighting(BigInt(time), { rainIntensity: 0 }, wire.effects ?? []),
-  }));
-  projections.forEach((projection) => decodeSceneProjection(projection));
-  for (const backend of ["webgpu", "webgl2"]) {
-    await withRendererProof(shell, async (browser, origin) => {
-      const page = await browser.newPage({
-        viewport: { width: 800, height: 600 },
-        reducedMotion: "reduce",
-      });
-      const errors = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      await prepareRendererProof(
-        page,
-        origin,
-        shell,
-        "continuous-proof",
-        '<div id="scene" style="width:640px;height:400px"></div>',
-        backend,
-      );
-      const result = await page.evaluate(
-        async ({ projections, wire }) => {
-          const { effectsText } = await proofLoad("world-scene-adapter");
-          const adapter = await proofAdapter(projections[0]);
-          const render = () => {
-            adapter.composer.render();
-            return adapter.renderer.domElement.toDataURL();
-          };
-          const rows = [];
-          for (const projection of projections) {
-            adapter.loadSnapshot({
-              ...projection,
-              revision: BigInt(projection.revision),
-              simulationTime: BigInt(projection.simulationTime),
-            });
-            await proofFrame();
-            const image = render();
-            rows.push({
-              image,
-              ambient: adapter.ambient.intensity,
-              colour: adapter.ambient.color.getHexString(),
-              background: adapter.scene.background.getHexString(),
-              fog: adapter.scene.fog.color.getHexString(),
-              grade: adapter.environmentGrade.value.getHexString(),
-              sun: adapter.sky[0].intensity,
-              moon: adapter.sky[1].intensity,
-              key: adapter.scene.userData.gradingKey,
-              lamps: adapter.lights.map((light) => light.intensity),
-              text: effectsText(adapter.projection).lights,
-            });
-          }
-          const original = render();
-          const graded = {
-            ...projections[8],
-            lighting: {
-              ...projections[8].lighting,
-              environment: { ...projections[8].lighting.environment, gradeColour: "#ff0000" },
-            },
-          };
-          adapter.loadSnapshot({
-            ...graded,
-            revision: BigInt(graded.revision),
-            simulationTime: BigInt(graded.simulationTime),
-          });
-          const gradeChangesPixels = original !== render();
-          adapter.loadSnapshot({
-            ...projections[8],
-            revision: BigInt(projections[8].revision),
-            simulationTime: BigInt(projections[8].simulationTime),
-          });
-          adapter.setQuality("high");
-          const highGrade = adapter.environmentGrade.value.getHexString();
-          adapter.loadSnapshot({
-            ...wire,
-            revision: BigInt(wire.revision),
-            simulationTime: 43200000n,
-          });
-          const legacy = [
-            adapter.ambient.intensity,
-            adapter.ambient.color.getHexString(),
-            adapter.environmentGrade.value.getHexString(),
-          ];
-          const api = adapter.backend;
-          adapter.destroy();
-          return { rows, highGrade, legacy, api, gradeChangesPixels };
-        },
-        { projections, wire },
-      );
-      expect(result.api).toBe(backend);
-      expect(result.rows.slice(0, 4).map(({ key }) => key)).toEqual([
-        "night",
-        "dawn",
-        "day",
-        "dusk",
-      ]);
-      expect(result.rows[0]).toMatchObject({
-        ambient: Math.PI * 0.4,
-        colour: "9caeca",
-        background: "192b20",
-        fog: "25334c",
-        grade: "d6dfff",
-        sun: 0,
-        moon: Math.PI * 0.25,
-      });
-      expect(result.rows[2]).toMatchObject({
-        ambient: Math.PI,
-        colour: "ffffff",
-        background: "3f6b3a",
-        fog: "43534b",
-        grade: "ffffff",
-        sun: Math.PI,
-        moon: 0,
-      });
-      expect(result.rows[0].lamps).toEqual([1500]);
-      expect(result.rows[2].lamps).toEqual([]);
-      expect(result.rows.slice(0, 4).map(({ text }) => text)).toEqual([
-        "lantern lit",
-        "lantern lit",
-        "off",
-        "lantern lit",
-      ]);
-      for (const index of [1, 3]) {
-        expect(result.rows[index].lamps[0]).toBeCloseTo(750, 8);
-        expect(result.rows[index].sun).toBeCloseTo(Math.PI / 2, 10);
-        expect(result.rows[index].grade).toBe("ffd6b0");
-      }
-      for (const [before, after] of [
-        [4, 5],
-        [6, 7],
-      ]) {
-        expect(Math.abs(result.rows[before].sun - result.rows[after].sun)).toBeLessThan(0.002);
-        expect(Math.abs(result.rows[before].ambient - result.rows[after].ambient)).toBeLessThan(
-          0.002,
-        );
-      }
-      expect(new Set(result.rows.slice(0, 3).map(({ image }) => image)).size).toBe(3);
-      expect(result.rows[8].image).toBe(result.rows[0].image);
-      expect(result.gradeChangesPixels).toBe(true);
-      expect(result.highGrade).toBe("d6dfff");
-      expect(result.legacy).toEqual([Math.PI, "ffffff", "ffffff"]);
-      expect(errors).toEqual([]);
-      await page.close();
-    });
-  }
-}, 120_000);

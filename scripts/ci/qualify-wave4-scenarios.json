@@ -520,7 +520,7 @@
           "test": "native recoverable bounded scene delivery recovers from Journal and fences acknowledgement, pressure and audience changes"
         },
         {
-          "file": "tests/load/realtime/fanout.journey.browser.test.mjs",
+          "file": "apps/runtime/test/scene-fanout.journey.postgres.test.ts",
           "test": "fans one committed change out to every scene socket and measures it per turn"
         }
       ]
