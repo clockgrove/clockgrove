@@ -4,17 +4,29 @@ Clockgrove uses PostgreSQL as canonical durable world history. Runtime actors, q
 indexes, snapshots, and artifact references do not become alternate authorities. Snapshots and
 artifact references are acceleration metadata; journal events remain canonical.
 
+## Schema changes before 1.0
+
+The schema is one baseline in [`db/schema/`](../../db/schema): fourteen SQL files split by area
+(`01_tenancy` … `14_ingestion`). An object belongs to the file of its area; a constraint, trigger or
+policy that needs an object of a later area is placed in that later file.
+
+Before 1.0 a schema change edits the baseline in place, in the file that owns the object. Nothing
+preserves earlier schemas or stored data: there are no migrations, backfills, upcasters or
+compatibility tests. A deployed database is recreated from the baseline; `pnpm db:migrate` refuses a
+database that already holds the `clockgrove` schema. `pnpm check` (`scripts/check-boundaries.mjs`)
+refuses, naming it, any file under `db/migrations/`.
+
 ## Local prerequisites and isolation
 
-The supported database policy is exactly PostgreSQL 18.6 with pgvector 0.8.7 for local and CI. Hosted Neon PostgreSQL 18 ships pgvector 0.8.6, which migrations also accept: 0.8.7 only fixes an IVFFlat index-build overflow and the vector `avg` aggregate over no rows, and Clockgrove uses neither. The former
+The supported database policy is exactly PostgreSQL 18.6 with pgvector 0.8.7 for local and CI. Hosted Neon PostgreSQL 18 ships pgvector 0.8.6, which schema creation also accepts: 0.8.7 only fixes an IVFFlat index-build overflow and the vector `avg` aggregate over no rows, and Clockgrove uses neither. The former
 pgvector 0.8.1 and 0.8.6 versions are rejected. No other PostgreSQL minor or pgvector version is
 implicitly compatible. The fixture looks for `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`,
 `pg_dump`, and `pg_restore` on `PATH` first. A tool missing there is taken from `pg_config --bindir`,
 or from `/usr/lib/postgresql/18/bin` when `pg_config` is not on `PATH` either: PGDG's Debian/Ubuntu
 packages put `initdb`, `pg_ctl`, and `postgres` there and not on `PATH`. A missing tool's error names
 `PATH` and the fallback directory searched. Wherever it comes from,
-every PostgreSQL executable must report 18.6. Migration checks both the available default and
-installed extension versions before applying schema changes.
+every PostgreSQL executable must report 18.6. Schema creation checks both the available default and
+installed extension versions before applying the baseline.
 
 `scripts/ci/toolchain.sh` installs `postgresql-18`, `postgresql-client-18`, and `postgresql-server-dev-18` from
 PGDG's signed Ubuntu 26.04 repository (CI skips `postgresql-server-dev-18`, which only compiles pgvector, when it reuses a verified staged build), each at `18.6-1.pgdg26.04+2`, and verifies their installed
@@ -29,7 +41,7 @@ records the commit, source digest and installed `vector.so` digest, so a later r
 installed build instead of rebuilding it. Package versions and that record are checked on every run.
 An isolated database preflight checks the available default version, creates the extension,
 and checks the installed version before database qualification. The same fail-closed checks
-run on every migration path.
+run wherever the schema is created.
 
 `pnpm run test:db` and `pnpm run db:verify` each create a uniquely named, owned cluster below the
 operating system's temporary directory and allocate an available local port. The data and log paths
@@ -77,17 +89,33 @@ immediately stops its owned server, waits for shutdown, and recursively removes 
 cluster root. It uses no Docker service, cloud database, production credential, persistent server,
 or hard-coded PostgreSQL executable path.
 
-## Migration ownership and roles
+## Schema ownership and roles
 
-The disposable cluster retains the original admin/migrator/runtime setup and adds the declared deployment roles:
+The disposable cluster and a hosted deploy use these roles:
 
 - `clockgrove_admin` initializes the cluster/database and enables the pgvector extension;
-- `clockgrove_migrator` owns the database schema and applies the forward migration files;
+- `clockgrove_migrator` owns the database schema and applies the baseline;
 - `clockgrove_runtime` is the ordinary login used by canonical application traffic;
 - `clockgrove_support` and `clockgrove_backup` retain their read-only deployment obligations;
 - `clockgrove_auth_verifier` can read only Better Auth user/session storage;
 - `clockgrove_management_reader` reads scoped Management identity/principal and optional workspace facts;
 - `clockgrove_world_reader` reads only exact scoped committed World participation through forced RLS.
+
+`applyMigrations(tools, environment)` in `scripts/database/lib.mjs` creates the schema. It checks the
+available pgvector version, refuses a database that already holds the `clockgrove` schema, creates
+the `vector` extension as the admin and verifies its installed version, then applies every
+`db/schema/*.sql` file in file-name order in one `psql` invocation, in one transaction, as
+`clockgrove_migrator`. A failure rolls the whole baseline back. `pnpm db:migrate`
+(`scripts/database/migrate.mjs`, also the deploy path `scripts/ci/deploy.mjs`), `pnpm db:verify`
+and `pnpm test:db` all go through it. Production operators give `pnpm run db:migrate` a PostgreSQL
+administrative connection through the ordinary `PGHOST`, `PGPORT`, `PGDATABASE`, and `PGUSER`
+variables; the command does not contain or discover credentials.
+
+The runtime role is neither a superuser nor an RLS bypass role and cannot inherit the migrator's
+authority. The migrator has explicit RLS-bypass authority; it is never granted to runtime.
+Query-facing core tables are declared in `packages/persistence/src/schema.ts`. The SQL baseline owns
+extension enablement, constraints, triggers, grants, and RLS because those need PostgreSQL-specific
+semantics.
 
 Hosted environments create the same roles differently. Neon has no superuser connection, and every
 role made through its API is a member of `neon_superuser`, which reads and writes all data. So only
@@ -99,40 +127,26 @@ OpenTofu-generated passwords, and refuses by name any of them that is a member o
 cluster shaped like Neon (a CREATEROLE `clockgrove_migrator` that is a `neon_superuser` member, no
 restricted role yet), with `pg_stat_statements` and `passwordcheck` preloaded and DDL and
 failed-statement logging on. It checks each stored SCRAM verifier against its generated password,
-applies the migrations and passes the deploy's isolation query. It proves the SQL normalizes
+applies the baseline and passes the deploy's isolation query. It proves the SQL normalizes
 drifted attributes, refuses by name a role it did not create, a `neon_superuser` member and a
 password the server's policy rejects, and that no generated password reaches `pg_stat_statements`
 or the server log. The disposable fixture takes extra server settings through
 `withDisposableDatabase(operation, { settings })`.
 
-Migration `0002_authentication_authority.sql` is additive; the applied journal migration bytes stay
-unchanged. Migration `0003_tenant_scoped_event_ids.sql` scopes event identity to `(tenant_id, event_id)`:
-a global key would let one tenant probe or squat another tenant's event IDs. Migrator-owned `clockgrove_auth` contains Better Auth 1.7.7 user/session/account/verification
-schema. It enables verification only, with no provider write or enrollment connection in runtime.
-Migrator-owned `clockgrove_management` holds provider-environment/subject links to opaque identities,
-principals and administrative workspace membership. Runtime-owned `clockgrove.world_memberships`
-records already committed membership/persona, exact tenant/world/timeline/space, roles, explicit grants
-and privacy ceiling. Management administration and provider sessions never create World authority.
-Readers use short read-only transactions and scoped transaction-local settings, always rollback/close
-on failure, and never use runtime/migrator credentials for pre-authentication lookup. Unknown, revoked,
-malformed or mismatched facts refuse. Controlled fixture rows are restricted to disposable tests;
-initialization/migrations seed no participation or ready-world state.
+### Authentication, Management and World participation
 
-The runtime role is neither a superuser nor an RLS bypass role. It cannot inherit migration
-authority. The migration role has explicit RLS-bypass authority for controlled schema/data
-migrations; that authority is never granted to runtime. Production operators must give
-`pnpm run db:migrate` a PostgreSQL administrative
-connection through the ordinary `PGHOST`, `PGPORT`, `PGDATABASE`, and `PGUSER` variables; the
-command does not contain or discover credentials. Drizzle migration files and their journal are
-ordered under `db/migrations/` and checksummed in `clockgrove.schema_migrations`. `applyMigrations`
-reads every recorded checksum once, refuses one that changed, and runs the pending migrations in
-order in one `psql` session, each in its own transaction followed by `DISCARD ALL`; the first failure
-rolls its migration back and stops, leaving the earlier ones committed (issue #580: one session
-instead of two `psql` processes per migration cut a disposable test database's migration time from
-7.8 s to 1.4 s). Query-facing core
-tables are declared in `packages/persistence/src/schema.ts`. Reviewed SQL owns extension enablement,
-constraints, triggers, grants, and RLS because those operations require PostgreSQL-specific
-semantics.
+Migrator-owned `clockgrove_auth` contains the Better Auth 1.7.7 user/session/account/verification
+schema, and migrator-owned `clockgrove_management` holds provider-environment/subject links to opaque
+identities, principals and administrative workspace membership (`db/schema/02_authority.sql`).
+The runtime uses it for verification only, with no provider write or enrollment connection.
+Runtime-owned `clockgrove.world_memberships` (`db/schema/01_tenancy.sql`) records already committed
+membership/persona, exact tenant/world/timeline/space, roles, explicit grants and privacy ceiling.
+Event identity is scoped to `(tenant_id, event_id)`: a global key would let one tenant probe or squat
+another tenant's event IDs. Management administration and provider sessions never create World
+authority. Readers use short read-only transactions and scoped transaction-local settings, always
+rollback/close on failure, and never use runtime/migrator credentials for pre-authentication lookup.
+Unknown, revoked, malformed or mismatched facts refuse. Controlled fixture rows are restricted to
+disposable tests; the baseline seeds no participation or ready-world state.
 
 The schema also owns the atomic `clockgrove.execute_journal` function used by the persistence
 adapter. It stores exact command bytes and their PostgreSQL-computed SHA-256, locks receipt and head
@@ -140,76 +154,7 @@ rows, verifies expected values, allocates sequences, appends immutable event byt
 intent, and stores the stable result in one caller-controlled transaction. See
 `docs/runbooks/journal-replay.md` for the complete ordering and crash contract.
 
-Production migrations are forward-only and follow **expand → backfill → verify → switch →
-contract**. Readers tolerate old and new forms before writers require the new form. Projection
-rebuilds use explicit checkpoints, and event payloads are immutable and evolve through upcasters
-rather than rewrites.
-
-Backfills are resumable through explicit checkpoints (RW-0209, issue 832). A data backfill runs after its
-expand migration through `runBackfill` (`scripts/database/backfill.mjs`), as the migrator, in bounded
-batches. The definition names its checkpoint row (`migration`, `key`), its `batchSize`, one
-data-modifying `step` that changes the next rows after the cursor in key order and returns their
-keys, and a `verify` expression. Each batch and its checkpoint in
-`clockgrove.migration_backfill_checkpoints` commit in one transaction under an advisory lock, so a
-run killed between or during batches resumes from the last committed checkpoint and ends with the
-rows of an uninterrupted run. The checkpoint value records the cursor, rows, batches and whether a
-short batch completed the backfill. `verified_at` is set only in the statement that finds `verify`
-true; otherwise the run stops with `BackfillVerificationError` and the backfill stays unverified. A
-verified backfill is never run again. The table has no RLS and no runtime grant: only the migrator
-writes it, one row per backfill.
-
-A destructive contract step requires a verified backup/restore point and release approval. Every
-migration path (`pnpm db:migrate`, `pnpm db:verify`, `pnpm test:db`, through `applyMigrations`) and
-`pnpm check` refuse, before anything is applied, a migration that deletes, truncates or drops data
-unless `db/migrations/contract-steps.json` declares it (`scripts/database/contract-steps.mjs`). It
-reads each statement with PostgreSQL's own parser (`libpg-query`) and counts a `DELETE` (in a `WITH`
-too), a `TRUNCATE`, a `MERGE` with a `DELETE` action, a `DROP TABLE`/`SCHEMA`/`DATABASE`/`OWNED`/
-`MATERIALIZED VIEW`/`FOREIGN TABLE`/`TYPE`, any `DROP … CASCADE`, an `ALTER TABLE` that drops a column,
-changes a column type (which rewrites the data) or drops an index-backed constraint (a primary key,
-unique or exclusion constraint, as this or an earlier migration created it on that schema's table,
-named or by PostgreSQL's default name, followed through table renames and `SET SCHEMA`; one no
-migration created counts unless its name ends `_check`, `_fkey` or `_not_null`),
-a write to an append-only table (`clockgrove.events`,
-`authority_decisions`, `artifact_references` or `snapshots`) by `UPDATE`, `MERGE … UPDATE` or
-`INSERT … ON CONFLICT DO UPDATE`, and any `session_replication_role` setting other than `DEFAULT` or
-`origin` (`SET`, `ALTER ROLE`/`DATABASE … SET` or `set_config`), which skips the immutability
-triggers. The check reports each such statement with the reason it destroys data, as
-`<statement> (<reason>)`. A declaration pins the migration's SHA-256 (the checksum `schema_migrations` records),
-lists the statements that destroy data exactly as the check reports them, states the restore point
-the deploy needs first (`restorePoint`) and names the issue or pull request that approved its release
-(`releaseApproval`, `#<number>`). The check reads what a migration runs: its statements; the body of
-each DO block (PL/pgSQL, with or without a `LANGUAGE` clause); every string constant that parses as
-SQL, after `format` placeholders are filled in, nested ones included, where its value may be executed
-(a function or procedure argument such as `format(…)`, a PL/pgSQL expression such as `EXECUTE '…'` or
-`q := '…'`, or a select list), so SQL passed to `EXECUTE` is read, while an inserted value, a default,
-a CHECK, index or policy predicate and a comment are data however they read; a name a `format`
-placeholder fills is reported as `… (named at run time)`; every SQL statement and expression in a PL/pgSQL body; and the body of every function or
-procedure the migration calls by name (`SELECT`, `PERFORM`, `CALL` or any other expression), when this
-or an earlier migration created it, following the routines that body calls. A routine it reaches is
-reported as `<routine>(): <statement>`; a migration that does not parse is refused, as it cannot be
-verified. A string constant that does not parse alone, a piece of SQL assembled at run time
-(`EXECUTE 'DELETE FROM clockgrove.' || t`, `EXECUTE 'TRUNCATE ' || t`, `format('TRUNCATE clockgrove.probe %s', …)`), counts when its
-tokens hold, anywhere (inside a CTE, after `EXPLAIN` or after another statement), `DELETE FROM`,
-`TRUNCATE`, `MERGE … DELETE`, a rewrite of an append-only table or a `session_replication_role`
-setting, or begin one of its statements as a destroying `DROP` or an `ALTER TABLE` that drops a column, a
-constraint without a `_check`, `_fkey` or `_not_null` name (a name that ends the piece is assembled at
-run time and counts; a piece that begins `DROP COLUMN` or `DROP CONSTRAINT` counts as its `ALTER TABLE`
-would), or changes a column type; it is reported
-as `<piece> …`. A name its tokens put before `(` is followed as a
-call (`EXECUTE 'SELECT clockgrove.' || 'f()'`). An append-only table counts with or without its
-`clockgrove.` schema, as `search_path` may reach it; `ALTER SYSTEM SET session_replication_role` counts
-as the other settings of it do. SQL split inside those words (`'DELETE ' || 'FROM …'`) is not
-read, nor is the body of a trigger function, which runs on a later write, even one the same migration makes. The retention functions of 0023, 0027 and 0028
-delete rows, but no migration calls them: the runtime or a trigger runs them later, and they are
-reviewed as code and listed in `db/retention.json`. Three applied migrations are
-declared as reviewed contract steps, their bytes unchanged: `0003_tenant_scoped_event_ids.sql` (it drops
-the index-backed `events_pkey` and `events_tenant_id_event_id_key`, counted since issue 510),
-`0019_clock_owner_claim_in_place.sql` and `0029_drop_incompatible_snapshots.sql`. 0019 and 0029 ran
-in no tagged release (the `wave-2` fixture's migration head is `0014`); 0003 did, and its declared
-SHA-256 is the checksum that release recorded. `apps/runtime/test/migration-safety.postgres.test.ts`
-proves the backfill and contract-step rules in `test:db`, each destroying statement with its reason, and
-that expansions (`CREATE TABLE`, `CREATE INDEX`, `ADD COLUMN … DEFAULT`, `CREATE POLICY`, `INSERT`,
-comments and literals holding `DELETE` or `DELETE FROM`) are not contract steps.
+### Connections
 
 The Hyperdrive adapter uses `pg` 8.23.1 with one connection owned by each operation,
 opened from its binding connection string and closed in `finally`. Cleanup rolls back
@@ -273,8 +218,8 @@ tenants plus the hostile-looking tenants in `hostile-fixture.sql`. It proves tha
   statement needs no SELECT rights, so only the write policies decide), and moving a row into
   another tenant is refused;
 - UPDATE and DELETE of `events`, `event_dispatches` and `authority_decisions`, and DELETE of
-  `command_receipts`, fail with `insufficient_privilege` in every context (before migration `0006`
-  these statements reached zero rows; immutability now lives in the database), and an UPDATE that
+  `command_receipts`, fail with `insufficient_privilege` in every context (immutability lives in
+  the database), and an UPDATE that
   reaches a terminal receipt is refused by its guard;
 - SQL metacharacters, LIKE wildcards, case and whitespace variants, confusable or invisible Unicode,
   and oversized values in tenant, principal and privacy-ceiling context never match another
@@ -334,27 +279,20 @@ that the first returns only its own rows, the second is refused, and the connect
 
 ## Attributed receipts and authority decisions
 
-Migration `0006_attributed_receipts.sql` is additive. It replaces `clockgrove.execute_journal` with
-`CREATE OR REPLACE` (see `docs/runbooks/journal-replay.md`) and changes no earlier migration or
-stored event bytes.
+`clockgrove.command_receipts` (`db/schema/03_journal.sql`) carries `provenance` (`attributed` or
+`legacy-wave0`), `attribution`, `action_id`, `correlation_id`, `causation_id`, `expected`,
+`authority_decision_id` and `failed_at`, and its status set includes `failed`. A `legacy-wave0`
+receipt has no attribution, ActionId or decision. CHECK constraints require an attributed receipt to
+carry attribution, an ActionId equal to `attribution.causalRootActionId`, correlation and expected
+values, and a decision reference exactly when it is not pending; `committed_at` is set exactly for
+`committed` and `rejected`, `failed_at` exactly for `failed`.
 
-`clockgrove.command_receipts` gains `provenance` (`attributed` or `legacy-wave0`), `attribution`,
-`action_id`, `correlation_id`, `causation_id`, `expected`, `authority_decision_id` and `failed_at`,
-and its status set gains `failed`. Receipts that existed before the migration become
-`legacy-wave0` with no attribution, ActionId or decision; their `correlation_id` and `expected` are
-filled only from facts already stored (their first event's correlation, else the command bytes'
-context, and the command bytes' expected values). New rows must state their provenance. CHECK
-constraints require an attributed receipt to carry attribution, an ActionId equal to
-`attribution.causalRootActionId`, correlation and expected values, and a decision reference exactly
-when it is not pending; `committed_at` is set exactly for `committed` and `rejected`, `failed_at`
-exactly for `failed`.
-
-`clockgrove.authority_decisions` holds one immutable allow or deny decision per `(tenant_id,
-command_id)`, keyed by `(tenant_id, authority_decision_id)`: outcome, world, timeline, ActionId,
-attribution, inputs, `reason_code` (present exactly for deny) and `decided_at`. It references its
-receipt and its timeline; the receipt references its decision through `(tenant_id,
-authority_decision_id, command_id)`. No foreign key points from existing events to decision rows. It
-has forced tenant RLS (`tenant_isolation`, no privacy class) and is part of the attack suite.
+`clockgrove.authority_decisions` (`db/schema/02_authority.sql`) holds one immutable allow or deny
+decision per `(tenant_id, command_id)`, keyed by `(tenant_id, authority_decision_id)`: outcome, world,
+timeline, ActionId, attribution, inputs, `reason_code` (present exactly for deny) and `decided_at`. It
+references its receipt and its timeline; the receipt references its decision through `(tenant_id,
+authority_decision_id, command_id)`. No foreign key points from events to decision rows. It has forced
+tenant RLS (`tenant_isolation`, no privacy class) and is part of the attack suite.
 
 Receipt state machine (trigger `command_receipts_guard_transition`, SQLSTATE `CG006`):
 `pending -> committed | rejected | failed`; terminal receipts never change ("command receipt is
@@ -371,18 +309,15 @@ every role, owner and superuser included:
 Grants: the runtime role has `SELECT, INSERT` on `authority_decisions`, `events` and
 `event_dispatches` (UPDATE and DELETE on the last two are revoked) and `SELECT, INSERT, UPDATE` on
 `command_receipts` (DELETE is revoked). Dispatch rows change state only through the migrator-owned
-functions of migration `0009` (see "Dispatch claims and leases"), which only the runtime role may
-execute. `pnpm run db:verify` checks the new table's forced RLS, these four triggers, these privileges
+functions described in "Dispatch claims and leases", which only the runtime role may execute.
+`pnpm run db:verify` checks the decisions table's forced RLS, these four triggers, these privileges
 and the dispatch function grants on the empty and the representative database.
-`apps/runtime/test/attributed-receipts.postgres.test.ts` applies `0001`–`0005`, commits Wave 0 and
-world-birth history through the old function, applies `0006`, and proves the history unchanged,
-legacy receipts decoded as `legacy-wave0`, and exact legacy retries returning the stored result.
 
 ## Partition-state projection
 
-Migration `0007_partition_state_projection.sql` is additive. It adds `clockgrove.partition_states`, one
-hashed state document per partition (the world state, schedule queue and named random state of the
-Wave 1 kernel), with its kernel `revision`, `covered_head_sequence` (the journal head it covers),
+`clockgrove.partition_states` (`db/schema/04_partitions.sql`) holds one hashed state document per
+partition (the world state and named random state of the kernel, plus the hash of its schedule
+queue), with its kernel `revision`, `covered_head_sequence` (the journal head it covers),
 `simulation_time`, `document` (a typed canonical node), `document_hash` and `state_hash`. It references
 its partition through `(tenant_id, world_id, timeline_id, partition_id, space_id)`, has forced tenant
 RLS (`tenant_isolation`, no privacy class: the ceiling applies to event reads, not to the kernel's
@@ -391,125 +326,117 @@ state load) and is in the attack suite as an `insert_update` table. Trigger `par
 refuses DELETE for every role; the runtime role has `SELECT, INSERT, UPDATE`. The `WorldReady`
 transaction writes a world's first row.
 
-It also replaces `clockgrove.execute_journal` with a wrapper over the new `clockgrove.begin_command`
-and `clockgrove.append_command` (see `docs/runbooks/journal-replay.md`), both executable by the runtime
+`clockgrove.execute_journal` is a wrapper over `clockgrove.begin_command` and
+`clockgrove.append_command` (see `docs/runbooks/journal-replay.md`), both executable by the runtime
 role only. `pnpm run db:verify` checks the table's forced RLS, policy, trigger, privileges and function
-grants, and that migrations alone leave it empty. `apps/runtime/test/world-command.postgres.test.ts`
+grants, and that the baseline alone leaves it empty. `apps/runtime/test/world-command.postgres.test.ts`
 runs in `test:db`.
 
 ## Durable schedules and continuations
 
-Migration `0008_durable_schedules.sql` moves the kernel's schedule queue out of the partition-state
-document (Wave 2 plan §7.3). `clockgrove.partition_schedules` holds one row per scheduled occurrence
-`(schedule_id, idempotency_key)` of a partition: its indexed fields (`due_at`, `priority`,
-`tie_break_key` in `COLLATE "C"` byte order, kind, payload version, catch-up class, supersession), the
-typed canonical node of the complete kernel `item` and its `item_hash`, `status` (`pending` or `done`),
-and `scheduled_by_command_id` / `completed_by_command_id`. `pending` rows are the live queue. Two partial
-unique indexes over pending rows keep one entry per schedule ID and the due index
-`partition_schedules_due_idx` `(tenant_id, timeline_id, partition_id, due_at, priority, tie_break_key)`,
-which serves the due query and the next-deadline query in the kernel queue's order. The table has
-forced tenant RLS, the attack suite exercises it as an `insert_update` table, and trigger
-`partition_schedules_guard` (`CG006`) keeps identity immutable and refuses DELETE for every role,
-except of a `done` row completed more than 90 days ago (migration `0027`). The runtime role holds no
-DELETE; the statement trigger `partition_schedules_retire_done` retires up to 100 such rows of each
-partition whose occurrence a statement completes. Receipts and authority decisions are never retired;
-`db/retention.json` gives each table's reason.
+`clockgrove.partition_schedules` (`db/schema/04_partitions.sql`) holds the kernel's schedule queue
+(Wave 2 plan §7.3): one row per scheduled occurrence `(schedule_id, idempotency_key)` of a partition,
+with its indexed fields (`due_at`, `priority`, `tie_break_key` in `COLLATE "C"` byte order, kind,
+payload version, catch-up class, supersession), the typed canonical node of the complete kernel `item`
+and its `item_hash`, `status` (`pending` or `done`), and `scheduled_by_command_id` /
+`completed_by_command_id`. `pending` rows are the live queue. Two partial unique indexes over pending
+rows keep one entry per schedule ID and the due index `partition_schedules_due_idx` `(tenant_id,
+timeline_id, partition_id, due_at, priority, tie_break_key)`, which serves the due query and the
+next-deadline query in the kernel queue's order. The table has forced tenant RLS, the attack suite
+exercises it as an `insert_update` table, and trigger `partition_schedules_guard` (`CG006`) keeps
+identity immutable and refuses DELETE for every role, except of a `done` row completed more than 90
+days ago. The runtime role holds no DELETE; the statement trigger `partition_schedules_retire_done`
+retires up to 100 such rows of each partition whose occurrence a statement completes. Receipts and
+authority decisions are never retired; `db/retention.json` gives each table's reason.
 
-Migration `0089_partition_cognition.sql` (Issue 483, part 2) moves an actor's scripted cognition out of
-the `public_scene` partition state. `clockgrove.partition_cognition` (one row per partition) and
+`partition_states.document_version` is 2 (a CHECK admits no other): the document holds the world
+state, the named random state and the hash of the schedule queue, so a reader that rebuilds the queue
+from the pending rows detects a dropped, added or changed row
+(`PartitionStateIntegrityError('schedule-mismatch')`). The state hash is
+`sha256(canonicalBytes(state))`. Nullable columns `continuation`, `continuation_hash` and
+`continuation_command_id` (all or none) hold the open continuation of an incomplete kernel result.
+
+`clockgrove.append_command` applies the command's schedule mutations (`schedules: {done, put}`,
+required exactly when it writes state; `done` first, then `put`) and the continuation in the same
+transaction as the events and state, raises `CG010` for an event ID that already exists or repeats in
+the batch, `CG011` for a `done` entry that names no pending row, and has the `after-schedules` fault
+point. The `WorldReady` transaction writes the birth queue as pending rows. `pnpm run db:verify`
+checks the table's forced RLS, policy, trigger, due index and privileges.
+
+### Private cognition records
+
+An actor's scripted cognition is kept out of the `public_scene` partition state
+(`db/schema/08_cognition.sql`). `clockgrove.partition_cognition` (one row per partition) and
 `clockgrove.snapshot_cognition` (one row per snapshot) hold it as `private_cognition` rows under forced
-RLS: `SELECT` and `INSERT` only, with the read policy `runtime_can_access(tenant_id, privacy_class)`
-(migration `0094` replaces the write policy, which checked the same), and triggers refuse `UPDATE`
-and `TRUNCATE`, and `DELETE` of a partition record. A
-snapshot's record is retired with its snapshot: its foreign key cascades, so a registry-change
-migration's `DELETE FROM clockgrove.snapshots` (0029's step) removes the records too; the runtime has
-no `DELETE` grant on either table. No row is rewritten: a
-partition state written before 0089 (the wave-2 release fixture has one) keeps its embedded cognition
-and full-state hash, which readers accept as recorded, until its next command, when the world owner
-writes the partition's record and a physical document. Such a head is not snapshotted (the sweep
-verifies it by `exact` replay and counts it `legacyHeads`, a direct call throws
-`SnapshotLegacyStateError`): its physical part could
-not replay to the whole-state hash it records.
+RLS: `SELECT` and `INSERT` only, with the read policy `runtime_can_access(tenant_id, privacy_class)`,
+and triggers refuse `UPDATE` and `TRUNCATE`, and `DELETE` of a partition record. A snapshot's record
+is retired with its snapshot through a cascading foreign key; the runtime has no `DELETE` grant on
+either table. A partition state whose document still embeds cognition is accepted as recorded until
+its next command, when the world owner writes the partition's record and a physical document. Such a
+head is not snapshotted (the sweep verifies it by `exact` replay and counts it `legacyHeads`, a direct
+call throws `SnapshotLegacyStateError`): its physical part could not replay to the whole-state hash it
+records.
 
-Migration `0090_decision_cognition_reads.sql` (Issue 483, part 3) adds
-`clockgrove.decision_cognition_reads`: one `private_cognition` row for each committed routine decision
-that read a belief or memory, holding the refs it read and their values, keyed by tenant, command and
-draft index. The world owner writes the rows in the command's transaction, under its own ceiling plus
-`private_cognition`. The table has the same forced RLS, `SELECT` and `INSERT` grants and immutability
-triggers as `partition_cognition`. The receipt's decision traces still hold only the refs. Replay
-reads no row of this table.
+The owning transaction is the only writer of a private cognition record; the ceiling alone writes
+none. A `partition_cognition` row is written by the session principal, holding an allowing authority
+decision this same transaction recorded for that tenant and timeline (provisioning's WorldReady
+command, or the command that moves an embedded cognition out of the state); its columns
+`principal_id`, `command_id` and `authority_decision_id` name them, and the check
+`partition_cognition_writer_recorded` requires them. A `snapshot_cognition` row is written by the
+transaction that inserted its snapshot row. Both policies compare the cited row's `xmin` with the
+current transaction.
 
-Migration `0094_cognition_writers.sql` (Issue 497) makes the owning transaction the only writer of a
-private cognition record; the ceiling alone no longer writes one. A `partition_cognition` row is written
-by the session principal, holding an allowing authority decision this same transaction recorded for
-that tenant and timeline (provisioning's WorldReady command, or the command that moves a pre-483
-state's embedded cognition); new columns `principal_id`, `command_id` and `authority_decision_id` name
-them, required on every new row by the `NOT VALID` check `partition_cognition_writer_recorded`. A
-`snapshot_cognition` row is written by the transaction that inserted its snapshot row. Both policies
-compare the cited row's `xmin` with the current transaction, as 0090's writer policy does. Rows written
-before 0094 are kept as they are, their new columns null; no row is rewritten.
+`clockgrove.decision_cognition_reads` holds one `private_cognition` row for each committed routine
+decision that read a belief or memory: the refs it read and their values, keyed by tenant, command
+and draft index. The world owner writes the rows in the command's transaction, under its own ceiling
+plus `private_cognition`. The table has the same forced RLS, `SELECT` and `INSERT` grants, writer
+policy and immutability triggers as `partition_cognition`. The receipt's decision traces hold only the
+refs. Replay reads no row of this table.
 
-Migration `0101_decision_cognition_audit.sql` (Issue 499) adds the inspector audit subject
-`decision-cognition` to `inspector_accesses`: one row per `POST /v1/runtime/decision-cognition`
-access, its `entry_id` the JSON `[commandId, draftIndex]` of the decision it read. An access without
-`private_cognition` in its ceiling is answered `withheld` and recorded `allow` with the new reason
-`withheld`, so a withheld access is told apart from a served chain. It only widens the two subject
-checks and the reason check; every earlier subject, reason and row stays valid, and the 90-day
-retention of 0023 covers the new rows.
-
-`partition_states.document_version` moves to 2: the document holds the world state, the named random
-state and the hash of the schedule queue, so a reader that rebuilds the queue from the pending rows
-detects a dropped, added or changed row (`PartitionStateIntegrityError('schedule-mismatch')`). The
-state hash is unchanged (`sha256(canonicalBytes(state))`). No version-1 row exists outside disposable
-databases, so there is no backfill; the migration fails on a leftover one. New nullable columns
-`continuation`, `continuation_hash` and `continuation_command_id` (all or none) hold the open
-continuation of an incomplete kernel result.
-
-`clockgrove.append_command` is replaced: it applies the command's schedule mutations
-(`schedules: {done, put}`, required exactly when it writes state; `done` first, then `put`) and the
-continuation in the same transaction as the events and state, raises `CG010` for an event ID that
-already exists or repeats in the batch, `CG011` for a `done` entry that names no pending row, and adds
-the `after-schedules` fault point. The `WorldReady` transaction writes the birth queue as pending rows.
-`pnpm run db:verify` checks the table's forced RLS, policy, trigger, due index and privileges.
+The inspector audit subject `decision-cognition` records one `inspector_accesses` row per
+`POST /v1/runtime/decision-cognition` access, its `entry_id` the JSON `[commandId, draftIndex]` of the
+decision it read. An access without `private_cognition` in its ceiling is answered `withheld` and
+recorded `allow` with the reason `withheld`, so a withheld access is told apart from a served chain.
+The 90-day inspector-audit retention covers these rows.
 
 ## Dispatch claims and leases
 
-Migration `0009_dispatch_leases.sql` lets a dispatcher lease and settle `event_dispatches` rows while
-the runtime role keeps no UPDATE or DELETE grant. Migrator-owned SECURITY DEFINER functions own
-every transition. The migrator bypasses RLS, so both filter with `clockgrove.runtime_can_access`
+A dispatcher leases and settles `event_dispatches` rows while the runtime role keeps no UPDATE or
+DELETE grant. Migrator-owned SECURITY DEFINER functions (`db/schema/03_journal.sql`) own every
+transition. The migrator bypasses RLS, so both filter with `clockgrove.runtime_can_access`
 themselves: they reach only the installed tenant's rows within the installed privacy ceiling.
 
 - `claim_dispatches(channel, limit, lease_owner, lease_ms)` leases due rows (`pending`, or `leased`
   with an expired lease) oldest first with `FOR UPDATE SKIP LOCKED`, so concurrent claims are disjoint.
   It sets `status = 'leased'`, increments `attempts` and stores the lease expiry in `next_attempt_at`,
-  so one predicate and `event_dispatches_pending_idx` cover pending rows and expired leases.
-  Migration `0021_dispatch_claim_backlog_age.sql` adds `backlog_age_ms` to its result: each
-  claimed row's age since `created_at`, on the database clock, for the dispatch backlog age metric.
+  so one predicate and `event_dispatches_pending_idx` cover pending rows and expired leases. Its
+  result includes `backlog_age_ms`: each claimed row's age since `created_at`, on the database clock,
+  for the dispatch backlog age metric.
 - `settle_dispatch(dispatch_id, attempt, outcome, error_class, retry_after_ms)` settles `delivered`,
   `failed` (both terminal, with `settled_at`) or `retry` (back to `pending` after the delay). The
   attempt number is the fencing token: unless the row is `leased` at exactly that attempt it returns
   false and changes nothing, so a holder whose lease was reclaimed can never settle.
 
-New columns: `lease_owner` (required while leased), `last_error_class` (`retryable` or `permanent`),
+Lease columns: `lease_owner` (required while leased), `last_error_class` (`retryable` or `permanent`),
 `settled_at` (set exactly for terminal rows) and `created_at` (backlog age). The adapter is
 `PostgreSqlDispatchStore`; `apps/runtime/test/dispatch-claims.postgres.test.ts` runs in `test:db`.
 
 ### World-reactions consumption and recovery
 
-Migration `0024_world_reaction_consumption.sql` adds `consumed_at` and `consumed_principal_id` to
-`event_dispatches`. Publication `status = delivered` means the Queue accepted a message; it does
-not mean a consumer committed its disposition. A non-null `consumed_at` means canonical batch
-verification committed. The principal is the world's fixed `system:world:<world_id>` identity.
+`event_dispatches.consumed_at` and `consumed_principal_id` record consumption. Publication
+`status = delivered` means the Queue accepted a message; it does not mean a consumer committed its
+disposition. A non-null `consumed_at` means canonical batch verification committed. The principal is
+the world's fixed `system:world:<world_id>` identity.
 
 `PostgreSqlDispatchStore.consumeWorldReaction` resolves that identity from the canonical dispatch,
-installs only a public-scene privacy ceiling transaction-locally, and calls `consume_world_reaction`.
-The function locks the source dispatch, compares canonical envelope identity/scope/payload, and
-checks that the committed receipt's entire ordered event-ID list matches its command's actual
-committed events, source anchor and event count. All events must share the canonical route,
-correlation and public privacy class. The function records one disposition, returns `duplicate` on
-redelivery, and returns `invalid` without success for inconsistent input. Database operational errors
-propagate for transport retry; they are not malformed-input classifications. Consumption writes
-neither events nor physical state and runs no simulation or other effects.
+installs only a public-scene privacy ceiling transaction-locally, and calls `consume_world_reaction`
+(`db/schema/07_actors.sql`). The function locks the source dispatch, compares canonical envelope
+identity/scope/payload, and checks that the committed receipt's entire ordered event-ID list matches
+its command's actual committed events, source anchor and event count. All events must share the
+canonical route, correlation and public privacy class. The function records one disposition, returns
+`duplicate` on redelivery, and returns `invalid` without success for inconsistent input. Database
+operational errors propagate for transport retry; they are not malformed-input classifications.
+Consumption writes neither events nor physical state and runs no simulation or other effects.
 
 The trusted runtime resolves due background authority through `due_world_reaction_principals`;
 scheduled reconciliation queries all due public world-reactions work after hint loss or isolate
@@ -519,15 +446,15 @@ the principal's canonical world to match the dispatch's world; member callers re
 claim/settlement semantics. Lease expiry and attempt fencing still govern publication recovery.
 
 The scheduled snapshot sweep finds its work the same way, through
-`clockgrove.snapshot_due_partitions(compatibility, interval, limit)` (migration
-`0030_snapshot_due_partitions.sql`, `PostgreSqlSnapshotStore.duePartitions`). This `SECURITY DEFINER`
-function, executable only by `clockgrove_runtime`, returns up to `limit` partitions of ready worlds
-with no open continuation, each with its world's system principal. A partition qualifies when it has
-no snapshot under `compatibility` plus its world's pack hash, or its committed head is at least
-`interval` events past the latest such snapshot, and its head is past every snapshot it has. The
-least recently attempted come first, then the most behind. The function's only write is
+`clockgrove.snapshot_due_partitions(compatibility, interval, limit)` (`db/schema/04_partitions.sql`,
+`PostgreSqlSnapshotStore.duePartitions`). This `SECURITY DEFINER` function, executable only by
+`clockgrove_runtime`, returns up to `limit` partitions of ready worlds with no open continuation, each
+with its world's system principal. A partition qualifies when it has no snapshot under
+`compatibility` plus its world's pack hash, or its committed head is at least `interval` events past
+the latest such snapshot, and its head is past every snapshot it has. The least recently attempted
+come first, then the most behind. The function's only write is
 `partition_states.snapshot_attempted_at`, stamped on each partition it returns, a fixed-size
-operational column like `catch_up_reconcile_attempted_at` (0026). Every read and write the sweep then
+operational column like `catch_up_reconcile_attempted_at`. Every read and write the sweep then
 makes runs under the partition's principal and RLS. See
 [runtime.md](runtime.md#scheduled-snapshots-and-verification-replay).
 
@@ -541,7 +468,7 @@ after the operational cause is corrected, preserving its message ID; successful 
 remains a duplicate. A failed publication remains operator-visible and must be repaired explicitly,
 rather than being mistaken for successful consumption.
 
-Migration `0031_runtime_operator_actions.sql` adds what those paths need:
+Those paths use:
 
 - `repair_world_reaction_publication(world, timeline, space, message)`, a migrator-owned SECURITY
   DEFINER function only the runtime role may run. As a tenant member under the installed authority,
@@ -560,37 +487,40 @@ Migration `0031_runtime_operator_actions.sql` adds what those paths need:
   touching publication or consumption.
 - The partial index `event_dispatches_unconsumed_world_reactions` over unconsumed world-reactions rows,
   for the inspector's list.
-- `inspector_accesses.subject` (`causal-chain` or `runtime-state`), with `command_id` required
-  exactly for the causal chain, and a seven-argument `record_inspector_access` that takes it; the
-  six-argument form records a causal-chain access, for code that predates it.
 
-Migration `0035_observer_world_readiness.sql` adds the world reader's `observable_world_readiness(tenant, world, timeline, space)`, a migrator-owned SECURITY DEFINER function keyed on `app.principal_id` that answers `ready`, `provisioning`, `failed` or nothing (see the observation protocol).
+`clockgrove.inspector_accesses` (`db/schema/02_authority.sql`) records each inspector access with its
+`subject`; the CHECK `inspector_accesses_subject_check` lists every subject, among them
+`causal-chain`, `runtime-state`, `event`, `scheduled-action`, `client-view` and `journal` (one read of
+the world debugger's journal window or replay, `/v1/runtime/journal`, naming no command or entry).
+`command_id` is required exactly for the causal chain. `entry_id` holds the event ID, the canonical
+JSON `[scheduleId, idempotencyKey]` or the subject's own entry, at most 2100 octets (two 1024-octet IDs
+plus JSON syntax); `inspector_accesses_subject_entry` names the subjects that require it and every
+other subject has none. `record_inspector_access` has six-, seven- and eight-argument forms: the
+six-argument form records a causal-chain access, the seven-argument form takes the subject, and the
+eight-argument form also takes the entry. Grants, the rate limit and retirement are the same for
+every subject.
 
-Migration `0033_inspector_entry_points.sql` adds the subjects `event`, `scheduled-action` and
-`client-view` to `inspector_accesses`, and an `entry_id` column that holds the event ID or the
-canonical JSON `[scheduleId, idempotencyKey]`. The column is required for those two subjects and
-empty otherwise, and holds at most 2100 octets (two 1024-octet IDs plus JSON syntax). An eight-argument
-`record_inspector_access` takes the entry. The seven-argument form records an access without one.
-Grants, rate limit and retirement do not change.
+The world reader's `observable_world_readiness(tenant, world, timeline, space)`
+(`db/schema/01_tenancy.sql`) is a migrator-owned SECURITY DEFINER function keyed on `app.principal_id`
+that answers `ready`, `provisioning`, `failed` or nothing (see the observation protocol).
 
 When the two fields disagree, `consumed_at` wins. A publish that timed out after the Queue accepted
 the message can leave `status = 'failed'` with `consumed_at` set: the batch was verified, so the row
 needs no recovery. `status` records only what the publisher saw; consumption is the end-to-end fact.
 Treat only `failed` rows with `consumed_at IS NULL` as needing republication.
 
-Retention: consumption occupies columns on the existing dispatch row, so duplicates allocate no
-new evidence and never change the successful timestamp or principal. Keep that evidence for the
-whole source-dispatch lifetime, including transport and DLQ replay. Dispatches currently have no
+Retention: consumption occupies columns on the dispatch row, so duplicates allocate no new evidence
+and never change the successful timestamp or principal. Keep that evidence for the whole
+source-dispatch lifetime, including transport and DLQ replay. Dispatches currently have no
 retirement. Any future source retirement must first establish that Queue/DLQ redelivery is no longer
-possible. No new table is introduced, so the attack suite's explicit RLS table membership remains
-unchanged; it additionally exercises these consumption columns and functions.
+possible. The attack suite exercises these consumption columns and functions.
 
 Native local Queue transport plus disposable PostgreSQL provides local evidence only. Passing
 local commands does not establish hosted deployment behavior or full Wave 3 qualification.
 
 ## Artifact store
 
-Migration `0012_artifact_store.sql` (RW-0207, issue 667) holds all artifact schema.
+`db/schema/06_artifacts.sql` holds the artifact schema (RW-0207, issue 667).
 
 - `artifact_references` stores either `inline_content` (at most 131072 bytes) or a `storage_key`,
   never both. `content_hash` is `sha256:<hex>` of the stored bytes; CHECKs tie inline bytes to their
@@ -629,8 +559,8 @@ bucket call; a missing, truncated or altered object is `ArtifactIntegrityError` 
 `hash`) and returns no bytes. Without a bucket, spilling fails with
 `ArtifactBlobStorageUnavailableError`. `MemoryR2Bucket` is the local fake.
 
-Migration `0103_ingestion_end_states.sql` adds `artifact_tombstones`: one immutable row per ended
-ingestion source, written only through `tombstone_ingestion_artifact`. The store refuses a read of,
+`clockgrove.artifact_tombstones` holds one immutable row per ended ingestion source, written only
+through `tombstone_ingestion_artifact` (`db/schema/14_ingestion.sql`). The store refuses a read of,
 or a put at, a tombstoned ID with `ArtifactTombstonedError`; `artifact_references` stays append-only.
 Only the ingestion Workflow's store (`ingestionArtifactStore`, inline limit 0, so every source is a
 bucket object) gets an `eraser` (`R2ObjectEraser`), and `erase` deletes only a tombstoned artifact's
@@ -667,7 +597,7 @@ stays pending on issue 3.
 
 ## Conversations
 
-Migration `0034_conversations.sql` (Wave 5 RW-0501, issue 14) holds the private conversation
+`db/schema/10_conversations.sql` (Wave 5 RW-0501, issue 14) holds the private conversation
 schema: `conversation_sessions`, `conversation_participants`, `conversation_messages` and
 `conversation_turns`.
 
@@ -684,9 +614,8 @@ schema: `conversation_sessions`, `conversation_participants`, `conversation_mess
   through a key to the participant set, and an actor answer names none. A turn names the
   participant whose message opened it.
 - **Text is ciphertext:** a message's `content_artifact_id` and a session's `title_artifact_id`
-  name `conversation`-class artifacts through `(tenant_id, artifact_id, privacy_class)`. That is
-  why 0034 adds the `artifact_references_class_key` unique key. The class is always encrypted
-  (0012).
+  name `conversation`-class artifacts through `(tenant_id, artifact_id, privacy_class)`, the
+  `artifact_references_class_key` unique key. The class is always encrypted.
 - **Immutability:** the runtime role may only insert participants, messages and turns. Triggers refuse UPDATE,
   DELETE and TRUNCATE with `CG006`. On a session it may update only `state`, `title_artifact_id`,
   `message_count` and `updated_at`, and it may never delete one.
@@ -702,8 +631,8 @@ schema: `conversation_sessions`, `conversation_participants`, `conversation_mess
 
 ## Run and step evidence
 
-Migration `0036_agent_runs.sql` (Wave 5 RW-0502, issue 15) holds `agent_runs` and `run_steps`.
-See [run and step evidence](../protocols/runs.md).
+`clockgrove.agent_runs` and `clockgrove.run_steps` (`db/schema/07_actors.sql`, Wave 5 RW-0502,
+issue 15) hold run and step evidence. See [run and step evidence](../protocols/runs.md).
 
 - **Policies:** `run_reader` admits `runtime_can_access(tenant_id, 'operator_evidence')`, or a
   `conversation` ceiling and participation in the run's session. `run_writer` (INSERT) and
@@ -719,14 +648,12 @@ See [run and step evidence](../protocols/runs.md).
 - **Payloads:** `prompt_artifact_id`, `input_artifact_id` and `output_artifact_id` name
   `conversation`-class artifacts through `artifact_references_class_key`. `command_id` names a
   `command_receipts` row and `output_message_id` a message of the run's session.
-- **Audit:** 0036 adds the `agent-runs` subject to `inspector_accesses`.
+- **Audit:** reads are audited under the `agent-runs` inspector subject.
 
 ## Actor documents and context manifests
 
-Migration `0080_inspector_journal.sql` (issue 327) adds the inspector access subject `journal`: one read of the world debugger's journal window or replay (`/v1/runtime/journal`, see the observation protocol), audited and rate-limited like a runtime-state read and naming no command or entry.
-
-Migration `0037_actor_documents.sql` (Wave 5 RW-0505, issue 17) holds `actor_documents`,
-`actor_document_versions`, `document_change_sets` and `context_manifests`. See
+`actor_documents`, `actor_document_versions`, `document_change_sets` and `context_manifests` (Wave 5
+RW-0505, issue 17) hold actor documents and context manifests. See
 [context assembly](../protocols/context-assembly.md).
 
 - **Policies:** document rows are read and written by a `private_cognition` ceiling, or by a
@@ -734,7 +661,7 @@ Migration `0037_actor_documents.sql` (Wave 5 RW-0505, issue 17) holds `actor_doc
   never reads another session's summary, and creates only `actor_writable` documents. Change sets
   are written by their own principal: an operator's needs `private_cognition`, a model's comes from
   its session's participant. They are read by their author, `private_cognition` or
-  `operator_evidence`. Manifests follow the run policy of 0036.
+  `operator_evidence`. Manifests follow the run policy.
 - **Guards:** the path fixes the kind and the kind fixes the write class (CHECKs).
   `guard_actor_document_version` (`SECURITY DEFINER`) admits a version only from a committed change
   set of the same actor whose proposer may write that class, as the head plus one, and moves the
@@ -744,23 +671,22 @@ Migration `0037_actor_documents.sql` (Wave 5 RW-0505, issue 17) holds `actor_doc
   change sets retire after 90 days (`retire_refused_change_sets`).
 - **Candidates:** `actor_context_candidates(tenant, session)` (`SECURITY DEFINER`) returns document
   metadata, never text, to a participant of the session only.
-- **Audit:** 0037 adds the `context-manifest` and `actor-documents` subjects to
-  `inspector_accesses`.
+- **Audit:** reads are audited under the `context-manifest` and `actor-documents` inspector
+  subjects.
 
 ## Model-backed turns
 
-Migration `0040_model_turns.sql` (issue 19) replaces `conversation_turns_model_check`, which allowed
-only `scripted-fixture-v1`, with a pattern for a route's model name
-(`^[a-z0-9][a-z0-9._-]{0,127}$`). The fixture's name still matches. See
+`conversation_turns_model_check` admits a route's model name matching
+`^[a-z0-9][a-z0-9._-]{0,127}$`, the scripted fixture's `scripted-fixture-v1` included. See
 [capabilities](../protocols/capabilities.md).
 
 ## Turn fibers and actor processes
 
-Migration `0038_turn_fibers.sql` (Wave 5 RW-0503, issue 18) holds `conversation_turn_fibers`,
-`actor_processes` and `actor_process_segments`. See
-[recoverable turn fibers](../protocols/conversation-fibers.md).
+`conversation_turn_fibers` (`db/schema/10_conversations.sql`), `actor_processes` and
+`actor_process_segments` (`db/schema/07_actors.sql`) (Wave 5 RW-0503, issue 18) hold turn fibers and
+actor processes. See [recoverable turn fibers](../protocols/conversation-fibers.md).
 
-- **Policies:** a turn fiber has the participant policy of a session's turns (0034): only a
+- **Policies:** a turn fiber has the participant policy of a session's turns: only a
   participant under a `conversation` ceiling sees or writes it, as themselves. Processes and
   segments have tenant isolation (`has_runtime_context`).
 - **State machine:** `guard_turn_fiber` starts every turn `accepted` at attempt and lease epoch 0,
@@ -772,22 +698,19 @@ Migration `0038_turn_fibers.sql` (Wave 5 RW-0503, issue 18) holds `conversation_
   from decreasing and gives a completed process no new lease. `append_actor_process_segment` admits
   a segment only under the process's current lease epoch and holder (`CG022` otherwise), only from
   its checkpoint, and moves the checkpoint (at most 64 segments). The runtime role may update only
-  a process's lease. Segments never change. Migration `0079_actor_process_budgets.sql` adds the
-  process's mode and budget, frozen at start: a segment past its `segment_limit` or advancing more
-  than its `step_limit` is refused (`CG025`), and a process whose segments are spent takes no new
-  lease.
+  a process's lease. Segments never change. A process's mode and budget are frozen at start: a
+  segment past its `segment_limit` or advancing more than its `step_limit` is refused (`CG025`), and
+  a process whose segments are spent takes no new lease.
 - DELETE and TRUNCATE are refused on all three. Retention: see `db/retention.json`.
 
 ## Actor activation event cursors
 
-Migration `0039_actor_activations.sql` holds one `actor_activation_policies` row per actor. See
+`clockgrove.actor_activation_policies` (`db/schema/07_actors.sql`) holds one row per actor. See
 [proactive activation](../protocols/conversation-fibers.md#proactive-activation). Its event cursor
 must not skip an event when partitions commit out of journal-position order (issue 128):
 
-- **Appending transaction:** migration `0043_activation_commit_order.sql` adds
-  `events.transaction_id` (`xid8`). The `events_transaction_stamp` trigger sets it to
-  `pg_current_xact_id()` on every insert, so no writer chooses it. Events written before 0043 read
-  `0`.
+- **Appending transaction:** `events.transaction_id` (`xid8`). The `events_transaction_stamp` trigger
+  sets it to `pg_current_xact_id()` on every insert, so no writer chooses it.
 - **Cursor:** the pair `(event_cursor_transaction, event_cursor)`. A check reads the events after
   it in `(transaction_id, journal_position)` order through `events_commit_order_idx`. It takes an
   event only when `transaction_id` is below `pg_snapshot_xmin(pg_current_snapshot())`: every such
@@ -798,9 +721,9 @@ must not skip an event when partitions commit out of journal-position order (iss
 - **Cost:** the wait is bounded by the oldest open writing transaction in the cluster, not by this
   timeline's. A long write delays wakes and loses none.
 - **Cluster-bound IDs:** both `transaction_id` and `event_cursor_transaction` are transaction IDs of
-  the cluster that wrote them. Migration `0044_activation_transaction_horizon.sql` refuses any row
-  whose ID is ahead of the transaction that stores it (`events_transaction_not_ahead`,
-  `actor_activation_policies_cursor_not_ahead`). In-cluster writes always pass.
+  the cluster that wrote them. The checks `events_transaction_not_ahead` and
+  `actor_activation_policies_cursor_not_ahead` refuse any row whose ID is ahead of the transaction
+  that stores it. In-cluster writes always pass.
 
 ### Restoring into another cluster
 
@@ -826,11 +749,10 @@ never be read, and restored events would stay unsettled until the counter caught
 - **A rebased dump can still be refused** if the target's counter is below the number of distinct
   cursors in a timeline (a freshly created cluster with thousands of subscribed actors). Run that many
   short transactions on the target first, such as `SELECT pg_current_xact_id();` each, and retry.
-- Prior-release fixtures are rebased before their dump (`apps/runtime/test/prior-release.ts`).
 
 ## Snapshots
 
-Migration `0013_partition_snapshots.sql` (RW-0208, issue 677) constrains `snapshots`.
+`clockgrove.snapshots` (`db/schema/04_partitions.sql`, RW-0208, issue 677) is constrained so that:
 
 - A row indexes one artifact of its own tenant, world, timeline, partition, space and privacy class:
   the only artifact foreign key, `snapshots_artifact_target`, covers all seven columns.
@@ -846,34 +768,31 @@ named constraint; `pnpm run test:db` runs the attack suite over seeded snapshots
 
 ## Preview effect policy
 
-Migration `0011_preview_effect_policy.sql` adds trigger `event_dispatches_preview_effect_policy`
-(BEFORE INSERT on `clockgrove.event_dispatches`). It refuses an `external-effects` dispatch unless its
-timeline's kind is `live`, with `CG012` (`JournalPreviewEffectRefusedError`), so the whole command
-writes nothing. A timeline the inserting role cannot see counts as not live. This is the Wave 2
-enforcement of the preview gate. Wave 5 adds the canonical effect ledger in migration
-`0056_effect_ledger.sql`; it does not replace or relax this dispatch gate. Local read research records a blocked intent on a non-live timeline without adding a dispatch;
-it does not enable remote execution in previews. `pnpm run db:verify` checks the trigger;
+Trigger `event_dispatches_preview_effect_policy` (BEFORE INSERT on `clockgrove.event_dispatches`,
+`db/schema/11_effects.sql`) refuses an `external-effects` dispatch unless its timeline's kind is
+`live`, with `CG012` (`JournalPreviewEffectRefusedError`), so the whole command writes nothing. A
+timeline the inserting role cannot see counts as not live. This is the enforcement of the preview
+gate; the canonical effect ledger does not replace or relax it. Local read research records a blocked
+intent on a non-live timeline without adding a dispatch; it does not enable remote execution in
+previews. `pnpm run db:verify` checks the trigger;
 `apps/runtime/test/journal-isolation.postgres.test.ts` covers branch refusal and live commit.
 
 ## Effect ledger foundation
 
-Migration `0056_effect_ledger.sql` adds `effect_intents` and `effect_attempts` as canonical
-history, with forced RLS and no ordinary runtime write privilege. Scoped operator-evidence
-reads do not authorize execution. The first issue 165 delivery part installs storage and
-its attack proof only. Part 3 adds internal atomic persistence of already-admitted intents
-and external-effects outbox rows; it adds no runtime write privilege. Part 4 adds an internal
-Queue execution boundary over privileged storage, without activating the runtime consumer.
-Part 5 adds privileged canonical read admission and durable per-turn capacity in
+`effect_intents` and `effect_attempts` (`db/schema/11_effects.sql`) are canonical history, with forced
+RLS and no ordinary runtime write privilege. Scoped operator-evidence reads do not authorize
+execution. Already-admitted intents and their external-effects outbox rows are persisted atomically
+through an internal path that adds no runtime write privilege, and the Queue execution boundary runs
+over privileged storage. Canonical read admission keeps durable per-turn capacity in
 `mcp_read_turn_budgets` and immutable `mcp_read_admissions`, with emergency fences in
-`mcp_read_switches` (migration 0057). All three have forced RLS and no ordinary runtime
-access. The admission transaction persists capacity, intent and outbox atomically.
-Migration 0058 adds immutable `mcp_read_retry_refusals` with the same forced RLS
-and privileged-only access. It retains one metadata-only receipt per distinct conflicting
-retry identity, linked to the original effect, without changing its admission or capacity.
-Migration 0060 adds encrypted research-history references and durable model accounting to the
-existing participant-isolated turn fiber, plus bounded tool evidence on existing run steps.
-Their retention remains that of their conversation/run owners. Local runtime composition
-connects the Queue consumer and actor continuation; hosted activation retains its separate gate.
+`mcp_read_switches` (`db/schema/12_mcp.sql`); all three have forced RLS and no ordinary runtime
+access, and the admission transaction persists capacity, intent and outbox atomically. Immutable
+`mcp_read_retry_refusals`, with the same forced RLS and privileged-only access, retains one
+metadata-only receipt per distinct conflicting retry identity, linked to the original effect, without
+changing its admission or capacity. The turn fiber carries encrypted research-history references and
+durable model accounting, and run steps carry bounded tool evidence; their retention is that of their
+conversation/run owners. Local runtime composition connects the Queue consumer and actor
+continuation; hosted activation retains its separate gate.
 
 Retain intent identity, idempotency and attempt dispositions for world lifetime, as recorded
 in `db/retention.json`. Deleting those rows could allow a replay to lose the evidence that a
@@ -885,20 +804,9 @@ remaining execution boundary.
 
 ## World birth tables and provisioning cases
 
-Migration `0055_boundary_exchange_birth.sql` admits the optional `boundaryExchanges` birth
-section. Its finite balance records are stored and reconstructed with the existing versioned
-sections; no new table or permission is introduced.
-Migration `0081_surface_birth.sql` admits the optional `surfaces` birth section the same way, so
-a world whose pack declares graded surfaces (issue 267) provisions and replays from its stored
-birth.
-
-Migration `0081_surface_birth.sql` (issue 267) admits the optional `surfaces` birth section the
-same way: a world's graded surface state is stored and reconstructed with the existing versioned
-sections; no new table or permission is introduced.
-
-Migration `0004_world_birth.sql` adds schema `clockgrove_birth` (runtime role has `USAGE`). Worlds,
-timelines, partitions, streams and events stay in `clockgrove`; after migrations alone every new
-table and `clockgrove.worlds` are empty. PostgreSQL CHECK constraints restrict
+Schema `clockgrove_birth` (`db/schema/05_birth.sql`; the runtime role has `USAGE`) holds world birth.
+Worlds, timelines, partitions, streams and events stay in `clockgrove`; the baseline alone leaves every
+birth table and `clockgrove.worlds` empty. PostgreSQL CHECK constraints restrict
 `worlds.lifecycle_status` to `initializing|provisioning|ready|archived`, `timelines.kind` to
 `live|branch` and `timelines.state` to `active|archived`; the installation and case status columns
 carry their own CHECK sets, and composite foreign keys reject references across
@@ -911,7 +819,9 @@ Table families (all carry `tenant_id`, with RLS enabled and forced, policy `tena
 - `pack_installations`: one installation per case (`installation:<caseId>`).
 - `world_birth_states`, `birth_state_sections`, `birth_space_state`, `birth_schedules`,
   `birth_random_streams`: versioned birth state scoped by tenant/world/timeline, and by
-  partition/space where partition-relative, plus clock policy and simulation epoch.
+  partition/space where partition-relative, plus clock policy and simulation epoch. The versioned
+  sections include the optional `boundaryExchanges` (finite balance records) and `surfaces` (a
+  world's graded surface state, issue 267) sections.
 - `birth_cognitive_seed_refs`: cognitive seeds as `(seed id, sha256)` references into
   `pack_artifact_resources`; their content is not copied.
 
@@ -933,9 +843,9 @@ attempt/failure evidence on the case and leave the world non-ready. `PostgreSqlW
 accepts a test-only fault point (`genesis`, `seed-command-<n>`, `projection-verified`, `ready`, before
 or after commit) to interrupt a stage; retrying the same case resumes at the first uncommitted stage.
 
-World-scoped authority reads follow the same rule. Migration `0005_world_ready_authority.sql` adds the
-migrator-owned `SECURITY DEFINER` predicate `clockgrove.world_is_ready(tenant_id, world_id)` and adds it
-to the `scoped_authority_read` policy on `clockgrove.world_memberships`. A committed, unrevoked
+World-scoped authority reads follow the same rule. The migrator-owned `SECURITY DEFINER` predicate
+`clockgrove.world_is_ready(tenant_id, world_id)` (`db/schema/01_tenancy.sql`) is part of the
+`scoped_authority_read` policy on `clockgrove.world_memberships`. A committed, unrevoked
 membership therefore resolves through `PostgreSqlWorldAuthorizationReader.resolveWorld` only while its
 world is `ready`; `initializing`, `provisioning` and `archived` worlds yield no authority. The
 predicate is executable by `clockgrove_world_reader` alone, so the reader still holds exactly `SELECT` on
@@ -944,7 +854,7 @@ predicate is executable by `clockgrove_world_reader` alone, so the reader still 
 it refuses. `apps/runtime/test/world-readiness.postgres.test.ts` covers both in `test:db`.
 
 `pnpm run db:verify` checks these tables, their forced RLS and privileges, and that the birth tables
-and `clockgrove.worlds` are empty on the migrated empty database.
+and `clockgrove.worlds` are empty on the empty baseline database.
 
 ## Committed timeline clock policy
 
@@ -958,51 +868,46 @@ integrity failure.
 
 Clock storage remains tenant scoped under the existing runtime authorization and forced-RLS
 boundary. It does not grant public authority or add browser-session credentials to trusted owner
-execution. Migration `0015_timeline_clock_policy.sql` adds nullable canonical-node `clock_policy`
-to `partition_states`, inheriting its forced tenant RLS and privileges. Missing projections reconstruct
+execution. `partition_states.clock_policy` is a nullable canonical node, inheriting the table's
+forced tenant RLS and privileges. Missing projections reconstruct
 the latest `ClockPolicyChanged` policy, or paused genesis defaults when no clock history exists.
 Admission and every command transaction read that latest event under the partition lock through the
-partial index `events_clock_policy_idx` (migration `0020`), a one-row seek whose size grows with
+partial index `events_clock_policy_idx`, a one-row seek whose size grows with
 clock changes only, never with the partition's other events.
 The runtime-only `resolve_ready_clock_principal` function resolves the world's system principal for
 an exact installed, ready world and active timeline/space scope; it creates no principal or World
-grant. Migration `0017_world_system_principal.sql` gives every world one `tenant_principals` row
-`system:world:<world_id>` with `system_world_id` set, inserted by a definer trigger with the world row
-and backfilled for existing worlds. The `system:` prefix is reserved: member and Management
-principal IDs cannot use it, and the system principal has no identity link or World membership. The database attack suite checks the column and resolver scope/role boundaries, and migration
-verification applies the addition on empty and upgraded databases. Existing table inventories need
-no new table entry; historical migration bytes remain unchanged. The
+grant. Every world has one `tenant_principals` row `system:world:<world_id>` with `system_world_id`
+set, inserted by a definer trigger with the world row. The `system:` prefix is reserved: member and
+Management principal IDs cannot use it, and the system principal has no identity link or World
+membership. The database attack suite checks the column and resolver scope/role boundaries. The
 [command protocol](../protocols/runtime-world-commands.md#timeline-clock-controls) defines payload
 bounds, initial genesis speed, paused activation and the 86400000-simulation-millisecond initial cap.
 
 ## Timeline forks
 
-Migration `0096_timeline_forks.sql` adds `clockgrove.fork_manifests`, one immutable `private_cognition`
-row per forked branch, and lets `clockgrove.timelines` hold `branch` rows with a parent. The runtime
+`clockgrove.fork_manifests` (`db/schema/03_journal.sql`) holds one immutable `private_cognition`
+row per forked branch, and `clockgrove.timelines` holds `branch` rows with a parent. The runtime
 role inserts a branch only with a parent and an allowing authority decision its own transaction
 recorded holding `runtime:world-author`; the manifest's writer policy binds the session principal, that
 decision (`decision.xmin`) and the branch row written by the same transaction. A deferred constraint
 trigger refuses to commit a branch with a parent and no manifest, a guard keeps a timeline's parent and
 a fork's kind fixed, and a trigger refuses a ninth non-archived branch of a world (`CG026`) under a
-per-world advisory lock. Branch rows that fixtures insert without a parent are left as they were. The
+per-world advisory lock. Branch rows that fixtures insert without a parent are allowed. The
 barrier, the manifest and the refusals are in the [timelines protocol](../protocols/timelines.md); the
 database attack suite covers the manifest's readers and writers and the branch rules.
 
 ## World graph
 
-Migration `0097_world_graph.sql` adds `clockgrove.graph_nodes`, `clockgrove.graph_edges` and
-`clockgrove.graph_evidence`, written only by a world's system principal. Migration
-`0100_world_graph_reads.sql` adds the bounded traversal `clockgrove.traverse_world_graph`, a SECURITY
-INVOKER read under the caller's ceiling that refuses a walk over its node cap (`CG028`) or outside the
-decided bounds (`CG029`). It also adds the inspector access subject `world-graph`. See the
-[world graph protocol](../protocols/world-graph.md).
+`clockgrove.graph_nodes`, `clockgrove.graph_edges` and `clockgrove.graph_evidence`
+(`db/schema/09_graph.sql`) are written only by a world's system principal. The bounded traversal
+`clockgrove.traverse_world_graph` is a SECURITY INVOKER read under the caller's ceiling that refuses a
+walk over its node cap (`CG028`) or outside the decided bounds (`CG029`); reads are audited under the
+`world-graph` inspector subject. See the [world graph protocol](../protocols/world-graph.md).
 
-## Fixture policy and exact commands
+## Fixtures and exact commands
 
-The base at `2666b16efcd62c6161079cda04248ffca959d7ef` had no supported prior-release database
-schema fixture. None is fabricated. `db/fixtures/current-schema.sql` is representative data for the
-current schema. If a genuine supported predecessor is added later, verification must add it without
-removing empty/current coverage.
+`db/fixtures/current-schema.sql` is representative data for the current schema. There are no
+fixtures of earlier schemas.
 
 From the repository root:
 
@@ -1014,12 +919,12 @@ pnpm run db:verify
 ```
 
 The first command runs real RLS, pooled-connection, role, receipt-immutability, atomic append,
-concurrency, retry, failure-injection, decision, denial and legacy-upgrade checks, and the runtime
-gateway over PostgreSQL (`apps/runtime/test/runtime.postgres.test.ts`). The replay command verifies accepted golden
-upcasting and deterministic state evidence. The final command migrates both an empty database and a
-fresh database upgraded from the immutable journal migration to the additive authentication migration
-and loaded with the representative current fixture, verifies pgvector, required table families, roles, and exact cosine behavior, then cleans
-up. Repository-wide validation remains:
+concurrency, retry, failure-injection, decision and denial checks, and the runtime
+gateway over PostgreSQL (`apps/runtime/test/runtime.postgres.test.ts`). The replay command verifies
+the accepted goldens and deterministic state evidence. The final command creates the schema on an
+empty database and checks it, then recreates the database from the baseline, loads the
+representative fixture and checks it again: pgvector, required table families, roles, and exact
+cosine behavior; then it cleans up. Repository-wide validation remains:
 
 ```bash
 pnpm install --frozen-lockfile --ignore-scripts
@@ -1033,12 +938,12 @@ pnpm run verify:docs
 W0-010 qualification extends the existing disposable cluster with one custom-format pg_dump/
 pg_restore roundtrip. Verified 18.6 tools restore into clockgrove_owned_restore, explicitly created
 in the already owned cluster. Cluster-global accepted admin/migrator/runtime roles are verified
-before restore; database dumps cannot recreate them. Checked migrations and the committed runtime
+before restore; database dumps cannot recreate them. The schema baseline and the committed runtime
 journal journey establish source history. Every canonical row is compared exactly, including bytea
 command/event bytes, hashes, stable receipts, stream/partition heads and dispatch counts. Schema
 ownership, runtime role isolation, forced RLS, pgvector 0.8.7 and extension index policy are checked.
 Forced RLS is checked on every `clockgrove` table with a `tenant_id` column, without a fixed table
-count; `test:db` proves the check fails once such a table lacks forced RLS.
+count.
 The source is also compared after the restored-history operation. Dumps stay private below the
 owned cluster root and are removed in finally; only comparison hashes/results enter evidence.
 Success/failure cleanup drops only the explicitly created destination, then the existing cluster
@@ -1063,7 +968,6 @@ probes in `native.postgres.test.ts` apply to `socket` mode only.
 Native recovery compares all world, authentication and Management tables without changing the
 existing portable backup/restore receipt format or rebuilding that delivered capability.
 
-
 Database subprocesses share the owned process-group runner with CI command receipts. Tools have
 thirty-second deadlines; each fixture inherits cancellation within a five-minute owner deadline.
 Cancellation settles the child and its pipes before fixture cleanup.
@@ -1078,51 +982,34 @@ Timeouts retain actual exit/signal/error observations and never become passing c
 
 A snapshot records the kernel registry hash it was written under, and `requireSnapshotCompatibility`
 refuses any other. A change to the registry (a command or event version added or retired, as
-`world.weather.set` v2 did in issue 740) therefore invalidates every existing snapshot and every exported
-replay bundle. Snapshots are only a replay shortcut, so the deploy ships a migration that deletes the
-snapshot index rows (`0029_drop_incompatible_snapshots.sql`). Replay bundles are re-exported after
-the deploy (`exportReplayBundle`).
+`world.weather.set` v2 did in issue 740) therefore makes every existing snapshot and every exported
+replay bundle unusable. Snapshots are only a replay shortcut. Replay bundles are re-exported after the
+deploy (`exportReplayBundle`).
 
-The old runtime keeps running its snapshot Cron Trigger between that migration and the new Worker
-deploy, and during a gradual deployment. It finds every emptied partition due and writes snapshots
-under the old registry hash. The new runtime never loads those: replay and verification pass over a
+A runtime under the new registry never loads an old snapshot: replay and verification pass over a
 snapshot whose row names another compatibility set (`isSnapshotCompatible`), and do not report it as
 a failure. `snapshot_due_partitions` counts only snapshots under the current set and the world's pack
-hash, so each such partition stays due. Its first snapshot under the current registry is written on
-the first run after its head moves past the old snapshot (a snapshot's ID and index slot derive from
-its head). Partitions the old runtime did not reach are snapshotted at once. Both go through the
+hash, so each partition with only old snapshots is due. Its first snapshot under the current registry
+is written on the first run after its head moves past the old snapshot (a snapshot's ID and index
+slot derive from its head); a partition with no snapshot is snapshotted at once. Both go through the
 runtime's scheduled snapshot sweep (every 5 minutes,
 [runtime.md](runtime.md#scheduled-snapshots-and-verification-replay)): four partitions per run, least
-recently attempted first, then most behind, each verified by exact replay before its snapshot.
+recently attempted first, then most behind, each verified by exact replay before its snapshot. The
+first verification replay of each partition runs from birth (`replay_events_per_second`, label
+`birth`) over its whole journal, instead of the suffix after its latest snapshot.
 
-One-time cost: that first verification replay of each partition runs from birth
-(`replay_events_per_second`, label `birth`) over its whole journal, instead of the suffix after its
-latest snapshot. Later registry changes need the same migration. It is a contract step: declare it in
-`db/migrations/contract-steps.json` with its restore point and release approval, or every migration
-path refuses it.
-
-A snapshot written after the deploy, at the same head as a retired one, gets a new artifact: the
-artifact ID carries the compatibility hash, and the retired artifact stays. For every prior-release
-fixture, `apps/runtime/test/prior-release-fixtures.postgres.test.ts` proves the upgraded database
-regains a snapshot. After migrating to head it checks that 0029 retired the old snapshots and that
-replay from birth reaches the recorded final state hash. It then takes a snapshot at that head with
-`createPartitionSnapshot` and commits one `world.advance` with the behavior installed in the upgraded
-database, which appends kernel events above the snapshot (62 for the `wave-2` fixture). A diagnostic
-`verifyPartitionReplay` then applies exactly that suffix from the snapshot and reaches the new live
-hash, as full replay from birth and the offline bundle do, with no mismatches; the snapshot's
-checkpoint still holds the recorded hash. For the running service,
-`apps/runtime/test/runtime-snapshots.postgres.test.ts` empties the snapshot index as 0029 does and
-proves the next cron sweep writes a new snapshot. It then rewrites that snapshot to another kernel
-registry hash, as an old-runtime snapshot carries, and proves the next sweep after a command passes
-over it (a `birth` replay only, no failure) and writes a new snapshot.
-
+A snapshot written under the new registry, at the same head as an old one, gets a new artifact: the
+artifact ID carries the compatibility hash. `apps/runtime/test/runtime-snapshots.postgres.test.ts`
+empties the snapshot index and proves the next cron sweep writes a new snapshot. It then rewrites that
+snapshot to another kernel registry hash, as an old-runtime snapshot carries, and proves the next
+sweep after a command passes over it (a `birth` replay only, no failure) and writes a new snapshot.
 
 ## MCP secret provider prerequisite
 
-Before applying migration `0045_mcp_secret_storage.sql`, an administrator must provision the
-isolated role. The disposable database bootstrap does this for tests, and a hosted deploy's role
-SQL ([`deployment-grants.sql`](../../scripts/database/deployment-grants.sql)) does it as the
-migration role:
+Before the baseline is applied (`db/schema/12_mcp.sql` grants to it), an administrator must
+provision the isolated role. The disposable database bootstrap does this for tests, and a hosted
+deploy's role SQL ([`deployment-grants.sql`](../../scripts/database/deployment-grants.sql)) does it as
+the migrator:
 
 ```sql
 CREATE ROLE clockgrove_mcp_secrets

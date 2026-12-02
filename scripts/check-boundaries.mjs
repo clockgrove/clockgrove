@@ -32,7 +32,6 @@ import { checkTestTimeouts } from "./check-test-timeouts.mjs";
 import { checkWorldBoundaries } from "./check-world-boundaries.mjs";
 import { assertCloudflareBoundary } from "./cloudflare-boundaries.mjs";
 import { checkContractDrift } from "./contract-drift.mjs";
-import { assertContractSteps } from "./database/contract-steps.mjs";
 import {
   checkDependencyPolicy,
   checkProvenanceInventory,
@@ -625,19 +624,30 @@ async function assertDurableAuthorityComposition() {
     !entry.includes("runtime composition has not been injected"),
     "deployed composition cannot require initialization",
   );
-  const migrations = await readdir(path.join(repositoryRoot, "db/migrations"));
-  const journal = JSON.parse(
-    await readFile(path.join(repositoryRoot, "db/migrations/meta/_journal.json"), "utf8"),
-  );
-  assert.deepEqual(
-    migrations.filter((name) => /^\d+.*\.sql$/u.test(name)).sort(),
-    journal.entries.map((entry) => `${entry.tag}.sql`).sort(),
-    "forward migration discovery/journal mismatch",
-  );
-  await assertContractSteps(
-    path.join(repositoryRoot, "db/migrations"),
-    migrations.filter((name) => /^\d+.*\.sql$/u.test(name)),
-  );
+}
+
+async function assertNoMigrationHistory() {
+  let entries;
+  try {
+    entries = await readdir(path.join(repositoryRoot, "db/migrations"), {
+      recursive: true,
+      withFileTypes: true,
+    });
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  const problems = entries
+    .filter((entry) => !entry.isDirectory())
+    .map((entry) =>
+      path.relative(repositoryRoot, path.join(entry.parentPath, entry.name)).replaceAll("\\", "/"),
+    )
+    .sort()
+    .map(
+      (file) =>
+        `${file}: the schema is the db/schema baseline, edited in place; db/migrations/ holds no file (docs/runbooks/database.md)`,
+    );
+  assert.deepEqual(problems, [], problems.join("\n"));
 }
 
 async function assertCapabilityBoundaries() {
@@ -1088,6 +1098,7 @@ await checkDependencyPolicy(repositoryRoot);
 await checkContractDrift(repositoryRoot);
 await checkInfrastructure(repositoryRoot);
 await checkTestBudget(repositoryRoot);
+await assertNoMigrationHistory();
 await checkRetention(repositoryRoot);
 await checkFaultMatrix(repositoryRoot);
 await checkRuntimeCommands(repositoryRoot);

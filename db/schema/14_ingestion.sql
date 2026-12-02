@@ -1,0 +1,621 @@
+-- Context ingestion and context manifests.
+-- An earlier area's constraint, trigger or policy that needs an object of this area follows it here.
+
+SET check_function_bodies = false;
+SELECT pg_catalog.set_config('search_path', '', false);
+
+CREATE FUNCTION clockgrove.guard_ingestion_request() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+    OR NEW.world_id IS DISTINCT FROM OLD.world_id
+    OR NEW.timeline_id IS DISTINCT FROM OLD.timeline_id
+    OR NEW.space_id IS DISTINCT FROM OLD.space_id
+    OR NEW.partition_id IS DISTINCT FROM OLD.partition_id
+    OR NEW.request_id IS DISTINCT FROM OLD.request_id
+    OR NEW.principal_id IS DISTINCT FROM OLD.principal_id
+    OR NEW.source_sha256 IS DISTINCT FROM OLD.source_sha256
+    OR NEW.media_type IS DISTINCT FROM OLD.media_type
+    OR NEW.byte_length IS DISTINCT FROM OLD.byte_length
+    OR NEW.privacy_class IS DISTINCT FROM OLD.privacy_class
+    OR NEW.authority_mode IS DISTINCT FROM OLD.authority_mode
+    OR NEW.target_space_ids IS DISTINCT FROM OLD.target_space_ids
+    OR NEW.retention IS DISTINCT FROM OLD.retention
+    OR NEW.refresh IS DISTINCT FROM OLD.refresh
+    OR NEW.client_request_key IS DISTINCT FROM OLD.client_request_key
+    OR NEW.request_hash IS DISTINCT FROM OLD.request_hash
+    OR NEW.created_at IS DISTINCT FROM OLD.created_at
+    OR (OLD.artifact_id IS NOT NULL AND NEW.artifact_id IS DISTINCT FROM OLD.artifact_id)
+    OR (NEW.staged_source IS NOT NULL AND NEW.staged_source IS DISTINCT FROM OLD.staged_source) THEN
+    RAISE EXCEPTION 'ingestion request identity is immutable' USING ERRCODE = 'CG006';
+  END IF;
+  IF NOT (
+    (OLD.state = 'requested' AND NEW.state IN ('policy_validated', 'rejected', 'failed'))
+    OR (OLD.state = 'policy_validated' AND NEW.state IN ('artifact_stored', 'failed'))
+    OR (OLD.state = 'artifact_stored' AND NEW.state IN ('available', 'failed', 'deleted'))
+    OR (OLD.state = 'available' AND NEW.state IN ('superseded', 'retired', 'deleted'))
+    OR (OLD.state = 'failed' AND NEW.state = 'deleted')
+  ) THEN
+    RAISE EXCEPTION 'ingestion request cannot move from % to %', OLD.state, NEW.state
+      USING ERRCODE = 'CG006';
+  END IF;
+  IF NEW.state = 'policy_validated'
+     AND clockgrove.ingestion_policy_refusal(NEW.tenant_id, NEW.request_id) IS NOT NULL THEN
+    RAISE EXCEPTION 'ingestion request policy refused' USING ERRCODE = '42501';
+  END IF;
+  -- A store step reads an artifact for reuse before this move commits, while its request still cites
+  -- nothing, so tombstone_ingestion_artifact cannot see it as live. The move takes that function's
+  -- lock and refuses a tombstoned artifact: the step retries and stores the next generation. Each
+  -- statement of this (volatile) trigger reads afresh, so a tombstone committed while it waited is seen.
+  IF NEW.state = 'artifact_stored' AND NEW.artifact_id IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+      'clockgrove.artifact-tombstone:' || NEW.tenant_id || ':' || NEW.artifact_id, 0));
+    IF EXISTS (SELECT 1 FROM clockgrove.artifact_tombstones AS x
+                WHERE x.tenant_id = NEW.tenant_id AND x.artifact_id = NEW.artifact_id) THEN
+      RAISE EXCEPTION 'ingestion artifact % is tombstoned', NEW.artifact_id USING ERRCODE = 'CG006';
+    END IF;
+  END IF;
+  IF NEW.state IN ('superseded', 'retired', 'deleted')
+     AND clockgrove.ingestion_end_due(NEW.tenant_id, NEW.request_id) IS DISTINCT FROM NEW.state THEN
+    RAISE EXCEPTION 'ingestion request end % is not due', NEW.state USING ERRCODE = '42501';
+  END IF;
+  NEW.updated_at := statement_timestamp();
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.ingestion_deletion_admitted(t text, r text, w text, tl text, c text, p text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT coalesce(
+    clockgrove.has_runtime_context(t)
+    AND p = clockgrove.runtime_principal_id()
+    AND left(p, 7) <> 'system:'
+    AND EXISTS (
+      SELECT 1 FROM clockgrove.ingestion_requests AS q
+        JOIN clockgrove.world_memberships AS m
+          ON m.tenant_id = q.tenant_id AND m.world_id = q.world_id AND m.timeline_id = q.timeline_id
+         AND m.space_id = q.space_id AND m.principal_id = q.principal_id
+       WHERE q.tenant_id = t AND q.request_id = r AND q.world_id = w AND q.timeline_id = tl
+         AND q.privacy_class = c AND q.principal_id = p
+         AND (q.state = 'available' OR (q.state = 'failed' AND q.artifact_id IS NOT NULL))
+         AND m.revoked_at IS NULL AND m.committed_at <= statement_timestamp()
+         AND 'runtime:world-ingest' = ANY(m.grants) AND NOT ('actor' = ANY(m.roles))),
+    false)
+$$;
+
+CREATE FUNCTION clockgrove.ingestion_due_end(t text, r text) RETURNS text
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT CASE
+    WHEN q.state IN ('artifact_stored', 'available', 'failed') AND q.artifact_id IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM clockgrove.ingestion_deletions AS d
+          JOIN clockgrove.ingestion_requests AS o
+            ON o.tenant_id = d.tenant_id AND o.request_id = d.request_id
+         WHERE d.tenant_id = q.tenant_id AND o.artifact_id = q.artifact_id) THEN 'deleted'
+    WHEN q.state = 'available' AND q.refresh = 'supersede' AND EXISTS (
+      SELECT 1 FROM clockgrove.ingestion_requests AS n
+       WHERE n.tenant_id = q.tenant_id AND n.world_id = q.world_id
+         AND n.principal_id = q.principal_id AND n.client_request_key = q.client_request_key
+         AND n.state = 'available' AND n.timeline_id = q.timeline_id AND n.space_id = q.space_id
+         AND n.target_space_ids = q.target_space_ids AND n.privacy_class = q.privacy_class
+         AND (n.created_at, n.request_id) > (q.created_at, q.request_id)) THEN 'superseded'
+    WHEN q.state = 'available' AND q.retention = 'ephemeral'
+      AND q.updated_at <= statement_timestamp() - interval '30 days' THEN 'retired'
+  END
+    FROM clockgrove.ingestion_requests AS q
+   WHERE q.tenant_id = t AND q.request_id = r
+$$;
+
+CREATE FUNCTION clockgrove.ingestion_end_due(t text, r text) RETURNS text
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT clockgrove.ingestion_due_end(q.tenant_id, q.request_id)
+    FROM clockgrove.ingestion_requests AS q
+   WHERE q.tenant_id = t AND q.request_id = r
+     AND clockgrove.has_runtime_context(t)
+     AND clockgrove.runtime_can_access(t, q.privacy_class)
+     AND clockgrove.runtime_principal_id() = 'system:world:' || q.world_id
+$$;
+
+CREATE FUNCTION clockgrove.ingestion_event_follows(t text, r text, seq integer, prior_state text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT coalesce(clockgrove.has_runtime_context(t) AND EXISTS (
+    SELECT 1
+      FROM clockgrove.ingestion_events AS previous
+      JOIN clockgrove.ingestion_requests AS request
+        ON request.tenant_id = previous.tenant_id AND request.request_id = previous.request_id
+     WHERE previous.tenant_id = t AND previous.request_id = r
+       AND previous.sequence = seq - 1 AND previous.to_state = prior_state
+       AND clockgrove.runtime_principal_id() IN (request.principal_id, 'system:world:' || request.world_id)),
+    false)
+$$;
+
+CREATE FUNCTION clockgrove.ingestion_policy_refusal(t text, r text) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  q clockgrove.ingestion_requests%ROWTYPE;
+  m clockgrove.world_memberships%ROWTYPE;
+  live bigint;
+BEGIN
+  SELECT * INTO q FROM clockgrove.ingestion_requests AS x WHERE x.tenant_id = t AND x.request_id = r;
+  IF NOT FOUND OR NOT clockgrove.runtime_can_access(t, q.privacy_class)
+     OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || q.world_id THEN
+    RAISE EXCEPTION 'ingestion policy refused' USING ERRCODE = '42501';
+  END IF;
+  SELECT * INTO m FROM clockgrove.world_memberships AS x
+   WHERE x.tenant_id = t AND x.world_id = q.world_id AND x.timeline_id = q.timeline_id
+     AND x.space_id = q.space_id AND x.principal_id = q.principal_id AND x.revoked_at IS NULL
+     AND x.committed_at <= statement_timestamp();
+  IF NOT FOUND OR NOT ('runtime:world-ingest' = ANY(m.grants)) OR 'actor' = ANY(m.roles) THEN
+    RETURN 'ingest_grant_not_held';
+  END IF;
+  IF jsonb_typeof(m.privacy_ceiling->'allowedCategories') IS DISTINCT FROM 'array'
+     OR NOT (m.privacy_ceiling->'allowedCategories' ? q.privacy_class) THEN
+    RETURN 'privacy_class_not_granted';
+  END IF;
+  IF q.authority_mode IN ('creator-reference', 'trusted-external-observation')
+     AND NOT ('runtime:world-operate' = ANY(m.grants) AND NOT ('actor' = ANY(m.roles))) THEN
+    RETURN 'authority_mode_not_granted';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM unnest(q.target_space_ids) AS target(space_id)
+     WHERE NOT EXISTS (
+       SELECT 1 FROM clockgrove.world_memberships AS x
+        WHERE x.tenant_id = t AND x.world_id = q.world_id AND x.timeline_id = q.timeline_id
+          AND x.space_id = target.space_id AND x.principal_id = q.principal_id
+          AND x.revoked_at IS NULL AND x.committed_at <= statement_timestamp()
+          AND jsonb_typeof(x.privacy_ceiling->'allowedCategories') = 'array'
+          AND x.privacy_ceiling->'allowedCategories' ? q.privacy_class)
+  ) THEN
+    RETURN 'target_scope_not_readable';
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('clockgrove.ingestion:' || t || ':' || q.world_id, 0));
+  SELECT count(*) INTO live FROM clockgrove.ingestion_requests AS x
+   WHERE x.tenant_id = t AND x.world_id = q.world_id
+     AND x.state IN ('policy_validated', 'artifact_stored', 'available');
+  IF live >= 1000 THEN
+    RETURN 'world_source_limit_reached';
+  END IF;
+  RETURN NULL;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.ingestion_request_pending(t text, r text, state text, updated timestamp with time zone) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT updated < statement_timestamp() - interval '15 minutes'
+     AND (state IN ('requested', 'policy_validated', 'artifact_stored')
+       OR (state IN ('available', 'failed') AND clockgrove.ingestion_due_end(t, r) IS NOT NULL))
+$$;
+
+CREATE FUNCTION clockgrove.ingestion_requester_admitted(t text, w text, tl text, s text, p text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT coalesce(
+    clockgrove.has_runtime_context(t)
+    AND p = clockgrove.runtime_principal_id()
+    AND left(p, 7) <> 'system:'
+    AND EXISTS (
+      SELECT 1 FROM clockgrove.world_memberships m
+       WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = s
+         AND m.principal_id = p AND m.revoked_at IS NULL
+         AND m.committed_at <= statement_timestamp()
+         AND 'runtime:world-ingest' = ANY(m.grants)
+         AND NOT ('actor' = ANY(m.roles))),
+    false)
+$$;
+
+CREATE FUNCTION clockgrove.ingestion_target_spaces_valid(spaces text[]) RETURNS boolean
+    LANGUAGE sql IMMUTABLE
+    SET search_path TO 'pg_catalog'
+    AS $$
+  SELECT array_ndims(spaces) = 1
+     AND cardinality(spaces) BETWEEN 1 AND 16
+     AND array_position(spaces, NULL) IS NULL
+     AND (SELECT count(DISTINCT s) = count(*) AND bool_and(octet_length(s) BETWEEN 1 AND 1024)
+            FROM unnest(spaces) AS s)
+$$;
+
+CREATE FUNCTION clockgrove.limit_ingestion_requests() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(
+    hashtextextended('clockgrove.ingestion:' || NEW.tenant_id || ':' || NEW.world_id, 0));
+  IF (SELECT count(*) FROM clockgrove.ingestion_requests AS x
+       WHERE x.tenant_id = NEW.tenant_id AND x.world_id = NEW.world_id
+         AND x.state IN ('requested', 'policy_validated', 'artifact_stored', 'available')) >= 1000 THEN
+    RAISE EXCEPTION 'ingestion world source limit reached' USING ERRCODE = 'CG030';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.open_ingestion_requests(p_limit integer) RETURNS TABLE(tenant_id text, world_id text, timeline_id text, space_id text, request_id text, privacy_class text)
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+  WITH picked AS (
+    SELECT c.tenant_id, c.world_id, c.timeline_id, c.space_id, c.request_id, c.privacy_class
+      FROM clockgrove.ingestion_requests AS c
+      LEFT JOIN clockgrove.ingestion_reconcile_picks AS p
+        ON p.tenant_id = c.tenant_id AND p.request_id = c.request_id
+     WHERE c.state IN ('requested', 'policy_validated', 'artifact_stored', 'available', 'failed')
+       AND clockgrove.ingestion_request_pending(c.tenant_id, c.request_id, c.state, c.updated_at)
+     ORDER BY p.attempted_at NULLS FIRST, c.updated_at, c.tenant_id, c.request_id
+     LIMIT greatest(p_limit, 0)
+       FOR NO KEY UPDATE OF c SKIP LOCKED
+  ), stamped AS (
+    INSERT INTO clockgrove.ingestion_reconcile_picks AS s (tenant_id, request_id, attempted_at)
+    SELECT picked.tenant_id, picked.request_id, statement_timestamp() FROM picked
+    ON CONFLICT ON CONSTRAINT ingestion_reconcile_picks_pkey
+      DO UPDATE SET attempted_at = excluded.attempted_at
+  ), released AS (
+    DELETE FROM clockgrove.ingestion_reconcile_picks AS d
+     WHERE NOT EXISTS (
+       SELECT 1 FROM clockgrove.ingestion_requests AS o
+        WHERE o.tenant_id = d.tenant_id AND o.request_id = d.request_id
+          AND (o.state IN ('requested', 'policy_validated', 'artifact_stored')
+            OR (o.state IN ('available', 'failed')
+              AND clockgrove.ingestion_due_end(o.tenant_id, o.request_id) IS NOT NULL)))
+  )
+  SELECT picked.tenant_id, picked.world_id, picked.timeline_id, picked.space_id, picked.request_id,
+         picked.privacy_class
+    FROM picked
+$$;
+
+CREATE FUNCTION clockgrove.tombstone_ingestion_artifact(t text, a text) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  w text;
+  c text;
+  ended text;
+BEGIN
+  SELECT x.world_id, x.privacy_class INTO w, c
+    FROM clockgrove.artifact_references AS x WHERE x.tenant_id = t AND x.artifact_id = a;
+  IF NOT FOUND OR left(a, 17) <> 'ingestion-source:' OR NOT clockgrove.has_runtime_context(t)
+     OR NOT clockgrove.runtime_can_access(t, c)
+     OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w THEN
+    RAISE EXCEPTION 'artifact tombstone refused' USING ERRCODE = '42501';
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('clockgrove.artifact-tombstone:' || t || ':' || a, 0));
+  IF EXISTS (SELECT 1 FROM clockgrove.artifact_tombstones AS x
+              WHERE x.tenant_id = t AND x.artifact_id = a) THEN
+    RETURN 'tombstoned';
+  END IF;
+  IF EXISTS (SELECT 1 FROM clockgrove.ingestion_requests AS q
+              WHERE q.tenant_id = t AND q.artifact_id = a
+                AND q.state IN ('artifact_stored', 'available')) THEN
+    RETURN 'live';
+  END IF;
+  SELECT q.request_id INTO ended FROM clockgrove.ingestion_requests AS q
+   WHERE q.tenant_id = t AND q.artifact_id = a AND q.state IN ('superseded', 'retired', 'deleted')
+   ORDER BY q.updated_at DESC, q.request_id LIMIT 1;
+  IF ended IS NULL THEN
+    RETURN 'live';
+  END IF;
+  INSERT INTO clockgrove.artifact_tombstones (tenant_id, artifact_id, world_id, privacy_class,
+    request_id, principal_id)
+  VALUES (t, a, w, c, ended, clockgrove.runtime_principal_id());
+  RETURN 'tombstoned';
+END;
+$$;
+
+CREATE TABLE clockgrove.context_manifests (
+    tenant_id text NOT NULL,
+    run_id text NOT NULL,
+    session_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    actor_id text NOT NULL,
+    input_message_id text NOT NULL,
+    input_revision integer NOT NULL,
+    token_budget integer NOT NULL,
+    tokens_used integer NOT NULL,
+    manifest_hash text NOT NULL,
+    entries jsonb NOT NULL,
+    privacy_class text DEFAULT 'conversation'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT context_manifests_entries_check CHECK (((jsonb_typeof(entries) = 'array'::text) AND ((jsonb_array_length(entries) >= 1) AND (jsonb_array_length(entries) <= 294)))),
+    CONSTRAINT context_manifests_input_revision_check CHECK ((input_revision >= 0)),
+    CONSTRAINT context_manifests_manifest_hash_check CHECK ((manifest_hash ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT context_manifests_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
+    CONSTRAINT context_manifests_token_budget_check CHECK ((token_budget > 0)),
+    CONSTRAINT context_manifests_tokens_used_check CHECK ((tokens_used >= 0))
+);
+
+ALTER TABLE ONLY clockgrove.context_manifests FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.ingestion_deletions (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    request_id text NOT NULL,
+    principal_id text NOT NULL,
+    privacy_class text NOT NULL,
+    command_id text NOT NULL,
+    authority_decision_id text NOT NULL,
+    requested_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT ingestion_deletions_command_id_check CHECK (((octet_length(command_id) >= 1) AND (octet_length(command_id) <= 1024))),
+    CONSTRAINT ingestion_deletions_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024)))
+);
+
+ALTER TABLE ONLY clockgrove.ingestion_deletions FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.ingestion_events (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    request_id text NOT NULL,
+    event_id text NOT NULL,
+    sequence integer NOT NULL,
+    from_state text,
+    to_state text NOT NULL,
+    principal_id text NOT NULL,
+    command_id text NOT NULL,
+    authority_decision_id text NOT NULL,
+    step text,
+    reason text,
+    privacy_class text NOT NULL,
+    recorded_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT ingestion_events_command_id_check CHECK (((octet_length(command_id) >= 1) AND (octet_length(command_id) <= 1024))),
+    CONSTRAINT ingestion_events_event_id CHECK ((event_id = ((request_id || ':'::text) || to_state))),
+    CONSTRAINT ingestion_events_from_state CHECK (((from_state IS NULL) = (to_state = 'requested'::text))),
+    CONSTRAINT ingestion_events_from_state_check CHECK ((from_state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text, 'available'::text, 'failed'::text]))),
+    CONSTRAINT ingestion_events_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
+    CONSTRAINT ingestion_events_reason CHECK (((to_state = 'rejected'::text) = (reason IS NOT NULL))),
+    CONSTRAINT ingestion_events_reason_check CHECK ((reason = ANY (ARRAY['ingest_grant_not_held'::text, 'privacy_class_not_granted'::text, 'authority_mode_not_granted'::text, 'target_scope_not_readable'::text, 'world_source_limit_reached'::text]))),
+    CONSTRAINT ingestion_events_sequence_check CHECK ((sequence >= 1)),
+    CONSTRAINT ingestion_events_step CHECK (((to_state = 'failed'::text) = (step IS NOT NULL))),
+    CONSTRAINT ingestion_events_step_check CHECK ((step = ANY (ARRAY['policy'::text, 'store'::text, 'publish'::text]))),
+    CONSTRAINT ingestion_events_to_state_check CHECK ((to_state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text, 'available'::text, 'rejected'::text, 'failed'::text, 'superseded'::text, 'retired'::text, 'deleted'::text])))
+);
+
+ALTER TABLE ONLY clockgrove.ingestion_events FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.ingestion_reconcile_picks (
+    tenant_id text NOT NULL,
+    request_id text NOT NULL,
+    attempted_at timestamp with time zone NOT NULL
+);
+
+ALTER TABLE ONLY clockgrove.ingestion_reconcile_picks FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.ingestion_requests (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    partition_id text NOT NULL,
+    request_id text NOT NULL,
+    principal_id text NOT NULL,
+    source_sha256 text NOT NULL,
+    media_type text NOT NULL,
+    byte_length integer NOT NULL,
+    privacy_class text NOT NULL,
+    authority_mode text NOT NULL,
+    target_space_ids text[] NOT NULL,
+    retention text NOT NULL,
+    refresh text NOT NULL,
+    client_request_key text NOT NULL,
+    request_hash text NOT NULL,
+    state text NOT NULL,
+    failed_step text,
+    rejection_reason text,
+    artifact_id text,
+    staged_source bytea,
+    command_id text NOT NULL,
+    authority_decision_id text NOT NULL,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT ingestion_requests_artifact CHECK (
+CASE
+    WHEN (state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'rejected'::text])) THEN (artifact_id IS NULL)
+    WHEN (state = 'failed'::text) THEN true
+    ELSE (artifact_id IS NOT NULL)
+END),
+    CONSTRAINT ingestion_requests_authority_mode_check CHECK ((authority_mode = ANY (ARRAY['unverified-artifact'::text, 'participant-testimony'::text, 'actor-directed-message'::text, 'creator-reference'::text, 'trusted-external-observation'::text]))),
+    CONSTRAINT ingestion_requests_byte_length_check CHECK (((byte_length >= 1) AND (byte_length <= 20971520))),
+    CONSTRAINT ingestion_requests_client_request_key_check CHECK ((client_request_key ~ '^[A-Za-z0-9._:-]{1,128}$'::text)),
+    CONSTRAINT ingestion_requests_command_id_check CHECK (((octet_length(command_id) >= 1) AND (octet_length(command_id) <= 1024))),
+    CONSTRAINT ingestion_requests_failed_step CHECK (((state = 'failed'::text) = (failed_step IS NOT NULL))),
+    CONSTRAINT ingestion_requests_failed_step_check CHECK ((failed_step = ANY (ARRAY['policy'::text, 'store'::text, 'publish'::text]))),
+    CONSTRAINT ingestion_requests_media_type_check CHECK ((media_type = ANY (ARRAY['text/plain'::text, 'text/markdown'::text, 'application/pdf'::text]))),
+    CONSTRAINT ingestion_requests_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
+    CONSTRAINT ingestion_requests_privacy_class_check CHECK ((privacy_class = ANY (ARRAY['private_cognition'::text, 'conversation'::text, 'operator_evidence'::text]))),
+    CONSTRAINT ingestion_requests_refresh_check CHECK ((refresh = ANY (ARRAY['none'::text, 'supersede'::text]))),
+    CONSTRAINT ingestion_requests_rejection_reason CHECK (((state = 'rejected'::text) = (rejection_reason IS NOT NULL))),
+    CONSTRAINT ingestion_requests_rejection_reason_check CHECK ((rejection_reason = ANY (ARRAY['ingest_grant_not_held'::text, 'privacy_class_not_granted'::text, 'authority_mode_not_granted'::text, 'target_scope_not_readable'::text, 'world_source_limit_reached'::text]))),
+    CONSTRAINT ingestion_requests_request_hash_check CHECK ((request_hash ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT ingestion_requests_request_id_check CHECK ((request_id ~ '^ingestion:[0-9a-f]{64}$'::text)),
+    CONSTRAINT ingestion_requests_retention_check CHECK ((retention = ANY (ARRAY['durable'::text, 'ephemeral'::text]))),
+    CONSTRAINT ingestion_requests_source_sha256_check CHECK ((source_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT ingestion_requests_staged_source CHECK ((((staged_source IS NOT NULL) = (state = ANY (ARRAY['requested'::text, 'policy_validated'::text]))) AND ((staged_source IS NULL) OR ((octet_length(staged_source) = byte_length) AND (encode(sha256(staged_source), 'hex'::text) = source_sha256))))),
+    CONSTRAINT ingestion_requests_state_check CHECK ((state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text, 'available'::text, 'rejected'::text, 'failed'::text, 'superseded'::text, 'retired'::text, 'deleted'::text]))),
+    CONSTRAINT ingestion_requests_target_space_ids_check CHECK (clockgrove.ingestion_target_spaces_valid(target_space_ids))
+);
+
+ALTER TABLE ONLY clockgrove.ingestion_requests FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE ONLY clockgrove.context_manifests
+    ADD CONSTRAINT context_manifests_pkey PRIMARY KEY (tenant_id, run_id);
+
+ALTER TABLE ONLY clockgrove.ingestion_deletions
+    ADD CONSTRAINT ingestion_deletions_pkey PRIMARY KEY (tenant_id, request_id);
+
+ALTER TABLE ONLY clockgrove.ingestion_events
+    ADD CONSTRAINT ingestion_events_pkey PRIMARY KEY (tenant_id, event_id);
+
+ALTER TABLE ONLY clockgrove.ingestion_events
+    ADD CONSTRAINT ingestion_events_tenant_id_request_id_sequence_key UNIQUE (tenant_id, request_id, sequence);
+
+ALTER TABLE ONLY clockgrove.ingestion_events
+    ADD CONSTRAINT ingestion_events_tenant_id_request_id_to_state_key UNIQUE (tenant_id, request_id, to_state);
+
+ALTER TABLE ONLY clockgrove.ingestion_reconcile_picks
+    ADD CONSTRAINT ingestion_reconcile_picks_pkey PRIMARY KEY (tenant_id, request_id);
+
+ALTER TABLE ONLY clockgrove.ingestion_requests
+    ADD CONSTRAINT ingestion_requests_pkey PRIMARY KEY (tenant_id, request_id);
+
+CREATE INDEX ingestion_requests_artifact ON clockgrove.ingestion_requests USING btree (tenant_id, artifact_id) WHERE (artifact_id IS NOT NULL);
+
+CREATE INDEX ingestion_requests_live ON clockgrove.ingestion_requests USING btree (tenant_id, world_id) WHERE (state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text, 'available'::text]));
+
+CREATE INDEX ingestion_requests_open ON clockgrove.ingestion_requests USING btree (updated_at, tenant_id, request_id) WHERE (state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text]));
+
+CREATE INDEX ingestion_requests_refresh ON clockgrove.ingestion_requests USING btree (tenant_id, world_id, principal_id, client_request_key) WHERE (state = 'available'::text);
+
+CREATE TRIGGER context_manifests_no_delete BEFORE DELETE ON clockgrove.context_manifests FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER context_manifests_no_truncate BEFORE TRUNCATE ON clockgrove.context_manifests FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER ingestion_deletions_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.ingestion_deletions FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER ingestion_deletions_immutable_truncate BEFORE TRUNCATE ON clockgrove.ingestion_deletions FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER ingestion_events_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.ingestion_events FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER ingestion_events_immutable_truncate BEFORE TRUNCATE ON clockgrove.ingestion_events FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER ingestion_requests_guard BEFORE UPDATE ON clockgrove.ingestion_requests FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_ingestion_request();
+
+CREATE TRIGGER ingestion_requests_limit BEFORE INSERT ON clockgrove.ingestion_requests FOR EACH ROW EXECUTE FUNCTION clockgrove.limit_ingestion_requests();
+
+CREATE TRIGGER ingestion_requests_no_delete BEFORE DELETE ON clockgrove.ingestion_requests FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER ingestion_requests_no_truncate BEFORE TRUNCATE ON clockgrove.ingestion_requests FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+ALTER TABLE ONLY clockgrove.artifact_tombstones
+    ADD CONSTRAINT artifact_tombstones_tenant_id_request_id_fkey FOREIGN KEY (tenant_id, request_id) REFERENCES clockgrove.ingestion_requests(tenant_id, request_id);
+
+ALTER TABLE ONLY clockgrove.context_manifests
+    ADD CONSTRAINT context_manifests_tenant_id_run_id_fkey FOREIGN KEY (tenant_id, run_id) REFERENCES clockgrove.agent_runs(tenant_id, run_id);
+
+ALTER TABLE ONLY clockgrove.ingestion_deletions
+    ADD CONSTRAINT ingestion_deletions_tenant_id_authority_decision_id_comman_fkey FOREIGN KEY (tenant_id, authority_decision_id, command_id) REFERENCES clockgrove.authority_decisions(tenant_id, authority_decision_id, command_id);
+
+ALTER TABLE ONLY clockgrove.ingestion_deletions
+    ADD CONSTRAINT ingestion_deletions_tenant_id_request_id_fkey FOREIGN KEY (tenant_id, request_id) REFERENCES clockgrove.ingestion_requests(tenant_id, request_id);
+
+ALTER TABLE ONLY clockgrove.ingestion_events
+    ADD CONSTRAINT ingestion_events_tenant_id_authority_decision_id_command_i_fkey FOREIGN KEY (tenant_id, authority_decision_id, command_id) REFERENCES clockgrove.authority_decisions(tenant_id, authority_decision_id, command_id);
+
+ALTER TABLE ONLY clockgrove.ingestion_events
+    ADD CONSTRAINT ingestion_events_tenant_id_request_id_fkey FOREIGN KEY (tenant_id, request_id) REFERENCES clockgrove.ingestion_requests(tenant_id, request_id);
+
+ALTER TABLE ONLY clockgrove.ingestion_reconcile_picks
+    ADD CONSTRAINT ingestion_reconcile_picks_tenant_id_request_id_fkey FOREIGN KEY (tenant_id, request_id) REFERENCES clockgrove.ingestion_requests(tenant_id, request_id);
+
+ALTER TABLE ONLY clockgrove.ingestion_requests
+    ADD CONSTRAINT ingestion_requests_tenant_id_artifact_id_privacy_class_fkey FOREIGN KEY (tenant_id, artifact_id, privacy_class) REFERENCES clockgrove.artifact_references(tenant_id, artifact_id, privacy_class);
+
+ALTER TABLE ONLY clockgrove.ingestion_requests
+    ADD CONSTRAINT ingestion_requests_tenant_id_authority_decision_id_command_fkey FOREIGN KEY (tenant_id, authority_decision_id, command_id) REFERENCES clockgrove.authority_decisions(tenant_id, authority_decision_id, command_id);
+
+ALTER TABLE ONLY clockgrove.ingestion_requests
+    ADD CONSTRAINT ingestion_requests_tenant_id_world_id_timeline_id_partitio_fkey FOREIGN KEY (tenant_id, world_id, timeline_id, partition_id, space_id) REFERENCES clockgrove.timeline_partitions(tenant_id, world_id, timeline_id, partition_id, space_id);
+
+ALTER TABLE clockgrove.context_manifests ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY ingestion_deletion_reader ON clockgrove.ingestion_deletions FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND ((clockgrove.runtime_principal_id() = principal_id) OR (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id)))));
+
+CREATE POLICY ingestion_deletion_requester ON clockgrove.ingestion_deletions FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND clockgrove.ingestion_deletion_admitted(tenant_id, request_id, world_id, timeline_id, privacy_class, principal_id) AND (EXISTS ( SELECT 1
+   FROM clockgrove.authority_decisions decision
+  WHERE ((decision.tenant_id = ingestion_deletions.tenant_id) AND (decision.authority_decision_id = ingestion_deletions.authority_decision_id) AND (decision.command_id = ingestion_deletions.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = ingestion_deletions.world_id) AND (decision.timeline_id = ingestion_deletions.timeline_id) AND (((decision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))))));
+
+ALTER TABLE clockgrove.ingestion_deletions ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY ingestion_event_reader ON clockgrove.ingestion_events FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND ((clockgrove.runtime_principal_id() = ('system:world:'::text || world_id)) OR (EXISTS ( SELECT 1
+   FROM clockgrove.ingestion_requests request
+  WHERE ((request.tenant_id = ingestion_events.tenant_id) AND (request.request_id = ingestion_events.request_id) AND (request.principal_id = clockgrove.runtime_principal_id())))))));
+
+CREATE POLICY ingestion_event_writer ON clockgrove.ingestion_events FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (EXISTS ( SELECT 1
+   FROM clockgrove.authority_decisions decision
+  WHERE ((decision.tenant_id = ingestion_events.tenant_id) AND (decision.authority_decision_id = ingestion_events.authority_decision_id) AND (decision.command_id = ingestion_events.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = ingestion_events.world_id) AND (decision.timeline_id = ingestion_events.timeline_id) AND (((decision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint))))) AND (EXISTS ( SELECT 1
+   FROM clockgrove.ingestion_requests request
+  WHERE ((request.tenant_id = ingestion_events.tenant_id) AND (request.request_id = ingestion_events.request_id) AND (request.world_id = ingestion_events.world_id) AND (request.timeline_id = ingestion_events.timeline_id) AND (request.privacy_class = ingestion_events.privacy_class) AND (request.state = ingestion_events.to_state) AND (request.command_id = ingestion_events.command_id) AND (request.authority_decision_id = ingestion_events.authority_decision_id) AND (NOT (request.failed_step IS DISTINCT FROM ingestion_events.step)) AND (NOT (request.rejection_reason IS DISTINCT FROM ingestion_events.reason)) AND (ingestion_events.principal_id =
+        CASE ingestion_events.to_state
+            WHEN 'requested'::text THEN request.principal_id
+            ELSE ('system:world:'::text || request.world_id)
+        END)))) AND
+CASE
+    WHEN (to_state = 'requested'::text) THEN (sequence = 1)
+    ELSE clockgrove.ingestion_event_follows(tenant_id, request_id, sequence, from_state)
+END));
+
+ALTER TABLE clockgrove.ingestion_events ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.ingestion_reconcile_picks ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY ingestion_request_mover ON clockgrove.ingestion_requests FOR UPDATE USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id)))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
+   FROM clockgrove.authority_decisions decision
+  WHERE ((decision.tenant_id = ingestion_requests.tenant_id) AND (decision.authority_decision_id = ingestion_requests.authority_decision_id) AND (decision.command_id = ingestion_requests.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = ingestion_requests.world_id) AND (decision.timeline_id = ingestion_requests.timeline_id) AND (((decision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))))));
+
+CREATE POLICY ingestion_request_reader ON clockgrove.ingestion_requests FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND ((principal_id = clockgrove.runtime_principal_id()) OR (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id)))));
+
+CREATE POLICY ingestion_request_requester ON clockgrove.ingestion_requests FOR INSERT WITH CHECK (((state = 'requested'::text) AND clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND clockgrove.ingestion_requester_admitted(tenant_id, world_id, timeline_id, space_id, principal_id) AND (EXISTS ( SELECT 1
+   FROM clockgrove.authority_decisions decision
+  WHERE ((decision.tenant_id = ingestion_requests.tenant_id) AND (decision.authority_decision_id = ingestion_requests.authority_decision_id) AND (decision.command_id = ingestion_requests.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = ingestion_requests.world_id) AND (decision.timeline_id = ingestion_requests.timeline_id) AND (((decision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))))));
+
+ALTER TABLE clockgrove.ingestion_requests ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY manifest_reader ON clockgrove.context_manifests FOR SELECT USING (((clockgrove.runtime_can_access(tenant_id, 'operator_evidence'::text) OR (clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id))) AND ((NOT ((entries @> '[{"source": "belief"}]'::jsonb) OR (entries @> '[{"source": "episode"}]'::jsonb))) OR clockgrove.runtime_can_access(tenant_id, 'private_cognition'::text) OR clockgrove.runtime_conversation_participant(tenant_id, session_id))));
+
+CREATE POLICY manifest_writer ON clockgrove.context_manifests FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id)));
+
+REVOKE ALL ON FUNCTION clockgrove.guard_ingestion_request() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.ingestion_deletion_admitted(t text, r text, w text, tl text, c text, p text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.ingestion_deletion_admitted(t text, r text, w text, tl text, c text, p text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.ingestion_due_end(t text, r text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.ingestion_end_due(t text, r text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.ingestion_end_due(t text, r text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.ingestion_event_follows(t text, r text, seq integer, prior_state text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.ingestion_event_follows(t text, r text, seq integer, prior_state text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.ingestion_policy_refusal(t text, r text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.ingestion_policy_refusal(t text, r text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.ingestion_request_pending(t text, r text, state text, updated timestamp with time zone) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.ingestion_requester_admitted(t text, w text, tl text, s text, p text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.ingestion_requester_admitted(t text, w text, tl text, s text, p text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.ingestion_target_spaces_valid(spaces text[]) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.ingestion_target_spaces_valid(spaces text[]) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.limit_ingestion_requests() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.open_ingestion_requests(p_limit integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.open_ingestion_requests(p_limit integer) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.tombstone_ingestion_artifact(t text, a text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.tombstone_ingestion_artifact(t text, a text) TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.context_manifests TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.ingestion_deletions TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.ingestion_events TO clockgrove_runtime;
+
+GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.ingestion_requests TO clockgrove_runtime;

@@ -58,7 +58,7 @@ const PLAYGROUND_BODY_LIMIT = 64 * 1024;
 /**
  * How long a credential the runtime accepted stays accepted here. The runtime-state inspection that
  * authorizes it is rate-limited to 300 per principal per trailing hour and audited
- * (db/migrations/0028_inspector_rate_limit_routed_space.sql, `inspector_access_admitted`); one check a
+ * (db/schema/02_authority.sql, `inspector_access_admitted`); one check a
  * minute spends at most 60 of those, however often the panel polls.
  */
 const PLAYGROUND_AUTHORIZED_MS = 60_000;

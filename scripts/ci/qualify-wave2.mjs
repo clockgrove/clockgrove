@@ -31,7 +31,7 @@ for (let index = 0; index < argv.length; index += 2) {
 }
 
 /**
- * The schema identity: `pg_dump --schema-only` of a fresh database migrated to head, with SQL comment
+ * The schema identity: `pg_dump --schema-only` of a fresh database with the db/schema baseline applied, with SQL comment
  * lines (host build strings, object headers) removed. A fixed restrict key keeps the dump stable.
  */
 let schema;
@@ -49,7 +49,8 @@ await withDisposableDatabase(async ({ tools, environment }) => {
     .join("\n");
   schema = {
     hash: digest(statements),
-    method: "pg_dump --schema-only of a fresh database migrated to head, comment lines removed",
+    method:
+      "pg_dump --schema-only of a fresh database with the db/schema baseline applied, comment lines removed",
     postgres: (await ownedSubprocess(tools.pg_dump, ["--version"])).stdout.trim(),
   };
 });

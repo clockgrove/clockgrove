@@ -1,6 +1,3 @@
-import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type {
   PartitionSnapshotPorts,
   RuntimeAuthorizationContext,
@@ -32,7 +29,6 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   applyMigrations,
-  withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
 import {
@@ -42,11 +38,9 @@ import {
   type DatabaseFixture,
   holdCluster,
   type ProvisionedPartition,
-  priorCognitionWriter,
   provisionTestWorld,
   testWorld,
   truthOf,
-  withClient,
 } from "./world-fixture.js";
 
 // Issue 483 part 2: the fixture world's scripted cognition lives in `private_cognition` records, not in
@@ -248,88 +242,4 @@ describe("private cognition storage", () => {
     const verified = await verifyPartitionReplay(publicOnly, scope, "exact", portsFor(publicOnly));
     expect([verified.verified, verified.mismatches]).toEqual([true, []]);
   });
-
-  it("keeps a record written before migration 0094 as it is, reads it, and replays to the live hash", async () => {
-    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-      const directory = await mkdtemp(join(tmpdir(), "cognition-upgrade-migrations-"));
-      try {
-        const migrations = new URL("../../../db/migrations/", import.meta.url);
-        for (const name of await readdir(migrations))
-          if (name === "contract-steps.json" || (name.endsWith(".sql") && name < "0094"))
-            await copyFile(new URL(name, migrations), join(directory, name));
-        await applyMigrations(fixture.tools, fixture.environment, {
-          migrationDirectory: directory,
-        });
-      } finally {
-        await rm(directory, { recursive: true, force: true });
-      }
-      const prior = await provisionTestWorld(
-        fixture,
-        await testWorld(),
-        "principal-prior",
-        "clockgrove",
-        priorCognitionWriter,
-      );
-      const sql = truthOf(fixture);
-      // xmin is the row version: equal after the upgrade, the row was not rewritten.
-      const row =
-        "SELECT xmin || '|' || document_version || '|' || document::text || '|' || cognition_hash FROM clockgrove.partition_cognition";
-      const before = await sql(row);
-      await applyMigrations(fixture.tools, fixture.environment);
-      expect(await sql(row)).toBe(before);
-      expect(
-        await sql(
-          "SELECT count(*) FILTER (WHERE principal_id IS NULL AND command_id IS NULL AND authority_decision_id IS NULL) || '|' || count(*) FROM clockgrove.partition_cognition",
-        ),
-      ).toBe("1|1");
-
-      const priorScope = {
-        ...prior.partition.target,
-        partitionId: prior.partition.route.partitionId,
-      };
-      const reader = (...allowedCategories: PrivacyCategory[]) => ({
-        ...prior.authorization,
-        privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories }),
-      });
-      await withClient(fixture.environment, async (upgraded) => {
-        const store = new PostgreSqlSnapshotStore(upgraded);
-        const both = reader("public_scene", "private_cognition");
-        expect((await store.readCommitted(both, priorScope))?.cognition?.cognitionHash).toBe(
-          before.split("|").at(-1),
-        );
-        // The next command reads the kept record as the kernel's input: its decisions record
-        // what they read of it.
-        const result = await executeWorldCommand(
-          commandRequest(
-            prior,
-            advanceCommand(
-              prior.world,
-              "command-after-upgrade",
-              prior.world.birth.state.simulationTime + 600_000n,
-              null,
-            ),
-          ),
-          { journal: new PostgreSqlWorldCommandJournal(upgraded), behavior: prior.behavior },
-        );
-        expect(result.outcome).toBe("committed");
-        expect(
-          await sql(
-            "SELECT count(*) > 0 FROM clockgrove.decision_cognition_reads WHERE command_id = 'command-after-upgrade' AND document::text LIKE '%scripted:cistern-memory%'",
-          ),
-        ).toBe("t");
-        expect(await sql(row)).toBe(before);
-        for (const authorization of [reader("public_scene"), both]) {
-          const live = (await store.readCommitted(authorization, priorScope))!;
-          const replayed = await replayToSequence(
-            authorization,
-            priorScope,
-            live.coveredPartitionSequence,
-            live.packContentHash,
-            portsFor(authorization, upgraded),
-          );
-          expect(replayed.stateHash).toBe(live.stored.stateHash);
-        }
-      });
-    });
-  }, 180_000);
 });

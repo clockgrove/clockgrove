@@ -1159,10 +1159,6 @@
         {
           "file": "apps/runtime/test/turn-fibers.journey.postgres.test.ts",
           "marker": "// An owner that lost its local storage (and so the SDK's fiber rows) resumes from PostgreSQL."
-        },
-        {
-          "file": "apps/runtime/test/channel-conversations.journey.postgres.test.ts",
-          "marker": "upgrades existing browser sessions into scoped channel bindings"
         }
       ]
     },

@@ -109,10 +109,6 @@ for (const file of [
     /^export const (SCENE_(?:PROTOCOL|[A-Z_]+_VERSION)) = ("[^"]+"|\d+);/gmu,
   ))
     constants[name] = JSON.parse(value);
-const migrations = git("ls-files", "db/migrations")
-  .split("\n")
-  .filter((file) => file.endsWith(".sql"))
-  .sort();
 const versions = {
   protocol: {
     subprotocol: constants.SCENE_PROTOCOL,
@@ -120,11 +116,7 @@ const versions = {
     projectionVersion: constants.SCENE_PROJECTION_VERSION,
     clientVersion: constants.SCENE_CLIENT_VERSION,
   },
-  schema: {
-    latestMigration: migrations.at(-1),
-    migrations: migrations.length,
-    ...(await treeDigest("db/migrations")),
-  },
+  schema: await treeDigest("db/schema"),
   assets: {
     assetManifestVersion: constants.SCENE_ASSET_MANIFEST_VERSION,
     manifests: await treeDigest("worlds/fixture/assets/manifests"),

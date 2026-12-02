@@ -305,8 +305,8 @@ PostgreSQL under the caller's own authority. `operational` values carry `observe
 - **Redaction.** World-reactions dispatches are `public_scene`. Under a ceiling without it,
   `worldReactions` is `redacted: true` with `unconsumed: null` and no rows, so a hidden backlog never
   reads as an empty one; row-level security hides them anyway.
-- **Cost.** The unconsumed list reads through the partial index `event_dispatches_unconsumed_world_reactions`
-  (0031), which holds only rows not yet consumed, so the read does not grow with the world's history.
+- **Cost.** The unconsumed list reads through the partial index `event_dispatches_unconsumed_world_reactions`,
+  which holds only rows not yet consumed, so the read does not grow with the world's history.
   Each dispatch insert adds one entry to it in the command transaction, and its consumption removes it.
 
 ### Runtime operator actions
@@ -339,7 +339,7 @@ defines no other operator grant.
   scope's or tenant's, or hidden by the ceiling), 409 as above, 429 `runtime_action_rate_limited`, 500
   `runtime_action_failed`, 503 `runtime_action_unavailable` (also while PostgreSQL is unreachable).
 - **Audit.** Every authenticated, decodable action writes one immutable row to
-  `clockgrove.runtime_operator_actions` (0031): tenant, principal, world, timeline, space, action,
+  `clockgrove.runtime_operator_actions`: tenant, principal, world, timeline, space, action,
   message ID, time, and `allow` with the outcome (`repaired`, `replayed`, `not-found`, `not-failed`,
   `not-published`, or `failed` for a server failure) or `deny` with the authorization reason. The row
   commits in the same transaction as the repair, and before the replay's send, which a failed send
@@ -404,7 +404,7 @@ is recoverable. Clock changes preserve physical state, kernel revision, schedule
 state. Trusted autonomous commits check the committed policy version at commit authority, so work
 using a superseded policy cannot commit after the change. Trusted execution uses the ready scoped
 world policy without a browser session or retained session credential, attributed to the world's
-system principal `system:world:<worldId>` (migration `0017_world_system_principal.sql`), not to a
+system principal `system:world:<worldId>` (`db/schema/01_tenancy.sql`), not to a
 tenant member. Corrupt durable policy
 fails as server integrity failure rather than malformed client input.
 
@@ -422,10 +422,7 @@ durable schedule deadlines, so cap and delivery lateness do not introduce physic
 The earliest non-null declared world-process cursor is also a durable deadline. PostgreSQL stores
 `next_process_due_at` as a derived column maintained from the canonical state document by a database
 trigger, so birth, committed advances and other state updates keep it current without a separate write.
-Expansion adds the nullable hint and trigger first. The migration runner then completes and verifies
-a bounded, checkpointed backfill before returning; deploy the deadline readers only after it succeeds.
-A failed or interrupted backfill must be resumed through the same migration runner before switching
-readers. Full-row inserts may include the hint; the trigger overwrites it from the document. Due-work,
+Full-row inserts may include the hint; the trigger overwrites it from the document. Due-work,
 clock-owner and runtime-operation reads choose the earlier process or indexed actor-schedule deadline;
 actorless worlds can therefore wake, and a process can wake before the next actor decision. The
 ordinary autonomous clock authority admits the advance, while the native kernel attributes each
@@ -643,9 +640,8 @@ reconcilers; each settles on its own, so one failing does not stop the others.
 every partition's snapshots fresh and verifies its live state by replay. It is a separate invocation
 with its own limits, so a replay cut off at the CPU limit takes no recovery with it.
 
-- **What is due.** `clockgrove.snapshot_due_partitions` (migration 0030) lists partitions of ready
-  worlds with no open continuation that have no compatible snapshot (a new world, every world after
-  migration 0029 emptied the index, or a world whose snapshots were written under another kernel
+- **What is due.** `clockgrove.snapshot_due_partitions` lists partitions of ready
+  worlds with no open continuation that have no compatible snapshot (a new world, or a world whose snapshots were written under another kernel
   registry or pack) or whose committed head is at least 2,000 events past their latest compatible
   snapshot. The head must also be past every snapshot the partition has, because a snapshot's ID and
   index slot derive from its head. 2,000 is the replay page (`REPLAY_PAGE`), so replay from the latest
@@ -666,7 +662,7 @@ with its own limits, so a replay cut off at the CPU limit takes no recovery with
   updates the attempt stamp. The interval, limit and start deadline are reviewed constants beside the
   sweep, changed by a code deploy like the other cron bounds.
 - **Authority.** Each partition is processed as its world's system principal
-  (`system:world:<worldId>`, migration 0017) with a `public_scene` ceiling, the class of snapshots and
+  (`system:world:<worldId>`) with a `public_scene` ceiling, the class of snapshots and
   of the events they copy. RLS governs every read and write.
 - **Per partition** (`maintainPartitionSnapshot`, `packages/application/src/snapshot-maintenance.ts`):
   the committed partition is read once. An open continuation is counted `notQuiescent` before any
@@ -674,7 +670,7 @@ with its own limits, so a replay cut off at the CPU limit takes no recovery with
   birth, and the latest compatible snapshot below the head plus its suffix, with that read's state
   hash. Only a verified read is snapshotted, at exactly the head it verified
   (`createPartitionSnapshot`, idempotent per head); commands committed meanwhile wait for a later
-  snapshot. A verified head recorded before migration 0089 that still embeds private cognition is
+  snapshot. A verified head that still embeds private cognition is
   counted `legacyHeads` and not snapshotted: a snapshot of its physical part could not replay to its
   whole-state hash, so it waits for the partition's next command. A snapshot under another
   compatibility set is passed over, never loaded or reported.
@@ -1162,7 +1158,7 @@ After exhaustion, Cloudflare routes the original message to the configured physi
 record beside its `world_reactions_delivery_failed` record (`channel`, `transportMessageId`,
 `failureClass`, `attempt`). Logs contain no envelope, payload, error message or connection
 information. Where the body names a world-reactions dispatch, the consumer also records the failure
-class on it (`dead_letter_class`, `dead_lettered_at`, migration 0031), so the
+class on it (`dead_letter_class`, `dead_lettered_at`), so the
 [runtime-state inspector](#runtime-state-inspector) shows the message with its DLQ reason; a
 malformed body has no trusted semantic identity and is known by its transport ID only. Recording it
 is best effort and changes neither publication nor consumption.
@@ -1486,25 +1482,17 @@ minimum-interval (60 s) heartbeat produces in it. Inspection answers the current
 owner logs `activation_limit_reached` when a scheduled check stops at the wake limit. Every causal
 receipt is kept, so a causal root that recurs is still refused.
 
-Upgrading to migration 0072: every existing policy gets the one-hour period and the 120-wake
-limit, and keeps its `modelBudget` number, which from then on renews every period instead of once
-for the actor's life. A policy whose `modelBudget` was meant as a lifetime allowance should be
-reconfigured (a smaller `modelBudget` or a longer `budgetPeriodMs`) before the new runtime is
-deployed. The database itself starts a passed period when a receipt is written, so a runtime from
-before 0072 keeps waking at the per-period rate between the migration and the deploy, or after a
-rollback.
-
 Wakes keep out of the person's conversation (issue 366). An admitted model wake runs its turn in a
 *wake session* of the configured session, not in the configured session itself: an ordinary session
 of the same participant, actor, space, channel and voice mode, recorded with `wake_of` (the
-configured session) and `wake_generation` (migration 0075). Admission reuses the newest active
+configured session) and `wake_generation`. Admission reuses the newest active
 generation while it has room for one more turn under the session message limit and otherwise opens the next generation in the same transaction; nothing is deleted. A day of
 once-a-minute heartbeats writes 2,880 messages, nearly three sessions' worth, all in wake sessions,
 and leaves the person's session as it was (`wake-sessions.journey.postgres.test.ts` runs that day
 scaled to a limit of 8).
 
 The session message limit is a runtime setting: bind `CONVERSATION_MESSAGE_LIMIT` to an integer
-from 2 to 1,000; unset, it is 1,000, the decided limit, which migration 0034's check holds as the
+from 2 to 1,000; unset, it is 1,000, the decided limit, which the database's check holds as the
 ceiling (`conversationMessageLimit`, `packages/persistence/src/postgres-conversations.ts`). Talk
 refuses `conversation_full` and wake sessions rotate at the same value. A value outside the range
 fails every conversation and activation request. Wake sessions are bounded by model wakes, so they are not
@@ -1513,9 +1501,7 @@ generation of each configured session; older generations stay readable by ID. A 
 its wake session's history; its proactive delivery carries the reply from that session to the
 configured session's channel and thread, the person's own: every delivery of a wake session is
 addressed through its configured session's binding. A configured session that is archived or
-deleted gets no wake session: its wakes are refused as before. Upgrading to migration 0075 moves no
-message: a deferred activation that has not run moves to a wake session when it is next admitted,
-and one already running finishes in the session it started in.
+deleted gets no wake session: its wakes are refused as before.
 
 Receipts are never deleted, so `actor_activations` grows for each actor's life by up to
 `wakeLimit` rows per period (about 1,440 rows a day for one once-a-minute heartbeat). The per-turn
@@ -1553,8 +1539,7 @@ cost, unknown cost and interrupted calls; the default admits at most 100 reserve
 in a day. All actors in the world and timeline share the durable budget. The day is the calendar
 day of the runtime's clock in `dailyBudgetZone` (an IANA time zone, default `"UTC"`), whatever the
 pack's environment day length (issue 358): a world with one-hour days still spends at most one
-`dailyBudgetMicrousd` per real day. Reservations made before migration 0073 carry no wall-clock day
-and are not counted against one.
+`dailyBudgetMicrousd` per real day.
 These are conservative operator policy choices,
 not measured model prices. Change the configured model to `openai/gpt-6-luna-decisions`,
 `baseten/mammoth-1` or `google/gemini-decision-1` to measure the owner's other candidates through the same alias. Bind
@@ -2181,7 +2166,7 @@ beat that commits after the sweep judged the attempt stale leaves it started for
 slow write or a slow persistence under database contention therefore completes as it ran. Trusted composition may shorten the beat with `attemptHeartbeatMs` (tests use it); composition
 refuses a value that is not a whole number of milliseconds above 0 and at most 15 seconds, and the
 60-second window is fixed. The attempt guard accepts a heartbeat only on a started attempt, only forward and never past
-the database's own clock (migration 0074). A sealed result can be reused; an absent result becomes
+the database's own clock. A sealed result can be reused; an absent result becomes
 `tool_uncertain`. Never clear the effect to retry it. Queue retry and sweep recovery resume
 canonical work; physical DLQ inspection remains an operator action. The browser's 180-second
 presentation wait preserves its pending message on expiry, so reopening can read or resume it.

@@ -95,7 +95,7 @@
         "toolchain",
         "lockfileDigest",
         "contracts",
-        "databaseMigrations",
+        "databaseSchema",
         "infrastructureRevision",
         "runtime",
         "worldPacks",
@@ -156,7 +156,7 @@
           },
           "additionalProperties": false
         },
-        "databaseMigrations": {
+        "databaseSchema": {
           "type": "array",
           "items": {
             "type": "object",

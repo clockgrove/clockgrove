@@ -1,0 +1,776 @@
+-- Usage events, budgets, reservations and webhooks.
+-- An earlier area's constraint, trigger or policy that needs an object of this area follows it here.
+
+SET check_function_bodies = false;
+SELECT pg_catalog.set_config('search_path', '', false);
+
+CREATE FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, world_id text, timeline_id text, space_id text, principal_id text, persona_id text, actor_id text, run_id text, resource text)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+#variable_conflict use_column
+DECLARE
+  f clockgrove.conversation_turn_fibers%ROWTYPE;
+  sp text;
+  b record;
+  y clockgrove.usage_tallies%ROWTYPE;
+  used bigint;
+  unknown_at timestamptz;
+  held bigint;
+  subject text;
+  why text := NULL;
+  hook clockgrove.usage_admission_hooks%ROWTYPE;
+  qualified boolean;
+  md text;
+BEGIN
+  IF cat NOT IN ('model_call', 'tool_call')
+     OR src NOT IN ('run_step', 'wake_triage', 'moderation_shadow', 'actor_reply_shadow')
+     OR (src <> 'run_step' AND cat <> 'model_call')
+     OR NOT clockgrove.runtime_can_access(t, 'conversation')
+     OR NOT clockgrove.runtime_conversation_participant(t, sess) THEN
+    RAISE EXCEPTION 'usage admission refused' USING ERRCODE = '42501';
+  END IF;
+  SELECT * INTO f FROM clockgrove.conversation_turn_fibers x
+   WHERE x.tenant_id = t AND x.session_id = sess AND x.message_id = msg;
+  IF NOT FOUND OR f.principal_id IS DISTINCT FROM clockgrove.runtime_principal_id() THEN
+    RAISE EXCEPTION 'usage admission refused' USING ERRCODE = '42501';
+  END IF;
+  SELECT c.space_id INTO STRICT sp FROM clockgrove.conversation_sessions c
+   WHERE c.tenant_id = t AND c.session_id = sess;
+  IF res IS NULL AND cat = 'model_call' AND src = 'run_step' THEN
+    SELECT r.model INTO res FROM clockgrove.agent_runs r
+     WHERE r.tenant_id = t AND r.run_id = f.run_id;
+  END IF;
+  PERFORM clockgrove.usage_admission_lock(t, f.world_id);
+  -- A restricted or paused space spends nothing: refused before any budget or the hook is asked.
+  SELECT m.mode INTO md FROM clockgrove.world_modes m
+   WHERE m.tenant_id = t AND m.world_id = f.world_id AND m.timeline_id = f.timeline_id
+     AND m.space_id = sp;
+  IF md IN ('restricted', 'paused') THEN why := 'world_mode_' || md; END IF;
+  FOR b IN
+    SELECT u.scope, u.quantity, u.period, u.max_quantity, u.acknowledged_at
+      FROM clockgrove.usage_budgets u
+     WHERE u.tenant_id = t AND u.world_id = f.world_id AND u.timeline_id = f.timeline_id
+       AND u.space_id = sp AND u.category = cat AND u.max_quantity IS NOT NULL
+       AND why IS NULL
+     ORDER BY u.scope, u.quantity, u.period
+  LOOP
+    subject := CASE b.scope WHEN 'world' THEN '' WHEN 'player' THEN f.principal_id ELSE sess END;
+    used := 0;
+    SELECT * INTO y FROM clockgrove.usage_tallies x
+     WHERE x.tenant_id = t AND x.world_id = f.world_id AND x.scope = b.scope
+       AND x.subject_id = subject AND x.category = cat AND x.period = b.period
+       AND x.period_start = CASE b.period WHEN 'day'
+         THEN (statement_timestamp() AT TIME ZONE 'UTC')::date ELSE DATE '1970-01-01' END;
+    IF FOUND THEN
+      used := CASE b.quantity WHEN 'calls' THEN y.calls WHEN 'inputTokens' THEN y.input_tokens
+        ELSE y.output_tokens END;
+      unknown_at := CASE b.quantity WHEN 'calls' THEN y.calls_unknown_at
+        WHEN 'inputTokens' THEN y.input_tokens_unknown_at ELSE y.output_tokens_unknown_at END;
+      IF unknown_at > b.acknowledged_at THEN why := 'usage_budget_unknown'; EXIT; END IF;
+    END IF;
+    held := 0;
+    IF b.quantity = 'calls' THEN
+      SELECT count(*) INTO held FROM clockgrove.usage_reservations v
+       WHERE v.tenant_id = t AND v.world_id = f.world_id AND v.category = cat
+         AND v.expires_at > statement_timestamp()
+         AND NOT (v.session_id = sess AND v.source = src)
+         AND CASE b.scope WHEN 'world' THEN true
+           WHEN 'player' THEN v.principal_id = f.principal_id ELSE v.session_id = sess END;
+    END IF;
+    IF used + held + 1 > b.max_quantity THEN why := 'usage_budget_exhausted'; EXIT; END IF;
+  END LOOP;
+  SELECT h.* INTO hook FROM clockgrove.usage_admission_hooks h
+   WHERE h.tenant_id = t AND h.world_id = f.world_id AND h.timeline_id = f.timeline_id
+     AND h.space_id = sp AND h.url IS NOT NULL;
+  IF FOUND AND why IS NULL THEN
+    qualified := EXISTS (
+      SELECT 1 FROM clockgrove.world_memberships m
+       WHERE m.tenant_id = hook.tenant_id AND m.world_id = hook.world_id
+         AND m.timeline_id = hook.timeline_id AND m.space_id = hook.space_id
+         AND m.principal_id = hook.principal_id AND m.revoked_at IS NULL
+         AND 'runtime:world-inspect' = ANY(m.grants)
+         AND clockgrove.usage_webhook_authority(m.roles, m.grants, m.principal_id)
+         AND m.privacy_ceiling->'allowedCategories' ? 'operator_evidence');
+    -- A hook is a limit on spend: one whose registrar lost the authority is not asked, and its
+    -- space refuses rather than lose the limit.
+    IF NOT qualified THEN
+      why := coalesce(why, 'usage_admission_unavailable');
+      hook := NULL;
+    END IF;
+  END IF;
+  IF why IS NULL AND src <> 'actor_reply_shadow' THEN
+    INSERT INTO clockgrove.usage_reservations AS v (tenant_id, session_id, category, source,
+      world_id, timeline_id, space_id, principal_id, expires_at)
+    VALUES (t, sess, cat, src, f.world_id, f.timeline_id, sp, f.principal_id,
+      statement_timestamp() + interval '300 seconds')
+    ON CONFLICT (tenant_id, session_id, category, source)
+    DO UPDATE SET world_id = EXCLUDED.world_id, timeline_id = EXCLUDED.timeline_id,
+      space_id = EXCLUDED.space_id, principal_id = EXCLUDED.principal_id,
+      expires_at = EXCLUDED.expires_at;
+  END IF;
+  IF why IS NOT NULL THEN hook := NULL; END IF;
+  RETURN QUERY SELECT CASE WHEN why IS NULL THEN 'admitted' ELSE 'refused' END, why,
+    hook.hook_id, hook.url, f.world_id, f.timeline_id, sp, f.principal_id, f.persona_id,
+    f.actor_id, f.run_id, res;
+END $$;
+
+CREATE FUNCTION clockgrove.capture_usage_admission() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  -- Tokens do not apply to a tool, so a tool call adds zero; an absent model quantity is unknown.
+  c bigint := (NEW.quantities->>'calls')::bigint;
+  i bigint := CASE WHEN NEW.category = 'tool_call' THEN 0
+    ELSE (NEW.quantities->>'inputTokens')::bigint END;
+  o bigint := CASE WHEN NEW.category = 'tool_call' THEN 0
+    ELSE (NEW.quantities->>'outputTokens')::bigint END;
+  seen timestamptz := clock_timestamp();
+BEGIN
+  PERFORM clockgrove.usage_admission_lock(NEW.tenant_id, NEW.world_id);
+  DELETE FROM clockgrove.usage_reservations r
+   WHERE r.tenant_id = NEW.tenant_id AND r.session_id = NEW.session_id
+     AND r.category = NEW.category AND r.source = NEW.source;
+  INSERT INTO clockgrove.usage_tallies AS u (tenant_id, world_id, scope, subject_id, category,
+    period, period_start, calls, input_tokens, output_tokens, calls_unknown_at,
+    input_tokens_unknown_at, output_tokens_unknown_at)
+  SELECT NEW.tenant_id, NEW.world_id, b.scope,
+         CASE b.scope WHEN 'world' THEN '' WHEN 'player' THEN NEW.principal_id
+           ELSE NEW.session_id END,
+         NEW.category, b.period,
+         CASE b.period WHEN 'day' THEN (NEW.occurred_at AT TIME ZONE 'UTC')::date
+           ELSE DATE '1970-01-01' END,
+         coalesce(c, 0), coalesce(i, 0), coalesce(o, 0),
+         CASE WHEN c IS NULL THEN seen END, CASE WHEN i IS NULL THEN seen END,
+         CASE WHEN o IS NULL THEN seen END
+    FROM (SELECT DISTINCT x.scope, x.period FROM clockgrove.usage_budgets x
+           WHERE x.tenant_id = NEW.tenant_id AND x.world_id = NEW.world_id
+             AND x.category = NEW.category
+             AND (x.scope <> 'session' OR (NEW.session_id IS NOT NULL
+               AND x.timeline_id = NEW.timeline_id AND x.space_id = NEW.space_id))) b
+  ON CONFLICT (tenant_id, world_id, scope, subject_id, category, period, period_start)
+  DO UPDATE SET calls = u.calls + EXCLUDED.calls,
+                input_tokens = u.input_tokens + EXCLUDED.input_tokens,
+                output_tokens = u.output_tokens + EXCLUDED.output_tokens,
+                calls_unknown_at = coalesce(EXCLUDED.calls_unknown_at, u.calls_unknown_at),
+                input_tokens_unknown_at =
+                  coalesce(EXCLUDED.input_tokens_unknown_at, u.input_tokens_unknown_at),
+                output_tokens_unknown_at =
+                  coalesce(EXCLUDED.output_tokens_unknown_at, u.output_tokens_unknown_at);
+  RETURN NULL;
+END $$;
+
+CREATE FUNCTION clockgrove.due_usage_webhooks(lim integer) RETURNS TABLE(tenant_id text, principal_id text, world_id text, timeline_id text, space_id text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT w.tenant_id, w.principal_id, w.world_id, w.timeline_id, w.space_id
+    FROM clockgrove.usage_webhooks AS w
+   WHERE w.url IS NOT NULL AND w.next_attempt_at <= statement_timestamp()
+     AND (w.lease_until IS NULL OR w.lease_until <= statement_timestamp())
+     -- Only with usage to send: an idle webhook takes no place in the sweep's bound, so the 100
+     -- listed per run are webhooks with an event after their cursor.
+     AND EXISTS (
+       SELECT 1 FROM clockgrove.usage_events AS e
+        WHERE e.tenant_id = w.tenant_id AND e.world_id = w.world_id
+          AND e.timeline_id = w.timeline_id AND e.space_id = w.space_id
+          AND e.sequence > w.delivered_through)
+     -- Only while the registrar may still read the usage (`runtime_usage_reader`'s grant and
+     -- ceiling) and still holds `runtime:usage-webhook`: a webhook whose registrar lost any of
+     -- them is not due, so it never crowds out the rest.
+     AND EXISTS (
+       SELECT 1 FROM clockgrove.world_memberships m
+        WHERE m.tenant_id = w.tenant_id AND m.world_id = w.world_id
+          AND m.timeline_id = w.timeline_id AND m.space_id = w.space_id
+          AND m.principal_id = w.principal_id AND m.revoked_at IS NULL
+          AND 'runtime:world-inspect' = ANY(m.grants)
+          AND clockgrove.usage_webhook_authority(m.roles, m.grants, m.principal_id)
+          AND m.privacy_ceiling->'allowedCategories' ? 'operator_evidence')
+   ORDER BY w.next_attempt_at
+   LIMIT greatest(lim, 0)
+$$;
+
+CREATE FUNCTION clockgrove.record_delivery_usage() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  delivery clockgrove.deliveries%ROWTYPE;
+  run clockgrove.agent_runs%ROWTYPE;
+BEGIN
+  SELECT * INTO STRICT delivery FROM clockgrove.deliveries d
+   WHERE d.tenant_id = NEW.tenant_id AND d.world_id = NEW.world_id
+     AND d.timeline_id = NEW.timeline_id AND d.actor_id = NEW.actor_id
+     AND d.principal_id = NEW.principal_id AND d.dedupe_key = NEW.dedupe_key;
+  IF delivery.request->'reason'->>'kind' = 'response' THEN
+    SELECT * INTO run FROM clockgrove.agent_runs r
+     WHERE r.tenant_id = NEW.tenant_id AND r.session_id = delivery.session_id
+       AND r.input_message_id = delivery.request->'reason'->>'id'
+       AND EXISTS (SELECT 1 FROM clockgrove.run_steps s
+                    WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id
+                      AND s.kind = 'commit' AND s.status = 'succeeded')
+     ORDER BY r.ended_at DESC NULLS LAST, r.run_id LIMIT 1;
+  END IF;
+  PERFORM clockgrove.usage_feed_lock(NEW.tenant_id, NEW.world_id, NEW.timeline_id);
+  INSERT INTO clockgrove.usage_events (
+    tenant_id, event_id, world_id, timeline_id, space_id, category, source, resource, status,
+    principal_id, actor_id, session_id, run_id, root_run_id, quantities, occurred_at, world_time
+  ) VALUES (
+    NEW.tenant_id,
+    'delivery:' || encode(sha256(convert_to(jsonb_build_array(
+      NEW.world_id, NEW.timeline_id, NEW.actor_id, NEW.principal_id, NEW.dedupe_key)::text,
+      'UTF8')), 'hex'),
+    NEW.world_id, NEW.timeline_id, NEW.space_id, 'delivery', 'delivery_receipt', NEW.sink,
+    'delivered', NEW.principal_id, NEW.actor_id, delivery.session_id, run.run_id, run.root_run_id,
+    jsonb_build_object('deliveries', 1), statement_timestamp(),
+    clockgrove.usage_world_time(NEW.tenant_id, NEW.world_id, NEW.timeline_id, NEW.space_id)
+  ) ON CONFLICT (tenant_id, event_id) DO NOTHING;
+  RETURN NULL;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.record_offer_usage() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE kind text;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    kind := 'offer_shown';
+  ELSIF OLD.chosen_at IS NULL AND NEW.chosen_at IS NOT NULL THEN
+    kind := 'offer_chosen';
+  ELSE
+    RETURN NULL;
+  END IF;
+  PERFORM clockgrove.usage_feed_lock(NEW.tenant_id, NEW.world_id, NEW.timeline_id);
+  INSERT INTO clockgrove.usage_events (
+    tenant_id, event_id, world_id, timeline_id, space_id, category, source, resource, status,
+    principal_id, persona_id, actor_id, session_id, quantities, occurred_at, world_time
+  ) VALUES (
+    NEW.tenant_id,
+    clockgrove.offer_event_id(kind, NEW.session_id, NEW.offer_id),
+    NEW.world_id, NEW.timeline_id, NEW.space_id, kind, 'offer_presentation', NEW.offer_id,
+    CASE kind WHEN 'offer_shown' THEN 'shown' ELSE 'chosen' END, NEW.principal_id,
+    NEW.persona_id, NEW.actor_id, NEW.session_id, jsonb_build_object('offers', 1),
+    CASE kind WHEN 'offer_shown' THEN NEW.shown_at ELSE NEW.chosen_at END,
+    clockgrove.usage_world_time(NEW.tenant_id, NEW.world_id, NEW.timeline_id, NEW.space_id)
+  ) ON CONFLICT (tenant_id, event_id) DO NOTHING;
+  RETURN NULL;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.record_shadow_usage() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  IF NEW.record IS NULL OR (TG_OP = 'UPDATE' AND OLD.record IS NOT NULL) THEN
+    RETURN NULL;
+  END IF;
+  PERFORM clockgrove.usage_feed_lock(NEW.tenant_id, NEW.world_id, NEW.timeline_id);
+  INSERT INTO clockgrove.usage_events (
+    tenant_id, event_id, world_id, timeline_id, space_id, category, source, resource, status,
+    principal_id, persona_id, actor_id, session_id, quantities, occurred_at, world_time
+  ) VALUES (
+    NEW.tenant_id,
+    TG_TABLE_NAME || ':' || encode(sha256(convert_to(
+      jsonb_build_array(NEW.session_id, NEW.message_id)::text, 'UTF8')), 'hex'),
+    NEW.world_id, NEW.timeline_id, NEW.space_id, 'model_call', TG_TABLE_NAME, NEW.record->>'model',
+    replace(NEW.record->>'status', '-', '_'), NEW.principal_id,
+    (SELECT f.persona_id FROM clockgrove.conversation_turn_fibers f
+      WHERE f.tenant_id = NEW.tenant_id AND f.session_id = NEW.session_id
+        AND f.message_id = NEW.message_id),
+    NEW.actor_id, NEW.session_id, clockgrove.shadow_usage_quantities(NEW.record),
+    statement_timestamp(), NEW.simulation_time
+  ) ON CONFLICT (tenant_id, event_id) DO NOTHING;
+  RETURN NULL;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.record_step_usage() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  run clockgrove.agent_runs%ROWTYPE;
+BEGIN
+  IF NEW.status = 'running' OR NEW.kind NOT IN ('model_attempt', 'tool_execution')
+     OR (TG_OP = 'UPDATE' AND OLD.status <> 'running') THEN
+    RETURN NULL;
+  END IF;
+  SELECT * INTO STRICT run FROM clockgrove.agent_runs
+   WHERE tenant_id = NEW.tenant_id AND run_id = NEW.run_id;
+  PERFORM clockgrove.usage_feed_lock(run.tenant_id, run.world_id, run.timeline_id);
+  INSERT INTO clockgrove.usage_events (
+    tenant_id, event_id, world_id, timeline_id, space_id, category, source, resource, status,
+    outcome_code, principal_id, persona_id, actor_id, session_id, run_id, root_run_id, quantities,
+    occurred_at, world_time
+  ) VALUES (
+    NEW.tenant_id, 'run_step:' || NEW.run_id || ':' || NEW.step, run.world_id, run.timeline_id,
+    run.space_id,
+    CASE NEW.kind WHEN 'model_attempt' THEN 'model_call' ELSE 'tool_call' END,
+    'run_step', coalesce(NEW.model, NEW.tool),
+    CASE WHEN NEW.kind = 'tool_execution' AND NEW.tool_evidence->>'status' IN ('refused', 'simulated')
+      THEN NEW.tool_evidence->>'status' ELSE NEW.status END,
+    NEW.outcome_code, run.principal_id,
+    run.persona_id, run.actor_id, NEW.session_id, NEW.run_id, run.root_run_id,
+    CASE NEW.kind
+      WHEN 'model_attempt' THEN jsonb_build_object(
+        'inputTokens', NEW.input_tokens, 'cachedInputTokens', NEW.cached_input_tokens,
+        'cacheWriteInputTokens', NEW.cache_write_input_tokens,
+        'outputTokens', NEW.output_tokens, 'reasoningTokens', NEW.reasoning_tokens,
+        'calls', NEW.model_calls)
+      ELSE jsonb_build_object('calls',
+        CASE WHEN NEW.tool_evidence->>'status' IN ('refused', 'simulated') THEN 0 ELSE 1 END)
+    END,
+    coalesce(NEW.ended_at, statement_timestamp()),
+    (SELECT simulation_time FROM clockgrove.partition_states AS p
+      WHERE p.tenant_id = run.tenant_id AND p.timeline_id = run.timeline_id
+        AND p.partition_id = run.partition_id)
+  ) ON CONFLICT (tenant_id, event_id) DO NOTHING;
+  RETURN NULL;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.register_usage_admission_hook(t text, w text, tl text, s text, hook_url text) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE id text;
+BEGIN
+  -- Disabling needs the same authority as pointing it somewhere: a hook is a limit on spend, so a
+  -- mere reader turning it off would lift the developer's limit.
+  IF NOT clockgrove.runtime_usage_reader(t, w, tl, s)
+     OR NOT clockgrove.runtime_usage_webhook_registrar(t, w, tl, s) THEN
+    RAISE EXCEPTION 'usage admission hook refused' USING ERRCODE = '42501';
+  END IF;
+  INSERT INTO clockgrove.usage_admission_hooks AS h (tenant_id, world_id, timeline_id, space_id,
+    principal_id, hook_id, url)
+  VALUES (t, w, tl, s, clockgrove.runtime_principal_id(), gen_random_uuid()::text, hook_url)
+  ON CONFLICT (tenant_id, world_id, timeline_id, space_id)
+  DO UPDATE SET principal_id = EXCLUDED.principal_id, url = EXCLUDED.url,
+    updated_at = statement_timestamp()
+  RETURNING h.hook_id INTO id;
+  RETURN id;
+END $$;
+
+CREATE FUNCTION clockgrove.runtime_usage_reader(t text, w text, tl text, s text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT clockgrove.runtime_can_access(t, 'operator_evidence') AND EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships m
+     WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = s
+       AND m.principal_id = clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+       AND 'runtime:world-inspect' = ANY(m.grants))
+$$;
+
+CREATE FUNCTION clockgrove.runtime_usage_webhook_registrar(t text, w text, tl text, s text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships m
+     WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = s
+       AND m.principal_id = clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+       AND clockgrove.usage_webhook_authority(m.roles, m.grants, m.principal_id)
+       -- The membership's own ceiling, not only the one the sweep installs as the registrar's: a
+       -- registrar whose ceiling lost `operator_evidence` after the due listing has the next
+       -- claim refused, as one who lost the grant.
+       AND m.privacy_ceiling->'allowedCategories' ? 'operator_evidence')
+$$;
+
+CREATE FUNCTION clockgrove.set_usage_budget(t text, w text, tl text, s text, sc text, cat text, qty text, per text, mx bigint) RETURNS TABLE(scope text, category text, quantity text, period text, max_quantity bigint)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+#variable_conflict use_column
+BEGIN
+  IF NOT clockgrove.runtime_usage_reader(t, w, tl, s) OR NOT EXISTS (
+       SELECT 1 FROM clockgrove.world_memberships m
+        WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = s
+          AND m.principal_id = clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+          AND 'runtime:world-operate' = ANY(m.grants)) THEN
+    RAISE EXCEPTION 'usage budget refused' USING ERRCODE = '42501';
+  END IF;
+  INSERT INTO clockgrove.usage_budgets AS u (tenant_id, world_id, timeline_id, space_id, scope,
+    category, quantity, period, max_quantity, principal_id, updated_at)
+  VALUES (t, w, tl, s, sc, cat, qty, per, mx, clockgrove.runtime_principal_id(),
+    statement_timestamp())
+  ON CONFLICT (tenant_id, world_id, timeline_id, space_id, scope, category, quantity, period)
+  DO UPDATE SET max_quantity = EXCLUDED.max_quantity, principal_id = EXCLUDED.principal_id,
+    updated_at = EXCLUDED.updated_at, acknowledged_at = EXCLUDED.updated_at;
+  RETURN QUERY SELECT u.scope, u.category, u.quantity, u.period, u.max_quantity
+    FROM clockgrove.usage_budgets u
+   WHERE u.tenant_id = t AND u.world_id = w AND u.timeline_id = tl AND u.space_id = s
+   ORDER BY u.scope, u.category, u.quantity, u.period;
+END $$;
+
+CREATE FUNCTION clockgrove.shadow_usage_quantities(decision jsonb) RETURNS jsonb
+    LANGUAGE plpgsql IMMUTABLE
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $_$
+DECLARE
+  usage jsonb := CASE WHEN jsonb_typeof(decision->'usage') = 'object' THEN decision->'usage'
+    ELSE '{}'::jsonb END;
+  counts jsonb := '{}'::jsonb;
+  name text;
+  value jsonb;
+  absent jsonb;
+BEGIN
+  FOREACH name IN ARRAY ARRAY['calls', 'inputTokens', 'outputTokens'] LOOP
+    value := usage->name;
+    IF (jsonb_typeof(value) IS DISTINCT FROM 'number' OR value#>>'{}' !~ '^[0-9]+$'
+      OR (CASE WHEN value#>>'{}' ~ '^[0-9]+$' THEN (value#>>'{}')::numeric > 9007199254740991
+        ELSE false END)
+      OR (name = 'calls' AND value NOT IN ('0'::jsonb, '1'::jsonb))) THEN
+      value := 'null'::jsonb;
+    END IF;
+    counts := counts || jsonb_build_object(name, value);
+  END LOOP;
+  absent := CASE WHEN counts->'calls' = '0'::jsonb THEN '0'::jsonb ELSE 'null'::jsonb END;
+  RETURN jsonb_build_object(
+    'inputTokens', counts->'inputTokens', 'cachedInputTokens', absent,
+    'cacheWriteInputTokens', absent, 'outputTokens', counts->'outputTokens',
+    'reasoningTokens', absent, 'calls', counts->'calls');
+END;
+$_$;
+
+CREATE FUNCTION clockgrove.usage_admission_lock(t text, w text) RETURNS void
+    LANGUAGE sql
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT pg_advisory_xact_lock(hashtextextended('usage-admission:'
+    || jsonb_build_array(t, w)::text, 0));
+$$;
+
+CREATE FUNCTION clockgrove.usage_feed_lock(t text, w text, tl text) RETURNS void
+    LANGUAGE sql
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT pg_advisory_xact_lock(hashtextextended('usage-feed:' || jsonb_build_array(t, w, tl)::text, 0))
+$$;
+
+CREATE FUNCTION clockgrove.usage_webhook_authority(roles text[], grants text[], p text) RETURNS boolean
+    LANGUAGE sql IMMUTABLE
+    SET search_path TO 'pg_catalog'
+    AS $$
+  SELECT NOT 'actor' = ANY(roles) AND left(p, 7) <> 'system:'
+     AND ('runtime:usage-webhook' = ANY(grants) OR 'owner' = ANY(roles))
+$$;
+
+CREATE FUNCTION clockgrove.usage_world_time(t text, w text, tl text, s text) RETURNS bigint
+    LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT simulation_time FROM clockgrove.partition_states
+   WHERE tenant_id = t AND world_id = w AND timeline_id = tl AND space_id = s
+   ORDER BY revision DESC, partition_id LIMIT 1
+$$;
+
+CREATE TABLE clockgrove.usage_admission_hooks (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    principal_id text NOT NULL,
+    hook_id text NOT NULL,
+    url text,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT usage_admission_hooks_hook_id_check CHECK (((octet_length(hook_id) >= 1) AND (octet_length(hook_id) <= 128))),
+    CONSTRAINT usage_admission_hooks_url_check CHECK (((url ~ '^https://'::text) AND (octet_length(url) <= 2048)))
+);
+
+ALTER TABLE ONLY clockgrove.usage_admission_hooks FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.usage_budgets (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    scope text NOT NULL,
+    category text NOT NULL,
+    quantity text NOT NULL,
+    period text NOT NULL,
+    max_quantity bigint,
+    principal_id text NOT NULL,
+    updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    acknowledged_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT usage_budgets_category_check CHECK ((category = ANY (ARRAY['model_call'::text, 'tool_call'::text]))),
+    CONSTRAINT usage_budgets_check CHECK (((category = 'model_call'::text) OR (quantity = 'calls'::text))),
+    CONSTRAINT usage_budgets_max_quantity_check CHECK ((max_quantity >= 0)),
+    CONSTRAINT usage_budgets_period_check CHECK ((period = ANY (ARRAY['day'::text, 'total'::text]))),
+    CONSTRAINT usage_budgets_quantity_check CHECK ((quantity = ANY (ARRAY['calls'::text, 'inputTokens'::text, 'outputTokens'::text]))),
+    CONSTRAINT usage_budgets_scope_check CHECK ((scope = ANY (ARRAY['world'::text, 'player'::text, 'session'::text])))
+);
+
+ALTER TABLE ONLY clockgrove.usage_budgets FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.usage_events (
+    tenant_id text NOT NULL,
+    event_id text NOT NULL,
+    sequence bigint NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    category text NOT NULL,
+    source text NOT NULL,
+    resource text,
+    status text NOT NULL,
+    outcome_code text,
+    principal_id text NOT NULL,
+    persona_id text,
+    actor_id text NOT NULL,
+    session_id text NOT NULL,
+    run_id text,
+    root_run_id text,
+    quantities jsonb NOT NULL,
+    occurred_at timestamp with time zone NOT NULL,
+    world_time bigint,
+    recorded_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT usage_events_category_check CHECK ((category = ANY (ARRAY['model_call'::text, 'tool_call'::text, 'delivery'::text, 'offer_shown'::text, 'offer_chosen'::text]))),
+    CONSTRAINT usage_events_event_id_check CHECK (((octet_length(event_id) >= 1) AND (octet_length(event_id) <= 2200))),
+    CONSTRAINT usage_events_occurred_at_check CHECK (isfinite(occurred_at)),
+    CONSTRAINT usage_events_outcome_code_check CHECK ((outcome_code ~ '^[a-z_]{1,64}$'::text)),
+    CONSTRAINT usage_events_quantities_check CHECK ((jsonb_typeof(quantities) = 'object'::text)),
+    CONSTRAINT usage_events_resource_check CHECK (((octet_length(resource) >= 1) AND (octet_length(resource) <= 4096))),
+    CONSTRAINT usage_events_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'delivery_receipt'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'offer_presentation'::text, 'actor_reply_shadow'::text]))),
+    CONSTRAINT usage_events_status_check CHECK ((status ~ '^[a-z_]{1,64}$'::text))
+);
+
+ALTER TABLE ONLY clockgrove.usage_events FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.usage_events ALTER COLUMN sequence ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME clockgrove.usage_events_sequence_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+CREATE TABLE clockgrove.usage_reservations (
+    tenant_id text NOT NULL,
+    session_id text NOT NULL,
+    category text NOT NULL,
+    source text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    principal_id text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT usage_reservations_category_check CHECK ((category = ANY (ARRAY['model_call'::text, 'tool_call'::text]))),
+    CONSTRAINT usage_reservations_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'wake_triage'::text, 'moderation_shadow'::text])))
+);
+
+ALTER TABLE ONLY clockgrove.usage_reservations FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.usage_tallies (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    scope text NOT NULL,
+    subject_id text NOT NULL,
+    category text NOT NULL,
+    period text NOT NULL,
+    period_start date NOT NULL,
+    calls bigint NOT NULL,
+    input_tokens bigint NOT NULL,
+    output_tokens bigint NOT NULL,
+    calls_unknown_at timestamp with time zone,
+    input_tokens_unknown_at timestamp with time zone,
+    output_tokens_unknown_at timestamp with time zone,
+    CONSTRAINT usage_tallies_calls_check CHECK ((calls >= 0)),
+    CONSTRAINT usage_tallies_category_check CHECK ((category = ANY (ARRAY['model_call'::text, 'tool_call'::text]))),
+    CONSTRAINT usage_tallies_input_tokens_check CHECK ((input_tokens >= 0)),
+    CONSTRAINT usage_tallies_output_tokens_check CHECK ((output_tokens >= 0)),
+    CONSTRAINT usage_tallies_period_check CHECK ((period = ANY (ARRAY['day'::text, 'total'::text]))),
+    CONSTRAINT usage_tallies_scope_check CHECK ((scope = ANY (ARRAY['world'::text, 'player'::text, 'session'::text])))
+);
+
+ALTER TABLE ONLY clockgrove.usage_tallies FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.usage_webhooks (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    principal_id text NOT NULL,
+    webhook_id text NOT NULL,
+    url text,
+    delivered_through bigint DEFAULT 0 NOT NULL,
+    retry_through bigint,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_attempt_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    lease_until timestamp with time zone,
+    last_status text,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT usage_webhooks_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT usage_webhooks_check CHECK ((retry_through > delivered_through)),
+    CONSTRAINT usage_webhooks_delivered_through_check CHECK ((delivered_through >= 0)),
+    CONSTRAINT usage_webhooks_last_status_check CHECK ((last_status ~ '^[a-z0-9_]{1,64}$'::text)),
+    CONSTRAINT usage_webhooks_url_check CHECK (((url ~ '^https://'::text) AND (octet_length(url) <= 2048))),
+    CONSTRAINT usage_webhooks_webhook_id_check CHECK (((octet_length(webhook_id) >= 1) AND (octet_length(webhook_id) <= 128)))
+);
+
+ALTER TABLE ONLY clockgrove.usage_webhooks FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE ONLY clockgrove.usage_admission_hooks
+    ADD CONSTRAINT usage_admission_hooks_pkey PRIMARY KEY (tenant_id, world_id, timeline_id, space_id);
+
+ALTER TABLE ONLY clockgrove.usage_admission_hooks
+    ADD CONSTRAINT usage_admission_hooks_tenant_id_hook_id_key UNIQUE (tenant_id, hook_id);
+
+ALTER TABLE ONLY clockgrove.usage_budgets
+    ADD CONSTRAINT usage_budgets_pkey PRIMARY KEY (tenant_id, world_id, timeline_id, space_id, scope, category, quantity, period);
+
+ALTER TABLE ONLY clockgrove.usage_events
+    ADD CONSTRAINT usage_events_pkey PRIMARY KEY (tenant_id, event_id);
+
+ALTER TABLE ONLY clockgrove.usage_events
+    ADD CONSTRAINT usage_events_sequence_key UNIQUE (sequence);
+
+ALTER TABLE ONLY clockgrove.usage_reservations
+    ADD CONSTRAINT usage_reservations_pkey PRIMARY KEY (tenant_id, session_id, category, source);
+
+ALTER TABLE ONLY clockgrove.usage_tallies
+    ADD CONSTRAINT usage_tallies_pkey PRIMARY KEY (tenant_id, world_id, scope, subject_id, category, period, period_start);
+
+ALTER TABLE ONLY clockgrove.usage_webhooks
+    ADD CONSTRAINT usage_webhooks_pkey PRIMARY KEY (tenant_id, world_id, timeline_id, space_id, principal_id);
+
+ALTER TABLE ONLY clockgrove.usage_webhooks
+    ADD CONSTRAINT usage_webhooks_tenant_id_webhook_id_key UNIQUE (tenant_id, webhook_id);
+
+CREATE INDEX usage_events_feed ON clockgrove.usage_events USING btree (tenant_id, world_id, timeline_id, sequence);
+
+CREATE INDEX usage_events_player ON clockgrove.usage_events USING btree (tenant_id, world_id, timeline_id, principal_id, occurred_at);
+
+CREATE INDEX usage_events_space_feed ON clockgrove.usage_events USING btree (tenant_id, world_id, timeline_id, space_id, sequence);
+
+CREATE INDEX usage_reservations_world ON clockgrove.usage_reservations USING btree (tenant_id, world_id, category);
+
+CREATE CONSTRAINT TRIGGER actor_reply_shadow_usage AFTER INSERT ON clockgrove.actor_reply_shadow DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.record_shadow_usage();
+
+CREATE CONSTRAINT TRIGGER delivery_sink_receipts_usage AFTER INSERT ON clockgrove.delivery_sink_receipts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.record_delivery_usage();
+
+CREATE CONSTRAINT TRIGGER moderation_shadow_usage AFTER INSERT OR UPDATE OF record ON clockgrove.moderation_shadow DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.record_shadow_usage();
+
+CREATE CONSTRAINT TRIGGER offer_presentations_usage AFTER INSERT OR UPDATE OF chosen_at ON clockgrove.offer_presentations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.record_offer_usage();
+
+CREATE CONSTRAINT TRIGGER run_steps_usage AFTER INSERT OR UPDATE OF status ON clockgrove.run_steps DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.record_step_usage();
+
+CREATE TRIGGER usage_admission_hooks_no_delete BEFORE DELETE ON clockgrove.usage_admission_hooks FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER usage_admission_hooks_no_truncate BEFORE TRUNCATE ON clockgrove.usage_admission_hooks FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER usage_budgets_no_delete BEFORE DELETE ON clockgrove.usage_budgets FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER usage_budgets_no_truncate BEFORE TRUNCATE ON clockgrove.usage_budgets FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER usage_events_capture_admission AFTER INSERT ON clockgrove.usage_events FOR EACH ROW WHEN ((new.category = ANY (ARRAY['model_call'::text, 'tool_call'::text]))) EXECUTE FUNCTION clockgrove.capture_usage_admission();
+
+CREATE TRIGGER usage_events_no_truncate BEFORE TRUNCATE ON clockgrove.usage_events FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER usage_events_no_update_delete BEFORE DELETE OR UPDATE ON clockgrove.usage_events FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER usage_webhooks_no_delete BEFORE DELETE ON clockgrove.usage_webhooks FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER usage_webhooks_no_truncate BEFORE TRUNCATE ON clockgrove.usage_webhooks FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE CONSTRAINT TRIGGER wake_triage_usage AFTER INSERT OR UPDATE OF record ON clockgrove.wake_triage DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.record_shadow_usage();
+
+ALTER TABLE ONLY clockgrove.usage_admission_hooks
+    ADD CONSTRAINT usage_admission_hooks_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
+ALTER TABLE ONLY clockgrove.usage_budgets
+    ADD CONSTRAINT usage_budgets_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
+ALTER TABLE ONLY clockgrove.usage_events
+    ADD CONSTRAINT usage_events_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
+ALTER TABLE ONLY clockgrove.usage_tallies
+    ADD CONSTRAINT usage_tallies_tenant_id_world_id_fkey FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove.worlds(tenant_id, world_id);
+
+ALTER TABLE ONLY clockgrove.usage_webhooks
+    ADD CONSTRAINT usage_webhooks_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
+ALTER TABLE clockgrove.usage_admission_hooks ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.usage_budgets ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.usage_events ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY usage_reader ON clockgrove.usage_events FOR SELECT USING (clockgrove.runtime_usage_reader(tenant_id, world_id, timeline_id, space_id));
+
+ALTER TABLE clockgrove.usage_reservations ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.usage_tallies ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.usage_webhooks ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY usage_webhooks_registrar_insert ON clockgrove.usage_webhooks FOR INSERT WITH CHECK ((clockgrove.runtime_usage_reader(tenant_id, world_id, timeline_id, space_id) AND (principal_id = clockgrove.runtime_principal_id()) AND ((url IS NULL) OR clockgrove.runtime_usage_webhook_registrar(tenant_id, world_id, timeline_id, space_id))));
+
+CREATE POLICY usage_webhooks_registrar_select ON clockgrove.usage_webhooks FOR SELECT USING ((clockgrove.runtime_usage_reader(tenant_id, world_id, timeline_id, space_id) AND (principal_id = clockgrove.runtime_principal_id())));
+
+CREATE POLICY usage_webhooks_registrar_update ON clockgrove.usage_webhooks FOR UPDATE USING ((clockgrove.runtime_usage_reader(tenant_id, world_id, timeline_id, space_id) AND (principal_id = clockgrove.runtime_principal_id()))) WITH CHECK ((clockgrove.runtime_usage_reader(tenant_id, world_id, timeline_id, space_id) AND (principal_id = clockgrove.runtime_principal_id()) AND ((url IS NULL) OR clockgrove.runtime_usage_webhook_registrar(tenant_id, world_id, timeline_id, space_id))));
+
+REVOKE ALL ON FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.capture_usage_admission() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.due_usage_webhooks(lim integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.due_usage_webhooks(lim integer) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.record_delivery_usage() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.record_offer_usage() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.record_shadow_usage() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.record_step_usage() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.register_usage_admission_hook(t text, w text, tl text, s text, hook_url text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.register_usage_admission_hook(t text, w text, tl text, s text, hook_url text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.runtime_usage_reader(t text, w text, tl text, s text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.runtime_usage_reader(t text, w text, tl text, s text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.runtime_usage_webhook_registrar(t text, w text, tl text, s text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.runtime_usage_webhook_registrar(t text, w text, tl text, s text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.set_usage_budget(t text, w text, tl text, s text, sc text, cat text, qty text, per text, mx bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.set_usage_budget(t text, w text, tl text, s text, sc text, cat text, qty text, per text, mx bigint) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.shadow_usage_quantities(decision jsonb) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.usage_admission_lock(t text, w text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.usage_feed_lock(t text, w text, tl text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.usage_webhook_authority(roles text[], grants text[], p text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.usage_world_time(t text, w text, tl text, s text) FROM PUBLIC;
+
+GRANT SELECT ON TABLE clockgrove.usage_events TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.usage_webhooks TO clockgrove_runtime;
+
+GRANT UPDATE(url) ON TABLE clockgrove.usage_webhooks TO clockgrove_runtime;
+
+GRANT UPDATE(delivered_through) ON TABLE clockgrove.usage_webhooks TO clockgrove_runtime;
+
+GRANT UPDATE(retry_through) ON TABLE clockgrove.usage_webhooks TO clockgrove_runtime;
+
+GRANT UPDATE(attempts) ON TABLE clockgrove.usage_webhooks TO clockgrove_runtime;
+
+GRANT UPDATE(next_attempt_at) ON TABLE clockgrove.usage_webhooks TO clockgrove_runtime;
+
+GRANT UPDATE(lease_until) ON TABLE clockgrove.usage_webhooks TO clockgrove_runtime;
+
+GRANT UPDATE(last_status) ON TABLE clockgrove.usage_webhooks TO clockgrove_runtime;
+
+GRANT UPDATE(updated_at) ON TABLE clockgrove.usage_webhooks TO clockgrove_runtime;

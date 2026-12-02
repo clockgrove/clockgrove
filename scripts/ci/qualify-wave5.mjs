@@ -108,10 +108,6 @@ const comparisonDomains = {
 const candidate = { commit: git("rev-parse", "HEAD"), clean: git("status", "--porcelain") === "" };
 
 // Schema, policy, model and tool versions, read from their sources of truth.
-const migrations = git("ls-files", "db/migrations")
-  .split("\n")
-  .filter((file) => file.endsWith(".sql"))
-  .sort();
 const POLICY_FILES = [
   "packages/application/src/capabilities.ts",
   "packages/application/src/capability-registry.ts",
@@ -137,11 +133,7 @@ const TOOL_FILES = [
 const dependency = async (pkg, name) => (await json(path.join(root, pkg))).dependencies?.[name];
 const fixtureModel = (await json(path.join(root, "worlds/fixture/reference/runtime.json"))).model;
 const versions = {
-  schema: {
-    latestMigration: migrations.at(-1),
-    migrations: migrations.length,
-    ...(await treeDigest("db/migrations")),
-  },
+  schema: await treeDigest("db/schema"),
   policy: {
     policyVersions: [
       ...(await literals(POLICY_FILES, /policyVersion:\s*"([^"]+)"/gu)),

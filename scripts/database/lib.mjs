@@ -12,9 +12,7 @@ import {
   withSubprocessDeadline,
 } from "../lib/subprocess.mjs";
 
-import { assertContractSteps } from "./contract-steps.mjs";
 import { withOwnedPostgresWireBridge } from "./native-transport.mjs";
-import { backfillWorldProcessDeadlines } from "./world-process-backfill.mjs";
 
 export const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -282,14 +280,17 @@ async function bootstrapRolesAndDatabase(tools, environment, password) {
   );
 }
 
-export async function applyMigrations(tools, environment, options = {}) {
-  const migrationDirectory =
-    options.migrationDirectory ?? path.join(repositoryRoot, "db/migrations");
-  const migrations = (await readdir(migrationDirectory))
-    .filter((name) => /^\d+.*\.sql$/u.test(name))
-    .sort();
-  if (migrations.length === 0) throw new Error("no database migrations were found");
-  await assertContractSteps(migrationDirectory, migrations);
+/**
+ * Creates the schema from the baseline in `db/schema/` (docs/runbooks/database.md): every
+ * `*.sql` file there, in file-name order, in one `psql` invocation and one transaction, as
+ * `clockgrove_migrator`. Before 1.0 a schema change edits the baseline in place and nothing
+ * preserves an earlier schema, so a database that already holds the `clockgrove` schema is refused:
+ * it is recreated from the baseline. `options` is accepted and ignored, so callers keep their call.
+ */
+export async function applyMigrations(tools, environment, _options = {}) {
+  const schemaDirectory = path.join(repositoryRoot, "db/schema");
+  const files = (await readdir(schemaDirectory)).filter((name) => name.endsWith(".sql")).sort();
+  if (files.length === 0) throw new Error("no schema baseline was found in db/schema");
   const availableVersion = (
     await psqlQuery(
       tools,
@@ -298,84 +299,28 @@ export async function applyMigrations(tools, environment, options = {}) {
     )
   ).trim();
   assertSupportedPgvectorVersion(availableVersion, "available pgvector extension");
+  if (
+    (
+      await psqlQuery(tools, environment, "SELECT to_regnamespace('clockgrove') IS NOT NULL")
+    ).trim() === "t"
+  )
+    throw new Error(
+      "the database already holds the clockgrove schema; before 1.0 a database is recreated from the baseline in db/schema, never changed in place",
+    );
   await psql(tools, environment, "CREATE EXTENSION IF NOT EXISTS vector;");
   await verifyPgvectorVersion(tools, environment);
-  await psql(
-    tools,
-    environment,
-    `SET ROLE clockgrove_migrator;
-     CREATE SCHEMA IF NOT EXISTS clockgrove AUTHORIZATION clockgrove_migrator;
-     CREATE TABLE IF NOT EXISTS clockgrove.schema_migrations (
-       migration_name text PRIMARY KEY,
-       checksum text NOT NULL,
-       applied_at timestamptz NOT NULL DEFAULT statement_timestamp()
-     );`,
+  await run(
+    tools.psql,
+    [
+      "--no-psqlrc",
+      "--quiet",
+      "--set=ON_ERROR_STOP=1",
+      "--single-transaction",
+      "--command=SET ROLE clockgrove_migrator",
+      ...files.map((name) => `--file=${path.join(schemaDirectory, name)}`),
+    ],
+    { environment },
   );
-
-  // Every recorded checksum in one read. The table has a row only for a committed migration, and
-  // this run is its only writer, so the read stays true while the run applies the rest (#580).
-  const recorded = new Map(
-    (
-      await psqlQuery(
-        tools,
-        environment,
-        "SELECT migration_name || ' ' || checksum FROM clockgrove.schema_migrations",
-      )
-    )
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => line.split(" ")),
-  );
-  // Pending migrations run in one psql session, each in its own transaction as
-  // `--single-transaction` ran it, and `DISCARD ALL` between them returns the session to a fresh
-  // connection's state. ON_ERROR_STOP stops at the first failure: that migration rolls back and
-  // the earlier ones stay committed, as with one psql per migration. One session instead of two
-  // psql processes per migration takes most of a disposable database's setup time off every
-  // PostgreSQL test file (#580).
-  let pending = [];
-  const applyPending = async () => {
-    if (pending.length === 0) return;
-    await psql(
-      tools,
-      environment,
-      pending
-        .map(
-          ({ name, sql, checksum }) => `BEGIN;
-SET ROLE clockgrove_migrator;
-${sql}
-;
-INSERT INTO clockgrove.schema_migrations (migration_name, checksum)
-VALUES (${literal(name)}, ${literal(checksum)});
-COMMIT;
-DISCARD ALL;
-`,
-        )
-        .join(""),
-    );
-    pending = [];
-  };
-  for (const name of migrations) {
-    const sql = await readFile(path.join(migrationDirectory, name), "utf8");
-    const checksum = createHash("sha256").update(sql).digest("hex");
-    const existing = recorded.get(name);
-    if (existing !== undefined) {
-      // Checked in migration order, after the pending migrations before it, as one at a time.
-      await applyPending();
-      if (existing !== checksum)
-        throw new Error(`migration checksum changed after application: ${name}`);
-    } else pending.push({ name, sql, checksum });
-    if (
-      name === "0048_world_process_deadlines.sql" &&
-      checksum ===
-        createHash("sha256")
-          .update(await readFile(path.join(repositoryRoot, "db/migrations", name), "utf8"))
-          .digest("hex")
-    ) {
-      await applyPending();
-      await backfillWorldProcessDeadlines(tools, environment, options.backfillOptions);
-    }
-  }
-  await applyPending();
 }
 
 export async function verifyPgvectorVersion(tools, environment) {

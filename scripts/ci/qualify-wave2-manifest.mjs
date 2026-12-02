@@ -1,8 +1,9 @@
 // The Wave 2 evidence manifest (plan §19): built from one Qualification run's receipts and the
 // journal long-run results, and validated by recomputing every disposition from those facts. An
 // item whose proof needs judgement names its review and stays `review`; scope the maintainer moved to a later
-// wave is `deferred` with its issue; an item whose test:db case is absent is `missing`. The manifest
-// never claims more than its receipts show.
+// wave is `deferred` with its issue, as is an item whose remaining proof passed but whose retired
+// evidence (the prior-release fixtures, issue 584) can no longer run. The manifest never claims more
+// than its receipts show.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
@@ -55,16 +56,6 @@ export const RLS_SUITES = [
   "tests/database/hostile-fixture.sql",
   "apps/runtime/test/journal-isolation.postgres.test.ts",
 ];
-/** RW-0209's prior-release fixture cases in test:db, by their full vitest names. */
-export const PRIOR_RELEASE = {
-  suite: "apps/runtime/test/prior-release-fixtures.postgres.test.ts",
-  /** Every prior fixture migrates to head, replays to its recorded hash and regains a snapshot. */
-  migration:
-    "prior-release database fixtures migrate to head keeping every row and event byte, and replay to the recorded hashes",
-  /** A stored historic kernel event version replays through its upcaster. */
-  upcaster:
-    "prior-release database fixtures replays a stored historic kernel event version through its upcaster and refuses an unsupported one",
-};
 const REVIEW = "independent review of the exact candidate";
 
 /** Scope the maintainer's decisions place outside Wave 2, with the issue that owns it. */
@@ -84,6 +75,13 @@ export const DEFERRED = {
       "timeline/fork foundation, experimental re-execution and canonical rebuild by re-execution (plan §9.3, §9.4, §10); Wave 2 rebuild is replay verification",
     owner: "Wave 7, beside re-execution and preview branches (plan §10 amendment; issue 677)",
     issues: [677],
+  },
+  priorRelease: {
+    scope:
+      "RW-0209's prior-release fixture matrices: prior databases migrated to head and replayed, with their stored historic event versions upcast",
+    owner:
+      "retired by issue 584: the schema is one db/schema baseline with no migration history, so no prior release migrates forward",
+    issues: [584],
   },
 };
 
@@ -254,15 +252,6 @@ async function bootstrap(directory, candidate) {
 const receiptStatus = (manifest, name) =>
   manifest.tests.find((item) => item.name === name)?.status ?? "missing";
 
-/** A prior-release case is `passed` or `failed` only as reported; absent or not run is `missing`. */
-function priorReleaseStatus(manifest, key) {
-  const found = (manifest.priorRelease.cases ?? []).filter(
-    (entry) => entry.name === PRIOR_RELEASE[key],
-  );
-  if (found.some((entry) => entry.status === "failed")) return "failed";
-  return found.length === 1 && found[0].status === "passed" ? "passed" : "missing";
-}
-
 /** One disposition per literal item, derived only from the manifest's own facts. */
 export function exitChecklist(manifest, items) {
   const receipts = (...names) => names.map((name) => `tests:${name}`);
@@ -274,11 +263,12 @@ export function exitChecklist(manifest, items) {
       review: `${REVIEW}: the packet Issues' merges (RW-0201 via Wave 0 issue 269 and issue 624, RW-0202 issue 627, RW-0203 issue 642, RW-0204/RW-0205 issue 649, RW-0206 issue 654, RW-0207 issue 667, RW-0208 issue 677, RW-0209 issue 694 and issue 832, RW-0210 issue 686) are on the candidate in dependency order`,
     },
     {
-      evidence: [...receipts("db-verify", "test-db"), "priorRelease"],
+      evidence: receipts("db-verify", "test-db"),
       needs: ["db-verify", "test-db"],
-      priorRelease: ["migration"],
+      retired: true,
       observed:
-        "db:verify migrates an empty and a representative current-schema database and the 0001 baseline forward; test:db migrates every disposable cluster it uses and every prior-release fixture to head with no lost row or event byte",
+        "db:verify applies the db/schema baseline to an empty database and checks it; test:db applies it to every disposable cluster it uses",
+      deferred: ["priorRelease"],
     },
     {
       evidence: [...receipts("test-db", "db-verify"), "rls"],
@@ -322,12 +312,11 @@ export function exitChecklist(manifest, items) {
       review: `${REVIEW}: the corrupt snapshot, event and bundle cases fail by name`,
     },
     {
-      evidence: [...receipts("test-db", "test-replay"), "priorRelease"],
+      evidence: receipts("test-db", "test-replay"),
       needs: ["test-db", "test-replay"],
-      priorRelease: ["migration", "upcaster"],
-      observed:
-        "Every prior-release fixture migrated to head replays from birth and in the offline bundle to its recorded hash, regains a snapshot whose suffix replays to the live hash, and its stored historic event versions replay through their upcasters; test:replay replays the event goldens",
-      deferred: ["timelines"],
+      retired: true,
+      observed: "test:replay replays the event goldens",
+      deferred: ["priorRelease", "timelines"],
     },
     {
       evidence: [...receipts("test-long-run"), "journal"],
@@ -356,29 +345,19 @@ export function exitChecklist(manifest, items) {
     if (rule.review) disposition = "review";
     else {
       const needed = statuses(rule.needs);
-      const prior = (rule.priorRelease ?? []).map((key) => priorReleaseStatus(manifest, key));
       const passed =
         needed.every((status) => status === "passed") &&
-        prior.every((status) => status === "passed") &&
         (!rule.journal || journalPassed) &&
         (!rule.bootstrap || manifest.bootstrap.status === "passed");
       const failed =
-        needed.includes("failed") ||
-        prior.includes("failed") ||
-        (rule.journal && manifest.journal.status === "failed");
-      disposition = passed
-        ? "passed"
-        : failed
-          ? "failed"
-          : prior.includes("missing")
-            ? "missing"
-            : "pending";
+        needed.includes("failed") || (rule.journal && manifest.journal.status === "failed");
+      disposition = passed ? (rule.retired ? "deferred" : "passed") : failed ? "failed" : "pending";
     }
     return {
       item,
       disposition,
       evidence: rule.evidence,
-      observed: disposition === "passed" ? rule.observed : null,
+      observed: ["passed", "deferred"].includes(disposition) ? rule.observed : null,
       review: rule.review ?? null,
       deferred: (rule.deferred ?? []).map((key) => DEFERRED[key]),
     };
@@ -424,8 +403,8 @@ export async function buildWave2Manifest({
     clean: git("status", "--porcelain", "--untracked-files=no") === "",
   };
   const rootManifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
-  const migrations = (await readdir(path.join(root, "db/migrations")))
-    .filter((name) => /^\d+.*\.sql$/u.test(name))
+  const baseline = (await readdir(path.join(root, "db/schema")))
+    .filter((name) => name.endsWith(".sql"))
     .sort();
   const tests = [];
   for (const [name, command] of RECEIPTS)
@@ -441,8 +420,8 @@ export async function buildWave2Manifest({
   const testDb = tests.find((item) => item.name === "test-db").status;
   const manifest = {
     kind: "clockgrove.wave2-evidence-manifest",
-    // 2: the prior-release fixture cases.
-    version: 2,
+    // 3: the db/schema baseline replaces the migration head; the prior-release cases are retired.
+    version: 3,
     candidate,
     execution,
     versions: {
@@ -454,10 +433,9 @@ export async function buildWave2Manifest({
       lockfileDigest: digest(await readFile(path.join(root, "pnpm-lock.yaml"))),
     },
     database: {
-      migrationHead: migrations.at(-1).slice(0, -".sql".length),
-      migrations: await files(
+      baseline: await files(
         root,
-        migrations.map((name) => `db/migrations/${name}`),
+        baseline.map((name) => `db/schema/${name}`),
       ),
       schema,
     },
@@ -473,11 +451,6 @@ export async function buildWave2Manifest({
       suites: await files(root, RLS_SUITES),
       cases: cases(report, RLS_SUITES),
     },
-    priorRelease: {
-      receipt: testDb,
-      suites: await files(root, [PRIOR_RELEASE.suite]),
-      cases: cases(report, [PRIOR_RELEASE.suite]),
-    },
     scenarios: goldens,
     journal: await journal(wave2Directory, candidate, goldens),
     bootstrap: await bootstrap(qualificationDirectory, candidate),
@@ -491,15 +464,15 @@ export async function buildWave2Manifest({
 /** Repository-owned validation: shape, candidate binding and dispositions recomputed from facts. */
 export async function validateWave2Manifest(manifest, root) {
   assert.equal(manifest.kind, "clockgrove.wave2-evidence-manifest", "manifest kind");
-  assert.equal(manifest.version, 2, "manifest version");
+  assert.equal(manifest.version, 3, "manifest version");
   assert.match(manifest.candidate.commit, /^[0-9a-f]{40}$/u, "candidate commit");
   assert.match(manifest.versions.lockfileDigest, DIGEST, "lockfile digest");
   assert.match(manifest.database.schema.hash, DIGEST, "schema hash");
-  assert.equal(
-    `db/migrations/${manifest.database.migrationHead}.sql`,
-    manifest.database.migrations.at(-1)?.path,
-    "migration head",
-  );
+  assert(manifest.database.baseline.length > 0, "schema baseline files required");
+  for (const file of manifest.database.baseline) {
+    assert.match(file.path, /^db\/schema\/[^/]+\.sql$/u, "schema baseline path");
+    assert.match(file.digest, DIGEST, file.path);
+  }
   assert.deepEqual(
     manifest.tests.map((item) => item.name),
     RECEIPTS.map(([name]) => name),
@@ -515,11 +488,7 @@ export async function validateWave2Manifest(manifest, root) {
   }
   if (manifest.faults.receipt === "passed") {
     assert(manifest.testDbReport?.success !== false, "test:db passed but its report failed");
-    for (const entry of [
-      ...(manifest.faults.cases ?? []),
-      ...(manifest.rls.cases ?? []),
-      ...(manifest.priorRelease.cases ?? []),
-    ])
+    for (const entry of [...(manifest.faults.cases ?? []), ...(manifest.rls.cases ?? [])])
       assert.notEqual(entry.status, "failed", `${entry.name} failed under a passing test:db`);
   }
   assert(manifest.scenarios.length > 0, "golden scenario hashes required");

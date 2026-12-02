@@ -87,7 +87,7 @@ function kind(root, relative) {
 /**
  * The repository path a string literal in `file` names, if any: a relative import or path
  * (`../../scripts/database/lib.mjs`, a `.js` specifier for its `.ts` source), or a path from the
- * repository root (`scripts/dev-world.mjs`, `db/migrations`) as spawned scripts and read
+ * repository root (`scripts/dev-world.mjs`, `db/schema`) as spawned scripts and read
  * directories are named. A directory counts only below the top level, so `../../` or `worlds`
  * alone is no path the journey exercises.
  */

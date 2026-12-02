@@ -28,7 +28,7 @@ Clockgrove is an engine you deploy yourself, not a hosted service. The unit of d
 | --- | --- | --- |
 | Run a world headlessly: seed it, send commands, advance time, replay and verify it | `packages/simulator` and its `clockgrove` CLI | Built |
 | Write a world pack and check it against the engine | `packages/world-pack-sdk`, pack conformance | Built |
-| Keep a world's history in PostgreSQL and replay it | `packages/persistence`, `db/migrations` | Built |
+| Keep a world's history in PostgreSQL and replay it | `packages/persistence`, `db/schema` | Built |
 | Run a world on the actor runtime (Cloudflare Workers; workerd locally) | `apps/runtime` | Built locally; hosted qualification pending |
 | Watch a world in a browser and ask why something happened | `apps/web`, `pnpm dev:world` | Wave 4, underway |
 | Try a world pack locally as its owner, in the neutral playground or with your own pack | `pnpm playground`, `worlds/playground` | Local host, pack panel, owner-only world debugger and coding-agent access over MCP (#327); the optional cloud check follows the world-scope deploy tooling (#402) |
@@ -160,7 +160,7 @@ The parts and what each does:
 | [`packages/kernel`](packages/kernel/README.md) | The deterministic core: commands, events, movement, perception, weather, ecology, decisions, lifecycle. No I/O. |
 | [`packages/simulator`](packages/simulator/README.md) | Seeds worlds from packs, runs scenarios and checks packs. Home of the `clockgrove` CLI. |
 | [`packages/world-pack-sdk`](packages/world-pack-sdk/README.md) | Validates and builds world packs. |
-| `packages/persistence`, `db/` | The PostgreSQL journal, replay and migrations. |
+| `packages/persistence`, `db/` | The PostgreSQL journal, replay and schema baseline. |
 | `packages/application`, `packages/contracts`, [`packages/domain`](packages/domain/README.md) | Typed application authority, shared contracts and domain vocabulary. |
 | [`packages/model-gateway`](packages/model-gateway/README.md) | The one path from cognition to a language model. |
 | [`apps/runtime`](apps/runtime/README.md) | The world runtime for Cloudflare Workers: commands, scheduling, realtime scene delivery. |
