@@ -74,7 +74,7 @@ A refused request writes no ingestion row. Each 403, the authorizer's refusal an
 policy's (`ingestion_requester_admitted`, which also requires a membership already committed and no
 `actor` role; reason `runtime-grant-missing`), is audited in `clockgrove.inspector_accesses` with
 subject `ingestion`, decision `deny`, the requested tenant, world, timeline and space and the
-refusal's reason, as the inspector's routes audit theirs (0100 adds the subject).
+refusal's reason, as the inspector's routes audit theirs (0102 adds the subject).
 
 The request ID is `ingestion:` and the SHA-256 of the length-framed principal, world, source
 SHA-256, timeline, space, sorted target spaces and client request key. A retry with the same body
@@ -101,7 +101,7 @@ attributed command receipt (`trusted:ingestion:<request>:<state>`) and its allow
 decision. This is the binding of migration 0094; no world event, schedule or dispatch is written.
 
 - **policy** decides `policy_validated` or `rejected` with a reason. PostgreSQL decides from the
-  requester's live, committed membership (`clockgrove.ingestion_policy_refusal`, 0100):
+  requester's live, committed membership (`clockgrove.ingestion_policy_refusal`, 0102):
   - `ingest_grant_not_held`: the requester no longer holds `runtime:world-ingest` in the request's
     scope (withdrawn, revoked or not yet committed), or now holds it only as an actor;
   - `privacy_class_not_granted`: the class is not in the requester's membership ceiling;
@@ -158,4 +158,4 @@ Deleting a source, and supersession and retirement, come in the Objective's seco
 different principals in one scope share an artifact when their bytes match, whatever media type and
 retention each declared. Deleting a source therefore tombstones its artifact, making its bytes unreadable, and moves
 every live request citing that artifact to `deleted` in the same transaction; each request's history
-and source hash stay. The index `ingestion_requests_artifact` (0100) finds those requests.
+and source hash stay. The index `ingestion_requests_artifact` (0102) finds those requests.

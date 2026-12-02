@@ -472,6 +472,6 @@ ALTER TABLE clockgrove.inspector_accesses
       'causal-chain', 'runtime-state', 'event', 'scheduled-action', 'client-view', 'agent-runs',
       'context-manifest', 'actor-documents', 'usage-events', 'actor-mute', 'journal',
       'usage-webhook', 'usage-budget', 'usage-admission-hook', 'world-mode', 'world-offer',
-      'ingestion'
+      'world-graph', 'decision-cognition', 'ingestion'
     )
   );

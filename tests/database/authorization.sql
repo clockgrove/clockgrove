@@ -74,7 +74,7 @@ COMMIT;
 --   registrar       SELECT, INSERT and UPDATE, each row only of the principal who registered it and
 --                   only while they read the space's usage (usage webhooks, 0083)
 --   ingestion       SELECT, INSERT and UPDATE: a request is inserted only by a member holding
---                   `runtime:world-ingest` and moved only by its world's system principal (0100)
+--                   `runtime:world-ingest` and moved only by its world's system principal (0102)
 --   none            nothing; the attack suite proves the runtime role reads and writes nothing
 --                   (inspector_accesses is appended only through record_inspector_access, and
 --                   runtime_operator_actions only through record_runtime_operator_action)
@@ -4488,7 +4488,7 @@ END;
 $$;
 ROLLBACK;
 
--- Ingestion (0100). A request is inserted only by its own principal holding a live
+-- Ingestion (0102). A request is inserted only by its own principal holding a live
 -- `runtime:world-ingest` membership of that exact scope (seed.sql grants principal-a one in space-a,
 -- with no `runtime:world-operate`), and moved only by its world's system principal, each write citing
 -- an allowing decision of that world and timeline recorded by the same transaction. The database
