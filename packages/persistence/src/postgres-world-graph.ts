@@ -8,8 +8,10 @@ import {
   type WorldGraphTraversalRequest,
 } from "@clockgrove/application";
 import {
+  ContractDecodeError,
   decodeOpaqueId,
   GRAPH_TRAVERSAL_DEADLINE_MS,
+  GRAPH_TRAVERSAL_DIRECTIONS,
   GRAPH_TRAVERSAL_MAX_DEPTH,
   GRAPH_TRAVERSAL_MAX_NODES,
   type GraphTraversal,
@@ -127,8 +129,15 @@ export async function traverseWorldGraph(
 /**
  * Which bound a request the SQL check refused (`CG029`) is over. The runtime's decoder refuses these
  * first; this keeps the answer typed if the SQL's copy of the edge-type list ever lags the contract.
+ * The check also refuses a direction outside `out`, `in` and `both` and an empty edge-type list:
+ * those are malformed requests, not bounds, so they throw the decoder's own `ContractDecodeError`,
+ * which the route answers as it answers them (400 `invalid_inspection_request`).
  */
 function boundRefusal(request: WorldGraphTraversalRequest): GraphTraversalRefusal {
+  if (!(GRAPH_TRAVERSAL_DIRECTIONS as readonly unknown[]).includes(request.direction))
+    throw new ContractDecodeError("request.direction", "out, in or both");
+  if (!Array.isArray(request.edgeTypes) || request.edgeTypes.length === 0)
+    throw new ContractDecodeError("request.edgeTypes", "edge types required");
   if (!Number.isInteger(request.maxDepth) || request.maxDepth < 1) return "graph_depth_exceeded";
   if (request.maxDepth > GRAPH_TRAVERSAL_MAX_DEPTH) return "graph_depth_exceeded";
   if (!Number.isInteger(request.maxNodes) || request.maxNodes < 1) return "graph_node_cap_exceeded";

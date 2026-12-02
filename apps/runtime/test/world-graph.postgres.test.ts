@@ -9,7 +9,7 @@ import {
   type WorldGraphRebuildCursor,
   type WorldGraphRebuildResult,
 } from "@clockgrove/application";
-import { decodeOpaqueId, GRAPH_EDGE_TYPES } from "@clockgrove/contracts";
+import { ContractDecodeError, decodeOpaqueId, GRAPH_EDGE_TYPES } from "@clockgrove/contracts";
 import {
   PostgreSqlJournalRangeSource,
   PostgreSqlWorldGraphStore,
@@ -308,9 +308,19 @@ describe("world facts project into an attributed, bounded graph", () => {
         await expect(walk("fixture.dependent", ["trusts"])).rejects.toEqual(
           new GraphTraversalRefusedError("graph_edge_type_unknown"),
         );
+        // An empty edge-type list is a malformed request, answered as the route's decoder answers it.
         await expect(walk("fixture.dependent", [])).rejects.toEqual(
-          new GraphTraversalRefusedError("graph_edge_type_unknown"),
+          new ContractDecodeError("request.edgeTypes", "edge types required"),
         );
+        await expect(
+          traverseWorldGraph(client, world.authorization, scope, {
+            startNodeId: "fixture.dependent",
+            edgeTypes: ["located-in"],
+            direction: "sideways" as never,
+            maxDepth: 1,
+            maxNodes: 256,
+          }),
+        ).rejects.toEqual(new ContractDecodeError("request.direction", "out, in or both"));
       } finally {
         await client.close();
       }
