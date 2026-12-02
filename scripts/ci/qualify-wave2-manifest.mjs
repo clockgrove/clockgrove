@@ -112,8 +112,8 @@ const files = async (root, list) =>
     })),
   );
 
-/** Every committed golden: file digest, bundle hash and each run's final state hash. */
-async function scenarios(root, decode) {
+/** Every committed scenario reference: file digest, bundle hash and each run's final state hash. */
+async function scenarios(root) {
   const found = [];
   for (const pack of await worldPackDirectories(root)) {
     const directory = path.join("worlds", pack, "goldens");
@@ -122,16 +122,16 @@ async function scenarios(root, decode) {
       .filter((file) => file.endsWith(".json") && !file.endsWith(".actual.json"))
       .sort()) {
       const bytes = await readFile(path.join(root, directory, name));
-      const bundle = decode(bytes);
+      const reference = JSON.parse(bytes.toString("utf8"));
       found.push({
         pack,
         scenario: name.slice(0, -".json".length),
         path: `${directory}/${name}`,
         digest: digest(bytes),
-        bundleHash: bundle.bundleHash,
-        runs: bundle.runs.map((run) => ({
-          run: String(run.name),
-          finalStateHash: String(run.finalStateHash),
+        bundleHash: reference.bundleHash,
+        runs: reference.runs.map((run) => ({
+          run: run.name,
+          finalStateHash: run.finalStateHash,
         })),
       });
     }
@@ -385,8 +385,7 @@ function exitDecision(checklist) {
 }
 
 /**
- * `schema` is the migrated database's schema identity, measured by the caller (see qualify-wave2.mjs);
- * `decode` reads canonical golden bytes.
+ * `schema` is the migrated database's schema identity, measured by the caller (see qualify-wave2.mjs).
  */
 export async function buildWave2Manifest({
   root,
@@ -394,7 +393,6 @@ export async function buildWave2Manifest({
   wave2Directory,
   execution,
   schema,
-  decode,
 }) {
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   const candidate = {
@@ -409,7 +407,7 @@ export async function buildWave2Manifest({
   const tests = [];
   for (const [name, command] of RECEIPTS)
     tests.push(await receipt(qualificationDirectory, name, command, candidate));
-  const goldens = await scenarios(root, decode);
+  const goldens = await scenarios(root);
   const reportBytes = wave2Directory
     ? await readFile(path.join(wave2Directory, TEST_DB_REPORT)).catch((error) => {
         if (error.code === "ENOENT") return undefined;
