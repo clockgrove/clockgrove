@@ -69,7 +69,11 @@ function runSuite(pass) {
     {
       cwd: SIMULATOR,
       stdio: "inherit",
-      env: { ...process.env, CLOCKGROVE_CONFORMANCE_WORLDS: WORLDS },
+      env: {
+        ...process.env,
+        CLOCKGROVE_CONFORMANCE_WORLDS: WORLDS,
+        CLOCKGROVE_CONFORMANCE_EVERY_SCENARIO: "1",
+      },
     },
   );
   let results;
