@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import {
   ArtifactTombstonedError,
   type IngestionPorts,
-  ingestionSystemAuthorization,
   type IngestionTransition,
   type IngestionWorkflowEnvelope,
+  ingestionSystemAuthorization,
 } from "@clockgrove/application";
 import {
   decodeOpaqueId,
