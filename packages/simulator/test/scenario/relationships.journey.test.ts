@@ -7,7 +7,6 @@ import {
 } from "@clockgrove/kernel";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { compareWithReference } from "../../cli/reference.js";
 import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
 import { createSimulatorPackPorts, runScenario } from "../../src/index.js";
 import { type LoadedPack, loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
@@ -55,8 +54,8 @@ const step = (key: string): Rec => {
   if (found === undefined) throw new Error(`familiar-neighbour has no step ${key}`);
   return found;
 };
-// The shortest span of familiar-neighbour that shows a claim, run in-process. Only the decay claim
-// runs the whole scenario, two decay intervals included, and matches it with the reference.
+// The shortest span of familiar-neighbour that shows a claim, run in-process. The whole scenario,
+// two decay intervals included, is matched with its reference by the conformance suite.
 const runSpan = (steps: Rec[]) =>
   runScenario(
     { artifact, source: pack.source, scenario: { ...familiarNeighbour, assertions: [], steps } },
@@ -77,16 +76,18 @@ beforeAll(async () => {
   familiarNeighbour = decodeResource(file.bytes, "familiar-neighbour.json") as Rec;
 }, 60_000);
 
-/** The whole familiar-neighbour output, decoded, after checking it is the one its reference records. */
-async function wholeScenario(): Promise<Rec> {
-  const result = await runScenario(
-    { artifact, source: pack.source, scenario: familiarNeighbour },
-    ports,
+/**
+ * familiar-neighbour through the companion's first decays: every step, the last advance stopped at
+ * `DECAY_SPAN_END`, an hour after both of its edges toward the dependent first decay (the whole
+ * scenario, two decay intervals included, is matched with its reference by the conformance suite).
+ */
+const DECAY_SPAN_END = 9_340_000_000n;
+async function throughFirstDecay(): Promise<Rec> {
+  const steps = (familiarNeighbour.steps as Rec[]).map((entry, index, all) =>
+    index === all.length - 1 ? { ...entry, to: DECAY_SPAN_END } : entry,
   );
+  const result = await runSpan(steps);
   if (!result.ok) throw new Error(`familiar-neighbour refused: ${JSON.stringify(result.error)}`);
-  const reference = pack.goldens.find((entry) => entry.name === "familiar-neighbour");
-  if (reference === undefined) throw new Error("the familiar-neighbour reference is missing");
-  expect(compareWithReference(reference.bytes, result.value.bytes)).toEqual({ match: true });
   const decoded = decodeCanonicalBytes(result.value.bytes);
   if (!decoded.ok) throw new Error("the familiar-neighbour output does not decode");
   return decoded.value as Rec;
@@ -202,7 +203,7 @@ describe("actors form attributed, asymmetric relationships from their own experi
     // The world state the scenario's output holds just before the companion's first decay: each of its edges
     // toward the dependent, last reinforced by its final sighting of an arrival. Nothing is replayed:
     // the kernel's relationship fold, as the runner calls it, advances only that edge's clock.
-    const run = ((await wholeScenario()).runs as Rec[])[0] as Rec;
+    const run = ((await throughFirstDecay()).runs as Rec[])[0] as Rec;
     const scope = { worldId: run.finalState.worldId, timelineId: run.finalState.timelineId };
     const records = run.cognition.relationships as Rec[];
     const policy = relationshipPolicyOf([
