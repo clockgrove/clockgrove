@@ -93,7 +93,7 @@ export async function checkTestFileLimit(root) {
   );
   assert.deepEqual(
     exceptionListProblems(
-      { limitSeconds: 61, exceptions: ["a", "b", "b", BROWSER_CONFIG] },
+      { limitSeconds: 61, exceptions: ["a", "b", "b", "c", BROWSER_CONFIG] },
       { limitSeconds: 60, exceptions: ["a", "b", BROWSER_CONFIG] },
       { exists: (file) => file !== "b", browserFiles: [BROWSER_CONFIG] },
     ),
@@ -101,6 +101,7 @@ export async function checkTestFileLimit(root) {
       `${LIST}: limitSeconds 61 raises the base's 60`,
       `${LIST}: b does not exist`,
       `${LIST}: b does not exist`,
+      `${LIST}: c is not on the base's list, which can only shrink`,
       `${LIST}: ${BROWSER_CONFIG} is a browser journey`,
       `${LIST}: an entry is listed twice`,
     ],

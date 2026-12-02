@@ -711,10 +711,9 @@ The Chromium journey (`tests/e2e/living-hall.journey.browser.test.mjs`) measures
 with rain and puddles showing, from the adapter's `metrics`. The settled cadence window starts after the
 additional viewer's first render, so its initial shader compilation is accounted for by the separate
 first-render budget. These are local checks on the CI runner. They are
-not a measurement on the supported laptop baseline. The golden yard has one atlas page, so the
-multi-page world in `tests/ci/dev-world.journey.browser.test.mjs` also measures both texture budgets,
-under WebGPU and forced WebGL2: its four pages (17 040 000 B) must all be counted in
-`atlasTextureBytes`.
+not a measurement on the supported laptop baseline. The golden yard has one atlas page, so no
+browser test measures a multi-page world's `atlasTextureBytes`; page indexing and continuation are
+proven at build time (`packages/assets/test/atlas-pages.journey.test.ts`).
 
 Frame time is the unsmoothed interval between animation-frame callbacks, bounded to the latest
 120 samples. It measures visible cadence, not GPU-complete latency. The bake-off's reference

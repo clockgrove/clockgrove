@@ -13,6 +13,16 @@ const root = path.resolve(import.meta.dirname, "..");
 const { limitSeconds, exceptions } = JSON.parse(
   readFileSync(path.join(root, "scripts/test-file-limit.json"), "utf8"),
 );
+// Capture mode is not a test run: scripts/capture-world.mjs and qualify:wave4 (manual dispatch) drive
+// the golden-states journey through its full approval matrix (13 states x 3 viewports x 2 backends
+// with tier captures), which this limit does not bound. Every other run, including nightly
+// Qualification, checks that file like any other. Open question on #578's PR.
+const CAPTURE_MATRIX_FILE = "tests/visual/golden-states.journey.browser.test.mjs";
+const captureRun = [
+  "CLOCKGROVE_CAPTURE_PACK",
+  "CLOCKGROVE_CAPTURE_OUT",
+  "CLOCKGROVE_WAVE4_EVIDENCE",
+].some((name) => process.env[name] !== undefined);
 let started = performance.now();
 
 beforeAll(() => {
@@ -23,6 +33,7 @@ beforeAll(() => {
 afterAll(({}, suite) => {
   const seconds = (performance.now() - started) / 1000;
   const file = path.relative(root, suite.file?.filepath ?? suite.filepath).replaceAll("\\", "/");
+  if (captureRun && file === CAPTURE_MATRIX_FILE) return;
   if (seconds > limitSeconds && !exceptions.includes(file))
     throw new Error(
       `${file} took ${seconds.toFixed(1)} s, over the ${limitSeconds} s per-file limit (docs/runbooks/testing.md)`,
