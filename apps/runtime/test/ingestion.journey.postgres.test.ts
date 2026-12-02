@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 
 import {
+  ArtifactTombstonedError,
   type IngestionPorts,
+  ingestionSystemAuthorization,
   type IngestionTransition,
   type IngestionWorkflowEnvelope,
 } from "@clockgrove/application";
@@ -12,6 +14,7 @@ import {
   OPERATOR_AUTHORITY_MODES,
 } from "@clockgrove/contracts";
 import {
+  ingestionArtifactStore,
   MemoryR2Bucket,
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
@@ -33,7 +36,7 @@ import {
   reconcileOpenIngestion,
   startIngestionWorkflow,
 } from "../src/cloudflare-entry.js";
-import { ingestionPort } from "../src/ingestion.js";
+import { ingestionDeletionPort, ingestionPort } from "../src/ingestion.js";
 import { ingestionWorkflowInstanceId } from "../src/routing.js";
 import { RuntimeWorker } from "../src/worker.js";
 import { observationAuthenticator } from "./living-hall-fixture.js";
@@ -51,13 +54,13 @@ let cluster: Awaited<ReturnType<typeof holdCluster>>;
 let truth: (sql: string) => Promise<string>;
 let worker: RuntimeWorker;
 let keyring: WebCryptoKeyring;
-// Sources over the inline limit spill to the bucket, as with ARTIFACTS_BUCKET in production.
+// Every source is stored in the bucket and erased from it once tombstoned, as in production.
 const bucket = new MemoryR2Bucket();
 let starter: (envelope: IngestionWorkflowEnvelope) => Promise<unknown>;
 let started: IngestionWorkflowEnvelope | undefined;
 const healthy = (client: PostgreSqlClient): IngestionPorts => ({
   store: new PostgreSqlIngestionStore(client),
-  artifacts: new PostgreSqlArtifactStore(client, { keyring, bucket }),
+  artifacts: ingestionArtifactStore(client, { keyring, bucket, eraser: bucket }),
 });
 type Wrap = (ports: IngestionPorts) => IngestionPorts;
 /** The production Workflow class; only its ports are this test's, one connection per step attempt. */
@@ -146,20 +149,22 @@ beforeAll(async () => {
       ),
   });
   starter = realRun;
+  const ports = {
+    withStore: <T>(operation: (store: PostgreSqlIngestionStore) => Promise<T>) =>
+      withClient(environment, (client) => operation(new PostgreSqlIngestionStore(client))),
+    startWorkflow: async (envelope: IngestionWorkflowEnvelope) => {
+      started = envelope;
+      await starter(envelope);
+    },
+    withAudit: <T>(operation: (audit: PostgreSqlInspectorAudit) => Promise<T>) =>
+      withClient(environment, (client) => operation(new PostgreSqlInspectorAudit(client))),
+  };
   worker = new RuntimeWorker(authenticator, {
     getSpace: () => {
       throw new Error("ingestion routes no space owner");
     },
-    ingestion: ingestionPort({
-      withStore: (operation) =>
-        withClient(environment, (client) => operation(new PostgreSqlIngestionStore(client))),
-      startWorkflow: async (envelope) => {
-        started = envelope;
-        await starter(envelope);
-      },
-      withAudit: (operation) =>
-        withClient(environment, (client) => operation(new PostgreSqlInspectorAudit(client))),
-    }),
+    ingestion: ingestionPort(ports),
+    ingestionDeletion: ingestionDeletionPort(ports),
   });
 }, 120_000);
 
@@ -737,6 +742,219 @@ it("restarts an ended instance of an open request, tenant-scoped, and sweeps sta
     reconciled: 0,
     caseFailures: 0,
   });
+}, 60_000);
+
+async function remove(requestId: string, credential = "session-a", scope = SCOPE) {
+  const response = await worker.fetch(
+    new Request("http://local.test/v1/runtime/ingestion/deletions", {
+      method: "POST",
+      headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+      body: JSON.stringify({ version: 1, ...scope, requestId }),
+    }),
+  );
+  return { status: response.status, body: await response.json() };
+}
+const tombstones = (artifactId: string) =>
+  truth(
+    `SELECT count(*)||' '||coalesce(min(principal_id),'-') FROM clockgrove.artifact_tombstones WHERE artifact_id='${artifactId}'`,
+  );
+/** Whether the artifact's sealed object is still in the bucket. */
+const inBucket = async (artifactId: string) =>
+  bucket.objects.has(
+    await truth(
+      `SELECT storage_key FROM clockgrove.artifact_references WHERE artifact_id='${artifactId}'`,
+    ),
+  );
+/** Reads an artifact as the request's world system principal through the store. */
+const readArtifact = async (requestId: string, artifactId: string) => {
+  const partitionId = await truth(
+    `SELECT partition_id FROM clockgrove.ingestion_requests WHERE request_id='${requestId}'`,
+  );
+  const envelope = {
+    ...SCOPE,
+    privacyClass: "conversation",
+  } as unknown as IngestionWorkflowEnvelope;
+  return withClient(cluster.fixture.environment, (client) =>
+    new PostgreSqlArtifactStore(client, { keyring, bucket }).get(
+      ingestionSystemAuthorization(envelope),
+      { ...SCOPE, partitionId, artifactId } as never,
+    ),
+  );
+};
+const ENDED = (end: string) => `${AVAILABLE_EVENTS},5 ${end} ${SYSTEM} committed allow`;
+
+it("deletes a requester's source: every request citing its artifact ends deleted, the artifact is tombstoned and its bytes erased", async () => {
+  const text = "mu source";
+  const base = artifactIdOf(text);
+  const first = requestIdOf(text, "mu-1");
+  const second = requestIdOf(text, "mu-2");
+  await post(body(text, "mu-1"));
+  await post(body(text, "mu-2"));
+  expect([await row(first), await row(second)]).toEqual([
+    `available - - ${base}`,
+    `available - - ${base}`,
+  ]);
+  expect(await inBucket(base)).toBe(true);
+  // Another principal's request in the caller's own scope is not found.
+  const foreign = `ingestion:${sha("foreign")}`;
+  await truth(
+    `INSERT INTO clockgrove.ingestion_requests (tenant_id, world_id, timeline_id, space_id,
+       partition_id, request_id, principal_id, source_sha256, media_type, byte_length, privacy_class,
+       authority_mode, target_space_ids, retention, refresh, client_request_key, request_hash, state,
+       staged_source, command_id, authority_decision_id)
+     SELECT tenant_id, world_id, timeline_id, space_id, partition_id, '${foreign}', 'principal-other',
+       encode(sha256('\\x6361'::bytea), 'hex'), media_type, 2, privacy_class, authority_mode,
+       target_space_ids, retention, refresh, 'foreign', request_hash, 'requested', '\\x6361'::bytea, command_id,
+       authority_decision_id
+       FROM clockgrove.ingestion_requests WHERE request_id = '${requestIdOf("theta", "theta")}'`,
+  );
+  const before = await rows();
+  const notFound = { status: 404, body: { error: "ingestion_request_not_found" } };
+  expect(await remove(foreign)).toEqual(notFound);
+  expect(await remove(`ingestion:${sha("unknown")}`)).toEqual(notFound);
+  // A scope the caller holds no ingest grant in (an unknown space, another tenant), and a principal
+  // without the grant, are refused before anything is read.
+  const refused = { status: 403, body: { error: "authorization_refused" } };
+  expect(await remove(first, "session-a", { ...SCOPE, spaceId: "space-unknown" })).toEqual(refused);
+  const tenantB = {
+    tenantId: "tenant-b",
+    worldId: "world-b",
+    timelineId: "timeline-b",
+    spaceId: "space-b",
+  };
+  expect(await remove(first, "session-a", tenantB)).toEqual(refused);
+  expect(await remove(first, "session-b", tenantB)).toEqual(refused);
+  expect(await remove(first, "session-b")).toEqual(refused);
+  expect(await remove(requestIdOf("gamma grant", "grant"))).toEqual({
+    status: 409,
+    body: { error: "ingestion_request_not_deletable" },
+  });
+  expect(await rows()).toBe(before);
+
+  const deletes = bucket.deletes;
+  expect(await remove(first)).toEqual({
+    status: 202,
+    body: { requestId: first, state: "available" },
+  });
+  expect([await row(first), await row(second)]).toEqual([
+    `deleted - - ${base}`,
+    `deleted - - ${base}`,
+  ]);
+  expect([await events(first), await events(second)]).toEqual([ENDED("deleted"), ENDED("deleted")]);
+  // The deletion order's receipt is the requester's, the move's the system principal's.
+  expect([await receipts(first), await receipts(second)]).toEqual(["6", "5"]);
+  expect(
+    await truth(
+      `SELECT principal_id FROM clockgrove.ingestion_deletions WHERE request_id='${first}'`,
+    ),
+  ).toBe("principal-a");
+  expect(await tombstones(base)).toBe(`1 ${SYSTEM}`);
+  // History and hash stay; the bytes are gone and the store refuses to read them.
+  expect(await artifact(base)).toBe("1 aes-256-gcm-v1");
+  expect(
+    await truth(
+      `SELECT DISTINCT source_sha256 FROM clockgrove.ingestion_requests WHERE request_id IN ('${first}','${second}')`,
+    ),
+  ).toBe(sha(text));
+  expect(await inBucket(base)).toBe(false);
+  expect(bucket.deletes).toBe(deletes + 1);
+  await expect(readArtifact(first, base)).rejects.toBeInstanceOf(ArtifactTombstonedError);
+  // A repeat answers the current state and writes nothing.
+  const after = await rows();
+  expect(await remove(first)).toEqual({
+    status: 202,
+    body: { requestId: first, state: "deleted" },
+  });
+  expect(await remove(second)).toEqual({
+    status: 409,
+    body: { error: "ingestion_request_not_deletable" },
+  });
+  expect(await rows()).toBe(after);
+  expect(await tombstones(base)).toBe(`1 ${SYSTEM}`);
+  // The same bytes and scope again are stored as the artifact's next generation.
+  const again = requestIdOf(text, "mu-3");
+  await post(body(text, "mu-3"));
+  expect(await row(again)).toBe(`available - - ${base}:2`);
+  expect(await inBucket(`${base}:2`)).toBe(true);
+  expect(Buffer.from((await readArtifact(again, `${base}:2`)).bytes).toString()).toBe(text);
+}, 60_000);
+
+it("supersedes an older source under the same key, and retires an ephemeral source after 30 days", async () => {
+  const supersede = { refresh: "supersede" };
+  const older = requestIdOf("nu one", "nu");
+  const newer = requestIdOf("nu two", "nu");
+  await post(body("nu one", "nu", supersede));
+  expect(await row(older)).toBe(`available - - ${artifactIdOf("nu one")}`);
+  await post(body("nu two", "nu", supersede));
+  expect(await row(older)).toBe(`superseded - - ${artifactIdOf("nu one")}`);
+  expect(await events(older)).toBe(ENDED("superseded"));
+  expect(await tombstones(artifactIdOf("nu one"))).toBe(`1 ${SYSTEM}`);
+  expect(await inBucket(artifactIdOf("nu one"))).toBe(false);
+  expect(await row(newer)).toBe(`available - - ${artifactIdOf("nu two")}`);
+  expect(await events(newer)).toBe(AVAILABLE_EVENTS);
+  expect(await tombstones(artifactIdOf("nu two"))).toBe("0 -");
+
+  const ephemeral = requestIdOf("xi", "xi");
+  await post(body("xi", "xi", { retention: "ephemeral" }));
+  const envelope = started!;
+  // Not yet due: a run settles nothing.
+  expect(await run(envelope)).toBe("available");
+  expect(await events(ephemeral)).toBe(AVAILABLE_EVENTS);
+  await truth(
+    `SET session_replication_role = replica; UPDATE clockgrove.ingestion_requests SET updated_at = updated_at - interval '31 days' WHERE request_id = '${ephemeral}'`,
+  );
+  expect(await run(envelope)).toBe("retired");
+  expect(await row(ephemeral)).toBe(`retired - - ${artifactIdOf("xi")}`);
+  expect(await events(ephemeral)).toBe(ENDED("retired"));
+  expect(await receipts(ephemeral)).toBe("5");
+  expect(await tombstones(artifactIdOf("xi"))).toBe(`1 ${SYSTEM}`);
+  expect(await inBucket(artifactIdOf("xi"))).toBe(false);
+  // A rerun of the ended request writes nothing more.
+  const after = await rows();
+  expect(await run(envelope)).toBe("retired");
+  expect(await rows()).toBe(after);
+}, 60_000);
+
+it("settles a deletion whose erase crashes, and a restart erases the bytes without a second event or tombstone", async () => {
+  const text = "omicron";
+  const id = requestIdOf(text, "omicron");
+  await post(body(text, "omicron"));
+  let erases = 0;
+  const eraseDown: Wrap = (ports) => ({
+    ...ports,
+    artifacts: new Proxy(ports.artifacts, {
+      get: (target, name) =>
+        name === "erase"
+          ? async () => {
+              erases += 1;
+              throw new Error("bucket down");
+            }
+          : (Reflect.get(target, name) as (...args: unknown[]) => unknown).bind(target),
+    }),
+  });
+  starter = async () => undefined;
+  try {
+    expect(await remove(id)).toEqual({ status: 202, body: { requestId: id, state: "available" } });
+  } finally {
+    starter = realRun;
+  }
+  const envelope = started!;
+  expect(await row(id)).toBe(`available - - ${artifactIdOf(text)}`);
+  await expect(run(envelope, eraseDown)).rejects.toThrow("bucket down");
+  expect(erases).toBe(4);
+  expect(await row(id)).toBe(`deleted - - ${artifactIdOf(text)}`);
+  expect(await tombstones(artifactIdOf(text))).toBe(`1 ${SYSTEM}`);
+  expect(await inBucket(artifactIdOf(text))).toBe(true);
+  await expect(readArtifact(id, artifactIdOf(text))).rejects.toBeInstanceOf(
+    ArtifactTombstonedError,
+  );
+  const before = await rows();
+  expect(await run(envelope)).toBe("deleted");
+  expect(await inBucket(artifactIdOf(text))).toBe(false);
+  expect(await rows()).toBe(before);
+  expect(await events(id)).toBe(ENDED("deleted"));
+  expect(await receipts(id)).toBe("6");
+  expect(await tombstones(artifactIdOf(text))).toBe(`1 ${SYSTEM}`);
 }, 60_000);
 
 it("refuses a request with 429 once the world holds 1,000 open or live requests, writing nothing", async () => {
