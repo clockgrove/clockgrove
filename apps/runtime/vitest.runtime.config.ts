@@ -4,15 +4,9 @@ import { configDefaults, defineConfig } from "vitest/config";
 // `pnpm test:db` runs the PostgreSQL files that scripts/database/test.mjs names, through this
 // config. A bare `pnpm test:runtime` leaves exactly those files to it, so no file runs twice and a
 // file test:db does not name still runs here. A run that names its files (test:db, the recovery
-// journeys) excludes nothing. Every file owns its disposable PostgreSQL cluster (and a native
-// journey its own workerd), so files run in parallel: a named run with Vitest's default workers,
-// the bare run with BARE_RUN_WORKERS. Quality's test:runtime shards name the bare run's files with
-// --no-file-parallelism and run them serially (scripts/ci/runtime-shards.mjs).
-// Decision (issue #580): two workers for the bare run. Run serially it took about 35 minutes on
-// the 4-vCPU QUALITY_RUNNER class (the four shards' steps in Quality run 46778408884: 491, 484, 536
-// and 613 s), past its 30-minute evidence limit, and Qualification runs it twice (before and after
-// disposal). Two leave two vCPUs for the workerd, PostgreSQL and child processes each file starts.
-const BARE_RUN_WORKERS = 2;
+// journeys) excludes nothing. Such a run also runs its files in parallel: each file owns its
+// disposable PostgreSQL cluster. Quality's test:runtime shards name the bare run's files with
+// --no-file-parallelism, so they keep its serial order (scripts/ci/runtime-shards.mjs).
 const databaseOwned = [
   ...readFileSync(new URL("../../scripts/database/test.mjs", import.meta.url), "utf8").matchAll(
     /"apps\/runtime\/(test\/[\w.-]+\.postgres\.test\.ts)"/gu,
@@ -44,7 +38,6 @@ export default defineConfig({
       "test/**/*.long-run.test.ts",
       ...(namesFiles ? [] : databaseOwned),
     ],
-    fileParallelism: true,
-    ...(namesFiles ? {} : { maxWorkers: BARE_RUN_WORKERS }),
+    fileParallelism: namesFiles,
   },
 });
