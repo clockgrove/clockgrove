@@ -1,5 +1,5 @@
 {
-  "source": "docs/waves/clockgrove-wave-4-visual-projection-web-client-implementation-plan.md \u00a715.2, \u00a716",
+  "source": "docs/waves/clockgrove-wave-4-visual-projection-web-client-implementation-plan.md §15.2, §16",
   "scenarios": [
     {
       "id": "S1",
@@ -8,16 +8,16 @@
       "coverage": "full",
       "evidence": [
         {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
-        },
-        {
           "file": "apps/web/test/stream-convergence.journey.contract.test.ts",
           "test": "commits before notification and fences retired transport work"
+        },
+        {
+          "file": "apps/web/test/recorded-scene.journey.contract.test.ts",
+          "test": "converges on recorded runtime frames and recovers its state after a reconnect"
+        },
+        {
+          "file": "apps/runtime/test/scene-delivery.postgres.test.ts",
+          "test": "native recoverable bounded scene delivery recovers from Journal and fences acknowledgement, pressure and audience changes"
         }
       ]
     },
@@ -27,14 +27,6 @@
       "scenario": "one observer has relationship-private access and the other does not",
       "coverage": "full",
       "evidence": [
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
-        },
         {
           "file": "apps/runtime/test/scene-delivery.postgres.test.ts",
           "test": "native recoverable bounded scene delivery recovers from Journal and fences acknowledgement, pressure and audience changes"
@@ -80,31 +72,28 @@
           "test": "native authenticated hibernatable scene admission gates every upgrade and exposes only safe operational metadata"
         },
         {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
+          "file": "apps/web/test/recorded-scene.journey.contract.test.ts",
+          "test": "converges on recorded runtime frames and recovers its state after a reconnect"
         }
       ],
-      "deviation": "Local browser offline/online and session expiry are covered; hosted hibernation, restart and deploy remain pending on issue 3."
+      "deviation": "Socket loss and resume from the acknowledged revision, owner restart and session expiry are covered locally (runtime from Node, client on recorded runtime frames); hosted hibernation, restart and deploy remain pending on issue 3."
     },
     {
       "id": "S5",
       "section": "15.2",
       "scenario": "world pauses/resumes/speeds up",
-      "coverage": "full",
+      "coverage": "partial",
       "evidence": [
         {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
+          "file": "apps/runtime/test/timeline-clock.postgres.test.ts",
+          "test": "journal-backed native timeline clock commits controls, fences work and reconstructs policy"
         },
         {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
+          "file": "apps/runtime/test/scene-delivery.postgres.test.ts",
+          "test": "native recoverable bounded scene delivery recovers from Journal and fences acknowledgement, pressure and audience changes"
         }
-      ]
+      ],
+      "deviation": "Clock controls commit and reach observers as set_clock patches; the clock HUD's text is not checked: the shell's own screen is a consuming app's browser journey (owner decision 2026-12-01); the living-hall journey that drove it is deleted (issue 595)."
     },
     {
       "id": "S6",
@@ -112,14 +101,6 @@
       "scenario": "rain begins, puddles update, Keeper moves, event feed records, Why explains",
       "coverage": "full",
       "evidence": [
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
-        },
         {
           "file": "apps/runtime/test/interaction-card.journey.postgres.test.ts",
           "test": "explains why Keeper sought shelter from authorized deterministic evidence and receipts every interaction intent"
@@ -147,14 +128,6 @@
         {
           "file": "tests/accessibility/text-path.journey.browser.test.mjs",
           "test": "completes every Wave 4 journey without the canvas"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
         }
       ]
     },
@@ -164,14 +137,6 @@
       "scenario": "scene asset missing/corrupt/version mismatch",
       "coverage": "full",
       "evidence": [
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
-        },
         {
           "file": "tests/visual/golden-states.journey.browser.test.mjs",
           "test": "captures the Wave 4 golden states at each visual matrix viewport (webgpu)"
@@ -202,17 +167,14 @@
       "id": "S11",
       "section": "15.2",
       "scenario": "projection/client/asset incompatibility with explicit refresh or text fallback",
-      "coverage": "full",
+      "coverage": "partial",
       "evidence": [
         {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
+          "file": "apps/web/test/stream-convergence.journey.contract.test.ts",
+          "test": "waits out an older server with delay-capped reconnects and fails a newer one at once"
         }
-      ]
+      ],
+      "deviation": "A newer scene protocol version fails the client at once; the unsupported-version screen and its Refresh are not checked: the shell's own screen is a consuming app's browser journey (owner decision 2026-12-01); the living-hall journey that drove it is deleted (issue 595)."
     },
     {
       "id": "S12",
@@ -221,12 +183,12 @@
       "coverage": "full",
       "evidence": [
         {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
+          "file": "apps/web/test/recorded-scene.journey.contract.test.ts",
+          "test": "arrives through every milestone, never scene_ready before assets, and reports the text path"
         },
         {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
+          "file": "packages/contracts/test/scene-arrival.test.ts",
+          "test": "preserves resumable arrival, terminal semantic fallback and authorized viewing contracts"
         }
       ]
     },
@@ -239,14 +201,6 @@
         {
           "file": "apps/runtime/test/viewed-space.journey.postgres.test.ts",
           "test": "changes the viewed space and follows a selected actor with one of five dispositions, without changing any world fact"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
         }
       ]
     },
@@ -291,16 +245,12 @@
       "coverage": "full",
       "evidence": [
         {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
-        },
-        {
           "file": "apps/web/test/stream-convergence.journey.contract.test.ts",
           "test": "commits before notification and fences retired transport work"
+        },
+        {
+          "file": "apps/web/test/recorded-scene.journey.contract.test.ts",
+          "test": "converges on recorded runtime frames and recovers its state after a reconnect"
         }
       ]
     },
@@ -349,14 +299,6 @@
         {
           "file": "apps/web/test/query-state.journey.contract.test.ts",
           "test": "retires scope and credential lifetimes, refusal and sign-out without late interference"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
         }
       ]
     },
@@ -366,14 +308,6 @@
       "scenario": "audience/grant change",
       "coverage": "full",
       "evidence": [
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
-        },
         {
           "file": "apps/runtime/test/scene-delivery.postgres.test.ts",
           "test": "native recoverable bounded scene delivery recovers from Journal and fences acknowledgement, pressure and audience changes"
@@ -428,7 +362,7 @@
       "scenario": "corrupt cached metadata",
       "coverage": "not_applicable",
       "evidence": [],
-      "reason": "The web client keeps no persistent metadata cache (owner decision 2026-11-07, plan \u00a716 amendment); a later wave that adds one owns this test."
+      "reason": "The web client keeps no persistent metadata cache (owner decision 2026-11-07, plan §16 amendment); a later wave that adds one owns this test."
     },
     {
       "id": "F10",
@@ -436,14 +370,6 @@
       "scenario": "asset 404/hash failure",
       "coverage": "full",
       "evidence": [
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
-        },
         {
           "file": "tests/visual/golden-states.journey.browser.test.mjs",
           "test": "captures the Wave 4 golden states at each visual matrix viewport (webgpu)"
@@ -462,17 +388,9 @@
       "id": "F11",
       "section": "16",
       "scenario": "React error boundary",
-      "coverage": "full",
-      "evidence": [
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
-        }
-      ]
+      "coverage": "gap",
+      "evidence": [],
+      "deviation": "The React error boundary's screen and Reload are not checked: the shell's own screen is a consuming app's browser journey (owner decision 2026-12-01); the living-hall journey that drove it is deleted (issue 595). Every world write is an authorized command, so a browser error cannot change world facts."
     },
     {
       "id": "F12",
@@ -481,12 +399,12 @@
       "coverage": "full",
       "evidence": [
         {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
+          "file": "tests/ci/renderer-content.journey.browser.test.mjs",
+          "test": "world content shares the product look, content lights and shadows, and contains failures (webgl2)"
         },
         {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
+          "file": "apps/web/test/recorded-scene.journey.contract.test.ts",
+          "test": "arrives through every milestone, never scene_ready before assets, and reports the text path"
         }
       ]
     },
@@ -499,14 +417,6 @@
         {
           "file": "apps/runtime/test/observer-authority.postgres.test.ts",
           "test": "separates observation, inspection and mutation at HTTP boundaries"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
         }
       ]
     },
@@ -517,12 +427,12 @@
       "coverage": "full",
       "evidence": [
         {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
+          "file": "apps/web/test/query-state.journey.contract.test.ts",
+          "test": "retires scope and credential lifetimes, refusal and sign-out without late interference"
         },
         {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
+          "file": "apps/runtime/test/scene-delivery.postgres.test.ts",
+          "test": "native recoverable bounded scene delivery recovers from Journal and fences acknowledgement, pressure and audience changes"
         }
       ]
     },
@@ -535,14 +445,6 @@
         {
           "file": "apps/web/test/scene-adapter.journey.contract.test.ts",
           "test": "observes socket revisions, recovers gaps and supplies renderer-neutral 3D selection"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
         }
       ]
     },
@@ -553,20 +455,16 @@
       "coverage": "full",
       "evidence": [
         {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
-        },
-        {
           "file": "tests/visual/golden-states.journey.browser.test.mjs",
           "test": "captures the Wave 4 golden states at each visual matrix viewport (webgpu)"
         },
         {
           "file": "tests/visual/golden-states.journey.browser.test.mjs",
           "test": "captures the Wave 4 golden states at each visual matrix viewport (webgl2)"
+        },
+        {
+          "file": "apps/web/test/recorded-scene.journey.contract.test.ts",
+          "test": "converges on recorded runtime frames and recovers its state after a reconnect"
         }
       ]
     },
@@ -577,16 +475,20 @@
       "coverage": "partial",
       "evidence": [
         {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
-        },
-        {
           "file": "apps/web/test/scene-adapter.journey.contract.test.ts",
           "test": "observes socket revisions, recovers gaps and supplies renderer-neutral 3D selection"
+        },
+        {
+          "file": "tests/ci/renderer-content.journey.browser.test.mjs",
+          "test": "world content shares the product look, content lights and shadows, and contains failures (webgpu)"
+        },
+        {
+          "file": "tests/ci/renderer-content.journey.browser.test.mjs",
+          "test": "world content shares the product look, content lights and shadows, and contains failures (webgl2)"
+        },
+        {
+          "file": "apps/web/test/recorded-scene.journey.contract.test.ts",
+          "test": "arrives through every milestone, never scene_ready before assets, and reports the text path"
         }
       ],
       "deviation": "WebGL2 loses the canvas through the real WEBGL_lose_context; the WebGPU run calls the renderer's onDeviceLost callback directly, because a page has no standard way to lose a WebGPU device other than GPUDevice.destroy(), and Three ignores a destroyed device's loss. The path from a real WebGPU device loss to that callback is not exercised."
@@ -597,14 +499,6 @@
       "scenario": "browser errors do not corrupt or mutate the world",
       "coverage": "full",
       "evidence": [
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgpu)"
-        },
-        {
-          "file": "tests/e2e/living-hall.journey.browser.test.mjs",
-          "test": "observes native authorized socket updates and recovery in Chromium (webgl2)"
-        },
         {
           "file": "apps/runtime/test/viewed-space.journey.postgres.test.ts",
           "test": "changes the viewed space and follows a selected actor with one of five dispositions, without changing any world fact"

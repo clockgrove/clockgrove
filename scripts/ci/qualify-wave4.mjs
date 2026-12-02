@@ -34,12 +34,20 @@ const SUITES = [
     name: "test:realtime",
     browser: false,
     files: [
-      /^apps\/runtime\/test\/(scene-admission|scene-delivery|observer-authority)\.postgres|^apps\/runtime\/test\/(viewed-space|interaction-card)\.journey/u,
+      /^apps\/runtime\/test\/(scene-admission|scene-delivery|timeline-clock|observer-authority)\.postgres|^apps\/runtime\/test\/(viewed-space|interaction-card)\.journey/u,
     ],
   },
-  { name: "test:web", browser: false, files: [/^apps\/web\/test\/.*(convergence|query-state)/u] },
+  {
+    name: "test:web",
+    browser: false,
+    files: [/^apps\/web\/test\/.*(convergence|query-state|recorded-scene)/u],
+  },
   { name: "test:scene", browser: false, files: [/^apps\/web\/test\/(scene-adapter|boundaries)/u] },
-  { name: "test:e2e", browser: true, files: [/^tests\/e2e\//u] },
+  {
+    name: "test:e2e",
+    browser: true,
+    files: [/^tests\/e2e\/|^tests\/ci\/renderer-content\.journey/u],
+  },
   { name: "test:visual", browser: true, files: [/^tests\/visual\//u] },
   { name: "test:a11y", browser: true, files: [/^tests\/accessibility\//u] },
   { name: "test:realtime:load", browser: true, files: [/^tests\/load\/realtime\//u] },

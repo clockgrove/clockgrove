@@ -38,16 +38,5 @@
       ],
       "evidence": null
     }
-  ],
-  "localBrowser": {
-    "environment": "local-shell-workerd-postgresql",
-    "world": "fixture/reference",
-    "source": "tests/e2e/living-hall.journey.browser.test.mjs",
-    "backends": [
-      "webgpu",
-      "webgl2"
-    ],
-    "scenarioMatrix": "scripts/ci/qualify-wave4-scenarios.json",
-    "hostedQualification": false
-  }
+  ]
 }

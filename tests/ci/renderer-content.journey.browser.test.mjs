@@ -541,6 +541,121 @@ it.each(["webgpu", "webgl2"])(
     const compressedPixel = await sample(184);
     expect(compressedPixel[0]).toBeGreaterThan(compressedPixel[1]);
     expect(compressedPixel[0]).toBeGreaterThan(compressedPixel[2]);
+    // Scene budgets (plan §9.3) on this backend. The frame ring holds the latest 120 intervals; the
+    // page first draws 120 frames past the readbacks above, which block its main thread.
+    const { budgets } = JSON.parse(
+      await readFile(path.join(root, "apps/web/scene-budgets.json"), "utf8"),
+    );
+    const runtime = await page.evaluate(async () => {
+      const f = globalThis.fixtureRenderer;
+      const metrics = f.adapter.metrics;
+      for (let frame = 0; frame < 120; frame++) await new Promise(requestAnimationFrame);
+      const frames = [...metrics.frameMs].sort((a, b) => a - b);
+      // Each move is a patch on the drawn scope, so its draw is what patchMs measures; a rebuild
+      // would release the drawn body and leave patchMs at 0.
+      const body = f.adapter.drawn.get("object-fixture").body;
+      const patchDraws = [];
+      for (let move = 0; move < 9; move++) {
+        metrics.patchMs = 0;
+        f.moveMarker(0.5 + move / 10, 0.5);
+        patchDraws.push(metrics.patchMs);
+      }
+      return {
+        drawn: [frames.length, f.snapshot.entities.length, f.adapter.drawn.size],
+        patched: f.adapter.drawn.get("object-fixture").body === body,
+        patchDraws,
+        measured: {
+          firstSceneRenderMs: metrics.firstRenderMs,
+          frameTimeMs: frames[Math.floor(frames.length * 0.95)],
+          textureBytes: metrics.textureBytes,
+          entityCount: metrics.entityCount,
+          patchApplicationMs: [...patchDraws].sort((a, b) => a - b)[4],
+        },
+      };
+    });
+    const { measured, patchDraws } = runtime;
+    // The snapshot's whole map is drawn and counted, and the moves kept the drawn body. This page
+    // loads no atlas (neutral shell), so atlasTextureBytes is not measured here.
+    expect([...runtime.drawn, runtime.patched]).toEqual([
+      120,
+      measured.entityCount,
+      measured.entityCount,
+      true,
+    ]);
+    for (const [name, value] of Object.entries(measured))
+      expect(
+        [name, value <= budgets[name].limit],
+        name === "patchApplicationMs"
+          ? `patchApplicationMs median of ${JSON.stringify(patchDraws)}`
+          : `${name} ${value}`,
+      ).toEqual([name, true]);
+    // Context loss: the page releases the renderer as the shell does, and its retry rebuilds it
+    // from the retained snapshot on a new canvas.
+    const released = () =>
+      page.evaluate(() => {
+        const parent = document.querySelector("#scene");
+        parent.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+        globalThis.dispatchEvent(new Event("scroll"));
+        return [
+          parent.querySelectorAll("canvas").length,
+          parent.contains(globalThis.lostCanvas),
+          globalThis.boundsReads > 0,
+        ];
+      });
+    const retained = await page.evaluate(() => {
+      const adapter = globalThis.fixtureRenderer.adapter;
+      globalThis.lostAdapter = adapter;
+      globalThis.lostCanvas = adapter.renderer.domElement;
+      globalThis.boundsReads = 0;
+      const update = adapter.refreshBounds.bind(adapter);
+      adapter.refreshBounds = () => {
+        globalThis.boundsReads += 1;
+        update();
+      };
+      return String(globalThis.fixtureRenderer.snapshot.revision);
+    });
+    expect(await released()).toEqual([1, true, true]);
+    await page.evaluate(() => {
+      globalThis.boundsReads = 0;
+      const adapter = globalThis.lostAdapter;
+      // Three ignores device.destroy(), so WebGPU loss is injected through its notification.
+      if (adapter.backend === "webgpu")
+        adapter.renderer.onDeviceLost({
+          api: "WebGPU",
+          message: "injected device loss",
+          reason: "unknown",
+          originalEvent: null,
+        });
+      else adapter.renderer.getContext().getExtension("WEBGL_lose_context").loseContext();
+    });
+    await expect
+      .poll(() => page.evaluate(() => globalThis.fixtureRenderer.unavailable))
+      .toEqual(["renderer_unavailable"]);
+    const lost = await page.evaluate(() => [
+      document.querySelector("#status").textContent,
+      globalThis.fixtureRenderer.reports.filter(({ category }) => category === "context_lost"),
+    ]);
+    expect([...lost, await released()]).toEqual([
+      "Canvas unavailable",
+      [{ name: "client_errors", category: "context_lost", value: 1 }],
+      [0, false, false],
+    ]);
+    await page.evaluate(() => globalThis.fixtureRenderer.retry());
+    // The new renderer's ready callback loads the retained snapshot; drawing is proven above, so
+    // this waits for the load rather than a second shader compilation.
+    await page.waitForFunction(() => globalThis.fixtureRenderer.adapter.projection !== undefined);
+    expect(
+      await page.evaluate(() => {
+        const adapter = globalThis.fixtureRenderer.adapter;
+        const canvases = document.querySelectorAll("#scene canvas");
+        return [
+          canvases.length,
+          canvases[0] !== globalThis.lostCanvas && canvases[0] === adapter.renderer.domElement,
+          adapter.backend,
+          String(adapter.projection.revision),
+        ];
+      }),
+    ).toEqual([1, true, backend, retained]);
     await page.close();
   },
   120_000,

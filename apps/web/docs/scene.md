@@ -699,21 +699,25 @@ journey checks the gesture start, the decoded Opus loop points and mute survivin
 | --- | --- | --- |
 | Initial JS (gzip, every built chunk: entry plus scene chunk) | 512 000 B | `tools/scene-budget.mjs` in `pnpm check` |
 | Reviewed asset bytes | 256 KiB | `tools/scene-budget.mjs` in `pnpm check` |
-| Texture memory, apart from atlas pages | 16/64/192 MiB low/medium/high | Chromium journeys |
-| Atlas page texture memory | 32 MiB | Chromium journeys |
-| First scene render | 2 500 ms | Chromium journey |
-| Frame time, 95th percentile | 33.4 ms | Chromium journey |
-| Entity count | 256 | Chromium journey |
-| Patch application | 8 ms | Chromium journey |
-| Reconnect, from observed drop to ready | 3 000 ms | Chromium journey |
+| Texture memory, apart from atlas pages | 16/64/192 MiB low/medium/high | Renderer content journey, golden states |
+| Atlas page texture memory | 32 MiB | Material selection, `apps/web/test/material-delivery.journey.contract.test.ts`; not measured in a browser |
+| First scene render | 2 500 ms | Renderer content journey |
+| Frame time, 95th percentile | 33.4 ms | Renderer content journey |
+| Entity count | 256 | Renderer content journey |
+| Patch application | 8 ms | Renderer content journey |
+| Reconnect, from observed drop to ready | 3 000 ms | Reconnect schedule, `apps/web/test/stream-convergence.journey.contract.test.ts` |
 
-The Chromium journey (`tests/e2e/living-hall.journey.browser.test.mjs`) measures the runtime budgets on the golden yard
-with rain and puddles showing, from the adapter's `metrics`. The settled cadence window starts after the
-additional viewer's first render, so its initial shader compilation is accounted for by the separate
-first-render budget. These are local checks on the CI runner. They are
-not a measurement on the supported laptop baseline. The golden yard has one atlas page, so no
-browser test measures a multi-page world's `atlasTextureBytes`; page indexing and continuation are
-proven at build time (`packages/assets/test/atlas-pages.journey.test.ts`).
+The renderer content journey (`tests/ci/renderer-content.journey.browser.test.mjs`) measures the
+runtime budgets on both backends from the adapter's `metrics`, on its fixture page: the first render,
+the latest 120 frame intervals, texture bytes, the drawn entity count, and the median of
+nine patch draws of a committed snapshot on the same scope. These are local checks on the CI runner.
+They are not a measurement on the supported laptop baseline. Its page loads no atlas, and no
+browser test measures `atlasTextureBytes`: material selection keeps the material pages it chooses within
+the limit (`MATERIAL_DELIVERY_BUDGET`), and page indexing and continuation are proven at build time
+(`packages/assets/test/atlas-pages.journey.test.ts`). The reconnect budget is not measured as
+wall-clock time: it is the client's first reconnect delay plus the join and snapshot; the client's
+reconnect schedule is proven without a browser, and the runtime's resume from the acknowledged revision by
+`apps/runtime/test/scene-delivery.postgres.test.ts`.
 
 Frame time is the unsmoothed interval between animation-frame callbacks, bounded to the latest
 120 samples. It measures visible cadence, not GPU-complete latency. The bake-off's reference

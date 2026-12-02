@@ -18,27 +18,37 @@ const content = params.get("content") === "none" ? undefined : fixtureContent({
   // Decision: cap this fixture-only stress knob at 50ms; 40ms exceeds the product's 33.4ms budget.
   workMs: Math.min(50, Math.max(0, Number(params.get("workMs") ?? 0))),
 });
-const adapter = new ThreeWorldSceneAdapter(parent, () => {
-  snapshot = { ...snapshot, lighting: defaultSceneLighting(snapshot.simulationTime, snapshot.weather, snapshot.effects ?? []) };
-  adapter.loadSnapshot(snapshot);
-  status.textContent = "Scene ready";
-  document.body.dataset.ready = "true";
-}, () => {
-  status.textContent = "Canvas unavailable";
-}, (point) => {
-  reports.push(point);
-  // Match the client measurement ring: retain only the latest 512 observations.
-  if (reports.length > 512) reports.shift();
-  // Issue 273: `?pip` runs the renderer as a flashback's picture-in-picture does, with its limits.
-}, content, params.has("pip") ? FLASHBACK_PIP_LIMITS : undefined);
-
+const unavailable: string[] = [];
+const create = (): ThreeWorldSceneAdapter => {
+  const created: ThreeWorldSceneAdapter = new ThreeWorldSceneAdapter(parent, () => {
+    snapshot = { ...snapshot, lighting: defaultSceneLighting(snapshot.simulationTime, snapshot.weather, snapshot.effects ?? []) };
+    created.loadSnapshot(snapshot);
+    status.textContent = "Scene ready";
+    document.body.dataset.ready = "true";
+  }, (reason) => {
+    // As the shell does (apps/web/src/scene.tsx): release the canvas and keep the snapshot for a retry.
+    created.destroy();
+    unavailable.push(reason);
+    status.textContent = "Canvas unavailable";
+  }, (point) => {
+    reports.push(point);
+    // Match the client measurement ring: retain only the latest 512 observations.
+    if (reports.length > 512) reports.shift();
+    // Issue 273: `?pip` runs the renderer as a flashback's picture-in-picture does, with its limits.
+  }, content, params.has("pip") ? FLASHBACK_PIP_LIMITS : undefined);
+  return created;
+};
 // #266: the page offers selection and writes the text path's line naming who is hidden, as the shell does.
 const occlusion = document.querySelector<HTMLElement>("#occlusion")!;
-if (params.has("occlusion")) adapter.onIntent(({ objectId }) => adapter.setSelection(objectId));
-adapter.onOcclusion((reveal) => {
-  const entity = reveal && snapshot.entities.find((candidate) => candidate.objectId === reveal.objectId);
-  occlusion.textContent = reveal && entity ? occlusionText(entity.presentation.label, reveal.behind) : "";
-});
+const wire = (created: ThreeWorldSceneAdapter) => {
+  if (params.has("occlusion")) created.onIntent(({ objectId }) => created.setSelection(objectId));
+  created.onOcclusion((reveal) => {
+    const entity = reveal && snapshot.entities.find((candidate) => candidate.objectId === reveal.objectId);
+    occlusion.textContent = reveal && entity ? occlusionText(entity.presentation.label, reveal.behind) : "";
+  });
+  return created;
+};
+let adapter = wire(create());
 
 const setEnvironment = (timeMs: bigint | number, rainIntensity: number) => {
   const simulationTime = typeof timeMs === "bigint" ? timeMs : BigInt(Math.round(timeMs));
@@ -49,19 +59,25 @@ const setEnvironment = (timeMs: bigint | number, rainIntensity: number) => {
 };
 const setReducedMotion = (value: boolean) => adapter.setReducedMotion(value);
 const setQuality = (value: QualityTier) => adapter.setQuality(value);
-const internal = adapter as any;
+const internal = () => adapter as any;
 const api = {
-  adapter,
+  get adapter() { return adapter; },
   diagnostics,
   reports,
+  unavailable,
+  /** Build a new renderer on the same parent from the retained snapshot, as the shell's retry does. */
+  retry() {
+    adapter.destroy();
+    adapter = wire(create());
+  },
   get snapshot() { return snapshot; },
   setEnvironment,
   setReducedMotion,
   setQuality,
   setContentLights(enabled: boolean) {
     for (const source of diagnostics.lightSources ?? []) source.intensity = enabled ? 60000 : 0;
-    internal.updateContent(0);
-    internal.dirty = true;
+    internal().updateContent(0);
+    internal().dirty = true;
   },
   /** #266: only the first (key) lamp shines, at `position` in metres; no argument restores all ten. */
   setKeyLamp(position?: [number, number, number]) {
@@ -69,17 +85,17 @@ const api = {
       source.position = (index === 0 && position) || [-4, 2, 8];
       source.intensity = position && index > 0 ? 0 : 60000;
     });
-    internal.updateContent(0);
-    internal.dirty = true;
+    internal().updateContent(0);
+    internal().dirty = true;
   },
   setContentShadows(enabled: boolean) {
     if (diagnostics.shadowCaster) diagnostics.shadowCaster.castShadow = enabled;
-    internal.dirty = true;
+    internal().dirty = true;
   },
   capture() {
-    if (internal.composer) internal.composer.render();
-    else internal.renderer.render(internal.scene, internal.camera);
-    return internal.renderer.domElement.toDataURL("image/png");
+    if (internal().composer) internal().composer.render();
+    else internal().renderer.render(internal().scene, internal().camera);
+    return internal().renderer.domElement.toDataURL("image/png");
   },
   setContentAnchor(x: number, y: number) { diagnostics.setAnchor(x, y); },
   select(objectId?: string) { adapter.setSelection(objectId as any); },
@@ -97,13 +113,13 @@ const api = {
       ? diagnostics.sprite.userData.depthNode
       : null;
     diagnostics.sprite.material.needsUpdate = true;
-    internal.dirty = true;
+    internal().dirty = true;
   },
   setNormalEnabled(enabled: boolean) {
     if (!diagnostics.sprite) return;
     diagnostics.sprite.material.normalMap = enabled ? diagnostics.normalMap : null;
     diagnostics.sprite.material.needsUpdate = true;
-    internal.dirty = true;
+    internal().dirty = true;
   },
   destroy() { adapter.destroy(); },
 };
@@ -130,10 +146,10 @@ const zoom = document.querySelector<HTMLInputElement>("#zoom")!;
 zoom.min = String(worldShell.scene.camera?.minZoom ?? 0.75);
 zoom.max = String(worldShell.scene.camera?.maxZoom ?? 2);
 zoom.oninput = () => {
-  if (!internal.camera) return;
+  if (!internal().camera) return;
   adapter.setCamera({
-    x: internal.camera.position.x,
-    y: -internal.camera.position.y,
+    x: internal().camera.position.x,
+    y: -internal().camera.position.y,
     zoom: Number(zoom.value),
   });
 };
