@@ -5,9 +5,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Quality runs the bare `pnpm test:runtime` as `runtimeShardCount` shards, each on its own runner
-//. A shard names its files and keeps the bare run's serial order (`--no-file-parallelism`):
-// each native owner journey runs workerd, its own PostgreSQL cluster and a child Vitest, and they
-// were never qualified running together on one runner. Files are packed greedily, longest first,
+//. A shard names its files and runs them one at a time (`--no-file-parallelism`): each native
+// owner journey runs workerd, its own PostgreSQL cluster and a child Vitest, and a shard's runner
+// has only its share. The bare run, Qualification's, runs two at a time (issue #580). Files are packed greedily, longest first,
 // by the seconds in runtime-shard-durations.json (a file it does not list counts as their mean), so
 // a stale entry only unbalances the shards. The quality job recomputes the partition and accepts
 // the shard receipts in place of the one test-runtime receipt only when every file the bare run
