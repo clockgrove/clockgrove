@@ -138,6 +138,7 @@ export async function runNativeWorldOwnerProcess(
 ): Promise<void> {
   await withSubprocessDeadline(async () => {
     const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-owner-"));
+    let bundling: ReturnType<typeof ownedSubprocess> | undefined;
     try {
       const config = path.join(owner, "wrangler.json");
       const output = path.join(owner, "bundle");
@@ -150,7 +151,9 @@ export async function runNativeWorldOwnerProcess(
           compatibility_flags: ["nodejs_compat"],
         }),
       );
-      const bundled = await ownedSubprocess(
+      // The Worker bundles while the disposable cluster starts and migrates (issue 580); the
+      // bundle is awaited before the child needs it and before the directory is removed.
+      bundling = ownedSubprocess(
         process.execPath,
         [
           path.join(path.dirname(wranglerPackage), "bin/wrangler.js"),
@@ -171,12 +174,17 @@ export async function runNativeWorldOwnerProcess(
           },
         },
       );
-      expect(bundled.error, bundled.stderr).toBeUndefined();
-      expect(bundled.status, bundled.stderr).toBe(0);
-      const entries = (await readdir(output)).filter((name) => name.endsWith(".js"));
-      expect(entries.length).toBe(1);
-      const entry = entries[0];
-      if (entry === undefined) throw new Error("native bundle entry missing");
+      const bundle = bundling;
+      const bundledEntry = async () => {
+        const bundled = await bundle;
+        expect(bundled.error, bundled.stderr).toBeUndefined();
+        expect(bundled.status, bundled.stderr).toBe(0);
+        const entries = (await readdir(output)).filter((name) => name.endsWith(".js"));
+        expect(entries.length).toBe(1);
+        const entry = entries[0];
+        if (entry === undefined) throw new Error("native bundle entry missing");
+        return entry;
+      };
       await withDisposableDatabase(
         async (fixture: BridgedFixture) => {
           await applyMigrations(fixture.tools, fixture.environment);
@@ -233,6 +241,7 @@ export async function runNativeWorldOwnerProcess(
             fixture,
             "postgres",
           )("CREATE DATABASE clockgrove_pristine TEMPLATE clockgrove");
+          const entry = await bundledEntry();
           // The child must not write the parent's Qualification evidence.
           const { CLOCKGROVE_WAVE2_EVIDENCE: _evidence, ...inherited } = process.env;
           await fixture.withLoopbackTransport(async (port) => {
@@ -291,6 +300,7 @@ export async function runNativeWorldOwnerProcess(
         },
       );
     } finally {
+      await bundling;
       await rm(owner, { recursive: true, force: true });
       await expect(access(owner)).rejects.toMatchObject({ code: "ENOENT" });
     }
@@ -605,10 +615,12 @@ export async function withNativeWorldOwner(
         await stop();
         provisioningFaultsDisabled = false;
         provisioningLaunchDisabled = false;
+        await rm(persistence, { recursive: true, force: true });
+        // workerd boots while the database is restored: a Worker opens no connection until its
+        // first request, which waits for this reset (issue 580).
+        start();
         await cluster("DROP DATABASE clockgrove WITH (FORCE)");
         await cluster("CREATE DATABASE clockgrove TEMPLATE clockgrove_pristine");
-        await rm(persistence, { recursive: true, force: true });
-        start();
       },
       durable: () =>
         sql(
