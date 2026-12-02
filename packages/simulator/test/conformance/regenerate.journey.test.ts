@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
+import { packOutputsDirectory } from "../../cli/reference.js";
 import { REPO_ROOT } from "./pack-source.js";
 
 // Each regeneration runs the fixture pack's conformance (workerd included) once or twice.
@@ -25,7 +26,7 @@ async function snapshot(root: string): Promise<Record<string, string>> {
 it(
   "regenerates a wrong or missing reference in place and leaves worlds unchanged otherwise",
   async () => {
-    const worlds = await mkdtemp(join(tmpdir(), "clockgrove-regenerate-"));
+    const worlds = await realpath(await mkdtemp(join(tmpdir(), "clockgrove-regenerate-")));
     try {
       for (const entry of ["manifest.json", "resources", "scenarios", "goldens"])
         await cp(join(REPO_ROOT, "worlds", "fixture", entry), join(worlds, "fixture", entry), {
@@ -78,6 +79,7 @@ it(
       expect(await snapshot(worlds)).toEqual(broken);
     } finally {
       await rm(worlds, { recursive: true, force: true });
+      await rm(packOutputsDirectory(join(worlds, "fixture")), { recursive: true, force: true });
     }
   },
   RUN_TIMEOUT * 6,

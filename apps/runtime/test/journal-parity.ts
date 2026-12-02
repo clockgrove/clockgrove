@@ -45,6 +45,7 @@ import { runScenario, type ScenarioKernelDriver } from "@clockgrove/simulator";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import {
   KernelEventStream,
+  outputsDirectory,
   parseReference,
   type ReferenceStep,
   referenceSteps,
@@ -789,6 +790,27 @@ async function readProjection(
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
   }
+}
+
+/**
+ * What a reviewer reads when runs fail: each failed check with its detail and, for a committed
+ * scenario, where its full outputs are kept. Journal parity compares hashes only, so it writes no full
+ * output; `pnpm run goldens:regenerate` on the starting commit and on the change keeps both there.
+ */
+export function mismatchReview(runs: readonly RunParity[]): string {
+  return runs
+    .filter((run) => !run.passed)
+    .map((run) => {
+      const failed = run.checks
+        .filter((entry) => !entry.passed)
+        .map((entry) => `${entry.id}${entry.detail === undefined ? "" : ` (${entry.detail})`}`);
+      const outputs =
+        run.reference === "golden"
+          ? `; full outputs: run \`pnpm run goldens:regenerate\` on the starting commit and on this one, then diff the two outputs in ${outputsDirectory(join(REPO_ROOT, "worlds", run.pack), run.scenario)}`
+          : "";
+      return `journal parity ${run.pack}/${run.scenario}:${run.run} against the ${run.reference}: ${failed.join(", ")}${outputs}`;
+    })
+    .join("\n");
 }
 
 /** The failed check IDs of a parity result, for reports and negative controls. */

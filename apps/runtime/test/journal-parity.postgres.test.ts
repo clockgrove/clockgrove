@@ -19,6 +19,7 @@ import {
   admin,
   bundleCheck,
   failedChecks,
+  mismatchReview,
   ParityCluster,
   type RunParity,
 } from "./journal-parity.js";
@@ -89,7 +90,7 @@ describe("Wave 1 scenarios through the Journal match the pure simulator", () => 
         if (scenario === "neutral-conformance") conformance = databases;
         results.push(...runs);
       }
-      expect(failedChecks(results)).toEqual([]);
+      expect(failedChecks(results), mismatchReview(results)).toEqual([]);
       expect(results.map((run) => `${run.scenario}:${run.run}`)).toEqual([
         "neutral-conformance:main",
         "rule-chain:main",

@@ -358,12 +358,21 @@ export const OUTPUTS_ROOT = join(REPO_ROOT, ".scenario-outputs");
  * `<os temp>/clockgrove-scenario-outputs/<directory name>-<path hash>/<scenario>/`.
  */
 export function outputsDirectory(packDirectory: string, scenario: string): string {
+  return join(packOutputsDirectory(packDirectory), scenario);
+}
+
+/**
+ * The directory holding every scenario's `outputsDirectory` for one pack. A caller that makes a
+ * temporary pack removes it with the pack: for a pack outside the checkout it lies in the OS temp
+ * directory, outside the pack's own root.
+ */
+export function packOutputsDirectory(packDirectory: string): string {
   const absolute = resolve(packDirectory);
   const inside = relative(REPO_ROOT, absolute);
   if (inside !== "" && !inside.startsWith("..") && !isAbsolute(inside))
-    return join(OUTPUTS_ROOT, inside, scenario);
+    return join(OUTPUTS_ROOT, inside);
   const key = `${basename(absolute)}-${hex(absolute).slice(0, 12)}`;
-  return join(tmpdir(), "clockgrove-scenario-outputs", key, scenario);
+  return join(tmpdir(), "clockgrove-scenario-outputs", key);
 }
 
 /**

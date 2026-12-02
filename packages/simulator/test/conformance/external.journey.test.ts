@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
+import { packOutputsDirectory } from "../../cli/reference.js";
 import { REPO_ROOT } from "./pack-source.js";
 
 // Two sequential workerd conformance invocations share the existing 240 s per-run bound.
@@ -12,9 +13,9 @@ const RUN_TIMEOUT = 240_000;
 it(
   "checks an external pack from its repository and rejects a changed golden",
   async () => {
-    const root = await mkdtemp(join(tmpdir(), "clockgrove-external-"));
+    const root = await realpath(await mkdtemp(join(tmpdir(), "clockgrove-external-")));
+    const pack = join(root, "worlds", "sample");
     try {
-      const pack = join(root, "worlds", "sample");
       await cp(join(REPO_ROOT, "worlds", "fixture"), pack, { recursive: true });
       const assets = join(root, "assets", "manifests", "fixture-critter");
       await mkdir(assets, { recursive: true });
@@ -106,6 +107,7 @@ it(
       }
     } finally {
       await rm(root, { recursive: true, force: true });
+      await rm(packOutputsDirectory(pack), { recursive: true, force: true });
     }
   },
   RUN_TIMEOUT * 2,

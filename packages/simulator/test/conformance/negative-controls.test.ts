@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { outputsDirectory } from "../../cli/reference.js";
+import { outputsDirectory, packOutputsDirectory } from "../../cli/reference.js";
 import { checkScenarioGoldenLayout } from "./checks.js";
 import { ConformanceFailure } from "./failure.js";
 import { FIXTURE_SCENARIO, type FixturePackOptions, writeFixturePack } from "./fixture-pack.js";
@@ -26,9 +26,12 @@ afterEach(async () => {
 });
 
 async function packWith(name: string, options: FixturePackOptions = {}): Promise<LoadedPack> {
-  const root = await mkdtemp(join(tmpdir(), "clockgrove-conformance-control-"));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "clockgrove-conformance-control-")));
   temporary.push(root);
-  return loadPack(await writeFixturePack(root, name, options));
+  const pack = await loadPack(await writeFixturePack(root, name, options));
+  // The pack's review copies live in the OS temp directory, outside `root`.
+  temporary.push(packOutputsDirectory(pack.directory));
+  return pack;
 }
 
 async function failureOf(run: () => Promise<unknown> | unknown): Promise<ConformanceFailure> {
