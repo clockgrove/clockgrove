@@ -179,15 +179,22 @@ const routine = (traces: readonly { decision?: Rec }[]) =>
     .map(({ decision }) => decision)
     .filter((decision): decision is Rec => decision?.selectedAction !== undefined);
 
+/** A reference run's record list; a summarised list carries no records to compare. */
+function records(list: unknown, path: string): Rec[] {
+  if (!Array.isArray(list))
+    throw new Error(`the pure reference's ${path} is not a record list; run it in full recording`);
+  return list as Rec[];
+}
+
 /** A reference run's beliefs and decisions; undefined when the run records no belief. */
 function referenceLearned(run: Rec | undefined): string | undefined {
   const cognition = run?.cognition as Rec | undefined;
-  const beliefs = (cognition?.beliefs ?? []) as Rec[];
+  const beliefs = records(cognition?.beliefs ?? [], "cognition.beliefs");
   if (run === undefined || beliefs.length === 0) return undefined;
-  const episodes = episodeNames((cognition?.episodes ?? []) as Rec[]);
+  const episodes = episodeNames(records(cognition?.episodes ?? [], "cognition.episodes"));
   return [
     ...beliefs.map(beliefLine),
-    ...routine(run.decisions as { decision?: Rec }[]).map((decision) =>
+    ...routine(records(run.decisions, "decisions") as { decision?: Rec }[]).map((decision) =>
       decisionLine(decision, episodes),
     ),
   ].join("\n");
@@ -241,9 +248,13 @@ export async function nativeScenarioParity(
   // therefore runs such a document (the Wave 1 long runs, which opt out for their small-step-vs-
   // aggregate equivalence, not checked here) under the world's policy too, so both sides learn alike.
   const { learning: _optOut, ...learning } = recorded as Rec;
-  const document = { ...learning, rules: "off" };
+  const document: Rec = { ...learning, rules: "off" };
+  // A summarised document (the long runs) records each list as a `{ count, digest }` summary, not
+  // its records (`RecordList`, bundle.ts). The reference runs it in full recording, which changes no
+  // state hash, so its beliefs, episodes and decisions can be compared with the native side's.
+  const { recording: _summarised, ...full } = document;
   const reference = await runScenario(
-    { artifact: owner.world.artifact, source: owner.world.source, scenario: document },
+    { artifact: owner.world.artifact, source: owner.world.source, scenario: full },
     { sha256: async (bytes) => sha256Hex(bytes) },
   );
   if (!reference.ok)
