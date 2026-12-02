@@ -159,3 +159,39 @@ describe("rule firings in the scenario engine", () => {
     });
   });
 });
+
+describe("a rule whose intent the kernel refuses", () => {
+  it("records the firing refused with its code and never retries it", async () => {
+    const pack = await loadPack(join(WORLDS_ROOT, "fixture"));
+    const path = "rules/rain-rise.json";
+    const original = pack.source.resources[path];
+    if (original === undefined) throw new Error(`${path} is missing`);
+    // The same rule, its intent's intensity past the kernel's range.
+    const bytes = new TextEncoder().encode(
+      new TextDecoder().decode(original).replace('{"$bigint":"4000"}', '{"$bigint":"-1"}'),
+    );
+    const manifest = structuredClone(pack.source.manifest);
+    for (const entry of manifest.rules) if (entry.path === path) entry.sha256 = sha256Hex(bytes);
+    const source = {
+      ...pack.source,
+      manifest,
+      resources: { ...pack.source.resources, [path]: bytes },
+    };
+    const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
+    if (!built.ok) throw new Error(`fixture build failed: ${JSON.stringify(built.error)}`);
+    const file = pack.scenarios.find((entry) => entry.name === "rule-chain");
+    if (file === undefined) throw new Error("rule-chain is missing");
+    const scenario = decodeResource(file.bytes, "rule-chain.json") as Rec;
+    const result = await runOk({
+      artifact: built.value.artifact,
+      source,
+      scenario: { ...scenario, assertions: [] },
+    });
+    const run = (result.bundle as Rec).runs.find((entry: Rec) => entry.name === "main");
+    const rise = run.rules.firings.filter((firing: Rec) => firing.ruleId === "beacon.rain-rise");
+    expect(rise.map((firing: Rec) => [firing.disposition, firing.code])).toEqual([
+      ["refused", "precondition-failed"],
+    ]);
+    expect(run.events.filter((event: Rec) => event.ruleFiringId === rise[0].firingId)).toEqual([]);
+  }, 120_000);
+});

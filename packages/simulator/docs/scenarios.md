@@ -71,7 +71,8 @@ command's type and version.
 A `retry` of a capability step repeats its verdict.
 
 Command ids are derived deterministically from the pack identity and the stream name
-`scenario:<scenario name>:<step key>` (`<step key>:<chunk>` for advances); the plan name is not part of the
+`scenario:<scenario name>:<step key>` (`<step key>:<chunk>` for advances, and `<step key>:<chunk>:<part>`
+for the second and later parts of a stopped advance, below); the plan name is not part of the
 id, so a variant step with the same key as a main step gets the same command id. Unknown step kinds are
 `UNKNOWN_STEP_KIND`.
 
@@ -189,14 +190,26 @@ they see.
 A firing runs at its own simulation time, after that time's transitions. Before each advance call the runner
 looks ahead: it runs the advance through the kernel without recording anything, finds the first time at or
 after now at which an event or schedule rule emits an intent, and stops the advance there (a new part of the
-same chunk, recorded with its `part` index, the first part keeping the chunk's command ID). The calls of the
+same chunk). The chunk keeps one `commands` record, with the chunk's own command ID and `targetTime`; when
+it ran in more than one part, the record adds `parts`, the number of parts, and `partCommands`, each part's
+`{ commandId, targetTime }` in order: the first part runs under the chunk's command ID with its own, earlier
+`targetTime`, each later part under its own ID, and the events of each part carry that part's ID. An advance
+stopped more than the chunk bound times without the simulation time moving is refused
+`SCENARIO_BOUND_EXCEEDED`. The calls of the
 parts read the learned cognition the chunk started with, as the uncut call would. A live and a fast-forward
 advance, or one advance and two halves, therefore run the same firings at the same times from the same
 state. Once a call (or part) has finished, each firing it queued runs, in the evaluator's order (time, rule
 id, version, firing, intent), as an ordinary world command at that time: its payload is the intent's
-evaluated payload with `schemaVersion` set to the intent's command version, and a rule integer within the
+evaluated payload with `schemaVersion` set to the intent's command version. A rule integer in a top-level
+field whose command contract takes a bigint (`at`, `observeUntil`, `targetTime`, `unitsPerSecond`: simulation
+times and fixed-point quantities) or inside a nested value stays a bigint; elsewhere one within the
 safe-integer range is passed as a number. The kernel validates and executes it as it does any step command.
-The firings its own transitions queue run at its depth + 1, right after it and before the next firing. A
+The firings its own transitions queue run at its depth + 1, right after it and before the next firing.
+When an advance stopped at a firing time goes on, a zero-time kernel call at that same time (what the firings'
+commands set in motion there, such as a re-dued decision) runs at the deepest committed firing's depth, so a
+firing it sets off runs at that depth + 1 and the chain stays bounded by `maxDepth`. One reaction tree (the
+firings one step's or part's transitions set off, at every depth) runs at most the evaluator's
+`RULE_MAX_FIRINGS` (4096) commands. A
 rule's `budget.maxDepth` bounds a chain: a firing past it emits
 nothing. A refused intent is recorded and never retried.
 
@@ -210,17 +223,22 @@ deterministic command ID for `rule:<firingId>`, and every event that command pro
 `disposition` is one of:
 
 - `committed`, with the command's `calls` and `events`;
+- `stored`, only under a kernel driver that stores a command without running it (its `call` returns
+  nothing): the command was accepted for storage and its outcome is not known to the runner;
 - `refused`, with the kernel's `code`, `path` and `check`;
 - `suppressed` (`commandId: null`, no `payload`), with `reason`: `depth` (past `maxDepth`), `fanout`
   (past `maxFanout`), `cooldown` (inside `cooldownMs`), one record per intent the rule would have emitted;
-  or `duplicate`, a firing ID that already ran, so no firing runs twice, a restart included.
+  `budget` (past the reaction tree's `RULE_MAX_FIRINGS` commands); or `duplicate`, a firing ID that
+  already ran, so no firing runs twice, a restart included.
 
 Firings of `condition-false` and `binding-failed` trace entries are not firings and stay in `trace` only.
 
 A document may set `rules: "off"` (the only value it takes) to record intents without running them, as
 before issue 525: the run then records `disposition: "recorded-not-executed"` and no `firings`, byte for byte
-as before. The Wave 1 long-run documents set it, as they set `learning: "off"`, for their
-small-step-vs-aggregate equivalence. A simulator CLI state file recorded before issue 525 (its run says
+as before. The Wave 1 long-run documents set it, as they set `learning: "off"`: not for their
+small-step-vs-aggregate equivalence, which holds with rules executing, but for their declared qualification
+wall-time budgets, which the fixture and playground packs' rules (a firing on every routine choice) exceed
+about threefold; whether they should run with rules is an open question on issue 525. A simulator CLI state file recorded before issue 525 (its run says
 `recorded-not-executed`) is verified and extended with rules off, so it reaches its recorded hashes
 ([CLI](cli.md)).
 

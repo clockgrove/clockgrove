@@ -32,6 +32,7 @@ import {
   dispatchWorldDecision,
   emptyResourceQuantityChanges,
   evaluateRules,
+  RULE_MAX_FIRINGS,
   executeWorldKernel,
   foldWorldCognition,
   learnedCognition,
@@ -206,8 +207,24 @@ interface PendingFiring {
 const isFlowRule = (rule: RuleDefinition): boolean =>
   rule.trigger.kind === "event" || rule.trigger.kind === "schedule";
 
-/** A rule's integer as a command payload value: a number when safe, as the rule convention allows. */
-const payloadValue = (value: unknown): unknown =>
+/**
+ * The top-level payload fields whose command contracts take a bigint (simulation times and
+ * fixed-point quantities: `world.advance`, the movement and portal commands); the kernel refuses a
+ * number there. Every other integer field takes a number.
+ */
+const BIGINT_PAYLOAD_FIELDS: ReadonlySet<string> = new Set([
+  "at",
+  "observeUntil",
+  "targetTime",
+  "unitsPerSecond",
+]);
+
+/**
+ * A rule's integer as the command payload value its contract takes: a bigint for the fields above
+ * and inside nested values, a number elsewhere when safe.
+ */
+const payloadValue = (key: string, value: unknown): unknown =>
+  !BIGINT_PAYLOAD_FIELDS.has(key) &&
   typeof value === "bigint" &&
   value >= BigInt(Number.MIN_SAFE_INTEGER) &&
   value <= BigInt(Number.MAX_SAFE_INTEGER)
@@ -304,6 +321,13 @@ export async function executePlan(
   // step or firing ran, and the firing IDs already run, each with the simulation time it ran at
   // (a trigger before that time is never evaluated again), so a firing never runs twice.
   let depth = 0;
+  // The deepest committed firing run at `at` by a stopped advance's part; the next part's
+  // zero-time transitions at `at` continue that chain (see evaluatePasses).
+  let carried: { readonly at: bigint; readonly depth: number } | undefined;
+  let firedDepth = 0;
+  // The commands the reaction tree being run has executed, and how deep runFirings is nested.
+  let treeCommands = 0;
+  let firingLevel = 0;
   let runningFiring: string | undefined;
   let pending: PendingFiring[] = [];
   let ranFirings = new Map<string, bigint>();
@@ -486,6 +510,15 @@ export async function executePlan(
     endpoint: boolean,
   ): { readonly passes: number; readonly queued: readonly PendingFiring[] } {
     const queued: PendingFiring[] = [];
+    // A zero-time transition at the instant firings just ran is what their commands set in
+    // motion (a re-dued decision, say): it runs at their depth, not at the step's.
+    const level =
+      depth === 0 &&
+      carried !== undefined &&
+      transition.from === carried.at &&
+      transition.to === carried.at
+        ? carried.depth
+        : depth;
     let continuation: unknown;
     for (let pass = firstPass; pass < firstPass + SCENARIO_LIMITS.chunksPerAdvance; pass += 1) {
       const outcome = evaluateRules({
@@ -493,7 +526,7 @@ export async function executePlan(
         catalog,
         transition,
         cooldowns,
-        depth,
+        depth: level,
         holdEnd,
         ...(continuation === undefined ? {} : { continuation }),
         ...(!threaded || heldGroup === undefined ? {} : { heldGroup }),
@@ -503,7 +536,7 @@ export async function executePlan(
         pass,
         from: transition.from,
         to: transition.to,
-        ...(executing ? { depth } : {}),
+        ...(executing ? { depth: level } : {}),
         ...(endpoint ? { endpoint: true } : {}),
       };
       if (!outcome.ok) {
@@ -543,7 +576,7 @@ export async function executePlan(
           if (!executing) return;
           queued.push({
             call,
-            depth: depth + 1,
+            depth: level + 1,
             ruleId: entry.ruleId,
             ruleVersion: entry.ruleVersion,
             firedAt: entry.firedAt,
@@ -1070,6 +1103,16 @@ export async function executePlan(
    * `suppressed` with its reason. A refused intent is never retried.
    */
   async function runFirings(at: string): Promise<void> {
+    if (firingLevel === 0) treeCommands = 0;
+    firingLevel += 1;
+    try {
+      await runQueued(at);
+    } finally {
+      firingLevel -= 1;
+    }
+  }
+
+  async function runQueued(at: string): Promise<void> {
     const queue = pending;
     pending = [];
     for (const firing of queue) {
@@ -1115,9 +1158,16 @@ export async function executePlan(
         record({ commandId: null, disposition: "suppressed", reason: "duplicate" });
         continue;
       }
+      // One reaction tree (the firings a step's or part's transitions set off, at every depth) runs
+      // at most the evaluator's own RULE_MAX_FIRINGS commands; the rest are suppressed.
+      if (treeCommands >= RULE_MAX_FIRINGS) {
+        record({ commandId: null, disposition: "suppressed", reason: "budget" });
+        continue;
+      }
+      treeCommands += 1;
       ranFirings.set(firingId, state.simulationTime);
       const payload: Rec = { schemaVersion: intent.commandVersion };
-      for (const [key, value] of Object.entries(intent.payload)) payload[key] = payloadValue(value);
+      for (const [key, value] of Object.entries(intent.payload)) payload[key] = payloadValue(key, value);
       const command = makeCommand(idFor(`rule:${firingId}`), intent.commandType, payload);
       const outer = { depth, runningFiring };
       depth = firing.depth;
@@ -1129,6 +1179,7 @@ export async function executePlan(
         depth = outer.depth;
         runningFiring = outer.runningFiring;
       }
+      if (outcome.status === "accepted") firedDepth = Math.max(firedDepth, firing.depth);
       record(
         outcome.status === "refused"
           ? {
@@ -1138,14 +1189,16 @@ export async function executePlan(
               path: outcome.path,
               check: outcome.check,
             }
-          : {
+          : outcome.status === "stored"
+            ? { commandId: command.commandId, disposition: "stored" }
+            : {
               commandId: command.commandId,
               disposition: "committed",
               calls: outcome.calls,
               events: outcome.events,
             },
       );
-      await runFirings(at);
+      await runQueued(at);
     }
   }
 
@@ -1280,6 +1333,8 @@ export async function executePlan(
         // The chunk is recorded once: its own command and target, its parts' calls and events summed.
         const [chunkCommand, chunkPayload] = advanceCommand(`${step.key}:${chunk}`, target);
         let parts = 0;
+        let stalled = 0;
+        const partCommands: Rec[] = [];
         let calls = 0;
         let events = 0;
         let last: Rec = { status: "accepted" };
@@ -1314,14 +1369,29 @@ export async function executePlan(
               advanceEnd = undefined;
             }
             parts += 1;
+            partCommands.push({ commandId: command.commandId, targetTime: end });
             calls += Number(last.calls ?? 0);
             events += Number(last.events ?? 0);
+            firedDepth = 0;
             await runFirings(`${at}.maxInputs`);
+            const deepest = Math.max(
+              firedDepth,
+              carried?.at === state.simulationTime ? carried.depth : 0,
+            );
+            carried = deepest === 0 ? undefined : { at: state.simulationTime, depth: deepest };
             if (last.status === "refused") refused = true;
             if (refused || end === target || (end > now && state.simulationTime <= now)) break;
+            stalled = state.simulationTime > now ? 0 : stalled + 1;
+            if (stalled >= SCENARIO_LIMITS.chunksPerAdvance)
+              refuse(
+                "SCENARIO_BOUND_EXCEEDED",
+                `${at}.maxInputs`,
+                `an advance stopped more than ${SCENARIO_LIMITS.chunksPerAdvance} times without progress`,
+              );
           }
         } finally {
           heldLearned = null;
+          carried = undefined;
         }
         entry(
           step,
@@ -1333,7 +1403,7 @@ export async function executePlan(
           chunkPayload,
           expectedRevisionOf(chunkCommand),
           last.status === "stored" ? last : { ...last, calls, events },
-          { mode: step.mode, ...(parts > 1 ? { parts } : {}) },
+          { mode: step.mode, ...(parts > 1 ? { parts, partCommands } : {}) },
         );
         if (refused) break;
       }
