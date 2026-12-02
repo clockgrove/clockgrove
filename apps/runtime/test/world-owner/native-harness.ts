@@ -118,6 +118,22 @@ export interface NativeWorldOwner {
   logs(): readonly string[];
   /** Fires one Cron Trigger: the recoveries by default. */
   reconcileDispatches(cron?: string): Promise<unknown>;
+  /** The runtime's wall clock (issue 625), kept across `replace` and `reset`. */
+  readonly clock: NativeClock;
+}
+
+/**
+ * The test's control of the native owner's wall clock. It runs ahead of the platform's time by an
+ * offset that only grows; an advance moves every armed Durable Object alarm earlier by the same
+ * amount, so an alarm the clock passes is delivered by workerd at once, without a real wait.
+ */
+export interface NativeClock {
+  /** The owner's current wall-clock time in epoch milliseconds. */
+  now(): number;
+  /** Advances the clock by `ms` (at least 0). */
+  advance(ms: number): Promise<void>;
+  /** Advances the clock to `at`, which may not be earlier than `now()`. */
+  set(at: number): Promise<void>;
 }
 
 /** A parent owns the database/bridge/storage; its bounded child owns workerd and all descendants. */
@@ -310,6 +326,30 @@ export async function runNativeWorldOwnerProcess(
   }, timeoutMs + 60_000);
 }
 
+/** Each Durable Object with local storage, by binding, from the runtime's persistence directory. */
+async function durableObjects(
+  persistence: string,
+): Promise<Record<"WORLD_DO" | "SPACE_DO" | "ACTOR_AGENT_DO", string[]>> {
+  const objects = { WORLD_DO: [], SPACE_DO: [], ACTOR_AGENT_DO: [] } as Record<
+    "WORLD_DO" | "SPACE_DO" | "ACTOR_AGENT_DO",
+    string[]
+  >;
+  const classes = { WorldDO: "WORLD_DO", SpaceDO: "SPACE_DO", ActorAgentDO: "ACTOR_AGENT_DO" };
+  const files = await readdir(persistence, { recursive: true }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    },
+  );
+  for (const file of files) {
+    const match = /([\w-]+)[\\/]([0-9a-f]{64})\.sqlite$/u.exec(file);
+    const binding = Object.entries(classes).find(([name]) => match?.[1]?.endsWith(`-${name}`));
+    if (match?.[2] !== undefined && binding !== undefined)
+      objects[binding[1] as keyof typeof objects].push(match[2]);
+  }
+  return objects;
+}
+
 export function isNativeWorldOwnerChild(): boolean {
   return process.env[fixtureVariable] !== undefined;
 }
@@ -367,6 +407,7 @@ export async function withNativeWorldOwner(
   let runtime: NativeRuntime | undefined;
   let provisioningFaultsDisabled = false;
   let provisioningLaunchDisabled = false;
+  let clockOffsetMs = 0;
   // The test SpaceDO restores its perception fault only within this session (issue 616).
   const ownerSession = randomUUID();
   const connection = (role: string) => {
@@ -498,6 +539,7 @@ export async function withNativeWorldOwner(
             : {}),
           NATIVE_PROVISIONING_FAULTS_DISABLED: provisioningFaultsDisabled,
           NATIVE_OWNER_SESSION: ownerSession,
+          NATIVE_CLOCK_OFFSET_MS: String(clockOffsetMs),
           AUTH_DATABASE_URL: connection("clockgrove_auth_verifier"),
           ...(mcp ? { MCP_AUTH_DATABASE_URL: connection("clockgrove_mcp_auth_writer") } : {}),
           MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
@@ -546,9 +588,24 @@ export async function withNativeWorldOwner(
       throw new Error(await response.text());
     return { status: response.status, body: await response.json() };
   };
+  const advance = async (ms: number) => {
+    if (!(ms >= 0)) throw new RangeError(`the native clock only advances: ${ms} ms`);
+    clockOffsetMs += ms;
+    const response = await request("/test/clock", {
+      offsetMs: clockOffsetMs,
+      shiftMs: ms,
+      objects: await durableObjects(persistence),
+    });
+    expect(response.status).toBe(200);
+  };
   start();
   try {
     await operation({
+      clock: {
+        now: () => Date.now() + clockOffsetMs,
+        advance,
+        set: (at) => advance(at - (Date.now() + clockOffsetMs)),
+      },
       fixture,
       fetch: async (request) => {
         if (runtime === undefined) throw new Error("native runtime stopped");

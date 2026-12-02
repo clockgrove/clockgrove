@@ -464,6 +464,13 @@ These local compatible-redeployment checks do not establish hosted alarm deliver
 hosted deployment acceptance or full Wave 3 qualification. See the [clock command
 protocol](../protocols/runtime-world-commands.md#timeline-clock-controls) for payloads and retry rules.
 
+The runtime reads wall-clock time only through `apps/runtime/src/clock.ts` (`now()`, `nowDate()`),
+and passes it to the PostgreSQL activation and delivery stores it composes. Every native alarm and
+Agents SDK schedule is set at `toPlatform(at)` and read back through `fromPlatform`, while the stored
+alarm marks stay in runtime time. In a deployed world the clock is the platform's and both
+conversions are the identity; `pnpm check` (`scripts/check-runtime-clock.mjs`) refuses a direct
+`Date.now` or `new Date()` anywhere else under `apps/runtime/src`.
+
 ### Durable sleeping-world catch-up
 
 When earned due work remains after an ordinary bounded alarm activation, SpaceDO registers a

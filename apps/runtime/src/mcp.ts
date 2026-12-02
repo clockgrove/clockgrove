@@ -32,6 +32,7 @@ import {
   PostgreSqlMcpSecretStorage,
   withClientTransaction,
 } from "@clockgrove/persistence";
+import { nowDate } from "./clock.js";
 
 export const MCP_INSTALL_GRANT = "runtime:mcp-install";
 export const MCP_ROUTES = [
@@ -144,7 +145,7 @@ export class McpRuntimeOperator implements McpRuntimePort {
                 owner.scope,
                 { action: "disable", installationId: owner.installationId },
                 crypto.randomUUID(),
-                new Date().toISOString(),
+                nowDate().toISOString(),
               );
             await this.configuration.changed(owner.authorization, owner.scope);
           });
@@ -297,7 +298,7 @@ export class McpRuntimeOperator implements McpRuntimePort {
       const installationId = text(input.installationId);
       const commandId = decodeOpaqueId(input.commandId, "CommandId");
       // Use server time for canonical attribution. Browser timestamps have no authority.
-      const issuedAt = new Date().toISOString();
+      const issuedAt = nowDate().toISOString();
       const key = JSON.stringify([
         context.tenantId,
         context.worldId,

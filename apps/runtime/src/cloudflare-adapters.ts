@@ -124,6 +124,7 @@ import {
   type PreparedResponder,
   standingOf,
 } from "./actor-model.js";
+import { now as clockNow, fromPlatform, nowDate, toPlatform } from "./clock.js";
 import {
   activationHintNotifier,
   composeConversations,
@@ -277,7 +278,7 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> {
     return analyticsEngineMetrics(this.environment.METRICS);
   }
   /** This incarnation's start, and how it found its local storage: runtime state for the inspector. */
-  protected readonly startedAt = Date.now();
+  protected readonly startedAt = clockNow();
   protected initialization:
     | { readonly disposition: RuntimeInitializationDisposition; readonly at: number }
     | undefined;
@@ -288,7 +289,7 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> {
    */
   protected initialized(scope: RuntimeScope, disposition: RuntimeInitializationDisposition): void {
     if (this.initialization !== undefined) return;
-    this.initialization = { disposition, at: Date.now() };
+    this.initialization = { disposition, at: clockNow() };
     recordMetric(this.metrics, {
       name: "owner_initializations",
       tenantId: scope.tenantId,
@@ -542,7 +543,7 @@ export class SpaceDO extends OwnerAdapter {
     const wire = encodeOperatorSceneMessage({
       protocolVersion: 1,
       messageId: crypto.randomUUID(),
-      sentAt: new Date().toISOString(),
+      sentAt: nowDate().toISOString(),
       ...scope,
       lane: "operator",
       type: "connections",
@@ -613,10 +614,10 @@ export class SpaceDO extends OwnerAdapter {
             this.sceneAdmission(known, "refused");
             return Response.json({ error: "stale_authority_epoch" }, { status: 409 });
           }
-          if (Date.now() >= claims.expiresAt)
+          if (clockNow() >= claims.expiresAt)
             throw new AuthenticationRefusedError("expired scene join assertion");
           // An active mailbox entry may outlive its caller. Never accept a socket after that deadline.
-          if (entry.deadlineAt !== null && Date.now() >= entry.deadlineAt)
+          if (entry.deadlineAt !== null && clockNow() >= entry.deadlineAt)
             throw new OwnerMailboxError(
               "owner_mailbox_timeout",
               this.mailboxBounds().retryAfterSeconds,
@@ -724,7 +725,7 @@ export class SpaceDO extends OwnerAdapter {
   }
 
   protected now(): bigint {
-    return BigInt(Date.now());
+    return BigInt(clockNow());
   }
   /** Named configuration with documented defaults (`OWNER_ACTIVATION_BUDGET`). */
   protected activationBudget(): OwnerActivationBudget {
@@ -812,8 +813,8 @@ export class SpaceDO extends OwnerAdapter {
       // (`OWNER_ACTIVATION_BUDGET.startWithinMs`), so a healthy
       // call reconciles over it first, and bounds a lost reconciliation to about 1 s of stalled
       // clock. Firing early is harmless: alarm() queues behind the call and replans from PostgreSQL.
-      const at = Date.now() + 1_000;
-      await transaction.setAlarm(at);
+      const at = clockNow() + 1_000;
+      await transaction.setAlarm(toPlatform(at));
       await transaction.put("clock-alarm-at", { at, label: "recovery" } satisfies AlarmMark);
     });
   }
@@ -834,7 +835,7 @@ export class SpaceDO extends OwnerAdapter {
         throw new JournalRevisionConflictError("owner-generation", generation, current ?? 0n);
       if (catchUpActive || plan.nextAlarmAt === null) await transaction.deleteAlarm();
       else {
-        await transaction.setAlarm(plan.nextAlarmAt);
+        await transaction.setAlarm(toPlatform(plan.nextAlarmAt));
         const mark = { at: plan.nextAlarmAt, label: "planned" } satisfies AlarmMark;
         await transaction.put("clock-alarm-at", mark);
       }
@@ -850,7 +851,7 @@ export class SpaceDO extends OwnerAdapter {
   }
   async alarm(): Promise<void> {
     const started = performance.now();
-    const delivered = Date.now();
+    const delivered = clockNow();
     // The delivered alarm's mark, read now: an entry this delivery queues behind may set the next
     // alarm and its mark first. Local storage operations run in order. A failed read loses only it.
     const due = this.state.storage.get<AlarmMark>("clock-alarm-at").catch(() => undefined);
@@ -895,9 +896,9 @@ export class SpaceDO extends OwnerAdapter {
             throw new JournalRevisionConflictError("owner-generation", generation, current ?? 0n);
           await transaction.put("clock-alarm-activation", activation);
         });
-        const batchStarted = Date.now();
+        const batchStarted = clockNow();
         const stopped = await this.activateClock(owner, scope, activation, wallTime, started);
-        const ms = Date.now() - batchStarted;
+        const ms = clockNow() - batchStarted;
         if (this.catchUpEnabled() && (await owner.catchUpPending(scope, wallTime, generation))) {
           const registered = await owner.registerCatchUp(
             scope,
@@ -973,7 +974,7 @@ export class SpaceDO extends OwnerAdapter {
           tenantId: envelope.tenantId,
           worldId: envelope.worldId,
           label,
-          value: Date.now() - entry.enqueuedAt,
+          value: clockNow() - entry.enqueuedAt,
           count: measured.advances,
         });
       }
@@ -1230,7 +1231,7 @@ export class SpaceDO extends OwnerAdapter {
       const revision = BigInt(result.value.revision);
       // A retry's stored outcome answers an older revision; the latest one stays.
       if (this.hydration === undefined || revision >= this.hydration.revision)
-        this.hydration = { revision, at: Date.now() };
+        this.hydration = { revision, at: clockNow() };
     }
   }
   /**
@@ -1245,11 +1246,12 @@ export class SpaceDO extends OwnerAdapter {
     await this.assertCommandRoute("space", scope, context, INSPECT_GRANT);
     const generation = await this.state.storage.get<bigint>("clock-alarm-generation");
     const mapped = await this.state.storage.get<AlarmMark>("clock-alarm-at");
-    const scheduledAt = await this.state.storage.getAlarm();
+    const platformAlarm = await this.state.storage.getAlarm();
+    const scheduledAt = platformAlarm === null ? null : fromPlatform(platformAlarm);
     const mailbox = this.mailboxState();
     const active = mailbox.active;
     return {
-      observedAt: Date.now(),
+      observedAt: clockNow(),
       connections: (this.state.getWebSockets?.() ?? []).map((socket) => {
         const { principalId, acknowledgedRevision, connectionVersion } =
           decodeSceneConnectionAttachment(socket.deserializeAttachment());
@@ -1792,7 +1794,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         );
       }
       for (const configuration of inspection.configurations
-        .filter((c) => c.enabled && c.nextWakeAt !== null && c.nextWakeAt <= Date.now())
+        .filter((c) => c.enabled && c.nextWakeAt !== null && c.nextWakeAt <= clockNow())
         .sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))) {
         if (configuration.kind !== "heartbeat" && configuration.kind !== "scheduled_intention")
           continue;
@@ -1927,9 +1929,9 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       renews ? inspection.period.endsAt : null,
       next === null ? null : Math.max(next, floor),
       // Decision: delayed recipient contacts reuse the one-minute quiet subscription cadence.
-      delayed ? Date.now() + 60000 : null,
+      delayed ? clockNow() + 60000 : null,
       poll || pending || (initial && inspection.activations.some((a) => a.status === "deferred"))
-        ? Math.max(floor, Date.now() + (initial || pending || (poll && prompt) ? 1000 : 60000))
+        ? Math.max(floor, clockNow() + (initial || pending || (poll && prompt) ? 1000 : 60000))
         : null,
     ].filter((value): value is number => value !== null);
     if (candidates.length === 0) {
@@ -1937,10 +1939,10 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       if (stored) await this.cancelSchedule(stored.id);
       return;
     }
-    const plannedAt = Math.max(Date.now() + 1000, Math.min(...candidates));
-    if (!fromCallback && stored && stored.at > Date.now() && stored.at <= plannedAt) return;
+    const plannedAt = Math.max(clockNow() + 1000, Math.min(...candidates));
+    if (!fromCallback && stored && stored.at > clockNow() && stored.at <= plannedAt) return;
     const scheduled = await this.schedule(
-      new Date(plannedAt),
+      new Date(toPlatform(plannedAt)),
       "runScheduledActivations",
       { ...address, wakeAt: plannedAt },
       { idempotent: true },
