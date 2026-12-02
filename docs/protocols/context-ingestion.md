@@ -53,6 +53,13 @@ is decoded straight into the source bytes and UTF-8 is checked in 64 KiB slices,
 copies of the body (its bytes and its text, then its text and the parsed base64, then the base64 and
 the decoded source) are held at once: about 56 MB at the bound, under a Worker isolate's 128 MB.
 
+The Workflow's store step reads the staged bytes back through `pg`, which returns `bytea` as hex
+text: at the bound the row message (about 40 MB), its hex string (about 40 MB) and the parsed 20 MiB
+Buffer are held together while it parses, about 100 MB, under 128 MB; the Buffer is used as it is,
+not copied. The step then holds the source and either its sealed copy for the put, or the stored
+ciphertext and its plaintext for the reuse check (about 60 MB). These are counted, not measured in a
+workerd isolate.
+
 The route needs `ARTIFACT_KEYRING` and `ARTIFACTS_BUCKET` (a sealed source over the store's 128 KiB
 inline limit is kept in the bucket); without either it answers 503 `inspector_unavailable`.
 
@@ -60,7 +67,8 @@ Answers:
 
 | Status | Body | When |
 | --- | --- | --- |
-| 202 | `{ "requestId", "state" }` | Recorded, or an exact repeat of a recorded request |
+| 202 | `{ "requestId", "state" }`, plus `"rejectionReason"` when the state is `rejected` and `"failedStep"` (`policy`, `store` or `publish`) when it is `failed` | Recorded (always `requested`), or an exact repeat of a recorded request, answered with the state it holds now |
+| 401 | `authentication_refused` | No verified session |
 | 400 | `invalid_ingestion_request` | Malformed body, or class `credential` or `public_scene` |
 | 403 | `authorization_refused` | No live `runtime:world-ingest` membership in the request's tenant, world, timeline and space (another tenant or world, an unknown space, or a grant withdrawn) |
 | 429 | `inspection_rate_limited` | The caller's shared inspector audit limit is spent while its refusal is recorded |
@@ -69,9 +77,19 @@ Answers:
 | 413 | `source_too_large` | Over 20 MiB, or a body over `INGESTION_MAX_REQUEST_BYTES` |
 | 503 | `inspector_unavailable` | No `ARTIFACT_KEYRING` or `ARTIFACTS_BUCKET`, or PostgreSQL down |
 | 415 | `unsupported_media_type` | Any other media type, or bytes that are not the declared type |
+| 500 | `runtime_action_failed` | A server failure (503 `inspector_unavailable` when it is classed as PostgreSQL unavailable) |
 
-A refused request writes no ingestion row. Each 403, the authorizer's refusal and the insert
-policy's (`ingestion_requester_admitted`, which also requires a membership already committed and no
+A refused request writes no ingestion row. A 500 or 503 may follow a recorded request: the row
+commits before the Workflow is started, so a failure to start it answers 500 (or 503) with the
+request already in `requested`. Repeating the same body is safe: it answers the same request and
+starts its run, and the cron sweep starts it after 15 minutes without a move.
+
+A repeat of the same body is also how a requester reads its request's end: a `rejected` request
+answers its typed `rejectionReason` (`ingest_grant_not_held`, `privacy_class_not_granted`,
+`authority_mode_not_granted`, `target_scope_not_readable`, `world_source_limit_reached`), and a
+`failed` one the `failedStep` whose retries ran out. A read route is not part of this contract yet.
+
+Each 403, the authorizer's refusal and the insert policy's (`ingestion_requester_admitted`, which also requires a membership already committed and no
 `actor` role; reason `runtime-grant-missing`), is audited in `clockgrove.inspector_accesses` with
 subject `ingestion`, decision `deny`, the requested tenant, world, timeline and space and the
 refusal's reason, as the inspector's routes audit theirs (0102 adds the subject).

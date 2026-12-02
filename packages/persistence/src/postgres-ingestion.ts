@@ -301,7 +301,7 @@ export class PostgreSqlIngestionStore implements IngestionStore {
     } catch (error) {
       const code = sqlState(error);
       if (code === "42501") throw new IngestionRequestRefusedError(input.requestId);
-      if (code === "CG028") throw new IngestionSourceLimitError(input.requestId);
+      if (code === "CG030") throw new IngestionSourceLimitError(input.requestId);
       if (code !== "23505") throw error;
     }
     // A concurrent identical request committed between the read and the insert.
@@ -363,7 +363,8 @@ export class PostgreSqlIngestionStore implements IngestionStore {
     if (bytes === undefined || bytes === null) return undefined;
     if (!(bytes instanceof Uint8Array))
       throw new TypeError("PostgreSQL returned a malformed staged_source");
-    return new Uint8Array(bytes);
+    // The parsed Buffer is returned as it is: a copy would hold another 20 MiB at the bound.
+    return bytes;
   }
 
   async policyRefusal(

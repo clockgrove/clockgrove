@@ -93,7 +93,6 @@ import {
   IngestionMediaTypeError,
   type IngestionRequestInput,
   IngestionSourceTooLargeError,
-  type IngestionState,
   type LivingScene,
   type PrincipalId,
   type PurchaseRequest,
@@ -159,6 +158,7 @@ import {
   GRAPH_ROUTES,
   type GraphTraversalInput,
 } from "./graph-inspector.js";
+import type { IngestionAccepted } from "./ingestion.js";
 import {
   type CausalEntryInput,
   type CausalEntryView,
@@ -365,10 +365,7 @@ export interface RuntimeOwnerBindings {
   /** The audited operator actions under `runtime:world-operate`. */
   readonly operator?: AuditedPort<RuntimeActionInput, RuntimeOperatorActionOutcome>;
   /** Source ingestion requests (#544) under `runtime:world-ingest`. */
-  readonly ingestion?: AuditedPort<
-    IngestionRequestInput,
-    { readonly requestId: string; readonly state: IngestionState }
-  >;
+  readonly ingestion?: AuditedPort<IngestionRequestInput, IngestionAccepted>;
 }
 
 /** An authorized read or action, and the record of its refusal. */
@@ -2149,7 +2146,7 @@ export class RuntimeWorker {
       ids: (input) => ({ ...input.scope }),
       answer: (accepted) => {
         note.outcome = "committed";
-        return jsonResponse({ requestId: accepted.requestId, state: accepted.state }, 202);
+        return jsonResponse(accepted, 202);
       },
       refuse: (error) => {
         if (error instanceof IngestionRequestConflictError)

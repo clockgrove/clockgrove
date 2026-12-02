@@ -320,7 +320,7 @@ BEGIN
   IF (SELECT count(*) FROM clockgrove.ingestion_requests AS x
        WHERE x.tenant_id = NEW.tenant_id AND x.world_id = NEW.world_id
          AND x.state IN ('requested', 'policy_validated', 'artifact_stored', 'available')) >= 1000 THEN
-    RAISE EXCEPTION 'ingestion world source limit reached' USING ERRCODE = 'CG028';
+    RAISE EXCEPTION 'ingestion world source limit reached' USING ERRCODE = 'CG030';
   END IF;
   RETURN NEW;
 END;

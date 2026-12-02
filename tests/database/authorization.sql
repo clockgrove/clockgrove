@@ -4844,7 +4844,7 @@ $$;
 ROLLBACK;
 
 -- The cap of 1,000 sources per world (issue decision), counted from each request's insert: with
--- 1,000 requests of world-a open or live, the 1,001st insert is refused `CG028`, so requests waiting
+-- 1,000 requests of world-a open or live, the 1,001st insert is refused `CG030`, so requests waiting
 -- for their Workflow (each staging its bytes) cannot pile up past the limit. Only open and live
 -- requests count: one ending `failed` frees a place.
 BEGIN;
@@ -4868,7 +4868,7 @@ BEGIN
     'requested', convert_to('source', 'UTF8'), 'cmd-bulk', 'authority:cmd-bulk'
     FROM generate_series(1, 1000) AS n;
   PERFORM pg_temp.ingestion_refused('the 1,001st request inserted while 1,000 wait',
-    pg_temp.ingestion_request_sql(last, 'cmd-bulk'), 'CG028');
+    pg_temp.ingestion_request_sql(last, 'cmd-bulk'), 'CG030');
 
   PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
   PERFORM pg_temp.ingestion_decide('cmd-bulk-move');
@@ -4883,7 +4883,7 @@ BEGIN
 
   PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
   PERFORM pg_temp.ingestion_refused('the 1,001st request inserted beside 1,000 live sources',
-    pg_temp.ingestion_request_sql(last, 'cmd-bulk'), 'CG028');
+    pg_temp.ingestion_request_sql(last, 'cmd-bulk'), 'CG030');
 
   -- A live request that fails leaves the world at 999: the last one is now recorded.
   PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);

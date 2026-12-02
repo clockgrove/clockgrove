@@ -5,7 +5,12 @@ import {
   type IngestionTransition,
   type IngestionWorkflowEnvelope,
 } from "@clockgrove/application";
-import { decodeOpaqueId, INGESTION_MAX_REQUEST_BYTES } from "@clockgrove/contracts";
+import {
+  decodeOpaqueId,
+  INGESTION_MAX_LIVE_SOURCES_PER_WORLD,
+  INGESTION_MAX_REQUEST_BYTES,
+  OPERATOR_AUTHORITY_MODES,
+} from "@clockgrove/contracts";
 import {
   MemoryR2Bucket,
   PostgreSqlArtifactStore,
@@ -425,7 +430,10 @@ it("rejects with typed reasons and refuses a principal without the ingest grant"
   expect(await row(withdrawn)).toBe("rejected - ingest_grant_not_held -");
   const cases = [
     ["class", { privacyClass: "operator_evidence" }, ["space-a"], "privacy_class_not_granted"],
-    ["creator", { authorityMode: "creator-reference" }, ["space-a"], "authority_mode_not_granted"],
+    // Each operator mode the contract names is one the database refuses a participant.
+    ...OPERATOR_AUTHORITY_MODES.map(
+      (mode) => [mode, { authorityMode: mode }, ["space-a"], "authority_mode_not_granted"] as const,
+    ),
     [
       "target",
       { targetSpaceIds: ["space-unknown", "space-a"] },
@@ -443,6 +451,11 @@ it("rejects with typed reasons and refuses a principal without the ingest grant"
     expect(await events(id)).toBe(
       `1 requested principal-a committed allow,2 rejected ${SYSTEM} committed allow`,
     );
+    // A repeat of the same body reads the request's end, with its typed reason.
+    expect(await post(body(`gamma ${key}`, key, change))).toEqual({
+      status: 202,
+      body: { requestId: id, state: "rejected", rejectionReason: reason },
+    });
   }
   const before = await rows();
   const foreign = {
@@ -541,6 +554,12 @@ it("resumes a workflow killed after any transition to the same final state, and 
       `1 requested principal-a committed allow,2 policy_validated ${SYSTEM} committed allow,3 failed ${SYSTEM} committed allow`,
     );
     expect(await artifact(artifactIdOf("zeta"))).toBe("0 -");
+    // A repeat reads the failed end and the step that ran out of retries, and starts nothing.
+    expect(await post(body("zeta", "zeta-1"))).toEqual({
+      status: 202,
+      body: { requestId: failed, state: "failed", failedStep: "store" },
+    });
+    expect(attemptsDown).toBe(4);
     starter = realRun;
     const retried = requestIdOf("zeta", "zeta-2");
     expect((await post(body("zeta", "zeta-2"))).body).toMatchObject({
@@ -735,10 +754,11 @@ it("refuses a request with 429 once the world holds 1,000 open or live requests,
        'text/plain', 2, r.privacy_class, r.authority_mode, r.target_space_ids, r.retention, r.refresh,
        'cap-' || n, r.request_hash, 'requested', '\\x6361'::bytea, r.command_id, r.authority_decision_id
        FROM clockgrove.ingestion_requests r,
-            generate_series(1, 1000 - (${counted})) AS n
+            generate_series(1, ${INGESTION_MAX_LIVE_SOURCES_PER_WORLD} - (${counted})) AS n
       WHERE r.request_id = '${requestIdOf("alpha source", "alpha")}'`,
   );
-  expect(await truth(counted)).toBe("1000");
+  // The contract's cap is the one the database enforces.
+  expect(await truth(counted)).toBe(String(INGESTION_MAX_LIVE_SOURCES_PER_WORLD));
   const before = await rows();
   expect(await post(body("kappa", "kappa"))).toEqual({
     status: 429,

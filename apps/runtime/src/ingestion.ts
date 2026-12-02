@@ -7,7 +7,13 @@ import {
   ingestionStepFor,
   NO_PRIVACY_CEILING,
 } from "@clockgrove/application";
-import type { IngestionRequestInput, IngestionState, PrincipalId } from "@clockgrove/contracts";
+import type {
+  IngestionRejectionReason,
+  IngestionRequestInput,
+  IngestionState,
+  IngestionStep,
+  PrincipalId,
+} from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { InspectorAccessReason, PostgreSqlInspectorAudit } from "@clockgrove/persistence";
 
@@ -16,6 +22,10 @@ import type { AuditedPort } from "./worker.js";
 export interface IngestionAccepted {
   readonly requestId: string;
   readonly state: IngestionState;
+  /** Present when the request ended `rejected`: the policy step's typed reason. */
+  readonly rejectionReason?: IngestionRejectionReason;
+  /** Present when the request ended `failed`: the step whose retries ran out. */
+  readonly failedStep?: IngestionStep;
 }
 
 /**
@@ -78,7 +88,13 @@ export function ingestionPort(options: {
           privacyClass: record.record.privacyClass,
         });
       }
-      return { requestId: record.record.requestId, state: record.record.state };
+      const { requestId, state, rejectionReason, failedStep } = record.record;
+      return {
+        requestId,
+        state,
+        ...(rejectionReason === undefined ? {} : { rejectionReason }),
+        ...(failedStep === undefined ? {} : { failedStep }),
+      };
     },
     // A caller refused the grant writes no ingestion row: the refusal is audited with subject
     // `ingestion`, as the inspector's routes audit theirs, under the requested tenant and scope.
