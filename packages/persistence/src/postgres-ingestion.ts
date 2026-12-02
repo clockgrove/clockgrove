@@ -167,7 +167,7 @@ interface Write {
 
 /**
  * IngestionStore over `clockgrove.ingestion_requests` and `clockgrove.ingestion_events` (migration
- * 0096). Each write is one transaction under the writer's authorization: an attributed receipt, its
+ * 0098). Each write is one transaction under the writer's authorization: an attributed receipt, its
  * allowing authority decision, the receipt committed with no events, then the request row and its
  * event, so the 0094 binding (a decision recorded by the same transaction) holds for both rows. The
  * receipt and decision are never in a subtransaction, as the binding reads the decision's xmin.

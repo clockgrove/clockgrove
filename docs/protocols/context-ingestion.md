@@ -72,7 +72,7 @@ attributed command receipt (`trusted:ingestion:<request>:<state>`) and its allow
 decision. This is the binding of migration 0094; no world event, schedule or dispatch is written.
 
 - **policy** decides `policy_validated` or `rejected` with a reason. PostgreSQL decides from the
-  requester's live membership (`clockgrove.ingestion_policy_refusal`, 0096):
+  requester's live membership (`clockgrove.ingestion_policy_refusal`, 0098):
   - `privacy_class_not_granted`: the class is not in the requester's ceiling;
   - `authority_mode_not_granted`: an operator mode without `runtime:world-operate`;
   - `target_scope_not_readable`: a target space where the requester has no membership whose ceiling
