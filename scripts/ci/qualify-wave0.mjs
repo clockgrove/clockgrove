@@ -4,7 +4,6 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { canonicalCommands, verifyLfs } from "../bootstrap.mjs";
-import { recordedBrowserShards } from "./browser-shards.mjs";
 import {
   browserCommand,
   localRecoveryCommand,
@@ -18,7 +17,6 @@ import {
   recordCommand,
   root,
 } from "./evidence.mjs";
-import { recordedRuntimeShards } from "./runtime-shards.mjs";
 
 const strictCi = process.env.GITHUB_ACTIONS === "true";
 const suppliedDirectory = process.env.CI_EVIDENCE_DIR;
@@ -41,11 +39,7 @@ if (strictCi) {
     "actual CI run attempt required",
   );
   assert.equal(process.env.GITHUB_SHA, commit, "actual CI candidate identity required");
-  const { commands: browserShardCommands } = await recordedBrowserShards(directory);
-  for (const [name, command] of browserShardCommands.length
-    ? browserShardCommands
-    : [["browser", browserCommand]])
-    await readPassingReceipt(directory, name, { commit, tree }, command);
+  await readPassingReceipt(directory, "browser", { commit, tree }, browserCommand);
   await readPassingReceipt(directory, "build", { commit, tree }, [
     "node",
     "scripts/ci/build.mjs",
@@ -65,11 +59,7 @@ assert.equal(
   "",
   "freeze a clean candidate before qualification",
 );
-// Quality records test:runtime as shards; then every shard's receipt replaces the single one.
-const { commands: runtimeShardCommands } = await recordedRuntimeShards(directory);
-for (const [name, command] of canonicalCommands.flatMap((entry) =>
-  entry[0] === "test-runtime" && runtimeShardCommands.length ? runtimeShardCommands : [entry],
-)) {
+for (const [name, command] of canonicalCommands) {
   const bytes = await readFile(path.join(directory, `${name}.result.json`), "utf8").catch(
     (error) => {
       if (error.code !== "ENOENT" || strictCi) throw error;

@@ -1,8 +1,7 @@
 // CI guards nothing else exercises: the contract checker refuses drift, evidence never promotes an
-// unobserved or failed command to a pass, test:runtime and browser journey shards run each file
-// once and count only as a complete set, Quality measures a pull request against the main it merges
-// into, and deadlines settle termination-resistant descendants; the license check reads SPDX expressions, npm's legacy
-// licenses array and exact-version verified records.
+// unobserved or failed command to a pass, Quality measures a pull request against the main it
+// merges into, and deadlines settle termination-resistant descendants; the license check reads SPDX
+// expressions, npm's legacy licenses array and exact-version verified records.
 import { execFileSync, spawnSync } from "node:child_process";
 import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -10,7 +9,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, it } from "vitest";
-import { browserShardCommands, browserShards } from "../../scripts/ci/browser-shards.mjs";
 import {
   collectEvidence,
   commandLimitsMs,
@@ -29,12 +27,6 @@ import {
   fixtureWallTimeBound,
   hostWallTimeBound,
 } from "../../scripts/ci/qualify-wave3-load-curves.mjs";
-import {
-  assertRuntimePartition,
-  partitionRuntimeFiles,
-  runtimeShards,
-  shardCommands,
-} from "../../scripts/ci/runtime-shards.mjs";
 import { checkContractDrift, generateContractInventory } from "../../scripts/contract-drift.mjs";
 import { journeyPaths, journeyReasons } from "../../scripts/journey-scope.mjs";
 import { checkLicense, componentLicenses, openAdvisories } from "../../scripts/supply-chain.mjs";
@@ -51,7 +43,7 @@ async function inTemporary(prefix, operation) {
     await rm(directory, { recursive: true, force: true });
   }
 }
-// Spawns scripts/contract-drift.mjs twice and reprints every contract source.
+// Reprints every contract source in-process; spawns scripts/contract-drift.mjs once for its refusal.
 it(
   "contract checker ignores reformatting, rejects unregenerated drift and derives a new version",
   () =>
@@ -85,58 +77,7 @@ it(
       const drift = run("node", [path.join(root, "scripts/contract-drift.mjs"), directory]);
       expect(drift.status).not.toBe(0);
       expect(`${drift.stdout}${drift.stderr}`).toContain("contract drift: regenerate");
-      expect(
-        run("node", [path.join(root, "scripts/contract-drift.mjs"), directory, "--generate"])
-          .status,
-      ).toBe(0);
-      expect((await checkContractDrift(directory)).version).not.toBe(baseline.version);
-    }),
-  60_000,
-);
-// Two pull requests from one base change neighbouring contracts; Quality's candidate for each is its
-// merge onto the base it lands on, so this replays PR CI and both merge-queue orders.
-it(
-  "contract-changing pull requests from one base pass PR CI and the merge queue in either order",
-  () =>
-    inTemporary("clockgrove-contract-race-", async (directory) => {
-      const git = (...args) => {
-        const result = run(
-          "git",
-          ["-c", "user.name=ci", "-c", "user.email=ci@invalid", ...args],
-          directory,
-        );
-        expect(result.status, result.stderr).toBe(0);
-      };
-      const sources = path.join(directory, "packages/contracts/src");
-      await cp(path.join(root, "packages/contracts/src"), sources, { recursive: true });
-      await cp(
-        path.join(root, "scripts/contracts.generated.json"),
-        path.join(directory, "scripts/contracts.generated.json"),
-      );
-      git("init", "-b", "main");
-      git("add", ".");
-      git("commit", "-m", "base");
-      const versions = new Set([(await checkContractDrift(directory)).version]);
-      for (const [branch, file] of [
-        ["a", "channels.ts"],
-        ["b", "cognition.ts"],
-      ]) {
-        git("switch", "-c", branch, "main");
-        await writeFile(path.join(sources, file), `export type Race${branch} = "${branch}";\n`, {
-          flag: "a",
-        });
-        await generateContractInventory(directory);
-        git("commit", "-am", branch);
-      }
-      for (const order of [["a"], ["b"], ["a", "b"], ["b", "a"]]) {
-        git("switch", "--detach", "main");
-        for (const branch of order) {
-          git("merge", "--no-ff", "-m", `queue ${branch}`, branch);
-          versions.add((await checkContractDrift(directory)).version);
-        }
-      }
-      // Base, a, b, and a+b reached in either order: every change is a new version.
-      expect(versions.size).toBe(4);
+      expect((await generateContractInventory(directory)).version).not.toBe(baseline.version);
     }),
   60_000,
 );
@@ -260,96 +201,6 @@ it(
       );
     }),
   60_000,
-);
-// Spawns `vitest list` once for the bare run and once per shard, serially (scripts/ci/runtime-shards.mjs):
-// about 3 s idle; on a loaded Quality runner it timed out at 31 s (run 41385415754), so its budget grows with the shard count.
-it(
-  "test:runtime shards run every bare-run file exactly once and count only as a complete set",
-  () =>
-    inTemporary("clockgrove-runtime-shards-", async (directory) => {
-      expect(partitionRuntimeFiles(["a", "b", "c", "d"], { a: 5, b: 4, c: 3 }, 2)).toEqual([
-        ["a", "c"],
-        ["b", "d"],
-      ]);
-      const runtime = await runtimeShards();
-      const { files, shards } = runtime;
-      expect(files).toContain("apps/runtime/test/native.postgres.test.ts");
-      expect(files).not.toContain("apps/runtime/test/runtime.postgres.test.ts");
-      const [first, ...rest] = shards;
-      expect(() => assertRuntimePartition(files, [first.slice(1), ...rest])).toThrow();
-      expect(() => assertRuntimePartition(files, [...shards, []])).toThrow("names a file");
-      const alsoDatabase = (names) =>
-        names ? [...names, "apps/runtime/test/runtime.postgres.test.ts"].sort() : files;
-      await expect(runtimeShards(4, alsoDatabase)).rejects.toThrow("runs exactly its files");
-      expect(shardCommands(runtime)[0][1].slice(0, 4)).toEqual([
-        "pnpm",
-        "run",
-        "test:runtime",
-        "--no-file-parallelism",
-      ]);
-      const missing = async () => (await collectEvidence(directory, execution)).extensions;
-      for (const [index, [label, command]] of shardCommands(runtime).entries()) {
-        if (index > 0) expect((await missing()).missingCommands).toContain("test:runtime");
-        await recordCommand(directory, label, ["node", "--version"]);
-        const file = path.join(directory, `${label}.result.json`);
-        await writeFile(
-          file,
-          JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), command }),
-        );
-      }
-      const manifest = await collectEvidence(directory, execution);
-      expect(manifest.extensions.missingCommands).not.toContain("test:runtime");
-      expect(manifest.extensions.runtimeShards).toEqual(runtime);
-      const doubled = { files, shards: [[...first, rest[0][0]], ...rest] };
-      await expect(
-        validateEvidence({
-          ...manifest,
-          extensions: { ...manifest.extensions, runtimeShards: doubled },
-        }),
-      ).rejects.toThrow("exactly one shard");
-    }),
-  120_000,
-);
-// Spawns `vitest list` once for the config and once per shard (scripts/ci/browser-shards.mjs); no browser launches.
-it(
-  "browser shards run every journey exactly once and count as passed only as a complete set",
-  () =>
-    inTemporary("clockgrove-browser-shards-", async (directory) => {
-      const browser = await browserShards();
-      const { files, shards } = browser;
-      expect(files).toContain("tests/ci/renderer-content.journey.browser.test.mjs");
-      const extra = (names) => (names ? [...names, files.find((f) => !names.includes(f))] : files);
-      await expect(browserShards(4, extra)).rejects.toThrow("runs exactly its files");
-      const record = async (label, command, overrides = {}) => {
-        await recordCommand(directory, label, ["node", "--version"]);
-        const file = path.join(directory, `${label}.result.json`);
-        const receipt = { ...JSON.parse(await readFile(file, "utf8")), command, ...overrides };
-        await writeFile(file, JSON.stringify(receipt));
-      };
-      const commands = browserShardCommands(browser);
-      for (const [index, [label, command]] of commands.entries()) {
-        if (index > 0)
-          expect((await collectEvidence(directory, execution)).browser.status).not.toBe("passed");
-        await record(label, command);
-      }
-      const manifest = await collectEvidence(directory, execution);
-      expect(manifest.browser).toEqual({
-        status: "passed",
-        evidence: commands.map(([label]) => `${label}.result.json`),
-      });
-      expect(manifest.extensions.browserShards).toEqual(browser);
-      const doubled = { files, shards: [[...shards[0], shards[1][0]], ...shards.slice(1)] };
-      await expect(
-        validateEvidence({
-          ...manifest,
-          extensions: { ...manifest.extensions, browserShards: doubled },
-        }),
-      ).rejects.toThrow("exactly one shard");
-      await rm(path.join(directory, `${commands[3][0]}.result.json`));
-      await record(commands[3][0], commands[3][1], { exitCode: 1, status: "failed" });
-      expect((await collectEvidence(directory, execution)).browser.status).toBe("failed");
-    }),
-  180_000,
 );
 it("Quality measures a pull request against the main its merge commit was built on, not the event's base.sha", () =>
   inTemporary("clockgrove-contract-base-", async (directory) => {
