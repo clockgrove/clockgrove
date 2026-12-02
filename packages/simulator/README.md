@@ -33,7 +33,7 @@ The simulator may depend only on these workspace packages: `@clockgrove/contract
 - [Verification](docs/verification.md): verifying a genesis bundle.
 - [Scenarios](docs/scenarios.md): the scenario document, steps, variants, assertions and the scenario bundle.
 - [Pack conformance](docs/conformance.md): the committed pack layout under `worlds/`, the shared
-  conformance suite, the golden review workflow and runtime observations.
+  conformance suite, the scenario references and their review, and runtime observations.
 - [CLI](docs/cli.md): the `clockgrove` executable, its output envelope, exit codes, the pack artifact file,
   the `pack validate`, `pack build` and `pack test` commands, the `simulate scenario` and `simulate diff`
   commands, and the session commands `simulate seed`, `command`, `advance` and `verify`.

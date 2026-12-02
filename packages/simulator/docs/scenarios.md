@@ -181,14 +181,12 @@ at `pack.policies.<path>`.
 The reference `familiar-neighbour` scenario pins relationships: the keeper's familiarity toward the
 dependent grows by the policy's increment per arrival up to its cap, the dependent (reduced detail)
 forms none, the dependent eating at the dish the keeper walks to weakens the keeper's trust in a new
-revision, and edges left without evidence decay per simulated week
-([golden review](../../../docs/relationship-golden-review.md#the-familiar-neighbour-golden)).
+revision, and edges left without evidence decay per simulated week.
 
 The reference `learned-snack-dish` scenario pins the whole loop against an explicit control: a controlled
 meal (`resource.consume` with `consumerId`) forms the keeper's belief, the belief turns its next hungry
 choice to the snack dish, and the dish emptied in front of it revises the belief to revision 2
-(`contradicted`), after which the keeper chooses as the control does
-([golden review](../../../docs/485-belief-golden-review.md#the-learned-snack-dish-golden)).
+(`contradicted`), after which the keeper chooses as the control does.
 
 ## Assertions
 
