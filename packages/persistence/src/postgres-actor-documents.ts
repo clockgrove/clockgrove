@@ -1,6 +1,9 @@
 import {
   type DocumentCandidate,
+  type MemoryCandidate,
+  memoryKey,
   operationRefusal,
+  RETRIEVAL_CANDIDATE_LIMIT,
   type RuntimeAuthorizationContext,
   tokensOfBytes,
 } from "@clockgrove/application";
@@ -20,6 +23,7 @@ import {
   resolveDocumentPath,
 } from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import { WORLD_COMMAND_TIMEOUTS } from "./postgres-world-command.js";
 
 type Row = Record<string, unknown>;
 
@@ -142,6 +146,102 @@ export class PostgreSqlActorDocuments {
     return new Map(
       (found.rows as Row[]).map((row) => [
         `${String(row.document_id)}@${Number(row.version)}`,
+        String(row.content),
+      ]),
+    );
+  }
+
+  /**
+   * The turn's retrieved memories (issue 486, migration 0098): the session actor's own current
+   * beliefs and `direct` episodes in the turn's scope that match the input, ranked, at most
+   * `RETRIEVAL_CANDIDATE_LIMIT`. The search returns their metadata only; `admit` decides from it
+   * which fit the budget, and only those texts are then read, keyed by `memoryKey`, as documents
+   * are. Both reads run in a savepoint of the caller's transaction under one deadline, the
+   * runtime's statement bound (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs`), each statement getting
+   * the time left. A read that fails, or is cancelled at the deadline (`57014`), answers
+   * `unavailable`, and the turn's own transaction goes on. The reads write nothing, so the savepoint
+   * is always rolled back to, which also ends the deadline.
+   */
+  async retrieve(
+    tenantId: string,
+    sessionId: string,
+    query: string,
+    admit: (candidates: readonly MemoryCandidate[]) => readonly MemoryCandidate[],
+  ): Promise<
+    | {
+        readonly candidates: readonly MemoryCandidate[];
+        readonly texts: ReadonlyMap<string, string>;
+      }
+    | "unavailable"
+  > {
+    const deadline = Date.now() + WORLD_COMMAND_TIMEOUTS.statementTimeoutMs;
+    const bound = () =>
+      this.client.query("SELECT set_config('statement_timeout', $1, true)", [
+        `${Math.max(1, deadline - Date.now())}ms`,
+      ]);
+    await this.client.query("SAVEPOINT actor_memory_retrieval");
+    try {
+      await bound();
+      const found = await this.client.query(
+        `SELECT source_kind, source_id, revision, byte_length, source_hash, rank
+           FROM clockgrove.actor_memory_candidates($1, $2, $3)`,
+        [tenantId, sessionId, query],
+      );
+      const candidates: MemoryCandidate[] = (found.rows as Row[])
+        .slice(0, RETRIEVAL_CANDIDATE_LIMIT)
+        .map((row) => ({
+          kind: row.source_kind as MemoryCandidate["kind"],
+          sourceId: String(row.source_id),
+          revision: Number(row.revision),
+          sourceHash: String(row.source_hash),
+          tokens: tokensOfBytes(Number(row.byte_length)),
+          score: Number(row.rank),
+        }));
+      await bound();
+      return { candidates, texts: await this.memories(tenantId, sessionId, admit(candidates)) };
+    } catch {
+      return "unavailable";
+    } finally {
+      await this.client.query("ROLLBACK TO SAVEPOINT actor_memory_retrieval");
+      await this.client.query("RELEASE SAVEPOINT actor_memory_retrieval");
+    }
+  }
+
+  /**
+   * The cited memories' texts in one read, keyed by `memoryKey`: each by its key within the
+   * session's scope (`actor_memory_scope`, the turn's own), as RLS admits it. A hidden one is absent.
+   */
+  async memories(
+    tenantId: string,
+    sessionId: string,
+    cited: readonly MemoryCandidate[],
+  ): Promise<ReadonlyMap<string, string>> {
+    if (cited.length === 0) return new Map();
+    const found = await this.client.query(
+      `SELECT item.source_kind, item.source_id, item.revision, item.content
+         FROM clockgrove.actor_memory_scope($1, $2) AS scope
+         JOIN clockgrove.cognitive_search AS item
+           ON item.tenant_id = $1 AND item.world_id = scope.world_id
+          AND item.timeline_id = scope.timeline_id AND item.actor_id = scope.actor_id
+          AND item.actor_sequence <= scope.through_sequence
+         JOIN unnest($3::text[], $4::text[], $5::integer[]) AS wanted (source_kind, source_id, revision)
+           ON wanted.source_kind = item.source_kind AND wanted.source_id = item.source_id
+          AND wanted.revision = item.revision`,
+      [
+        tenantId,
+        sessionId,
+        cited.map((memory) => memory.kind),
+        cited.map((memory) => memory.sourceId),
+        cited.map((memory) => memory.revision),
+      ],
+    );
+    return new Map(
+      (found.rows as Row[]).map((row) => [
+        memoryKey({
+          kind: row.source_kind as MemoryCandidate["kind"],
+          sourceId: String(row.source_id),
+          revision: Number(row.revision),
+        }),
         String(row.content),
       ]),
     );

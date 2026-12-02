@@ -1,0 +1,299 @@
+import { createHash } from "node:crypto";
+import {
+  type ContextInspection,
+  type ContextManifestEntry,
+  decodeConversationSession,
+  type RunWalk,
+} from "@clockgrove/contracts";
+import { expect, it } from "vitest";
+import { advanceCommand } from "./world-fixture.js";
+import {
+  isNativeWorldOwnerChild,
+  runNativeWorldOwnerProcess,
+  withNativeWorldOwner,
+} from "./world-owner/native-harness.js";
+
+// Issue 486 part 2: a turn retrieves the actor's own beliefs and episodes by lexical search, and its
+// manifest cites each; a failed search leaves the turn whole.
+const FILE = "apps/runtime/test/retrieval.journey.postgres.test.ts";
+const MEMBER = "local-reader-session";
+const OPERATOR = "outsider-session-token";
+const KEEPER = "fixture.keeper";
+const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+const tokens = (text: string) => Math.ceil(Buffer.byteLength(text) / 4);
+// The keeper's first meal from the snack dish: its search rows' texts (migration 0098).
+const BELIEF = "belief fixture.snack-dish relieves-hunger fixture.keeper (active, confidence 7500)";
+const EPISODE =
+  "episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood";
+const FOOD = "Is the snack dish still full?";
+// 2,048 tokens of protected policy and 985 of identity: beside the input (8), one 21-token memory
+// fits the 3,072 a turn with history leaves before its quarter for history (4,096 less 1,024), and
+// a second does not. A first turn, with no history, has the whole 4,096 and admits both.
+const POLICY = "Keep each conversation private. ".repeat(256);
+const IDENTITY = "# Keeper\n".padEnd(3_940, "A careful resident. ");
+
+it.skipIf(isNativeWorldOwnerChild())(
+  "owns provider, PostgreSQL and workerd",
+  async () => {
+    await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+      timeoutMs: 480_000,
+      // The member advances the world, talks and inspects; the operator writes Keeper's documents.
+      prepare: async (fixture) => {
+        const { truthOf } = await import("./world-fixture.js");
+        await truthOf(fixture)(
+          `UPDATE clockgrove.world_memberships
+              SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe',
+                    'runtime:world-command', 'runtime:world-inspect'])),
+                  privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}';
+           INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
+             SELECT DISTINCT tenant_id, 'principal-outsider' FROM clockgrove.world_memberships;
+           INSERT INTO clockgrove.world_memberships (
+             tenant_id, world_id, timeline_id, space_id, principal_id, membership_id, persona_id,
+             roles, grants, privacy_ceiling, committed_at
+           ) SELECT tenant_id, world_id, timeline_id, space_id, 'principal-outsider',
+                    'membership-outsider', 'persona-outsider', roles,
+                    grants || ARRAY['runtime:actor-govern'],
+                    '{"version":1,"allowedCategories":["public_scene","private_cognition","operator_evidence"]}',
+                    now()
+               FROM clockgrove.world_memberships WHERE principal_id = 'principal-runtime'`,
+        );
+      },
+    });
+  },
+  540_000,
+);
+
+it.skipIf(!isNativeWorldOwnerChild())(
+  "a keeper turn about food retrieves its snack-dish belief and episode, scoped, budgeted and reproducible",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      const post = (path: string, fields: object, credential = MEMBER) =>
+        owner.request(path, { version: 1, ...owner.scope, ...fields }, credential);
+
+      // The household fills the dish; the keeper grows hungry and eats, and the cognition pass
+      // records the meal's episode and the belief it revises, with their search rows.
+      const settle = () =>
+        owner.request(`/scene/perception-passes?${new URLSearchParams(owner.scope)}`, null);
+      const indexed = () =>
+        owner.sql(
+          `SELECT count(*) FROM clockgrove.cognitive_search
+            WHERE actor_id = '${KEEPER}' AND content IN ('${BELIEF}', '${EPISODE}')`,
+        );
+      // The keeper walks to the dish's corner of the grove first, as the perception journey's does.
+      const toDish = {
+        ...advanceCommand(
+          owner.world,
+          "walk",
+          0n,
+          BigInt(await owner.sql("SELECT revision::text FROM clockgrove.partition_states")),
+        ),
+        type: "movement.start",
+        payload: {
+          schemaVersion: 1,
+          objectId: KEEPER,
+          destination: {
+            kind: "pose",
+            pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [9_000n, 9_000n] },
+          },
+          unitsPerSecond: 1000n,
+        },
+      };
+      expect((await owner.submit(toDish)).status).toBe(200);
+      let at = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
+      for (let step = 0; (await indexed()).trim() !== "2" && step < 40; step += 1) {
+        at += 21_600_000n;
+        expect(
+          (await owner.submit(advanceCommand(owner.world, `eat-${step}`, at, null))).status,
+        ).toBe(200);
+        await settle();
+      }
+      const ids = JSON.parse(
+        await owner.sql(
+          `SELECT json_object_agg(source_kind, source_id) FROM clockgrove.cognitive_search
+            WHERE actor_id = '${KEEPER}' AND content IN ('${BELIEF}', '${EPISODE}')`,
+        ),
+      ) as { belief: string; episode: string };
+      expect(ids.belief).toMatch(/^belief:[0-9a-f]{64}$/u);
+      expect(ids.episode).toMatch(/^episode:[0-9a-f]{64}$/u);
+
+      expect(
+        (
+          await post(
+            "/v1/runtime/actor-documents/change",
+            {
+              actorId: KEEPER,
+              changeSetId: "cs-1",
+              operations: [
+                { op: "create", path: "identity.md", content: IDENTITY },
+                { op: "create", path: "policy.md", content: POLICY },
+              ],
+            },
+            OPERATOR,
+          )
+        ).status,
+      ).toBe(200);
+      const open = async () =>
+        decodeConversationSession(
+          (await post("/v1/runtime/conversations/create", { actorId: KEEPER })).body,
+        ).sessionId;
+      const talk = async (sessionId: string, messageId: string, text: string) =>
+        expect((await post("/v1/runtime/talk", { sessionId, messageId, text })).status).toBe(200);
+      const inspect = async (sessionId: string, turn: number) => {
+        const answer = await post("/v1/runtime/context/inspect", { sessionId, turn });
+        expect(answer.status).toBe(200);
+        const inspection = answer.body as ContextInspection;
+        // Assembled again from the recorded inputs, the cited rows re-read: the same hash.
+        expect(inspection.reassembledHash).toBe(inspection.manifest.manifestHash);
+        return inspection.manifest;
+      };
+      const memory = (kind: "belief" | "episode", text: string, position: number) => ({
+        source: kind,
+        sourceId: ids[kind],
+        version: 1,
+        label: kind,
+        scope: "actor",
+        writeClass: null,
+        sessionId: null,
+        state: "active",
+        sourceHash: sha(text),
+        tokens: tokens(text),
+        trust: "untrusted",
+        rank: { score: expect.any(Number), position },
+      });
+      const retrieved = (manifest: { entries: readonly ContextManifestEntry[] }) =>
+        manifest.entries.filter((entry) =>
+          ["belief", "episode", "retrieval"].includes(entry.source),
+        );
+      const sources = (manifest: { entries: readonly ContextManifestEntry[] }) =>
+        manifest.entries.map((entry) => [entry.source, entry.label, entry.decision, entry.rule]);
+
+      // Turn 1 has no history, so the whole budget is open: both memories are included, after the
+      // documents and before the input.
+      const session = await open();
+      await talk(session, "s1", FOOD);
+      const first = await inspect(session, 1);
+      expect(retrieved(first)).toEqual([
+        {
+          ...memory("belief", BELIEF, 1),
+          decision: "included",
+          rule: null,
+          section: "untrusted",
+          promptOrder: 3,
+        },
+        {
+          ...memory("episode", EPISODE, 2),
+          decision: "included",
+          rule: null,
+          section: "untrusted",
+          promptOrder: 4,
+        },
+      ]);
+      for (const entry of retrieved(first)) expect(entry.rank?.score).toBeGreaterThan(0);
+      expect(first.tokensUsed).toBe(tokens(FOOD) + 2_048 + tokens(IDENTITY) + 42);
+      // The prompt holds the actor's cognition, so it is stored as private cognition.
+      const walk = (await post("/v1/runtime/runs/inspect", { runId: first.runId })).body as RunWalk;
+      expect(walk.runs[0]?.prompt?.privacyClass).toBe("private_cognition");
+
+      // Turn 2 has history: memories are decided against the budget less its reserve, so the
+      // second does not fit and is listed, never read, with its rule. History still follows.
+      await talk(session, "s2", FOOD);
+      const second = await inspect(session, 2);
+      expect(retrieved(second)).toEqual([
+        {
+          ...memory("belief", BELIEF, 1),
+          decision: "included",
+          rule: null,
+          section: "untrusted",
+          promptOrder: 3,
+        },
+        {
+          ...memory("episode", EPISODE, 2),
+          decision: "excluded",
+          rule: "token_budget",
+          section: null,
+          promptOrder: null,
+        },
+      ]);
+      expect(sources(second)).toEqual([
+        ["document", "identity.md", "included", null],
+        ["document", "policy.md", "included", null],
+        ["belief", "belief", "included", null],
+        ["episode", "episode", "excluded", "token_budget"],
+        ["message", "actor", "included", null],
+        ["message", "caretaker", "included", null],
+        ["input", "caretaker", "included", null],
+      ]);
+
+      // Nothing matches: no retrieved entry at all, so the turn assembles as before retrieval.
+      const quiet = await open();
+      await talk(quiet, "q1", "How many acorns?");
+      expect(sources(await inspect(quiet, 1))).toEqual([
+        ["document", "identity.md", "included", null],
+        ["document", "policy.md", "included", null],
+        ["input", "caretaker", "included", null],
+      ]);
+
+      // The search fails: the turn still answers, and its manifest records why nothing was found.
+      await owner.sql(
+        "REVOKE EXECUTE ON FUNCTION clockgrove.actor_memory_candidates(text, text, text) FROM clockgrove_runtime",
+      );
+      try {
+        await talk(session, "s3", FOOD);
+      } finally {
+        await owner.sql(
+          "GRANT EXECUTE ON FUNCTION clockgrove.actor_memory_candidates(text, text, text) TO clockgrove_runtime",
+        );
+      }
+      const failed = await inspect(session, 3);
+      expect(retrieved(failed)).toEqual([
+        {
+          source: "retrieval",
+          sourceId: "actor_memory",
+          version: 0,
+          label: "retrieval",
+          scope: "actor",
+          writeClass: null,
+          sessionId: null,
+          state: "active",
+          sourceHash: null,
+          tokens: 0,
+          decision: "excluded",
+          rule: "retrieval_unavailable",
+          section: null,
+          trust: "untrusted",
+          promptOrder: null,
+        },
+      ]);
+      const failedWalk = (await post("/v1/runtime/runs/inspect", { runId: failed.runId }))
+        .body as RunWalk;
+      expect(failedWalk.runs[0]?.steps.map((s) => [s.kind, s.status])).toEqual([
+        ["context_retrieval", "succeeded"],
+        ["model_attempt", "succeeded"],
+        ["commit", "succeeded"],
+      ]);
+
+      // The search outlasts its deadline (the runtime's 10 s statement bound): it is cancelled, and
+      // the turn records the same marker and answers.
+      const candidates = "clockgrove.actor_memory_candidates(text, text, text)";
+      await owner.sql(
+        `ALTER FUNCTION ${candidates} RENAME TO actor_memory_candidates_fast;
+         CREATE FUNCTION ${candidates} RETURNS TABLE (source_kind text, source_id text,
+           revision integer, event_id text, content text, byte_length integer, source_hash text,
+           rank integer) LANGUAGE sql AS
+           'SELECT found.* FROM pg_sleep(11), clockgrove.actor_memory_candidates_fast($1, $2, $3) AS found';
+         GRANT EXECUTE ON FUNCTION ${candidates} TO clockgrove_runtime;`,
+      );
+      try {
+        await talk(session, "s4", FOOD);
+      } finally {
+        await owner.sql(
+          `DROP FUNCTION ${candidates};
+           ALTER FUNCTION clockgrove.actor_memory_candidates_fast(text, text, text)
+             RENAME TO actor_memory_candidates;`,
+        );
+      }
+      expect(retrieved(await inspect(session, 4))).toEqual(retrieved(failed));
+    });
+  },
+  480_000,
+);
