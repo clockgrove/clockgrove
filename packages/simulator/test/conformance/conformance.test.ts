@@ -24,8 +24,9 @@ const RUNTIME_TIMEOUT = 240000;
 /**
  * Per PR the small packs run every scenario; the other packs run this fixed set, which covers every
  * scenario step kind (command, advance live and fast-forward, retry; restart is in the fixture pack's
- * rule-chain). conformance.long-run.test.ts replays every scenario nightly, and
- * `pnpm run goldens:regenerate` sets CLOCKGROVE_CONFORMANCE_EVERY_SCENARIO to run them all here.
+ * rule-chain). Nightly, conformance.long-run.test.ts replays every scenario in Node and a fixed set
+ * in workerd, and `pnpm run goldens:regenerate` sets CLOCKGROVE_CONFORMANCE_EVERY_SCENARIO to run
+ * them all here.
  */
 const PR_SCENARIOS: Readonly<Record<string, readonly string[]>> = {
   reference: ["food-decay-and-conservation"],

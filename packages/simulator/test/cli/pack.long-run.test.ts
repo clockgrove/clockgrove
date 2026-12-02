@@ -5,8 +5,8 @@ import { packBuild, packTest, REPO_ROOT, temporaryDirectory } from "./helpers.js
 
 // Long-run suite (pnpm test:long-run): `pack test` over the committed reference fixture pack, which
 // pack.test.ts leaves out, built from a copy that keeps one small scenario. Every committed scenario
-// is replayed once in Node per PR (conformance.test.ts) and once in workerd in
-// conformance.long-run.test.ts, so this file proves the CLI path, not each scenario again.
+// is replayed in Node nightly, and a fixed set of them in workerd, by conformance.long-run.test.ts,
+// so this file proves the CLI path, not each scenario again.
 const SCENARIO = "differential-perception";
 
 let scratch: Awaited<ReturnType<typeof temporaryDirectory>>;
