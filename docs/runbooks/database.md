@@ -629,8 +629,16 @@ bucket call; a missing, truncated or altered object is `ArtifactIntegrityError` 
 `hash`) and returns no bytes. Without a bucket, spilling fails with
 `ArtifactBlobStorageUnavailableError`. `MemoryR2Bucket` is the local fake.
 
+Migration `0103_ingestion_end_states.sql` adds `artifact_tombstones`: one immutable row per ended
+ingestion source, written only through `tombstone_ingestion_artifact`. The store refuses a read of,
+or a put at, a tombstoned ID with `ArtifactTombstonedError`; `artifact_references` stays append-only.
+Only the ingestion Workflow's store (`ingestionArtifactStore`, inline limit 0, so every source is a
+bucket object) gets an `eraser` (`R2ObjectEraser`), and `erase` deletes only a tombstoned artifact's
+object ([context ingestion](../protocols/context-ingestion.md#ends)).
+
 The runtime composes the store with `composeArtifactStore` (`apps/runtime/src/cloudflare-entry.ts`)
-over the `ARTIFACTS_BUCKET` R2 binding, narrowed to `put` and `get` by `workersR2Bucket`. Every
+over the `ARTIFACTS_BUCKET` R2 binding, narrowed to `put` and `get` by `workersR2Bucket` (the
+ingestion Workflow's store alone also gets `delete`, through `workersR2Eraser`). Every
 `infra/wrangler/<env>.json` binds `ARTIFACTS_BUCKET` to that environment's
 `resources.buckets.artifacts` (for example `rw-local-artifacts`), and `pnpm check` refuses a manifest
 that names another bucket (`infra/check-configuration.mjs`). No artifact keyring is bound, so the

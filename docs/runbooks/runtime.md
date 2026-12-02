@@ -210,8 +210,9 @@ mutes or unmutes an actor or one conversation of it. Each change is recorded in
 `actor_mute_changes` with its principal, under its own budget of 300 an hour rather than the
 inspector's; a refusal is audited with subject `actor-mute`. See
 [context assembly](../protocols/context-assembly.md). A caller refused
-`POST /v1/runtime/ingestion/requests` (no live `runtime:world-ingest` membership in the requested
-scope) is audited with subject `ingestion`; see [context ingestion](../protocols/context-ingestion.md).
+`POST /v1/runtime/ingestion/requests` or `POST /v1/runtime/ingestion/deletions` (no live
+`runtime:world-ingest` membership in the requested scope) is audited with subject `ingestion`; see
+[context ingestion](../protocols/context-ingestion.md).
 
 - **Scope:** only a command of the requested world, timeline and space is found. The space is the
   one the command's events were committed in, so a command without events the caller may read
@@ -1025,7 +1026,7 @@ removed or changes meaning, so queries can tell record shapes apart. Filter Work
 | `causal_chain_inspection_failed` | the Worker, for an inspector server failure | as `causal_chain_inspection_answered`; failure class, error |
 | `runtime_state_inspection_answered` | the Worker, once per answered runtime-state inspection | scope; correlation once authorized; authorization, outcome, code, status, failure class |
 | `runtime_state_inspection_failed` | the Worker, for a runtime-state inspection server failure | as `runtime_state_inspection_answered`; failure class, error |
-| `runtime_action_answered` | the Worker, once per answered operator action, actor-document change, actor mute or ingestion request (`POST /v1/runtime/ingestion/requests`) | scope, `messageId` for an operator action; correlation once authorized; authorization, outcome (`committed` for a repair or replay done), code, status, failure class |
+| `runtime_action_answered` | the Worker, once per answered operator action, actor-document change, actor mute, ingestion request (`POST /v1/runtime/ingestion/requests`) or ingestion deletion (`POST /v1/runtime/ingestion/deletions`) | scope, `messageId` for an operator action; correlation once authorized; authorization, outcome (`committed` for a repair or replay done), code, status, failure class |
 | `runtime_action_failed` | the Worker, for a server failure on any route `runtime_action_answered` logs | as `runtime_action_answered`; failure class, error |
 | `world_reactions_delivery_failed` | the Queue consumer, per failed delivery | `channel`, `transportMessageId`, `attempt`, failure class, `disposition: retry-or-dlq` |
 | `world_reactions_dead_lettered` | the Queue consumer, per failed last delivery attempt (`attempt` above the consumer's `max_retries`, 30) or refused message (attempt 1), which sends the message to the DLQ: an alert | `channel`, `transportMessageId`, `attempt`, failure class, `disposition: awaiting-replay` |
@@ -1273,13 +1274,18 @@ checks precede readiness disclosure. Unauthenticated callers and tenant outsider
 response to discover world state.
 
 `IngestionWorkflow` runs a source ingestion request's steps (policy, store, publish) as
-`docs/protocols/context-ingestion.md` describes. The route starts it through the `INGESTION_WORKFLOW`
+`docs/protocols/context-ingestion.md` describes, and ends every run with a `settle` step that moves
+the request's due end (`deleted`, `superseded`, `retired`) and erases each tombstoned artifact's
+bucket object; settling never writes `failed`. Its artifact store (`ingestionArtifactStore`) keeps
+every source in the bucket and is the only store given `workersR2Eraser`, the binding's `delete`.
+The request route and the deletion route start it through the `INGESTION_WORKFLOW`
 binding's `createBatch([{ id, params }])` with the instance ID
 `v1-IngestionWorkflow-<sha256(frame("clockgrove-workflow-v1", "IngestionWorkflow", "request", tenantId, requestId))>`
 and the envelope `{version: 1, tenantId, worldId, timelineId, spaceId, requestId, privacyClass}`.
 When that instance already exists and is `errored`, `terminated` or `complete` while its request is
 still open, it calls `get(id)` and `restart()`. The cron sweep (`reconcileOpenIngestion`) does the
-same for each request no step has moved for 15 minutes, 25 a run, least recently picked first
+same for each request no step has moved for 15 minutes (open, or `available` or `failed` with a
+due end), 25 a run, least recently picked first
 (each pick stamps the request in `clockgrove.ingestion_reconcile_picks`, off the request row, so
 stuck requests rotate behind the rest without rewriting their staged bytes). The class's own
 `run` is the only driver of the steps: the ingestion journey test runs it with a stand-in `step`
