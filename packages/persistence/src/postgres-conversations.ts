@@ -15,6 +15,9 @@ import {
   type DocumentProposal,
   documentDecisions,
   estimateTokens,
+  type MemoryCandidate,
+  memoryDecisions,
+  memoryKey,
   normalizeInboundEnvelope,
   type OpenConversation,
   type RuntimeAuthorizationContext,
@@ -1469,7 +1472,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
   /**
    * Assembles this turn's context (migration 0037, `docs/protocols/context-assembly.md`), all as
    * the participant, in one transaction: candidate metadata, the budget decided from it, then only
-   * the admitted documents' text in a single read.
+   * the admitted documents' text in a single read, then the actor's own memories the input finds
+   * (issue 486), scoped before they are ranked.
    */
   private async assemble(
     participant: ConversationParticipant,
@@ -1479,7 +1483,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     count: number,
   ): Promise<AssembledContext> {
     const { tenantId } = request.scope;
-    const { inputs, messages, texts } = await this.transaction(participant, async () => {
+    const { inputs, messages, texts, memories } = await this.transaction(participant, async () => {
       const messages = await this.historyRows(
         tenantId,
         request.sessionId,
@@ -1500,10 +1504,25 @@ export class PostgreSqlConversationStore implements ConversationStore {
         })),
       };
       const texts = await this.admittedTexts(tenantId, inputs, estimateTokens(text));
-      return { inputs, messages, texts };
+      // Only the memories that fit are read, after their metadata is decided (issue 486).
+      const retrieval = await this.documents.retrieve(tenantId, request.sessionId, text, (found) =>
+        memoryDecisions({ ...inputs, retrieved: found }, estimateTokens(text))
+          .filter(({ rule }) => rule === null)
+          .map(({ memory }) => memory),
+      );
+      return retrieval === "unavailable"
+        ? { inputs: { ...inputs, retrieved: retrieval }, messages, texts, memories: new Map() }
+        : {
+            inputs: { ...inputs, retrieved: retrieval.candidates },
+            messages,
+            texts,
+            memories: retrieval.texts,
+          };
     });
-    return assembleContext(inputs, (source) =>
-      this.source(participant, stored, messages, texts, source, async () => text),
+    return assembleContext(
+      inputs,
+      (source) => this.source(participant, stored, messages, texts, source, async () => text),
+      async (memory) => memoryText(memories, memory),
     );
   }
 
@@ -1526,6 +1545,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
       `${manifest.sessionId}:message:${manifest.inputMessageId}`,
     );
     const recorded = recordedInputs(manifest);
+    const cited = Array.isArray(recorded.retrieved) ? recorded.retrieved : [];
+    const memories = await this.transaction(reader, () =>
+      this.documents.memories(scope.tenantId, manifest.sessionId, cited),
+    );
     // The manifest does not name the rule it was decided under, so each rule is tried, newest
     // first: a manifest recorded before the shares (issue 359) reproduces under `whole_budget`.
     let first: string | undefined;
@@ -1540,8 +1563,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
         ),
         texts: await this.admittedTexts(scope.tenantId, inputs, estimateTokens(input)),
       }));
-      const context = await assembleContext(inputs, (source) =>
-        this.source(reader, stored, messages, texts, source, async () => input),
+      const context = await assembleContext(
+        inputs,
+        (source) => this.source(reader, stored, messages, texts, source, async () => input),
+        async (memory) => memoryText(memories, memory),
       );
       if (context.manifestHash === manifest.manifestHash) return context.manifestHash;
       first ??= context.manifestHash;
@@ -1620,8 +1645,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
     );
     // Decision (issue 17, owner's answer 1): a prompt that includes any actor document holds
     // private cognition, so it is stored as that class, never copied into a conversation artifact.
+    // A retrieved belief or episode is the actor's private cognition too (issue 486).
     const promptPrivacyClass = context.entries.some(
-      (entry) => entry.source === "document" && entry.decision === "included",
+      (entry) =>
+        (entry.source === "document" || entry.source === "belief" || entry.source === "episode") &&
+        entry.decision === "included",
     )
       ? "private_cognition"
       : "conversation";
@@ -2188,4 +2216,11 @@ function statusOf(fiber: TurnFiber): TurnStatus {
     attempt: fiber.attempt,
     outcomeCode: fiber.outcomeCode,
   });
+}
+
+/** A retrieved memory's text, read with the search or re-read for a reassembly. */
+function memoryText(memories: ReadonlyMap<string, string>, memory: MemoryCandidate): string {
+  const text = memories.get(memoryKey(memory));
+  if (text === undefined) throw new Error("context memory unreadable");
+  return text;
 }

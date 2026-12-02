@@ -132,6 +132,12 @@ export interface UtilitySpec extends WellbeingSpec {
   readonly scripted?: readonly ScriptedSpec[];
   readonly graph?: "items" | "none" | GraphSpec;
   readonly regions?: readonly (readonly [string, number, number, number, number])[];
+  /** Perishable food holders: id, shelf life and arrival time, all in milliseconds. */
+  readonly perishables?: readonly (readonly [
+    objectId: string,
+    shelfLifeMs: number,
+    arrivedAt: number,
+  ])[];
 }
 
 export const DEFAULT_UTILITY: UtilityValues = {
@@ -251,6 +257,23 @@ export function utilitySample(spec: UtilitySpec): Loose {
   sample.initialState.entities = [...items, ...actors].sort((left, right) =>
     compare(left.objectId, right.objectId),
   );
+  if (spec.perishables !== undefined) {
+    sample.pack.policy.ecology = {
+      schemaVersion: 1,
+      perishables: spec.perishables.map(([objectId, shelfLifeMs]) => ({
+        objectId,
+        shelfLifeMs: String(shelfLifeMs),
+      })),
+      plants: [],
+    };
+    sample.initialState.ecology = {
+      perishables: spec.perishables.map(([objectId, , arrivedAt]) => ({
+        objectId,
+        arrivedAt: String(arrivedAt),
+      })),
+      plants: [],
+    };
+  }
   if (spec.scripted !== undefined)
     sample.initialState.scriptedCognition = {
       schemaVersion: 1,
@@ -1550,7 +1573,7 @@ export function decisionsRefusalInputs(base: WorldKernelInput): RefusalCase[] {
     policy("thirst-relief-zero", set("thirstReliefPerUnit", 0)),
     policy("thirst-relief-out-of-range", set("thirstReliefPerUnit", 10001)),
     policy("ambiguity-null", set("ambiguity", null)),
-    policy("ambiguity-unknown-version", set("ambiguity", ambiguity(2, [MARGIN]))),
+    policy("ambiguity-unknown-version", set("ambiguity", ambiguity(3, [MARGIN]))),
     policy("ambiguity-no-conditions", set("ambiguity", ambiguity(1, []))),
     policy("ambiguity-unknown-condition", set("ambiguity", ambiguity(1, [{ kind: "novel" }]))),
     policy("ambiguity-out-of-order", set("ambiguity", ambiguity(1, [UNPERCEIVED, MARGIN]))),
@@ -1563,6 +1586,11 @@ export function decisionsRefusalInputs(base: WorldKernelInput): RefusalCase[] {
       "ambiguity-margin-wrong-type",
       set("ambiguity", ambiguity(1, [{ kind: "score-margin", maxMargin: 5 }])),
     ),
+    policy(
+      "ambiguity-margin-bp-out-of-range",
+      set("ambiguity", ambiguity(2, [{ kind: "score-margin", maxMarginBp: 10001 }])),
+    ),
+    policy("ambiguity-v2-raw-margin", set("ambiguity", ambiguity(2, [MARGIN]))),
     policy(
       "ambiguity-condition-extra-field",
       set("ambiguity", ambiguity(1, [{ ...UNPERCEIVED, maxMargin: 0n }])),

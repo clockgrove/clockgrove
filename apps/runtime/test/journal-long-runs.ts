@@ -19,6 +19,7 @@ export const SCENARIOS = [
   ["fixture/reference", "cedar-growth"],
   ["fixture/reference", "death-and-successor"],
   ["fixture/reference", "differential-perception"],
+  ["fixture/reference", "familiar-neighbour"],
   ["fixture/reference", "favorite-snack-house"],
   ["fixture/reference", "fence-gap-portal"],
   ["fixture/reference", "food-decay-and-conservation"],

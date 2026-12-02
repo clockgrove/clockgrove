@@ -145,10 +145,21 @@ It is for documents that pin behaviour learning would change by design, such as 
 runs' small-step-vs-aggregate equivalence: an aggregate fast-forward is one call, so it never
 learns between a meal and a later decision, while the small-step run does.
 
-The run records `cognition: { perceptionPolicy, beliefPolicy, learning, episodes, beliefs }`: the two
-policy versions, `learning` (`off` when the policy or the document turns it off), and each episode
-and belief revision in the order it settled, as
-`{ call, eventId, payloadHash, ...payload }`. A pack that declares no cognitive actors settles nothing,
+The same fold settles the declared actors' relationships under the pack's
+`clockgrove.relationship-policy`, or the engine default when the pack installs none
+([relationships](../../kernel/docs/relationships.md)). Each actor's own full-detail perception of
+another actor's arrival (`presence`) or of another actor eating at the holder it is seeking food at
+(`harm`) revises its edges toward that actor, and at the end of the call every known edge decays up
+to the state's simulation time, under the call's command. Relationships are on by default and nothing
+reads them: no decision, scorer or learned input changes. `learning: "off"` does not turn them off;
+only the policy does. Between calls the runner keeps each edge's revisions from the last one before
+the state's time on, all the fold can still need.
+
+The run records `cognition: { perceptionPolicy, beliefPolicy, learning, relationshipPolicy, episodes,
+beliefs, relationships }`: the three policy versions, `learning` (`off` when the policy or the
+document turns it off), and each episode, belief revision and relationship revision in the order it
+settled, as `{ call, eventId, payloadHash, ...payload }`. A call's relationship revisions come in
+perception order, then its end-of-call decay in relationship ID order. A pack that declares no cognitive actors settles nothing,
 and its runs have no `cognition` member. The scenario document's own `perception` member is
 independent: it only records audience resolutions.
 
@@ -160,6 +171,16 @@ version is passed back as read. Any other version than the world's policy is `MA
 `ports.recordedBeliefPolicy`, as is a value that is neither a string nor `null`. A pack whose belief
 policies are themselves refused (two of them, or a malformed one) is `MALFORMED_INPUT` at
 `pack.policies.<path>`, not at the port. A live run leaves it out.
+
+Relationships have no replay port: pre-release, a journal recorded before #541 is not replayed. A
+pack whose relationship policies are refused (two of them, or a malformed one) is `MALFORMED_INPUT`
+at `pack.policies.<path>`.
+
+The reference `familiar-neighbour` scenario pins relationships: the keeper's familiarity toward the
+dependent grows by the policy's increment per arrival up to its cap, the dependent (reduced detail)
+forms none, the dependent eating at the dish the keeper walks to weakens the keeper's trust in a new
+revision, and edges left without evidence decay per simulated week
+([golden review](../../../docs/relationship-golden-review.md#the-familiar-neighbour-golden)).
 
 The reference `learned-snack-dish` scenario pins the whole loop against an explicit control: a controlled
 meal (`resource.consume` with `consumerId`) forms the keeper's belief, the belief turns its next hungry

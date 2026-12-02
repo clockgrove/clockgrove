@@ -89,7 +89,8 @@ export class PostgreSqlCognitionInspector {
   /**
    * A turn's manifest under `runtime:world-inspect` and `operator_evidence`. A session participant
    * whose ceiling holds `conversation` also gets the context assembled again from the recorded
-   * inputs; anyone else gets `reassembledHash: null`.
+   * inputs; anyone else gets `reassembledHash: null`. A manifest citing a retrieved belief or
+   * episode is found only by a reader with `private_cognition` or a participant (migration 0099).
    */
   inspectContext(
     input: ContextInspectRequest,

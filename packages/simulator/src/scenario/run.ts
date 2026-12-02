@@ -9,6 +9,8 @@ import {
   RANDOM_ALGORITHM,
   RANDOM_CONTRACT_VERSION,
   RESOLVER_VERSION,
+  RelationshipPolicyError,
+  relationshipPolicyOf,
   worldRegistryIdentity,
 } from "@clockgrove/kernel";
 import {
@@ -175,12 +177,20 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
         error.message,
       );
     }
+    let relationship: ReturnType<typeof relationshipPolicyOf>;
+    try {
+      relationship = relationshipPolicyOf(installed);
+    } catch (error) {
+      if (!(error instanceof RelationshipPolicyError)) throw error;
+      refuse("MALFORMED_INPUT", `pack.policies.${error.path}`, error.message);
+    }
     const cognition =
       perception === undefined
         ? null
         : {
             perception,
             belief: scenario.learning === "off" ? { ...belief, learning: false } : belief,
+            relationship,
           };
 
     const driver = ports.driver;

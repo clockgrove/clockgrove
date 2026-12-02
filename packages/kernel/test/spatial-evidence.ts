@@ -2422,6 +2422,8 @@ export const DECISIONS_REFUSAL_CASES: readonly SchedulerRefusalCase[] = [
   utPolicy("ambiguity-duplicate", ".ambiguity.conditions[1].kind"),
   utPolicy("ambiguity-margin-negative", ".ambiguity.conditions[0].maxMargin"),
   utPolicy("ambiguity-margin-wrong-type", ".ambiguity.conditions[0].maxMargin"),
+  utPolicy("ambiguity-margin-bp-out-of-range", ".ambiguity.conditions[0].maxMarginBp"),
+  utPolicy("ambiguity-v2-raw-margin", ".ambiguity.conditions[0].maxMargin"),
   utPolicy("ambiguity-condition-extra-field", ".ambiguity.conditions[0].maxMargin"),
   utState("state-null"),
   utState("state-wrong-type"),

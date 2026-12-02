@@ -164,7 +164,9 @@ request whose measure exceeds `maxInputTokens` ends as `input_too_large`, decisi
 before any reservation or provider call; the outcome carries the measure as `inputTokens` and the
 limit as `maxInputTokens`. Since the limit is the route's own, a request is refused only when it may
 really not fit. Context assembly sizes its budget from the same measure and limit, so the prompt it
-builds is never refused.
+builds is never refused. Retrieved memories (issue 486) are part of that context budget, estimated
+like any other context source, so the input measure and the fixed parts (`ACTOR_FIXED_INPUT_TOKENS`)
+are unchanged and a prompt with retrieved items is never refused for size either.
 
 The gateway then reserves the call's cost ceiling against the scope `<tenantId>/<worldId>`
 through `ModelBudgetPort` (`requestCostCeilingMicrousd`). The ceiling is the highest, over the

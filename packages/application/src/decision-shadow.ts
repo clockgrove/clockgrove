@@ -189,16 +189,27 @@ export interface DecisionShadowRecord {
   readonly llm: Readonly<{ status: "not-run" }>;
 }
 
+/** A raw top-two gap, or basis points of the best score (ambiguity declaration version 2). */
+export type CohortMargin = bigint | Readonly<{ maxMarginBp: number }>;
+
 export interface DecisionShadowDeclarations {
   /** Samples: the kernel raises a planning request only where one of its conditions holds. */
   readonly ambiguity: AmbiguityDeclaration;
+  /**
+   * Also samples, tried when `ambiguity` raises no request. An operator's raw sampling margin is a
+   * version-1 declaration, which cannot carry a version-2 pack's novelty rule (no evidence at all),
+   * so that rule samples through this one.
+   */
+  readonly novelty?: AmbiguityDeclaration;
   readonly decisionPoints: DecisionPointsDeclaration;
   /**
    * Classifies, apart from sampling: a record is within the margin when its top-two score gap is
-   * at most this bound, else outside it. Absent, the `ambiguity` score-margin bound is used; null
-   * (or no score-margin condition) leaves every record unclassified.
+   * at most this bound, else outside it. A bigint is a raw gap; `{maxMarginBp}` is basis points of
+   * the record's best score. Absent, the `ambiguity` score-margin bound is used (`maxMargin` or
+   * `maxMarginBp`, by its version); null (or no score-margin condition) leaves every record
+   * unclassified.
    */
-  readonly cohortMargin?: bigint | null;
+  readonly cohortMargin?: CohortMargin | null;
 }
 
 /** The shadow declarations of a utility policy, or undefined when it declares none (tier off). */
@@ -282,7 +293,11 @@ function selectSubject(
     2
   )
     return { kind: "skipped", reason: "single-candidate" };
-  const request = planningRequestFor(subject.trace, declarations.ambiguity, subject.commandId);
+  const request =
+    planningRequestFor(subject.trace, declarations.ambiguity, subject.commandId) ??
+    (declarations.novelty === undefined
+      ? undefined
+      : planningRequestFor(subject.trace, declarations.novelty, subject.commandId));
   if (request === undefined) return { kind: "skipped", reason: "no-ambiguity-condition" };
   const point = matchingDecisionPoint(request, declarations.decisionPoints, subject.archetype);
   if (point !== undefined) return { kind: "sampled", request, point };
@@ -463,11 +478,17 @@ export async function runDecisionShadow(input: {
   if (decider === undefined) return [];
   const used = new Map<string, { calls: number; microusd: number }>();
   const records: DecisionShadowRecord[] = [];
-  const cohortMargin =
+  const declared = declarations.ambiguity.conditions.find(
+    (condition) => condition.kind === "score-margin",
+  );
+  const cohortMargin: CohortMargin | null =
     declarations.cohortMargin !== undefined
       ? declarations.cohortMargin
-      : (declarations.ambiguity.conditions.find((condition) => condition.kind === "score-margin")
-          ?.maxMargin ?? null);
+      : declared === undefined
+        ? null
+        : "maxMarginBp" in declared
+          ? { maxMarginBp: declared.maxMarginBp }
+          : declared.maxMargin;
   for (const subject of input.subjects) {
     const selection = selectSubject(subject, declarations);
     if (selection.kind === "skipped") continue;
@@ -479,10 +500,14 @@ export async function runDecisionShadow(input: {
       .map((candidate) => BigInt(candidate.score))
       .sort((a, b) => (a > b ? -1 : a < b ? 1 : 0));
     const gap = (scores[0] ?? 0n) - (scores[1] ?? 0n);
+    const bound =
+      cohortMargin === null || typeof cohortMargin === "bigint"
+        ? cohortMargin
+        : ((scores[0] ?? 0n) * BigInt(cohortMargin.maxMarginBp)) / 10000n;
     const utilityMargin = {
       gap: gap.toString(),
-      maxMargin: cohortMargin?.toString() ?? null,
-      withinDeclaredMargin: cohortMargin === null ? null : gap <= cohortMargin,
+      maxMargin: bound?.toString() ?? null,
+      withinDeclaredMargin: bound === null ? null : gap <= bound,
     };
     const actorFeatures = request.candidates[0]?.features ?? {};
     const actorState = Object.fromEntries(

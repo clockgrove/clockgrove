@@ -38,7 +38,8 @@ Adding the tally changes the reference pack's seed projection (`expectedSeedProj
 
 The reference scenarios are back to their claims on `main`. Every assertion the previous revision of this change had changed or removed is restored. The following values changed, each for a reason that leaves the claim intact:
 
-- `cedar-growth`: `live-kit-planning-request-call` 5 → 16 and `offline-kit-planning-request-call` 0 → 14. The same planning request is made; its kernel call index now counts the rule commands and the stops before it.
+- `cedar-growth`: the scenario is `main`'s, with the four assertions issue 523 added; each holds with rules executing.
+- `familiar-neighbour` (issue 541, added on `main` after this change began): the decay assertions read the same revisions at new indices: `first-week-decay-familiarity` and `first-week-decay-time` 115 → 98, `second-week-decay-familiarity` and `second-week-decay-time` 116 → 117, `first-week-decay-trust` 117 → 99 (`second-week-decay-trust` stays at 118). Their values are unchanged. Every relationship revision keeps its magnitude, time and revision number. The fold emits an edge's decay revisions in the kernel call whose end passes their time, and the `later` advance is now stopped at each firing time, so the decay revisions are recorded in earlier calls, in time order among the harm revisions, not at the end of the uncut advance.
 - `learned-snack-dish`: `belief-formed-cites-meal`, `hungry-learned-memory-ref` and `revised-cites-emptying` cite the same meal and emptying episodes under new IDs (`episode:b0fd71c8…`, `episode:f63ddf2b…`): an episode's provenance cites the partition revision, which the earlier tally commands advance. The belief, its revisions and the choices are unchanged (`beliefs.journey.test.ts` pins them).
 - `months-fast-forward`: `food-transferred` counts every `resource.transferred`, now 205 household transfers and 206 tally transfers (411), and the new `rule-tally-transfers` pins the 206. `rules-intents-recorded` and `rules-trace-length` read the first rule evaluation, which now ends at the first firing (1 intent, 3 trace entries; it covered the whole span when nothing ran). `hunger-alarm-cooldown` is 11642400000, the endpoint at which the threshold is now read. `rules-not-executed` becomes `on-choice-firing-committed`.
 - `favorite-snack-house`: `rule-intents-not-executed` becomes `on-choice-firing-committed`.
@@ -175,6 +176,23 @@ Run `main` firings:
 | `fixture.on-choice@1` | suppressed (cooldown) | 3 | `rule-firing:d212c1e1d9a5…` | event, 8640000000 |
 | `fixture.daily-offer@1` | committed | 1 | `rule-firing:ed82912903cb…` | schedule, 8726400000 |
 | `fixture.storm-watch@1` | committed | 1 | `rule-firing:9acc38002c9c…` | event, 8726400000 |
+
+### `worlds/fixture/reference/goldens/familiar-neighbour.json`
+
+| Run | Events before → after | Final state hash before → after | Firings: committed / refused / suppressed |
+| --- | --- | --- | --- |
+| `main` | 1110 → 1183 | `fa8efdf9e54c` → `0a59c6a9e669` | 53 / 0 / 35 |
+
+Run `main` firings:
+
+| Rule | Disposition | Count | First firing | Trigger (kind, time) |
+| --- | --- | --- | --- | --- |
+| `fixture.on-choice@1` | committed | 16 | `rule-firing:5b7da9e5c7b7…` | event, 8640000000 |
+| `fixture.on-choice@1` | suppressed (cooldown) | 35 | `rule-firing:2b002cb6f416…` | event, 8640000000 |
+| `fixture.daily-offer@1` | committed | 15 | `rule-firing:ed82912903cb…` | schedule, 8726400000 |
+| `fixture.storm-watch@1` | committed | 20 | `rule-firing:92197e6e6687…` | event, 8726400000 |
+| `fixture.snack-entered@1` | committed | 1 | `rule-firing:7e368125536d…` | geofence, 8985600000 |
+| `fixture.hunger-alarm@1` | committed | 1 | `rule-firing:639afda456d7…` | threshold, 9763200000 |
 
 ### `worlds/fixture/reference/goldens/favorite-snack-house.json`
 
@@ -359,6 +377,7 @@ Run `main` firings:
 
 - `packages/simulator/test/decision-shadow.journey.test.ts`: the decision shadow's final state hash over a copy of the reference pack changed from `bc02a713…` to `f60b48ef…`, from the tally object and its firings over its one-day span.
 - `packages/simulator/test/cli/diff.test.ts`: the CLI fixture pair's decision counts and differing event counts, from the choice rule's weather command now running at the choice's time.
+- `packages/simulator/test/scenario/relationships.journey.test.ts` (issue 541): the theft's perception and source event IDs, which the earlier tally commands shift; the harm revision, its magnitude and time are unchanged.
 - `packages/simulator/test/scenario/beliefs.journey.test.ts`: the meal and emptying episode IDs, as in `learned-snack-dish` above.
 - `apps/runtime/test/journal-parity.ts`: the golden's event records carry the engine's `ruleFiringId` annotation, which the Journal's kernel events do not, so the reference digest leaves it out as it leaves out `call` and `reducer`; `fixture/rule-chain` joins the long-run scenario list.
 - `apps/runtime/test/goldens/world-graph.json` (issue 543's graph projection of the `birth-and-parentage` and `favorite-snack-house` journals, added on `main` after this change began): the graph has one more node, `fixture.rule-tally`, with its provisioning `located-in` edge to `fixture.zz-household-store`. That edge takes ordinal `#13`, so the later provisioning edges (sky, snack dish, trash can, water bowl) move up by one. The moves and births keep their kinds, endpoints and valid times. Their causing events carry different command and event IDs, because the journal now also holds the rule firings' commands, which shifts the IDs derived from it. The graph pins no rule edge: a tally transfer is a resource change, not a graph fact.
@@ -383,3 +402,7 @@ The carried depth of a zero-time continuation no longer resets at the end of an 
 - **`fixture/goldens/rule-chain.json`:** the `rise` step's command sets off the rain chain at 100000, whose fourth committed command (depth 4) re-dues the master's decision. The advance's first zero-time call at 100000 now runs that decision at depth 4, so `beacon.on-choice` fires at depth 5, past its `maxDepth`, and is `suppressed: depth` (it committed at depth 1 when the command step's chain did not carry). Its weather command no longer runs: one `weather.changed` fewer (29 events; `chain-weather-changes` 6 → 5), one decision fewer, and a new final state hash in both runs, which still agree. The restart snapshot now holds the carried depth, so its `byteLength` and `bytesHash` change. `beacon.on-choice` at 120000 still commits at depth 2.
 - **`fixture/reference/goldens/walk-crossings.json`:** the `death-walk` command step runs to 10800000000, where `fixture.daily-offer` and `fixture.storm-watch` commit at depth 1. The `after-death` advance's zero-time call there runs the decision their transfers re-due at depth 1, so the two `fixture.on-choice` firings at 10800000000 (one committed, one `suppressed: cooldown`) record depth 2, not 1, in `main` and `offline` alike, with their evaluation and intent depths. Their dispositions, every event, decision and hash are unchanged.
 - **`fixture/reference/goldens/birth-and-parentage.json`:** the restart snapshot holds the carried depth at the restart's time, so the `restart` record's `byteLength` and `bytesHash` change. Nothing else.
+
+## Review pass: rebase onto issue 541's relationships
+
+The branch was rebased onto `main` after issue 541 (relationships in the scenario engine) merged. The conflicting reference goldens were taken from `main` and regenerated with `pnpm run goldens:regenerate`, which rewrote all 17 reference goldens. The tables above compare each with `main`'s golden. The reference manifest keeps `main`'s `fixture.relationship` policy and `behavior.json` hash beside this change's tally object and rules. `engine.ts` settles each kernel call's relationship revisions as `main` does, including the calls of an advance stopped at firing times. The only assertion change is in `familiar-neighbour`, where three decay assertions moved to new indices (see Scenario assertions above).
