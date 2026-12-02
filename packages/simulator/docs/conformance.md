@@ -230,8 +230,13 @@ machine (a fresh CI runner always reports it so), and step 1 below says how to h
 actual reference is written next to the committed one as `goldens/<scenario-name>.actual.json`.
 `*.actual.json` files are git-ignored, are never loaded as references, and are removed by the next run in
 which that reference matches. The other tests that compare a run with its reference (the scenario
-journeys, the CLI scenario tests and the runtime's journal parity) keep the actual output in the same
-directory on a mismatch and name it, the scenario and the differing parts the same way. Workers and temporary directories are disposed in a `finally`, including
+journeys and the CLI scenario tests) keep the actual output in the same
+directory on a mismatch and name it, the scenario and the differing parts the same way. The runtime's
+journal parity compares each run of a committed scenario through the Journal with the parity hashes of
+its reference; when a run fails, its message names the scenario, the run and each failed check with its
+detail, keeps the Journal run's full output in the same directory and names it, with the parts of that
+output that differ from the reference, or says that the output matches and the difference is in what the
+database holds. Workers and temporary directories are disposed in a `finally`, including
 when a check fails.
 
 To review a change that alters scenario outcomes:

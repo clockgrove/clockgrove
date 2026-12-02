@@ -44,7 +44,10 @@ import {
 import { runScenario, type ScenarioKernelDriver } from "@clockgrove/simulator";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import {
+  compareWithReference,
+  describeMismatch,
   KernelEventStream,
+  keepOutput,
   outputsDirectory,
   parseReference,
   type ReferenceStep,
@@ -108,6 +111,11 @@ export interface RunParity {
   readonly finalStateHash: string;
   /** Journal time around each kernel call (the call's wall time less its kernel time), in ms. */
   readonly journalLatencyMs: LatencySummary;
+  /**
+   * For a failed run of a committed scenario: the outputs directory with the Journal run's full output
+   * kept in it, and the parts of that output that differ from the reference.
+   */
+  readonly outputs?: string;
   /** The diagnostic replay of the run's database: kernel events folded and its wall time. */
   readonly replay: { readonly events: number; readonly ms: number };
 }
@@ -315,6 +323,27 @@ export async function goldenReference(
   return references;
 }
 
+/**
+ * Keeps the Journal run's full output of a committed scenario in its outputs directory and says where
+ * it is, beside the expected output when this machine kept it, and which parts of it differ from the
+ * reference. Called only when a run failed, so a passing run writes nothing.
+ */
+export async function journalOutputs(
+  packDirectory: string,
+  scenario: string,
+  output: Uint8Array,
+): Promise<string> {
+  const referenceFile = new Uint8Array(
+    await readFile(join(packDirectory, "goldens", `${scenario}.json`)),
+  );
+  const referenceHash = parseReference(referenceFile)?.sha256 ?? null;
+  const actual = await keepOutput(packDirectory, scenario, output, referenceHash);
+  const comparison = compareWithReference(referenceFile, output);
+  if (!comparison.match)
+    return `Journal output ${await describeMismatch(packDirectory, scenario, referenceHash, comparison, actual)}`;
+  return `the Journal run's output matches the reference, so the difference is in what the database holds; Journal output kept in ${outputsDirectory(packDirectory, scenario)}: ${actual}`;
+}
+
 /** The reference of every run, from a pure run of the scenario whose kernel events are hashed. */
 async function pureReference(
   world: ParityWorld,
@@ -491,6 +520,17 @@ export class ParityCluster {
         journalLatencyMs: summarize(drivers.get(run)!.latencies),
         replay: projection.replay,
       });
+    }
+    if (directory === "scenarios" && results.some((result) => !result.passed)) {
+      const outputs = await journalOutputs(
+        join(REPO_ROOT, "worlds", pack),
+        scenario,
+        ran.value.bytes,
+      );
+      return {
+        runs: results.map((result) => (result.passed ? result : { ...result, outputs })),
+        databases,
+      };
     }
     return { runs: results, databases };
   }
@@ -794,8 +834,9 @@ async function readProjection(
 
 /**
  * What a reviewer reads when runs fail: each failed check with its detail and, for a committed
- * scenario, where its full outputs are kept. Journal parity compares hashes only, so it writes no full
- * output; `pnpm run goldens:regenerate` on the starting commit and on the change keeps both there.
+ * scenario, the outputs directory where the failing Journal run's full output is kept beside the
+ * expected one (when this machine kept it; `pnpm run goldens:regenerate` on the starting commit keeps
+ * it), with the parts of the output that differ from the reference.
  */
 export function mismatchReview(runs: readonly RunParity[]): string {
   return runs
@@ -804,10 +845,7 @@ export function mismatchReview(runs: readonly RunParity[]): string {
       const failed = run.checks
         .filter((entry) => !entry.passed)
         .map((entry) => `${entry.id}${entry.detail === undefined ? "" : ` (${entry.detail})`}`);
-      const outputs =
-        run.reference === "golden"
-          ? `; full outputs: run \`pnpm run goldens:regenerate\` on the starting commit and on this one, then diff the two outputs in ${outputsDirectory(join(REPO_ROOT, "worlds", run.pack), run.scenario)}`
-          : "";
+      const outputs = run.outputs === undefined ? "" : `; ${run.outputs}`;
       return `journal parity ${run.pack}/${run.scenario}:${run.run} against the ${run.reference}: ${failed.join(", ")}${outputs}`;
     })
     .join("\n");
