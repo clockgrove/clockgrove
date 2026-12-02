@@ -35,8 +35,8 @@ ALTER TABLE clockgrove.inspector_accesses
 -- time, whose far node the caller may read. Returns NULL when the start node is absent or unreadable;
 -- else { nodes: [{ nodeId, kind, depth }], edges: [{ edgeId, type, from, to, validFrom, validTo,
 -- recordedFrom, recordedTo, supersededBy, accessClass, evidence: [{ role, eventId, eventType,
--- simulationTime, recordedAt, commandId }] }] }, with times as decimal strings and evidence source
--- first.
+-- simulationTime, recordedAt, commandId }] }] }, with simulation times as decimal strings, recorded
+-- times in UTC to the microsecond, and evidence source first.
 CREATE FUNCTION clockgrove.traverse_world_graph(
   p_tenant_id text,
   p_world_id text,
@@ -123,14 +123,16 @@ BEGIN
       SELECT coalesce(jsonb_agg(jsonb_build_object(
                'edgeId', edge.edge_id, 'type', edge.edge_type, 'from', edge.from_node,
                'to', edge.to_node, 'validFrom', edge.valid_from::text, 'validTo', edge.valid_to::text,
-               'recordedFrom', edge.recorded_from, 'recordedTo', edge.recorded_to,
+               'recordedFrom', to_char(edge.recorded_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+               'recordedTo', to_char(edge.recorded_to AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
                'supersededBy', edge.superseded_by, 'accessClass', edge.access_class,
                'evidence', (
                  SELECT coalesce(jsonb_agg(jsonb_build_object(
                           'role', evidence.role, 'eventId', event.event_id,
                           'eventType', event.event_type,
                           'simulationTime', event.simulation_time::text,
-                          'recordedAt', event.recorded_at, 'commandId', event.command_id
+                          'recordedAt', to_char(event.recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+                          'commandId', event.command_id
                         ) ORDER BY evidence.role = 'ended'), '[]'::jsonb)
                    FROM clockgrove.graph_evidence AS evidence
                    JOIN clockgrove.events AS event
