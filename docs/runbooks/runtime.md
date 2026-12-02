@@ -200,7 +200,12 @@ subject `agent-runs`. Payload text needs the `conversation` category too. See
 audited with subject `context-manifest`. `/v1/runtime/actor-documents/read` (under
 `runtime:world-inspect` and `private_cognition`) and `/v1/runtime/actor-documents/change` (under
 `runtime:actor-govern` and `private_cognition`) read and govern an actor's documents, audited with
-subject `actor-documents`. `/v1/runtime/actor-mute` (under the same governing grant and ceiling)
+subject `actor-documents`. `/v1/runtime/decision-cognition` (under `runtime:world-inspect`; its
+content only under `private_cognition`, else a `withheld` answer) follows one routine decision back
+through the belief revisions it read to their episodes, perceptions and world events, audited with
+subject `decision-cognition`; see
+[cognitive events](../protocols/cognitive-events.md#following-a-decision-back-issue-499).
+`/v1/runtime/actor-mute` (under the same governing grant and ceiling)
 mutes or unmutes an actor or one conversation of it. Each change is recorded in
 `actor_mute_changes` with its principal, under its own budget of 300 an hour rather than the
 inspector's; a refusal is audited with subject `actor-mute`. See
