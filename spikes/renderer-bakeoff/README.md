@@ -61,9 +61,7 @@ clock, and receives the JSON record by POST. It writes:
 
 A browser that cannot start fails the script with its own error (the spawn error or its stderr). On a
 Linux host that forbids unprivileged user namespaces, add `--browser-arg=--no-sandbox`. The script also
-exports `measure({ out, launch, … })`, whose `launch(url)` opens the page. The CI journey passes one
-that opens it in the repository's pinned Playwright Chromium (`scripts/ci/toolchain.sh browser`),
-launched by `chromium.launch` as the other browser journeys launch it. It also records bundle sizes (bytes and gzip, from `dist/bundles.json`) and each adapter's code lines.
+exports `measure({ out, launch, … })`, whose `launch(url)` opens the page. It also records bundle sizes (bytes and gzip, from `dist/bundles.json`) and each adapter's code lines.
 A run whose renderer string names SwiftShader, llvmpipe or another software rasteriser is marked
 `performance: false`. Such numbers prove correctness only and are never reported as performance.
 
@@ -92,13 +90,9 @@ These steps run on the owner's machine. The results are posted on issue 67 and a
 
 ## Checks
 
-`pnpm check` type-checks and builds the spike. `tests/ci/renderer-bakeoff.journey.browser.test.mjs`
-runs in CI's browser share under SwiftShader and asserts only what is deterministic there: every
-candidate builds and renders the fixed slice, the record has the declared shape (timings and renderer
-strings are recorded, not asserted), screenshots are non-empty 960×540 PNGs, and reduced motion holds.
-For the last, it opens `index.html?drive=1` from `file://`. In that mode the page runs no sequence and
-exposes `window.bakeoffDrive` (`open`, `setReducedMotion`, and `frameAt` and `step`, which return
-the frame's capture), so the test steps the page clock by a fixed amount and compares two captures: identical with
-reduced motion on, different with it off. It also checks the dumped-DOM path from `file://`.
+`pnpm check` type-checks and builds the spike. The decision is recorded, so no CI journey runs the
+spike's page or script. `index.html?drive=1` runs no sequence and exposes `window.bakeoffDrive`
+(`open`, `setReducedMotion`, and `frameAt` and `step`, which return the frame's capture) for
+stepping the page clock by hand.
 
 The world-specific 3D comparison moved to [raccoon-world](https://github.com/clockgrove/raccoon-world/tree/main/spikes/stevie-3d).
