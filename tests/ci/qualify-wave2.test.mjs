@@ -18,7 +18,6 @@ import {
   validateWave2Manifest,
 } from "../../scripts/ci/qualify-wave2-manifest.mjs";
 import { worldPackDirectories } from "../../scripts/ci/world-packs.mjs";
-import { decode } from "./decode-once.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -58,7 +57,6 @@ const build = () =>
     wave2Directory: directory,
     execution: { provider: "local", runId: null, runAttempt: null },
     schema: { hash: digest("schema"), method: "test", postgres: "18.6" },
-    decode,
   });
 
 /** A passing journal result: every committed pack's golden runs and every declared long run. */
@@ -84,7 +82,9 @@ async function writeJournal(edit = (runs) => runs) {
   const runs = [];
   for (const pack of await worldPackDirectories(root))
     for (const name of await readdir(path.join(root, "worlds", pack, "goldens"))) {
-      const golden = decode(await readFile(path.join(root, "worlds", pack, "goldens", name)));
+      const golden = JSON.parse(
+        await readFile(path.join(root, "worlds", pack, "goldens", name), "utf8"),
+      );
       for (const entry of golden.runs)
         runs.push(run("scenarios", pack, name.slice(0, -5), entry.name, entry.finalStateHash));
     }

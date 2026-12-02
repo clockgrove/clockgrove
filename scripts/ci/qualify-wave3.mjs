@@ -53,14 +53,6 @@ await withDisposableDatabase(async ({ tools, environment }) => {
   };
 });
 
-await import("../../packages/simulator/cli/typescript-hooks.mjs");
-const { decodeCanonicalBytes } = await import("../../packages/simulator/src/canonical-decode.ts");
-const decode = (bytes) => {
-  const decoded = decodeCanonicalBytes(new Uint8Array(bytes));
-  assert(decoded.ok, "a golden is not canonical bytes");
-  return decoded.value;
-};
-
 const manifest = await buildWave3Manifest({
   root,
   qualificationDirectory: options.qualification,
@@ -71,9 +63,8 @@ const manifest = await buildWave3Manifest({
     runAttempt: process.env.GITHUB_RUN_ATTEMPT ?? null,
   },
   schema,
-  decode,
 });
-await validateWave3Manifest(manifest, root, decode);
+await validateWave3Manifest(manifest, root);
 const out = options.out ?? (await mkdtemp(path.join(os.tmpdir(), "clockgrove-wave3-manifest-")));
 await mkdir(out, { recursive: true });
 await access(path.join(out, MANIFEST_FILE)).then(

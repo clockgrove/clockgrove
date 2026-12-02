@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// pnpm run goldens:regenerate: accepts the scenario bundles the conformance suite reports as golden
-// mismatches. It runs the suite, moves each goldens/<scenario>.actual.json the suite wrote over its
-// golden, and runs the suite again; any other failure leaves worlds/ exactly as it was.
+// pnpm run goldens:regenerate: accepts the scenario references (goldens/<scenario>.json, a file of
+// hashes) the conformance suite reports as mismatches. It runs the suite, moves each
+// goldens/<scenario>.actual.json reference the suite wrote over the committed one, and runs the suite
+// again; any other failure leaves the references exactly as they were. The full outputs of both runs
+// stay under the checkout's .scenario-outputs/<pack path>/<scenario>/, git-ignored, for review.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -22,7 +24,7 @@ const WORLDS = resolve(
 );
 const ACTUAL = ".actual.json";
 const GOLDEN_CHECK = "golden-match";
-// A scenario without a golden also fails the layout check; that line is accepted together with the
+// A scenario without a reference also fails the layout check; that line is accepted together with the
 // golden-match actual the suite wrote for the same scenario of the same pack.
 const MISSING_GOLDEN =
   /^(?:\w+: )?pack "([^"]+)": check "scenario-golden-layout": scenario (\S+) has no golden$/;
@@ -60,7 +62,7 @@ function runSuite(pass) {
       vitest,
       "run",
       "--config",
-      "vitest.config.ts",
+      join(REPO_ROOT, "scripts", "goldens-regenerate.vitest.config.ts"),
       SUITE,
       "--reporter=default",
       "--reporter=json",
@@ -167,7 +169,7 @@ function summary(failures) {
 const before = actualFiles();
 const goldens = new Map();
 
-/** Puts every golden and *.actual.json back to the bytes they had before this command started. */
+/** Puts every reference and *.actual.json back to the bytes they had before this command started. */
 function restore() {
   for (const [path, bytes] of goldens) {
     if (bytes === null) rmSync(path, { force: true });
@@ -186,7 +188,7 @@ function fail(message) {
 try {
   const first = runSuite(1);
   if (first === null) {
-    console.info("goldens:regenerate: every golden already matches; nothing was changed.");
+    console.info("goldens:regenerate: every reference already matches; nothing was changed.");
   } else if (!onlyGoldenMismatches(first)) {
     fail(
       `the conformance suite failed for a reason other than a golden mismatch:\n${summary(first)}`,
@@ -195,7 +197,7 @@ try {
     const actuals = [...new Set(first.flatMap((failure) => failure.actuals))];
     const outside = actuals.filter((actual) => !isAcceptable(actual));
     if (actuals.length === 0 || outside.length > 0) {
-      fail(`refusing to move these actual bundles: ${outside.join(", ") || "(none named)"}`);
+      fail(`refusing to move these actual references: ${outside.join(", ") || "(none named)"}`);
     } else {
       for (const actual of actuals) {
         const golden = `${actual.slice(0, -ACTUAL.length)}.json`;
@@ -211,10 +213,12 @@ try {
       if (second === null) {
         for (const path of actualFiles().keys()) rmSync(path, { force: true });
         console.info(
-          `goldens:regenerate: ${actuals.length} golden(s) rewritten; review their diff.`,
+          `goldens:regenerate: ${actuals.length} reference(s) rewritten; their diff shows which parts changed, and the failures above name both full outputs.`,
         );
       } else {
-        fail(`the conformance suite still fails after accepting the goldens:\n${summary(second)}`);
+        fail(
+          `the conformance suite still fails after accepting the references:\n${summary(second)}`,
+        );
       }
     }
   }

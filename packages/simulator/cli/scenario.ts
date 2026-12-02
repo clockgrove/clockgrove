@@ -1,9 +1,9 @@
 import { join, relative } from "node:path";
 import { decodeCanonicalBytes } from "../src/canonical-decode.js";
 import { isRecord } from "../src/scenario/support.js";
-import { type BundleDifference, bytesEqual, describeDifference } from "./difference.js";
 import { failed, type HostRuntime, type Outcome, type Refusal, succeed } from "./envelope.js";
 import { directoryEntries, readPackDirectory } from "./pack-source.js";
+import { compareWithReference } from "./reference.js";
 import {
   ResourceLedger,
   type RuntimeRun,
@@ -64,22 +64,43 @@ export async function resolveScenario(packRoot: string, name: string): Promise<R
 
 export type GoldenStatus = "match" | "mismatch" | "missing";
 
+/** How a scenario's output differs from its committed reference (a file of hashes). */
+export interface ReferenceDifference {
+  /**
+   * The sorted differing top-level bundle fields (`runs` when any run differs). Empty when every field
+   * and run part matches and only the whole-output hash or a copied value differs.
+   */
+  readonly fields: readonly string[];
+  /**
+   * Each differing part rooted at `bundle` (`bundle.assertions`, `bundle.runs[main].events`), or one of
+   * the values that name no single part: `runs (<expected run names> != <actual run names>)` when the
+   * runs differ in name or order, `<reference is not a reference file>`, `<canonical encoding>` (the
+   * output's SHA-256 differs although every part matches) and `<reference file contents>` (only a
+   * copied value or the file's layout differs).
+   */
+  readonly paths: readonly string[];
+}
+
 export interface GoldenReport {
   readonly status: GoldenStatus;
   /** Set for a mismatch only. */
-  readonly difference: BundleDifference | null;
+  readonly difference: ReferenceDifference | null;
 }
+
+/** A reference part as a path under `bundle`; a value that names no single part stays as it is. */
+const bundlePath = (part: string): string =>
+  part.startsWith("<") || part.startsWith("runs (") ? part : `bundle.${part}`;
 
 function goldenReport(golden: Uint8Array | undefined, actual: Uint8Array): GoldenReport {
   if (golden === undefined) return { status: "missing", difference: null };
-  if (bytesEqual(golden, actual)) return { status: "match", difference: null };
-  const difference = describeDifference(golden, actual);
+  const comparison = compareWithReference(golden, actual);
+  if (comparison.match) return { status: "match", difference: null };
   return {
     status: "mismatch",
-    difference:
-      difference === "golden-not-canonical"
-        ? { fields: ["<golden is not canonical bytes>"], paths: [] }
-        : difference,
+    difference: {
+      fields: comparison.fields,
+      paths: comparison.parts.map(bundlePath),
+    },
   };
 }
 

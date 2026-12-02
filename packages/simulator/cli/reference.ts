@@ -1,0 +1,463 @@
+import { createHash } from "node:crypto";
+import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
+
+import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+
+import { decodeCanonicalBytes } from "../src/canonical-decode.js";
+import { REPO_ROOT } from "./repo.js";
+
+/**
+ * A scenario's committed reference result: hashes of what a run records, not the run's output.
+ * `sha256` covers the whole canonical output, so equal references mean equal bytes; `fields` and
+ * each run's `parts` hash every top-level bundle field and every field of each named run, so a
+ * mismatch names the part that differs. `bundleHash`, `pack`, `artifact` and each run's
+ * `finalStateHash` are copied from the bundle for readers that report them, and each run's `parity`
+ * holds the hashes the runtime's Journal parity compares a Journal run with.
+ */
+export interface ScenarioReference {
+  readonly kind: typeof REFERENCE_KIND;
+  readonly version: 1;
+  /** Byte length of the canonical output. */
+  readonly size: number;
+  /** SHA-256 of the whole canonical output. */
+  readonly sha256: string;
+  readonly bundleHash: string;
+  readonly pack: unknown;
+  readonly artifact: unknown;
+  /** SHA-256 of each top-level bundle field except `runs`, by field name. */
+  readonly fields: Readonly<Record<string, string>>;
+  readonly runs: readonly ReferenceRun[];
+}
+
+export interface ReferenceRun {
+  readonly name: string;
+  readonly finalStateHash: string;
+  /** SHA-256 of each recorded field of the run except `name`, by field name. */
+  readonly parts: Readonly<Record<string, string>>;
+  /** Absent only when the run records no events, random state, schedule or commands. */
+  readonly parity?: ReferenceParity;
+}
+
+/** What the runtime's Journal parity compares a Journal run of a committed scenario with. */
+export interface ReferenceParity {
+  /** The run's kernel events as a `KernelEventStream` digest, `<count>:<sha256>`. */
+  readonly events: string;
+  /** `valueHash` of the run's `randomState.after`. */
+  readonly randomState: string;
+  /** `valueHash` of the run's `schedule.remaining`. */
+  readonly schedules: string;
+  /** One entry per recorded command, in order. */
+  readonly steps: readonly ReferenceStep[];
+}
+
+export interface ReferenceStep {
+  /** `valueHash` of the step's `stepIdentity`. */
+  readonly identity: string;
+  /** `valueHash` of the step's `outcome`. */
+  readonly outcome: string;
+  /** Set on a retry step only: whether its outcome is a `revision-conflict` refusal. */
+  readonly retryConflict?: boolean;
+}
+
+export const REFERENCE_KIND = "clockgrove.scenario-reference";
+
+const hex = (text: string | Uint8Array): string => createHash("sha256").update(text).digest("hex");
+
+/** SHA-256 of a scenario's full canonical output. */
+export const outputHash = (bytes: Uint8Array): string => hex(bytes);
+
+type Rec = Record<string, any>;
+
+/** Ordinary records and arrays (decoded records have no prototype), as the runtime's `plainValue`. */
+function plainOf(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(plainOf);
+  if (typeof value === "object" && value !== null) {
+    const prototype: unknown = Object.getPrototypeOf(value);
+    if (prototype === Object.prototype || prototype === null) {
+      const copy: Record<string, unknown> = {};
+      for (const key of Object.keys(value)) copy[key] = plainOf((value as Rec)[key]);
+      return copy;
+    }
+  }
+  return value;
+}
+
+/** SHA-256 of a value's canonical bytes: equal hashes mean equal values. */
+export const valueHash = (value: unknown): string => sha256Hex(canonicalBytes(plainOf(value)));
+
+/** What identifies a recorded command: its step, role, chunk and command ID. */
+export const stepIdentity = (record: Rec) => ({
+  step: record.step,
+  role: record.role,
+  chunk: record.chunk,
+  commandId: record.commandId,
+});
+
+/**
+ * An order-sensitive hash of kernel events, each without `attribution.authorityDecisionId`: the
+ * Journal seals each event with the command's own authority decision, the simulator with a fixed one.
+ */
+export class KernelEventStream {
+  private readonly hash = createHash("sha256");
+  private digested: string | undefined;
+  count = 0;
+
+  add(event: unknown): void {
+    if (this.digested !== undefined) throw new Error("the event stream is already digested");
+    const plain = plainOf(event) as Rec;
+    const { authorityDecisionId: _decision, ...attribution } = plain.attribution as Rec;
+    const bytes = canonicalBytes({ ...plain, attribution });
+    this.hash.update(`${bytes.length}:`);
+    this.hash.update(bytes);
+    this.count += 1;
+  }
+
+  /** `<count>:<sha256>`. */
+  digest(): string {
+    this.digested ??= `${this.count}:${this.hash.digest("hex")}`;
+    return this.digested;
+  }
+}
+
+/** The parity steps of a run's recorded commands. */
+export const referenceSteps = (commands: readonly Rec[]): ReferenceStep[] =>
+  commands.map((record) => ({
+    identity: valueHash(stepIdentity(record)),
+    outcome: valueHash(record.outcome),
+    ...(record.role === "retry"
+      ? { retryConflict: record.outcome?.code === "revision-conflict" }
+      : {}),
+  }));
+
+/** The parity hashes of one decoded bundle run, or undefined when it lacks a recorded part. */
+function runParity(run: Rec): ReferenceParity | undefined {
+  if (
+    !Array.isArray(run.events) ||
+    !Array.isArray(run.commands) ||
+    run.randomState?.after === undefined ||
+    run.schedule?.remaining === undefined
+  )
+    return undefined;
+  const events = new KernelEventStream();
+  // `call`, `reducer` and a rule command's `ruleFiringId` annotate the record, not the kernel event.
+  for (const { call: _call, reducer: _reducer, ruleFiringId: _firing, ...event } of run.events)
+    events.add(event);
+  return {
+    events: events.digest(),
+    randomState: valueHash(run.randomState.after),
+    schedules: valueHash(run.schedule.remaining),
+    steps: referenceSteps(run.commands),
+  };
+}
+
+type Node = [string, unknown?];
+
+function recordEntries(node: unknown, what: string): [string, Node][] {
+  if (!Array.isArray(node) || node[0] !== "record" || !Array.isArray(node[1]))
+    throw new Error(`${what} is not a canonical record`);
+  return node[1] as [string, Node][];
+}
+
+/** A plain value of a canonical node (only strings and records of strings, as the copied fields are). */
+function plain(node: Node): unknown {
+  if (node[0] === "record")
+    return Object.fromEntries(
+      recordEntries(node, "value").map(([key, value]) => [key, plain(value)]),
+    );
+  if (node[0] === "null") return null;
+  return node[1];
+}
+
+/** The reference of a scenario's canonical output bytes; throws when they are not a scenario bundle. */
+export function scenarioReference(bytes: Uint8Array): ScenarioReference {
+  const document: unknown = JSON.parse(new TextDecoder().decode(bytes));
+  if (!Array.isArray(document) || typeof document[0] !== "string")
+    throw new Error("the output is not canonical bytes");
+  const top = new Map(recordEntries(document[1], "the output"));
+  const runsNode = top.get("runs");
+  if (runsNode === undefined || runsNode[0] !== "array" || !Array.isArray(runsNode[1]))
+    throw new Error("the output has no runs");
+  const decoded = decodeCanonicalBytes(bytes);
+  if (!decoded.ok) throw new Error("the output is not canonical bytes");
+  const decodedRuns = (decoded.value as Rec).runs as Rec[];
+  const fields: Record<string, string> = {};
+  for (const [key, node] of top) if (key !== "runs") fields[key] = hex(JSON.stringify(node));
+  const runs = (runsNode[1] as Node[]).map((runNode, index): ReferenceRun => {
+    const entries = new Map(recordEntries(runNode, "a run"));
+    const parts: Record<string, string> = {};
+    for (const [key, node] of entries) if (key !== "name") parts[key] = hex(JSON.stringify(node));
+    const parity = runParity(decodedRuns[index]!);
+    return {
+      name: String(plain(entries.get("name") ?? ["null"])),
+      finalStateHash: String(plain(entries.get("finalStateHash") ?? ["null"])),
+      parts,
+      ...(parity === undefined ? {} : { parity }),
+    };
+  });
+  return {
+    kind: REFERENCE_KIND,
+    version: 1,
+    size: bytes.length,
+    sha256: hex(bytes),
+    bundleHash: String(plain(top.get("bundleHash") ?? ["null"])),
+    pack: plain(top.get("pack") ?? ["null"]),
+    artifact: plain(top.get("artifact") ?? ["null"]),
+    fields,
+    runs,
+  };
+}
+
+function sorted(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sorted);
+  if (typeof value === "object" && value !== null)
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, sorted((value as Record<string, unknown>)[key])]),
+    );
+  return value;
+}
+
+/** The committed file bytes of a reference: JSON with sorted keys, two-space indent, final newline. */
+export function referenceBytes(reference: ScenarioReference): Uint8Array {
+  return new TextEncoder().encode(`${JSON.stringify(sorted(reference), null, 2)}\n`);
+}
+
+const isHash = (value: unknown) => typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
+const isHashes = (value: unknown) =>
+  typeof value === "object" &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Object.values(value).every(isHash);
+
+const isParity = (value: any) =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof value.events === "string" &&
+  /^\d+:[0-9a-f]{64}$/u.test(value.events) &&
+  isHash(value.randomState) &&
+  isHash(value.schedules) &&
+  Array.isArray(value.steps) &&
+  value.steps.every(
+    (step: any) =>
+      typeof step === "object" &&
+      step !== null &&
+      isHash(step.identity) &&
+      isHash(step.outcome) &&
+      (step.retryConflict === undefined || typeof step.retryConflict === "boolean"),
+  );
+
+/** The reference a committed file holds, or null when it is not a reference file. */
+export function parseReference(bytes: Uint8Array): ScenarioReference | null {
+  let value: any;
+  try {
+    value = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    value.kind !== REFERENCE_KIND ||
+    value.version !== 1 ||
+    !Number.isSafeInteger(value.size) ||
+    !isHash(value.sha256) ||
+    !isHashes(value.fields) ||
+    !Array.isArray(value.runs) ||
+    !value.runs.every(
+      (run: any) =>
+        typeof run === "object" &&
+        run !== null &&
+        typeof run.name === "string" &&
+        isHashes(run.parts) &&
+        (run.parity === undefined || isParity(run.parity)),
+    )
+  )
+    return null;
+  return value as ScenarioReference;
+}
+
+export type ReferenceComparison =
+  | { readonly match: true }
+  | {
+      readonly match: false;
+      /** The reference of the output that was compared. */
+      readonly actual: ScenarioReference;
+      /** The sorted top-level bundle fields that differ (`runs` when any run differs). */
+      readonly fields: readonly string[];
+      /** Each differing part: a field name, or `runs[<run>].<part>` for a part of a named run. */
+      readonly parts: readonly string[];
+    };
+
+function differingKeys(
+  expected: Readonly<Record<string, string>>,
+  actual: Readonly<Record<string, string>>,
+): string[] {
+  return [...new Set([...Object.keys(expected), ...Object.keys(actual)])]
+    .sort()
+    .filter((key) => expected[key] !== actual[key]);
+}
+
+const sameBytes = (left: Uint8Array, right: Uint8Array) =>
+  left.length === right.length && left.every((byte, index) => byte === right[index]);
+
+/**
+ * Compares a scenario's canonical output with its committed reference bytes. Equal only when the
+ * committed file is byte for byte the reference of the output, so the output's SHA-256 is the
+ * recorded one and every copied value is right; otherwise the differing parts are named. A reference
+ * that is not a reference file differs in every part.
+ */
+export function compareWithReference(
+  referenceFile: Uint8Array,
+  output: Uint8Array,
+): ReferenceComparison {
+  const actual = scenarioReference(output);
+  if (sameBytes(referenceFile, referenceBytes(actual))) return { match: true };
+  const expected = parseReference(referenceFile);
+  if (expected === null)
+    return {
+      match: false,
+      actual,
+      fields: ["<reference is not a reference file>"],
+      parts: ["<reference is not a reference file>"],
+    };
+  const parts = differingKeys(expected.fields, actual.fields);
+  const fields = [...parts];
+  const expectedRuns = new Map(expected.runs.map((run) => [run.name, run]));
+  const actualRuns = new Map(actual.runs.map((run) => [run.name, run]));
+  const runParts: string[] = [];
+  const order = (runs: readonly ReferenceRun[]) => runs.map((run) => run.name).join(",");
+  if (order(expected.runs) !== order(actual.runs))
+    runParts.push(`runs (${order(expected.runs)} != ${order(actual.runs)})`);
+  for (const name of [...new Set([...expectedRuns.keys(), ...actualRuns.keys()])]) {
+    const left = expectedRuns.get(name);
+    const right = actualRuns.get(name);
+    if (left === undefined || right === undefined) continue;
+    for (const part of differingKeys(left.parts, right.parts))
+      runParts.push(`runs[${name}].${part}`);
+  }
+  if (runParts.length > 0) fields.push("runs");
+  parts.push(...runParts);
+  // Equal field and part hashes: the whole-output hash, a copied value or the file's layout differs.
+  if (parts.length === 0)
+    parts.push(
+      expected.sha256 === actual.sha256 ? "<reference file contents>" : "<canonical encoding>",
+    );
+  return { match: false, actual, fields: fields.sort(), parts };
+}
+
+/** The git-ignored root of the review copies of this checkout's packs: `.scenario-outputs/`. */
+export const OUTPUTS_ROOT = join(REPO_ROOT, ".scenario-outputs");
+
+/**
+ * Where a scenario's full outputs are kept for review, never inside `worlds/` or a pack: for a pack in
+ * this checkout, `.scenario-outputs/<pack path>/<scenario>/` (`<pack path>` such as
+ * `worlds/fixture/reference`); for a pack outside it (an external world, a test's temporary pack),
+ * `<os temp>/clockgrove-scenario-outputs/<directory name>-<path hash>/<scenario>/`.
+ */
+export function outputsDirectory(packDirectory: string, scenario: string): string {
+  return join(packOutputsDirectory(packDirectory), scenario);
+}
+
+/**
+ * The directory holding every scenario's `outputsDirectory` for one pack. A caller that makes a
+ * temporary pack removes it with the pack: for a pack outside the checkout it lies in the OS temp
+ * directory, outside the pack's own root.
+ */
+export function packOutputsDirectory(packDirectory: string): string {
+  const absolute = resolve(packDirectory);
+  const inside = relative(REPO_ROOT, absolute);
+  if (inside !== "" && !inside.startsWith("..") && !isAbsolute(inside))
+    return join(OUTPUTS_ROOT, inside);
+  const key = `${basename(absolute)}-${hex(absolute).slice(0, 12)}`;
+  return join(tmpdir(), "clockgrove-scenario-outputs", key);
+}
+
+/**
+ * Keeps a scenario's full output as `<sha256>.json` in its `outputsDirectory` and returns its path. The
+ * directory keeps the output the reference records (when it was ever run here), this output, and,
+ * when those are one file, the newest other output: at most two per scenario.
+ */
+export async function keepOutput(
+  packDirectory: string,
+  scenario: string,
+  output: Uint8Array,
+  referenceHash: string | null,
+): Promise<string> {
+  const directory = outputsDirectory(packDirectory, scenario);
+  const hash = outputHash(output);
+  const path = join(directory, `${hash}.json`);
+  await mkdir(directory, { recursive: true });
+  const present = await stat(path).then(
+    (found) => found.size === output.length,
+    () => false,
+  );
+  if (!present) await writeFile(path, output);
+  const kept = new Set([hash, referenceHash]);
+  const others = [];
+  for (const name of await readdir(directory)) {
+    const fileHash = name.endsWith(".json") ? name.slice(0, -".json".length) : name;
+    if (kept.has(fileHash)) continue;
+    others.push({ name, time: (await stat(join(directory, name))).mtimeMs });
+  }
+  others.sort((a, b) => b.time - a.time);
+  const spare = hash === referenceHash ? 1 : 0;
+  for (const { name } of others.slice(spare)) await rm(join(directory, name), { force: true });
+  return path;
+}
+
+/** The kept full output a reference records, or null when no run here produced it. */
+export async function keptOutputPath(
+  packDirectory: string,
+  scenario: string,
+  referenceHash: string,
+): Promise<string | null> {
+  const path = join(outputsDirectory(packDirectory, scenario), `${referenceHash}.json`);
+  return stat(path).then(
+    () => path,
+    () => null,
+  );
+}
+
+/** The failure text of a mismatch: the differing parts and where both full outputs are. */
+export async function describeMismatch(
+  packDirectory: string,
+  scenario: string,
+  referenceHash: string | null,
+  comparison: Extract<ReferenceComparison, { match: false }>,
+  actualPath: string,
+): Promise<string> {
+  const expectedPath =
+    referenceHash === null ? null : await keptOutputPath(packDirectory, scenario, referenceHash);
+  const expected =
+    expectedPath ??
+    "not on this machine (run `pnpm run goldens:regenerate` on the commit that wrote the reference, before the change, to keep it there)";
+  return `differing parts: ${comparison.parts.join(", ")}; full outputs in ${outputsDirectory(packDirectory, scenario)}: expected ${expected}, actual ${actualPath}`;
+}
+
+/**
+ * The failure text of a test that compares one scenario output with its committed reference, or null
+ * when they match. On a mismatch it keeps the actual output in the scenario's `outputsDirectory` and
+ * names the scenario, the differing parts and both full outputs, as the conformance suite does.
+ */
+export async function referenceMismatch(
+  packDirectory: string,
+  scenario: string,
+  referenceFile: Uint8Array,
+  output: Uint8Array,
+): Promise<string | null> {
+  const comparison = compareWithReference(referenceFile, output);
+  if (comparison.match) return null;
+  const referenceHash = parseReference(referenceFile)?.sha256 ?? null;
+  const actualPath = await keepOutput(packDirectory, scenario, output, referenceHash);
+  const text = await describeMismatch(
+    packDirectory,
+    scenario,
+    referenceHash,
+    comparison,
+    actualPath,
+  );
+  return `scenario ${scenario}: reference mismatch: ${text}`;
+}

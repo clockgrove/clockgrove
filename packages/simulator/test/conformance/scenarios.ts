@@ -1,8 +1,21 @@
+import {
+  compareWithReference,
+  describeMismatch,
+  keepOutput,
+  parseReference,
+  referenceBytes,
+  scenarioReference,
+} from "../../cli/reference.js";
 import { fromBase64, toWireRequest, type WireResponse } from "../../cli/wire.js";
 import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
 import { packRuleIds } from "./checks.js";
 import { CHECKS, type ConformanceProblem, throwIfProblems } from "./failure.js";
-import { bytesEqual, describeDifference, removeActualBundle, writeActualBundle } from "./golden.js";
+import {
+  bytesEqual,
+  describeDifference,
+  removeActualReference,
+  writeActualReference,
+} from "./golden.js";
 import type { LoadedPack } from "./pack-source.js";
 import {
   type Observation,
@@ -116,11 +129,11 @@ export interface CheckScenariosOptions {
   readonly workers?: boolean;
   /**
    * Also run in Node (default). Workerd-only (`node: false`) checks the workerd run alone against
-   * the golden, which the per-PR suite already matched in Node.
+   * the reference, which the per-PR suite already matched in Node.
    */
   readonly node?: boolean;
   /**
-   * workerd sessions that replay scenarios side by side (default 1), longest golden first. Only a
+   * workerd sessions that replay scenarios side by side (default 1), longest output first. Only a
    * workerd-only run (`node: false`) uses more than one; the Node run is in-process.
    */
   readonly workersSessions?: number;
@@ -139,9 +152,10 @@ interface ScenarioOutcome {
 }
 
 /**
- * Runs every committed scenario in Node and in workerd and checks parity, assertions, goldens,
+ * Runs every committed scenario in Node and in workerd and checks parity, assertions, references,
  * observations and rule-intent coverage. Workers and temporary directories are disposed even when a
- * check fails; actual bundles are written next to their golden for review and reported by path.
+ * check fails; each run's full output is kept in its `outputsDirectory`, and on a mismatch the actual
+ * reference is written next to the committed one; both are reported by path.
  * With `workers: false` only the Node run, its assertions, golden, observations and rule intents
  * are checked. With `node: false` the workerd run is the one checked, and `workersSessions`
  * workerd sessions may share the scenarios; results are collected in the pack's scenario order.
@@ -218,25 +232,44 @@ export async function checkScenarios(
       note(CHECKS.assertions, `${label}: failing assertions: ${failed.join(", ")}`);
 
     const golden = goldens.get(scenario.name);
+    const referenceHash = golden === undefined ? null : (parseReference(golden)?.sha256 ?? null);
+    const outputPath = await keepOutput(
+      pack.directory,
+      scenario.name,
+      checked.bytes,
+      referenceHash,
+    );
     if (golden === undefined) {
-      const path = await writeActualBundle(pack, scenario.name, checked.bytes);
-      note(
-        CHECKS.golden,
-        `${label}: no golden is committed under goldens/${scenario.name}.json; the actual bundle (hash ${checkedHash}) was written to ${path}; review it and copy it to goldens/${scenario.name}.json`,
+      const path = await writeActualReference(
+        pack,
+        scenario.name,
+        referenceBytes(scenarioReference(checked.bytes)),
       );
-    } else if (!bytesEqual(golden, checked.bytes)) {
-      const difference = describeDifference(golden, checked.bytes);
-      const path = await writeActualBundle(pack, scenario.name, checked.bytes);
-      const text =
-        difference === "golden-not-canonical"
-          ? "the golden is not canonical bundle bytes, so every bundle field differs"
-          : `differing bundle fields: ${difference.fields.join(", ") || "(none)"}; first differences: ${difference.paths.join(", ")}`;
       note(
         CHECKS.golden,
-        `${label}: golden mismatch: ${text}; the actual bundle (hash ${checkedHash}) was written to ${path}`,
+        `${label}: no reference is committed under goldens/${scenario.name}.json; the actual reference (bundle hash ${checkedHash}) was written to ${path} and the full output to ${outputPath}; review them and copy the reference to goldens/${scenario.name}.json`,
       );
     } else {
-      await removeActualBundle(pack, scenario.name);
+      const comparison = compareWithReference(golden, checked.bytes);
+      if (comparison.match) await removeActualReference(pack, scenario.name);
+      else {
+        const path = await writeActualReference(
+          pack,
+          scenario.name,
+          referenceBytes(comparison.actual),
+        );
+        const text = await describeMismatch(
+          pack.directory,
+          scenario.name,
+          referenceHash,
+          comparison,
+          outputPath,
+        );
+        note(
+          CHECKS.golden,
+          `${label}: reference mismatch: ${text}; the actual reference (bundle hash ${checkedHash}) was written to ${path}`,
+        );
+      }
     }
     const item = {
       scenario: scenario.name,
@@ -256,13 +289,14 @@ export async function checkScenarios(
               startWorkers(pack.name, ledger),
             ),
           );
-    // Longest golden first, so the longest replay does not start last on a shared session.
+    // Longest recorded output first, so the longest replay does not start last on a shared session.
+    const size = (name: string) => {
+      const golden = goldens.get(name);
+      return golden === undefined ? 0 : (parseReference(golden)?.size ?? 0);
+    };
     const queue = pack.scenarios
       .map((scenario, index) => ({ scenario, index }))
-      .sort(
-        (a, b) =>
-          (goldens.get(b.scenario.name)?.length ?? 0) - (goldens.get(a.scenario.name)?.length ?? 0),
-      );
+      .sort((a, b) => size(b.scenario.name) - size(a.scenario.name));
     const outcomes: ScenarioOutcome[] = new Array(pack.scenarios.length);
     await Promise.all(
       started.map(async (session) => {

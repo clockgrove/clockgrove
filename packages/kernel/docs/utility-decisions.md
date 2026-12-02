@@ -92,9 +92,9 @@ in with version 2 and `maxMarginBp: 0`. `street-dwell` pins Companion's `score-m
 and its den both score 0) literally in both of its runs, which both reach it in their opening fast-forward
 step. `cedar-growth` pins that neither Keeper's remembered snack dish nor Dependent's believed one
 (`expectation` 6000) raises an `unperceived-target` request, in its live and fast-forward runs. The
-conformance suite reproduces these bytes in Node and workerd. Each golden the version-2 migration changed is
-listed in the [golden review](../../../docs/523-ambiguity-golden-review.md); it changed no event, schedule,
-random state or final state, only artifact hashes and recorded planning requests. The kernel journey
+conformance suite reproduces these bytes in Node and workerd. The version-2 migration changed no event,
+schedule, random state or final state of a committed scenario, only artifact hashes and recorded planning
+requests. The kernel journey
 `redecide.journey.test.ts` shows both rules and a version-1 replay.
 The malformed declarations are named refusal cases of the decisions evidence.
 

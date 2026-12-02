@@ -4,6 +4,7 @@ import { ARTIFACT_REF_FIELDS, type PackArtifact } from "../artifact.js";
 import type { Refusal } from "../envelope.js";
 import { type SdkSource, sdkSource } from "../pack-source.js";
 import { packPorts, ports } from "../ports.js";
+import { compareWithReference } from "../reference.js";
 
 export type CheckName =
   | "artifact-integrity"
@@ -38,8 +39,24 @@ function skipped(name: CheckName, scenario: string | null): CheckResult {
   return { name, scenario, status: "skipped", refusal: null, evidence: null };
 }
 
-function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
-  return Buffer.from(left).equals(right);
+function goldenMatch(
+  scenario: string,
+  golden: Uint8Array,
+  bytes: Uint8Array,
+  evidence: unknown,
+): CheckResult {
+  const comparison = compareWithReference(golden, bytes);
+  if (comparison.match) return passed("golden-match", scenario, evidence);
+  return failedCheck(
+    "golden-match",
+    scenario,
+    {
+      code: "GOLDEN_MISMATCH",
+      path: `goldens/${scenario}.json`,
+      message: `the scenario bundle differs from the embedded reference: ${comparison.parts.join(", ")}`,
+    },
+    evidence,
+  );
 }
 
 export interface Rebuilt {
@@ -158,18 +175,7 @@ async function checkScenario(
           },
           evidence,
         )
-      : sameBytes(golden, bytes)
-        ? passed("golden-match", scenario.name, evidence)
-        : failedCheck(
-            "golden-match",
-            scenario.name,
-            {
-              code: "GOLDEN_MISMATCH",
-              path: `goldens/${scenario.name}.json`,
-              message: "the scenario bundle bytes differ from the embedded golden",
-            },
-            evidence,
-          );
+      : goldenMatch(scenario.name, golden, bytes, evidence);
   return [assertions, goldenCheck];
 }
 

@@ -57,8 +57,8 @@ export async function receipt(directory, name, command, candidate) {
   return { name, command, status, exitCode, commit, tree, outputDigest, startedAt, completedAt };
 }
 
-/** Every committed golden: file digest, bundle hash and the pack artifact it was built from. */
-async function goldens(root, decode) {
+/** Every committed scenario reference: file digest, bundle hash and the pack artifact it was built from. */
+async function goldens(root) {
   const found = [];
   for (const pack of await worldPackDirectories(root)) {
     const directory = path.join("worlds", pack, "goldens");
@@ -67,13 +67,13 @@ async function goldens(root, decode) {
       .filter((file) => file.endsWith(".json") && !file.endsWith(".actual.json"))
       .sort()) {
       const bytes = await readFile(path.join(root, directory, name));
-      const bundle = decode(bytes);
+      const reference = JSON.parse(bytes.toString("utf8"));
       found.push({
         path: `${directory}/${name}`,
         digest: digest(bytes),
-        bundleHash: bundle.bundleHash,
-        pack: `${bundle.pack.id}@${bundle.pack.version}`,
-        artifactDigest: digest(JSON.stringify(bundle.artifact)),
+        bundleHash: reference.bundleHash,
+        pack: `${reference.pack.id}@${reference.pack.version}`,
+        artifactDigest: digest(JSON.stringify(reference.artifact)),
       });
     }
   }
@@ -418,7 +418,7 @@ export async function buildWave1Manifest({
   const tests = [];
   for (const [name, command] of RECEIPTS)
     tests.push(await receipt(qualificationDirectory, name, command, candidate));
-  const goldenList = await goldens(root, decode);
+  const goldenList = await goldens(root);
   const longRunResults = await longRuns(root, longRunDirectory, candidate, decode);
   const wave0 = qualificationDirectory
     ? await readFile(path.join(qualificationDirectory, "evidence-manifest.json")).then(

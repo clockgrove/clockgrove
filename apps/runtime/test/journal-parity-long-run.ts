@@ -7,7 +7,7 @@ import {
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
 import { type FinishedRun, SCENARIOS } from "./journal-long-runs.js";
-import { failedChecks, ParityCluster, type RunParity } from "./journal-parity.js";
+import { failedChecks, mismatchReview, ParityCluster, type RunParity } from "./journal-parity.js";
 import type { DatabaseFixture } from "./world-fixture.js";
 
 // The journal parity long runs of one test file, through the Journal against real PostgreSQL. Each
@@ -63,7 +63,7 @@ export function journalParityLongRuns(
             runs.push(...ran);
             finished.push(...ran.map((run) => ({ set: "scenarios" as const, run })));
           }
-          expect(failedChecks(runs)).toEqual([]);
+          expect(failedChecks(runs), mismatchReview(runs)).toEqual([]);
           expect(new Set(runs.map((run) => run.scenario)).size).toBe(SCENARIOS.length);
         }, DATABASE);
       }, 1_200_000);
@@ -75,7 +75,7 @@ export function journalParityLongRuns(
           const { runs } = await cluster.scenario(pack, scenario, { directory: "long-runs" });
           report(runs);
           finished.push(...runs.map((run) => ({ set: "long-runs" as const, run })));
-          expect(failedChecks(runs)).toEqual([]);
+          expect(failedChecks(runs), mismatchReview(runs)).toEqual([]);
           expect(runs.map((run) => run.run)).toEqual(["main", "aggregate"]);
         }, DATABASE);
       }, 3_600_000);

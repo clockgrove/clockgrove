@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { outputsDirectory, packOutputsDirectory } from "../../cli/reference.js";
 import { checkScenarioGoldenLayout } from "./checks.js";
 import { ConformanceFailure } from "./failure.js";
 import { FIXTURE_SCENARIO, type FixturePackOptions, writeFixturePack } from "./fixture-pack.js";
@@ -25,9 +26,12 @@ afterEach(async () => {
 });
 
 async function packWith(name: string, options: FixturePackOptions = {}): Promise<LoadedPack> {
-  const root = await mkdtemp(join(tmpdir(), "clockgrove-conformance-control-"));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "clockgrove-conformance-control-")));
   temporary.push(root);
-  return loadPack(await writeFixturePack(root, name, options));
+  const pack = await loadPack(await writeFixturePack(root, name, options));
+  // The pack's review copies live in the OS temp directory, outside `root`.
+  temporary.push(packOutputsDirectory(pack.directory));
+  return pack;
 }
 
 async function failureOf(run: () => Promise<unknown> | unknown): Promise<ConformanceFailure> {
@@ -132,15 +136,21 @@ describe("conformance negative controls", () => {
   });
 
   it(
-    "fails a mismatched golden and writes the actual bundle beside it",
+    "fails a mismatched reference, naming the run and part, and keeps both outputs for review",
     async () => {
       const pack = await packWith("mismatch-pack", { golden: "mismatch" });
       const failure = await failureOf(() => nodeOnly(pack));
       expect(failure.message).toContain('pack "mismatch-pack"');
       expect(failure.message).toContain('check "golden-match"');
-      expect(failure.message).toMatch(/differing bundle fields: .*runs/u);
+      expect(failure.message).toContain(`scenario ${FIXTURE_SCENARIO}: reference mismatch`);
+      expect(failure.message).toMatch(/differing parts: .*runs\[main\]\.events/u);
       const actual = join(pack.directory, "goldens", `${FIXTURE_SCENARIO}.actual.json`);
       expect(failure.message).toContain(actual);
+      const outputs = outputsDirectory(pack.directory, FIXTURE_SCENARIO);
+      expect(failure.message).toContain(`full outputs in ${outputs}`);
+      const output = /actual (\S+\.json);/u.exec(failure.message)?.[1];
+      expect(output?.startsWith(outputs)).toBe(true);
+      expect(existsSync(output!)).toBe(true);
       const committed = await readFile(join(pack.directory, "goldens", `${FIXTURE_SCENARIO}.json`));
       expect(Array.from(committed)).toEqual(Array.from(pack.goldens[0]!.bytes));
     },
@@ -148,7 +158,7 @@ describe("conformance negative controls", () => {
   );
 
   it(
-    "fails a missing golden without writing one into the pack",
+    "fails a missing reference without writing one into the pack",
     async () => {
       const pack = await packWith("missing-pack", { golden: "missing" });
       const failure = await failureOf(() => nodeOnly(pack));

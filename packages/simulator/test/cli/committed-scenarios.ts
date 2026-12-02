@@ -1,10 +1,10 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { sha256Hex } from "@clockgrove/kernel";
+import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import { expect } from "vitest";
 import { walk } from "../../cli/pack-source.js";
+import { referenceMismatch } from "../../cli/reference.js";
 import { WORLDS_ROOT } from "../../cli/repo.js";
-import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
 import { discoverPackDirectories } from "../conformance/pack-source.js";
 import { invoke } from "./helpers.js";
 
@@ -18,36 +18,61 @@ export async function committedScenarios(): Promise<{ pack: string; name: string
   return found;
 }
 
-export async function treeDigest(root: string): Promise<Record<string, string>> {
+/**
+ * The SHA-256 of every file under `root`. With `committedOnly`, a pack's git-ignored review copies
+ * (`goldens/*.actual.json`, which a conformance run in a parallel test file may write or remove at any
+ * moment) are left out, so only what a checkout commits is compared.
+ */
+export async function treeDigest(
+  root: string,
+  committedOnly = false,
+): Promise<Record<string, string>> {
   const files: Record<string, Uint8Array> = {};
-  await walk(root, "", files);
+  if (committedOnly) await committedWalk(root, "", files);
+  else await walk(root, "", files);
   return Object.fromEntries(Object.entries(files).map(([path, bytes]) => [path, sha256Hex(bytes)]));
 }
 
-async function canonicalFile(path: string): Promise<Rec> {
-  const decoded = decodeCanonicalBytes(new Uint8Array(await readFile(path)));
-  if (!decoded.ok) throw new Error(`${path} is not canonical bytes`);
-  return decoded.value as Rec;
+async function committedWalk(
+  base: string,
+  relative: string,
+  out: Record<string, Uint8Array>,
+): Promise<void> {
+  for (const entry of await readdir(join(base, relative), { withFileTypes: true })) {
+    const next = relative === "" ? entry.name : `${relative}/${entry.name}`;
+    if (entry.isDirectory()) {
+      await committedWalk(base, next, out);
+    } else if (entry.isFile() && !entry.name.endsWith(".actual.json"))
+      out[next] = new Uint8Array(await readFile(join(base, next)));
+  }
 }
 
 /**
  * Runs each named committed scenario through `simulate scenario --runtime node` and expects its
- * golden, passing assertions and Node observations, without changing anything under worlds/.
+ * reference golden, passing assertions and Node observations, without changing anything under worlds/.
  */
 export async function expectCommittedScenariosMatch(
   scenarios: readonly { pack: string; name: string }[],
 ): Promise<void> {
-  const before = await treeDigest(WORLDS_ROOT);
+  const before = await treeDigest(WORLDS_ROOT, true);
   for (const { pack, name } of scenarios) {
     const { run, envelope } = await invoke(["simulate", "scenario", name, "--runtime", "node"]);
     expect(run.exitCode, name).toBe(0);
     const result = envelope.result as Rec;
     expect(result.golden).toEqual({ status: "match", difference: null });
-    expect(result.bundle).toEqual(
-      await canonicalFile(join(WORLDS_ROOT, pack, "goldens", `${name}.json`)),
+    const reference = new Uint8Array(
+      await readFile(join(WORLDS_ROOT, pack, "goldens", `${name}.json`)),
     );
+    expect(
+      await referenceMismatch(
+        join(WORLDS_ROOT, pack),
+        name,
+        reference,
+        canonicalBytes(result.bundle),
+      ),
+    ).toBeNull();
     expect((result.assertions as Rec[]).every((assertion) => assertion.passed === true)).toBe(true);
     expect(envelope.observations.runtime).toMatch(/^node\/v\d+\.\d+\.\d+/u);
   }
-  expect(await treeDigest(WORLDS_ROOT)).toEqual(before);
+  expect(await treeDigest(WORLDS_ROOT, true)).toEqual(before);
 }

@@ -55,14 +55,6 @@ await withDisposableDatabase(async ({ tools, environment }) => {
   };
 });
 
-await import("../../packages/simulator/cli/typescript-hooks.mjs");
-const { decodeCanonicalBytes } = await import("../../packages/simulator/src/canonical-decode.ts");
-const decode = (bytes) => {
-  const decoded = decodeCanonicalBytes(new Uint8Array(bytes));
-  assert(decoded.ok, "a golden is not canonical bytes");
-  return decoded.value;
-};
-
 const manifest = await buildWave2Manifest({
   root,
   qualificationDirectory: options.qualification,
@@ -73,7 +65,6 @@ const manifest = await buildWave2Manifest({
     runAttempt: process.env.GITHUB_RUN_ATTEMPT ?? null,
   },
   schema,
-  decode,
 });
 await validateWave2Manifest(manifest, root);
 const out = options.out ?? (await mkdtemp(path.join(os.tmpdir(), "clockgrove-wave2-manifest-")));

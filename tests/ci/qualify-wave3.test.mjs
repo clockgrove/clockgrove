@@ -17,7 +17,6 @@ import {
   validateWave3Manifest,
 } from "../../scripts/ci/qualify-wave3-manifest.mjs";
 import { worldPackDirectories } from "../../scripts/ci/world-packs.mjs";
-import { decode } from "./decode-once.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -44,8 +43,9 @@ async function nativeLog(hash = (golden) => golden) {
   const lines = [];
   for (const pack of await worldPackDirectories(root)) {
     for (const name of await readdir(path.join(root, "worlds", pack, "goldens")))
-      for (const run of decode(await readFile(path.join(root, "worlds", pack, "goldens", name)))
-        .runs)
+      for (const run of JSON.parse(
+        await readFile(path.join(root, "worlds", pack, "goldens", name), "utf8"),
+      ).runs)
         lines.push([`${pack}/${name.slice(0, -5)}:${run.name}`, hash(run.finalStateHash)]);
     lines.push([`${pack}/long-run-30-days:main`, digest(pack)]);
   }
@@ -72,9 +72,8 @@ const build = () =>
     loadCurveDirectory: directory,
     execution: { provider: "local", runId: null, runAttempt: null },
     schema: { hash: digest("schema"), method: "test", postgres: "18.6" },
-    decode,
   });
-const validate = (manifest) => validateWave3Manifest(manifest, root, decode);
+const validate = (manifest) => validateWave3Manifest(manifest, root);
 const dispositions = (manifest) => manifest.exitChecklist.map((entry) => entry.disposition);
 /** The validator refuses `manifest` after `change`, naming `message`. */
 async function refuses(manifest, change, message) {
