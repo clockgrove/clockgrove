@@ -125,6 +125,8 @@ describe("pack test", () => {
       { name: "seed-genesis", scenario: null, status: "passed" },
       { name: "scenario-assertions", scenario: "neutral-conformance", status: "passed" },
       { name: "golden-match", scenario: "neutral-conformance", status: "passed" },
+      { name: "scenario-assertions", scenario: "rule-chain", status: "passed" },
+      { name: "golden-match", scenario: "rule-chain", status: "passed" },
     ]);
   });
 
@@ -161,7 +163,13 @@ describe("pack test", () => {
       failing: "artifact-integrity",
       scenario: null,
       refusal: { code: "HASH_MISMATCH", path: "manifest.archetypes[0].sha256" },
-      skipped: ["seed-genesis", "scenario-assertions", "golden-match"],
+      skipped: [
+        "seed-genesis",
+        "scenario-assertions",
+        "golden-match",
+        "scenario-assertions",
+        "golden-match",
+      ],
     },
     {
       name: "an artifact reference field that differs from the rebuilt source",
