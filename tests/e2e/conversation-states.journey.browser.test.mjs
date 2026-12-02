@@ -16,7 +16,7 @@ const require = createRequire(import.meta.url);
 const FILE = "tests/e2e/conversation-states.journey.browser.test.mjs";
 const OFFER = "fixture:offer fixture.water-bowl water";
 // The panel is DOM, not canvas: one run under SwiftShader. Both renderer backends are proven by the
-// living-hall, golden-state and renderer bake-off journeys.
+// living-hall, golden-state and renderer-content journeys.
 const ARGS = [
   "--enable-unsafe-webgpu",
   "--enable-unsafe-swiftshader",

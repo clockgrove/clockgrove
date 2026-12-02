@@ -419,7 +419,7 @@ The generated [fixture content](../../../worlds/fixture/renderer/content.ts) sup
 skinned model and a sprite with normal and depth maps. Its [standalone page](../../../worlds/fixture/renderer/index.html)
 loads a [committed snapshot](../../../worlds/fixture/renderer/snapshot.json) and offers time, rain,
 motion and tier controls without a world session. The existing
-[renderer browser journey](../../../tests/ci/renderer-bakeoff.journey.browser.test.mjs) proves the seam
+[renderer browser journey](../../../tests/ci/renderer-content.journey.browser.test.mjs) proves the seam
 under both software backends. Software rendering establishes correctness, not physical GPU timing.
 See [external renderer composition](../../../docs/protocols/world-presentation.md#external-renderer-composition)
 for the pinned-checkout recipe and frame capture.
