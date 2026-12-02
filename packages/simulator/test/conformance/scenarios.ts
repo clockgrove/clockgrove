@@ -124,6 +124,12 @@ export interface CheckScenariosOptions {
    * workerd-only run (`node: false`) uses more than one; the Node run is in-process.
    */
   readonly workersSessions?: number;
+  /**
+   * Check that some rule of the pack emits an intent in some scenario (default). When false that
+   * pack-level check is skipped: a caller replaying one scenario at a time sets it, since the per-PR
+   * suite checks the pack's coverage.
+   */
+  readonly ruleIntents?: boolean;
 }
 
 interface ScenarioOutcome {
@@ -139,6 +145,7 @@ interface ScenarioOutcome {
  * With `workers: false` only the Node run, its assertions, golden, observations and rule intents
  * are checked. With `node: false` the workerd run is the one checked, and `workersSessions`
  * workerd sessions may share the scenarios; results are collected in the pack's scenario order.
+ * With `ruleIntents: false` the rule-intent coverage check is skipped.
  */
 export async function checkScenarios(
   pack: LoadedPack,
@@ -271,14 +278,16 @@ export async function checkScenarios(
 
     for (const problem of reportListProblems(pack.name, reports)) problems.push(problem);
 
-    const ruleIds = new Set(await packRuleIds(pack));
-    const emitted = new Set<string>();
-    for (const item of evidence)
-      for (const run of item.bundle.runs as Rec[])
-        for (const intent of (run.rules?.intents ?? []) as Rec[])
-          emitted.add(String(intent.ruleId));
-    if (![...ruleIds].some((id) => emitted.has(id)))
-      add(CHECKS.ruleIntents, "no rule of the pack emits an intent in any committed scenario");
+    if (options.ruleIntents ?? true) {
+      const ruleIds = new Set(await packRuleIds(pack));
+      const emitted = new Set<string>();
+      for (const item of evidence)
+        for (const run of item.bundle.runs as Rec[])
+          for (const intent of (run.rules?.intents ?? []) as Rec[])
+            emitted.add(String(intent.ruleId));
+      if (![...ruleIds].some((id) => emitted.has(id)))
+        add(CHECKS.ruleIntents, "no rule of the pack emits an intent in any committed scenario");
+    }
   } finally {
     await ledger.disposeAll();
   }
