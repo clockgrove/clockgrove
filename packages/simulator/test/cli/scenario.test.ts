@@ -32,7 +32,7 @@ afterAll(() => scratch.dispose());
 
 describe("simulate scenario through the executable", () => {
   it("runs every committed scenario of the small packs in Node, matching its golden, without touching worlds/", async () => {
-    // The remaining packs run through this CLI path in scenario.long-run.test.ts.
+    // scenario.long-run.test.ts runs this CLI path on one small scenario of another pack.
     const scenarios = (await committedScenarios()).filter(({ pack }) => SMALL_PACKS.includes(pack));
     expect(scenarios.length).toBeGreaterThan(0);
     await expectCommittedScenariosMatch(scenarios);

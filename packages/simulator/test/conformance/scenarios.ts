@@ -11,6 +11,7 @@ import {
   runInNode,
   runInWorkers,
   startWorkers,
+  type WorkersSession,
 } from "./runtime.js";
 
 type Rec = Record<string, any>;
@@ -113,6 +114,22 @@ export interface RunScenariosResult {
 export interface CheckScenariosOptions {
   /** Also run in workerd and check Node/Workers parity (default). Node-only skips both. */
   readonly workers?: boolean;
+  /**
+   * Also run in Node (default). Workerd-only (`node: false`) checks the workerd run alone against
+   * the golden, which the per-PR suite already matched in Node.
+   */
+  readonly node?: boolean;
+  /**
+   * workerd sessions that replay scenarios side by side (default 1), longest golden first. Only a
+   * workerd-only run (`node: false`) uses more than one; the Node run is in-process.
+   */
+  readonly workersSessions?: number;
+}
+
+interface ScenarioOutcome {
+  readonly problems: readonly ConformanceProblem[];
+  readonly evidence: ScenarioEvidence | undefined;
+  readonly reports: readonly RunReport[];
 }
 
 /**
@@ -120,7 +137,8 @@ export interface CheckScenariosOptions {
  * observations and rule-intent coverage. Workers and temporary directories are disposed even when a
  * check fails; actual bundles are written next to their golden for review and reported by path.
  * With `workers: false` only the Node run, its assertions, golden, observations and rule intents
- * are checked.
+ * are checked. With `node: false` the workerd run is the one checked, and `workersSessions`
+ * workerd sessions may share the scenarios; results are collected in the pack's scenario order.
  */
 export async function checkScenarios(
   pack: LoadedPack,
@@ -128,89 +146,127 @@ export async function checkScenarios(
   options: CheckScenariosOptions = {},
 ): Promise<RunScenariosResult> {
   const withWorkers = options.workers ?? true;
+  const withNode = options.node ?? true;
+  if (!withNode && !withWorkers) throw new Error("checkScenarios needs at least one runtime");
+  const sessions = withNode ? 1 : Math.max(1, options.workersSessions ?? 1);
   const problems: ConformanceProblem[] = [];
   const add = (check: string, detail: string) => problems.push({ pack: pack.name, check, detail });
   const evidence: ScenarioEvidence[] = [];
   const reports: RunReport[] = [];
+  const goldens = new Map(pack.goldens.map((golden) => [golden.name, golden.bytes]));
+
+  const checkOne = async (
+    scenario: LoadedPack["scenarios"][number],
+    session: WorkersSession | undefined,
+  ): Promise<ScenarioOutcome> => {
+    const found: ConformanceProblem[] = [];
+    const note = (check: string, detail: string) => found.push({ pack: pack.name, check, detail });
+    const request = toWireRequest({
+      manifestBytes: pack.manifestBytes,
+      resourceBytes: pack.resourceBytes,
+      scenarioBytes: scenario.bytes,
+    });
+    const node = withNode ? await runInNode(request) : undefined;
+    const workers =
+      session === undefined ? undefined : await runInWorkers(pack.name, session, request);
+    const nodeDecoded = node === undefined ? undefined : decodeRun(node);
+    const workersDecoded = workers === undefined ? undefined : decodeRun(workers);
+    const label = `scenario ${scenario.name}`;
+    if (typeof nodeDecoded === "string") note(CHECKS.parity, `${label}: Node run: ${nodeDecoded}`);
+    if (typeof workersDecoded === "string")
+      note(CHECKS.parity, `${label}: Workers run: ${workersDecoded}`);
+    if (typeof nodeDecoded === "string" || typeof workersDecoded === "string")
+      return { problems: found, evidence: undefined, reports: [] };
+    // The checked run: Node's, or workerd's when Node does not run.
+    const checked = (nodeDecoded ?? workersDecoded)!;
+    const checkedHash = String(checked.bundle.bundleHash);
+    const workersHash =
+      workersDecoded === undefined ? undefined : String(workersDecoded.bundle.bundleHash);
+
+    const runReports: RunReport[] = [];
+    if (node !== undefined)
+      runReports.push(toReport(pack.name, scenario.name, checkedHash, node.observation));
+    if (workers !== undefined && workersHash !== undefined)
+      runReports.push(toReport(pack.name, scenario.name, workersHash, workers.observation));
+    for (const report of runReports) console.info(`conformance-run ${JSON.stringify(report)}`);
+
+    if (
+      nodeDecoded !== undefined &&
+      workersDecoded !== undefined &&
+      (!bytesEqual(nodeDecoded.bytes, workersDecoded.bytes) || checkedHash !== workersHash)
+    ) {
+      const difference = describeDifference(nodeDecoded.bytes, workersDecoded.bytes);
+      note(
+        CHECKS.parity,
+        `${label}: Node and Workers bundles differ (hashes ${checkedHash} and ${workersHash}); differing bundle fields: ${
+          typeof difference === "string" ? difference : difference.fields.join(", ")
+        }`,
+      );
+    }
+
+    const failed = (checked.bundle.assertions as Rec[])
+      .filter((assertion) => assertion.passed !== true)
+      .map((assertion) => String(assertion.id));
+    if (failed.length > 0)
+      note(CHECKS.assertions, `${label}: failing assertions: ${failed.join(", ")}`);
+
+    const golden = goldens.get(scenario.name);
+    if (golden === undefined) {
+      const path = await writeActualBundle(pack, scenario.name, checked.bytes);
+      note(
+        CHECKS.golden,
+        `${label}: no golden is committed under goldens/${scenario.name}.json; the actual bundle (hash ${checkedHash}) was written to ${path}; review it and copy it to goldens/${scenario.name}.json`,
+      );
+    } else if (!bytesEqual(golden, checked.bytes)) {
+      const difference = describeDifference(golden, checked.bytes);
+      const path = await writeActualBundle(pack, scenario.name, checked.bytes);
+      const text =
+        difference === "golden-not-canonical"
+          ? "the golden is not canonical bundle bytes, so every bundle field differs"
+          : `differing bundle fields: ${difference.fields.join(", ") || "(none)"}; first differences: ${difference.paths.join(", ")}`;
+      note(
+        CHECKS.golden,
+        `${label}: golden mismatch: ${text}; the actual bundle (hash ${checkedHash}) was written to ${path}`,
+      );
+    } else {
+      await removeActualBundle(pack, scenario.name);
+    }
+    const item = {
+      scenario: scenario.name,
+      bytes: checked.bytes,
+      bundle: checked.bundle,
+      reports: runReports,
+    };
+    return { problems: found, evidence: item, reports: runReports };
+  };
+
   try {
-    const goldens = new Map(pack.goldens.map((golden) => [golden.name, golden.bytes]));
-    const session =
+    const started =
       pack.scenarios.length === 0 || !withWorkers
-        ? undefined
-        : await startWorkers(pack.name, ledger);
-    for (const scenario of pack.scenarios) {
-      const request = toWireRequest({
-        manifestBytes: pack.manifestBytes,
-        resourceBytes: pack.resourceBytes,
-        scenarioBytes: scenario.bytes,
-      });
-      const node = await runInNode(request);
-      const workers = withWorkers ? await runInWorkers(pack.name, session!, request) : undefined;
-      const nodeDecoded = decodeRun(node);
-      const workersDecoded = workers === undefined ? undefined : decodeRun(workers);
-      const label = `scenario ${scenario.name}`;
-      if (typeof nodeDecoded === "string") add(CHECKS.parity, `${label}: Node run: ${nodeDecoded}`);
-      if (typeof workersDecoded === "string")
-        add(CHECKS.parity, `${label}: Workers run: ${workersDecoded}`);
-      if (typeof nodeDecoded === "string" || typeof workersDecoded === "string") continue;
-
-      const nodeHash = String(nodeDecoded.bundle.bundleHash);
-      const workersHash =
-        workersDecoded === undefined ? undefined : String(workersDecoded.bundle.bundleHash);
-      const runReports = [toReport(pack.name, scenario.name, nodeHash, node.observation)];
-      if (workers !== undefined && workersHash !== undefined)
-        runReports.push(toReport(pack.name, scenario.name, workersHash, workers.observation));
-      for (const report of runReports) {
-        console.info(`conformance-run ${JSON.stringify(report)}`);
-        reports.push(report);
-      }
-      evidence.push({
-        scenario: scenario.name,
-        bytes: nodeDecoded.bytes,
-        bundle: nodeDecoded.bundle,
-        reports: runReports,
-      });
-
-      if (
-        workersDecoded !== undefined &&
-        (!bytesEqual(nodeDecoded.bytes, workersDecoded.bytes) || nodeHash !== workersHash)
-      ) {
-        const difference = describeDifference(nodeDecoded.bytes, workersDecoded.bytes);
-        add(
-          CHECKS.parity,
-          `${label}: Node and Workers bundles differ (hashes ${nodeHash} and ${workersHash}); differing bundle fields: ${
-            typeof difference === "string" ? difference : difference.fields.join(", ")
-          }`,
-        );
-      }
-
-      const failed = (nodeDecoded.bundle.assertions as Rec[])
-        .filter((assertion) => assertion.passed !== true)
-        .map((assertion) => String(assertion.id));
-      if (failed.length > 0)
-        add(CHECKS.assertions, `${label}: failing assertions: ${failed.join(", ")}`);
-
-      const golden = goldens.get(scenario.name);
-      if (golden === undefined) {
-        const path = await writeActualBundle(pack, scenario.name, nodeDecoded.bytes);
-        add(
-          CHECKS.golden,
-          `${label}: no golden is committed under goldens/${scenario.name}.json; the actual bundle (hash ${nodeHash}) was written to ${path}; review it and copy it to goldens/${scenario.name}.json`,
-        );
-      } else if (!bytesEqual(golden, nodeDecoded.bytes)) {
-        const difference = describeDifference(golden, nodeDecoded.bytes);
-        const path = await writeActualBundle(pack, scenario.name, nodeDecoded.bytes);
-        const text =
-          difference === "golden-not-canonical"
-            ? "the golden is not canonical bundle bytes, so every bundle field differs"
-            : `differing bundle fields: ${difference.fields.join(", ") || "(none)"}; first differences: ${difference.paths.join(", ")}`;
-        add(
-          CHECKS.golden,
-          `${label}: golden mismatch: ${text}; the actual bundle (hash ${nodeHash}) was written to ${path}`,
-        );
-      } else {
-        await removeActualBundle(pack, scenario.name);
-      }
+        ? [undefined]
+        : await Promise.all(
+            Array.from({ length: Math.min(sessions, pack.scenarios.length) }, () =>
+              startWorkers(pack.name, ledger),
+            ),
+          );
+    // Longest golden first, so the longest replay does not start last on a shared session.
+    const queue = pack.scenarios
+      .map((scenario, index) => ({ scenario, index }))
+      .sort(
+        (a, b) =>
+          (goldens.get(b.scenario.name)?.length ?? 0) - (goldens.get(a.scenario.name)?.length ?? 0),
+      );
+    const outcomes: ScenarioOutcome[] = new Array(pack.scenarios.length);
+    await Promise.all(
+      started.map(async (session) => {
+        for (let next = queue.shift(); next !== undefined; next = queue.shift())
+          outcomes[next.index] = await checkOne(next.scenario, session);
+      }),
+    );
+    for (const outcome of outcomes) {
+      problems.push(...outcome.problems);
+      reports.push(...outcome.reports);
+      if (outcome.evidence !== undefined) evidence.push(outcome.evidence);
     }
 
     for (const problem of reportListProblems(pack.name, reports)) problems.push(problem);
