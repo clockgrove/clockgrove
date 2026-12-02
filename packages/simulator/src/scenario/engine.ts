@@ -377,6 +377,18 @@ export async function executePlan(
   let learned: LearnedCognition | undefined;
   // The learned cognition the chunk being cut at firing times started with, else null.
   let heldLearned: { readonly value: LearnedCognition | undefined } | null = null;
+  // The look-ahead's kernel calls, in order. The kernel is pure, so the advance that follows reuses
+  // each outcome whose input it repeats exactly (same command, continuation, state, schedules, random
+  // state, attribution and learned input) instead of computing the same span twice.
+  let lookedAhead: {
+    readonly command: WorldCommand;
+    readonly continuation: unknown;
+    readonly state: WorldState;
+    readonly schedules: unknown;
+    readonly random: NamedRandomState;
+    readonly reads: LearnedCognition | undefined;
+    readonly outcome: ReturnType<typeof executeWorldKernel>;
+  }[] = [];
 
   // Summarised recording only: what the §9.3 long-run invariants and declared equivalences need,
   // in memory that does not grow with the horizon.
@@ -678,8 +690,10 @@ export async function executePlan(
     let at = { state, schedules, random };
     let ahead = { cooldowns, heldGroup };
     let continuation: unknown;
+    lookedAhead = [];
     for (let attempt = 0; attempt < SCENARIO_LIMITS.chunksPerAdvance; attempt += 1) {
       const outcome = executeWorldKernel(kernelInput(command, continuation, attribution, at));
+      lookedAhead.push({ command, continuation, ...at, reads: learnedReads(), outcome });
       if (!outcome.ok) break;
       const result = outcome.result;
       let passContinuation: unknown;
@@ -859,6 +873,10 @@ export async function executePlan(
    * While an advance is cut at firing times, every call reads the learned cognition its chunk
    * started with, as the uncut call would.
    */
+  function learnedReads(): LearnedCognition | undefined {
+    return heldLearned === null ? learned : heldLearned.value;
+  }
+
   function kernelInput(
     command: WorldCommand,
     continuation: unknown,
@@ -871,7 +889,7 @@ export async function executePlan(
   ): WorldKernelInput {
     const { state, schedules, random } = at;
     if (behavior === null) throw new Error("a kernel call needs a behaviour policy");
-    const reads = heldLearned === null ? learned : heldLearned.value;
+    const reads = learnedReads();
     return {
       partition: {
         schemaVersion: 1,
@@ -917,8 +935,25 @@ export async function executePlan(
         "manifest.policies",
         "steps need a behaviour policy",
       );
-    const input = kernelInput(command, continuation, by, { state, schedules, random });
-    const outcome = driver === undefined ? executeWorldKernel(input) : await driver.call(input);
+    const ahead = lookedAhead.shift();
+    const reused =
+      ahead !== undefined &&
+      driver === undefined &&
+      by === attribution &&
+      ahead.command === command &&
+      ahead.continuation === continuation &&
+      ahead.state === state &&
+      ahead.schedules === schedules &&
+      ahead.random === random &&
+      ahead.reads === learnedReads()
+        ? ahead.outcome
+        : undefined;
+    let outcome = reused;
+    if (outcome === undefined) {
+      lookedAhead = [];
+      const input = kernelInput(command, continuation, by, { state, schedules, random });
+      outcome = driver === undefined ? executeWorldKernel(input) : await driver.call(input);
+    }
     if (outcome === undefined) return { ok: "stored" };
     if (!outcome.ok)
       return {
@@ -1344,30 +1379,35 @@ export async function executePlan(
           for (let part = 0; ; part += 1) {
             const now = state.simulationTime;
             const horizon = predicted.find((time) => time > now && time < target) ?? target;
+            const partCommand = (to: bigint): WorldCommand =>
+              part === 0 && to === target
+                ? chunkCommand
+                : advanceCommand(
+                    part === 0 ? `${step.key}:${chunk}` : `${step.key}:${chunk}:${part}`,
+                    to,
+                  )[0];
             let end = horizon;
+            // The look-ahead runs the command this part runs when no firing cuts it short, so the
+            // advance reuses the look-ahead's kernel calls in that case.
+            let command = partCommand(horizon);
             if (lookAhead) {
-              const times = firingTimes(
-                advanceCommand(`${step.key}:${chunk}:look-ahead`, horizon)[0],
-              );
+              const times = firingTimes(command);
               const first = times.find((time) => time < horizon);
-              if (first !== undefined) end = first;
+              if (first !== undefined) {
+                end = first;
+                command = partCommand(end);
+              }
               predicted = [
                 ...times.filter((time) => time > end),
                 ...predicted.filter((time) => time > horizon),
               ];
             }
-            const command =
-              part === 0 && end === target
-                ? chunkCommand
-                : advanceCommand(
-                    part === 0 ? `${step.key}:${chunk}` : `${step.key}:${chunk}:${part}`,
-                    end,
-                  )[0];
             advanceEnd = step.to;
             try {
               last = await runChain(command, `${at}.maxInputs`);
             } finally {
               advanceEnd = undefined;
+              lookedAhead = [];
             }
             parts += 1;
             if (!summarised) partCommands.push({ commandId: command.commandId, targetTime: end });
