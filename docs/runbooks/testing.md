@@ -10,7 +10,7 @@ Rules for what tests to keep, for contributors human or agent. Each rule has its
 
 ## Lasting tests
 
-- **One integration test per claim.** Each acceptance or exit claim gets one test through the real path: the native owner, PostgreSQL, the HTTP surface. It asserts exact values, not presence. Don't add a second test for a claim already covered, and don't loop over variants unless the variant is the claim.
+- **One test per claim, at the cheapest level that can prove it.** A simulation rule is proven in-process. Authorization and storage are proven against PostgreSQL. The full stack (the native owner, PostgreSQL, the HTTP surface) is for claims about the stack itself, such as recovery or exactly-once delivery. The test asserts exact values, not presence. Don't add a second test for a claim already covered, and don't loop over variants unless the variant is the claim.
 - **Goldens and parity.** Scenario goldens and replay/parity runs prove determinism across every scenario at once.
 - **The database attack suite** (`tests/database/`) proves authorization and isolation.
 - Reuse existing fixtures and harnesses. Don't build new helper frameworks.
@@ -26,6 +26,18 @@ Vitest timeouts have a 30 s floor, since its 5 s test and 1 s `expect.poll` defa
 No test file runs longer than 60 s (owner decision, 2026-12-01, issue 578): the goal is less total test time, so a slow file is cut, never split across more files or shards and never given a longer deadline. Every test config (the root `vitest.config.ts`, the inline projects of `vitest.workspace.ts`, each package's and app's `vitest.config.ts`, `apps/runtime/vitest.runtime.config.ts`, `tests/ci/vitest.browser.config.ts`, and the long-run configs (`*.long-run.config.ts`, `apps/runtime/vitest.load-curves.config.ts`) that nightly Qualification runs) loads `scripts/test-file-limit.mjs` as a setup file. It times each file from its first `beforeAll` to its last `afterAll`, the run time Vitest reports beside the file (its import is not counted), and fails a file over `limitSeconds` in `scripts/test-file-limit.json` with its path and duration, so the run fails. Only the scripts' session and evaluation configs (`scripts/*.vitest.config.ts`) are outside it: they host a dev world or score a model evaluation, run by a person or by a journey whose own file the limit bounds, and hold no test file of a CI run. Capture runs are exempt (owner decision, 2026-12-02): `scripts/capture-world.mjs` and the manually dispatched `qualify:wave4` (anything that sets `CLOCKGROVE_CAPTURE_PACK`, `CLOCKGROVE_CAPTURE_OUT` or `CLOCKGROVE_WAVE4_EVIDENCE`) are tools a person runs by hand to produce and approve pictures, not CI tests, so the limit does not bound `tests/visual/golden-states.journey.browser.test.mjs` in such a run, while every test file in a CI run, Quality and the nightly Qualification, is held to 60 s.
 
 The files over the limit when it was set are the `exceptions` of `scripts/test-file-limit.json`. The list can only shrink: `scripts/check-test-file-limit.mjs`, run by `pnpm check`, refuses an entry the base's list lacks, a file that does not exist, a listed entry twice, a browser journey and a raised limit, and every test config that does not load the setup file. Cutting a listed file under the limit removes its entry.
+
+## A slow test must earn its time
+
+Every operation needs a reason to exist now; being useful once is not a reason to exist a month later (owner decision, 2026-12-01). Before adding or keeping a test, check or job that takes more than about 15 s, answer five questions. The default answer is to delete it.
+
+1. **What decision or regression does it protect?** A decision already made needs no recurring test. A spike, a comparison or a proof that two things are equal is deleted in the pull request that records its result.
+2. **Does it test the product or our own tooling?** A developer command or a CI script gets one small check that it runs, not a journey.
+3. **Is the claim already proven by something cheaper?** The same claim on a second runtime, a second renderer or a longer horizon runs nightly at most.
+4. **Does the time come from the claim or from the method?** Waiting on a wall clock, simulating up to a boundary and starting a stack are method. Start from a state at the boundary, control the clock, borrow a shared stack.
+5. **What has it caught?** A slow operation with no catch on record and weak answers above goes.
+
+Moving a slow test to the nightly run is not an answer to these questions.
 
 ## Running one test file
 
