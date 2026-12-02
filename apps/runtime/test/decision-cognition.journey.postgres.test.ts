@@ -63,13 +63,19 @@ let beliefId = "";
 let step = 0;
 let at = 0n;
 
+/** Advances `by` (six hours) and runs a perception pass, so cognition settles; answers the command ID. */
+async function advance(owner: NativeWorldOwner, by = 21_600_000n): Promise<string> {
+  at += by;
+  const commandId = `advance-${(step += 1)}`;
+  expect((await owner.submit(advanceCommand(owner.world, commandId, at, null))).status).toBe(200);
+  await owner.request(`/scene/perception-passes?${new URLSearchParams(owner.scope)}`, null);
+  return commandId;
+}
+
 /** Advances six hours at a time until a keeper decision reads its belief at `revision`. */
 async function decisionReading(owner: NativeWorldOwner, revision: number): Promise<Decision> {
   for (let tries = 0; tries < 20; tries += 1) {
-    at += 21_600_000n;
-    const commandId = `advance-${(step += 1)}`;
-    expect((await owner.submit(advanceCommand(owner.world, commandId, at, null))).status).toBe(200);
-    await owner.request(`/scene/perception-passes?${new URLSearchParams(owner.scope)}`, null);
+    const commandId = await advance(owner);
     const found = await json<Decision>(
       owner,
       `SELECT json_build_object('commandId', command_id, 'draftIndex', draft_index)
@@ -189,34 +195,74 @@ fixtureIt(
 );
 
 fixtureIt(
-  "walks a decision back through a contradicted revision to the first, in one page",
+  "walks the post-contradiction decision back through the contradicted revision 2 to revision 1",
   async () => {
     await withNativeWorldOwner(async (owner) => {
-      // The keeper's own routine meal was revision 2. The keeper then empties the holder it
-      // believes in (revision 3 contradicts); the household refills it and a decision reads 3.
-      const subject = await owner.sql(
-        `SELECT payload->'proposition'->>'subject' FROM clockgrove.cognitive_events
-          WHERE event_type = 'BeliefRevised' AND payload->>'beliefId' = '${beliefId}' LIMIT 1`,
+      // As in the learning run (`learned-snack-dish`): the keeper eats at the snack dish (revision 1,
+      // supports) and then empties it (revision 2, contradicts: 7500 - 5000 = 2500, `contradicted`).
+      // A contradicted belief is given to no decision, so the post-contradiction decision that reads
+      // this belief reads the revision after it: the keeper eats at the refilled dish (revision 3).
+      const dish = "fixture.snack-dish";
+      const revisions = () =>
+        json<number[]>(
+          owner,
+          `SELECT json_agg((payload->>'revision')::int ORDER BY (payload->>'revision')::int)
+             FROM clockgrove.cognitive_events WHERE event_type = 'BeliefRevised'
+              AND payload->'proposition'->>'subject' = '${dish}'
+              AND payload->'proposition'->>'object' = '${KEEPER}'`,
+        );
+      expect(await revisions()).toBeNull();
+      let meal = 0;
+      const eat = async (quantity: number) =>
+        (
+          await owner.submit({
+            ...advanceCommand(
+              owner.world,
+              `dish-${(meal += 1)}`,
+              0n,
+              await partitionRevision(owner),
+            ),
+            type: "resource.consume",
+            payload: {
+              schemaVersion: 1,
+              consumerId: KEEPER,
+              objectId: dish,
+              kind: "food",
+              quantity,
+            },
+          })
+        ).status === 200;
+      /** Eats one unit at the dish, advancing until it holds food; then settles the meal. */
+      const eatOne = async () => {
+        for (let tries = 0; !(await eat(1)); tries += 1) {
+          expect(tries).toBeLessThan(20);
+          await advance(owner);
+        }
+        await advance(owner, 1n);
+      };
+      await eatOne();
+      expect(await revisions()).toEqual([1]);
+      let emptied = false;
+      for (let quantity = 8; !emptied && quantity >= 1; quantity -= 1)
+        emptied = await eat(quantity);
+      expect(emptied).toBe(true);
+      await advance(owner, 1n);
+      expect(await revisions()).toEqual([1, 2]);
+      await eatOne();
+      expect(await revisions()).toEqual([1, 2, 3]);
+      beliefId = await owner.sql(
+        `SELECT payload->>'beliefId' FROM clockgrove.cognitive_events
+          WHERE event_type = 'BeliefRevised' AND payload->'proposition'->>'subject' = '${dish}'
+            AND payload->'proposition'->>'object' = '${KEEPER}' LIMIT 1`,
       );
-      let emptied = 0;
-      for (let quantity = 8; emptied === 0 && quantity >= 1; quantity -= 1) {
-        const meal = {
-          ...advanceCommand(owner.world, `empty-${quantity}`, 0n, await partitionRevision(owner)),
-          type: "resource.consume",
-          payload: {
-            schemaVersion: 1,
-            consumerId: KEEPER,
-            objectId: subject,
-            kind: "food",
-            quantity,
-          },
-        };
-        if ((await owner.submit(meal)).status === 200) emptied = quantity;
-      }
-      expect(emptied).toBeGreaterThan(0);
       history = await decisionReading(owner, 3);
       const chain = await chainOf(owner, 3);
-      expect(await inspect(owner, history)).toEqual(available(history, 0, chain));
+      // The decision also read the keeper's trash-can belief; its walk is the snack dish's and that.
+      const response = await inspect(owner, history);
+      const { revisions: walked, ...page } = (response.body as { revisions: Row[] }) ?? {};
+      const { revisions: _, ...expected } = available(history, 0, chain).body;
+      expect([response.status, page]).toEqual([200, expected]);
+      expect(walked.filter((revision) => revision.beliefId === beliefId)).toEqual(chain);
       expect(
         chain.map(({ revision, read, payload }) => [
           revision,
@@ -226,16 +272,19 @@ fixtureIt(
           payload.status,
         ]),
       ).toEqual([
-        [3, true, "contradicts", 3500, "weakened"],
-        [2, false, "supports", 8500, "active"],
+        [3, true, "supports", 3500, "active"],
+        [2, false, "contradicts", 2500, "contradicted"],
         [1, false, "supports", 7500, "active"],
       ]);
+      // Revision 2 links to revision 1; each has its own episode, and revision 1's evidence (its
+      // payload, episode, perceptions and their sources) is its stored rows in full.
       expect(chain.map(({ previousRevisionId }) => previousRevisionId)).toEqual([
         chain[1]?.eventId,
         chain[2]?.eventId,
         null,
       ]);
       expect(new Set(chain.map(({ episode }) => episode.episodeId)).size).toBe(3);
+      expect(chain[2]?.episode.perceptions.length).toBeGreaterThan(0);
       expect(await inspect(owner, history, 1)).toEqual(available(history, 1, []));
       expect(await inspect(owner, { commandId: "advance-1", draftIndex: 0 })).toEqual({
         status: 404,
@@ -278,6 +327,30 @@ const seedRecord = (draftIndex: number, timelineId: string, document: string) =>
     document = ${document};
   INSERT INTO clockgrove.decision_cognition_reads SELECT * FROM seeded;
   DROP TABLE seeded;`;
+
+/**
+ * The `history` decision's read document as a SQL literal, its reads mapped by `reads`. The decision
+ * also read the keeper's other beliefs (the trash can's); a seeded record keeps only the snack-dish
+ * belief's ref among them, so its walk is that belief's.
+ */
+async function historyDocument(
+  owner: NativeWorldOwner,
+  reads: (dish: { ref: string }, others: { ref: string }[]) => { ref: string }[],
+) {
+  const { decodeCanonicalNode, encodeCanonicalNode } = await import("@clockgrove/application");
+  const document = decodeCanonicalNode(
+    await json(
+      owner,
+      `SELECT document FROM clockgrove.decision_cognition_reads
+        WHERE command_id = '${history.commandId}' AND draft_index = ${history.draftIndex}`,
+    ),
+  ) as { reads: { ref: string }[] };
+  const dish = document.reads.find(({ ref }) => ref === `learned:${beliefId}@3`);
+  expect(dish).toBeDefined();
+  const others = document.reads.filter(({ ref }) => !ref.startsWith("learned:"));
+  const seeded = encodeCanonicalNode({ ...document, reads: reads(dish ?? { ref: "" }, others) });
+  return `'${JSON.stringify(seeded).replaceAll("'", "''")}'::jsonb`;
+}
 
 /** Forks the live timeline as the world member holding runtime:world-author. */
 async function fork(owner: NativeWorldOwner, forkRequestId: string) {
@@ -329,12 +402,21 @@ fixtureIt(
     await withNativeWorldOwner(async (owner) => {
       const live = owner.scope.timelineId;
       const branch = await fork(owner, "fork-cognition");
-      const third = `(SELECT event_id FROM clockgrove.cognitive_events WHERE event_type = 'BeliefRevised'
-                       AND payload->>'beliefId' = '${beliefId}' AND (payload->>'revision')::int = 3)`;
-      const fourth = `jsonb_set(jsonb_set(payload, '{revision}', '4'), '{previousRevisionId}', to_jsonb(${third}))`;
-      // The parent's revision 4 is past the branch's cut; the branch's own revision 4 cites the
-      // parent's revision 3, which the branch inherits.
-      await owner.sql(seedRow(third, revisionId("parent-4"), live, fourth));
+      // The keeper may have eaten at the refilled dish again since the history decision: the
+      // branch inherits every revision of the belief up to its cut, the latest of them `latest`.
+      const latest = Number(
+        await owner.sql(
+          `SELECT max((payload->>'revision')::int) FROM clockgrove.cognitive_events
+            WHERE event_type = 'BeliefRevised' AND payload->>'beliefId' = '${beliefId}'`,
+        ),
+      );
+      const next = latest + 1;
+      const last = `(SELECT event_id FROM clockgrove.cognitive_events WHERE event_type = 'BeliefRevised'
+                       AND payload->>'beliefId' = '${beliefId}' AND (payload->>'revision')::int = ${latest})`;
+      const following = `jsonb_set(jsonb_set(payload, '{revision}', '${next}'), '{previousRevisionId}', to_jsonb(${last}))`;
+      // The parent's revision `next` is past the branch's cut; the branch's own revision `next`
+      // cites the parent's revision `latest`, which the branch inherits.
+      await owner.sql(seedRow(last, revisionId("parent-next"), live, following));
       // The branch's first partition, which its read record names, and the inspector's membership
       // there copy the parent's.
       await owner.sql(`
@@ -348,12 +430,15 @@ fixtureIt(
          WHERE timeline_id = '${live}' AND revoked_at IS NULL;
         UPDATE members SET timeline_id = '${branch}', membership_id = membership_id || '-branch';
         INSERT INTO clockgrove.world_memberships SELECT * FROM members;`);
-      await owner.sql(seedRow(third, revisionId("branch-4"), branch, fourth));
+      await owner.sql(seedRow(last, revisionId("branch-next"), branch, following));
       await owner.sql(
         seedRecord(
           BRANCH_DRAFT,
           branch,
-          `replace(document::text, '${beliefId}@3', '${beliefId}@4')::jsonb`,
+          await historyDocument(owner, (dish, others) => [
+            { ...dish, ref: `learned:${beliefId}@${next}` },
+            ...others,
+          ]),
         ),
       );
       const decision = { commandId: history.commandId, draftIndex: BRANCH_DRAFT };
@@ -361,17 +446,17 @@ fixtureIt(
       const branchRow = await json<Row>(
         owner,
         `SELECT json_build_object('eventId', event_id, 'payload', payload)
-           FROM clockgrove.cognitive_events WHERE event_id = ${revisionId("branch-4")}`,
+           FROM clockgrove.cognitive_events WHERE event_id = ${revisionId("branch-next")}`,
       );
-      const inherited = (await chainOf(owner, 3)).map((revision) => ({
+      const inherited = (await chainOf(owner, latest)).map((revision) => ({
         ...revision,
-        ref: `learned:${beliefId}@4`,
+        ref: `learned:${beliefId}@${next}`,
         read: false,
       }));
       expect(response.status).toBe(200);
       const { revisions } = response.body as { revisions: Row[] };
       expect(revisions.map(({ eventId, revision, read }) => [eventId, revision, read])).toEqual([
-        [branchRow.eventId, 4, true],
+        [branchRow.eventId, next, true],
         ...inherited.map(({ eventId, revision }) => [eventId, revision, false]),
       ]);
       expect(revisions[0]?.payload).toEqual(branchRow.payload);
@@ -404,23 +489,12 @@ fixtureIt(
         );
       }
       // A decision that read it at 70, then the keeper's belief at 3: 73 revisions in the walk.
-      const { decodeCanonicalNode, encodeCanonicalNode } = await import("@clockgrove/application");
-      const document = decodeCanonicalNode(
-        await json(
-          owner,
-          `SELECT document FROM clockgrove.decision_cognition_reads
-            WHERE command_id = '${history.commandId}' AND draft_index = ${history.draftIndex}`,
-        ),
-      ) as { reads: { ref: string }[] };
-      const read = document.reads.find(({ ref }) => ref === `learned:${beliefId}@3`);
-      expect(read).toBeDefined();
-      const paged = encodeCanonicalNode({
-        ...document,
-        reads: [{ ...read, ref: `learned:${seeded}@70` }, ...document.reads],
-      });
-      await owner.sql(
-        seedRecord(PAGED_DRAFT, live, `'${JSON.stringify(paged).replaceAll("'", "''")}'::jsonb`),
-      );
+      const paged = await historyDocument(owner, (dish, others) => [
+        { ...dish, ref: `learned:${seeded}@70` },
+        dish,
+        ...others,
+      ]);
+      await owner.sql(seedRecord(PAGED_DRAFT, live, paged));
       const decision = { commandId: history.commandId, draftIndex: PAGED_DRAFT };
       const pages = [];
       for (let page = 0; page <= 2; page += 1) pages.push(await inspect(owner, decision, page));
@@ -505,7 +579,7 @@ fixtureIt(
             () =>
               `${entry({ commandId: history.commandId, draftIndex: PAGED_DRAFT })} allow served`,
           ),
-          `${entry(history)} allow served`,
+          `${entry(history)} allow withheld`,
           `${entry(history)} deny runtime-grant-missing`,
         ].join(", "),
       );
