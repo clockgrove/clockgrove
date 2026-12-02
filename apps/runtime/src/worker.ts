@@ -525,7 +525,12 @@ async function readBoundedText(request: Request, max: number): Promise<string | 
   }
   // Released before decoding, so at most the joined bytes and their text are held together.
   chunks.length = 0;
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    // Invalid UTF-8 is a malformed body, answered by the route's `invalid` like malformed JSON.
+    throw new SyntaxError("request body is not UTF-8");
+  }
 }
 
 /** The logged IDs of a traversal entry: its scope, and its command when it starts from one. */

@@ -110,7 +110,7 @@ beforeAll(async () => {
     }),
   );
   const provider = new DeterministicTestAuthProvider(() => 100);
-  for (const name of ["a", "b"]) {
+  for (const name of ["a", "b", "later"]) {
     const identity = {
       provider: "test-auth",
       environment: "local",
@@ -347,6 +347,18 @@ it("refuses an unsupported media type with 415 and an oversized source with 413,
     status: 400,
     body: { error: "invalid_ingestion_request" },
   });
+  // A body that is not UTF-8, from a caller with a valid session, is malformed: 400, not 500.
+  const notUtf8 = await worker.fetch(
+    new Request("http://local.test/v1/runtime/ingestion/requests", {
+      method: "POST",
+      headers: { authorization: "Bearer session-a", "content-type": "application/json" },
+      body: new Uint8Array([0x7b, 0xff, 0xfe, 0x7d]),
+    }),
+  );
+  expect({ status: notUtf8.status, body: await notUtf8.json() }).toEqual({
+    status: 400,
+    body: { error: "invalid_ingestion_request" },
+  });
   expect(await rows()).toBe(before);
 }, 60_000);
 
@@ -427,9 +439,12 @@ it("rejects with typed reasons and refuses a principal without the ingest grant"
   } finally {
     await grants("array_append(grants,'runtime:world-ingest')");
   }
+  // A membership the authorizer admits but the insert policy does not (committed an hour ahead):
+  // the policy's 403 is audited too.
+  expect(await post(body("delta", "delta"), "session-later")).toEqual(refused);
   expect(await rows()).toBe(before);
   // Each refusal is audited, as the inspector's routes audit theirs.
-  expect(Number(await audited())).toBe(auditedBefore + 3);
+  expect(Number(await audited())).toBe(auditedBefore + 4);
 }, 60_000);
 
 /** A process killed right after the transition into `point` commits: every later call fails. */

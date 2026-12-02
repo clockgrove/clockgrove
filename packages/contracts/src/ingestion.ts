@@ -190,33 +190,22 @@ function decodeBase64(value: unknown, path: string): Uint8Array {
   if (value.length > MAX_BASE64_LENGTH) throw new IngestionSourceTooLargeError();
   if (!isCanonicalBase64(value))
     throw new ContractDecodeError(path, "expected non-empty canonical base64");
-  // Decoded straight into the bytes: no binary string beside the base64 and the result.
   const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
   const length = (value.length / 4) * 3 - padding;
   if (length > INGESTION_MAX_SOURCE_BYTES) throw new IngestionSourceTooLargeError();
+  // The platform's `atob`, one 64 KiB slice at a time: no binary string of the whole source is
+  // held beside the base64 and the result.
   const bytes = new Uint8Array(length);
   let out = 0;
-  for (let index = 0; index < value.length; index += 4) {
-    const word =
-      (BASE64_VALUES[value.charCodeAt(index)]! << 18) |
-      (BASE64_VALUES[value.charCodeAt(index + 1)]! << 12) |
-      (BASE64_VALUES[value.charCodeAt(index + 2)]! << 6) |
-      BASE64_VALUES[value.charCodeAt(index + 3)]!;
-    bytes[out++] = word >> 16;
-    if (out < length) bytes[out++] = (word >> 8) & 0xff;
-    if (out < length) bytes[out++] = word & 0xff;
+  for (let index = 0; index < value.length; index += BASE64_DECODE_SLICE) {
+    const binary = atob(value.slice(index, index + BASE64_DECODE_SLICE));
+    for (let at = 0; at < binary.length; at += 1) bytes[out++] = binary.charCodeAt(at);
   }
   return bytes;
 }
 
-/** Each base64 character's 6-bit value; `=` and every other code unit read 0. */
-const BASE64_VALUES = (() => {
-  const values = new Uint8Array(128);
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  for (let index = 0; index < alphabet.length; index += 1)
-    values[alphabet.charCodeAt(index)] = index;
-  return values;
-})();
+/** A multiple of 4, so each slice is whole base64 and only the last one carries padding. */
+const BASE64_DECODE_SLICE = 65_536;
 
 /** Linear check: a backtracking pattern overflows the stack on a 27 MB string. */
 function isCanonicalBase64(value: string): boolean {

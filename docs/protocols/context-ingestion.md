@@ -69,7 +69,9 @@ Answers:
 | 503 | `inspector_unavailable` | No `ARTIFACT_KEYRING` or `ARTIFACTS_BUCKET`, or PostgreSQL down |
 | 415 | `unsupported_media_type` | Any other media type, or bytes that are not the declared type |
 
-A refused request writes no ingestion row. A 403 is audited in `clockgrove.inspector_accesses` with
+A refused request writes no ingestion row. Each 403, the authorizer's refusal and the insert
+policy's (`ingestion_requester_admitted`, which also requires a membership already committed and no
+`actor` role; reason `runtime-grant-missing`), is audited in `clockgrove.inspector_accesses` with
 subject `ingestion`, decision `deny`, the requested tenant, world, timeline and space and the
 refusal's reason, as the inspector's routes audit theirs (0099 adds the subject).
 

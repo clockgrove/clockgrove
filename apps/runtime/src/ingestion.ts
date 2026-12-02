@@ -1,4 +1,5 @@
 import {
+  IngestionRequestRefusedError,
   type IngestionStore,
   type IngestionWorkflowEnvelope,
   ingestionRequestId,
@@ -8,7 +9,7 @@ import {
 } from "@clockgrove/application";
 import type { IngestionRequestInput, IngestionState, PrincipalId } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
-import type { PostgreSqlInspectorAudit } from "@clockgrove/persistence";
+import type { InspectorAccessReason, PostgreSqlInspectorAudit } from "@clockgrove/persistence";
 
 import type { AuditedPort } from "./worker.js";
 
@@ -27,18 +28,44 @@ export function ingestionPort(options: {
   /** The inspector audit over one connection, where a refused caller is recorded. */
   readonly withAudit: <T>(operation: (audit: PostgreSqlInspectorAudit) => Promise<T>) => Promise<T>;
 }): AuditedPort<IngestionRequestInput, IngestionAccepted> {
+  const refused = (
+    input: IngestionRequestInput,
+    principalId: PrincipalId,
+    reasonCode: InspectorAccessReason,
+  ) =>
+    options.withAudit((audit) =>
+      audit.record(
+        { tenantId: input.scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+        {
+          worldId: input.scope.worldId,
+          timelineId: input.scope.timelineId,
+          spaceId: input.scope.spaceId,
+          decision: "deny",
+          reasonCode,
+          subject: "ingestion",
+        },
+      ),
+    );
   return {
     inspect: async (input, context) => {
-      const record = await options.withStore(async (store) =>
-        store.request(
-          {
-            tenantId: context.tenantId,
-            principalId: context.principalId,
-            privacyCeiling: context.privacyCeiling,
-          },
-          await newRequest(input, context),
-        ),
-      );
+      let record: Awaited<ReturnType<IngestionStore["request"]>>;
+      try {
+        record = await options.withStore(async (store) =>
+          store.request(
+            {
+              tenantId: context.tenantId,
+              principalId: context.principalId,
+              privacyCeiling: context.privacyCeiling,
+            },
+            await newRequest(input, context),
+          ),
+        );
+      } catch (error) {
+        // The insert policy's refusal is a 403 too, and audited as the authorizer's is.
+        if (error instanceof IngestionRequestRefusedError)
+          await refused(input, context.principalId, "runtime-grant-missing");
+        throw error;
+      }
       // A repeat of a request whose run stopped short starts it again; the run resumes from its row.
       if (record.created || ingestionStepFor(record.record.state) !== undefined) {
         await options.startWorkflow({
@@ -56,19 +83,7 @@ export function ingestionPort(options: {
     // A caller refused the grant writes no ingestion row: the refusal is audited with subject
     // `ingestion`, as the inspector's routes audit theirs, under the requested tenant and scope.
     deny: (input, principalId: PrincipalId, denial) =>
-      options.withAudit((audit) =>
-        audit.record(
-          { tenantId: input.scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
-          {
-            worldId: input.scope.worldId,
-            timelineId: input.scope.timelineId,
-            spaceId: input.scope.spaceId,
-            decision: "deny",
-            reasonCode: denial?.reasonCode ?? "authority-mismatch",
-            subject: "ingestion",
-          },
-        ),
-      ),
+      refused(input, principalId, denial?.reasonCode ?? "authority-mismatch"),
   };
 }
 
