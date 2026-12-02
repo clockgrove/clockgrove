@@ -685,8 +685,13 @@ export class SpaceDO extends ProductionSpaceDO {
   private perceptionFault = false;
   private perceptionsStarted = 0;
   private perceptionsSettled = 0;
+  /**
+   * Kept in local storage, as the alarm control is: workerd evicts an idle owner, and an incarnation
+   * that forgot the fault would record perceptions mid-run (issue 616).
+   */
   async perceptionFaultTest(on: boolean) {
     this.perceptionFault = on;
+    await this.state.storage.put("native-perception-fault", on);
     return { fault: on };
   }
   /** Awaits every scheduled pass, then reports how many started and settled. */
@@ -819,6 +824,8 @@ export class SpaceDO extends ProductionSpaceDO {
     state.blockConcurrencyWhile(async () => {
       this.control =
         (await state.storage.get<AlarmTestControl>("native-alarm-control")) ?? this.control;
+      this.perceptionFault =
+        (await state.storage.get<boolean>("native-perception-fault")) ?? this.perceptionFault;
     });
   }
   protected override now(): bigint {

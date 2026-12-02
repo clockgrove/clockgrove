@@ -87,3 +87,25 @@ describe.concurrent("autonomous native complete scenario parity", () => {
     PACK_TIMEOUT_MS,
   );
 });
+
+// Issue 616. The owner idles while the runner computes a scenario's pure advance, and workerd
+// evicts an idle owner: death-and-successor's 27-day advance idled it past that in a loaded
+// Qualification run, and its new incarnation, which had forgotten the perception fault, learned and
+// diverged. Here the eviction is forced at that point, after the fault is set and before any due
+// work, on favorite-snack-house, which learns the same way in a fifth of the time; the run still
+// matches the pure reference. It runs after the parity above, never beside it: a child owns one
+// native runtime at a time.
+it.skipIf(!isNativeWorldOwnerChild())(
+  "keeps the learning fault across an evicted owner in frequent-alarms mode",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      if (owner.packName !== "fixture/reference") return;
+      const runs = await autonomousScenarioParity(owner, "favorite-snack-house", undefined, {
+        modes: ["frequent-alarms"],
+        evictAfterStart: true,
+      });
+      expect(runs.map(({ semantic, reference }) => semantic === reference)).toEqual([true]);
+    });
+  },
+  60_000,
+);
