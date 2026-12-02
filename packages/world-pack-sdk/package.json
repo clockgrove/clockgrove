@@ -21,6 +21,6 @@
   },
   "devDependencies": {
     "@types/spdx-expression-parse": "4.0.0",
-    "vitest": "5.1.0"
+    "vitest": "5.1.2"
   }
 }
