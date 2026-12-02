@@ -1,5 +1,5 @@
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
-import { decodeOpaqueId, type ObjectId } from "./ids.js";
+import { type CommandId, decodeOpaqueId, type ObjectId } from "./ids.js";
 import {
   array,
   ContractDecodeError,
@@ -368,4 +368,99 @@ export function decodeContextInspectRequest(value: unknown): ContextInspectReque
     });
   }
   throw new ContractDecodeError(path, "exactly one entry required");
+}
+
+/**
+ * The most belief revisions one decision-cognition page holds: the decision-input bound, the 64
+ * learned entries a routine decision reads per actor (`packages/kernel/docs/utility-decisions.md`).
+ */
+export const DECISION_COGNITION_PAGE_SIZE = 64;
+
+/**
+ * One routine decision's cognition chain (issue 499), by its command and its index among the
+ * command's retained routine drafts, the causal inspector's draft index. `page` is 0-based.
+ */
+export interface DecisionCognitionRequest {
+  readonly scope: BrowserScope;
+  readonly commandId: CommandId;
+  readonly draftIndex: number;
+  readonly page: number;
+}
+
+/** A world event a perception came from, by its ID and the world revision it was perceived at. */
+export interface DecisionCognitionWorldEvent {
+  readonly eventId: string;
+  readonly eventType: string;
+  readonly revision: number;
+}
+
+export interface DecisionCognitionPerception {
+  readonly perceptionId: string;
+  readonly schemaVersion: number;
+  readonly simulationTime: string;
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly source: DecisionCognitionWorldEvent;
+}
+
+export interface DecisionCognitionEpisode {
+  readonly episodeId: string;
+  readonly schemaVersion: number;
+  readonly simulationTime: string;
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly perceptions: readonly DecisionCognitionPerception[];
+}
+
+/**
+ * One belief revision on the chain, by event ID and revision number, with its full payload and the
+ * one episode that caused it. `read` is true for the revision the decision read, false for an
+ * earlier one the walk reached through `previousRevisionId`.
+ */
+export interface DecisionCognitionRevision {
+  readonly ref: string;
+  readonly read: boolean;
+  readonly beliefId: string;
+  readonly revision: number;
+  readonly eventId: string;
+  readonly schemaVersion: number;
+  readonly previousRevisionId: string | null;
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly episode: DecisionCognitionEpisode;
+}
+
+/**
+ * A page of the chain under `private_cognition`, or `withheld`, which holds nothing more: no ID,
+ * payload or count.
+ */
+export type DecisionCognitionView =
+  | {
+      readonly version: 1;
+      readonly status: "available";
+      readonly privacyClass: "private_cognition";
+      readonly commandId: CommandId;
+      readonly draftIndex: number;
+      readonly objectId: string;
+      readonly page: number;
+      readonly pageSize: typeof DECISION_COGNITION_PAGE_SIZE;
+      readonly nextPage: number | null;
+      readonly revisions: readonly DecisionCognitionRevision[];
+    }
+  | { readonly version: 1; readonly status: "withheld" };
+
+/** A draft index or page past this is refused as malformed rather than read. */
+const MAX_DECISION_COGNITION_INDEX = 2_147_483_647;
+
+export function decodeDecisionCognitionRequest(value: unknown): DecisionCognitionRequest {
+  const path = "decisionCognition";
+  const { v, scope } = scoped(value, path, ["commandId", "draftIndex"], ["page"]);
+  const bounded = (input: unknown, at: string) => {
+    const n = nonNegativeInteger(input, at);
+    if (n > MAX_DECISION_COGNITION_INDEX) throw new ContractDecodeError(at, "out of range");
+    return n;
+  };
+  return freeze({
+    scope,
+    commandId: decodeOpaqueId(v.commandId, "CommandId", `${path}.commandId`),
+    draftIndex: bounded(v.draftIndex, `${path}.draftIndex`),
+    page: v.page === undefined ? 0 : bounded(v.page, `${path}.page`),
+  });
 }

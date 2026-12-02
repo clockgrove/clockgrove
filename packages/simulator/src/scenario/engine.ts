@@ -96,6 +96,9 @@ export interface ScenarioKernelDriver {
   restart?(): Promise<void>;
 }
 
+/** The commands one reaction tree runs by default before its further firings are suppressed. */
+export const SCENARIO_RULE_TREE_BUDGET: number = RULE_MAX_FIRINGS;
+
 export interface PlanContext {
   readonly scenario: ScenarioDocument;
   readonly pack: ValidatedWorldPack;
@@ -104,6 +107,8 @@ export interface PlanContext {
   readonly sha256: Sha256;
   /** The kernel driver of each plan, by run name; absent for the pure kernel. */
   readonly driver?: (run: string) => ScenarioKernelDriver;
+  /** Internal, for tests at the bound: a lower reaction-tree budget; absent for the default. */
+  readonly ruleTreeBudget?: number;
   /**
    * The pack's cognitive actors (its perception policy), belief policy and relationship policy, or
    * null for a pack that declares none: then no cognition is settled and the run records none.
@@ -294,6 +299,7 @@ export async function executePlan(
   const rules = pack.rules;
   // Rules run by default (issue 525); `rules: "off"` records their intents without running them.
   const executing = scenario.rules !== "off";
+  const treeBudget = ctx.ruleTreeBudget ?? SCENARIO_RULE_TREE_BUDGET;
   const ruleDefinitions = new Map(rules.map((rule) => [`${rule.id}@${rule.version}`, rule]));
 
   const idFor = (stepKey: string): string =>
@@ -1236,7 +1242,7 @@ export async function executePlan(
       }
       // One reaction tree (the firings a step's or part's transitions set off, at every depth) runs
       // at most the evaluator's own RULE_MAX_FIRINGS commands; the rest are suppressed.
-      if (treeCommands >= RULE_MAX_FIRINGS) {
+      if (treeCommands >= treeBudget) {
         record({ commandId: null, disposition: "suppressed", reason: "budget" });
         continue;
       }

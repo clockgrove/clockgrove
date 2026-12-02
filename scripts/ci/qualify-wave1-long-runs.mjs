@@ -37,17 +37,18 @@ export const WAVE1_LONG_RUNS = [
 ];
 
 export const BUDGET_SOURCE =
-  "2x the run's maximum in Qualification run 39604752325 on b58578a (2026-10-27), except test-world one-year workerd peak memory: 6534 MiB, 2x the highest peak, 3267 MiB in Qualification run 39525850979, across seven Qualification runs (3267, 2549, 2991, 1871, 1667, 1301 and 1657 MiB) (2026-10-27)";
+  "2x the run's maximum in Qualification run 39604752325 on b58578a (2026-10-27), except test-world one-year workerd peak memory: 6534 MiB, 2x the highest peak, 3267 MiB in Qualification run 39525850979, across seven Qualification runs (3267, 2549, 2991, 1871, 1667, 1301 and 1657 MiB) (2026-10-27), and except three fixture-hall wall times, re-derived the same way from Qualification run 46743468212 on 2a085dc (2026-12-01) after the scenario runner began settling cognition after each step (bcff553, #516): 30 days 35.2 s on Node (2x 17.6 s) and 33.6 s on workerd (2x 16.8 s), one year 257.8 s on workerd (2x 128.9 s) (issue #580)";
 /**
  * Wall-time and peak-memory budget of each long run per runtime (plan §9.1 Performance), keyed by
  * pack id, not version, so a pack version bump keeps them. Source: BUDGET_SOURCE.
  */
 const BUDGET_TABLE = [
   // pack id, scenario, runtime, wall time (s), peak memory (MiB)
-  ["clockgrove.fixture-hall", "long-run-30-days", "node", 12.8, 448],
-  ["clockgrove.fixture-hall", "long-run-30-days", "workers", 11.4, 320],
+  // Wall time is BUDGET_SOURCE's 2026-12-01 re-derivation, except one-year Node (issue #580).
+  ["clockgrove.fixture-hall", "long-run-30-days", "node", 35.2, 448],
+  ["clockgrove.fixture-hall", "long-run-30-days", "workers", 33.6, 320],
   ["clockgrove.fixture-hall", "long-run-one-year", "node", 134.4, 760],
-  ["clockgrove.fixture-hall", "long-run-one-year", "workers", 127.2, 524],
+  ["clockgrove.fixture-hall", "long-run-one-year", "workers", 257.8, 524],
   ["clockgrove.test-world", "long-run-30-days", "node", 73.6, 912],
   ["clockgrove.test-world", "long-run-30-days", "workers", 73.2, 1126],
   ["clockgrove.test-world", "long-run-one-year", "node", 851.2, 934],

@@ -235,7 +235,8 @@ starts again at depth 0, so a firing's depth never depends on where an advance i
 `retry` step whose command commits no event (refused, or a retry that changes nothing) is no new cause:
 the carried depth stands. One reaction tree (the
 firings one step's or part's transitions set off, at every depth) runs at most the evaluator's
-`RULE_MAX_FIRINGS` (4096) commands. A
+`RULE_MAX_FIRINGS` (4096) commands (`SCENARIO_RULE_TREE_BUDGET`; the internal
+`ruleTreeBudget` port may only lower it, so a test reaches the bound without 4096 commands). A
 rule's `budget.maxDepth` bounds a chain: a firing past it emits
 nothing. A refused intent is recorded and never retried.
 

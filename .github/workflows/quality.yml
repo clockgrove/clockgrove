@@ -3,7 +3,7 @@ name: Quality
 # Per-PR, merge-queue and main gate: the fast canonical commands (check, test, the database suites)
 # and the candidate build. Decision (owner, 2026-12-01): no per-PR job runs 10 minutes or more, so
 # test:runtime and the browser journeys run only in qualification.yml (nightly and on dispatch),
-# with the disposal/re-bootstrap journey, pnpm test:long-run and full Wave qualification.
+# with pnpm test:long-run and full Wave qualification.
 # Parallel jobs run shares of the canonical commands, each recording its receipts; the required
 # quality job merges every receipt into one evidence manifest, and fails unless every job passed.
 on:

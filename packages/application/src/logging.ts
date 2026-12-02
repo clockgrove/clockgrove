@@ -46,6 +46,7 @@ export type RuntimeLogEvent =
   | "world_reactions_publication_failed"
   | "world_provisioning_reconcile_failed"
   | "world_catch_up_reconcile_failed"
+  | "ingestion_reconcile_failed"
   // The scheduled snapshot sweep: a partition whose replay does not reproduce its live state, and
   // any other failure of one partition's verification or snapshot.
   | "partition_replay_verification_failed"
@@ -109,8 +110,16 @@ export type RuntimeResponseCode =
   | "run_not_found"
   | "manifest_not_found"
   | "document_not_found"
+  | "decision_not_found"
   | "conversation_not_found"
   | "inspection_rate_limited"
+  /** The world graph traversal's start node is absent or above the caller's ceiling (issue 543). */
+  | "graph_node_not_found"
+  /** A world graph traversal over one of its bounds (`GRAPH_TRAVERSAL_REFUSALS`). */
+  | "graph_depth_exceeded"
+  | "graph_node_cap_exceeded"
+  | "graph_edge_type_unknown"
+  | "graph_deadline_exceeded"
   | "world_catching_up"
   /** The world's mode is `read_only` or `paused` (issue 329, 0085). */
   | "world_mode_refused"
@@ -131,7 +140,12 @@ export type RuntimeResponseCode =
   | "message_not_published"
   | "runtime_action_rate_limited"
   | "runtime_action_unavailable"
-  | "runtime_action_failed";
+  | "runtime_action_failed"
+  | "invalid_ingestion_request"
+  | "unsupported_media_type"
+  | "source_too_large"
+  | "ingestion_request_conflict"
+  | "world_source_limit_reached";
 
 /**
  * A failure's class, from typed errors and structured driver codes, never exception text. The

@@ -4,6 +4,8 @@ import {
   type GraphEdgeType,
   type GraphEndpoint,
   type GraphNodeKind,
+  type GraphTraversalDirection,
+  type GraphTraversalRefusal,
   type PartitionId,
   type TenantId,
   type TimelineId,
@@ -73,6 +75,33 @@ export interface WorldGraphScope {
   readonly tenantId: string;
   readonly worldId: string;
   readonly timelineId: string;
+}
+
+/** A bounded walk of one world timeline's graph from `startNodeId` (`traverse_world_graph`, 0100). */
+export interface WorldGraphTraversalRequest {
+  readonly startNodeId: string;
+  readonly edgeTypes: readonly GraphEdgeType[];
+  readonly direction: GraphTraversalDirection;
+  readonly maxDepth: number;
+  readonly maxNodes: number;
+  /** Simulation time the edges must be valid at; absent, only open edges (the facts now). */
+  readonly asOf?: bigint;
+}
+
+/** A traversal over one of its bounds: a typed refusal, never a partial answer. */
+export class GraphTraversalRefusedError extends Error {
+  constructor(readonly code: GraphTraversalRefusal) {
+    super(`graph traversal refused: ${code}`);
+    this.name = "GraphTraversalRefusedError";
+  }
+}
+
+/** The traversal's start node is absent, or above the caller's ceiling: indistinguishable. */
+export class GraphNodeNotFoundError extends Error {
+  constructor(readonly nodeId: string) {
+    super("graph node not found");
+    this.name = "GraphNodeNotFoundError";
+  }
 }
 
 /** Writes a batch as the world's system principal; returns the rows it added or changed. */

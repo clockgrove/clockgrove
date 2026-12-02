@@ -1,5 +1,7 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type {
+  IngestionPorts,
+  IngestionWorkflowEnvelope,
   Journal,
   JournalExecuteResult,
   JournalOutcomeReader,
@@ -57,6 +59,8 @@ import {
   PostgreSqlConversationStore,
   PostgreSqlDispatchStore,
   PostgreSqlGovernedDelivery,
+  PostgreSqlIngestionStore,
+  PostgreSqlInspectorAudit,
   PostgreSqlJournal,
   PostgreSqlJournalRangeSource,
   PostgreSqlLifecycleWorkflowStore,
@@ -110,13 +114,16 @@ import {
 import { type AnalyticsEngineDataset, analyticsEngineMetrics } from "./cloudflare-metrics.js";
 import { PostgreSqlCognitionInspector } from "./cognition.js";
 import type { ConversationStores, TurnOwners } from "./conversations.js";
+import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
 import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
+import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import {
   HyperdrivePostgreSqlClient,
   withHyperdrivePostgreSqlClient,
 } from "./hyperdrive-postgres.js";
+import { ingestionPort } from "./ingestion.js";
 import {
   PostgreSqlCausalInspector,
   PostgreSqlRuntimeOperator,
@@ -148,7 +155,11 @@ import {
   type ResearchResumeTarget,
   worldApprover,
 } from "./research.js";
-import { runtimeRouteName, stableWorkflowInstanceId } from "./routing.js";
+import {
+  ingestionWorkflowInstanceId,
+  runtimeRouteName,
+  stableWorkflowInstanceId,
+} from "./routing.js";
 import { PostgreSqlRunInspector } from "./runs.js";
 import { SCENE_JOIN_HEADER, signSceneJoin } from "./scene-connections.js";
 import { decodeScenePresentations } from "./scene-presentation.js";
@@ -205,6 +216,59 @@ export interface QueueBinding {
 }
 export interface WorkflowBinding {
   create(input: { readonly id: string; readonly params: WorkflowShellInput }): Promise<unknown>;
+}
+export interface IngestionWorkflowBinding {
+  createBatch(
+    inputs: readonly { readonly id: string; readonly params: IngestionWorkflowEnvelope }[],
+  ): Promise<readonly unknown[]>;
+  get(id: string): Promise<LifecycleWorkflowInstance>;
+}
+
+/**
+ * Starts the request's Workflow, or restarts it when its instance already ended: errored, terminated,
+ * or complete while the request it ran is still open (a caller asks only for an open request). A run
+ * in progress is left alone. `createBatch` skips an ID that already exists.
+ */
+export async function startIngestionWorkflow(
+  binding: IngestionWorkflowBinding,
+  envelope: IngestionWorkflowEnvelope,
+): Promise<string> {
+  const id = await ingestionWorkflowInstanceId(envelope.tenantId, envelope.requestId);
+  await binding.createBatch([{ id, params: envelope }]);
+  const instance = await binding.get(id);
+  const execution = await instance.status();
+  if (["errored", "terminated", "complete"].includes(execution.status)) await instance.restart();
+  return id;
+}
+
+/** The scheduled sweep: restarts the Workflow of each request no step has moved for 15 minutes. */
+export async function reconcileOpenIngestion(env: RuntimeEnvironment) {
+  const open = await withHyperdrivePostgreSqlClient(
+    env.HYPERDRIVE?.connectionString ?? "",
+    (client) => new PostgreSqlIngestionStore(client).openRequests(PROVISIONING_RECONCILE_LIMIT),
+  );
+  const counts = { reconciled: 0, caseFailures: 0 };
+  const logger = runtimeLogger(env);
+  for (const envelope of open) {
+    try {
+      await startIngestionWorkflow(env.INGESTION_WORKFLOW, envelope);
+      counts.reconciled += 1;
+    } catch (error) {
+      counts.caseFailures += 1;
+      logWorkflowReconcileFailure(
+        logger,
+        "ingestion_reconcile_failed",
+        {
+          tenantId: envelope.tenantId,
+          worldId: envelope.worldId,
+          timelineId: envelope.timelineId,
+          spaceId: envelope.spaceId,
+        },
+        queueFailureClass(error),
+      );
+    }
+  }
+  return counts;
 }
 export interface LifecycleWorkflowInstance {
   status(): Promise<{
@@ -593,6 +657,21 @@ export function composeJournalInspector(
   };
 }
 
+/** The world graph's bounded traversal (0100); reads only the graph and the events it cites. */
+export function composeGraphInspector(
+  env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
+): RuntimeOwnerBindings["graphTraversal"] {
+  const inspector = <T>(operation: (inspector: PostgreSqlGraphInspector) => Promise<T>) =>
+    withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+      operation(new PostgreSqlGraphInspector(client)),
+    );
+  return {
+    inspect: (input, context) => inspector((graph) => graph.inspect(input, context)),
+    deny: (input, principalId, denial) =>
+      inspector((graph) => graph.deny(input, principalId, denial)),
+  };
+}
+
 /** Usage events by player and time window (0076); needs no artifact store. */
 export function composeUsageInspector(
   env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
@@ -653,6 +732,46 @@ export function composeWorldModes(
     deny: (input, principalId, denial) =>
       inspector((usage) => usage.deny(input, principalId, denial)),
   };
+}
+
+/**
+ * Ingestion requests (#544) under the conversations' keyring, which seals the stored source, and the
+ * artifact bucket, which holds a sealed source over the inline limit (128 KiB). Absent without
+ * either, so the route fails closed as `inspector_unavailable` rather than accepting a source its
+ * store step cannot keep.
+ */
+export function composeIngestion(
+  env: Pick<
+    RuntimeEnvironment,
+    "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS" | "HYPERDRIVE" | "INGESTION_WORKFLOW"
+  >,
+): RuntimeOwnerBindings["ingestion"] {
+  if (env.ARTIFACT_KEYRING === undefined || env.ARTIFACTS_BUCKET === undefined) return undefined;
+  return ingestionPort({
+    withStore: (operation) =>
+      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+        operation(new PostgreSqlIngestionStore(client)),
+      ),
+    startWorkflow: async (envelope) => {
+      await startIngestionWorkflow(env.INGESTION_WORKFLOW, envelope);
+    },
+    withAudit: (operation) =>
+      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+        operation(new PostgreSqlInspectorAudit(client)),
+      ),
+  });
+}
+
+/** One connection's ingestion store and artifact store, for one Workflow step. */
+export function withIngestionPorts<T>(
+  env: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS" | "HYPERDRIVE">,
+  operation: (ports: IngestionPorts) => Promise<T>,
+): Promise<T> {
+  const session = artifactSession(env);
+  if (session === undefined) throw new Error("ingestion requires ARTIFACT_KEYRING");
+  return session((client, artifacts) =>
+    operation({ store: new PostgreSqlIngestionStore(client), artifacts }),
+  );
 }
 
 /** Sets offers (0086); the engine never calls their checkout URL, so they need no secret. */
@@ -996,7 +1115,7 @@ export interface RuntimeEnvironment {
   readonly WORLD_READINESS_WORKFLOW: LifecycleWorkflowBinding;
   readonly WORLD_CATCH_UP_WORKFLOW?: CatchUpWorkflowBinding;
   readonly WORLD_PACK_UPGRADE_WORKFLOW: WorkflowBinding;
-  readonly INGESTION_WORKFLOW: WorkflowBinding;
+  readonly INGESTION_WORKFLOW: IngestionWorkflowBinding;
   readonly CONSOLIDATION_WORKFLOW: WorkflowBinding;
   readonly AUTHORING_WORKFLOW: WorkflowBinding;
   readonly AGENT_JOB_WORKFLOW: WorkflowBinding;
@@ -1620,11 +1739,13 @@ export default {
     const runs = composeRunInspector(env);
     const usage = composeUsageInspector(env);
     const journalPages = composeJournalInspector(env);
+    const graphTraversal = composeGraphInspector(env);
     const usageWebhooks = composeUsageWebhooks(env);
     const usageBudgets = composeUsageBudgets(env);
     const usageAdmissionHooks = composeUsageAdmissionHooks(env);
     const worldModes = composeWorldModes(env);
     const worldOffers = composeWorldOffers(env);
+    const ingestion = composeIngestion(env);
     const cognition = composeCognition(env);
     const inspector = <T>(operation: (inspector: PostgreSqlCausalInspector) => Promise<T>) =>
       withHyperdrivePostgreSqlClient(connection, (client) =>
@@ -1688,11 +1809,13 @@ export default {
         ...(runs === undefined ? {} : { runs }),
         ...(usage === undefined ? {} : { usage }),
         ...(journalPages === undefined ? {} : { journalPages }),
+        ...(graphTraversal === undefined ? {} : { graphTraversal }),
         ...(usageWebhooks === undefined ? {} : { usageWebhooks }),
         ...(usageBudgets === undefined ? {} : { usageBudgets }),
         ...(usageAdmissionHooks === undefined ? {} : { usageAdmissionHooks }),
         ...(worldModes === undefined ? {} : { worldModes }),
         ...(worldOffers === undefined ? {} : { worldOffers }),
+        ...(ingestion === undefined ? {} : { ingestion }),
         ...(cognition === undefined ? {} : { cognition }),
         changeViewedSpace: (request, authorize) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
@@ -1765,6 +1888,16 @@ export default {
           recordedWhy: (input, context) => inspector((owner) => owner.recordedWhy(input, context)),
           deny: (input, principalId, denial) =>
             inspector((owner) => owner.deny(input, principalId, denial)),
+        },
+        decisionCognition: {
+          inspect: (input, context) =>
+            withHyperdrivePostgreSqlClient(connection, (client) =>
+              new PostgreSqlDecisionCognitionInspector(client).inspect(input, context),
+            ),
+          deny: (input, principalId, denial) =>
+            withHyperdrivePostgreSqlClient(connection, (client) =>
+              new PostgreSqlDecisionCognitionInspector(client).deny(input, principalId, denial),
+            ),
         },
         viewTrace: {
           inspect: (input, context) =>
@@ -1942,24 +2075,28 @@ export default {
     if (controller.cron === runtimeBindingManifest.crons.snapshots)
       return { snapshots: await sweepPartitionSnapshots(env) };
     // Independent recoveries: one failing does not stop the others.
-    const [reactions, provisioning, catchUp, research, usageWebhooks] = await Promise.allSettled([
-      processWorldReactionDispatches(env),
-      reconcileOpenWorldProvisioning(env),
-      reconcileOpenWorldCatchUp(env),
-      composeRuntime(env).research?.sweep(),
-      deliverUsageWebhooks(env),
-    ]);
+    const [reactions, provisioning, catchUp, research, usageWebhooks, ingestion] =
+      await Promise.allSettled([
+        processWorldReactionDispatches(env),
+        reconcileOpenWorldProvisioning(env),
+        reconcileOpenWorldCatchUp(env),
+        composeRuntime(env).research?.sweep(),
+        deliverUsageWebhooks(env),
+        reconcileOpenIngestion(env),
+      ]);
     if (reactions.status === "rejected") throw reactions.reason;
     if (provisioning.status === "rejected") throw provisioning.reason;
     if (catchUp.status === "rejected") throw catchUp.reason;
     if (research.status === "rejected") throw research.reason;
     if (usageWebhooks.status === "rejected") throw usageWebhooks.reason;
+    if (ingestion.status === "rejected") throw ingestion.reason;
     return {
       reactions: reactions.value,
       provisioning: provisioning.value,
       catchUp: catchUp.value,
       research: research.value,
       usageWebhooks: usageWebhooks.value,
+      ingestion: ingestion.value,
     };
   },
 };

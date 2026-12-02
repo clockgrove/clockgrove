@@ -35,7 +35,7 @@ import {
 } from "./bundle.js";
 import { evaluateAssertion, evaluateEquivalence } from "./compare.js";
 import { decodeScenario, MAIN_RUN, SCENARIO_SCHEMA_VERSION } from "./document.js";
-import { executePlan, type ScenarioKernelDriver } from "./engine.js";
+import { executePlan, SCENARIO_RULE_TREE_BUDGET, type ScenarioKernelDriver } from "./engine.js";
 import { deepFreeze, isOneOf, isRecord, plain, refuse, ScenarioRefusal } from "./support.js";
 
 const INPUT_FIELDS = ["artifact", "source", "scenario"] as const;
@@ -52,6 +52,12 @@ export interface ScenarioPorts extends SimulatorPorts {
    * replay records (`cognition.beliefPolicy`). A live run leaves it out.
    */
   readonly recordedBeliefPolicy?: string | null;
+  /**
+   * Internal, for tests at the bound: the commands one reaction tree may run before its further
+   * firings are recorded `suppressed: budget`. Not a pack or scenario setting; it defaults to
+   * `RULE_MAX_FIRINGS` (`SCENARIO_RULE_TREE_BUDGET`) and may only lower it.
+   */
+  readonly ruleTreeBudget?: number;
 }
 
 function readInput(input: unknown): { artifact: unknown; source: unknown; scenario: unknown } {
@@ -76,6 +82,18 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
       refuse("MALFORMED_INPUT", "ports", "ports must provide sha256");
     if (ports.driver !== undefined && typeof ports.driver !== "function")
       refuse("MALFORMED_INPUT", "ports.driver", "ports.driver must be a function");
+    const treeBudget = ports.ruleTreeBudget;
+    if (
+      treeBudget !== undefined &&
+      (!Number.isSafeInteger(treeBudget) ||
+        treeBudget < 1 ||
+        treeBudget > SCENARIO_RULE_TREE_BUDGET)
+    )
+      refuse(
+        "MALFORMED_INPUT",
+        "ports.ruleTreeBudget",
+        `ports.ruleTreeBudget must be an integer from 1 to ${SCENARIO_RULE_TREE_BUDGET}`,
+      );
     const recorded = ports.recordedBeliefPolicy;
     if (recorded !== undefined && recorded !== null && typeof recorded !== "string")
       refuse(
@@ -202,6 +220,7 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
       sha256,
       cognition,
       ...(driver === undefined ? {} : { driver }),
+      ...(treeBudget === undefined ? {} : { ruleTreeBudget: treeBudget }),
     };
     const plans = [
       { name: MAIN_RUN, path: "scenario.steps", steps: scenario.steps },

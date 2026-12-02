@@ -21,6 +21,14 @@ import {
 } from "./world-owner/native-harness.js";
 
 const FILE = "apps/runtime/test/durable-catch-up.postgres.test.ts";
+// The sleeping world wakes at wall 1_000_400_000: simulation 500,000, seven 60,000 ms due steps past
+// the escalating alarm's one attempt. The file's claims are the catch-up's admission, commit, cursor,
+// fence and recovery paths, which seven steps exercise as fully as eighteen; the 1,200,000 target it
+// had before (19 commands of about 0.12 s each per catch-up) was method (issue 580).
+const TARGET_WALL = 1_000_400_000n;
+const TARGET = "500000";
+// The 60,000 ms cap admits 100,000 + 60,000 n up to the target: 460,000.
+const CAPPED_TARGET = "460000";
 const OPEN = "SELECT count(*) FROM clockgrove.partition_states WHERE catch_up_run_id IS NOT NULL";
 const FINISHED =
   "SELECT clock_admitted_horizon::text || '|' || COALESCE(continuation_command_id,'none') || '|' || (catch_up_run_id IS NULL AND catch_up_owner_generation IS NULL AND catch_up_policy_version IS NULL AND catch_up_wall_time IS NULL AND catch_up_step IS NULL AND catch_up_reconcile_attempted_at IS NULL)::text FROM clockgrove.partition_states";
@@ -45,13 +53,12 @@ async function startNativeCatchUp(owner: NativeWorldOwner, fault: string, cap?: 
   expect((await owner.request("/catch-up/configure", { scope: owner.scope, fault })).status).toBe(
     200,
   );
-  // The same 1,200,000 target as the existing native cap/continuation journey; one alarm attempt
-  // guarantees remaining due work crosses the escalation boundary. Without the start budget that
-  // attempt and its cap admission always run, as does each catch-up step's one attempt: on a loaded
-  // host an alarm reaching its first attempt after `startWithinMs` escalates having admitted nothing.
-  await configureAutonomousOwner(owner, 1_001_100_000n, 1, true, true, false);
+  // One alarm attempt guarantees remaining due work crosses the escalation boundary. Without the
+  // start budget that attempt and its cap admission always run, as does each catch-up step's one
+  // attempt: on a loaded host an alarm reaching its first attempt after `startWithinMs` escalates having admitted nothing.
+  await configureAutonomousOwner(owner, TARGET_WALL, 1, true, true, false);
   await waitForOwnerSql(owner.sql, OPEN, "1", 1000);
-  await configureAutonomousOwner(owner, 1_001_100_000n, 1, false, true, false);
+  await configureAutonomousOwner(owner, TARGET_WALL, 1, false, true, false);
   const envelope = decodeCatchUpWorkflowEnvelope(
     JSON.parse(
       await owner.sql(
@@ -85,7 +92,7 @@ describe("native durable sleeping-world catch-up", () => {
         expect(
           (await owner.request("/catch-up/status", { scope: owner.scope })).body,
         ).toMatchObject({ interruptions: 1, held: false });
-        expect(await owner.sql(FINISHED)).toBe("1200000|none|true");
+        expect(await owner.sql(FINISHED)).toBe(`${TARGET}|none|true`);
         expect(
           await owner.sql(
             "SELECT string_agg(DISTINCT attribution->>'effectiveActorId', ',') FROM clockgrove.events WHERE command_id LIKE 'trusted:advance:%'",
@@ -113,10 +120,10 @@ describe("native durable sleeping-world catch-up", () => {
         expect(JSON.parse(await owner.durable())).toEqual(JSON.parse(committed));
         for (const loseLocal of [false, true]) {
           await owner.replace(loseLocal);
-          await configureAutonomousOwner(owner, 1_001_100_000n, 1, false, true, false);
+          await configureAutonomousOwner(owner, TARGET_WALL, 1, false, true, false);
           await owner.reconcileDispatches();
           expect(JSON.parse(await owner.durable())).toEqual(JSON.parse(committed));
-          expect(await owner.sql(FINISHED)).toBe("1200000|none|true");
+          expect(await owner.sql(FINISHED)).toBe(`${TARGET}|none|true`);
         }
         const recovered = (await inspectNativeWorldOwner(owner)).partition.document;
         const semanticEvents = await owner.sql(
@@ -125,7 +132,7 @@ describe("native durable sleeping-world catch-up", () => {
         const continuous = await startNativeCatchUp(owner, "outage");
         await waitForNativeWorkflow(owner, continuous.instanceId, "errored", "catch-up");
         await owner.replace(true);
-        await configureAutonomousOwner(owner, 1_001_100_000n, 1, false, true, false);
+        await configureAutonomousOwner(owner, TARGET_WALL, 1, false, true, false);
         await owner.reconcileDispatches();
         await waitForOwnerSql(owner.sql, OPEN, "0", 1000);
         expect((await inspectNativeWorldOwner(owner)).partition.document).toEqual(recovered);
@@ -134,7 +141,7 @@ describe("native durable sleeping-world catch-up", () => {
             "SELECT jsonb_agg(jsonb_build_array(event_type,simulation_time,payload) ORDER BY partition_sequence)::text FROM clockgrove.events WHERE event_type NOT IN ('WorldClockPolicySet','WorldResumed')",
           ),
         ).toBe(semanticEvents);
-        expect(await owner.sql(FINISHED)).toBe("1200000|none|true");
+        expect(await owner.sql(FINISHED)).toBe(`${TARGET}|none|true`);
       });
     },
     120_000,
@@ -175,7 +182,7 @@ describe("native durable sleeping-world catch-up", () => {
         expect(JSON.parse(await owner.durable())).toEqual(JSON.parse(committed));
         await owner.request("/catch-up/release", { scope: owner.scope });
         await waitForNativeWorkflow(owner, instanceId, "complete", "catch-up");
-        expect(await owner.sql(FINISHED)).toBe("1180000|none|true");
+        expect(await owner.sql(FINISHED)).toBe(`${CAPPED_TARGET}|none|true`);
       });
     },
     120_000,
@@ -192,7 +199,7 @@ describe("native durable sleeping-world catch-up", () => {
             { timeout: 30_000 },
           )
           .toMatchObject({ held: true });
-        await configureAutonomousOwner(owner, 1_001_100_000n, 1, false, true, false);
+        await configureAutonomousOwner(owner, TARGET_WALL, 1, false, true, false);
         const accepted = await owner.sql(
           "SELECT catch_up_run_id || '|' || catch_up_wall_time::text FROM clockgrove.partition_states",
         );
@@ -218,7 +225,7 @@ describe("native durable sleeping-world catch-up", () => {
         await owner.reconcileDispatches();
         await waitForOwnerSql(owner.sql, OPEN, "0", 1000);
         await waitForNativeWorkflow(owner, instanceId, "complete", "catch-up");
-        expect(await owner.sql(FINISHED)).toBe("1200000|none|true");
+        expect(await owner.sql(FINISHED)).toBe(`${TARGET}|none|true`);
         const committed = await owner.durable();
         expect(await owner.request("/catch-up/deliver", { scope: owner.scope, envelope })).toEqual({
           status: 200,
@@ -320,7 +327,7 @@ describe("native durable sleeping-world catch-up", () => {
           );
           const committed = (await inspectNativeWorldOwner(owner)).partition.document;
           await owner.replace(fault === "hold-error");
-          await configureAutonomousOwner(owner, 1_001_100_000n, 1, false, true, false);
+          await configureAutonomousOwner(owner, TARGET_WALL, 1, false, true, false);
           expect((await inspectNativeWorldOwner(owner)).partition.document).toEqual(committed);
           expect(await owner.sql("SELECT catch_up_run_id FROM clockgrove.partition_states")).toBe(
             envelope.applicationRunId,
@@ -330,7 +337,7 @@ describe("native durable sleeping-world catch-up", () => {
           expect(
             await owner.sql("SELECT clock_owner_generation::text FROM clockgrove.partition_states"),
           ).toBe((generation + 1n).toString());
-          expect(await owner.sql(FINISHED)).toBe("1200000|none|true");
+          expect(await owner.sql(FINISHED)).toBe(`${TARGET}|none|true`);
           const replacementIntent = await owner.sql(
             "SELECT jsonb_build_array(clock_owner_generation,clock_admitted_horizon,catch_up_run_id)::text FROM clockgrove.partition_states",
           );
@@ -350,56 +357,59 @@ describe("native durable sleeping-world catch-up", () => {
     "fences late results and failures after pause and policy supersession without losing admission",
     async () => {
       await withNativeWorldOwner(async (owner) => {
-        for (const transition of ["pause", "policy"] as const) {
-          for (const fault of ["hold-result", "hold-error"] as const) {
-            const { instanceId } = await startNativeCatchUp(owner, fault);
-            await expect
-              .poll(
-                async () => (await owner.request("/catch-up/status", { scope: owner.scope })).body,
-                { timeout: 30_000 },
-              )
-              .toMatchObject({ held: true });
-            await configureAutonomousOwner(owner, 1_001_100_000n, 1, false, true, false);
-            const type = transition === "pause" ? "PauseWorld" : "SetClockPolicy";
-            const payload =
-              transition === "pause"
-                ? { schemaVersion: 1 }
-                : {
-                    schemaVersion: 1,
-                    simulationMillisecondsPerWallMillisecond: 1,
-                    catchUpCapMs: 1n,
-                  };
-            expect(
-              (
-                await owner.submit({
-                  ...advanceCommand(owner.world, `late-${transition}-${fault}`, 0n, null),
-                  type,
-                  payload,
-                })
-              ).status,
-            ).toBe(200);
-            const intent = await owner.sql(
+        // Each transition and each late outcome once (issue 580). The owner fences a pause by its
+        // stopped clock and a policy change by its policy version, whichever outcome the held step
+        // returns late, and the late result's and late failure's paths do not depend on which
+        // transition superseded them, so the other two pairs repeat paths these two run.
+        for (const [transition, fault] of [
+          ["pause", "hold-result"],
+          ["policy", "hold-error"],
+        ] as const) {
+          const { instanceId } = await startNativeCatchUp(owner, fault);
+          await expect
+            .poll(
+              async () => (await owner.request("/catch-up/status", { scope: owner.scope })).body,
+              { timeout: 30_000 },
+            )
+            .toMatchObject({ held: true });
+          await configureAutonomousOwner(owner, TARGET_WALL, 1, false, true, false);
+          const type = transition === "pause" ? "PauseWorld" : "SetClockPolicy";
+          const payload =
+            transition === "pause"
+              ? { schemaVersion: 1 }
+              : {
+                  schemaVersion: 1,
+                  simulationMillisecondsPerWallMillisecond: 1,
+                  catchUpCapMs: 1n,
+                };
+          expect(
+            (
+              await owner.submit({
+                ...advanceCommand(owner.world, `late-${transition}-${fault}`, 0n, null),
+                type,
+                payload,
+              })
+            ).status,
+          ).toBe(200);
+          const intent = await owner.sql(
+            "SELECT jsonb_build_array(clock_policy,clock_owner_generation,clock_admitted_horizon)::text FROM clockgrove.partition_states",
+          );
+          const canonical = await owner.durable();
+          await owner.request("/catch-up/release", { scope: owner.scope });
+          await waitForNativeWorkflow(owner, instanceId, "complete", "catch-up");
+          expect(
+            await owner.sql(
               "SELECT jsonb_build_array(clock_policy,clock_owner_generation,clock_admitted_horizon)::text FROM clockgrove.partition_states",
-            );
-            const canonical = await owner.durable();
-            await owner.request("/catch-up/release", { scope: owner.scope });
-            await waitForNativeWorkflow(owner, instanceId, "complete", "catch-up");
-            expect(
-              await owner.sql(
-                "SELECT jsonb_build_array(clock_policy,clock_owner_generation,clock_admitted_horizon)::text FROM clockgrove.partition_states",
-              ),
-            ).toBe(intent);
-            expect(JSON.parse(await owner.durable())).toEqual(JSON.parse(canonical));
-            expect(await owner.sql(OPEN)).toBe("0");
-            expect(
-              await owner.sql(
-                "SELECT clock_admitted_horizon::text FROM clockgrove.partition_states",
-              ),
-            ).toBe("1200000");
-            const inspection = (await inspectNativeWorldOwner(owner)).partition;
-            expect(inspection.clockPolicy?.running).toBe(transition !== "pause");
-            if (transition === "policy") expect(inspection.clockPolicy?.catchUpCapMs).toBe(1n);
-          }
+            ),
+          ).toBe(intent);
+          expect(JSON.parse(await owner.durable())).toEqual(JSON.parse(canonical));
+          expect(await owner.sql(OPEN)).toBe("0");
+          expect(
+            await owner.sql("SELECT clock_admitted_horizon::text FROM clockgrove.partition_states"),
+          ).toBe(TARGET);
+          const inspection = (await inspectNativeWorldOwner(owner)).partition;
+          expect(inspection.clockPolicy?.running).toBe(transition !== "pause");
+          if (transition === "policy") expect(inspection.clockPolicy?.catchUpCapMs).toBe(1n);
         }
       });
     },
@@ -463,7 +473,7 @@ describe("native durable sleeping-world catch-up", () => {
         expect((await inspectNativeWorldOwner(owner)).partition.clockPolicy?.running).toBe(false);
         expect(
           await owner.sql("SELECT clock_admitted_horizon::text FROM clockgrove.partition_states"),
-        ).toBe("1200000");
+        ).toBe(TARGET);
       });
     },
     120_000,

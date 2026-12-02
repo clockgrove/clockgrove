@@ -18,8 +18,8 @@
     },
     "atlasTextureBytes": {
       "limit": 33554432,
-      "measured": "browser",
-      "reason": "Decision: 32 MiB of uploaded atlas page storage, two full 2048x2048 RGBA8 pages (the largest page the asset build packs). The renderer uploads one Texture per page the reviewed index lists and per selected material page, and counts each once at the bytes it actually uploaded: RGBA8 (4 B/px) for flat and PNG pages, 16 B per 4x4 block (1 B/px) for material pages transcoded from KTX2, so the same budget holds eight full compressed pages. Material renditions are chosen within what remains, at the cost of the format this device loads (issue 163). About twice the issue 137 multi-page world (four pages, 17040000 B); tests/e2e/living-hall.journey.browser.test.mjs measures the golden yard's one page against this limit on both backends."
+      "measured": "selection",
+      "reason": "Decision: 32 MiB of uploaded atlas page storage, two full 2048x2048 RGBA8 pages (the largest page the asset build packs). The renderer uploads one Texture per page the reviewed index lists and per selected material page, and counts each once at the bytes it actually uploaded: RGBA8 (4 B/px) for flat and PNG pages, 16 B per 4x4 block (1 B/px) for material pages transcoded from KTX2, so the same budget holds eight full compressed pages. Material renditions are chosen within what remains, at the cost of the format this device loads (issue 163). About twice the issue 137 multi-page world (four pages, 17040000 B). Held by material selection (MATERIAL_DELIVERY_BUDGET, apps/web/test/material-delivery.journey.contract.test.ts); no browser test compares the renderer's count with this limit, because the renderer content journey's page loads no atlas (issue 595)."
     },
     "firstSceneRenderMs": {
       "limit": 2500,
@@ -43,8 +43,8 @@
     },
     "reconnectMs": {
       "limit": 3000,
-      "measured": "browser",
-      "reason": "Decision: the first reconnect delay (SCENE_RECONNECT.firstDelayMs, 1 s, apps/web/src/projection.ts) plus 2 s for the join and snapshot, from the client observing its scene socket drop to the next ready scene."
+      "measured": "none",
+      "reason": "Decision: the first reconnect delay (SCENE_RECONNECT.firstDelayMs, 1 s, apps/web/src/projection.ts) plus 2 s for the join and snapshot, from the client observing its scene socket drop to the next ready scene. Not measured as wall-clock time since issue 595 deleted the living-hall journey: apps/web/test/stream-convergence.journey.contract.test.ts holds the reconnect delay schedule and apps/runtime/test/scene-delivery.postgres.test.ts the runtime's resume."
     }
   },
   "referenceMeasurements": {

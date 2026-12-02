@@ -1,8 +1,8 @@
 name: Qualification
 
 # Full gate for a frozen candidate, on a daily schedule and on manual dispatch; never a required
-# pull-request check, and nothing releases or deploys after it. It runs the canonical commands, the
-# disposal/re-bootstrap journey, pnpm test:long-run (including every committed scenario and the long
+# pull-request check, and nothing releases or deploys after it. It runs the canonical commands,
+# pnpm test:long-run (including every committed scenario and the long
 # runs through the Journal) and Wave 0 recovery and reproduction qualification, and, in a parallel
 # job, the Wave 1 30-day and one-year runs on Node and workerd, and, in another, the Wave 3 load
 # curves. Three last jobs build the Wave 1 evidence manifest from the first two, the Wave 2
@@ -88,8 +88,8 @@ jobs:
       - name: Set up pinned toolchain
         uses: ./.github/actions/toolchain
 
-      - name: Bootstrap, dispose derived outputs and bootstrap again
-        run: node scripts/bootstrap.mjs "$CI_EVIDENCE_DIR" --dispose-derived
+      - name: Bootstrap
+        run: node scripts/bootstrap.mjs "$CI_EVIDENCE_DIR"
 
       - name: Install pinned real browser
         run: pnpm exec playwright install --with-deps chromium

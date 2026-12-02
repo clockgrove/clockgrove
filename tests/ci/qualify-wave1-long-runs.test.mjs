@@ -55,7 +55,7 @@ beforeAll(async () => {
   ];
   const tiny = { durationMs: 1, peakMemoryBytes: 1 };
   // Wall time on a shared runner is not deterministic: fixture-hall's 72-hour cut sometimes passed its
-  // declared 12.8 s Node budget under load (issue 275). Its budgets are made generous here, so only
+  // declared Node budget, 12.8 s then, under load (issue 275). Its budgets are made generous here, so only
   // test-world's cut-down workerd budget decides a verdict. test-world's Node run keeps its declared budget.
   const roomy = { durationMs: 600_000, peakMemoryBytes: 8 * 2 ** 30 };
   result = await qualifyLongRuns({

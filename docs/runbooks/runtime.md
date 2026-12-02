@@ -200,11 +200,18 @@ subject `agent-runs`. Payload text needs the `conversation` category too. See
 audited with subject `context-manifest`. `/v1/runtime/actor-documents/read` (under
 `runtime:world-inspect` and `private_cognition`) and `/v1/runtime/actor-documents/change` (under
 `runtime:actor-govern` and `private_cognition`) read and govern an actor's documents, audited with
-subject `actor-documents`. `/v1/runtime/actor-mute` (under the same governing grant and ceiling)
+subject `actor-documents`. `/v1/runtime/decision-cognition` (under `runtime:world-inspect`; its
+content only under `private_cognition`, else a `withheld` answer) follows one routine decision back
+through the belief revisions it read to their episodes, perceptions and world events, audited with
+subject `decision-cognition`; see
+[cognitive events](../protocols/cognitive-events.md#following-a-decision-back-issue-499).
+`/v1/runtime/actor-mute` (under the same governing grant and ceiling)
 mutes or unmutes an actor or one conversation of it. Each change is recorded in
 `actor_mute_changes` with its principal, under its own budget of 300 an hour rather than the
 inspector's; a refusal is audited with subject `actor-mute`. See
-[context assembly](../protocols/context-assembly.md).
+[context assembly](../protocols/context-assembly.md). A caller refused
+`POST /v1/runtime/ingestion/requests` (no live `runtime:world-ingest` membership in the requested
+scope) is audited with subject `ingestion`; see [context ingestion](../protocols/context-ingestion.md).
 
 - **Scope:** only a command of the requested world, timeline and space is found. The space is the
   one the command's events were committed in, so a command without events the caller may read
@@ -240,6 +247,14 @@ and audited `deny`, not answered as unknown. No exception names. `inspector_unav
   Analytics Engine metrics. Each access retires up to 100 of its tenant's older rows in the same
   transaction (migration `0023`), so a tenant's expired rows go on its next access. Rows are never
   updated, and nothing but that function can delete them: no role holds DELETE on the table.
+
+### World graph traversal
+
+`POST /v1/runtime/graph/traverse` (issue 543) walks a world's graph under the same grant, rate limit
+and audit (subject `world-graph`), reading under the caller's own ceiling. Its bounds are typed
+refusals: 422 `graph_depth_exceeded`, `graph_node_cap_exceeded` and `graph_edge_type_unknown`, 503
+`graph_deadline_exceeded`, and 404 `graph_node_not_found`. See the
+[world graph protocol](../protocols/world-graph.md).
 
 ### Runtime-state inspector
 
@@ -1012,8 +1027,8 @@ removed or changes meaning, so queries can tell record shapes apart. Filter Work
 | `causal_chain_inspection_failed` | the Worker, for an inspector server failure | as `causal_chain_inspection_answered`; failure class, error |
 | `runtime_state_inspection_answered` | the Worker, once per answered runtime-state inspection | scope; correlation once authorized; authorization, outcome, code, status, failure class |
 | `runtime_state_inspection_failed` | the Worker, for a runtime-state inspection server failure | as `runtime_state_inspection_answered`; failure class, error |
-| `runtime_action_answered` | the Worker, once per answered operator action | scope, `messageId`; correlation once authorized; authorization, outcome (`committed` for a repair or replay done), code, status, failure class |
-| `runtime_action_failed` | the Worker, for an operator action server failure | as `runtime_action_answered`; failure class, error |
+| `runtime_action_answered` | the Worker, once per answered operator action, actor-document change, actor mute or ingestion request (`POST /v1/runtime/ingestion/requests`) | scope, `messageId` for an operator action; correlation once authorized; authorization, outcome (`committed` for a repair or replay done), code, status, failure class |
+| `runtime_action_failed` | the Worker, for a server failure on any route `runtime_action_answered` logs | as `runtime_action_answered`; failure class, error |
 | `world_reactions_delivery_failed` | the Queue consumer, per failed delivery | `channel`, `transportMessageId`, `attempt`, failure class, `disposition: retry-or-dlq` |
 | `world_reactions_dead_lettered` | the Queue consumer, per failed last delivery attempt (`attempt` above the consumer's `max_retries`, 30) or refused message (attempt 1), which sends the message to the DLQ: an alert | `channel`, `transportMessageId`, `attempt`, failure class, `disposition: awaiting-replay` |
 | `world_reactions_publication_failed` | the hint or cron publication sweep, per publication it settles `failed` permanently (`too_large`): an alert | `tenantId`, `worldId`, `timelineId`, `messageId`, `channel`, `attempt`, failure class, `disposition: awaiting-repair` |
@@ -1022,6 +1037,7 @@ removed or changes meaning, so queries can tell record shapes apart. Filter Work
 | `perception_pass_failed` | the post-commit perception pass, per failed pass over a partition | `tenantId`, `worldId`, `timelineId`, failure class; the cursor stays and the next pass records the gap |
 | `world_provisioning_reconcile_failed` | the cron provisioning reconcile, per failed case | `tenantId`, `runId`, failure class, `disposition: retried-by-cron` |
 | `world_catch_up_reconcile_failed` | the cron catch-up reconcile, per failed case | scope, `runId`, failure class, `disposition: retried-by-cron` |
+| `ingestion_reconcile_failed` | the cron ingestion sweep, per stalled request whose Workflow could not be started or restarted | scope, failure class, `disposition: retried-by-cron` |
 | `partition_replay_verification_failed` | the cron snapshot sweep, per mismatch or typed integrity error | `tenantId`, `worldId`, `timelineId`, `partitionId`; `failureClass: integrity`, `integrityCheck`, `disposition: reported-not-repaired`, error for a typed error |
 | `partition_snapshot_failed` | the cron snapshot sweep, per partition that failed otherwise | `tenantId`, `worldId`, `timelineId`, `partitionId`; failure class, `disposition: retried-by-cron` |
 | `capability_adapter_called` | `runBoundedCapabilityFixture` (testkit), per model or tool call, and `ScriptedMcpTransport` (testkit), per MCP discovery or invocation, when given a logger | `runId`, `port`, `step`, `outcome` |
@@ -1258,9 +1274,22 @@ Before readiness, authenticated tenant members receive `409 world_not_ready` fro
 checks precede readiness disclosure. Unauthenticated callers and tenant outsiders cannot use that
 response to discover world state.
 
-The remaining six Workflow classes preserve their shell-only deterministic identity behavior:
-`WorldPackUpgradeWorkflow`, `IngestionWorkflow`, `ConsolidationWorkflow`, `AuthoringWorkflow`,
-`AgentJobWorkflow` and `TransferRecoveryWorkflow`. Their later domain jobs are not implemented.
+`IngestionWorkflow` runs a source ingestion request's steps (policy, store, publish) as
+`docs/protocols/context-ingestion.md` describes. The route starts it through the `INGESTION_WORKFLOW`
+binding's `createBatch([{ id, params }])` with the instance ID
+`v1-IngestionWorkflow-<sha256(frame("clockgrove-workflow-v1", "IngestionWorkflow", "request", tenantId, requestId))>`
+and the envelope `{version: 1, tenantId, worldId, timelineId, spaceId, requestId, privacyClass}`.
+When that instance already exists and is `errored`, `terminated` or `complete` while its request is
+still open, it calls `get(id)` and `restart()`. The cron sweep (`reconcileOpenIngestion`) does the
+same for each request no step has moved for 15 minutes, 25 a run, least recently picked first
+(each pick stamps the request in `clockgrove.ingestion_reconcile_picks`, off the request row, so
+stuck requests rotate behind the rest without rewriting their staged bytes). The class's own
+`run` is the only driver of the steps: the ingestion journey test runs it with a stand-in `step`
+whose attempts follow each `step.do` config.
+
+The remaining five Workflow classes preserve their shell-only deterministic identity behavior:
+`WorldPackUpgradeWorkflow`, `ConsolidationWorkflow`, `AuthoringWorkflow`, `AgentJobWorkflow` and
+`TransferRecoveryWorkflow`. Their later domain jobs are not implemented.
 
 Finite native-local Workflow/PostgreSQL tests use production adapters and disposable resources to
 check canonical recovery, counts and hashes. They establish local implementation evidence only;

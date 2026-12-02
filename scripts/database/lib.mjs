@@ -312,28 +312,58 @@ export async function applyMigrations(tools, environment, options = {}) {
      );`,
   );
 
-  for (const name of migrations) {
-    const sql = await readFile(path.join(migrationDirectory, name), "utf8");
-    const checksum = createHash("sha256").update(sql).digest("hex");
-    const existing = (
+  // Every recorded checksum in one read. The table has a row only for a committed migration, and
+  // this run is its only writer, so the read stays true while the run applies the rest (#580).
+  const recorded = new Map(
+    (
       await psqlQuery(
         tools,
         environment,
-        `SELECT checksum FROM clockgrove.schema_migrations WHERE migration_name = ${literal(name)}`,
+        "SELECT migration_name || ' ' || checksum FROM clockgrove.schema_migrations",
       )
-    ).trim();
-    if (existing !== "" && existing !== checksum)
-      throw new Error(`migration checksum changed after application: ${name}`);
-    if (existing === "")
-      await psql(
-        tools,
-        environment,
-        `SET ROLE clockgrove_migrator;
-       ${sql}
-       INSERT INTO clockgrove.schema_migrations (migration_name, checksum)
-       VALUES (${literal(name)}, ${literal(checksum)});`,
-        ["--single-transaction"],
-      );
+    )
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => line.split(" ")),
+  );
+  // Pending migrations run in one psql session, each in its own transaction as
+  // `--single-transaction` ran it, and `DISCARD ALL` between them returns the session to a fresh
+  // connection's state. ON_ERROR_STOP stops at the first failure: that migration rolls back and
+  // the earlier ones stay committed, as with one psql per migration. One session instead of two
+  // psql processes per migration takes most of a disposable database's setup time off every
+  // PostgreSQL test file (#580).
+  let pending = [];
+  const applyPending = async () => {
+    if (pending.length === 0) return;
+    await psql(
+      tools,
+      environment,
+      pending
+        .map(
+          ({ name, sql, checksum }) => `BEGIN;
+SET ROLE clockgrove_migrator;
+${sql}
+;
+INSERT INTO clockgrove.schema_migrations (migration_name, checksum)
+VALUES (${literal(name)}, ${literal(checksum)});
+COMMIT;
+DISCARD ALL;
+`,
+        )
+        .join(""),
+    );
+    pending = [];
+  };
+  for (const name of migrations) {
+    const sql = await readFile(path.join(migrationDirectory, name), "utf8");
+    const checksum = createHash("sha256").update(sql).digest("hex");
+    const existing = recorded.get(name);
+    if (existing !== undefined) {
+      // Checked in migration order, after the pending migrations before it, as one at a time.
+      await applyPending();
+      if (existing !== checksum)
+        throw new Error(`migration checksum changed after application: ${name}`);
+    } else pending.push({ name, sql, checksum });
     if (
       name === "0048_world_process_deadlines.sql" &&
       checksum ===
@@ -341,9 +371,11 @@ export async function applyMigrations(tools, environment, options = {}) {
           .update(await readFile(path.join(repositoryRoot, "db/migrations", name), "utf8"))
           .digest("hex")
     ) {
+      await applyPending();
       await backfillWorldProcessDeadlines(tools, environment, options.backfillOptions);
     }
   }
+  await applyPending();
 }
 
 export async function verifyPgvectorVersion(tools, environment) {

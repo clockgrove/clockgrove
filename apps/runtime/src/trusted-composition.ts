@@ -68,8 +68,19 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
    * decoded between verification and principal mapping. Never resolves world authority.
    */
   async identify(request: Request): Promise<IdentifiedRuntimeRequest> {
+    return this.identifyWith(request, () => request.clone().json());
+  }
+
+  /**
+   * `identify` with the body read by `readBody`, called once the session is verified, so a route that
+   * bounds its body reads and parses it only once, and never for an unauthenticated caller.
+   */
+  async identifyWith(
+    request: Request,
+    readBody: () => Promise<unknown>,
+  ): Promise<IdentifiedRuntimeRequest> {
     const identity = await this.verifiedIdentity(request);
-    const body: unknown = await request.clone().json();
+    const body: unknown = await readBody();
     if (typeof body !== "object" || body === null)
       throw new AuthenticationRefusedError("scope required");
     const input = body as Record<string, unknown>;

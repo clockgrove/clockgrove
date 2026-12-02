@@ -20,6 +20,29 @@ const FILE = "apps/runtime/test/autonomous-parity.long-run.test.ts";
 // 20 min; its parent test, 2 min longer, still ends before the evidence wrapper's 30 min deadline
 // (scripts/ci/evidence.mjs), so an overrun names its pack.
 const PACK_TIMEOUT_MS = 26 * 60_000;
+// Decision (issue 580, docs/runbooks/testing.md "A slow test must earn its time"): fixture/reference's
+// 16 scenarios in all seven modes outgrew PACK_TIMEOUT_MS (timed out at 26 min in Qualification run
+// 46743468212). The claim here is that every mode of delivering time reaches the headless state;
+// what each scenario's content does is already proven for every scenario, cheaper, by
+// native-parity.long-run.test.ts and the journal parity long runs. So fixture/reference keeps one
+// scenario for each kind of due work and step it drives (needs, decay, perception, learning, social
+// learning, weather, moves, death and its successor) and leaves out the eight whose time is method,
+// long horizons and long walks (s per scenario, four children at once on 24 cores, issue 580):
+// months-fast-forward 764, walk-crossings 572, cedar-growth 437, birth-and-parentage 281,
+// boundary-walk 278, fence-gap-portal 164, street-dwell 146, surface-marks 132. Kept: 629 s of 3403.
+const LEFT_OUT: ReadonlySet<string> = new Set([
+  "fixture/reference/months-fast-forward",
+  "fixture/reference/walk-crossings",
+  "fixture/reference/cedar-growth",
+  "fixture/reference/birth-and-parentage",
+  "fixture/reference/boundary-walk",
+  "fixture/reference/fence-gap-portal",
+  "fixture/reference/street-dwell",
+  "fixture/reference/surface-marks",
+]);
+const PARITY_SCENARIOS = SCENARIOS.filter(
+  ([pack, scenario]) => !LEFT_OUT.has(`${pack}/${scenario}`),
+);
 
 describe.concurrent("autonomous native complete scenario parity", () => {
   for (const pack of [...new Set(SCENARIOS.map(([pack]) => pack))]) {
@@ -36,7 +59,7 @@ describe.concurrent("autonomous native complete scenario parity", () => {
     );
   }
   it.skipIf(!isNativeWorldOwnerChild())(
-    "compares every scenario and variant in all execution modes",
+    "compares each chosen scenario and every variant in all execution modes",
     async () => {
       expect(AUTONOMOUS_MODES).toEqual([
         "headless",
@@ -48,7 +71,7 @@ describe.concurrent("autonomous native complete scenario parity", () => {
         "replacement",
       ]);
       await withNativeWorldOwner(async (owner) => {
-        for (const [, scenario] of SCENARIOS.filter(([pack]) => pack === owner.packName)) {
+        for (const [, scenario] of PARITY_SCENARIOS.filter(([pack]) => pack === owner.packName)) {
           const runs = await autonomousScenarioParity(owner, scenario);
           expect(reportAutonomousParity(runs)).toEqual([]);
           const { runs: variants } = await scenarioDocument(

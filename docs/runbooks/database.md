@@ -124,7 +124,12 @@ migrations; that authority is never granted to runtime. Production operators mus
 `pnpm run db:migrate` a PostgreSQL administrative
 connection through the ordinary `PGHOST`, `PGPORT`, `PGDATABASE`, and `PGUSER` variables; the
 command does not contain or discover credentials. Drizzle migration files and their journal are
-ordered under `db/migrations/` and checksummed in `clockgrove.schema_migrations`; query-facing core
+ordered under `db/migrations/` and checksummed in `clockgrove.schema_migrations`. `applyMigrations`
+reads every recorded checksum once, refuses one that changed, and runs the pending migrations in
+order in one `psql` session, each in its own transaction followed by `DISCARD ALL`; the first failure
+rolls its migration back and stops, leaving the earlier ones committed (issue #580: one session
+instead of two `psql` processes per migration cut a disposable test database's migration time from
+7.8 s to 1.4 s). Query-facing core
 tables are declared in `packages/persistence/src/schema.ts`. Reviewed SQL owns extension enablement,
 constraints, triggers, grants, and RLS because those operations require PostgreSQL-specific
 semantics.
@@ -443,6 +448,14 @@ them, required on every new row by the `NOT VALID` check `partition_cognition_wr
 `snapshot_cognition` row is written by the transaction that inserted its snapshot row. Both policies
 compare the cited row's `xmin` with the current transaction, as 0090's writer policy does. Rows written
 before 0094 are kept as they are, their new columns null; no row is rewritten.
+
+Migration `0101_decision_cognition_audit.sql` (Issue 499) adds the inspector audit subject
+`decision-cognition` to `inspector_accesses`: one row per `POST /v1/runtime/decision-cognition`
+access, its `entry_id` the JSON `[commandId, draftIndex]` of the decision it read. An access without
+`private_cognition` in its ceiling is answered `withheld` and recorded `allow` with the new reason
+`withheld`, so a withheld access is told apart from a served chain. It only widens the two subject
+checks and the reason check; every earlier subject, reason and row stays valid, and the 90-day
+retention of 0023 covers the new rows.
 
 `partition_states.document_version` moves to 2: the document holds the world state, the named random
 state and the hash of the schedule queue, so a reader that rebuilds the queue from the pending rows
@@ -966,6 +979,15 @@ a fork's kind fixed, and a trigger refuses a ninth non-archived branch of a worl
 per-world advisory lock. Branch rows that fixtures insert without a parent are left as they were. The
 barrier, the manifest and the refusals are in the [timelines protocol](../protocols/timelines.md); the
 database attack suite covers the manifest's readers and writers and the branch rules.
+
+## World graph
+
+Migration `0097_world_graph.sql` adds `clockgrove.graph_nodes`, `clockgrove.graph_edges` and
+`clockgrove.graph_evidence`, written only by a world's system principal. Migration
+`0100_world_graph_reads.sql` adds the bounded traversal `clockgrove.traverse_world_graph`, a SECURITY
+INVOKER read under the caller's ceiling that refuses a walk over its node cap (`CG028`) or outside the
+decided bounds (`CG029`). It also adds the inspector access subject `world-graph`. See the
+[world graph protocol](../protocols/world-graph.md).
 
 ## Fixture policy and exact commands
 

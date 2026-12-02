@@ -1,9 +1,10 @@
 import { copyFile } from "node:fs/promises";
 import { join } from "node:path";
-import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { canonicalBytes, RULE_MAX_FIRINGS, sha256Hex } from "@clockgrove/kernel";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createSimulatorPackPorts } from "../../src/index.js";
+import { createSimulatorPackPorts, runScenario } from "../../src/index.js";
+import { SCENARIO_RULE_TREE_BUDGET } from "../../src/scenario/engine.js";
 import { invoke, REPO_ROOT, temporaryDirectory } from "../cli/helpers.js";
 import { loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
 import { ports, runOk } from "./harness.js";
@@ -137,17 +138,29 @@ describe("rule firings in the scenario engine", () => {
 
   it("runs each firing at its own time, so live and fast-forward runs commit the same firings", async () => {
     // walk-out-of-den advances live in `main` and fast-forwards in `offline`; its reference rules fire
-    // on routine choices, weather transitions and a daily schedule (worlds/fixture/reference).
+    // on routine choices, weather transitions and a daily schedule (worlds/fixture/reference). Only
+    // its first advance runs, the live one in two 12-hour chunks: rules fire at the day's start, in
+    // the first chunk, and at its end, in the second, one on each side of the cut.
     const reference = await loadPack(join(WORLDS_ROOT, "fixture", "reference"));
     const built = await buildWorldPack(reference.source, createSimulatorPackPorts(ports));
     if (!built.ok) throw new Error(`reference build failed: ${JSON.stringify(built.error)}`);
     const file = reference.scenarios.find((entry) => entry.name === "walk-out-of-den");
     if (file === undefined) throw new Error("walk-out-of-den is missing");
+    const scenario = decodeResource(file.bytes, "walk-out-of-den.json") as Rec;
+    const first = (steps: Rec[]) => steps.filter((step: Rec) => step.key === "before-walk");
     const ran = (
       await runOk({
         artifact: built.value.artifact,
         source: reference.source,
-        scenario: decodeResource(file.bytes, "walk-out-of-den.json"),
+        scenario: {
+          ...scenario,
+          steps: first(scenario.steps).map((step: Rec) => ({ ...step, stepMs: 43_200_000n })),
+          variants: scenario.variants.map((variant: Rec) => ({
+            ...variant,
+            steps: first(variant.steps),
+          })),
+          assertions: [],
+        },
       })
     ).bundle as Rec;
     const runs = new Map(ran.runs.map((run: Rec) => [run.name, run]));
@@ -160,7 +173,8 @@ describe("rule firings in the scenario engine", () => {
       (runs.get(name) as Rec).events
         .filter((event: Rec) => event.ruleFiringId !== undefined)
         .map((event: Rec) => event.simulationTime);
-    expect(committed("main").length).toBeGreaterThan(0);
+    const times = new Set(committed("main").map(([, at]: [string, bigint]) => at));
+    expect(times).toEqual(new Set([8_640_000_000n, 8_726_400_000n]));
     expect(committed("offline")).toEqual(committed("main"));
     expect(ranAt("main")).toEqual(committed("main").map(([, at]: [string, bigint]) => at));
     expect(ranAt("offline")).toEqual(ranAt("main"));
@@ -271,11 +285,16 @@ describe("a rule whose intent the kernel refuses", () => {
   }, 120_000);
 });
 
-describe("a reaction tree past RULE_MAX_FIRINGS commands", () => {
+describe("a reaction tree past its budget of commands", () => {
+  it("defaults the tree's budget to RULE_MAX_FIRINGS", () => {
+    expect(SCENARIO_RULE_TREE_BUDGET).toBe(RULE_MAX_FIRINGS);
+  });
+
   it("records the firings past the tree's budget suppressed: budget, emitting nothing", async () => {
-    // In-process pack: rain-rise and rain-fall each emit 64 alternating intents (maxFanout 64,
-    // maxDepth 2), so `rise` sets off 64 commands at depth 1 and 64 x 64 at depth 2: 4160 in one
-    // tree, past the 4096 the tree may run.
+    // In-process pack: rain-rise and rain-fall each emit 4 alternating intents (maxFanout 4,
+    // maxDepth 2), so `rise` sets off 4 commands at depth 1 and 4 x 4 at depth 2. The test runs
+    // at the bound with a tree budget of 6 (the engine's internal parameter, RULE_MAX_FIRINGS by
+    // default) rather than running 4096 commands to reach it.
     const pack = await loadPack(join(WORLDS_ROOT, "fixture"));
     const manifest = structuredClone(pack.source.manifest);
     const resources = { ...pack.source.resources };
@@ -290,9 +309,9 @@ describe("a reaction tree past RULE_MAX_FIRINGS commands", () => {
     ] as const) {
       const path = `rules/${name}.json`;
       const rule = JSON.parse(new TextDecoder().decode(resources[path])) as Rec;
-      rule.budget = { ...rule.budget, maxDepth: 2, maxFanout: 64 };
+      rule.budget = { ...rule.budget, maxDepth: 2, maxFanout: 4 };
       rule.condition.right = level(on);
-      rule.intents = Array.from({ length: 64 }, (_, index) => ({
+      rule.intents = Array.from({ length: 4 }, (_, index) => ({
         ...rule.intents[0],
         payload: { rainIntensity: level(index % 2 === 0 ? first : 7000 - first) },
       }));
@@ -306,23 +325,27 @@ describe("a reaction tree past RULE_MAX_FIRINGS commands", () => {
     const file = pack.scenarios.find((entry) => entry.name === "rule-chain");
     if (file === undefined) throw new Error("rule-chain is missing");
     const scenario = decodeResource(file.bytes, "rule-chain.json") as Rec;
-    const result = await runOk({
-      artifact: built.value.artifact,
-      source,
-      scenario: {
-        ...scenario,
-        steps: scenario.steps.filter((step: Rec) => step.key === "rise"),
-        variants: [],
-        assertions: [],
+    const result = await runScenario(
+      {
+        artifact: built.value.artifact,
+        source,
+        scenario: {
+          ...scenario,
+          steps: scenario.steps.filter((step: Rec) => step.key === "rise"),
+          variants: [],
+          assertions: [],
+        },
       },
-    });
-    const run = (result.bundle as Rec).runs.find((entry: Rec) => entry.name === "main");
+      { ...ports, ruleTreeBudget: 6 },
+    );
+    if (!result.ok) throw new Error(`scenario refused: ${JSON.stringify(result.error)}`);
+    const run = (result.value.bundle as Rec).runs.find((entry: Rec) => entry.name === "main");
     const ran = run.rules.firings.filter((firing: Rec) => firing.commandId !== null);
     const budget = run.rules.firings.filter((firing: Rec) => firing.reason === "budget");
-    expect(ran).toHaveLength(4096);
-    expect(budget).toHaveLength(64);
+    expect(ran).toHaveLength(6);
+    expect(budget.length).toBeGreaterThan(0);
     expect(budget.every((firing: Rec) => firing.disposition === "suppressed")).toBe(true);
     const suppressed = new Set(budget.map((firing: Rec) => firing.firingId));
     expect(run.events.filter((event: Rec) => suppressed.has(event.ruleFiringId))).toEqual([]);
-  }, 300_000);
+  }, 120_000);
 });

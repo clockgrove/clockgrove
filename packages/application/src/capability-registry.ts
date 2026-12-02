@@ -125,6 +125,9 @@ export interface ActorCommandPolicy {
 
 export const ACTOR_COMMAND_POLICY_TYPE = "clockgrove.actor-command-policy";
 
+/** A runtime grant for posting ingestion requests, not an actor capability. */
+export const WORLD_INGEST_GRANT = "runtime:world-ingest";
+
 /**
  * The actor-command declaration among a pack's decoded policies, or undefined when it has none.
  * The world-pack SDK validated it at install; a malformed one here refuses rather than grants.

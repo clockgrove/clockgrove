@@ -147,7 +147,10 @@ export function logPartitionSnapshotFailure(
  */
 export function logWorkflowReconcileFailure(
   logger: RuntimeLogger,
-  event: "world_provisioning_reconcile_failed" | "world_catch_up_reconcile_failed",
+  event:
+    | "world_provisioning_reconcile_failed"
+    | "world_catch_up_reconcile_failed"
+    | "ingestion_reconcile_failed",
   ids: Pick<RuntimeLogFields, "tenantId" | "worldId" | "timelineId" | "spaceId" | "runId">,
   failureClass: QueueFailureClass,
 ): void {

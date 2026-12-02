@@ -1,9 +1,10 @@
 // Per-file time limit (docs/runbooks/testing.md): every test config loads scripts/test-file-limit.mjs,
 // which fails a test file that runs longer than scripts/test-file-limit.json allows. Its exception
 // list only shrinks: an entry the base's list lacks, a file that no longer exists, a browser journey
-// (tests/ci/vitest.browser.config.ts) or a raised limit is refused. The long-run and load-curve
-// configs, which nightly Qualification runs, are held to it like the rest; only the scripts' session
-// and evaluation configs (scripts/*.vitest.config.ts), which hold no test file of a CI run, are not.
+// (tests/ci/vitest.browser.config.ts), a long run (*.long-run.test.*, exempt as a class) or a raised
+// limit is refused. The long-run and load-curve configs, which nightly Qualification runs, load the
+// module like the rest, so their other files are held to it; only the scripts' session and evaluation
+// configs (scripts/*.vitest.config.ts), which hold no test file of a CI run, do not.
 // `pnpm check` runs this through scripts/check-boundaries.mjs.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -19,6 +20,19 @@ const RULE = "every test file runs within the per-file limit (docs/runbooks/test
 const CONFIG = /(?:^|\/)vitest(?:\.[\w-]+)*\.(?:config|workspace)\.[cm]?[jt]s$/u;
 const UNLIMITED = /^scripts\//u;
 const BROWSER_CONFIG = "tests/ci/vitest.browser.config.ts";
+// The same pattern as LONG_RUN_FILE in scripts/test-file-limit.mjs, which imports Vitest's hooks and so
+// cannot be loaded here; moduleExemptionProblems holds the two copies equal by reading its source.
+const LONG_RUN_FILE = /\.long-run\.test\.[cm]?[jt]s$/u;
+const LONG_RUN_DECLARATION = `export const LONG_RUN_FILE = ${LONG_RUN_FILE};`;
+
+/** One problem when the limit module does not declare this check's long-run pattern. */
+export function moduleExemptionProblems(source) {
+  return source.split("\n").some((line) => line.trim() === LONG_RUN_DECLARATION)
+    ? []
+    : [
+        `${MODULE}: does not declare \`${LONG_RUN_DECLARATION}\`, the class ${LIST} is checked against`,
+      ];
+}
 
 /** One problem per `test` options block that does not load the limit module. */
 export function configLimitProblems(files) {
@@ -72,6 +86,8 @@ export function exceptionListProblems(list, baseList, { exists, browserFiles }) 
       problems.push(`${LIST}: ${file} is not on the base's list, which can only shrink`);
     if (!exists(file)) problems.push(`${LIST}: ${file} does not exist`);
     if (browserFiles.includes(file)) problems.push(`${LIST}: ${file} is a browser journey`);
+    if (LONG_RUN_FILE.test(file))
+      problems.push(`${LIST}: ${file} is a long run, exempt from the limit as a class`);
   }
   if (new Set(list.exceptions).size !== list.exceptions.length)
     problems.push(`${LIST}: an entry is listed twice`);
@@ -80,8 +96,9 @@ export function exceptionListProblems(list, baseList, { exists, browserFiles }) 
 
 export async function checkTestFileLimit(root) {
   // Negative controls: a config block without the module (a long-run config's included), an added,
-  // missing, duplicate or browser entry and a raised limit are refused; a workspace's projects
-  // block, a constant and a scripts session config are not.
+  // missing, duplicate, browser or long-run entry, a raised limit and a limit module whose long-run
+  // pattern differs from this one are refused; a workspace's projects block, a constant and a scripts
+  // session config are not.
   assert.deepEqual(
     configLimitProblems([
       [
@@ -99,8 +116,8 @@ export async function checkTestFileLimit(root) {
   );
   assert.deepEqual(
     exceptionListProblems(
-      { limitSeconds: 61, exceptions: ["a", "b", "b", "c", BROWSER_CONFIG] },
-      { limitSeconds: 60, exceptions: ["a", "b", BROWSER_CONFIG] },
+      { limitSeconds: 61, exceptions: ["a", "b", "b", "c", BROWSER_CONFIG, "d.long-run.test.ts"] },
+      { limitSeconds: 60, exceptions: ["a", "b", BROWSER_CONFIG, "d.long-run.test.ts"] },
       { exists: (file) => file !== "b", browserFiles: [BROWSER_CONFIG] },
     ),
     [
@@ -109,9 +126,17 @@ export async function checkTestFileLimit(root) {
       `${LIST}: b does not exist`,
       `${LIST}: c is not on the base's list, which can only shrink`,
       `${LIST}: ${BROWSER_CONFIG} is a browser journey`,
+      `${LIST}: d.long-run.test.ts is a long run, exempt from the limit as a class`,
       `${LIST}: an entry is listed twice`,
     ],
     "per-file limit exception list negative control",
+  );
+  assert.deepEqual(
+    moduleExemptionProblems("export const LONG_RUN_FILE = /\\.long-run\\.test\\./u;"),
+    [
+      `${MODULE}: does not declare \`${LONG_RUN_DECLARATION}\`, the class ${LIST} is checked against`,
+    ],
+    "per-file limit long-run pattern negative control",
   );
   const configs = await sourceFiles(root, (file) => CONFIG.test(file));
   const list = JSON.parse(await readFile(path.join(root, LIST), "utf8"));
@@ -122,6 +147,7 @@ export async function checkTestFileLimit(root) {
     (match) => match[1],
   );
   const problems = [
+    ...moduleExemptionProblems(await readFile(path.join(root, MODULE), "utf8")),
     ...configLimitProblems(configs),
     ...exceptionListProblems(list, baseSource ? JSON.parse(baseSource) : undefined, {
       exists: (file) => existsSync(path.join(root, file)),

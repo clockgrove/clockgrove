@@ -19,6 +19,7 @@ export {
 export * from "./flashback.js";
 export * from "./graph/index.js";
 export * from "./ids.js";
+export * from "./ingestion.js";
 export * from "./journal-records.js";
 export * from "./material.js";
 export * from "./model-asset.js";
