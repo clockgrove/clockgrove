@@ -20,31 +20,46 @@ const FILE = "apps/runtime/test/autonomous-parity.long-run.test.ts";
 // 20 min; its parent test, 2 min longer, still ends before the evidence wrapper's 30 min deadline
 // (scripts/ci/evidence.mjs), so an overrun names its pack.
 const PACK_TIMEOUT_MS = 26 * 60_000;
-// Issue 580: fixture/reference's 16 scenarios take about 51 min one after another (measured
-// locally), past PACK_TIMEOUT_MS, so its scenarios run in four shares of four, each its own child,
-// disposable PostgreSQL and workerd. Share k of n takes the pack's scenarios whose index is k mod n.
-const SHARES: Readonly<Record<string, number>> = { "fixture/reference": 4 };
-const SHARE_VARIABLE = "CLOCKGROVE_AUTONOMOUS_PARITY_SHARE";
+// Decision (issue 580, docs/runbooks/testing.md "A slow test must earn its time"): fixture/reference's
+// 16 scenarios in all seven modes outgrew PACK_TIMEOUT_MS (timed out at 26 min in Qualification run
+// 46743468212). The claim here is that every mode of delivering time reaches the headless state;
+// what each scenario's content does is already proven for every scenario, cheaper, by
+// native-parity.long-run.test.ts and the journal parity long runs. So fixture/reference keeps one
+// scenario for each kind of due work and step it drives (needs, decay, perception, learning, social
+// learning, weather, moves, death and its successor) and leaves out the eight whose time is method,
+// long horizons and long walks (s per scenario, four children at once on 24 cores, issue 580):
+// months-fast-forward 764, walk-crossings 572, cedar-growth 437, birth-and-parentage 281,
+// boundary-walk 278, fence-gap-portal 164, street-dwell 146, surface-marks 132. Kept: 629 s of 3403.
+const LEFT_OUT: ReadonlySet<string> = new Set([
+  "fixture/reference/months-fast-forward",
+  "fixture/reference/walk-crossings",
+  "fixture/reference/cedar-growth",
+  "fixture/reference/birth-and-parentage",
+  "fixture/reference/boundary-walk",
+  "fixture/reference/fence-gap-portal",
+  "fixture/reference/street-dwell",
+  "fixture/reference/surface-marks",
+]);
+const PARITY_SCENARIOS = SCENARIOS.filter(
+  ([pack, scenario]) => !LEFT_OUT.has(`${pack}/${scenario}`),
+);
 
 describe.concurrent("autonomous native complete scenario parity", () => {
   for (const pack of [...new Set(SCENARIOS.map(([pack]) => pack))]) {
-    const shares = SHARES[pack] ?? 1;
-    for (let share = 0; share < shares; share += 1)
-      it.skipIf(isNativeWorldOwnerChild())(
-        `owns bounded ${pack}${shares === 1 ? "" : ` share ${share + 1} of ${shares}`} native process and disposable PostgreSQL`,
-        async () => {
-          await runNativeWorldOwnerProcess(FILE, pack, {
-            vitestConfig: "apps/runtime/vitest.long-run.config.ts",
-            timeoutMs: PACK_TIMEOUT_MS,
-            inheritOutput: true,
-            childEnvironment: { [SHARE_VARIABLE]: `${share}/${shares}` },
-          });
-        },
-        PACK_TIMEOUT_MS + 120_000,
-      );
+    it.skipIf(isNativeWorldOwnerChild())(
+      `owns bounded ${pack} native process and disposable PostgreSQL`,
+      async () => {
+        await runNativeWorldOwnerProcess(FILE, pack, {
+          vitestConfig: "apps/runtime/vitest.long-run.config.ts",
+          timeoutMs: PACK_TIMEOUT_MS,
+          inheritOutput: true,
+        });
+      },
+      PACK_TIMEOUT_MS + 120_000,
+    );
   }
   it.skipIf(!isNativeWorldOwnerChild())(
-    "compares every scenario and variant in all execution modes",
+    "compares each chosen scenario and every variant in all execution modes",
     async () => {
       expect(AUTONOMOUS_MODES).toEqual([
         "headless",
@@ -55,13 +70,8 @@ describe.concurrent("autonomous native complete scenario parity", () => {
         "restart",
         "replacement",
       ]);
-      const [share, shares] = (process.env[SHARE_VARIABLE] ?? "0/1").split("/").map(Number);
       await withNativeWorldOwner(async (owner) => {
-        const scenarios = SCENARIOS.filter(([pack]) => pack === owner.packName).filter(
-          (_, index) => index % (shares ?? 1) === share,
-        );
-        expect(scenarios.length).toBeGreaterThan(0);
-        for (const [, scenario] of scenarios) {
+        for (const [, scenario] of PARITY_SCENARIOS.filter(([pack]) => pack === owner.packName)) {
           const runs = await autonomousScenarioParity(owner, scenario);
           expect(reportAutonomousParity(runs)).toEqual([]);
           const { runs: variants } = await scenarioDocument(
