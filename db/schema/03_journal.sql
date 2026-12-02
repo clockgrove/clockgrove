@@ -1,0 +1,1220 @@
+-- The command journal: streams, receipts, events, dispatches and timeline forks.
+-- An earlier area's constraint, trigger or policy that needs an object of this area follows it here.
+
+SET check_function_bodies = false;
+SELECT pg_catalog.set_config('search_path', '', false);
+
+CREATE FUNCTION clockgrove.append_command(p_request jsonb, p_failure_stage text DEFAULT NULL::text) RETURNS jsonb
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+  v_tenant text := clockgrove.runtime_tenant_id();
+  v_open jsonb := nullif(current_setting('app.journal_command', true), '')::jsonb;
+  v_command_id text := p_request->>'commandId';
+  v_outcome text := p_request->>'outcome';
+  v_world text;
+  v_timeline text;
+  v_decision_id text;
+  v_partition text;
+  v_space text;
+  v_state jsonb := p_request->'state';
+  v_schedules jsonb := p_request->'schedules';
+  v_continuation jsonb;
+  committed_events jsonb := '[]'::jsonb;
+  committed_result jsonb;
+  recorded_at text;
+  dispatch jsonb;
+  matched integer;
+  actual_revision bigint;
+  colliding text;
+  v_event_count integer;
+  v_stream_bases jsonb;
+  v_partition_bases jsonb;
+  v_positions bigint[];
+BEGIN
+  IF v_open IS NULL OR v_tenant IS NULL OR v_command_id IS NULL
+     OR v_open->>'tenantId' IS DISTINCT FROM v_tenant
+     OR v_open->>'commandId' IS DISTINCT FROM v_command_id THEN
+    RAISE EXCEPTION 'no journal command is open for this request' USING ERRCODE = '22023';
+  END IF;
+  v_world := v_open->>'worldId';
+  v_timeline := v_open->>'timelineId';
+  v_decision_id := v_open->>'authorityDecisionId';
+  v_partition := v_open#>>'{route,partitionId}';
+  v_space := v_open#>>'{route,spaceId}';
+  IF v_outcome IS NULL OR v_outcome NOT IN ('committed', 'rejected')
+     OR jsonb_typeof(p_request->'events') IS DISTINCT FROM 'array'
+     OR jsonb_typeof(p_request->'dispatches') IS DISTINCT FROM 'array'
+     OR NOT p_request ? 'stableResult' OR NOT p_request ? 'projectionDelta'
+     OR (v_outcome = 'rejected' AND (
+       jsonb_array_length(p_request->'events') <> 0
+       OR jsonb_array_length(p_request->'dispatches') <> 0 OR v_state IS NOT NULL
+       OR v_schedules IS NOT NULL))
+     OR (v_outcome = 'committed'
+       AND (v_open->'basisRevision' IS NOT NULL AND jsonb_typeof(v_open->'basisRevision') <> 'null')
+         <> (v_state IS NOT NULL))
+     OR (v_state IS NOT NULL) <> (v_schedules IS NOT NULL)
+     OR (v_schedules IS NOT NULL AND (
+       jsonb_typeof(v_schedules->'done') IS DISTINCT FROM 'array'
+       OR jsonb_typeof(v_schedules->'put') IS DISTINCT FROM 'array')) THEN
+    RAISE EXCEPTION 'malformed journal append' USING ERRCODE = '22023';
+  END IF;
+  IF p_failure_stage IS NOT NULL AND p_failure_stage NOT IN (
+    'after-receipt', 'after-head-locks', 'after-events', 'after-dispatches', 'after-schedules',
+    'after-state', 'before-commit'
+  ) THEN
+    RAISE EXCEPTION 'unknown journal failure stage' USING ERRCODE = '22023';
+  END IF;
+  PERFORM 1 FROM clockgrove.command_receipts AS receipt
+   WHERE receipt.tenant_id = v_tenant AND receipt.command_id = v_command_id
+     AND receipt.status = 'pending'
+   FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'no journal command is open for this request' USING ERRCODE = '22023';
+  END IF;
+
+  IF v_outcome = 'rejected' THEN
+    -- A domain refusal under the allow decision: no events, dispatches, heads or state change.
+    committed_result := jsonb_build_object(
+      'value', p_request->'stableResult', 'events', '[]'::jsonb,
+      'projectionDelta', p_request->'projectionDelta', 'outcome', 'rejected'
+    );
+    UPDATE clockgrove.command_receipts AS receipt
+       SET status = 'rejected', result = committed_result,
+           authority_decision_id = v_decision_id, committed_at = statement_timestamp()
+     WHERE receipt.tenant_id = v_tenant AND receipt.command_id = v_command_id;
+    IF p_failure_stage = 'before-commit' THEN
+      RAISE EXCEPTION 'injected failure before commit';
+    END IF;
+    PERFORM set_config('app.journal_command', '', true);
+    RETURN committed_result;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM jsonb_array_elements(p_request->'events') AS proposed(event)
+     WHERE proposed.event#>>'{attribution,authorityDecisionId}' IS DISTINCT FROM v_decision_id
+  ) THEN
+    RAISE EXCEPTION 'event draft seals another authority decision' USING ERRCODE = 'CG007';
+  END IF;
+  -- Drafts stay inside the lock set taken by begin_command; a transaction never widens it.
+  IF EXISTS (
+    SELECT 1 FROM jsonb_array_elements(p_request->'events') AS proposed(event)
+     WHERE NOT (v_open->'partitions') ? (proposed.event->>'partitionId')
+        OR NOT (v_open->'streams') ? (proposed.event->>'streamId')
+  ) THEN
+    RAISE EXCEPTION 'event draft is outside the locked heads' USING ERRCODE = 'CG005';
+  END IF;
+  -- Validate each draft against its authoritative current stream/partition route.
+  SELECT count(*) INTO matched
+    FROM jsonb_array_elements(p_request->'events') AS proposed(event)
+    JOIN clockgrove.streams AS head
+      ON head.tenant_id = v_tenant AND head.world_id = v_world AND head.timeline_id = v_timeline
+     AND head.partition_id = proposed.event->>'partitionId'
+     AND head.space_id = proposed.event->>'spaceId'
+     AND head.stream_id = proposed.event->>'streamId'
+   WHERE proposed.event->>'schemaVersion' = '2' AND proposed.event ? 'eventId'
+     AND proposed.event ? 'type' AND proposed.event ? 'attribution'
+     AND proposed.event ? 'policyVersions' AND proposed.event ? 'privacyClass'
+     AND proposed.event ? 'payloadHash' AND proposed.event ? 'payload';
+  IF matched <> jsonb_array_length(p_request->'events') THEN
+    RAISE EXCEPTION 'event draft failed authoritative route validation' USING ERRCODE = 'CG005';
+  END IF;
+  -- An event ID is unique per tenant: one already committed, or repeated in this batch, is a stable
+  -- collision error rather than a unique violation. A concurrent insert of the same ID still raises
+  -- 23505, which the adapter maps to the same error.
+  -- One unique-index probe per draft: the LIMIT keeps the lateral lookup parameterized, so the
+  -- planner cannot hash the tenant's whole event history (#663).
+  SELECT proposed.event->>'eventId' INTO colliding
+    FROM jsonb_array_elements(p_request->'events') AS proposed(event)
+    CROSS JOIN LATERAL (
+      SELECT 1 FROM clockgrove.events AS existing
+       WHERE existing.tenant_id = v_tenant AND existing.event_id = proposed.event->>'eventId'
+       LIMIT 1
+    ) AS hit
+   LIMIT 1;
+  IF colliding IS NULL THEN
+    SELECT proposed.event->>'eventId' INTO colliding
+      FROM jsonb_array_elements(p_request->'events') AS proposed(event)
+     GROUP BY proposed.event->>'eventId' HAVING count(*) > 1
+     LIMIT 1;
+  END IF;
+  IF colliding IS NOT NULL THEN
+    RAISE EXCEPTION 'event ID already exists' USING ERRCODE = 'CG010', DETAIL = colliding;
+  END IF;
+
+  -- Allocate distinct local sequences and append immutable semantic bytes, set-based: each head
+  -- row moves once by its draft count, journal positions are drawn in one statement and assigned in
+  -- draft order, and every event is inserted by one statement. The values equal those of one draft
+  -- at a time in draft order (stream and partition sequences count up per head in draft order).
+  v_event_count := jsonb_array_length(p_request->'events');
+  IF v_event_count > 0 THEN
+    WITH drafts AS (
+      SELECT proposed.event FROM jsonb_array_elements(p_request->'events') AS proposed(event)
+    ), counts AS (
+      SELECT event->>'partitionId' AS partition_id, event->>'spaceId' AS space_id,
+             event->>'streamId' AS stream_id, count(*) AS drafted
+        FROM drafts GROUP BY 1, 2, 3
+    ), moved AS (
+      UPDATE clockgrove.streams AS head SET current_sequence = head.current_sequence + counts.drafted
+        FROM counts
+       WHERE head.tenant_id = v_tenant AND head.timeline_id = v_timeline
+         AND head.partition_id = counts.partition_id AND head.space_id = counts.space_id
+         AND head.stream_id = counts.stream_id
+      RETURNING head.partition_id, head.space_id, head.stream_id,
+                head.current_sequence - counts.drafted AS base
+    )
+    SELECT jsonb_object_agg(jsonb_build_array(partition_id, space_id, stream_id)::text, base),
+           count(*)
+      INTO v_stream_bases, matched
+      FROM moved;
+    IF matched <> (
+      SELECT count(DISTINCT (proposed.event->>'partitionId', proposed.event->>'spaceId',
+                             proposed.event->>'streamId'))
+        FROM jsonb_array_elements(p_request->'events') AS proposed(event)
+    ) THEN
+      RAISE EXCEPTION 'event draft failed authoritative route validation' USING ERRCODE = 'CG005';
+    END IF;
+    WITH drafts AS (
+      SELECT proposed.event FROM jsonb_array_elements(p_request->'events') AS proposed(event)
+    ), counts AS (
+      SELECT event->>'partitionId' AS partition_id, event->>'spaceId' AS space_id,
+             count(*) AS drafted
+        FROM drafts GROUP BY 1, 2
+    ), moved AS (
+      UPDATE clockgrove.timeline_partitions AS head
+         SET head_sequence = head.head_sequence + counts.drafted
+        FROM counts
+       WHERE head.tenant_id = v_tenant AND head.timeline_id = v_timeline
+         AND head.partition_id = counts.partition_id AND head.space_id = counts.space_id
+      RETURNING head.partition_id, head.space_id, head.head_sequence - counts.drafted AS base
+    )
+    SELECT jsonb_object_agg(jsonb_build_array(partition_id, space_id)::text, base), count(*)
+      INTO v_partition_bases, matched
+      FROM moved;
+    IF matched <> (
+      SELECT count(DISTINCT (proposed.event->>'partitionId', proposed.event->>'spaceId'))
+        FROM jsonb_array_elements(p_request->'events') AS proposed(event)
+    ) THEN
+      RAISE EXCEPTION 'event draft failed authoritative route validation' USING ERRCODE = 'CG005';
+    END IF;
+    SELECT array_agg(drawn.position ORDER BY drawn.position) INTO v_positions
+      FROM (
+        SELECT nextval(pg_get_serial_sequence('clockgrove.events', 'journal_position')) AS position
+          FROM generate_series(1, v_event_count)
+      ) AS drawn;
+    recorded_at := to_char(transaction_timestamp() AT TIME ZONE 'UTC',
+      'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
+    WITH drafts AS (
+      SELECT proposed.event AS draft, proposed.ordinality AS ordinal
+        FROM jsonb_array_elements(p_request->'events') WITH ORDINALITY AS proposed(event, ordinality)
+    ), numbered AS (
+      SELECT draft, ordinal,
+        (v_stream_bases->>jsonb_build_array(
+            draft->>'partitionId', draft->>'spaceId', draft->>'streamId')::text)::bigint
+          + row_number() OVER (
+            PARTITION BY draft->>'partitionId', draft->>'spaceId', draft->>'streamId'
+            ORDER BY ordinal) AS stream_sequence,
+        (v_partition_bases->>jsonb_build_array(draft->>'partitionId', draft->>'spaceId')::text)::bigint
+          + row_number() OVER (
+            PARTITION BY draft->>'partitionId', draft->>'spaceId' ORDER BY ordinal)
+          AS partition_sequence,
+        v_positions[ordinal] AS journal_position
+        FROM drafts
+    ), built AS (
+      SELECT draft, ordinal, stream_sequence, partition_sequence, journal_position,
+        jsonb_build_object(
+          'schemaVersion', 2, 'eventId', draft->>'eventId', 'type', draft->>'type',
+          'tenantId', v_tenant, 'worldId', v_world, 'timelineId', v_timeline,
+          'partitionId', draft->>'partitionId', 'streamId', draft->>'streamId',
+          'streamSequence', stream_sequence::text, 'partitionSequence', partition_sequence::text,
+          'journalPosition', journal_position::text, 'simulationTime', draft->>'simulationTime',
+          'recordedAt', recorded_at, 'commandId', v_command_id,
+          'correlationId', draft->>'correlationId', 'attribution', draft->'attribution',
+          'policyVersions', draft->'policyVersions', 'privacyClass', draft->>'privacyClass',
+          'payloadHash', draft->>'payloadHash', 'payload', draft->'payload'
+        )
+        || CASE WHEN draft ? 'causationId' THEN jsonb_build_object('causationId', draft->>'causationId') ELSE '{}'::jsonb END
+        || CASE WHEN draft ? 'actor' THEN jsonb_build_object('actor', draft->'actor') ELSE '{}'::jsonb END
+        || CASE WHEN draft ? 'principalId' THEN jsonb_build_object('principalId', draft->>'principalId') ELSE '{}'::jsonb END
+        || CASE WHEN draft ? 'decisionTraceId' THEN jsonb_build_object('decisionTraceId', draft->>'decisionTraceId') ELSE '{}'::jsonb END
+        || CASE WHEN draft ? 'ruleFiringId' THEN jsonb_build_object('ruleFiringId', draft->>'ruleFiringId') ELSE '{}'::jsonb END
+          AS canonical_event
+        FROM numbered
+    ), inserted AS (
+      INSERT INTO clockgrove.events (
+        event_id, tenant_id, world_id, timeline_id, partition_id, space_id, stream_id,
+        stream_sequence, partition_sequence, journal_position, event_type, schema_version,
+        simulation_time, recorded_at, command_id, correlation_id, causation_id, principal_id,
+        actor_id, privacy_class, payload_hash, attribution, actor_address, policy_versions,
+        payload, event_bytes
+      ) OVERRIDING SYSTEM VALUE
+      SELECT draft->>'eventId', v_tenant, v_world, v_timeline, draft->>'partitionId',
+        draft->>'spaceId', draft->>'streamId', stream_sequence, partition_sequence,
+        journal_position, draft->>'type', 2, (draft->>'simulationTime')::bigint,
+        recorded_at::timestamptz, v_command_id, draft->>'correlationId', draft->>'causationId',
+        draft->>'principalId', draft#>>'{actor,id}', draft->>'privacyClass',
+        draft->>'payloadHash', draft->'attribution', draft->'actor', draft->'policyVersions',
+        draft->'payload', convert_to(canonical_event::text, 'UTF8')
+        FROM built
+       ORDER BY ordinal
+      RETURNING 1
+    )
+    SELECT jsonb_agg(canonical_event ORDER BY ordinal), (SELECT count(*) FROM inserted)
+      INTO committed_events, matched
+      FROM built;
+    IF matched <> v_event_count THEN
+      RAISE EXCEPTION 'journal append inserted % of % events', matched, v_event_count;
+    END IF;
+  END IF;
+  IF p_failure_stage = 'after-events' THEN RAISE EXCEPTION 'injected failure after events'; END IF;
+
+  -- Outbox intent.
+  FOR dispatch IN SELECT value FROM jsonb_array_elements(p_request->'dispatches') LOOP
+    INSERT INTO clockgrove.event_dispatches (
+      tenant_id, world_id, timeline_id, partition_id, space_id, dispatch_id,
+      event_id, channel, status, privacy_class, payload
+    )
+    SELECT v_tenant, v_world, v_timeline, event.partition_id, event.space_id,
+      dispatch->>'dispatchId', dispatch->>'eventId', dispatch->>'channel', 'pending',
+      dispatch->>'privacyClass', dispatch->'payload'
+      FROM clockgrove.events AS event
+     WHERE event.tenant_id = v_tenant AND event.command_id = v_command_id
+       AND event.event_id = dispatch->>'eventId';
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'dispatch does not reference this command event' USING ERRCODE = '23503';
+    END IF;
+  END LOOP;
+  IF p_failure_stage = 'after-dispatches' THEN
+    RAISE EXCEPTION 'injected failure after dispatches';
+  END IF;
+
+  -- Schedule mutations on the command's partition: occurrences that left the queue first, then the
+  -- new or changed ones, so the pending indexes never see two live entries for one ID or tuple.
+  IF v_schedules IS NOT NULL THEN
+    IF EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_schedules->'done') AS done(entry)
+       WHERE NOT EXISTS (
+         SELECT 1 FROM clockgrove.partition_schedules AS schedule
+          WHERE schedule.tenant_id = v_tenant AND schedule.timeline_id = v_timeline
+            AND schedule.partition_id = v_partition AND schedule.status = 'pending'
+            AND schedule.schedule_id = done.entry->>'scheduleId'
+            AND schedule.idempotency_key = done.entry->>'idempotencyKey'
+       )
+    ) THEN
+      RAISE EXCEPTION 'schedule mutation names no pending occurrence' USING ERRCODE = 'CG011';
+    END IF;
+    UPDATE clockgrove.partition_schedules AS schedule
+       SET status = 'done', completed_by_command_id = v_command_id,
+           updated_at = statement_timestamp()
+      FROM jsonb_array_elements(v_schedules->'done') AS done(entry)
+     WHERE schedule.tenant_id = v_tenant AND schedule.timeline_id = v_timeline
+       AND schedule.partition_id = v_partition AND schedule.status = 'pending'
+       AND schedule.schedule_id = done.entry->>'scheduleId'
+       AND schedule.idempotency_key = done.entry->>'idempotencyKey';
+    INSERT INTO clockgrove.partition_schedules AS schedule (
+      tenant_id, world_id, timeline_id, partition_id, space_id, schedule_id, idempotency_key,
+      owner_partition_id, due_at, priority, tie_break_key, kind, payload_version, catch_up_class,
+      supersedes, item, item_hash, status, scheduled_by_command_id
+    )
+    SELECT v_tenant, v_world, v_timeline, v_partition, v_space, put.item->>'scheduleId',
+      put.item->>'idempotencyKey', put.item->>'ownerPartitionId', (put.item->>'dueAt')::bigint,
+      (put.item->>'priority')::bigint, put.item->>'tieBreakKey', put.item->>'kind',
+      (put.item->>'payloadVersion')::integer, put.item->>'catchUpClass', put.item->>'supersedes',
+      put.item->'item', put.item->>'itemHash', 'pending', v_command_id
+      FROM jsonb_array_elements(v_schedules->'put') AS put(item)
+    ON CONFLICT (tenant_id, timeline_id, partition_id, schedule_id, idempotency_key) DO UPDATE
+       SET owner_partition_id = excluded.owner_partition_id, due_at = excluded.due_at,
+           priority = excluded.priority, tie_break_key = excluded.tie_break_key,
+           kind = excluded.kind, payload_version = excluded.payload_version,
+           catch_up_class = excluded.catch_up_class, supersedes = excluded.supersedes,
+           item = excluded.item, item_hash = excluded.item_hash, status = 'pending',
+           scheduled_by_command_id = excluded.scheduled_by_command_id,
+           completed_by_command_id = NULL, updated_at = statement_timestamp();
+  END IF;
+  IF p_failure_stage = 'after-schedules' THEN
+    RAISE EXCEPTION 'injected failure after schedules';
+  END IF;
+
+  -- The partition state, written against the revision begin_command locked, now covers the head,
+  -- with the continuation of an incomplete kernel result (or none).
+  IF v_state IS NOT NULL THEN
+    v_continuation := v_state->'continuation';
+    IF jsonb_typeof(v_state->'document') IS DISTINCT FROM 'array'
+       OR v_state->>'revision' IS NULL OR v_state->>'simulationTime' IS NULL
+       OR v_state->>'documentHash' IS NULL OR v_state->>'stateHash' IS NULL
+       OR (jsonb_typeof(v_continuation) IS DISTINCT FROM 'null'
+         AND jsonb_typeof(v_continuation) IS DISTINCT FROM 'object') THEN
+      RAISE EXCEPTION 'malformed partition state' USING ERRCODE = '22023';
+    END IF;
+    IF jsonb_typeof(v_continuation) = 'null' THEN
+      v_continuation := NULL;
+    END IF;
+    UPDATE clockgrove.partition_states AS state
+       SET revision = (v_state->>'revision')::bigint,
+           simulation_time = (v_state->>'simulationTime')::bigint,
+           document_version = 2,
+           document = v_state->'document',
+           document_hash = v_state->>'documentHash',
+           state_hash = v_state->>'stateHash',
+           continuation = v_continuation->'document',
+           continuation_hash = v_continuation->>'documentHash',
+           continuation_command_id = v_continuation->>'commandId',
+           covered_head_sequence = head.head_sequence,
+           updated_at = statement_timestamp()
+      FROM clockgrove.timeline_partitions AS head
+     WHERE state.tenant_id = v_tenant AND state.world_id = v_world
+       AND state.timeline_id = v_timeline AND state.partition_id = v_partition
+       AND state.space_id = v_space
+       AND state.revision = (v_open->>'basisRevision')::bigint
+       AND head.tenant_id = state.tenant_id AND head.timeline_id = state.timeline_id
+       AND head.partition_id = state.partition_id;
+    IF NOT FOUND THEN
+      SELECT state.revision INTO actual_revision FROM clockgrove.partition_states AS state
+       WHERE state.tenant_id = v_tenant AND state.timeline_id = v_timeline
+         AND state.partition_id = v_partition;
+      RAISE EXCEPTION 'partition revision conflict' USING ERRCODE = 'CG003',
+        DETAIL = (v_open->>'basisRevision') || ':' || coalesce(actual_revision::text, '0');
+    END IF;
+  END IF;
+  IF p_failure_stage = 'after-state' THEN RAISE EXCEPTION 'injected failure after state'; END IF;
+
+  -- Persist the complete stable response and the decision reference before the caller commits.
+  committed_result := jsonb_build_object(
+    'value', p_request->'stableResult', 'events', committed_events,
+    'projectionDelta', p_request->'projectionDelta'
+  );
+  UPDATE clockgrove.command_receipts AS receipt
+     SET status = 'committed',
+         canonical_event_ids = ARRAY(
+           SELECT event->>'eventId' FROM jsonb_array_elements(committed_events) AS event
+         ),
+         result = committed_result, authority_decision_id = v_decision_id,
+         committed_at = statement_timestamp()
+   WHERE receipt.tenant_id = v_tenant AND receipt.command_id = v_command_id;
+  IF p_failure_stage = 'before-commit' THEN RAISE EXCEPTION 'injected failure before commit'; END IF;
+  PERFORM set_config('app.journal_command', '', true);
+  RETURN committed_result;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.begin_command(p_command_bytes bytea, p_request jsonb, p_failure_stage text DEFAULT NULL::text) RETURNS jsonb
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+  v_tenant text := clockgrove.runtime_tenant_id();
+  v_command_id text := p_request->>'commandId';
+  v_request_hash text := 'sha256:' || encode(sha256(p_command_bytes), 'hex');
+  v_timeline text := p_request#>>'{target,timelineId}';
+  v_world text := p_request#>>'{target,worldId}';
+  v_primary_partition text := p_request#>>'{route,partitionId}';
+  v_primary_space text := p_request#>>'{route,spaceId}';
+  v_primary_stream text := p_request#>>'{route,streamId}';
+  v_attribution jsonb := p_request->'attribution';
+  v_decision jsonb := p_request->'authorityDecision';
+  v_decision_id text := p_request#>>'{authorityDecision,authorityDecisionId}';
+  v_outcome text := p_request#>>'{authorityDecision,outcome}';
+  v_aggregate boolean := coalesce((p_request->>'aggregate')::boolean, false);
+  v_partitions jsonb;
+  v_streams jsonb;
+  stored_receipt clockgrove.command_receipts%ROWTYPE;
+  stored_state clockgrove.partition_states%ROWTYPE;
+  actual_stream bigint;
+  actual_partition bigint;
+  actual_epoch integer;
+  actual_revision bigint;
+  content_hash text;
+  aggregate jsonb := NULL;
+  rejected_result jsonb;
+BEGIN
+  IF v_tenant IS NULL OR v_command_id IS NULL OR p_command_bytes IS NULL
+     OR v_timeline IS NULL OR v_world IS NULL
+     OR p_request#>>'{target,tenantId}' IS DISTINCT FROM v_tenant
+     OR jsonb_typeof(p_request->'events') IS DISTINCT FROM 'array'
+     OR jsonb_typeof(p_request->'dispatches') IS DISTINCT FROM 'array'
+     OR NOT p_request ? 'stableResult' OR NOT p_request ? 'projectionDelta'
+     OR jsonb_typeof(v_attribution) IS DISTINCT FROM 'object'
+     OR v_attribution->>'causalRootActionId' IS NULL
+     OR p_request->>'correlationId' IS NULL
+     OR jsonb_typeof(p_request->'expected') IS DISTINCT FROM 'object'
+     OR (p_request ? 'aggregate' AND jsonb_typeof(p_request->'aggregate') IS DISTINCT FROM 'boolean') THEN
+    RAISE EXCEPTION 'malformed journal request' USING ERRCODE = '22023';
+  END IF;
+  IF jsonb_typeof(v_decision) IS DISTINCT FROM 'object'
+     OR v_decision->'version' IS DISTINCT FROM '1'::jsonb
+     OR v_decision_id IS NULL
+     OR v_outcome IS NULL OR v_outcome NOT IN ('allow', 'deny')
+     OR v_decision->>'tenantId' IS DISTINCT FROM v_tenant
+     OR v_decision->>'worldId' IS DISTINCT FROM v_world
+     OR v_decision->>'timelineId' IS DISTINCT FROM v_timeline
+     OR v_decision->>'commandId' IS DISTINCT FROM v_command_id
+     OR v_decision->'attribution' IS DISTINCT FROM v_attribution
+     OR v_decision->>'actionId' IS DISTINCT FROM v_attribution->>'causalRootActionId'
+     OR jsonb_typeof(v_decision->'inputs') IS DISTINCT FROM 'object'
+     OR (v_outcome = 'deny') <> (jsonb_typeof(v_decision->'reasonCode') = 'string') THEN
+    RAISE EXCEPTION 'malformed authority decision' USING ERRCODE = '22023';
+  END IF;
+  IF v_outcome = 'allow' AND (
+       v_primary_partition IS NULL OR v_primary_space IS NULL OR v_primary_stream IS NULL
+     ) OR v_outcome = 'deny' AND (
+       jsonb_array_length(p_request->'events') <> 0
+       OR jsonb_array_length(p_request->'dispatches') <> 0
+     ) THEN
+    RAISE EXCEPTION 'malformed journal request' USING ERRCODE = '22023';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM jsonb_array_elements(p_request->'events') AS proposed(event)
+     WHERE proposed.event#>>'{attribution,authorityDecisionId}' IS DISTINCT FROM v_decision_id
+  ) THEN
+    RAISE EXCEPTION 'event draft seals another authority decision' USING ERRCODE = 'CG007';
+  END IF;
+  IF p_failure_stage IS NOT NULL AND p_failure_stage NOT IN (
+    'after-receipt', 'after-head-locks', 'after-events', 'after-dispatches', 'after-state',
+    'before-commit'
+  ) THEN
+    RAISE EXCEPTION 'unknown journal failure stage' USING ERRCODE = '22023';
+  END IF;
+  IF nullif(current_setting('app.journal_command', true), '') IS NOT NULL THEN
+    RAISE EXCEPTION 'a journal command is already open in this transaction' USING ERRCODE = '22023';
+  END IF;
+  -- The target world and timeline must belong to the authorized tenant. Row-level security hides
+  -- every other tenant's timelines, so a foreign or unknown scope writes nothing.
+  IF NOT EXISTS (
+    SELECT 1 FROM clockgrove.timelines AS timeline
+     WHERE timeline.tenant_id = v_tenant AND timeline.world_id = v_world
+       AND timeline.timeline_id = v_timeline
+  ) THEN
+    RAISE EXCEPTION 'journal route not found' USING ERRCODE = 'CG005';
+  END IF;
+
+  -- Create/wait for and lock the receipt; compare exact bytes. A decided command returns its stored
+  -- outcome without recording another decision.
+  INSERT INTO clockgrove.command_receipts (
+    tenant_id, command_id, request_hash, command_bytes, target_address, status, provenance,
+    attribution, action_id, correlation_id, causation_id, expected, routed_space_id
+  ) VALUES (
+    v_tenant, v_command_id, v_request_hash, p_command_bytes, p_request->'target', 'pending',
+    'attributed', v_attribution, v_attribution->>'causalRootActionId',
+    p_request->>'correlationId', p_request->>'causationId', p_request->'expected', v_primary_space
+  ) ON CONFLICT ON CONSTRAINT command_receipts_pkey DO NOTHING;
+  SELECT * INTO STRICT stored_receipt
+    FROM clockgrove.command_receipts AS receipt
+   WHERE receipt.tenant_id = v_tenant AND receipt.command_id = v_command_id
+   FOR UPDATE;
+  IF stored_receipt.command_bytes IS DISTINCT FROM p_command_bytes
+     OR stored_receipt.request_hash IS DISTINCT FROM v_request_hash THEN
+    RAISE EXCEPTION 'command ID reused with different bytes' USING ERRCODE = 'CG001';
+  END IF;
+  IF stored_receipt.status IN ('committed', 'rejected') THEN
+    RETURN jsonb_build_object('status', 'decided', 'result', stored_receipt.result);
+  END IF;
+  IF stored_receipt.status = 'failed' THEN
+    RAISE EXCEPTION 'command receipt failed' USING ERRCODE = 'CG008';
+  END IF;
+  IF p_failure_stage = 'after-receipt' THEN
+    RAISE EXCEPTION 'injected failure after receipt';
+  END IF;
+
+  INSERT INTO clockgrove.authority_decisions (
+    tenant_id, authority_decision_id, command_id, outcome, world_id, timeline_id, action_id,
+    attribution, inputs, reason_code
+  ) VALUES (
+    v_tenant, v_decision_id, v_command_id, v_outcome, v_world, v_timeline,
+    v_attribution->>'causalRootActionId', v_attribution, v_decision->'inputs',
+    v_decision->>'reasonCode'
+  );
+
+  IF v_outcome = 'deny' THEN
+    -- A denial appends no events or dispatches and changes no heads or state.
+    rejected_result := jsonb_build_object(
+      'value', p_request->'stableResult', 'events', '[]'::jsonb,
+      'projectionDelta', p_request->'projectionDelta', 'outcome', 'rejected'
+    );
+    UPDATE clockgrove.command_receipts AS receipt
+       SET status = 'rejected', result = rejected_result,
+           authority_decision_id = v_decision_id, committed_at = statement_timestamp()
+     WHERE receipt.tenant_id = v_tenant AND receipt.command_id = v_command_id;
+    IF p_failure_stage = 'before-commit' THEN
+      RAISE EXCEPTION 'injected failure before commit';
+    END IF;
+    RETURN jsonb_build_object('status', 'decided', 'result', rejected_result);
+  END IF;
+
+  -- The lock set: the primary route plus every draft known now. Partition heads, then stream heads,
+  -- each in stable lexical order. `append_command` writes only inside this set.
+  SELECT coalesce(jsonb_agg(key ORDER BY key), '[]'::jsonb) INTO v_partitions FROM (
+    SELECT v_primary_partition AS key UNION
+    SELECT event->>'partitionId' FROM jsonb_array_elements(p_request->'events') AS event
+  ) AS keys;
+  SELECT coalesce(jsonb_agg(key ORDER BY key), '[]'::jsonb) INTO v_streams FROM (
+    SELECT v_primary_stream AS key UNION
+    SELECT event->>'streamId' FROM jsonb_array_elements(p_request->'events') AS event
+  ) AS keys;
+  PERFORM 1 FROM clockgrove.timeline_partitions AS head
+   WHERE head.tenant_id = v_tenant AND head.timeline_id = v_timeline
+     AND head.partition_id IN (SELECT jsonb_array_elements_text(v_partitions))
+   ORDER BY head.tenant_id, head.timeline_id, head.partition_id FOR UPDATE;
+  PERFORM 1 FROM clockgrove.streams AS head
+   WHERE head.tenant_id = v_tenant AND head.timeline_id = v_timeline
+     AND head.stream_id IN (SELECT jsonb_array_elements_text(v_streams))
+   ORDER BY head.tenant_id, head.timeline_id, head.stream_id FOR UPDATE;
+  SELECT stream_head.current_sequence, partition_head.head_sequence, partition_head.routing_epoch
+    INTO actual_stream, actual_partition, actual_epoch
+    FROM clockgrove.streams AS stream_head
+    JOIN clockgrove.timeline_partitions AS partition_head
+      ON partition_head.tenant_id = stream_head.tenant_id
+     AND partition_head.timeline_id = stream_head.timeline_id
+     AND partition_head.partition_id = stream_head.partition_id
+     AND partition_head.space_id = stream_head.space_id
+   WHERE stream_head.tenant_id = v_tenant AND stream_head.world_id = v_world
+     AND stream_head.timeline_id = v_timeline AND stream_head.partition_id = v_primary_partition
+     AND stream_head.space_id = v_primary_space AND stream_head.stream_id = v_primary_stream;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'journal route not found' USING ERRCODE = 'CG005';
+  END IF;
+
+  -- A world command also locks its partition's state; that row exists only once the world is live.
+  actual_revision := actual_partition;
+  IF v_aggregate THEN
+    SELECT * INTO stored_state
+      FROM clockgrove.partition_states AS state
+     WHERE state.tenant_id = v_tenant AND state.world_id = v_world
+       AND state.timeline_id = v_timeline AND state.partition_id = v_primary_partition
+       AND state.space_id = v_primary_space
+     FOR UPDATE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'partition state not found' USING ERRCODE = 'CG005';
+    END IF;
+    actual_revision := stored_state.revision;
+    SELECT installation.content_hash INTO content_hash
+      FROM clockgrove_birth.pack_installations AS installation
+     WHERE installation.tenant_id = v_tenant AND installation.world_id = v_world;
+    aggregate := jsonb_build_object(
+      'revision', stored_state.revision::text,
+      'coveredHeadSequence', stored_state.covered_head_sequence::text,
+      'simulationTime', stored_state.simulation_time::text,
+      'documentVersion', stored_state.document_version,
+      'document', stored_state.document,
+      'documentHash', stored_state.document_hash,
+      'stateHash', stored_state.state_hash,
+      'packContentHash', content_hash
+    );
+  END IF;
+  IF p_failure_stage = 'after-head-locks' THEN
+    RAISE EXCEPTION 'injected failure after head locks';
+  END IF;
+
+  -- Expected values apply to the command's primary route. The partition revision a client sees is
+  -- the kernel revision for a world command and the journal head otherwise.
+  IF p_request#>'{expected,streamSequence}' IS NOT NULL
+     AND (p_request#>>'{expected,streamSequence}')::bigint IS DISTINCT FROM actual_stream THEN
+    RAISE EXCEPTION 'stream revision conflict' USING ERRCODE = 'CG002',
+      DETAIL = (p_request#>>'{expected,streamSequence}') || ':' || actual_stream;
+  END IF;
+  IF p_request#>'{expected,partitionRevision}' IS NOT NULL
+     AND (p_request#>>'{expected,partitionRevision}')::bigint IS DISTINCT FROM actual_revision THEN
+    RAISE EXCEPTION 'partition revision conflict' USING ERRCODE = 'CG003',
+      DETAIL = (p_request#>>'{expected,partitionRevision}') || ':' || actual_revision;
+  END IF;
+  IF p_request#>'{expected,routingEpoch}' IS NOT NULL
+     AND (p_request#>>'{expected,routingEpoch}')::integer IS DISTINCT FROM actual_epoch THEN
+    RAISE EXCEPTION 'routing epoch conflict' USING ERRCODE = 'CG004',
+      DETAIL = (p_request#>>'{expected,routingEpoch}') || ':' || actual_epoch;
+  END IF;
+
+  PERFORM set_config('app.journal_command', jsonb_build_object(
+    'tenantId', v_tenant, 'commandId', v_command_id, 'worldId', v_world,
+    'timelineId', v_timeline, 'authorityDecisionId', v_decision_id,
+    'route', p_request->'route', 'partitions', v_partitions, 'streams', v_streams,
+    'basisRevision', CASE WHEN v_aggregate THEN to_jsonb(stored_state.revision::text) ELSE NULL END
+  )::text, true);
+  RETURN jsonb_build_object('status', 'begun', 'aggregate', aggregate);
+END;
+$$;
+
+CREATE FUNCTION clockgrove.claim_dispatches(claim_channel text, claim_limit integer, claim_owner text, lease_ms integer) RETURNS TABLE(tenant_id text, world_id text, timeline_id text, dispatch_id text, event_id text, channel text, attempt integer, privacy_class text, payload jsonb, correlation_id text, backlog_age_ms bigint)
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  WITH due AS (
+    SELECT candidate.tenant_id, candidate.dispatch_id, candidate.next_attempt_at
+    FROM clockgrove.event_dispatches AS candidate
+    WHERE candidate.tenant_id = clockgrove.runtime_tenant_id()
+      AND candidate.channel = claim_channel
+      AND candidate.status IN ('pending', 'leased')
+      AND candidate.next_attempt_at <= statement_timestamp()
+      AND clockgrove.runtime_can_access(candidate.tenant_id, candidate.privacy_class)
+      AND NOT EXISTS (
+        SELECT 1 FROM clockgrove.tenant_principals AS principal
+         WHERE principal.tenant_id = candidate.tenant_id
+           AND principal.principal_id = clockgrove.runtime_principal_id()
+           AND principal.system_world_id IS NOT NULL
+           AND principal.system_world_id <> candidate.world_id
+      )
+    ORDER BY candidate.next_attempt_at, candidate.dispatch_id
+    LIMIT greatest(claim_limit, 0)
+    FOR UPDATE SKIP LOCKED
+  ),
+  claimed AS (
+    UPDATE clockgrove.event_dispatches AS dispatch
+       SET status = 'leased',
+           attempts = dispatch.attempts + 1,
+           lease_owner = claim_owner,
+           next_attempt_at = statement_timestamp()
+             + make_interval(secs => greatest(lease_ms, 0) / 1000.0)
+      FROM due
+     WHERE dispatch.tenant_id = due.tenant_id AND dispatch.dispatch_id = due.dispatch_id
+    RETURNING dispatch.tenant_id, dispatch.world_id, dispatch.timeline_id, dispatch.dispatch_id,
+      dispatch.event_id, dispatch.channel, dispatch.attempts, dispatch.privacy_class,
+      dispatch.payload, due.next_attempt_at AS due_at, dispatch.created_at
+  )
+  SELECT claimed.tenant_id, claimed.world_id, claimed.timeline_id, claimed.dispatch_id,
+    claimed.event_id, claimed.channel, claimed.attempts, claimed.privacy_class, claimed.payload,
+    event.correlation_id,
+    floor(extract(epoch FROM statement_timestamp() - claimed.created_at) * 1000)::bigint
+  FROM claimed
+  JOIN clockgrove.events AS event
+    ON event.tenant_id = claimed.tenant_id AND event.event_id = claimed.event_id
+  ORDER BY claimed.due_at, claimed.dispatch_id;
+$$;
+
+CREATE FUNCTION clockgrove.execute_journal(p_command_bytes bytea, p_request jsonb, p_failure_stage text DEFAULT NULL::text) RETURNS jsonb
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+  begun jsonb;
+BEGIN
+  IF p_request ? 'aggregate' THEN
+    RAISE EXCEPTION 'malformed journal request' USING ERRCODE = '22023';
+  END IF;
+  begun := clockgrove.begin_command(p_command_bytes, p_request, p_failure_stage);
+  IF begun->>'status' = 'decided' THEN
+    RETURN begun->'result';
+  END IF;
+  RETURN clockgrove.append_command(
+    p_request || jsonb_build_object('outcome', 'committed'), p_failure_stage
+  );
+END;
+$$;
+
+CREATE FUNCTION clockgrove.guard_command_receipt() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'command receipts are immutable' USING ERRCODE = 'CG006';
+  END IF;
+  IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+    OR NEW.command_id IS DISTINCT FROM OLD.command_id
+    OR NEW.request_hash IS DISTINCT FROM OLD.request_hash
+    OR NEW.command_bytes IS DISTINCT FROM OLD.command_bytes
+    OR NEW.target_address IS DISTINCT FROM OLD.target_address
+    OR NEW.routed_space_id IS DISTINCT FROM OLD.routed_space_id
+    OR NEW.provenance IS DISTINCT FROM OLD.provenance
+    OR NEW.attribution IS DISTINCT FROM OLD.attribution
+    OR NEW.action_id IS DISTINCT FROM OLD.action_id
+    OR NEW.correlation_id IS DISTINCT FROM OLD.correlation_id
+    OR NEW.causation_id IS DISTINCT FROM OLD.causation_id
+    OR NEW.expected IS DISTINCT FROM OLD.expected
+    OR NEW.created_at IS DISTINCT FROM OLD.created_at
+    OR (OLD.authority_decision_id IS NOT NULL
+      AND NEW.authority_decision_id IS DISTINCT FROM OLD.authority_decision_id) THEN
+    RAISE EXCEPTION 'command receipt identity is immutable' USING ERRCODE = 'CG006';
+  END IF;
+  IF OLD.status <> 'pending' THEN
+    RAISE EXCEPTION 'command receipt is terminal' USING ERRCODE = 'CG006';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.guard_dispatch_consumption() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF TG_OP = 'INSERT' AND NEW.consumed_at IS NOT NULL THEN
+    RAISE EXCEPTION 'consumption requires canonical verification' USING ERRCODE = '42501';
+  END IF;
+  IF TG_OP = 'UPDATE' AND OLD.consumed_at IS NOT NULL AND
+     (NEW.consumed_at IS DISTINCT FROM OLD.consumed_at OR
+      NEW.consumed_principal_id IS DISTINCT FROM OLD.consumed_principal_id) THEN
+    RAISE EXCEPTION 'consumption disposition is immutable' USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.guard_timeline_fork() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NEW.parent_timeline_id IS DISTINCT FROM OLD.parent_timeline_id
+    OR (OLD.parent_timeline_id IS NOT NULL AND NEW.kind IS DISTINCT FROM OLD.kind) THEN
+    RAISE EXCEPTION 'timeline parent and fork kind are immutable' USING ERRCODE = 'CG006';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.limit_branches() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND OLD.kind = 'branch' AND OLD.state <> 'archived' THEN
+    RETURN NEW;
+  END IF;
+  PERFORM pg_advisory_xact_lock(
+    hashtextextended('clockgrove.branch-limit:' || NEW.tenant_id || '/' || NEW.world_id, 0)
+  );
+  IF (SELECT count(*) FROM clockgrove.timelines AS timeline
+       WHERE timeline.tenant_id = NEW.tenant_id AND timeline.world_id = NEW.world_id
+         AND timeline.timeline_id <> NEW.timeline_id
+         AND timeline.kind = 'branch' AND timeline.state <> 'archived') >= 8 THEN
+    RAISE EXCEPTION 'branch_limit' USING ERRCODE = 'CG026';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.preserve_command_request() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NEW.request_hash IS DISTINCT FROM OLD.request_hash
+     OR NEW.command_bytes IS DISTINCT FROM OLD.command_bytes
+     OR NEW.target_address IS DISTINCT FROM OLD.target_address THEN
+    RAISE EXCEPTION 'command request identity is immutable';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.reject_journal_mutation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  RAISE EXCEPTION '% rows are immutable', TG_TABLE_NAME USING ERRCODE = 'CG006';
+END;
+$$;
+
+CREATE FUNCTION clockgrove.require_fork_manifest() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM clockgrove.fork_manifests AS manifest
+     WHERE manifest.tenant_id = NEW.tenant_id AND manifest.branch_timeline_id = NEW.timeline_id
+  ) THEN
+    RAISE EXCEPTION 'branch timeline % has no fork manifest', NEW.timeline_id USING ERRCODE = 'CG027';
+  END IF;
+  RETURN NULL;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.settle_dispatch(settle_dispatch_id text, settle_attempt integer, settle_outcome text, settle_error_class text, retry_after_ms integer) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  settled integer;
+BEGIN
+  IF settle_outcome IS NULL OR settle_outcome NOT IN ('delivered', 'retry', 'failed')
+     OR (settle_outcome = 'delivered') <> (settle_error_class IS NULL)
+     OR settle_error_class NOT IN ('retryable', 'permanent')
+     OR (settle_outcome = 'retry') <> (retry_after_ms IS NOT NULL)
+     OR retry_after_ms < 0 THEN
+    RAISE EXCEPTION 'invalid dispatch settlement' USING ERRCODE = '22023';
+  END IF;
+  UPDATE clockgrove.event_dispatches AS dispatch
+     SET status = CASE settle_outcome WHEN 'retry' THEN 'pending' ELSE settle_outcome END,
+         lease_owner = CASE settle_outcome WHEN 'retry' THEN NULL ELSE dispatch.lease_owner END,
+         last_error_class = coalesce(settle_error_class, dispatch.last_error_class),
+         next_attempt_at = CASE settle_outcome
+           WHEN 'retry' THEN statement_timestamp() + make_interval(secs => retry_after_ms / 1000.0)
+           ELSE dispatch.next_attempt_at
+         END,
+         settled_at = CASE settle_outcome WHEN 'retry' THEN NULL ELSE statement_timestamp() END
+   WHERE dispatch.tenant_id = clockgrove.runtime_tenant_id()
+     AND dispatch.dispatch_id = settle_dispatch_id
+     AND dispatch.status = 'leased'
+     AND dispatch.attempts = settle_attempt
+     AND clockgrove.runtime_can_access(dispatch.tenant_id, dispatch.privacy_class)
+      AND NOT EXISTS (
+        SELECT 1 FROM clockgrove.tenant_principals AS principal
+         WHERE principal.tenant_id = dispatch.tenant_id
+           AND principal.principal_id = clockgrove.runtime_principal_id()
+           AND principal.system_world_id IS NOT NULL
+           AND principal.system_world_id <> dispatch.world_id
+      );
+  GET DIAGNOSTICS settled = ROW_COUNT;
+  RETURN settled = 1;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.stamp_event_transaction() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  NEW.transaction_id := pg_current_xact_id();
+  RETURN NEW;
+END;
+$$;
+
+CREATE TABLE clockgrove.command_receipts (
+    tenant_id text NOT NULL,
+    command_id text NOT NULL,
+    request_hash text NOT NULL,
+    command_bytes bytea NOT NULL,
+    target_address jsonb NOT NULL,
+    status text NOT NULL,
+    canonical_event_ids text[] DEFAULT '{}'::text[] NOT NULL,
+    result jsonb,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    committed_at timestamp with time zone,
+    provenance text NOT NULL,
+    attribution jsonb,
+    action_id text,
+    correlation_id text,
+    causation_id text,
+    expected jsonb,
+    authority_decision_id text,
+    failed_at timestamp with time zone,
+    routed_space_id text,
+    CONSTRAINT command_receipts_committed_at_shape CHECK (((status = ANY (ARRAY['committed'::text, 'rejected'::text])) = (committed_at IS NOT NULL))),
+    CONSTRAINT command_receipts_failed_at_shape CHECK (((status = 'failed'::text) = (failed_at IS NOT NULL))),
+    CONSTRAINT command_receipts_provenance_check CHECK ((provenance = ANY (ARRAY['attributed'::text, 'legacy-wave0'::text]))),
+    CONSTRAINT command_receipts_provenance_shape CHECK ((((provenance = 'legacy-wave0'::text) AND (attribution IS NULL) AND (action_id IS NULL) AND (authority_decision_id IS NULL)) OR ((provenance = 'attributed'::text) AND (jsonb_typeof(attribution) = 'object'::text) AND (action_id IS NOT NULL) AND (action_id = (attribution ->> 'causalRootActionId'::text)) AND (correlation_id IS NOT NULL) AND (jsonb_typeof(expected) = 'object'::text) AND ((status = 'pending'::text) = (authority_decision_id IS NULL))))),
+    CONSTRAINT command_receipts_routed_space_id_check CHECK (((octet_length(routed_space_id) >= 1) AND (octet_length(routed_space_id) <= 1024))),
+    CONSTRAINT command_receipts_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'committed'::text, 'rejected'::text, 'failed'::text])))
+);
+
+ALTER TABLE ONLY clockgrove.command_receipts FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.event_dispatches (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    partition_id text NOT NULL,
+    space_id text NOT NULL,
+    dispatch_id text NOT NULL,
+    event_id text NOT NULL,
+    channel text NOT NULL,
+    status text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_attempt_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    privacy_class text NOT NULL,
+    payload jsonb NOT NULL,
+    lease_owner text,
+    last_error_class text,
+    settled_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    consumed_at timestamp with time zone,
+    consumed_principal_id text,
+    dead_letter_class text,
+    dead_lettered_at timestamp with time zone,
+    CONSTRAINT event_dispatches_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT event_dispatches_channel_check CHECK ((channel = ANY (ARRAY['world-reactions'::text, 'cognitive-indexing'::text, 'external-effects'::text]))),
+    CONSTRAINT event_dispatches_consumption_complete CHECK (((consumed_at IS NULL) = (consumed_principal_id IS NULL))),
+    CONSTRAINT event_dispatches_dead_letter_class_check CHECK ((dead_letter_class = ANY (ARRAY['malformed'::text, 'inconsistent'::text, 'transient'::text, 'internal'::text]))),
+    CONSTRAINT event_dispatches_dead_letter_complete CHECK (((dead_letter_class IS NULL) = (dead_lettered_at IS NULL))),
+    CONSTRAINT event_dispatches_last_error_class_check CHECK ((last_error_class = ANY (ARRAY['retryable'::text, 'permanent'::text]))),
+    CONSTRAINT event_dispatches_lease_owner_check CHECK ((lease_owner <> ''::text)),
+    CONSTRAINT event_dispatches_leased_owner_check CHECK (((status <> 'leased'::text) OR (lease_owner IS NOT NULL))),
+    CONSTRAINT event_dispatches_privacy_class_check CHECK ((privacy_class = ANY (ARRAY['public_scene'::text, 'private_cognition'::text, 'conversation'::text, 'credential'::text, 'operator_evidence'::text]))),
+    CONSTRAINT event_dispatches_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'leased'::text, 'delivered'::text, 'failed'::text]))),
+    CONSTRAINT event_dispatches_terminal_settled_check CHECK (((status = ANY (ARRAY['delivered'::text, 'failed'::text])) = (settled_at IS NOT NULL)))
+);
+
+ALTER TABLE ONLY clockgrove.event_dispatches FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.events (
+    event_id text NOT NULL,
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    partition_id text NOT NULL,
+    space_id text NOT NULL,
+    stream_id text NOT NULL,
+    stream_sequence bigint NOT NULL,
+    partition_sequence bigint NOT NULL,
+    journal_position bigint NOT NULL,
+    event_type text NOT NULL,
+    schema_version integer NOT NULL,
+    simulation_time bigint NOT NULL,
+    recorded_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    command_id text NOT NULL,
+    correlation_id text NOT NULL,
+    causation_id text,
+    principal_id text,
+    actor_id text,
+    object_id text,
+    privacy_class text NOT NULL,
+    payload_hash text NOT NULL,
+    attribution jsonb NOT NULL,
+    actor_address jsonb,
+    policy_versions jsonb NOT NULL,
+    payload jsonb NOT NULL,
+    event_bytes bytea NOT NULL,
+    transaction_id xid8 DEFAULT '0'::xid8 NOT NULL,
+    CONSTRAINT events_partition_sequence_check CHECK ((partition_sequence > 0)),
+    CONSTRAINT events_privacy_class_check CHECK ((privacy_class = ANY (ARRAY['public_scene'::text, 'private_cognition'::text, 'conversation'::text, 'credential'::text, 'operator_evidence'::text]))),
+    CONSTRAINT events_schema_version_check CHECK ((schema_version > 0)),
+    CONSTRAINT events_stream_sequence_check CHECK ((stream_sequence > 0)),
+    CONSTRAINT events_transaction_not_ahead CHECK ((transaction_id <= pg_current_xact_id()))
+);
+
+ALTER TABLE ONLY clockgrove.events FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.events ALTER COLUMN journal_position ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME clockgrove.events_journal_position_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+CREATE TABLE clockgrove.fork_manifests (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    parent_timeline_id text NOT NULL,
+    branch_timeline_id text NOT NULL,
+    fork_request_id text NOT NULL,
+    command_id text NOT NULL,
+    schema_version integer NOT NULL,
+    manifest jsonb NOT NULL,
+    manifest_hash text NOT NULL,
+    barrier_pause_ms integer NOT NULL,
+    barrier_snapshot pg_snapshot NOT NULL,
+    privacy_class text DEFAULT 'private_cognition'::text NOT NULL,
+    principal_id text NOT NULL,
+    authority_decision_id text NOT NULL,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT fork_manifests_barrier_pause_ms_check CHECK ((barrier_pause_ms >= 0)),
+    CONSTRAINT fork_manifests_check CHECK ((command_id = ('trusted:fork:'::text || fork_request_id))),
+    CONSTRAINT fork_manifests_fork_request_id_check CHECK (((octet_length(fork_request_id) >= 1) AND (octet_length(fork_request_id) <= 1024))),
+    CONSTRAINT fork_manifests_manifest_check CHECK ((jsonb_typeof(manifest) = 'object'::text)),
+    CONSTRAINT fork_manifests_manifest_hash_check CHECK ((manifest_hash ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT fork_manifests_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
+    CONSTRAINT fork_manifests_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text)),
+    CONSTRAINT fork_manifests_schema_version_check CHECK ((schema_version = 1))
+);
+
+ALTER TABLE ONLY clockgrove.fork_manifests FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.streams (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    partition_id text NOT NULL,
+    space_id text NOT NULL,
+    stream_id text NOT NULL,
+    current_sequence bigint DEFAULT 0 NOT NULL,
+    snapshot_sequence bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT streams_check CHECK (((snapshot_sequence >= 0) AND (snapshot_sequence <= current_sequence))),
+    CONSTRAINT streams_current_sequence_check CHECK ((current_sequence >= 0))
+);
+
+ALTER TABLE ONLY clockgrove.streams FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE ONLY clockgrove.command_receipts
+    ADD CONSTRAINT command_receipts_pkey PRIMARY KEY (tenant_id, command_id);
+
+ALTER TABLE ONLY clockgrove.event_dispatches
+    ADD CONSTRAINT event_dispatches_pkey PRIMARY KEY (tenant_id, dispatch_id);
+
+ALTER TABLE ONLY clockgrove.event_dispatches
+    ADD CONSTRAINT event_dispatches_tenant_id_event_id_channel_key UNIQUE (tenant_id, event_id, channel);
+
+ALTER TABLE ONLY clockgrove.events
+    ADD CONSTRAINT events_journal_position_key UNIQUE (journal_position);
+
+ALTER TABLE ONLY clockgrove.events
+    ADD CONSTRAINT events_pkey PRIMARY KEY (tenant_id, event_id);
+
+ALTER TABLE ONLY clockgrove.events
+    ADD CONSTRAINT events_tenant_id_timeline_id_partition_id_partition_sequenc_key UNIQUE (tenant_id, timeline_id, partition_id, partition_sequence);
+
+ALTER TABLE ONLY clockgrove.events
+    ADD CONSTRAINT events_tenant_id_timeline_id_stream_id_stream_sequence_key UNIQUE (tenant_id, timeline_id, stream_id, stream_sequence);
+
+ALTER TABLE ONLY clockgrove.fork_manifests
+    ADD CONSTRAINT fork_manifests_pkey PRIMARY KEY (tenant_id, branch_timeline_id);
+
+ALTER TABLE ONLY clockgrove.fork_manifests
+    ADD CONSTRAINT fork_manifests_tenant_id_command_id_key UNIQUE (tenant_id, command_id);
+
+ALTER TABLE ONLY clockgrove.fork_manifests
+    ADD CONSTRAINT fork_manifests_tenant_id_fork_request_id_key UNIQUE (tenant_id, fork_request_id);
+
+ALTER TABLE ONLY clockgrove.streams
+    ADD CONSTRAINT streams_pkey PRIMARY KEY (tenant_id, timeline_id, stream_id);
+
+ALTER TABLE ONLY clockgrove.streams
+    ADD CONSTRAINT streams_tenant_id_world_id_timeline_id_partition_id_space_i_key UNIQUE (tenant_id, world_id, timeline_id, partition_id, space_id, stream_id);
+
+CREATE INDEX event_dispatches_pending_idx ON clockgrove.event_dispatches USING btree (channel, status, next_attempt_at);
+
+CREATE INDEX event_dispatches_unconsumed_world_reactions ON clockgrove.event_dispatches USING btree (tenant_id, world_id, timeline_id, space_id, created_at) WHERE ((channel = 'world-reactions'::text) AND (consumed_at IS NULL));
+
+CREATE INDEX events_actor_simulation_time_idx ON clockgrove.events USING btree (tenant_id, timeline_id, actor_id, simulation_time) WHERE (actor_id IS NOT NULL);
+
+CREATE INDEX events_append_lookup_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, journal_position);
+
+CREATE INDEX events_birth_receipt_lookup ON clockgrove.events USING btree (tenant_id, world_id, command_id) WHERE (event_type = ANY (ARRAY['WorldGenesisCreated'::text, 'WorldSeedCommandApplied'::text, 'WorldProjectionVerified'::text, 'WorldReady'::text]));
+
+CREATE INDEX events_causation_idx ON clockgrove.events USING btree (tenant_id, causation_id) WHERE (causation_id IS NOT NULL);
+
+CREATE INDEX events_clock_policy_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, partition_sequence) WHERE (event_type = 'ClockPolicyChanged'::text);
+
+CREATE INDEX events_command_idx ON clockgrove.events USING btree (tenant_id, command_id);
+
+CREATE INDEX events_commit_order_idx ON clockgrove.events USING btree (tenant_id, world_id, timeline_id, transaction_id, journal_position);
+
+CREATE INDEX events_correlation_idx ON clockgrove.events USING btree (tenant_id, correlation_id);
+
+CREATE INDEX events_object_simulation_time_idx ON clockgrove.events USING btree (tenant_id, timeline_id, object_id, simulation_time) WHERE (object_id IS NOT NULL);
+
+CREATE INDEX events_privacy_idx ON clockgrove.events USING btree (tenant_id, privacy_class, recorded_at);
+
+CREATE INDEX events_recorded_at_idx ON clockgrove.events USING btree (tenant_id, recorded_at);
+
+CREATE TRIGGER authority_decisions_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.authority_decisions FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER authority_decisions_immutable_truncate BEFORE TRUNCATE ON clockgrove.authority_decisions FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER command_receipts_guard_transition BEFORE DELETE OR UPDATE ON clockgrove.command_receipts FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_command_receipt();
+
+CREATE TRIGGER command_receipts_immutable_request BEFORE UPDATE ON clockgrove.command_receipts FOR EACH ROW EXECUTE FUNCTION clockgrove.preserve_command_request();
+
+CREATE TRIGGER command_receipts_immutable_truncate BEFORE TRUNCATE ON clockgrove.command_receipts FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER event_dispatches_consumption_guard BEFORE INSERT OR UPDATE ON clockgrove.event_dispatches FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_dispatch_consumption();
+
+CREATE TRIGGER events_transaction_stamp BEFORE INSERT ON clockgrove.events FOR EACH ROW EXECUTE FUNCTION clockgrove.stamp_event_transaction();
+
+CREATE TRIGGER fork_manifests_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.fork_manifests FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER fork_manifests_no_truncate BEFORE TRUNCATE ON clockgrove.fork_manifests FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER inspector_accesses_immutable_rows BEFORE UPDATE ON clockgrove.inspector_accesses FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER inspector_accesses_immutable_truncate BEFORE TRUNCATE ON clockgrove.inspector_accesses FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER runtime_operator_actions_immutable_rows BEFORE UPDATE ON clockgrove.runtime_operator_actions FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER runtime_operator_actions_immutable_truncate BEFORE TRUNCATE ON clockgrove.runtime_operator_actions FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER timelines_branch_limit BEFORE INSERT OR UPDATE OF kind, state ON clockgrove.timelines FOR EACH ROW WHEN (((new.kind = 'branch'::text) AND (new.state <> 'archived'::text))) EXECUTE FUNCTION clockgrove.limit_branches();
+
+CREATE CONSTRAINT TRIGGER timelines_fork_manifest_required AFTER INSERT ON clockgrove.timelines DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (((new.kind = 'branch'::text) AND (new.parent_timeline_id IS NOT NULL))) EXECUTE FUNCTION clockgrove.require_fork_manifest();
+
+CREATE TRIGGER timelines_guard_fork BEFORE UPDATE ON clockgrove.timelines FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_timeline_fork();
+
+CREATE TRIGGER world_modes_no_delete BEFORE DELETE ON clockgrove.world_modes FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER world_modes_no_truncate BEFORE TRUNCATE ON clockgrove.world_modes FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+ALTER TABLE ONLY clockgrove.authority_decisions
+    ADD CONSTRAINT authority_decisions_tenant_id_command_id_fkey FOREIGN KEY (tenant_id, command_id) REFERENCES clockgrove.command_receipts(tenant_id, command_id);
+
+ALTER TABLE ONLY clockgrove.command_receipts
+    ADD CONSTRAINT command_receipts_authority_decision_fkey FOREIGN KEY (tenant_id, authority_decision_id, command_id) REFERENCES clockgrove.authority_decisions(tenant_id, authority_decision_id, command_id);
+
+ALTER TABLE ONLY clockgrove.command_receipts
+    ADD CONSTRAINT command_receipts_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES clockgrove.tenants(tenant_id);
+
+ALTER TABLE ONLY clockgrove.event_dispatches
+    ADD CONSTRAINT event_dispatches_consumption_principal FOREIGN KEY (tenant_id, consumed_principal_id) REFERENCES clockgrove.tenant_principals(tenant_id, principal_id);
+
+ALTER TABLE ONLY clockgrove.event_dispatches
+    ADD CONSTRAINT event_dispatches_tenant_id_event_id_fkey FOREIGN KEY (tenant_id, event_id) REFERENCES clockgrove.events(tenant_id, event_id);
+
+ALTER TABLE ONLY clockgrove.event_dispatches
+    ADD CONSTRAINT event_dispatches_tenant_id_world_id_timeline_id_partition__fkey FOREIGN KEY (tenant_id, world_id, timeline_id, partition_id, space_id) REFERENCES clockgrove.timeline_partitions(tenant_id, world_id, timeline_id, partition_id, space_id);
+
+ALTER TABLE ONLY clockgrove.events
+    ADD CONSTRAINT events_tenant_id_world_id_timeline_id_partition_id_space_i_fkey FOREIGN KEY (tenant_id, world_id, timeline_id, partition_id, space_id, stream_id) REFERENCES clockgrove.streams(tenant_id, world_id, timeline_id, partition_id, space_id, stream_id);
+
+ALTER TABLE ONLY clockgrove.fork_manifests
+    ADD CONSTRAINT fork_manifests_tenant_id_authority_decision_id_command_id_fkey FOREIGN KEY (tenant_id, authority_decision_id, command_id) REFERENCES clockgrove.authority_decisions(tenant_id, authority_decision_id, command_id);
+
+ALTER TABLE ONLY clockgrove.fork_manifests
+    ADD CONSTRAINT fork_manifests_tenant_id_world_id_branch_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, branch_timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
+ALTER TABLE ONLY clockgrove.fork_manifests
+    ADD CONSTRAINT fork_manifests_tenant_id_world_id_parent_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, parent_timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
+ALTER TABLE ONLY clockgrove.streams
+    ADD CONSTRAINT streams_tenant_id_world_id_timeline_id_partition_id_space__fkey FOREIGN KEY (tenant_id, world_id, timeline_id, partition_id, space_id) REFERENCES clockgrove.timeline_partitions(tenant_id, world_id, timeline_id, partition_id, space_id);
+
+ALTER TABLE clockgrove.command_receipts ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.event_dispatches ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.events ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY fork_manifest_reader ON clockgrove.fork_manifests FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
+
+CREATE POLICY fork_manifest_writer ON clockgrove.fork_manifests FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (EXISTS ( SELECT 1
+   FROM clockgrove.authority_decisions decision
+  WHERE ((decision.tenant_id = fork_manifests.tenant_id) AND (decision.authority_decision_id = fork_manifests.authority_decision_id) AND (decision.command_id = fork_manifests.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = fork_manifests.world_id) AND (decision.timeline_id = fork_manifests.parent_timeline_id) AND COALESCE(((decision.inputs -> 'grants'::text) ? 'runtime:world-author'::text), false) AND (((decision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint))))) AND (EXISTS ( SELECT 1
+   FROM clockgrove.timelines branch
+  WHERE ((branch.tenant_id = fork_manifests.tenant_id) AND (branch.world_id = fork_manifests.world_id) AND (branch.timeline_id = fork_manifests.branch_timeline_id) AND (branch.kind = 'branch'::text) AND (branch.state = 'active'::text) AND (branch.parent_timeline_id = fork_manifests.parent_timeline_id) AND (((branch.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint))))) AND (EXISTS ( SELECT 1
+   FROM clockgrove.timelines parent
+  WHERE ((parent.tenant_id = fork_manifests.tenant_id) AND (parent.world_id = fork_manifests.world_id) AND (parent.timeline_id = fork_manifests.parent_timeline_id) AND (parent.kind = 'live'::text))))));
+
+ALTER TABLE clockgrove.fork_manifests ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.streams ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON clockgrove.command_receipts USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
+
+CREATE POLICY tenant_isolation ON clockgrove.streams USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
+
+CREATE POLICY tenant_privacy_isolation ON clockgrove.event_dispatches USING (clockgrove.runtime_can_access(tenant_id, privacy_class)) WITH CHECK (clockgrove.runtime_can_access(tenant_id, privacy_class));
+
+CREATE POLICY tenant_privacy_isolation ON clockgrove.events USING (clockgrove.runtime_can_access(tenant_id, privacy_class)) WITH CHECK (clockgrove.runtime_can_access(tenant_id, privacy_class));
+
+REVOKE ALL ON FUNCTION clockgrove.append_command(p_request jsonb, p_failure_stage text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.append_command(p_request jsonb, p_failure_stage text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.begin_command(p_command_bytes bytea, p_request jsonb, p_failure_stage text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.begin_command(p_command_bytes bytea, p_request jsonb, p_failure_stage text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.claim_dispatches(claim_channel text, claim_limit integer, claim_owner text, lease_ms integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.claim_dispatches(claim_channel text, claim_limit integer, claim_owner text, lease_ms integer) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.execute_journal(p_command_bytes bytea, p_request jsonb, p_failure_stage text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.execute_journal(p_command_bytes bytea, p_request jsonb, p_failure_stage text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.guard_command_receipt() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.guard_dispatch_consumption() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.guard_timeline_fork() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.limit_branches() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.preserve_command_request() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.reject_journal_mutation() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.require_fork_manifest() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.settle_dispatch(settle_dispatch_id text, settle_attempt integer, settle_outcome text, settle_error_class text, retry_after_ms integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.settle_dispatch(settle_dispatch_id text, settle_attempt integer, settle_outcome text, settle_error_class text, retry_after_ms integer) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.stamp_event_transaction() FROM PUBLIC;
+
+GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.command_receipts TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.event_dispatches TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.events TO clockgrove_runtime;
+
+GRANT SELECT,USAGE ON SEQUENCE clockgrove.events_journal_position_seq TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.fork_manifests TO clockgrove_runtime;
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.streams TO clockgrove_runtime;

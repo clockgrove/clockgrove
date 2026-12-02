@@ -1,0 +1,1435 @@
+-- Conversations, channels, offers and deliveries.
+-- An earlier area's constraint, trigger or policy that needs an object of this area follows it here.
+
+SET check_function_bodies = false;
+SELECT pg_catalog.set_config('search_path', '', false);
+
+CREATE FUNCTION clockgrove.actor_muted(mute_tenant text, mute_world text, mute_timeline text, mute_actor text, mute_session text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT (clockgrove.runtime_tenant_id() IS NULL OR clockgrove.runtime_tenant_id() = mute_tenant)
+     AND EXISTS (
+       SELECT 1 FROM clockgrove.actor_mutes m
+        WHERE m.tenant_id = mute_tenant AND m.world_id = mute_world
+          AND m.timeline_id = mute_timeline AND m.actor_id = mute_actor AND m.muted
+          AND (m.session_id = '' OR m.session_id = mute_session
+               OR m.session_id = (SELECT s.wake_of FROM clockgrove.conversation_sessions s
+                                   WHERE s.tenant_id = mute_tenant
+                                     AND s.session_id = mute_session)))
+$$;
+
+CREATE FUNCTION clockgrove.choose_offer(t text, w text, tl text, sess text, oid text) RETURNS TABLE(offer_id text, actor_id text, title text, body text, checkout_url text, chosen boolean, event_id text)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+#variable_conflict use_column
+DECLARE c clockgrove.conversation_sessions%ROWTYPE;
+BEGIN
+  c := clockgrove.offer_session(t, w, tl, sess);
+  UPDATE clockgrove.offer_presentations p SET chosen_at = statement_timestamp()
+   WHERE p.tenant_id = t AND p.session_id = sess AND p.offer_id = oid AND p.chosen_at IS NULL
+     AND EXISTS (SELECT 1 FROM clockgrove.space_offers(t, w, tl, c.space_id) o
+                  WHERE o.offer_id = oid AND o.actor_id = c.actor_id);
+  RETURN QUERY
+    SELECT o.offer_id, o.actor_id, o.title, o.body, o.checkout_url, true,
+      clockgrove.offer_event_id('offer_chosen', sess, o.offer_id)
+      FROM clockgrove.space_offers(t, w, tl, c.space_id) o
+      JOIN clockgrove.offer_presentations p
+        ON p.tenant_id = t AND p.session_id = sess AND p.offer_id = o.offer_id
+     WHERE o.offer_id = oid AND o.actor_id = c.actor_id AND p.chosen_at IS NOT NULL;
+END $$;
+
+CREATE FUNCTION clockgrove.guard_activation_delivery_intent() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  IF NEW.delivery_intent IS DISTINCT FROM OLD.delivery_intent THEN
+    RAISE EXCEPTION 'activation delivery intent is immutable';
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE FUNCTION clockgrove.guard_conversation_participant() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM clockgrove.conversation_sessions AS session
+              WHERE session.tenant_id = NEW.tenant_id AND session.session_id = NEW.session_id) THEN
+    RAISE EXCEPTION 'a participant joins only with a new session' USING ERRCODE = 'CG020';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.guard_conversation_session() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  member text;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.state <> 'active' OR NEW.message_count <> 0 OR NEW.title_artifact_id IS NOT NULL THEN
+      RAISE EXCEPTION 'a session starts active, empty and untitled' USING ERRCODE = 'CG020';
+    END IF;
+    IF NEW.wake_of IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM clockgrove.conversation_sessions AS configured
+       WHERE configured.tenant_id = NEW.tenant_id AND configured.session_id = NEW.wake_of
+         AND configured.world_id = NEW.world_id AND configured.timeline_id = NEW.timeline_id
+         AND configured.space_id = NEW.space_id AND configured.actor_id = NEW.actor_id
+         AND configured.channel = NEW.channel AND configured.voice_mode = NEW.voice_mode
+    ) THEN
+      RAISE EXCEPTION 'a wake session belongs to a session of the same actor and space'
+        USING ERRCODE = 'CG020';
+    END IF;
+    IF NEW.wake_of IS NULL THEN
+      FOR member IN
+        SELECT participant.principal_id FROM clockgrove.conversation_participants AS participant
+         WHERE participant.tenant_id = NEW.tenant_id AND participant.session_id = NEW.session_id
+         ORDER BY participant.principal_id
+      LOOP
+        PERFORM pg_advisory_xact_lock(hashtext(
+          'conversation:' || NEW.tenant_id || ':' || member || ':' || NEW.world_id || ':'
+          || NEW.timeline_id
+        ));
+        IF (SELECT count(*) FROM clockgrove.conversation_sessions AS open
+              JOIN clockgrove.conversation_participants AS participant
+                ON participant.tenant_id = open.tenant_id
+               AND participant.session_id = open.session_id
+             WHERE open.tenant_id = NEW.tenant_id AND participant.principal_id = member
+               AND open.world_id = NEW.world_id AND open.timeline_id = NEW.timeline_id
+               AND open.wake_of IS NULL
+               AND open.state <> 'deleted') >= 100 THEN
+          RAISE EXCEPTION 'conversation session limit reached' USING ERRCODE = 'CG021';
+        END IF;
+      END LOOP;
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF OLD.state = 'deleted' THEN
+    RAISE EXCEPTION 'a deleted session never changes' USING ERRCODE = 'CG020';
+  END IF;
+  IF NEW.message_count < OLD.message_count
+     OR (NEW.message_count > OLD.message_count AND OLD.state <> 'active') THEN
+    RAISE EXCEPTION 'messages only grow, and only in an active session' USING ERRCODE = 'CG020';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.guard_delivery_consent() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name=NEW.timezone) THEN
+    RAISE EXCEPTION 'invalid recipient timezone'; END IF;
+  IF TG_OP='UPDATE' AND (NEW.reserved_units<OLD.reserved_units
+    OR (NEW.enabled,NEW.timezone,NEW.quiet_start,NEW.quiet_end,NEW.budget_limit)
+      IS DISTINCT FROM (OLD.enabled,OLD.timezone,OLD.quiet_start,OLD.quiet_end,OLD.budget_limit)
+      AND NEW.version<>OLD.version+1
+    OR NEW.version<OLD.version OR NEW.version>OLD.version+1) THEN
+    RAISE EXCEPTION 'delivery consent version or reservation regressed'; END IF;
+  RETURN NEW;
+END $$;
+
+CREATE FUNCTION clockgrove.guard_delivery_record() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$ DECLARE units bigint; BEGIN
+  IF TG_OP='UPDATE' AND (to_jsonb(NEW)-'receipt'-'status') IS DISTINCT FROM (to_jsonb(OLD)-'receipt'-'status') THEN
+    RAISE EXCEPTION 'delivery request and reservation are immutable'; END IF;
+  IF TG_OP='UPDATE' AND NOT (OLD.status='reserved' AND NEW.status IN ('approved','delayed','downgraded','rejected')
+    OR OLD.status='delayed' AND NEW.status IN ('approved','downgraded','rejected')) THEN
+    RAISE EXCEPTION 'delivery decision is terminal or still waiting'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM clockgrove.conversation_sessions cs
+    JOIN clockgrove.channel_bindings cb ON cb.tenant_id=cs.tenant_id
+      AND cb.session_id=COALESCE(cs.wake_of,cs.session_id)
+    JOIN clockgrove.artifact_references ar ON ar.tenant_id=cs.tenant_id AND ar.artifact_id=NEW.content_artifact_id
+    WHERE cs.tenant_id=NEW.tenant_id AND cs.world_id=NEW.world_id AND cs.timeline_id=NEW.timeline_id
+      AND cs.space_id=NEW.space_id AND cs.actor_id=NEW.actor_id AND cs.session_id=NEW.session_id
+      AND cs.state<>'deleted' AND cb.principal_id=NEW.principal_id
+      AND cb.channel=NEW.request->'channelBinding'->>'channel'
+      AND cb.thread_id=NEW.request->'channelBinding'->>'threadId'
+      AND ar.world_id=NEW.world_id AND ar.timeline_id=NEW.timeline_id AND ar.space_id=NEW.space_id
+      AND ar.privacy_class='conversation' AND ar.encryption='aes-256-gcm-v1'
+      AND EXISTS (SELECT 1 FROM clockgrove.conversation_messages cm WHERE cm.tenant_id=NEW.tenant_id
+        AND cm.session_id=NEW.session_id AND cm.role='actor' AND cm.author_id=NEW.actor_id
+        AND cm.content_artifact_id=NEW.content_artifact_id)) THEN
+    RAISE EXCEPTION 'delivery target or encrypted content invalid'; END IF;
+  IF NEW.request->'reason'->>'kind'='response' AND NOT EXISTS (
+    SELECT 1 FROM clockgrove.conversation_messages input
+    JOIN clockgrove.conversation_messages reply ON reply.tenant_id=input.tenant_id
+      AND reply.session_id=input.session_id AND reply.sequence=input.sequence+1
+    JOIN clockgrove.conversation_turns ct ON ct.tenant_id=input.tenant_id
+      AND ct.session_id=input.session_id AND ct.input_sequence=input.sequence
+      AND ct.output_sequence=reply.sequence AND ct.principal_id=input.principal_id
+    JOIN clockgrove.conversation_turn_fibers f ON f.tenant_id=input.tenant_id
+      AND f.session_id=input.session_id AND f.message_id=input.message_id
+    WHERE input.tenant_id=NEW.tenant_id AND input.session_id=NEW.session_id
+      AND input.message_id=NEW.request->'reason'->>'id' AND input.role='caretaker'
+      AND input.principal_id=NEW.principal_id AND reply.role='actor'
+      AND reply.author_id=NEW.actor_id AND reply.content_artifact_id=NEW.content_artifact_id
+      AND reply.message_id=input.message_id||':reply' AND ct.state='completed'
+      AND f.principal_id=NEW.principal_id AND f.phase IN ('committing','finalizing','completed')
+      AND NOT EXISTS (SELECT 1 FROM clockgrove.actor_activations aa
+        WHERE aa.tenant_id=input.tenant_id AND aa.session_id=input.session_id
+          AND aa.message_id=input.message_id)
+      AND NEW.dedupe_key='response:'||encode(sha256(convert_to(
+        octet_length(NEW.session_id)::text||':'||NEW.session_id||input.message_id,'UTF8')),'hex')
+      AND NEW.reservation_id=NEW.dedupe_key
+      AND NEW.request->'budgetReservation'->>'units'='1'
+      AND NEW.request->>'consentVersion'='0'
+      AND NEW.request->>'urgency'='normal' AND NEW.request->>'quietHoursBehavior'='reject'
+      AND NEW.request->>'policyVersion'='delivery-policy-v1'
+  ) THEN RAISE EXCEPTION 'response requires committed solicited turn'; END IF;
+  IF TG_OP='INSERT' THEN
+    IF NEW.status<>'reserved' OR NEW.reserved_units<>0 THEN RAISE EXCEPTION 'delivery must reserve first'; END IF;
+    units:=(NEW.request->'budgetReservation'->>'units')::bigint;
+    IF units IS NULL OR units<=0 OR units>9007199254740991 THEN RAISE EXCEPTION 'invalid reservation units'; END IF;
+    IF NEW.request->'reason'->>'kind'='response' THEN
+      -- Each committed Talk pair authorizes exactly one unit. The canonical dedupe key and
+      -- session's existing message cap bound spending without enabling proactive consent.
+      NEW.reserved_units:=1;
+    ELSE
+    UPDATE clockgrove.delivery_consent SET reserved_units=reserved_units+units
+      WHERE tenant_id=NEW.tenant_id AND world_id=NEW.world_id AND timeline_id=NEW.timeline_id
+        AND actor_id=NEW.actor_id AND principal_id=NEW.principal_id AND reserved_units<=budget_limit-units;
+    IF FOUND THEN NEW.reserved_units:=units; END IF;
+    END IF;
+    NEW.receipt:=jsonb_set(NEW.receipt,'{reservedUnits}',to_jsonb(NEW.reserved_units));
+  END IF;
+  IF NEW.status NOT IN ('rejected','reserved') AND NEW.reserved_units<=0 THEN
+    RAISE EXCEPTION 'delivery requires budget reservation'; END IF;
+  RETURN NEW;
+END $$;
+
+CREATE FUNCTION clockgrove.guard_delivery_sink() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM clockgrove.deliveries d
+    JOIN clockgrove.timelines t USING (tenant_id,world_id,timeline_id)
+    LEFT JOIN clockgrove.delivery_consent c USING (tenant_id,world_id,timeline_id,actor_id,principal_id)
+    WHERE d.tenant_id=NEW.tenant_id AND d.world_id=NEW.world_id AND d.timeline_id=NEW.timeline_id
+      AND d.space_id=NEW.space_id AND d.actor_id=NEW.actor_id AND d.principal_id=NEW.principal_id
+      AND d.dedupe_key=NEW.dedupe_key AND d.content_artifact_id=NEW.content_artifact_id
+      AND d.status IN ('approved','downgraded') AND d.reserved_units>0
+      AND d.request->>'policyVersion'='delivery-policy-v1'
+      AND (d.request->'reason'->>'kind'='response'
+        OR (c.enabled AND c.version=(d.request->>'consentVersion')::integer
+          AND c.reserved_units>=d.reserved_units))
+      AND NEW.sink=CASE WHEN t.kind='live' THEN 'fake' ELSE 'preview' END
+      AND d.receipt->>'sink'=NEW.sink) THEN
+    RAISE EXCEPTION 'delivery sink requires approved reserved current policy'; END IF;
+  RETURN NEW;
+END $$;
+
+CREATE FUNCTION clockgrove.guard_turn_fiber() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  phases constant text[] := ARRAY[
+    'accepted', 'context_pending', 'context_ready', 'model_running', 'proposal_validating',
+    'committing', 'finalizing', 'completed'
+  ];
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.phase <> 'accepted' OR NEW.attempt <> 0 OR NEW.lease_epoch <> 0
+       OR NEW.run_id IS NOT NULL OR NEW.reply_artifact_id IS NOT NULL
+       OR NEW.proposal_artifact_id IS NOT NULL OR NEW.research_artifact_id IS NOT NULL
+       OR NEW.research_model_steps<>0 OR NEW.research_model_answers<>0
+       OR NEW.research_reserved_microusd<>0 OR NEW.research_known_cost_microusd<>0
+       OR NEW.research_unknown_cost_count<>0 OR NEW.research_max_model_steps IS NOT NULL
+       OR NEW.research_max_cost_microusd IS NOT NULL THEN
+      RAISE EXCEPTION 'a turn starts accepted' USING ERRCODE = 'CG020';
+    END IF;
+    PERFORM pg_advisory_xact_lock(hashtext('turn-fibers:' || NEW.tenant_id || ':' || NEW.session_id));
+    IF (SELECT count(*) FROM clockgrove.conversation_turn_fibers
+         WHERE tenant_id = NEW.tenant_id AND session_id = NEW.session_id) >= 1000 THEN
+      RAISE EXCEPTION 'session turn limit reached' USING ERRCODE = 'CG021';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF OLD.phase IN ('completed', 'rejected', 'cancelled', 'failed', 'abandoned') THEN
+    RAISE EXCEPTION 'a finished turn never changes' USING ERRCODE = 'CG020';
+  END IF;
+  IF NEW.lease_epoch < OLD.lease_epoch
+     OR (NEW.lease_epoch = OLD.lease_epoch AND NEW.attempt <> OLD.attempt)
+     OR NEW.attempt < OLD.attempt THEN
+    RAISE EXCEPTION 'a turn lease only moves forward' USING ERRCODE = 'CG020';
+  END IF;
+  IF NOT (OLD.phase = 'tool_completed' AND NEW.phase = 'model_running')
+     AND NEW.phase = ANY (phases)
+     AND array_position(phases, NEW.phase) < array_position(phases, OLD.phase) THEN
+    RAISE EXCEPTION 'a turn phase only moves forward' USING ERRCODE = 'CG020';
+  END IF;
+  IF NOT (OLD.phase = 'tool_completed' AND NEW.phase = 'model_running' AND NEW.reply_artifact_id IS NULL AND NEW.proposal_artifact_id IS NULL OR OLD.phase='proposal_validating' AND NEW.phase='committing' AND NEW.proposal_artifact_id IS NULL AND NEW.outcome_code IN ('model_unavailable','model_steps_exhausted','cost_budget_exhausted','tool_calls_exhausted'))
+     AND OLD.reply_artifact_id IS NOT NULL AND NEW.reply_artifact_id IS DISTINCT FROM OLD.reply_artifact_id THEN
+    RAISE EXCEPTION 'a checkpointed answer never changes' USING ERRCODE = 'CG020';
+  END IF;
+  IF NOT (OLD.phase = 'tool_completed' AND NEW.phase = 'model_running' AND NEW.reply_artifact_id IS NULL AND NEW.proposal_artifact_id IS NULL OR OLD.phase='proposal_validating' AND NEW.phase='committing' AND NEW.proposal_artifact_id IS NULL AND NEW.outcome_code IN ('model_unavailable','model_steps_exhausted','cost_budget_exhausted','tool_calls_exhausted'))
+     AND NEW.proposal_artifact_id IS DISTINCT FROM OLD.proposal_artifact_id
+     AND (OLD.reply_artifact_id IS NOT NULL OR NEW.reply_artifact_id IS NULL) THEN
+    RAISE EXCEPTION 'a proposal is checkpointed only with its answer' USING ERRCODE = 'CG020';
+  END IF;
+  IF NEW.phase IN ('tool_waiting','approval_waiting','tool_completed') AND NOT (
+      OLD.phase='proposal_validating' AND NEW.phase='tool_waiting' OR
+      OLD.phase='tool_waiting' AND NEW.phase IN ('approval_waiting','tool_completed') OR
+      OLD.phase='approval_waiting' AND NEW.phase IN ('tool_waiting','tool_completed') OR OLD.phase=NEW.phase) THEN
+    RAISE EXCEPTION 'invalid tool checkpoint' USING ERRCODE='CG020';
+  END IF;
+  IF OLD.phase IN ('tool_waiting','approval_waiting','tool_completed') AND NEW.phase NOT IN
+      (OLD.phase,'tool_completed','cancelled','failed','abandoned')
+      AND NOT (OLD.phase='tool_waiting' AND NEW.phase='approval_waiting' OR OLD.phase='approval_waiting' AND NEW.phase='tool_waiting')
+      AND NOT (OLD.phase='tool_completed' AND NEW.phase='model_running') THEN
+    RAISE EXCEPTION 'tool result required before resume' USING ERRCODE='CG020';
+  END IF;
+  IF OLD.research_max_model_steps IS NOT NULL AND NEW.research_max_model_steps IS DISTINCT FROM OLD.research_max_model_steps
+     OR OLD.research_max_cost_microusd IS NOT NULL AND NEW.research_max_cost_microusd IS DISTINCT FROM OLD.research_max_cost_microusd THEN
+    RAISE EXCEPTION 'initial research envelope is immutable' USING ERRCODE='CG020';
+  END IF;
+  IF NEW.research_model_answers < OLD.research_model_answers
+     OR NEW.research_model_steps < OLD.research_model_steps
+     OR NEW.research_reserved_microusd < OLD.research_reserved_microusd
+     OR NEW.research_known_cost_microusd < OLD.research_known_cost_microusd
+     OR NEW.research_unknown_cost_count < OLD.research_unknown_cost_count THEN
+    RAISE EXCEPTION 'research accounting never decreases' USING ERRCODE='CG020';
+  END IF;
+  NEW.updated_at := clock_timestamp();
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.guard_turn_research_release() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  IF TG_OP='INSERT' AND (NEW.research_released_microusd<>0 OR NEW.research_step_reserved_microusd<>0)
+     OR TG_OP='UPDATE' AND NEW.research_released_microusd<OLD.research_released_microusd THEN
+    RAISE EXCEPTION 'research accounting never decreases' USING ERRCODE='CG020';
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE FUNCTION clockgrove.lock_activation_delivery_authority(t text, w text, tl text, s text, p text) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  IF (clockgrove.runtime_can_access(t,'conversation') AND p=clockgrove.runtime_principal_id()) IS NOT TRUE THEN
+    RETURN false;
+  END IF;
+  PERFORM 1 FROM clockgrove.world_memberships m
+    WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=tl AND m.space_id=s AND m.principal_id=p
+      AND m.revoked_at IS NULL AND 'runtime:world-command'=ANY(m.grants)
+      AND m.privacy_ceiling->'allowedCategories' ? 'conversation' FOR SHARE;
+  RETURN FOUND;
+END $$;
+
+CREATE FUNCTION clockgrove.offer_event_id(kind text, sess text, oid text) RETURNS text
+    LANGUAGE sql IMMUTABLE
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT kind || ':' || encode(sha256(convert_to(jsonb_build_array(sess, oid)::text, 'UTF8')),
+    'hex')
+$$;
+
+SET default_tablespace = '';
+
+SET default_table_access_method = heap;
+
+CREATE TABLE clockgrove.conversation_sessions (
+    tenant_id text NOT NULL,
+    session_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    partition_id text NOT NULL,
+    space_id text NOT NULL,
+    actor_id text NOT NULL,
+    channel text DEFAULT 'browser'::text NOT NULL,
+    privacy_class text DEFAULT 'conversation'::text NOT NULL,
+    voice_mode text NOT NULL,
+    state text DEFAULT 'active'::text NOT NULL,
+    title_artifact_id text,
+    message_count integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    wake_of text,
+    wake_generation integer,
+    CONSTRAINT conversation_sessions_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 1024))),
+    CONSTRAINT conversation_sessions_channel_check CHECK ((channel = ANY (ARRAY['browser'::text, 'cli'::text, 'fake'::text]))),
+    CONSTRAINT conversation_sessions_message_count_check CHECK (((message_count >= 0) AND (message_count <= 1000))),
+    CONSTRAINT conversation_sessions_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
+    CONSTRAINT conversation_sessions_session_id_check CHECK (((octet_length(session_id) >= 1) AND (octet_length(session_id) <= 1024))),
+    CONSTRAINT conversation_sessions_state_check CHECK ((state = ANY (ARRAY['active'::text, 'archived'::text, 'locked'::text, 'deleted'::text]))),
+    CONSTRAINT conversation_sessions_voice_mode_check CHECK ((voice_mode = ANY (ARRAY['cognitive'::text, 'interpreted'::text, 'canonical'::text]))),
+    CONSTRAINT conversation_sessions_wake_generation CHECK ((wake_generation >= 1)),
+    CONSTRAINT conversation_sessions_wake_pair CHECK (((wake_of IS NULL) = (wake_generation IS NULL)))
+);
+
+ALTER TABLE ONLY clockgrove.conversation_sessions FORCE ROW LEVEL SECURITY;
+
+CREATE FUNCTION clockgrove.offer_session(t text, w text, tl text, sess text) RETURNS clockgrove.conversation_sessions
+    LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE c clockgrove.conversation_sessions%ROWTYPE;
+BEGIN
+  SELECT * INTO c FROM clockgrove.conversation_sessions x
+   WHERE x.tenant_id = t AND x.session_id = sess AND x.world_id = w AND x.timeline_id = tl
+     AND x.state <> 'deleted';
+  IF NOT FOUND OR NOT clockgrove.runtime_can_access(t, 'conversation')
+     OR NOT clockgrove.runtime_conversation_participant(t, sess) THEN
+    RAISE EXCEPTION 'offer refused' USING ERRCODE = '42501';
+  END IF;
+  RETURN c;
+END $$;
+
+CREATE FUNCTION clockgrove.require_delivery_decision() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$ BEGIN
+  IF EXISTS (SELECT 1 FROM clockgrove.deliveries d WHERE d.tenant_id=NEW.tenant_id
+    AND d.world_id=NEW.world_id AND d.timeline_id=NEW.timeline_id AND d.actor_id=NEW.actor_id
+    AND d.principal_id=NEW.principal_id AND d.dedupe_key=NEW.dedupe_key AND d.status='reserved') THEN
+    RAISE EXCEPTION 'delivery reservation must have a decision'; END IF;
+  RETURN NULL;
+END $$;
+
+CREATE FUNCTION clockgrove.reserve_turn_model_route(t text, s text, m text, epoch bigint, max_cost bigint, reserve_cost bigint) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE f clockgrove.conversation_turn_fibers%ROWTYPE; tool_cost bigint;
+BEGIN
+  IF NOT clockgrove.runtime_can_access(t,'conversation')
+     OR NOT clockgrove.runtime_conversation_participant(t,s)
+     OR max_cost<=0 OR reserve_cost<=0 THEN
+    RAISE EXCEPTION 'model reservation refused' USING ERRCODE='42501';
+  END IF;
+  SELECT * INTO f FROM clockgrove.conversation_turn_fibers
+    WHERE tenant_id=t AND session_id=s AND message_id=m AND principal_id=clockgrove.runtime_principal_id() FOR UPDATE;
+  IF NOT FOUND OR f.lease_epoch<>epoch OR f.phase<>'model_running'
+     OR f.research_step_reserved_microusd=0 THEN RETURN 'fenced'; END IF;
+  max_cost:=least(max_cost,coalesce(f.research_max_cost_microusd,max_cost));
+  SELECT coalesce(sum(i.reserved_microusd),0) INTO tool_cost
+    FROM clockgrove.mcp_read_admissions a JOIN clockgrove.effect_intents i
+      USING(tenant_id,world_id,timeline_id,effect_id)
+    WHERE a.tenant_id=t AND a.world_id=f.world_id AND a.timeline_id=f.timeline_id
+      AND a.identity->>'sessionId'=s AND a.identity->>'turnId'=m AND a.admitted;
+  IF reserve_cost>max_cost-(f.research_reserved_microusd-f.research_released_microusd)-tool_cost THEN
+    RETURN 'cost_budget_exhausted';
+  END IF;
+  UPDATE clockgrove.conversation_turn_fibers
+    SET research_reserved_microusd=research_reserved_microusd+reserve_cost,
+        research_step_reserved_microusd=research_step_reserved_microusd+reserve_cost
+    WHERE tenant_id=t AND session_id=s AND message_id=m;
+  RETURN 'reserved';
+END $$;
+
+CREATE FUNCTION clockgrove.reserve_turn_model_step(t text, s text, m text, epoch bigint, max_steps integer, max_cost bigint, reserve_cost bigint) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE f clockgrove.conversation_turn_fibers%ROWTYPE; tool_cost bigint;
+BEGIN
+  IF NOT clockgrove.runtime_can_access(t,'conversation')
+     OR NOT clockgrove.runtime_conversation_participant(t,s)
+     OR max_steps<=0 OR max_cost<=0 OR reserve_cost<=0 THEN
+    RAISE EXCEPTION 'model reservation refused' USING ERRCODE='42501';
+  END IF;
+  SELECT * INTO f FROM clockgrove.conversation_turn_fibers
+    WHERE tenant_id=t AND session_id=s AND message_id=m AND principal_id=clockgrove.runtime_principal_id() FOR UPDATE;
+  IF NOT FOUND OR f.lease_epoch<>epoch OR f.phase<>'model_running' THEN RETURN 'fenced'; END IF;
+  max_steps:=least(max_steps,coalesce(f.research_max_model_steps,max_steps));
+  max_cost:=least(max_cost,coalesce(f.research_max_cost_microusd,max_cost));
+  IF f.research_model_steps>=max_steps THEN RETURN 'model_steps_exhausted'; END IF;
+  SELECT coalesce(sum(i.reserved_microusd),0) INTO tool_cost
+    FROM clockgrove.mcp_read_admissions a JOIN clockgrove.effect_intents i
+      USING(tenant_id,world_id,timeline_id,effect_id)
+    WHERE a.tenant_id=t AND a.world_id=f.world_id AND a.timeline_id=f.timeline_id
+      AND a.identity->>'sessionId'=s AND a.identity->>'turnId'=m AND a.admitted;
+  IF reserve_cost>max_cost-(f.research_reserved_microusd-f.research_released_microusd)-tool_cost THEN
+    RETURN 'cost_budget_exhausted';
+  END IF;
+  UPDATE clockgrove.conversation_turn_fibers
+    SET research_max_model_steps=coalesce(research_max_model_steps,max_steps),
+        research_max_cost_microusd=coalesce(research_max_cost_microusd,max_cost),
+        research_model_steps=research_model_steps+1,
+        research_reserved_microusd=research_reserved_microusd+reserve_cost,
+        research_step_reserved_microusd=reserve_cost
+    WHERE tenant_id=t AND session_id=s AND message_id=m;
+  RETURN 'reserved';
+END $$;
+
+CREATE FUNCTION clockgrove.runtime_conversation_participant(row_tenant_id text, row_session_id text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM clockgrove.conversation_participants AS participant
+     WHERE participant.tenant_id = row_tenant_id AND participant.session_id = row_session_id
+       AND participant.principal_id = clockgrove.runtime_principal_id()
+  )
+$$;
+
+CREATE FUNCTION clockgrove.runtime_delivery_authorized(t text, w text, tl text, s text, p text, a text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT EXISTS (SELECT 1 FROM clockgrove.conversation_sessions cs
+    JOIN clockgrove.conversation_participants cp USING (tenant_id,session_id)
+    JOIN clockgrove.world_memberships m ON m.tenant_id=cs.tenant_id AND m.world_id=cs.world_id
+      AND m.timeline_id=cs.timeline_id AND m.space_id=cs.space_id AND m.principal_id=cp.principal_id
+    WHERE cs.tenant_id=t AND cs.world_id=w AND cs.timeline_id=tl AND (s IS NULL OR cs.space_id=s)
+      AND cs.actor_id=a AND cp.principal_id=p AND cs.state<>'deleted'
+      AND m.revoked_at IS NULL AND 'runtime:world-observe'=ANY(m.grants)
+      AND m.privacy_ceiling->'allowedCategories' ? 'conversation')
+$$;
+
+CREATE TABLE clockgrove.actor_mutes (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    actor_id text NOT NULL,
+    session_id text NOT NULL,
+    muted boolean NOT NULL,
+    principal_id text NOT NULL,
+    version integer NOT NULL,
+    changed_at timestamp with time zone NOT NULL,
+    CONSTRAINT actor_mutes_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 1024))),
+    CONSTRAINT actor_mutes_changed_at_check CHECK (isfinite(changed_at)),
+    CONSTRAINT actor_mutes_session_id_check CHECK ((octet_length(session_id) <= 1024)),
+    CONSTRAINT actor_mutes_version_check CHECK ((version >= 1))
+);
+
+ALTER TABLE ONLY clockgrove.actor_mutes FORCE ROW LEVEL SECURITY;
+
+CREATE FUNCTION clockgrove.set_actor_mute(mute_world text, mute_timeline text, mute_space text, mute_actor text, mute_session text, mute boolean) RETURNS clockgrove.actor_mutes
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  tenant text := clockgrove.runtime_tenant_id();
+  principal text := clockgrove.runtime_principal_id();
+  saved clockgrove.actor_mutes%ROWTYPE;
+BEGIN
+  IF tenant IS NULL OR principal IS NULL OR mute IS NULL
+     OR NOT clockgrove.runtime_can_access(tenant, 'private_cognition')
+     OR NOT EXISTS (
+       SELECT 1 FROM clockgrove.world_memberships m
+        WHERE m.tenant_id = tenant AND m.world_id = mute_world AND m.timeline_id = mute_timeline
+          AND m.space_id = mute_space AND m.principal_id = principal AND m.revoked_at IS NULL
+          AND 'runtime:actor-govern' = ANY (m.grants)
+          AND m.privacy_ceiling -> 'allowedCategories' ? 'private_cognition') THEN
+    RAISE EXCEPTION 'actor mute refused' USING ERRCODE = '42501';
+  END IF;
+  IF NOT EXISTS (
+       SELECT 1 FROM clockgrove.conversation_sessions s
+        WHERE s.tenant_id = tenant AND s.world_id = mute_world
+          AND s.timeline_id = mute_timeline AND s.actor_id = mute_actor
+          AND (mute_session = '' OR s.session_id = mute_session)) THEN
+    RAISE EXCEPTION 'conversation not found' USING ERRCODE = 'P0002';
+  END IF;
+  IF NOT mute AND NOT EXISTS (
+       SELECT 1 FROM clockgrove.actor_mutes m
+        WHERE m.tenant_id = tenant AND m.world_id = mute_world AND m.timeline_id = mute_timeline
+          AND m.actor_id = mute_actor AND m.session_id = mute_session) THEN
+    saved := ROW(tenant, mute_world, mute_timeline, mute_actor, mute_session, false, principal, 0,
+                 statement_timestamp());
+    RETURN saved;
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtext('actor-mute:' || tenant || ':' || principal));
+  IF (SELECT count(*) FROM (
+        SELECT 1 FROM clockgrove.actor_mute_changes AS recent
+         WHERE recent.tenant_id = tenant AND recent.principal_id = principal
+           AND recent.changed_at > statement_timestamp() - interval '1 hour'
+         LIMIT 300
+      ) AS window_rows) >= 300 THEN
+    RAISE EXCEPTION 'actor mute rate limit reached' USING ERRCODE = 'CG013';
+  END IF;
+  INSERT INTO clockgrove.actor_mutes AS current (
+    tenant_id, world_id, timeline_id, actor_id, session_id, muted, principal_id, version, changed_at
+  ) VALUES (
+    tenant, mute_world, mute_timeline, mute_actor, mute_session, mute, principal, 1,
+    statement_timestamp()
+  )
+  ON CONFLICT (tenant_id, world_id, timeline_id, actor_id, session_id) DO UPDATE
+    SET muted = EXCLUDED.muted, principal_id = EXCLUDED.principal_id,
+        version = current.version + 1, changed_at = EXCLUDED.changed_at
+  RETURNING * INTO saved;
+  INSERT INTO clockgrove.actor_mute_changes (
+    tenant_id, world_id, timeline_id, space_id, actor_id, session_id, muted, version, principal_id,
+    changed_at
+  ) VALUES (
+    tenant, mute_world, mute_timeline, mute_space, mute_actor, mute_session, mute, saved.version,
+    principal, saved.changed_at
+  );
+  DELETE FROM clockgrove.actor_mute_changes AS expired
+   WHERE expired.tenant_id = tenant
+     AND expired.change_id IN (
+       SELECT candidate.change_id FROM clockgrove.actor_mute_changes AS candidate
+        WHERE candidate.tenant_id = tenant
+          AND candidate.changed_at < statement_timestamp() - interval '90 days'
+        ORDER BY candidate.changed_at
+        LIMIT 100
+        FOR UPDATE SKIP LOCKED
+     );
+  RETURN saved;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.set_world_offer(t text, w text, tl text, s text, oid text, actor text, ttl text, txt text, url text, withdraw boolean) RETURNS TABLE(offer_id text, actor_id text, title text, body text, checkout_url text)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+#variable_conflict use_column
+BEGIN
+  IF NOT clockgrove.runtime_usage_reader(t, w, tl, s) OR NOT EXISTS (
+       SELECT 1 FROM clockgrove.world_memberships m
+        WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = s
+          AND m.principal_id = clockgrove.runtime_principal_id() AND m.revoked_at IS NULL
+          AND NOT 'actor' = ANY(m.roles) AND left(m.principal_id, 7) <> 'system:'
+          AND ('runtime:world-purchase' = ANY(m.grants) OR 'owner' = ANY(m.roles))) THEN
+    RAISE EXCEPTION 'world offer refused' USING ERRCODE = '42501';
+  END IF;
+  IF withdraw THEN
+    UPDATE clockgrove.world_offers o
+       SET withdrawn = true, principal_id = clockgrove.runtime_principal_id(),
+           updated_at = statement_timestamp()
+     WHERE o.tenant_id = t AND o.world_id = w AND o.timeline_id = tl AND o.space_id = s
+       AND o.offer_id = oid;
+  ELSE
+    IF NOT EXISTS (SELECT 1 FROM clockgrove.world_offers o
+                    WHERE o.tenant_id = t AND o.world_id = w AND o.timeline_id = tl
+                      AND o.space_id = s AND o.offer_id = oid)
+       AND (SELECT count(*) FROM clockgrove.world_offers o
+             WHERE o.tenant_id = t AND o.world_id = w AND o.timeline_id = tl
+               AND o.space_id = s) >= 100 THEN
+      RAISE EXCEPTION 'world offer limit' USING ERRCODE = '54000';
+    END IF;
+    INSERT INTO clockgrove.world_offers AS x (tenant_id, world_id, timeline_id, space_id,
+      offer_id, actor_id, title, body, checkout_url, withdrawn, principal_id, updated_at)
+    VALUES (t, w, tl, s, oid, actor, ttl, txt, url, false, clockgrove.runtime_principal_id(),
+      statement_timestamp())
+    ON CONFLICT (tenant_id, world_id, timeline_id, space_id, offer_id)
+    DO UPDATE SET actor_id = EXCLUDED.actor_id, title = EXCLUDED.title, body = EXCLUDED.body,
+      checkout_url = EXCLUDED.checkout_url, withdrawn = false,
+      principal_id = EXCLUDED.principal_id, updated_at = EXCLUDED.updated_at;
+  END IF;
+  RETURN QUERY SELECT * FROM clockgrove.space_offers(t, w, tl, s);
+END $$;
+
+CREATE FUNCTION clockgrove.settle_turn_model_step(t text, s text, m text, epoch bigint, known_cost bigint) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  IF NOT clockgrove.runtime_can_access(t,'conversation')
+     OR NOT clockgrove.runtime_conversation_participant(t,s)
+     OR known_cost<0 THEN
+    RAISE EXCEPTION 'model settlement refused' USING ERRCODE='42501';
+  END IF;
+  UPDATE clockgrove.conversation_turn_fibers
+    SET research_released_microusd=research_released_microusd
+          +CASE WHEN known_cost IS NULL THEN 0 ELSE greatest(0,research_step_reserved_microusd-known_cost) END,
+        research_step_reserved_microusd=0
+    WHERE tenant_id=t AND session_id=s AND message_id=m
+      AND principal_id=clockgrove.runtime_principal_id()
+      AND lease_epoch=epoch AND phase='model_running' AND research_step_reserved_microusd>0;
+END $$;
+
+CREATE FUNCTION clockgrove.show_offers(t text, w text, tl text, sess text) RETURNS TABLE(offer_id text, actor_id text, title text, body text, checkout_url text, chosen boolean)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+#variable_conflict use_column
+DECLARE c clockgrove.conversation_sessions%ROWTYPE;
+BEGIN
+  c := clockgrove.offer_session(t, w, tl, sess);
+  INSERT INTO clockgrove.offer_presentations (tenant_id, session_id, offer_id, world_id,
+    timeline_id, space_id, principal_id, persona_id, actor_id)
+  SELECT t, sess, o.offer_id, w, tl, c.space_id, clockgrove.runtime_principal_id(),
+    (SELECT p.persona_id FROM clockgrove.conversation_participants p
+      WHERE p.tenant_id = t AND p.session_id = sess
+        AND p.principal_id = clockgrove.runtime_principal_id()
+      ORDER BY p.persona_id LIMIT 1),
+    c.actor_id
+    FROM clockgrove.space_offers(t, w, tl, c.space_id) o
+   WHERE o.actor_id = c.actor_id
+  ON CONFLICT (tenant_id, session_id, offer_id) DO NOTHING;
+  RETURN QUERY
+    SELECT o.offer_id, o.actor_id, o.title, o.body, o.checkout_url, p.chosen_at IS NOT NULL
+      FROM clockgrove.space_offers(t, w, tl, c.space_id) o
+      JOIN clockgrove.offer_presentations p
+        ON p.tenant_id = t AND p.session_id = sess AND p.offer_id = o.offer_id
+     WHERE o.actor_id = c.actor_id
+     ORDER BY o.offer_id;
+END $$;
+
+CREATE FUNCTION clockgrove.space_offers(t text, w text, tl text, s text) RETURNS TABLE(offer_id text, actor_id text, title text, body text, checkout_url text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT o.offer_id, o.actor_id, o.title, o.body, o.checkout_url
+    FROM clockgrove.world_offers o
+   WHERE o.tenant_id = t AND o.world_id = w AND o.timeline_id = tl AND o.space_id = s
+     AND NOT o.withdrawn
+   ORDER BY o.offer_id
+$$;
+
+CREATE TABLE clockgrove.actor_mute_changes (
+    tenant_id text NOT NULL,
+    change_id bigint NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    actor_id text NOT NULL,
+    session_id text NOT NULL,
+    muted boolean NOT NULL,
+    version integer NOT NULL,
+    principal_id text NOT NULL,
+    changed_at timestamp with time zone NOT NULL,
+    CONSTRAINT actor_mute_changes_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 1024))),
+    CONSTRAINT actor_mute_changes_changed_at_check CHECK (isfinite(changed_at)),
+    CONSTRAINT actor_mute_changes_session_id_check CHECK ((octet_length(session_id) <= 1024)),
+    CONSTRAINT actor_mute_changes_space_id_check CHECK (((octet_length(space_id) >= 1) AND (octet_length(space_id) <= 1024))),
+    CONSTRAINT actor_mute_changes_version_check CHECK ((version >= 1))
+);
+
+ALTER TABLE ONLY clockgrove.actor_mute_changes FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.actor_mute_changes ALTER COLUMN change_id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME clockgrove.actor_mute_changes_change_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+CREATE TABLE clockgrove.channel_bindings (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    principal_id text NOT NULL,
+    session_id text NOT NULL,
+    channel text NOT NULL,
+    thread_id text NOT NULL,
+    privacy_class text DEFAULT 'conversation'::text NOT NULL,
+    CONSTRAINT channel_bindings_channel_check CHECK ((channel = ANY (ARRAY['browser'::text, 'cli'::text, 'fake'::text]))),
+    CONSTRAINT channel_bindings_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
+    CONSTRAINT channel_bindings_thread_id_check CHECK (((octet_length(thread_id) >= 1) AND (octet_length(thread_id) <= 1024)))
+);
+
+ALTER TABLE ONLY clockgrove.channel_bindings FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.conversation_messages (
+    tenant_id text NOT NULL,
+    session_id text NOT NULL,
+    principal_id text,
+    sequence integer NOT NULL,
+    message_id text NOT NULL,
+    role text NOT NULL,
+    author_id text NOT NULL,
+    voice_mode text,
+    privacy_class text DEFAULT 'conversation'::text NOT NULL,
+    content_artifact_id text NOT NULL,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT conversation_messages_author CHECK (((role = 'caretaker'::text) = (principal_id IS NOT NULL))),
+    CONSTRAINT conversation_messages_author_id_check CHECK (((octet_length(author_id) >= 1) AND (octet_length(author_id) <= 1024))),
+    CONSTRAINT conversation_messages_message_id_check CHECK (((octet_length(message_id) >= 1) AND (octet_length(message_id) <= 1030))),
+    CONSTRAINT conversation_messages_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
+    CONSTRAINT conversation_messages_role_check CHECK ((role = ANY (ARRAY['caretaker'::text, 'actor'::text]))),
+    CONSTRAINT conversation_messages_sequence_check CHECK (((sequence >= 1) AND (sequence <= 1000))),
+    CONSTRAINT conversation_messages_voice CHECK (((role = 'caretaker'::text) = (voice_mode IS NULL))),
+    CONSTRAINT conversation_messages_voice_mode_check CHECK ((voice_mode = ANY (ARRAY['cognitive'::text, 'interpreted'::text, 'canonical'::text])))
+);
+
+ALTER TABLE ONLY clockgrove.conversation_messages FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.conversation_participants (
+    tenant_id text NOT NULL,
+    session_id text NOT NULL,
+    principal_id text NOT NULL,
+    persona_id text NOT NULL,
+    privacy_class text DEFAULT 'conversation'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT conversation_participants_persona_id_check CHECK (((octet_length(persona_id) >= 1) AND (octet_length(persona_id) <= 1024))),
+    CONSTRAINT conversation_participants_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
+    CONSTRAINT conversation_participants_privacy_class_check CHECK ((privacy_class = 'conversation'::text))
+);
+
+ALTER TABLE ONLY clockgrove.conversation_participants FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.conversation_turn_fibers (
+    tenant_id text NOT NULL,
+    session_id text NOT NULL,
+    message_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    actor_id text NOT NULL,
+    principal_id text NOT NULL,
+    persona_id text NOT NULL,
+    input_artifact_id text NOT NULL,
+    phase text DEFAULT 'accepted'::text NOT NULL,
+    attempt integer DEFAULT 0 NOT NULL,
+    lease_epoch bigint DEFAULT 0 NOT NULL,
+    lease_holder text,
+    run_id text,
+    reply_artifact_id text,
+    proposal_artifact_id text,
+    proposal_privacy_class text DEFAULT 'private_cognition'::text NOT NULL,
+    input_revision integer,
+    capability_revision bigint DEFAULT 0 NOT NULL,
+    outcome_code text,
+    privacy_class text DEFAULT 'conversation'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    inbound_artifact_id text,
+    research_artifact_id text,
+    research_privacy_class text DEFAULT 'private_cognition'::text NOT NULL,
+    research_max_model_steps integer,
+    research_max_cost_microusd bigint,
+    research_model_steps integer DEFAULT 0 NOT NULL,
+    research_model_answers integer DEFAULT 0 NOT NULL,
+    research_reserved_microusd bigint DEFAULT 0 NOT NULL,
+    research_known_cost_microusd bigint DEFAULT 0 NOT NULL,
+    research_unknown_cost_count integer DEFAULT 0 NOT NULL,
+    research_released_microusd bigint DEFAULT 0 NOT NULL,
+    research_step_reserved_microusd bigint DEFAULT 0 CONSTRAINT conversation_turn_fibers_research_step_reserved_microu_not_null NOT NULL,
+    CONSTRAINT conversation_turn_fibers_attempt_check CHECK (((attempt >= 0) AND (attempt <= 2000))),
+    CONSTRAINT conversation_turn_fibers_capability_revision_check CHECK ((capability_revision >= 0)),
+    CONSTRAINT conversation_turn_fibers_check CHECK (((research_model_answers >= 0) AND (research_model_answers <= research_model_steps))),
+    CONSTRAINT conversation_turn_fibers_input_revision_check CHECK ((input_revision >= 0)),
+    CONSTRAINT conversation_turn_fibers_lease_epoch_check CHECK ((lease_epoch >= 0)),
+    CONSTRAINT conversation_turn_fibers_lease_holder_check CHECK (((octet_length(lease_holder) >= 1) AND (octet_length(lease_holder) <= 256))),
+    CONSTRAINT conversation_turn_fibers_message_id_check CHECK (((octet_length(message_id) >= 1) AND (octet_length(message_id) <= 1024))),
+    CONSTRAINT conversation_turn_fibers_outcome_code_check CHECK ((outcome_code ~ '^[a-z_]{1,64}$'::text)),
+    CONSTRAINT conversation_turn_fibers_phase_check CHECK ((phase = ANY (ARRAY['accepted'::text, 'context_pending'::text, 'context_ready'::text, 'model_running'::text, 'proposal_validating'::text, 'approval_waiting'::text, 'tool_waiting'::text, 'tool_completed'::text, 'committing'::text, 'finalizing'::text, 'completed'::text, 'rejected'::text, 'cancelled'::text, 'failed'::text, 'abandoned'::text]))),
+    CONSTRAINT conversation_turn_fibers_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
+    CONSTRAINT conversation_turn_fibers_proposal_privacy_class_check CHECK ((proposal_privacy_class = 'private_cognition'::text)),
+    CONSTRAINT conversation_turn_fibers_research_known_cost_microusd_check CHECK (((research_known_cost_microusd >= 0) AND (research_known_cost_microusd <= '9007199254740991'::bigint))),
+    CONSTRAINT conversation_turn_fibers_research_max_cost_microusd_check CHECK (((research_max_cost_microusd >= 1) AND (research_max_cost_microusd <= '9007199254740991'::bigint))),
+    CONSTRAINT conversation_turn_fibers_research_max_model_steps_check CHECK ((research_max_model_steps > 0)),
+    CONSTRAINT conversation_turn_fibers_research_model_steps_check CHECK ((research_model_steps >= 0)),
+    CONSTRAINT conversation_turn_fibers_research_privacy_class_check CHECK ((research_privacy_class = 'private_cognition'::text)),
+    CONSTRAINT conversation_turn_fibers_research_released_check CHECK ((research_released_microusd <= research_reserved_microusd)),
+    CONSTRAINT conversation_turn_fibers_research_released_microusd_check CHECK (((research_released_microusd >= 0) AND (research_released_microusd <= '9007199254740991'::bigint))),
+    CONSTRAINT conversation_turn_fibers_research_reserved_microusd_check CHECK (((research_reserved_microusd >= 0) AND (research_reserved_microusd <= '9007199254740991'::bigint))),
+    CONSTRAINT conversation_turn_fibers_research_step_reserved_microusd_check CHECK (((research_step_reserved_microusd >= 0) AND (research_step_reserved_microusd <= '9007199254740991'::bigint))),
+    CONSTRAINT conversation_turn_fibers_research_unknown_cost_count_check CHECK ((research_unknown_cost_count >= 0))
+);
+
+ALTER TABLE ONLY clockgrove.conversation_turn_fibers FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.conversation_turns (
+    tenant_id text NOT NULL,
+    session_id text NOT NULL,
+    principal_id text NOT NULL,
+    turn integer NOT NULL,
+    input_sequence integer NOT NULL,
+    output_sequence integer NOT NULL,
+    model text NOT NULL,
+    state text NOT NULL,
+    privacy_class text DEFAULT 'conversation'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT conversation_turns_model_check CHECK ((model ~ '^[a-z0-9][a-z0-9._-]{0,127}$'::text)),
+    CONSTRAINT conversation_turns_order CHECK ((output_sequence > input_sequence)),
+    CONSTRAINT conversation_turns_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
+    CONSTRAINT conversation_turns_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'completed'::text, 'failed'::text, 'cancelled'::text]))),
+    CONSTRAINT conversation_turns_turn_check CHECK (((turn >= 1) AND (turn <= 500)))
+);
+
+ALTER TABLE ONLY clockgrove.conversation_turns FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.deliveries (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    actor_id text NOT NULL,
+    principal_id text NOT NULL,
+    session_id text NOT NULL,
+    dedupe_key text NOT NULL,
+    reservation_id text NOT NULL,
+    reserved_units bigint NOT NULL,
+    content_artifact_id text NOT NULL,
+    privacy_class text DEFAULT 'conversation'::text NOT NULL,
+    request jsonb NOT NULL,
+    receipt jsonb NOT NULL,
+    status text NOT NULL,
+    CONSTRAINT deliveries_check CHECK (((((request ->> 'actorId'::text) = actor_id) AND ((request ->> 'sessionId'::text) = session_id) AND ((request ->> 'recipientPrincipalId'::text) = principal_id) AND ((request ->> 'dedupeKey'::text) = dedupe_key) AND ((request ->> 'contentArtifactId'::text) = content_artifact_id) AND ((request ->> 'privacyClass'::text) = privacy_class) AND (((request -> 'scope'::text) ->> 'tenantId'::text) = tenant_id) AND (((request -> 'scope'::text) ->> 'worldId'::text) = world_id) AND (((request -> 'scope'::text) ->> 'timelineId'::text) = timeline_id) AND (((request -> 'scope'::text) ->> 'spaceId'::text) = space_id) AND (((request -> 'budgetReservation'::text) ->> 'id'::text) = reservation_id) AND ((receipt -> 'request'::text) = request) AND ((receipt ->> 'status'::text) = status) AND (((receipt ->> 'reservedUnits'::text))::bigint = reserved_units)) IS TRUE)),
+    CONSTRAINT deliveries_dedupe_key_check CHECK (((octet_length(dedupe_key) >= 1) AND (octet_length(dedupe_key) <= 1024))),
+    CONSTRAINT deliveries_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
+    CONSTRAINT deliveries_request_check CHECK ((octet_length((request)::text) <= 16384)),
+    CONSTRAINT deliveries_reservation_id_check CHECK (((octet_length(reservation_id) >= 1) AND (octet_length(reservation_id) <= 1024))),
+    CONSTRAINT deliveries_reserved_units_check CHECK (((reserved_units >= 0) AND (reserved_units <= '9007199254740991'::bigint))),
+    CONSTRAINT deliveries_status_check CHECK ((status = ANY (ARRAY['reserved'::text, 'approved'::text, 'delayed'::text, 'downgraded'::text, 'rejected'::text])))
+);
+
+ALTER TABLE ONLY clockgrove.deliveries FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.delivery_consent (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    actor_id text NOT NULL,
+    principal_id text NOT NULL,
+    enabled boolean DEFAULT false NOT NULL,
+    timezone text NOT NULL,
+    quiet_start integer,
+    quiet_end integer,
+    version integer NOT NULL,
+    budget_limit bigint NOT NULL,
+    reserved_units bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT delivery_consent_budget_limit_check CHECK (((budget_limit >= 0) AND (budget_limit <= '9007199254740991'::bigint))),
+    CONSTRAINT delivery_consent_check CHECK (((reserved_units >= 0) AND (reserved_units <= budget_limit))),
+    CONSTRAINT delivery_consent_check1 CHECK (((quiet_start IS NULL) = (quiet_end IS NULL))),
+    CONSTRAINT delivery_consent_quiet_end_check CHECK (((quiet_end >= 0) AND (quiet_end <= 1439))),
+    CONSTRAINT delivery_consent_quiet_start_check CHECK (((quiet_start >= 0) AND (quiet_start <= 1439))),
+    CONSTRAINT delivery_consent_version_check CHECK ((version > 0))
+);
+
+ALTER TABLE ONLY clockgrove.delivery_consent FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.delivery_sink_receipts (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    actor_id text NOT NULL,
+    principal_id text NOT NULL,
+    dedupe_key text NOT NULL,
+    sink text NOT NULL,
+    content_artifact_id text NOT NULL,
+    CONSTRAINT delivery_sink_receipts_sink_check CHECK ((sink = ANY (ARRAY['fake'::text, 'preview'::text])))
+);
+
+ALTER TABLE ONLY clockgrove.delivery_sink_receipts FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.offer_presentations (
+    tenant_id text NOT NULL,
+    session_id text NOT NULL,
+    offer_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    principal_id text NOT NULL,
+    persona_id text,
+    actor_id text NOT NULL,
+    shown_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    chosen_at timestamp with time zone,
+    CONSTRAINT offer_presentations_check CHECK ((chosen_at >= shown_at))
+);
+
+ALTER TABLE ONLY clockgrove.offer_presentations FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.world_offers (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    offer_id text NOT NULL,
+    actor_id text NOT NULL,
+    title text NOT NULL,
+    body text NOT NULL,
+    checkout_url text,
+    withdrawn boolean DEFAULT false NOT NULL,
+    principal_id text NOT NULL,
+    updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT world_offers_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 1024))),
+    CONSTRAINT world_offers_body_check CHECK ((char_length(body) <= 280)),
+    CONSTRAINT world_offers_checkout_url_check CHECK (((checkout_url ~ '^https://'::text) AND (octet_length(checkout_url) <= 2048))),
+    CONSTRAINT world_offers_offer_id_check CHECK ((offer_id ~ '^[A-Za-z0-9._:-]{1,128}$'::text)),
+    CONSTRAINT world_offers_title_check CHECK (((char_length(title) >= 1) AND (char_length(title) <= 80)))
+);
+
+ALTER TABLE ONLY clockgrove.world_offers FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE ONLY clockgrove.actor_mute_changes
+    ADD CONSTRAINT actor_mute_changes_pkey PRIMARY KEY (tenant_id, change_id);
+
+ALTER TABLE ONLY clockgrove.actor_mutes
+    ADD CONSTRAINT actor_mutes_pkey PRIMARY KEY (tenant_id, world_id, timeline_id, actor_id, session_id);
+
+ALTER TABLE ONLY clockgrove.channel_bindings
+    ADD CONSTRAINT channel_bindings_pkey PRIMARY KEY (tenant_id, world_id, timeline_id, principal_id, channel, thread_id);
+
+ALTER TABLE ONLY clockgrove.channel_bindings
+    ADD CONSTRAINT channel_bindings_tenant_id_session_id_key UNIQUE (tenant_id, session_id);
+
+ALTER TABLE ONLY clockgrove.conversation_messages
+    ADD CONSTRAINT conversation_messages_pkey PRIMARY KEY (tenant_id, session_id, sequence);
+
+ALTER TABLE ONLY clockgrove.conversation_messages
+    ADD CONSTRAINT conversation_messages_tenant_id_session_id_message_id_key UNIQUE (tenant_id, session_id, message_id);
+
+ALTER TABLE ONLY clockgrove.conversation_participants
+    ADD CONSTRAINT conversation_participants_pkey PRIMARY KEY (tenant_id, session_id, principal_id);
+
+ALTER TABLE ONLY clockgrove.conversation_participants
+    ADD CONSTRAINT conversation_participants_tenant_id_session_id_persona_id_key UNIQUE (tenant_id, session_id, persona_id);
+
+ALTER TABLE ONLY clockgrove.conversation_participants
+    ADD CONSTRAINT conversation_participants_tenant_id_session_id_principal_id_key UNIQUE (tenant_id, session_id, principal_id, persona_id);
+
+ALTER TABLE ONLY clockgrove.conversation_sessions
+    ADD CONSTRAINT conversation_sessions_channel_key UNIQUE (tenant_id, session_id, channel);
+
+ALTER TABLE ONLY clockgrove.conversation_sessions
+    ADD CONSTRAINT conversation_sessions_pkey PRIMARY KEY (tenant_id, session_id);
+
+ALTER TABLE ONLY clockgrove.conversation_sessions
+    ADD CONSTRAINT conversation_sessions_scope_key UNIQUE (tenant_id, world_id, timeline_id, session_id);
+
+ALTER TABLE ONLY clockgrove.conversation_turn_fibers
+    ADD CONSTRAINT conversation_turn_fibers_pkey PRIMARY KEY (tenant_id, session_id, message_id);
+
+ALTER TABLE ONLY clockgrove.conversation_turns
+    ADD CONSTRAINT conversation_turns_pkey PRIMARY KEY (tenant_id, session_id, turn);
+
+ALTER TABLE ONLY clockgrove.deliveries
+    ADD CONSTRAINT deliveries_pkey PRIMARY KEY (tenant_id, world_id, timeline_id, actor_id, principal_id, dedupe_key);
+
+ALTER TABLE ONLY clockgrove.deliveries
+    ADD CONSTRAINT deliveries_tenant_id_world_id_timeline_id_actor_id_principa_key UNIQUE (tenant_id, world_id, timeline_id, actor_id, principal_id, reservation_id);
+
+ALTER TABLE ONLY clockgrove.delivery_consent
+    ADD CONSTRAINT delivery_consent_pkey PRIMARY KEY (tenant_id, world_id, timeline_id, actor_id, principal_id);
+
+ALTER TABLE ONLY clockgrove.delivery_sink_receipts
+    ADD CONSTRAINT delivery_sink_receipts_pkey PRIMARY KEY (tenant_id, world_id, timeline_id, actor_id, principal_id, dedupe_key);
+
+ALTER TABLE ONLY clockgrove.offer_presentations
+    ADD CONSTRAINT offer_presentations_pkey PRIMARY KEY (tenant_id, session_id, offer_id);
+
+ALTER TABLE ONLY clockgrove.world_offers
+    ADD CONSTRAINT world_offers_pkey PRIMARY KEY (tenant_id, world_id, timeline_id, space_id, offer_id);
+
+CREATE INDEX actor_mute_changes_principal_changed_at ON clockgrove.actor_mute_changes USING btree (tenant_id, principal_id, changed_at);
+
+CREATE INDEX actor_mute_changes_tenant_changed_at ON clockgrove.actor_mute_changes USING btree (tenant_id, changed_at);
+
+CREATE INDEX conversation_participants_principal ON clockgrove.conversation_participants USING btree (tenant_id, principal_id, session_id);
+
+CREATE UNIQUE INDEX conversation_sessions_wake ON clockgrove.conversation_sessions USING btree (tenant_id, wake_of, wake_generation) WHERE (wake_of IS NOT NULL);
+
+CREATE INDEX conversation_turn_fibers_actor ON clockgrove.conversation_turn_fibers USING btree (tenant_id, world_id, timeline_id, actor_id, principal_id) WHERE (phase <> ALL (ARRAY['completed'::text, 'rejected'::text, 'cancelled'::text, 'failed'::text, 'abandoned'::text]));
+
+CREATE UNIQUE INDEX conversation_turn_fibers_open ON clockgrove.conversation_turn_fibers USING btree (tenant_id, session_id) WHERE (phase <> ALL (ARRAY['completed'::text, 'rejected'::text, 'cancelled'::text, 'failed'::text, 'abandoned'::text]));
+
+CREATE INDEX deliveries_delayed_actor_recipient ON clockgrove.deliveries USING btree (tenant_id, world_id, timeline_id, actor_id, principal_id, dedupe_key) WHERE (status = 'delayed'::text);
+
+CREATE INDEX world_offers_actor ON clockgrove.world_offers USING btree (tenant_id, world_id, timeline_id, space_id, actor_id);
+
+CREATE TRIGGER actor_activation_delivery_immutable BEFORE UPDATE ON clockgrove.actor_activations FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_activation_delivery_intent();
+
+CREATE TRIGGER actor_mute_changes_immutable_rows BEFORE UPDATE ON clockgrove.actor_mute_changes FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER actor_mute_changes_no_truncate BEFORE TRUNCATE ON clockgrove.actor_mute_changes FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER actor_mutes_no_truncate BEFORE TRUNCATE ON clockgrove.actor_mutes FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER channel_bindings_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.channel_bindings FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER channel_bindings_immutable_truncate BEFORE TRUNCATE ON clockgrove.channel_bindings FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER conversation_messages_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.conversation_messages FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER conversation_messages_immutable_truncate BEFORE TRUNCATE ON clockgrove.conversation_messages FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER conversation_participants_guard BEFORE INSERT ON clockgrove.conversation_participants FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_conversation_participant();
+
+CREATE TRIGGER conversation_participants_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.conversation_participants FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER conversation_participants_immutable_truncate BEFORE TRUNCATE ON clockgrove.conversation_participants FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER conversation_sessions_guard BEFORE INSERT OR UPDATE ON clockgrove.conversation_sessions FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_conversation_session();
+
+CREATE TRIGGER conversation_sessions_immutable_truncate BEFORE TRUNCATE ON clockgrove.conversation_sessions FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER conversation_turn_fibers_guard BEFORE INSERT OR UPDATE ON clockgrove.conversation_turn_fibers FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_turn_fiber();
+
+CREATE TRIGGER conversation_turn_fibers_no_delete BEFORE DELETE ON clockgrove.conversation_turn_fibers FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER conversation_turn_fibers_no_truncate BEFORE TRUNCATE ON clockgrove.conversation_turn_fibers FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER conversation_turn_fibers_research_release BEFORE INSERT OR UPDATE ON clockgrove.conversation_turn_fibers FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_turn_research_release();
+
+CREATE TRIGGER conversation_turns_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.conversation_turns FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER conversation_turns_immutable_truncate BEFORE TRUNCATE ON clockgrove.conversation_turns FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER deliveries_no_delete BEFORE DELETE OR TRUNCATE ON clockgrove.deliveries FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER delivery_consent_guard BEFORE INSERT OR UPDATE ON clockgrove.delivery_consent FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_delivery_consent();
+
+CREATE TRIGGER delivery_consent_no_delete BEFORE DELETE OR TRUNCATE ON clockgrove.delivery_consent FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER delivery_record_guard BEFORE INSERT OR UPDATE ON clockgrove.deliveries FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_delivery_record();
+
+CREATE CONSTRAINT TRIGGER delivery_requires_decision AFTER INSERT ON clockgrove.deliveries DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.require_delivery_decision();
+
+CREATE TRIGGER delivery_sink_guard BEFORE INSERT ON clockgrove.delivery_sink_receipts FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_delivery_sink();
+
+CREATE TRIGGER delivery_sink_immutable BEFORE DELETE OR UPDATE ON clockgrove.delivery_sink_receipts FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER delivery_sink_receipts_no_delete BEFORE DELETE OR TRUNCATE ON clockgrove.delivery_sink_receipts FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER offer_presentations_no_delete BEFORE DELETE ON clockgrove.offer_presentations FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER offer_presentations_no_truncate BEFORE TRUNCATE ON clockgrove.offer_presentations FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER world_offers_no_delete BEFORE DELETE ON clockgrove.world_offers FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER world_offers_no_truncate BEFORE TRUNCATE ON clockgrove.world_offers FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+ALTER TABLE ONLY clockgrove.actor_activations
+    ADD CONSTRAINT actor_activations_tenant_id_session_id_fkey FOREIGN KEY (tenant_id, session_id) REFERENCES clockgrove.conversation_sessions(tenant_id, session_id);
+
+ALTER TABLE ONLY clockgrove.actor_documents
+    ADD CONSTRAINT actor_documents_tenant_id_session_id_fkey FOREIGN KEY (tenant_id, session_id) REFERENCES clockgrove.conversation_sessions(tenant_id, session_id);
+
+ALTER TABLE ONLY clockgrove.actor_mute_changes
+    ADD CONSTRAINT actor_mute_changes_tenant_id_principal_id_fkey FOREIGN KEY (tenant_id, principal_id) REFERENCES clockgrove.tenant_principals(tenant_id, principal_id);
+
+ALTER TABLE ONLY clockgrove.actor_mute_changes
+    ADD CONSTRAINT actor_mute_changes_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
+ALTER TABLE ONLY clockgrove.actor_mutes
+    ADD CONSTRAINT actor_mutes_tenant_id_principal_id_fkey FOREIGN KEY (tenant_id, principal_id) REFERENCES clockgrove.tenant_principals(tenant_id, principal_id);
+
+ALTER TABLE ONLY clockgrove.actor_mutes
+    ADD CONSTRAINT actor_mutes_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
+ALTER TABLE ONLY clockgrove.actor_reply_shadow
+    ADD CONSTRAINT actor_reply_shadow_tenant_id_session_id_message_id_fkey FOREIGN KEY (tenant_id, session_id, message_id) REFERENCES clockgrove.conversation_turn_fibers(tenant_id, session_id, message_id);
+
+ALTER TABLE ONLY clockgrove.agent_runs
+    ADD CONSTRAINT agent_runs_tenant_id_session_id_fkey FOREIGN KEY (tenant_id, session_id) REFERENCES clockgrove.conversation_sessions(tenant_id, session_id);
+
+ALTER TABLE ONLY clockgrove.agent_runs
+    ADD CONSTRAINT agent_runs_tenant_id_session_id_principal_id_persona_id_fkey FOREIGN KEY (tenant_id, session_id, principal_id, persona_id) REFERENCES clockgrove.conversation_participants(tenant_id, session_id, principal_id, persona_id);
+
+ALTER TABLE ONLY clockgrove.channel_bindings
+    ADD CONSTRAINT channel_bindings_tenant_id_session_id_channel_fkey FOREIGN KEY (tenant_id, session_id, channel) REFERENCES clockgrove.conversation_sessions(tenant_id, session_id, channel) DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE ONLY clockgrove.channel_bindings
+    ADD CONSTRAINT channel_bindings_tenant_id_session_id_principal_id_fkey FOREIGN KEY (tenant_id, session_id, principal_id) REFERENCES clockgrove.conversation_participants(tenant_id, session_id, principal_id) DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE ONLY clockgrove.channel_bindings
+    ADD CONSTRAINT channel_bindings_tenant_id_world_id_timeline_id_session_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id, session_id) REFERENCES clockgrove.conversation_sessions(tenant_id, world_id, timeline_id, session_id) DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE ONLY clockgrove.conversation_messages
+    ADD CONSTRAINT conversation_messages_tenant_id_content_artifact_id_privac_fkey FOREIGN KEY (tenant_id, content_artifact_id, privacy_class) REFERENCES clockgrove.artifact_references(tenant_id, artifact_id, privacy_class);
+
+ALTER TABLE ONLY clockgrove.conversation_messages
+    ADD CONSTRAINT conversation_messages_tenant_id_session_id_fkey FOREIGN KEY (tenant_id, session_id) REFERENCES clockgrove.conversation_sessions(tenant_id, session_id);
+
+ALTER TABLE ONLY clockgrove.conversation_messages
+    ADD CONSTRAINT conversation_messages_tenant_id_session_id_principal_id_au_fkey FOREIGN KEY (tenant_id, session_id, principal_id, author_id) REFERENCES clockgrove.conversation_participants(tenant_id, session_id, principal_id, persona_id);
+
+ALTER TABLE ONLY clockgrove.conversation_participants
+    ADD CONSTRAINT conversation_participants_tenant_id_session_id_fkey FOREIGN KEY (tenant_id, session_id) REFERENCES clockgrove.conversation_sessions(tenant_id, session_id) DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE ONLY clockgrove.conversation_sessions
+    ADD CONSTRAINT conversation_sessions_tenant_id_title_artifact_id_privacy__fkey FOREIGN KEY (tenant_id, title_artifact_id, privacy_class) REFERENCES clockgrove.artifact_references(tenant_id, artifact_id, privacy_class);
+
+ALTER TABLE ONLY clockgrove.conversation_sessions
+    ADD CONSTRAINT conversation_sessions_tenant_id_world_id_timeline_id_parti_fkey FOREIGN KEY (tenant_id, world_id, timeline_id, partition_id, space_id) REFERENCES clockgrove.timeline_partitions(tenant_id, world_id, timeline_id, partition_id, space_id);
+
+ALTER TABLE ONLY clockgrove.conversation_sessions
+    ADD CONSTRAINT conversation_sessions_wake_of_fkey FOREIGN KEY (tenant_id, wake_of) REFERENCES clockgrove.conversation_sessions(tenant_id, session_id);
+
+ALTER TABLE ONLY clockgrove.conversation_turn_fibers
+    ADD CONSTRAINT conversation_turn_fibers_tenant_id_input_artifact_id_priva_fkey FOREIGN KEY (tenant_id, input_artifact_id, privacy_class) REFERENCES clockgrove.artifact_references(tenant_id, artifact_id, privacy_class);
+
+ALTER TABLE ONLY clockgrove.conversation_turn_fibers
+    ADD CONSTRAINT conversation_turn_fibers_tenant_id_proposal_artifact_id_pr_fkey FOREIGN KEY (tenant_id, proposal_artifact_id, proposal_privacy_class) REFERENCES clockgrove.artifact_references(tenant_id, artifact_id, privacy_class);
+
+ALTER TABLE ONLY clockgrove.conversation_turn_fibers
+    ADD CONSTRAINT conversation_turn_fibers_tenant_id_reply_artifact_id_priva_fkey FOREIGN KEY (tenant_id, reply_artifact_id, privacy_class) REFERENCES clockgrove.artifact_references(tenant_id, artifact_id, privacy_class);
+
+ALTER TABLE ONLY clockgrove.conversation_turn_fibers
+    ADD CONSTRAINT conversation_turn_fibers_tenant_id_research_artifact_id_re_fkey FOREIGN KEY (tenant_id, research_artifact_id, research_privacy_class) REFERENCES clockgrove.artifact_references(tenant_id, artifact_id, privacy_class);
+
+ALTER TABLE ONLY clockgrove.conversation_turn_fibers
+    ADD CONSTRAINT conversation_turn_fibers_tenant_id_run_id_fkey FOREIGN KEY (tenant_id, run_id) REFERENCES clockgrove.agent_runs(tenant_id, run_id);
+
+ALTER TABLE ONLY clockgrove.conversation_turn_fibers
+    ADD CONSTRAINT conversation_turn_fibers_tenant_id_session_id_principal_id_fkey FOREIGN KEY (tenant_id, session_id, principal_id, persona_id) REFERENCES clockgrove.conversation_participants(tenant_id, session_id, principal_id, persona_id);
+
+ALTER TABLE ONLY clockgrove.conversation_turns
+    ADD CONSTRAINT conversation_turns_tenant_id_session_id_input_sequence_fkey FOREIGN KEY (tenant_id, session_id, input_sequence) REFERENCES clockgrove.conversation_messages(tenant_id, session_id, sequence);
+
+ALTER TABLE ONLY clockgrove.conversation_turns
+    ADD CONSTRAINT conversation_turns_tenant_id_session_id_output_sequence_fkey FOREIGN KEY (tenant_id, session_id, output_sequence) REFERENCES clockgrove.conversation_messages(tenant_id, session_id, sequence);
+
+ALTER TABLE ONLY clockgrove.conversation_turns
+    ADD CONSTRAINT conversation_turns_tenant_id_session_id_principal_id_fkey FOREIGN KEY (tenant_id, session_id, principal_id) REFERENCES clockgrove.conversation_participants(tenant_id, session_id, principal_id);
+
+ALTER TABLE ONLY clockgrove.deliveries
+    ADD CONSTRAINT deliveries_tenant_id_content_artifact_id_privacy_class_fkey FOREIGN KEY (tenant_id, content_artifact_id, privacy_class) REFERENCES clockgrove.artifact_references(tenant_id, artifact_id, privacy_class);
+
+ALTER TABLE ONLY clockgrove.deliveries
+    ADD CONSTRAINT deliveries_tenant_id_world_id_timeline_id_session_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id, session_id) REFERENCES clockgrove.conversation_sessions(tenant_id, world_id, timeline_id, session_id);
+
+ALTER TABLE ONLY clockgrove.delivery_consent
+    ADD CONSTRAINT delivery_consent_tenant_id_principal_id_fkey FOREIGN KEY (tenant_id, principal_id) REFERENCES clockgrove.tenant_principals(tenant_id, principal_id);
+
+ALTER TABLE ONLY clockgrove.delivery_consent
+    ADD CONSTRAINT delivery_consent_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
+ALTER TABLE ONLY clockgrove.delivery_sink_receipts
+    ADD CONSTRAINT delivery_sink_receipts_tenant_id_world_id_timeline_id_acto_fkey FOREIGN KEY (tenant_id, world_id, timeline_id, actor_id, principal_id, dedupe_key) REFERENCES clockgrove.deliveries(tenant_id, world_id, timeline_id, actor_id, principal_id, dedupe_key);
+
+ALTER TABLE ONLY clockgrove.moderation_shadow
+    ADD CONSTRAINT moderation_shadow_tenant_id_session_id_message_id_fkey FOREIGN KEY (tenant_id, session_id, message_id) REFERENCES clockgrove.conversation_turn_fibers(tenant_id, session_id, message_id);
+
+ALTER TABLE ONLY clockgrove.offer_presentations
+    ADD CONSTRAINT offer_presentations_tenant_id_session_id_fkey FOREIGN KEY (tenant_id, session_id) REFERENCES clockgrove.conversation_sessions(tenant_id, session_id);
+
+ALTER TABLE ONLY clockgrove.offer_presentations
+    ADD CONSTRAINT offer_presentations_tenant_id_world_id_timeline_id_space_i_fkey FOREIGN KEY (tenant_id, world_id, timeline_id, space_id, offer_id) REFERENCES clockgrove.world_offers(tenant_id, world_id, timeline_id, space_id, offer_id);
+
+ALTER TABLE ONLY clockgrove.run_steps
+    ADD CONSTRAINT run_steps_tenant_id_session_id_output_message_id_fkey FOREIGN KEY (tenant_id, session_id, output_message_id) REFERENCES clockgrove.conversation_messages(tenant_id, session_id, message_id);
+
+ALTER TABLE ONLY clockgrove.conversation_turn_fibers
+    ADD CONSTRAINT turn_inbound_artifact FOREIGN KEY (tenant_id, inbound_artifact_id, privacy_class) REFERENCES clockgrove.artifact_references(tenant_id, artifact_id, privacy_class);
+
+ALTER TABLE ONLY clockgrove.wake_triage
+    ADD CONSTRAINT wake_triage_tenant_id_session_id_message_id_fkey FOREIGN KEY (tenant_id, session_id, message_id) REFERENCES clockgrove.conversation_turn_fibers(tenant_id, session_id, message_id);
+
+ALTER TABLE ONLY clockgrove.world_offers
+    ADD CONSTRAINT world_offers_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
+CREATE POLICY actor_mute_change_reader ON clockgrove.actor_mute_changes FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, 'private_cognition'::text) OR clockgrove.runtime_can_access(tenant_id, 'operator_evidence'::text)));
+
+ALTER TABLE clockgrove.actor_mute_changes ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY actor_mute_reader ON clockgrove.actor_mutes FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, 'private_cognition'::text) OR clockgrove.runtime_can_access(tenant_id, 'operator_evidence'::text)));
+
+ALTER TABLE clockgrove.actor_mutes ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY change_set_writer ON clockgrove.document_change_sets FOR INSERT WITH CHECK (((principal_id = clockgrove.runtime_principal_id()) AND
+CASE proposer
+    WHEN 'operator'::text THEN clockgrove.runtime_can_access(tenant_id, 'private_cognition'::text)
+    ELSE (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_conversation_participant(tenant_id, session_id))
+END));
+
+CREATE POLICY channel_binding_isolation ON clockgrove.channel_bindings USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND clockgrove.runtime_conversation_participant(tenant_id, session_id) AND (EXISTS ( SELECT 1
+   FROM clockgrove.conversation_sessions s
+  WHERE ((s.tenant_id = channel_bindings.tenant_id) AND (s.session_id = channel_bindings.session_id) AND (s.world_id = channel_bindings.world_id) AND (s.timeline_id = channel_bindings.timeline_id) AND (s.state <> 'deleted'::text)))))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND clockgrove.runtime_conversation_participant(tenant_id, session_id) AND (EXISTS ( SELECT 1
+   FROM clockgrove.conversation_sessions s
+  WHERE ((s.tenant_id = channel_bindings.tenant_id) AND (s.session_id = channel_bindings.session_id) AND (s.world_id = channel_bindings.world_id) AND (s.timeline_id = channel_bindings.timeline_id) AND (s.state <> 'deleted'::text))))));
+
+ALTER TABLE clockgrove.channel_bindings ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.conversation_messages ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.conversation_participants ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.conversation_sessions ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.conversation_turn_fibers ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.conversation_turns ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.deliveries ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.delivery_consent ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.delivery_sink_receipts ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY document_reader ON clockgrove.actor_document_versions FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)))));
+
+CREATE POLICY document_reader ON clockgrove.actor_documents FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)))));
+
+CREATE POLICY document_writer ON clockgrove.actor_document_versions FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)))));
+
+CREATE POLICY document_writer ON clockgrove.actor_documents FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)) AND (write_class = 'actor_writable'::text))));
+
+CREATE POLICY moderation_shadow_participant ON clockgrove.moderation_shadow FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, 'conversation'::text) AND clockgrove.runtime_conversation_participant(tenant_id, session_id) AND (EXISTS ( SELECT 1
+   FROM clockgrove.conversation_sessions s
+  WHERE ((s.tenant_id = moderation_shadow.tenant_id) AND (s.session_id = moderation_shadow.session_id) AND (s.state <> 'deleted'::text))))));
+
+ALTER TABLE clockgrove.offer_presentations ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY participant_isolation ON clockgrove.conversation_messages USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id) AND COALESCE((principal_id = clockgrove.runtime_principal_id()), (role = 'actor'::text))));
+
+CREATE POLICY participant_isolation ON clockgrove.conversation_participants USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id())));
+
+CREATE POLICY participant_isolation ON clockgrove.conversation_sessions USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id)));
+
+CREATE POLICY participant_isolation ON clockgrove.conversation_turn_fibers USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id) AND (principal_id = clockgrove.runtime_principal_id())));
+
+CREATE POLICY participant_isolation ON clockgrove.conversation_turns USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id) AND (principal_id = clockgrove.runtime_principal_id())));
+
+CREATE POLICY recipient_isolation ON clockgrove.deliveries USING ((clockgrove.runtime_can_access(tenant_id, 'conversation'::text) AND (principal_id = clockgrove.runtime_principal_id()) AND clockgrove.runtime_delivery_authorized(tenant_id, world_id, timeline_id, space_id, principal_id, actor_id))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, 'conversation'::text) AND (principal_id = clockgrove.runtime_principal_id()) AND clockgrove.runtime_delivery_authorized(tenant_id, world_id, timeline_id, space_id, principal_id, actor_id)));
+
+CREATE POLICY recipient_isolation ON clockgrove.delivery_consent USING ((clockgrove.runtime_can_access(tenant_id, 'conversation'::text) AND (principal_id = clockgrove.runtime_principal_id()) AND clockgrove.runtime_delivery_authorized(tenant_id, world_id, timeline_id, NULL::text, principal_id, actor_id))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, 'conversation'::text) AND (principal_id = clockgrove.runtime_principal_id()) AND clockgrove.runtime_delivery_authorized(tenant_id, world_id, timeline_id, NULL::text, principal_id, actor_id)));
+
+CREATE POLICY recipient_isolation ON clockgrove.delivery_sink_receipts USING ((clockgrove.runtime_can_access(tenant_id, 'conversation'::text) AND (principal_id = clockgrove.runtime_principal_id()) AND clockgrove.runtime_delivery_authorized(tenant_id, world_id, timeline_id, space_id, principal_id, actor_id))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, 'conversation'::text) AND (principal_id = clockgrove.runtime_principal_id()) AND clockgrove.runtime_delivery_authorized(tenant_id, world_id, timeline_id, space_id, principal_id, actor_id)));
+
+CREATE POLICY run_closer ON clockgrove.agent_runs FOR UPDATE USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id)));
+
+CREATE POLICY run_closer ON clockgrove.run_steps FOR UPDATE USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id)));
+
+CREATE POLICY run_reader ON clockgrove.agent_runs FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, 'operator_evidence'::text) OR (clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id))));
+
+CREATE POLICY run_reader ON clockgrove.run_steps FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, 'operator_evidence'::text) OR (clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id))));
+
+CREATE POLICY run_writer ON clockgrove.agent_runs FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id) AND (principal_id = clockgrove.runtime_principal_id())));
+
+CREATE POLICY run_writer ON clockgrove.run_steps FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id)));
+
+ALTER TABLE clockgrove.world_offers ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON FUNCTION clockgrove.actor_muted(mute_tenant text, mute_world text, mute_timeline text, mute_actor text, mute_session text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.actor_muted(mute_tenant text, mute_world text, mute_timeline text, mute_actor text, mute_session text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.choose_offer(t text, w text, tl text, sess text, oid text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.choose_offer(t text, w text, tl text, sess text, oid text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.guard_activation_delivery_intent() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.guard_conversation_participant() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.guard_conversation_session() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.guard_delivery_consent() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.guard_delivery_record() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.guard_delivery_sink() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.guard_turn_fiber() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.guard_turn_research_release() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.lock_activation_delivery_authority(t text, w text, tl text, s text, p text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.lock_activation_delivery_authority(t text, w text, tl text, s text, p text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.offer_event_id(kind text, sess text, oid text) FROM PUBLIC;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.conversation_sessions TO clockgrove_runtime;
+
+GRANT UPDATE(state) ON TABLE clockgrove.conversation_sessions TO clockgrove_runtime;
+
+GRANT UPDATE(title_artifact_id) ON TABLE clockgrove.conversation_sessions TO clockgrove_runtime;
+
+GRANT UPDATE(message_count) ON TABLE clockgrove.conversation_sessions TO clockgrove_runtime;
+
+GRANT UPDATE(updated_at) ON TABLE clockgrove.conversation_sessions TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.offer_session(t text, w text, tl text, sess text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.require_delivery_decision() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.reserve_turn_model_route(t text, s text, m text, epoch bigint, max_cost bigint, reserve_cost bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.reserve_turn_model_route(t text, s text, m text, epoch bigint, max_cost bigint, reserve_cost bigint) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.reserve_turn_model_step(t text, s text, m text, epoch bigint, max_steps integer, max_cost bigint, reserve_cost bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.reserve_turn_model_step(t text, s text, m text, epoch bigint, max_steps integer, max_cost bigint, reserve_cost bigint) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.runtime_conversation_participant(row_tenant_id text, row_session_id text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.runtime_conversation_participant(row_tenant_id text, row_session_id text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.runtime_delivery_authorized(t text, w text, tl text, s text, p text, a text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.runtime_delivery_authorized(t text, w text, tl text, s text, p text, a text) TO clockgrove_runtime;
+
+GRANT SELECT ON TABLE clockgrove.actor_mutes TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.set_actor_mute(mute_world text, mute_timeline text, mute_space text, mute_actor text, mute_session text, mute boolean) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.set_actor_mute(mute_world text, mute_timeline text, mute_space text, mute_actor text, mute_session text, mute boolean) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.set_world_offer(t text, w text, tl text, s text, oid text, actor text, ttl text, txt text, url text, withdraw boolean) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.set_world_offer(t text, w text, tl text, s text, oid text, actor text, ttl text, txt text, url text, withdraw boolean) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.settle_turn_model_step(t text, s text, m text, epoch bigint, known_cost bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.settle_turn_model_step(t text, s text, m text, epoch bigint, known_cost bigint) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.show_offers(t text, w text, tl text, sess text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.show_offers(t text, w text, tl text, sess text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.space_offers(t text, w text, tl text, s text) FROM PUBLIC;
+
+GRANT SELECT ON TABLE clockgrove.actor_mute_changes TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.channel_bindings TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.conversation_messages TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.conversation_participants TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(phase) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(attempt) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(lease_epoch) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(lease_holder) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(run_id) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(reply_artifact_id) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(proposal_artifact_id) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(input_revision) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(capability_revision) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(outcome_code) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(updated_at) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(research_artifact_id) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(research_max_model_steps) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(research_max_cost_microusd) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(research_model_steps) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(research_model_answers) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(research_reserved_microusd) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(research_known_cost_microusd) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT UPDATE(research_unknown_cost_count) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.conversation_turns TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.deliveries TO clockgrove_runtime;
+
+GRANT UPDATE(receipt) ON TABLE clockgrove.deliveries TO clockgrove_runtime;
+
+GRANT UPDATE(status) ON TABLE clockgrove.deliveries TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.delivery_consent TO clockgrove_runtime;
+
+GRANT UPDATE(enabled) ON TABLE clockgrove.delivery_consent TO clockgrove_runtime;
+
+GRANT UPDATE(timezone) ON TABLE clockgrove.delivery_consent TO clockgrove_runtime;
+
+GRANT UPDATE(quiet_start) ON TABLE clockgrove.delivery_consent TO clockgrove_runtime;
+
+GRANT UPDATE(quiet_end) ON TABLE clockgrove.delivery_consent TO clockgrove_runtime;
+
+GRANT UPDATE(version) ON TABLE clockgrove.delivery_consent TO clockgrove_runtime;
+
+GRANT UPDATE(budget_limit) ON TABLE clockgrove.delivery_consent TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.delivery_sink_receipts TO clockgrove_runtime;

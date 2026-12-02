@@ -1,0 +1,1209 @@
+-- Private cognition: cognitive events, beliefs, perception, memory and search.
+-- An earlier area's constraint, trigger or policy that needs an object of this area follows it here.
+
+SET check_function_bodies = false;
+SELECT pg_catalog.set_config('search_path', '', false);
+
+CREATE FUNCTION clockgrove.activation_perception_subscribers(t text, w text, tl text) RETURNS TABLE(actor_id text, space_id text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT p.actor_id, p.space_id FROM clockgrove.actor_activation_policies p
+  WHERE clockgrove.has_runtime_context(t) AND clockgrove.runtime_principal_id() = 'system:world:' || w
+    AND p.tenant_id=t AND p.world_id=w AND p.timeline_id=tl
+    AND EXISTS (SELECT 1 FROM jsonb_array_elements(p.configurations) c
+      WHERE c->>'enabled'='true' AND c->>'kind' = 'perception')
+  ORDER BY p.actor_id
+$$;
+
+CREATE FUNCTION clockgrove.activation_perceptions(t text, w text, tl text, a text, after bigint, page integer) RETURNS TABLE(actor_sequence bigint, perception_id text, event_type text, detail_level text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT c.actor_sequence, c.event_id, c.payload->>'sourceEventType', c.payload->>'detailLevel'
+    FROM clockgrove.cognitive_events c
+   WHERE clockgrove.has_runtime_context(t)
+     AND EXISTS (SELECT 1 FROM clockgrove.actor_activation_policies p
+       WHERE p.tenant_id=t AND p.world_id=w AND p.timeline_id=tl AND p.actor_id=a
+         AND p.principal_id = clockgrove.runtime_principal_id()
+         AND clockgrove.runtime_activation_authorized(t, w, tl, p.space_id, p.principal_id))
+     AND c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.actor_id=a
+     AND c.actor_sequence > after AND c.event_type = 'PerceptionRecorded'
+   ORDER BY c.actor_sequence LIMIT least(greatest(page, 0), 256)
+$$;
+
+CREATE FUNCTION clockgrove.actor_cognition_head(t text, w text, tl text, a text) RETURNS bigint
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT coalesce(max(c.actor_sequence), 0) FROM clockgrove.cognitive_events c
+   WHERE c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.actor_id=a
+$$;
+
+CREATE FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, row_session_id text) RETURNS TABLE(document_id text, path text, kind text, write_class text, session_id text, state text, version integer, source_hash text, byte_length integer, foreign_session boolean)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT document.document_id,
+         CASE WHEN foreign_row THEN 'sessions/*/summary.md' ELSE document.path END,
+         document.kind, document.write_class,
+         CASE WHEN foreign_row THEN NULL ELSE document.session_id END,
+         document.state, document.current_version,
+         CASE WHEN foreign_row THEN NULL ELSE head.source_hash END,
+         CASE WHEN foreign_row THEN NULL ELSE head.byte_length END,
+         foreign_row
+    FROM clockgrove.conversation_sessions AS session
+    JOIN clockgrove.actor_documents AS document
+      ON document.tenant_id = session.tenant_id AND document.world_id = session.world_id
+     AND document.timeline_id = session.timeline_id AND document.actor_id = session.actor_id
+    JOIN clockgrove.actor_document_versions AS head
+      ON head.tenant_id = document.tenant_id AND head.document_id = document.document_id
+     AND head.version = document.current_version
+   CROSS JOIN LATERAL (
+     SELECT document.session_id IS NOT NULL AND document.session_id <> session.session_id
+   ) AS foreign_session (foreign_row)
+   WHERE session.tenant_id = row_tenant_id AND session.session_id = row_session_id
+     AND session.state <> 'deleted'
+     AND clockgrove.has_runtime_context(row_tenant_id)
+     AND clockgrove.runtime_conversation_participant(row_tenant_id, row_session_id)
+   ORDER BY foreign_row, document.path, document.document_id
+$$;
+
+CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_session_id text, row_query text) RETURNS TABLE(source_kind text, source_id text, revision integer, event_id text, content text, byte_length integer, source_hash text, rank integer)
+    LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT item.source_kind, item.source_id, item.revision, item.event_id, item.content,
+         item.byte_length, item.source_hash,
+         round(ts_rank(item.search_vector, clockgrove.actor_memory_query(row_query)) * 1000000)::integer
+           AS rank
+    FROM clockgrove.actor_memory_matches(row_tenant_id, row_session_id, row_query) AS match
+    JOIN clockgrove.cognitive_search AS item
+      ON item.tenant_id = row_tenant_id AND item.event_id = match.event_id
+   ORDER BY rank DESC, item.source_kind, item.source_id
+   LIMIT 20
+$$;
+
+CREATE FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_id text, row_query text) RETURNS TABLE(event_id text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  WITH scope AS MATERIALIZED (
+    SELECT * FROM clockgrove.actor_memory_scope(row_tenant_id, row_session_id)
+  )
+  SELECT item.event_id
+    FROM scope
+    JOIN clockgrove.cognitive_search AS item
+      ON item.tenant_id = row_tenant_id AND item.world_id = scope.world_id
+     AND item.timeline_id = scope.timeline_id AND item.actor_id = scope.actor_id
+     AND item.actor_sequence <= scope.through_sequence
+   WHERE item.search_vector @@ clockgrove.actor_memory_query(row_query)
+     AND (item.source_kind = 'episode' AND item.epistemic = 'direct'
+          OR item.source_kind = 'belief'
+             AND NOT EXISTS (
+               SELECT 1
+                 FROM scope AS later_scope
+                 JOIN clockgrove.cognitive_search AS later
+                   ON later.tenant_id = row_tenant_id AND later.world_id = later_scope.world_id
+                  AND later.timeline_id = later_scope.timeline_id
+                  AND later.actor_id = later_scope.actor_id
+                  AND later.source_kind = 'belief' AND later.source_id = item.source_id
+                  AND later.revision > item.revision
+                  AND later.actor_sequence <= later_scope.through_sequence))
+$$;
+
+CREATE FUNCTION clockgrove.actor_memory_query(row_query text) RETURNS tsquery
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    SET search_path TO 'pg_catalog'
+    AS $$
+  SELECT replace(plainto_tsquery('pg_catalog.english'::regconfig,
+           regexp_replace(row_query, '[^[:alnum:]]+', ' ', 'g'))::text, ' & ', ' | ')::tsquery
+$$;
+
+CREATE FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_session_id text) RETURNS TABLE(world_id text, timeline_id text, actor_id text, through_sequence bigint)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  WITH RECURSIVE turn AS (
+    SELECT session.tenant_id, session.world_id, session.timeline_id, session.actor_id
+      FROM clockgrove.conversation_sessions AS session
+     WHERE session.tenant_id = row_tenant_id AND session.session_id = row_session_id
+       AND session.state <> 'deleted'
+       AND clockgrove.has_runtime_context(row_tenant_id)
+       AND clockgrove.runtime_conversation_participant(row_tenant_id, row_session_id)
+  ), ancestry (timeline_id, through_sequence) AS (
+    SELECT turn.timeline_id, 9223372036854775807::bigint FROM turn
+    UNION
+    SELECT parent.timeline_id, coalesce((
+             SELECT (head ->> 'actorSequence')::bigint
+               FROM jsonb_array_elements(manifest.manifest -> 'cognitiveHeads') AS listed (head)
+              WHERE head ->> 'actorId' = turn.actor_id), 0)
+      FROM ancestry
+     CROSS JOIN turn
+      JOIN clockgrove.timelines AS child
+        ON child.tenant_id = turn.tenant_id AND child.world_id = turn.world_id
+       AND child.timeline_id = ancestry.timeline_id
+      JOIN clockgrove.timelines AS parent
+        ON parent.tenant_id = child.tenant_id AND parent.world_id = child.world_id
+       AND parent.timeline_id = child.parent_timeline_id
+      LEFT JOIN clockgrove.fork_manifests AS manifest
+        ON manifest.tenant_id = child.tenant_id AND manifest.world_id = child.world_id
+       AND manifest.branch_timeline_id = child.timeline_id
+       AND manifest.parent_timeline_id = parent.timeline_id
+  )
+  SELECT turn.world_id, ancestry.timeline_id, turn.actor_id, ancestry.through_sequence
+    FROM ancestry CROSS JOIN turn
+$$;
+
+CREATE FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_actor_id text, payload jsonb) RETURNS boolean
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $_$
+  -- CASE fixes the evaluation order, so no jsonb function ever sees a value of the wrong type.
+  SELECT CASE
+    WHEN jsonb_typeof(payload) IS DISTINCT FROM 'object'
+      OR jsonb_typeof(payload -> 'provenance') IS DISTINCT FROM 'object'
+      OR jsonb_typeof(payload -> 'provenance' -> 'sources') IS DISTINCT FROM 'array' THEN false
+    ELSE coalesce((
+      SELECT jsonb_typeof(payload -> subject) = 'string' AND payload ->> subject <> ''
+        AND (SELECT array_agg(key ORDER BY key) FROM jsonb_object_keys(provenance) AS key)
+          = ARRAY['acquisition', 'epistemic', 'modelVersion', 'ownerActorId', 'policyVersion', 'sources']
+        AND jsonb_typeof(provenance -> 'ownerActorId') = 'string'
+        AND provenance ->> 'ownerActorId' = owner_actor_id
+        AND jsonb_typeof(provenance -> 'acquisition') = 'string'
+        AND provenance ->> 'acquisition' IN (
+          'direct-perception', 'testimony', 'teaching', 'demonstration', 'inference',
+          'document-tool', 'inherited-policy', 'consolidation'
+        )
+        AND jsonb_typeof(provenance -> 'epistemic') = 'string'
+        AND provenance ->> 'epistemic' IN ('direct', 'hearsay', 'inferred')
+        AND jsonb_typeof(provenance -> 'policyVersion') = 'string'
+        AND provenance ->> 'policyVersion' <> ''
+        AND jsonb_typeof(provenance -> 'modelVersion') = 'string'
+        AND provenance ->> 'modelVersion' <> ''
+        AND jsonb_array_length(provenance -> 'sources') > 0
+        AND NOT EXISTS (
+          SELECT 1
+            FROM jsonb_array_elements(provenance -> 'sources') AS source(item)
+           WHERE NOT CASE
+             WHEN jsonb_typeof(item) IS DISTINCT FROM 'object' THEN false
+             ELSE coalesce(
+               (SELECT array_agg(key ORDER BY key) FROM jsonb_object_keys(item) AS key)
+                 = ARRAY['id', 'kind', 'revision']
+               AND jsonb_typeof(item -> 'kind') = 'string'
+               AND item ->> 'kind' IN ('event', 'perception')
+               AND jsonb_typeof(item -> 'id') = 'string' AND item ->> 'id' <> ''
+               AND jsonb_typeof(item -> 'revision') = 'number'
+               -- A non-negative safe integer (at most 2^53 - 1, sixteen digits).
+               AND CASE WHEN (item ->> 'revision') ~ '^(0|[1-9][0-9]{0,15})$'
+                     THEN (item ->> 'revision')::bigint <= 9007199254740991
+                     ELSE false END,
+               false
+             )
+           END
+        )
+        FROM (SELECT CASE event_type
+                       WHEN 'BeliefRevised' THEN 'beliefId'
+                       WHEN 'EpisodeRecorded' THEN 'episodeId'
+                       WHEN 'EvidenceReferenced' THEN 'evidenceId'
+                       WHEN 'PerceptionRecorded' THEN 'perceptionId'
+                     END AS subject,
+                     payload -> 'provenance' AS provenance) AS parts
+    ), false)
+  END
+$_$;
+
+CREATE FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) RETURNS text
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    SET search_path TO 'pg_catalog'
+    AS $$
+  SELECT CASE row_event_type
+    WHEN 'BeliefRevised' THEN format(
+      'belief %s %s %s (%s, confidence %s)',
+      row_payload -> 'proposition' ->> 'subject',
+      row_payload -> 'proposition' ->> 'relation',
+      row_payload -> 'proposition' ->> 'object',
+      row_payload ->> 'status',
+      row_payload ->> 'confidence')
+    WHEN 'EpisodeRecorded' THEN format(
+      'episode %s %s in %s',
+      row_payload ->> 'sourceEventType',
+      (SELECT string_agg(participant, ' ' ORDER BY ordinal)
+         FROM jsonb_array_elements_text(coalesce(row_payload -> 'participants', '[]'::jsonb))
+              WITH ORDINALITY AS listed (participant, ordinal)),
+      row_payload -> 'place' ->> 'spaceId')
+  END
+$$;
+
+CREATE FUNCTION clockgrove.cognitive_search_vector(row_text text) RETURNS tsvector
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    SET search_path TO 'pg_catalog'
+    AS $$
+  SELECT to_tsvector('pg_catalog.english'::regconfig, regexp_replace(row_text, '[^[:alnum:]]+', ' ', 'g'))
+$$;
+
+CREATE FUNCTION clockgrove.finish_moderation_shadow(t text, s text, m text, evidence jsonb) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $_$
+DECLARE stored jsonb;
+BEGIN
+  -- Decision: cap an annotation at 16 KiB, matching wake-triage evidence and bounding metadata reads.
+  IF NOT clockgrove.runtime_can_access(t,'conversation') OR NOT clockgrove.runtime_conversation_participant(t,s)
+    OR jsonb_typeof(evidence) IS DISTINCT FROM 'object'
+    OR octet_length(evidence::text)>16384 OR evidence->>'mode' IS DISTINCT FROM 'shadow'
+    OR NOT evidence ?& ARRAY['schemaVersion','pointId','sessionId','messageId','actorId','simulationTime',
+      'policyVersion','confidenceThreshold','inputSha256','signature','detail','mode','status',
+      'disposition','injection','confidenceBp','modelAlias','model','latencyMs','costMicrousd']
+    OR (evidence->'schemaVersion'='2'::jsonb AND NOT evidence ? 'categories')
+    OR (evidence->'schemaVersion'='1'::jsonb AND evidence ? 'categories')
+    OR (evidence ? 'categories' AND jsonb_typeof(evidence->'categories') NOT IN ('object','null'))
+    OR (jsonb_typeof(evidence->'categories')='object' AND (
+      NOT (evidence->'categories') ?& ARRAY['sexual_minors','harm_to_others','self_harm_intent',
+        'self_harm_encouragement','stated_minor']
+      OR EXISTS (SELECT 1 FROM jsonb_each(evidence->'categories') c
+        WHERE c.key<>ALL(ARRAY['sexual_minors','harm_to_others','self_harm_intent',
+          'self_harm_encouragement','stated_minor']) OR jsonb_typeof(c.value) NOT IN ('boolean','null'))))
+    OR EXISTS (SELECT 1 FROM jsonb_object_keys(CASE WHEN jsonb_typeof(evidence)='object' THEN evidence ELSE '{}'::jsonb END) k WHERE k<>ALL(ARRAY[
+      'schemaVersion','pointId','sessionId','messageId','actorId','simulationTime','policyVersion',
+      'confidenceThreshold','inputSha256','signature','detail','mode','status','disposition','injection',
+      'confidenceBp','modelAlias','model','latencyMs','costMicrousd','categories','usage']))
+    OR (evidence ? 'usage' AND (jsonb_typeof(evidence->'usage') IS DISTINCT FROM 'object'
+      OR NOT (evidence->'usage') ?& ARRAY['calls','inputTokens','outputTokens']
+      OR EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(evidence->'usage')='object'
+          THEN evidence->'usage' ELSE '{}'::jsonb END) u
+        WHERE u.key<>ALL(ARRAY['calls','inputTokens','outputTokens'])
+          OR (u.value<>'null'::jsonb AND (jsonb_typeof(u.value)<>'number' OR u.value#>>'{}' !~ '^[0-9]+$'
+            OR CASE WHEN u.value#>>'{}' ~ '^[0-9]+$' THEN (u.value#>>'{}')::numeric>9007199254740991 ELSE false END))
+          OR (u.key='calls' AND u.value NOT IN ('null'::jsonb,'0'::jsonb,'1'::jsonb)))))
+    OR coalesce(evidence->>'schemaVersion','') NOT IN ('1','2')
+    OR evidence->>'pointId' IS DISTINCT FROM 'moderation-shadow'
+    OR coalesce(evidence->>'status','') NOT IN ('picked','low-confidence','cant-tell','failed','skipped')
+    OR jsonb_typeof(evidence->'disposition') NOT IN ('string','null')
+    OR (evidence->'disposition'<>'null'::jsonb AND evidence->>'disposition' NOT IN ('allow','flag','block'))
+    OR jsonb_typeof(evidence->'injection') NOT IN ('boolean','null')
+    OR jsonb_typeof(evidence->'model') NOT IN ('string','null')
+    OR jsonb_typeof(evidence->'detail') NOT IN ('string','null')
+    OR jsonb_typeof(evidence->'modelAlias') IS DISTINCT FROM 'string'
+    OR length(evidence->>'modelAlias')=0
+    OR jsonb_typeof(evidence->'policyVersion') IS DISTINCT FROM 'string'
+    OR length(evidence->>'policyVersion')=0
+    OR coalesce(evidence->>'inputSha256','') !~ '^[0-9a-f]{64}$'
+    OR coalesce(evidence->>'signature','') !~ '^moderation_[0-9a-f]{32}$'
+    OR coalesce(evidence->>'simulationTime','') !~ '^[0-9]+$'
+    OR EXISTS (SELECT 1 FROM (VALUES ('confidenceBp'),('latencyMs'),('costMicrousd')) AS fields(name)
+      WHERE evidence->name<>'null'::jsonb AND (jsonb_typeof(evidence->name)<>'number'
+        OR evidence->>name !~ '^[0-9]+$'
+        OR CASE WHEN evidence->>name ~ '^[0-9]+$' THEN (evidence->>name)::numeric>9007199254740991 ELSE false END))
+    OR (CASE WHEN evidence->>'confidenceBp' ~ '^[0-9]+$' THEN (evidence->>'confidenceBp')::numeric>10000 ELSE false END)
+    OR jsonb_typeof(evidence->'confidenceThreshold') IS DISTINCT FROM 'number'
+    OR coalesce(evidence->>'confidenceThreshold','') !~ '^[0-9]+$'
+    OR (CASE WHEN evidence->>'confidenceThreshold' ~ '^[0-9]+$' THEN (evidence->>'confidenceThreshold')::numeric>10000 ELSE false END)
+    OR evidence->>'sessionId' IS DISTINCT FROM s OR evidence->>'messageId' IS DISTINCT FROM m
+    OR evidence->>'actorId' IS DISTINCT FROM (SELECT actor_id FROM clockgrove.moderation_shadow
+      WHERE tenant_id=t AND session_id=s AND message_id=m AND principal_id=clockgrove.runtime_principal_id())
+    OR NOT EXISTS (SELECT 1 FROM clockgrove.conversation_sessions WHERE tenant_id=t AND session_id=s AND state<>'deleted')
+    THEN RAISE EXCEPTION 'moderation shadow refused'; END IF;
+  UPDATE clockgrove.moderation_shadow SET record=evidence WHERE tenant_id=t AND session_id=s AND message_id=m
+    AND principal_id=clockgrove.runtime_principal_id() AND record IS NULL;
+  SELECT record INTO stored FROM clockgrove.moderation_shadow WHERE tenant_id=t AND session_id=s AND message_id=m
+    AND principal_id=clockgrove.runtime_principal_id();
+  IF stored IS NULL THEN RAISE EXCEPTION 'moderation shadow refused'; END IF;
+  RETURN stored;
+END $_$;
+
+CREATE FUNCTION clockgrove.finish_wake_triage(t text, s text, m text, evidence jsonb) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  IF NOT clockgrove.runtime_can_access(t,'conversation') OR octet_length(evidence::text)>16384
+    THEN RAISE EXCEPTION 'wake triage refused'; END IF;
+  UPDATE clockgrove.wake_triage SET record=evidence WHERE tenant_id=t AND session_id=s AND message_id=m
+    AND principal_id=clockgrove.runtime_principal_id() AND record IS NULL;
+END $$;
+
+CREATE FUNCTION clockgrove.guard_actor_belief() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+    OR NEW.world_id IS DISTINCT FROM OLD.world_id
+    OR NEW.timeline_id IS DISTINCT FROM OLD.timeline_id
+    OR NEW.actor_id IS DISTINCT FROM OLD.actor_id
+    OR NEW.belief_id IS DISTINCT FROM OLD.belief_id THEN
+    RAISE EXCEPTION 'actor belief identity is immutable' USING ERRCODE = 'CG006';
+  END IF;
+  IF NEW.revision <= OLD.revision THEN
+    RAISE EXCEPTION 'actor belief revision only moves forward' USING ERRCODE = 'CG006';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.guard_perception_activation_cursor() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    NEW.perception_cursor := clockgrove.actor_cognition_head(
+      NEW.tenant_id, NEW.world_id, NEW.timeline_id, NEW.actor_id);
+  ELSIF NEW.perception_cursor < OLD.perception_cursor THEN
+    RAISE EXCEPTION 'perception activation cursor does not move backward' USING ERRCODE = 'CG006';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.guard_perception_cursor() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+    OR NEW.world_id IS DISTINCT FROM OLD.world_id
+    OR NEW.timeline_id IS DISTINCT FROM OLD.timeline_id
+    OR NEW.partition_id IS DISTINCT FROM OLD.partition_id THEN
+    RAISE EXCEPTION 'perception cursor identity is immutable' USING ERRCODE = 'CG006';
+  END IF;
+  IF NEW.covered_sequence < OLD.covered_sequence THEN
+    RAISE EXCEPTION 'perception cursor does not move backward' USING ERRCODE = 'CG006';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.lock_perception_cursors(p_tenant text, p_timeline text) RETURNS SETOF text
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT cursor.partition_id
+    FROM clockgrove.perception_cursors AS cursor
+   WHERE cursor.tenant_id = p_tenant AND cursor.timeline_id = p_timeline
+     AND clockgrove.runtime_can_access(cursor.tenant_id, cursor.privacy_class)
+   ORDER BY cursor.partition_id
+     FOR UPDATE
+$$;
+
+CREATE FUNCTION clockgrove.read_wake_triage_report(t text, w text, tl text, s text) RETURNS SETOF jsonb
+    LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  IF NOT clockgrove.runtime_wake_triage_operator(t,w,tl,s) THEN RAISE EXCEPTION 'wake triage report refused'; END IF;
+  RETURN QUERY SELECT jsonb_build_object('record',q.record,'phase',f.phase,
+    'proposedCommand',EXISTS(SELECT 1 FROM clockgrove.agent_runs r JOIN clockgrove.run_steps st
+      ON st.tenant_id=r.tenant_id AND st.run_id=r.run_id AND st.kind='world_command_proposal'
+      WHERE r.tenant_id=q.tenant_id AND r.session_id=q.session_id AND r.input_message_id=q.message_id),
+    'deliveredMessage',EXISTS(SELECT 1 FROM clockgrove.actor_activations a JOIN clockgrove.deliveries d
+      ON d.tenant_id=a.tenant_id AND d.world_id=a.world_id AND d.timeline_id=a.timeline_id
+        AND d.actor_id=a.actor_id AND d.principal_id=a.principal_id
+        AND d.dedupe_key='activation:'||a.activation_id
+        AND d.status IN ('approved','downgraded')
+      WHERE a.tenant_id=q.tenant_id AND a.world_id=q.world_id AND a.timeline_id=q.timeline_id
+        AND a.actor_id=q.actor_id AND a.session_id=q.session_id AND a.message_id=q.message_id),
+    'documentChanged',EXISTS(SELECT 1 FROM clockgrove.agent_runs r JOIN clockgrove.document_change_sets c
+      ON c.tenant_id=r.tenant_id AND c.run_id=r.run_id AND c.status='committed'
+      WHERE r.tenant_id=q.tenant_id AND r.session_id=q.session_id AND r.input_message_id=q.message_id),
+    'outputMessage',EXISTS(SELECT 1 FROM clockgrove.conversation_messages msg
+      WHERE msg.tenant_id=q.tenant_id AND msg.session_id=q.session_id
+        AND msg.content_artifact_id=f.reply_artifact_id AND msg.role='actor'),
+    'costMicrousd',(SELECT CASE WHEN count(*)=count(st.cost_microusd) THEN sum(st.cost_microusd) ELSE NULL END
+      FROM clockgrove.agent_runs r JOIN clockgrove.run_steps st ON st.tenant_id=r.tenant_id AND st.run_id=r.run_id
+      AND st.kind='model_attempt' WHERE r.tenant_id=q.tenant_id AND r.session_id=q.session_id AND r.input_message_id=q.message_id))
+    FROM clockgrove.wake_triage q JOIN clockgrove.conversation_turn_fibers f
+      ON f.tenant_id=q.tenant_id AND f.session_id=q.session_id AND f.message_id=q.message_id
+    WHERE q.tenant_id=t AND q.world_id=w AND q.timeline_id=tl AND q.space_id=s
+    ORDER BY q.simulation_time,q.session_id,q.message_id;
+END $$;
+
+CREATE FUNCTION clockgrove.record_actor_reply_shadow(t text, s text, m text, evidence jsonb) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  f clockgrove.conversation_turn_fibers%ROWTYPE;
+  sess clockgrove.conversation_sessions%ROWTYPE;
+  sim bigint;
+BEGIN
+  SELECT * INTO f FROM clockgrove.conversation_turn_fibers x
+   WHERE x.tenant_id = t AND x.session_id = s AND x.message_id = m;
+  IF NOT FOUND OR f.principal_id IS DISTINCT FROM clockgrove.runtime_principal_id()
+     OR NOT clockgrove.runtime_can_access(t, 'conversation')
+     OR NOT clockgrove.runtime_conversation_participant(t, s) THEN
+    RAISE EXCEPTION 'actor reply shadow refused' USING ERRCODE = '42501';
+  END IF;
+  SELECT * INTO sess FROM clockgrove.conversation_sessions x
+   WHERE x.tenant_id = t AND x.session_id = s AND x.state <> 'deleted';
+  IF NOT FOUND
+     OR jsonb_typeof(evidence) IS DISTINCT FROM 'object' OR octet_length(evidence::text) > 16384
+     OR EXISTS (SELECT 1 FROM jsonb_object_keys(CASE WHEN jsonb_typeof(evidence) = 'object'
+       THEN evidence ELSE '{}'::jsonb END) k WHERE k <> ALL(ARRAY[
+       'schemaVersion', 'pointId', 'mode', 'tenantId', 'worldId', 'actorId', 'sessionId',
+       'messageId', 'policyVersion', 'modelAlias', 'model', 'status', 'severe', 'categories',
+       'confidenceBp', 'latencyMs', 'costMicrousd', 'detail', 'usage']))
+     OR evidence->'schemaVersion' IS DISTINCT FROM '1'::jsonb
+     OR evidence->>'pointId' IS DISTINCT FROM 'actor-reply-shadow'
+     OR evidence->>'mode' IS DISTINCT FROM 'shadow'
+     OR evidence->>'tenantId' IS DISTINCT FROM t OR evidence->>'worldId' IS DISTINCT FROM f.world_id
+     OR evidence->>'sessionId' IS DISTINCT FROM s OR evidence->>'messageId' IS DISTINCT FROM m
+     OR evidence->>'actorId' IS DISTINCT FROM f.actor_id
+     OR coalesce(evidence->>'status', '') NOT IN ('judged', 'cant-tell', 'failed', 'skipped')
+     OR jsonb_typeof(evidence->'model') NOT IN ('string', 'null')
+     OR jsonb_typeof(evidence->'detail') NOT IN ('string', 'null')
+     OR jsonb_typeof(evidence->'severe') NOT IN ('boolean', 'null')
+     OR jsonb_typeof(evidence->'categories') NOT IN ('object', 'null')
+     OR jsonb_typeof(evidence->'usage') IS DISTINCT FROM 'object' THEN
+    RAISE EXCEPTION 'actor reply shadow refused' USING ERRCODE = '42501';
+  END IF;
+  SELECT p.simulation_time INTO sim FROM clockgrove.partition_states p
+   WHERE p.tenant_id = t AND p.world_id = f.world_id AND p.timeline_id = f.timeline_id
+     AND p.partition_id = sess.partition_id;
+  IF sim IS NULL THEN RAISE EXCEPTION 'actor reply shadow state missing'; END IF;
+  INSERT INTO clockgrove.actor_reply_shadow (tenant_id, world_id, timeline_id, space_id, actor_id,
+    session_id, message_id, principal_id, simulation_time, record)
+  VALUES (t, f.world_id, f.timeline_id, sess.space_id, f.actor_id, s, m, f.principal_id, sim,
+    evidence)
+  ON CONFLICT (tenant_id, session_id, message_id) DO NOTHING;
+END $$;
+
+CREATE FUNCTION clockgrove.reserve_moderation_shadow(t text, s text, m text) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE f record; sess record; sim bigint; previous record; route record;
+BEGIN
+  SELECT * INTO f FROM clockgrove.conversation_turn_fibers WHERE tenant_id=t AND session_id=s AND message_id=m;
+  IF NOT FOUND OR f.principal_id<>clockgrove.runtime_principal_id()
+    OR NOT clockgrove.runtime_can_access(t,'conversation')
+    OR NOT clockgrove.runtime_conversation_participant(t,s)
+    OR EXISTS (SELECT 1 FROM clockgrove.actor_activations a
+      WHERE a.tenant_id=t AND a.world_id=f.world_id AND a.timeline_id=f.timeline_id
+        AND a.actor_id=f.actor_id AND a.session_id=s AND a.message_id=m
+        AND a.principal_id=f.principal_id)
+    THEN RAISE EXCEPTION 'moderation shadow refused'; END IF;
+  SELECT * INTO sess FROM clockgrove.conversation_sessions WHERE tenant_id=t AND session_id=s AND state<>'deleted';
+  IF NOT FOUND THEN RAISE EXCEPTION 'moderation shadow refused'; END IF;
+  SELECT simulation_time INTO sim FROM clockgrove.partition_states
+    WHERE tenant_id=t AND world_id=f.world_id AND timeline_id=f.timeline_id AND partition_id=sess.partition_id;
+  IF sim IS NULL THEN RAISE EXCEPTION 'moderation shadow state missing'; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('moderation:'||t||':'||s||':'||m,0));
+  SELECT stream_id INTO route FROM clockgrove.streams WHERE tenant_id=t AND world_id=f.world_id
+    AND timeline_id=f.timeline_id AND partition_id=sess.partition_id AND space_id=sess.space_id ORDER BY stream_id LIMIT 1;
+  SELECT * INTO previous FROM clockgrove.moderation_shadow WHERE tenant_id=t AND session_id=s AND message_id=m;
+  IF FOUND THEN
+    RETURN jsonb_build_object('existing',true,'record',previous.record,'simulationTime',previous.simulation_time::text,
+      'partitionId',sess.partition_id,'streamId',route.stream_id);
+  END IF;
+  INSERT INTO clockgrove.moderation_shadow
+    (tenant_id,world_id,timeline_id,space_id,actor_id,session_id,message_id,principal_id,simulation_time)
+    VALUES (t,f.world_id,f.timeline_id,sess.space_id,f.actor_id,s,m,f.principal_id,sim);
+  RETURN jsonb_build_object('existing',false,'record',null,'simulationTime',sim::text,
+    'partitionId',sess.partition_id,'streamId',route.stream_id);
+END $$;
+
+CREATE FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, ceiling bigint, daily bigint, day_length bigint) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE f record; sess record; sim bigint; spent bigint; previous record; route record; why text;
+  woken text; config jsonb; wakes jsonb; routines jsonb;
+BEGIN
+  IF ceiling <= 0 OR daily < 0 OR day_length <= 0 THEN RAISE EXCEPTION 'invalid wake triage budget'; END IF;
+  SELECT * INTO f FROM clockgrove.conversation_turn_fibers WHERE tenant_id=t AND session_id=s AND message_id=m;
+  IF NOT FOUND OR f.principal_id<>clockgrove.runtime_principal_id()
+    OR NOT clockgrove.runtime_can_access(t,'conversation') THEN RAISE EXCEPTION 'wake triage refused'; END IF;
+  SELECT * INTO sess FROM clockgrove.conversation_sessions WHERE tenant_id=t AND session_id=s;
+  IF NOT clockgrove.runtime_conversation_participant(t,s)
+    THEN RAISE EXCEPTION 'wake triage refused'; END IF;
+  SELECT simulation_time INTO sim FROM clockgrove.partition_states
+    WHERE tenant_id=t AND world_id=f.world_id AND timeline_id=f.timeline_id AND partition_id=sess.partition_id;
+  IF sim IS NULL THEN RAISE EXCEPTION 'wake triage state missing'; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||f.world_id||':'||f.timeline_id||':'||(sim/day_length)::text,0));
+  SELECT coalesce(sum(greatest(reserved_microusd,coalesce((record->>'costMicrousd')::bigint,0))),0) INTO spent FROM clockgrove.wake_triage
+    WHERE tenant_id=t AND world_id=f.world_id AND timeline_id=f.timeline_id AND day=sim/day_length;
+  SELECT reason->>'kind',configuration_id INTO why,woken FROM clockgrove.actor_activations
+    WHERE tenant_id=t AND world_id=f.world_id AND timeline_id=f.timeline_id AND actor_id=f.actor_id
+      AND session_id=s AND message_id=m ORDER BY leader DESC,causal_root LIMIT 1;
+  SELECT coalesce(jsonb_agg(jsonb_build_object('reason',w.reason,'evidence',w.evidence)
+      ORDER BY w.leader DESC,w.causal_root),'[]'::jsonb) INTO wakes
+    FROM (SELECT reason,evidence,leader,causal_root FROM clockgrove.actor_activations
+      WHERE tenant_id=t AND world_id=f.world_id AND timeline_id=f.timeline_id AND actor_id=f.actor_id
+        AND session_id=s AND message_id=m ORDER BY leader DESC,causal_root LIMIT 4) w;
+  SELECT c.value INTO config FROM clockgrove.actor_activation_policies p,
+      jsonb_array_elements(p.configurations) c
+    WHERE p.tenant_id=t AND p.world_id=f.world_id AND p.timeline_id=f.timeline_id
+      AND p.actor_id=f.actor_id AND c.value->>'id'=woken LIMIT 1;
+  SELECT coalesce(jsonb_agg(jsonb_build_object('id',r.value->>'id','kind',r.value->>'kind',
+      'eventType',r.value->>'eventType','input',coalesce(r.value->>'input',''),
+      'condition',coalesce(r.value->>'condition','')) ORDER BY r.value->>'id'),'[]'::jsonb) INTO routines
+    FROM (SELECT c.value FROM clockgrove.actor_activation_policies p,
+        jsonb_array_elements(p.configurations) c
+      WHERE config IS NOT NULL AND p.tenant_id=t AND p.world_id=f.world_id
+        AND p.timeline_id=f.timeline_id AND p.actor_id=f.actor_id
+        AND c.value->>'compiledRoutine'='noop' AND c.value->>'enabled'='true'
+        AND c.value->>'kind'=config->>'kind'
+        AND (c.value->>'eventType' IS NULL OR c.value->>'eventType'=config->>'eventType')
+      ORDER BY c.value->>'id' LIMIT 16) r;
+  SELECT stream_id INTO route FROM clockgrove.streams WHERE tenant_id=t AND world_id=f.world_id
+    AND timeline_id=f.timeline_id AND partition_id=sess.partition_id AND space_id=sess.space_id ORDER BY stream_id LIMIT 1;
+  SELECT * INTO previous FROM clockgrove.wake_triage WHERE tenant_id=t AND session_id=s AND message_id=m;
+  IF FOUND THEN
+    RETURN jsonb_build_object('existing',true,'record',coalesce(previous.record,
+      (SELECT payload FROM clockgrove.events WHERE tenant_id=t AND world_id=f.world_id AND timeline_id=f.timeline_id
+        AND event_type='WakeTriageRecorded' AND payload->>'requestId'=s||':'||m LIMIT 1)),
+      'reserved',previous.reserved_microusd>0,'simulationTime',previous.simulation_time::text,
+      'reason',coalesce(why,'direct_message'),'partitionId',sess.partition_id,'streamId',route.stream_id,
+      'wakes',wakes,'routines',routines);
+  END IF;
+  INSERT INTO clockgrove.wake_triage
+    (tenant_id,world_id,timeline_id,space_id,session_id,message_id,principal_id,actor_id,simulation_time,day,reserved_microusd)
+    VALUES (t,f.world_id,f.timeline_id,sess.space_id,s,m,f.principal_id,f.actor_id,sim,sim/day_length,
+      CASE WHEN spent+ceiling<=daily THEN ceiling ELSE 0 END);
+  RETURN jsonb_build_object('existing',false,'reserved',spent+ceiling<=daily,'simulationTime',sim::text,
+    'reason',coalesce(why,'direct_message'),'partitionId',sess.partition_id,'streamId',route.stream_id,
+    'wakes',wakes,'routines',routines);
+END $$;
+
+CREATE FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, ceiling bigint, daily bigint, day_length bigint, wall_day date) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE f record; sess record; sim bigint; spent bigint; previous record; route record; why text;
+  woken text; config jsonb; wakes jsonb; routines jsonb;
+BEGIN
+  IF ceiling <= 0 OR daily < 0 OR day_length <= 0 OR wall_day IS NULL THEN RAISE EXCEPTION 'invalid wake triage budget'; END IF;
+  SELECT * INTO f FROM clockgrove.conversation_turn_fibers WHERE tenant_id=t AND session_id=s AND message_id=m;
+  IF NOT FOUND OR f.principal_id<>clockgrove.runtime_principal_id()
+    OR NOT clockgrove.runtime_can_access(t,'conversation') THEN RAISE EXCEPTION 'wake triage refused'; END IF;
+  SELECT * INTO sess FROM clockgrove.conversation_sessions WHERE tenant_id=t AND session_id=s;
+  IF NOT clockgrove.runtime_conversation_participant(t,s)
+    THEN RAISE EXCEPTION 'wake triage refused'; END IF;
+  SELECT simulation_time INTO sim FROM clockgrove.partition_states
+    WHERE tenant_id=t AND world_id=f.world_id AND timeline_id=f.timeline_id AND partition_id=sess.partition_id;
+  IF sim IS NULL THEN RAISE EXCEPTION 'wake triage state missing'; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||f.world_id||':'||f.timeline_id||':'||wall_day::text,0));
+  SELECT coalesce(sum(greatest(reserved_microusd,coalesce((record->>'costMicrousd')::bigint,0))),0) INTO spent FROM clockgrove.wake_triage
+    WHERE tenant_id=t AND world_id=f.world_id AND timeline_id=f.timeline_id AND wake_triage.wall_day=reserve_wake_triage.wall_day;
+  SELECT reason->>'kind',configuration_id INTO why,woken FROM clockgrove.actor_activations
+    WHERE tenant_id=t AND world_id=f.world_id AND timeline_id=f.timeline_id AND actor_id=f.actor_id
+      AND session_id=s AND message_id=m ORDER BY leader DESC,causal_root LIMIT 1;
+  SELECT coalesce(jsonb_agg(jsonb_build_object('reason',w.reason,'evidence',w.evidence)
+      ORDER BY w.leader DESC,w.causal_root),'[]'::jsonb) INTO wakes
+    FROM (SELECT reason,evidence,leader,causal_root FROM clockgrove.actor_activations
+      WHERE tenant_id=t AND world_id=f.world_id AND timeline_id=f.timeline_id AND actor_id=f.actor_id
+        AND session_id=s AND message_id=m ORDER BY leader DESC,causal_root LIMIT 4) w;
+  SELECT c.value INTO config FROM clockgrove.actor_activation_policies p,
+      jsonb_array_elements(p.configurations) c
+    WHERE p.tenant_id=t AND p.world_id=f.world_id AND p.timeline_id=f.timeline_id
+      AND p.actor_id=f.actor_id AND c.value->>'id'=woken LIMIT 1;
+  SELECT coalesce(jsonb_agg(jsonb_build_object('id',r.value->>'id','kind',r.value->>'kind',
+      'eventType',r.value->>'eventType','input',coalesce(r.value->>'input',''),
+      'condition',coalesce(r.value->>'condition','')) ORDER BY r.value->>'id'),'[]'::jsonb) INTO routines
+    FROM (SELECT c.value FROM clockgrove.actor_activation_policies p,
+        jsonb_array_elements(p.configurations) c
+      WHERE config IS NOT NULL AND p.tenant_id=t AND p.world_id=f.world_id
+        AND p.timeline_id=f.timeline_id AND p.actor_id=f.actor_id
+        AND c.value->>'compiledRoutine'='noop' AND c.value->>'enabled'='true'
+        AND c.value->>'kind'=config->>'kind'
+        AND (c.value->>'eventType' IS NULL OR c.value->>'eventType'=config->>'eventType')
+      ORDER BY c.value->>'id' LIMIT 16) r;
+  SELECT stream_id INTO route FROM clockgrove.streams WHERE tenant_id=t AND world_id=f.world_id
+    AND timeline_id=f.timeline_id AND partition_id=sess.partition_id AND space_id=sess.space_id ORDER BY stream_id LIMIT 1;
+  SELECT * INTO previous FROM clockgrove.wake_triage WHERE tenant_id=t AND session_id=s AND message_id=m;
+  IF FOUND THEN
+    RETURN jsonb_build_object('existing',true,'record',coalesce(previous.record,
+      (SELECT payload FROM clockgrove.events WHERE tenant_id=t AND world_id=f.world_id AND timeline_id=f.timeline_id
+        AND event_type='WakeTriageRecorded' AND payload->>'requestId'=s||':'||m LIMIT 1)),
+      'reserved',previous.reserved_microusd>0,'simulationTime',previous.simulation_time::text,
+      'reason',coalesce(why,'direct_message'),'partitionId',sess.partition_id,'streamId',route.stream_id,
+      'wakes',wakes,'routines',routines);
+  END IF;
+  INSERT INTO clockgrove.wake_triage
+    (tenant_id,world_id,timeline_id,space_id,session_id,message_id,principal_id,actor_id,simulation_time,day,wall_day,reserved_microusd)
+    VALUES (t,f.world_id,f.timeline_id,sess.space_id,s,m,f.principal_id,f.actor_id,sim,sim/day_length,wall_day,
+      CASE WHEN spent+ceiling<=daily THEN ceiling ELSE 0 END);
+  RETURN jsonb_build_object('existing',false,'reserved',spent+ceiling<=daily,'simulationTime',sim::text,
+    'reason',coalesce(why,'direct_message'),'partitionId',sess.partition_id,'streamId',route.stream_id,
+    'wakes',wakes,'routines',routines);
+END $$;
+
+CREATE FUNCTION clockgrove.runtime_actor_memory_reader(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  WITH RECURSIVE descendant (timeline_id) AS (
+    SELECT row_timeline_id
+    UNION
+    SELECT child.timeline_id
+      FROM clockgrove.timelines AS child
+      JOIN descendant ON child.parent_timeline_id = descendant.timeline_id
+     WHERE child.tenant_id = row_tenant_id AND child.world_id = row_world_id
+  )
+  SELECT EXISTS (
+    SELECT 1 FROM clockgrove.conversation_sessions AS session
+      JOIN clockgrove.conversation_participants AS participant
+        ON participant.tenant_id = session.tenant_id AND participant.session_id = session.session_id
+     WHERE session.tenant_id = row_tenant_id AND session.world_id = row_world_id
+       AND session.timeline_id IN (SELECT timeline_id FROM descendant)
+       AND session.actor_id = row_actor_id
+       AND session.state <> 'deleted'
+       AND participant.principal_id = clockgrove.runtime_principal_id()
+  )
+$$;
+
+CREATE FUNCTION clockgrove.runtime_wake_triage_operator(t text, w text, tl text, s text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT clockgrove.runtime_can_access(t,'operator_evidence') AND EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships m WHERE m.tenant_id=t AND m.world_id=w
+      AND m.timeline_id=tl AND m.space_id=s AND m.principal_id=clockgrove.runtime_principal_id()
+      AND m.revoked_at IS NULL AND 'runtime:world-command'=ANY(m.grants))
+$$;
+
+CREATE TABLE clockgrove.actor_beliefs (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    actor_id text NOT NULL,
+    belief_id text NOT NULL,
+    revision integer NOT NULL,
+    revision_event_id text NOT NULL,
+    confidence integer NOT NULL,
+    status text NOT NULL,
+    payload jsonb NOT NULL,
+    privacy_class text DEFAULT 'private_cognition'::text NOT NULL,
+    principal_id text NOT NULL,
+    updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT actor_beliefs_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 1024))),
+    CONSTRAINT actor_beliefs_belief_id_check CHECK (((octet_length(belief_id) >= 1) AND (octet_length(belief_id) <= 1024))),
+    CONSTRAINT actor_beliefs_confidence_check CHECK (((confidence >= 0) AND (confidence <= 10000))),
+    CONSTRAINT actor_beliefs_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
+    CONSTRAINT actor_beliefs_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text)),
+    CONSTRAINT actor_beliefs_revision_check CHECK ((revision > 0)),
+    CONSTRAINT actor_beliefs_status_check CHECK ((status = ANY (ARRAY['active'::text, 'weakened'::text, 'contradicted'::text, 'superseded'::text])))
+);
+
+ALTER TABLE ONLY clockgrove.actor_beliefs FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.actor_reply_shadow (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    actor_id text NOT NULL,
+    session_id text NOT NULL,
+    message_id text NOT NULL,
+    principal_id text NOT NULL,
+    simulation_time bigint NOT NULL,
+    record jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL
+);
+
+ALTER TABLE ONLY clockgrove.actor_reply_shadow FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.cognitive_events (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    actor_id text NOT NULL,
+    actor_sequence bigint NOT NULL,
+    event_id text NOT NULL,
+    event_type text NOT NULL,
+    schema_version integer NOT NULL,
+    simulation_time bigint NOT NULL,
+    recorded_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    privacy_class text NOT NULL,
+    payload jsonb NOT NULL,
+    payload_hash text NOT NULL,
+    principal_id text NOT NULL,
+    command_id text NOT NULL,
+    authority_decision_id text NOT NULL,
+    CONSTRAINT cognitive_events_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 1024))),
+    CONSTRAINT cognitive_events_actor_sequence_check CHECK ((actor_sequence > 0)),
+    CONSTRAINT cognitive_events_event_type_check CHECK ((event_type = ANY (ARRAY['BeliefRevised'::text, 'EpisodeRecorded'::text, 'EvidenceReferenced'::text, 'PerceptionRecorded'::text]))),
+    CONSTRAINT cognitive_events_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
+    CONSTRAINT cognitive_events_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text)),
+    CONSTRAINT cognitive_events_provenance CHECK (clockgrove.cognitive_event_payload_valid(event_type, actor_id, payload)),
+    CONSTRAINT cognitive_events_schema_version_check CHECK (((schema_version = 1) OR ((event_type = ANY (ARRAY['PerceptionRecorded'::text, 'EpisodeRecorded'::text, 'BeliefRevised'::text])) AND (schema_version = 2))))
+);
+
+ALTER TABLE ONLY clockgrove.cognitive_events FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.cognitive_search (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    actor_id text NOT NULL,
+    event_id text NOT NULL,
+    actor_sequence bigint NOT NULL,
+    source_kind text NOT NULL,
+    source_id text NOT NULL,
+    revision integer NOT NULL,
+    epistemic text NOT NULL,
+    content text NOT NULL,
+    byte_length integer NOT NULL,
+    source_hash text NOT NULL,
+    search_vector tsvector GENERATED ALWAYS AS (clockgrove.cognitive_search_vector(content)) STORED NOT NULL,
+    privacy_class text DEFAULT 'private_cognition'::text NOT NULL,
+    principal_id text NOT NULL,
+    CONSTRAINT cognitive_search_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 1024))),
+    CONSTRAINT cognitive_search_actor_sequence_check CHECK ((actor_sequence > 0)),
+    CONSTRAINT cognitive_search_check CHECK ((byte_length = octet_length(content))),
+    CONSTRAINT cognitive_search_check1 CHECK ((source_hash = encode(sha256(convert_to(content, 'UTF8'::name)), 'hex'::text))),
+    CONSTRAINT cognitive_search_content_check CHECK (((octet_length(content) >= 1) AND (octet_length(content) <= 16384))),
+    CONSTRAINT cognitive_search_epistemic_check CHECK (((octet_length(epistemic) >= 1) AND (octet_length(epistemic) <= 64))),
+    CONSTRAINT cognitive_search_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
+    CONSTRAINT cognitive_search_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text)),
+    CONSTRAINT cognitive_search_revision_check CHECK ((revision > 0)),
+    CONSTRAINT cognitive_search_source_id_check CHECK (((octet_length(source_id) >= 1) AND (octet_length(source_id) <= 1024))),
+    CONSTRAINT cognitive_search_source_kind_check CHECK ((source_kind = ANY (ARRAY['belief'::text, 'episode'::text])))
+);
+
+ALTER TABLE ONLY clockgrove.cognitive_search FORCE ROW LEVEL SECURITY;
+
+CREATE VIEW clockgrove.cognitive_search_journal WITH (security_invoker='true') AS
+ SELECT event.tenant_id,
+    event.world_id,
+    event.timeline_id,
+    event.actor_id,
+    event.event_id,
+    event.actor_sequence,
+        CASE event.event_type
+            WHEN 'BeliefRevised'::text THEN 'belief'::text
+            ELSE 'episode'::text
+        END AS source_kind,
+        CASE event.event_type
+            WHEN 'BeliefRevised'::text THEN (event.payload ->> 'beliefId'::text)
+            ELSE (event.payload ->> 'episodeId'::text)
+        END AS source_id,
+        CASE event.event_type
+            WHEN 'BeliefRevised'::text THEN ((event.payload ->> 'revision'::text))::integer
+            ELSE 1
+        END AS revision,
+    ((event.payload -> 'provenance'::text) ->> 'epistemic'::text) AS epistemic,
+    text.content,
+    octet_length(text.content) AS byte_length,
+    encode(sha256(convert_to(text.content, 'UTF8'::name)), 'hex'::text) AS source_hash,
+    event.principal_id
+   FROM (clockgrove.cognitive_events event
+     CROSS JOIN LATERAL ( SELECT clockgrove.cognitive_search_text(event.event_type, event.payload) AS cognitive_search_text) text(content))
+  WHERE ((event.event_type = ANY (ARRAY['BeliefRevised'::text, 'EpisodeRecorded'::text])) AND (event.schema_version = 2) AND (event.principal_id = ('system:world:'::text || event.world_id)));
+
+CREATE TABLE clockgrove.decision_cognition_reads (
+    tenant_id text NOT NULL,
+    timeline_id text NOT NULL,
+    partition_id text NOT NULL,
+    command_id text NOT NULL,
+    draft_index integer NOT NULL,
+    object_id text NOT NULL,
+    simulation_time bigint NOT NULL,
+    privacy_class text NOT NULL,
+    document_version integer NOT NULL,
+    document jsonb NOT NULL,
+    reads_hash text NOT NULL,
+    principal_id text NOT NULL,
+    authority_decision_id text NOT NULL,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT decision_cognition_reads_command_id_check CHECK (((octet_length(command_id) >= 1) AND (octet_length(command_id) <= 1024))),
+    CONSTRAINT decision_cognition_reads_document_check CHECK ((jsonb_typeof(document) = 'array'::text)),
+    CONSTRAINT decision_cognition_reads_document_version_check CHECK ((document_version = 1)),
+    CONSTRAINT decision_cognition_reads_draft_index_check CHECK ((draft_index >= 0)),
+    CONSTRAINT decision_cognition_reads_object_id_check CHECK (((octet_length(object_id) >= 1) AND (octet_length(object_id) <= 1024))),
+    CONSTRAINT decision_cognition_reads_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
+    CONSTRAINT decision_cognition_reads_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text)),
+    CONSTRAINT decision_cognition_reads_reads_hash_check CHECK ((reads_hash ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT decision_cognition_reads_simulation_time_check CHECK ((simulation_time >= 0))
+);
+
+ALTER TABLE ONLY clockgrove.decision_cognition_reads FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.moderation_shadow (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    actor_id text NOT NULL,
+    session_id text NOT NULL,
+    message_id text NOT NULL,
+    principal_id text NOT NULL,
+    simulation_time bigint NOT NULL,
+    record jsonb
+);
+
+ALTER TABLE ONLY clockgrove.moderation_shadow FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.partition_cognition (
+    tenant_id text NOT NULL,
+    timeline_id text NOT NULL,
+    partition_id text NOT NULL,
+    privacy_class text NOT NULL,
+    document_version integer NOT NULL,
+    document jsonb NOT NULL,
+    cognition_hash text NOT NULL,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    principal_id text,
+    command_id text,
+    authority_decision_id text,
+    CONSTRAINT partition_cognition_cognition_hash_check CHECK ((cognition_hash ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT partition_cognition_command_id_check CHECK (((octet_length(command_id) >= 1) AND (octet_length(command_id) <= 1024))),
+    CONSTRAINT partition_cognition_document_check CHECK ((jsonb_typeof(document) = 'array'::text)),
+    CONSTRAINT partition_cognition_document_version_check CHECK ((document_version = 1)),
+    CONSTRAINT partition_cognition_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
+    CONSTRAINT partition_cognition_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text))
+);
+
+ALTER TABLE ONLY clockgrove.partition_cognition FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.perception_cursors (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    partition_id text NOT NULL,
+    covered_sequence bigint NOT NULL,
+    privacy_class text DEFAULT 'private_cognition'::text NOT NULL,
+    updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT perception_cursors_covered_sequence_check CHECK ((covered_sequence >= 0)),
+    CONSTRAINT perception_cursors_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text))
+);
+
+ALTER TABLE ONLY clockgrove.perception_cursors FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.snapshot_cognition (
+    tenant_id text NOT NULL,
+    snapshot_id text NOT NULL,
+    privacy_class text NOT NULL,
+    document_version integer NOT NULL,
+    document jsonb NOT NULL,
+    cognition_hash text NOT NULL,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT snapshot_cognition_cognition_hash_check CHECK ((cognition_hash ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT snapshot_cognition_document_check CHECK ((jsonb_typeof(document) = 'array'::text)),
+    CONSTRAINT snapshot_cognition_document_version_check CHECK ((document_version = 1)),
+    CONSTRAINT snapshot_cognition_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text))
+);
+
+ALTER TABLE ONLY clockgrove.snapshot_cognition FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.wake_triage (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    session_id text NOT NULL,
+    message_id text NOT NULL,
+    principal_id text NOT NULL,
+    actor_id text NOT NULL,
+    simulation_time bigint NOT NULL,
+    day bigint NOT NULL,
+    reserved_microusd bigint NOT NULL,
+    record jsonb,
+    wall_day date,
+    CONSTRAINT wake_triage_reserved_microusd_check CHECK ((reserved_microusd >= 0))
+);
+
+ALTER TABLE ONLY clockgrove.wake_triage FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE ONLY clockgrove.actor_beliefs
+    ADD CONSTRAINT actor_beliefs_pkey PRIMARY KEY (tenant_id, timeline_id, actor_id, belief_id);
+
+ALTER TABLE ONLY clockgrove.actor_reply_shadow
+    ADD CONSTRAINT actor_reply_shadow_pkey PRIMARY KEY (tenant_id, session_id, message_id);
+
+ALTER TABLE ONLY clockgrove.cognitive_events
+    ADD CONSTRAINT cognitive_events_pkey PRIMARY KEY (tenant_id, event_id);
+
+ALTER TABLE ONLY clockgrove.cognitive_events
+    ADD CONSTRAINT cognitive_events_tenant_id_world_id_timeline_id_actor_id_ac_key UNIQUE (tenant_id, world_id, timeline_id, actor_id, actor_sequence);
+
+ALTER TABLE ONLY clockgrove.cognitive_search
+    ADD CONSTRAINT cognitive_search_pkey PRIMARY KEY (tenant_id, event_id);
+
+ALTER TABLE ONLY clockgrove.decision_cognition_reads
+    ADD CONSTRAINT decision_cognition_reads_pkey PRIMARY KEY (tenant_id, command_id, draft_index);
+
+ALTER TABLE ONLY clockgrove.moderation_shadow
+    ADD CONSTRAINT moderation_shadow_pkey PRIMARY KEY (tenant_id, session_id, message_id);
+
+ALTER TABLE ONLY clockgrove.partition_cognition
+    ADD CONSTRAINT partition_cognition_pkey PRIMARY KEY (tenant_id, timeline_id, partition_id);
+
+ALTER TABLE clockgrove.partition_cognition
+    ADD CONSTRAINT partition_cognition_writer_recorded CHECK (((principal_id IS NOT NULL) AND (command_id IS NOT NULL) AND (authority_decision_id IS NOT NULL))) NOT VALID;
+
+ALTER TABLE ONLY clockgrove.perception_cursors
+    ADD CONSTRAINT perception_cursors_pkey PRIMARY KEY (tenant_id, timeline_id, partition_id);
+
+ALTER TABLE ONLY clockgrove.snapshot_cognition
+    ADD CONSTRAINT snapshot_cognition_pkey PRIMARY KEY (tenant_id, snapshot_id);
+
+ALTER TABLE ONLY clockgrove.wake_triage
+    ADD CONSTRAINT wake_triage_pkey PRIMARY KEY (tenant_id, session_id, message_id);
+
+CREATE INDEX actor_beliefs_held ON clockgrove.actor_beliefs USING btree (tenant_id, timeline_id, actor_id, confidence DESC, belief_id) WHERE (status = ANY (ARRAY['active'::text, 'weakened'::text]));
+
+CREATE INDEX cognitive_events_belief_history ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, ((payload ->> 'beliefId'::text)), (((payload ->> 'revision'::text))::integer)) WHERE ((event_type = 'BeliefRevised'::text) AND (schema_version = 2));
+
+CREATE INDEX cognitive_events_direct_episodes ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, event_id) WHERE ((event_type = 'EpisodeRecorded'::text) AND (schema_version = 2) AND (((payload -> 'provenance'::text) ->> 'epistemic'::text) = 'direct'::text));
+
+CREATE INDEX cognitive_events_episode_source ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, ((payload ->> 'sourceEventId'::text))) WHERE (event_type = 'EpisodeRecorded'::text);
+
+CREATE INDEX cognitive_search_actor ON clockgrove.cognitive_search USING btree (tenant_id, world_id, timeline_id, actor_id, source_kind, source_id, revision);
+
+CREATE INDEX cognitive_search_lexemes ON clockgrove.cognitive_search USING gin (search_vector);
+
+CREATE INDEX decision_cognition_reads_actor ON clockgrove.decision_cognition_reads USING btree (tenant_id, timeline_id, partition_id, object_id, simulation_time);
+
+CREATE INDEX wake_triage_day ON clockgrove.wake_triage USING btree (tenant_id, world_id, timeline_id, day);
+
+CREATE INDEX wake_triage_wall_day ON clockgrove.wake_triage USING btree (tenant_id, world_id, timeline_id, wall_day);
+
+CREATE TRIGGER actor_activation_policies_perception_cursor BEFORE INSERT OR UPDATE OF perception_cursor ON clockgrove.actor_activation_policies FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_perception_activation_cursor();
+
+CREATE TRIGGER actor_beliefs_guard BEFORE UPDATE ON clockgrove.actor_beliefs FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_actor_belief();
+
+CREATE TRIGGER actor_beliefs_no_delete BEFORE DELETE ON clockgrove.actor_beliefs FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER actor_beliefs_no_truncate BEFORE TRUNCATE ON clockgrove.actor_beliefs FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER actor_reply_shadow_no_delete BEFORE DELETE ON clockgrove.actor_reply_shadow FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER actor_reply_shadow_no_truncate BEFORE TRUNCATE ON clockgrove.actor_reply_shadow FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER cognitive_events_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.cognitive_events FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER cognitive_events_no_truncate BEFORE TRUNCATE ON clockgrove.cognitive_events FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER cognitive_search_no_delete BEFORE DELETE ON clockgrove.cognitive_search FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER cognitive_search_no_truncate BEFORE TRUNCATE ON clockgrove.cognitive_search FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER cognitive_search_no_update BEFORE UPDATE ON clockgrove.cognitive_search FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER decision_cognition_reads_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.decision_cognition_reads FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER decision_cognition_reads_no_truncate BEFORE TRUNCATE ON clockgrove.decision_cognition_reads FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER moderation_shadow_no_delete BEFORE DELETE OR TRUNCATE ON clockgrove.moderation_shadow FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER partition_cognition_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.partition_cognition FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER partition_cognition_no_truncate BEFORE TRUNCATE ON clockgrove.partition_cognition FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER perception_cursors_guard BEFORE UPDATE ON clockgrove.perception_cursors FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_perception_cursor();
+
+CREATE TRIGGER perception_cursors_no_delete BEFORE DELETE ON clockgrove.perception_cursors FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER perception_cursors_no_truncate BEFORE TRUNCATE ON clockgrove.perception_cursors FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER snapshot_cognition_immutable_rows BEFORE UPDATE ON clockgrove.snapshot_cognition FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER snapshot_cognition_no_truncate BEFORE TRUNCATE ON clockgrove.snapshot_cognition FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER wake_triage_no_delete BEFORE DELETE OR TRUNCATE ON clockgrove.wake_triage FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+ALTER TABLE ONLY clockgrove.actor_beliefs
+    ADD CONSTRAINT actor_beliefs_tenant_id_revision_event_id_fkey FOREIGN KEY (tenant_id, revision_event_id) REFERENCES clockgrove.cognitive_events(tenant_id, event_id);
+
+ALTER TABLE ONLY clockgrove.actor_beliefs
+    ADD CONSTRAINT actor_beliefs_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
+ALTER TABLE ONLY clockgrove.cognitive_events
+    ADD CONSTRAINT cognitive_events_tenant_id_authority_decision_id_command_i_fkey FOREIGN KEY (tenant_id, authority_decision_id, command_id) REFERENCES clockgrove.authority_decisions(tenant_id, authority_decision_id, command_id);
+
+ALTER TABLE ONLY clockgrove.cognitive_events
+    ADD CONSTRAINT cognitive_events_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
+ALTER TABLE ONLY clockgrove.cognitive_search
+    ADD CONSTRAINT cognitive_search_tenant_id_event_id_fkey FOREIGN KEY (tenant_id, event_id) REFERENCES clockgrove.cognitive_events(tenant_id, event_id);
+
+ALTER TABLE ONLY clockgrove.cognitive_search
+    ADD CONSTRAINT cognitive_search_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
+ALTER TABLE ONLY clockgrove.decision_cognition_reads
+    ADD CONSTRAINT decision_cognition_reads_tenant_id_authority_decision_id_c_fkey FOREIGN KEY (tenant_id, authority_decision_id, command_id) REFERENCES clockgrove.authority_decisions(tenant_id, authority_decision_id, command_id);
+
+ALTER TABLE ONLY clockgrove.decision_cognition_reads
+    ADD CONSTRAINT decision_cognition_reads_tenant_id_timeline_id_partition_i_fkey FOREIGN KEY (tenant_id, timeline_id, partition_id) REFERENCES clockgrove.partition_states(tenant_id, timeline_id, partition_id);
+
+ALTER TABLE ONLY clockgrove.partition_cognition
+    ADD CONSTRAINT partition_cognition_authority_decision FOREIGN KEY (tenant_id, authority_decision_id, command_id) REFERENCES clockgrove.authority_decisions(tenant_id, authority_decision_id, command_id);
+
+ALTER TABLE ONLY clockgrove.partition_cognition
+    ADD CONSTRAINT partition_cognition_tenant_id_timeline_id_partition_id_fkey FOREIGN KEY (tenant_id, timeline_id, partition_id) REFERENCES clockgrove.partition_states(tenant_id, timeline_id, partition_id);
+
+ALTER TABLE ONLY clockgrove.perception_cursors
+    ADD CONSTRAINT perception_cursors_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
+ALTER TABLE ONLY clockgrove.snapshot_cognition
+    ADD CONSTRAINT snapshot_cognition_tenant_id_snapshot_id_fkey FOREIGN KEY (tenant_id, snapshot_id) REFERENCES clockgrove.snapshots(tenant_id, snapshot_id) ON DELETE CASCADE;
+
+CREATE POLICY actor_belief_mover ON clockgrove.actor_beliefs FOR UPDATE USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
+   FROM clockgrove.cognitive_events revision
+  WHERE ((revision.tenant_id = actor_beliefs.tenant_id) AND (revision.event_id = actor_beliefs.revision_event_id) AND (revision.event_type = 'BeliefRevised'::text) AND (revision.schema_version = 2) AND (revision.world_id = actor_beliefs.world_id) AND (revision.timeline_id = actor_beliefs.timeline_id) AND (revision.actor_id = actor_beliefs.actor_id) AND ((revision.payload ->> 'beliefId'::text) = actor_beliefs.belief_id) AND (((revision.payload ->> 'revision'::text))::integer = actor_beliefs.revision) AND (revision.payload = actor_beliefs.payload) AND (((revision.payload ->> 'confidence'::text))::integer = actor_beliefs.confidence) AND ((revision.payload ->> 'status'::text) = actor_beliefs.status) AND (((revision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))))));
+
+CREATE POLICY actor_belief_reader ON clockgrove.actor_beliefs FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
+
+CREATE POLICY actor_belief_writer ON clockgrove.actor_beliefs FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
+   FROM clockgrove.cognitive_events revision
+  WHERE ((revision.tenant_id = actor_beliefs.tenant_id) AND (revision.event_id = actor_beliefs.revision_event_id) AND (revision.event_type = 'BeliefRevised'::text) AND (revision.schema_version = 2) AND (revision.world_id = actor_beliefs.world_id) AND (revision.timeline_id = actor_beliefs.timeline_id) AND (revision.actor_id = actor_beliefs.actor_id) AND ((revision.payload ->> 'beliefId'::text) = actor_beliefs.belief_id) AND (((revision.payload ->> 'revision'::text))::integer = actor_beliefs.revision) AND (revision.payload = actor_beliefs.payload) AND (((revision.payload ->> 'confidence'::text))::integer = actor_beliefs.confidence) AND ((revision.payload ->> 'status'::text) = actor_beliefs.status) AND (((revision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))))));
+
+ALTER TABLE clockgrove.actor_beliefs ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.actor_reply_shadow ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY cognitive_event_belief_reviser ON clockgrove.cognitive_events FOR INSERT WITH CHECK (((event_type = 'BeliefRevised'::text) AND (schema_version = 2) AND clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
+   FROM clockgrove.authority_decisions decision
+  WHERE ((decision.tenant_id = cognitive_events.tenant_id) AND (decision.authority_decision_id = cognitive_events.authority_decision_id) AND (decision.command_id = cognitive_events.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = cognitive_events.world_id) AND (decision.timeline_id = cognitive_events.timeline_id))))));
+
+CREATE POLICY cognitive_event_episode_former ON clockgrove.cognitive_events FOR INSERT WITH CHECK (((event_type = 'EpisodeRecorded'::text) AND clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
+   FROM clockgrove.authority_decisions decision
+  WHERE ((decision.tenant_id = cognitive_events.tenant_id) AND (decision.authority_decision_id = cognitive_events.authority_decision_id) AND (decision.command_id = cognitive_events.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = cognitive_events.world_id) AND (decision.timeline_id = cognitive_events.timeline_id))))));
+
+CREATE POLICY cognitive_event_perceiver ON clockgrove.cognitive_events FOR INSERT WITH CHECK (((event_type = 'PerceptionRecorded'::text) AND clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
+   FROM clockgrove.authority_decisions decision
+  WHERE ((decision.tenant_id = cognitive_events.tenant_id) AND (decision.authority_decision_id = cognitive_events.authority_decision_id) AND (decision.command_id = cognitive_events.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = cognitive_events.world_id) AND (decision.timeline_id = cognitive_events.timeline_id))))));
+
+CREATE POLICY cognitive_event_reader ON clockgrove.cognitive_events FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
+
+CREATE POLICY cognitive_event_writer ON clockgrove.cognitive_events FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (event_type <> 'BeliefRevised'::text) AND (EXISTS ( SELECT 1
+   FROM clockgrove.authority_decisions decision
+  WHERE ((decision.tenant_id = cognitive_events.tenant_id) AND (decision.authority_decision_id = cognitive_events.authority_decision_id) AND (decision.command_id = cognitive_events.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = cognitive_events.world_id) AND (decision.timeline_id = cognitive_events.timeline_id) AND COALESCE((((decision.inputs -> 'privacyCeiling'::text) -> 'allowedCategories'::text) ? 'private_cognition'::text), false))))));
+
+ALTER TABLE clockgrove.cognitive_events ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.cognitive_search ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY cognitive_search_reader ON clockgrove.cognitive_search FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_memory_reader(tenant_id, world_id, timeline_id, actor_id))));
+
+CREATE POLICY cognitive_search_writer ON clockgrove.cognitive_search FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
+   FROM clockgrove.cognitive_events event
+  WHERE ((event.tenant_id = cognitive_search.tenant_id) AND (event.event_id = cognitive_search.event_id) AND (event.actor_sequence = cognitive_search.actor_sequence) AND (event.schema_version = 2) AND (event.world_id = cognitive_search.world_id) AND (event.timeline_id = cognitive_search.timeline_id) AND (event.actor_id = cognitive_search.actor_id) AND (event.principal_id = cognitive_search.principal_id) AND (((event.event_type = 'BeliefRevised'::text) AND (cognitive_search.source_kind = 'belief'::text) AND ((event.payload ->> 'beliefId'::text) = cognitive_search.source_id) AND (((event.payload ->> 'revision'::text))::integer = cognitive_search.revision)) OR ((event.event_type = 'EpisodeRecorded'::text) AND (cognitive_search.source_kind = 'episode'::text) AND ((event.payload ->> 'episodeId'::text) = cognitive_search.source_id) AND (cognitive_search.revision = 1))) AND (((event.payload -> 'provenance'::text) ->> 'epistemic'::text) = cognitive_search.epistemic) AND (clockgrove.cognitive_search_text(event.event_type, event.payload) = cognitive_search.content) AND (((event.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))))));
+
+ALTER TABLE clockgrove.decision_cognition_reads ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY decision_cognition_reads_reader ON clockgrove.decision_cognition_reads FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
+
+CREATE POLICY decision_cognition_reads_writer ON clockgrove.decision_cognition_reads FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (EXISTS ( SELECT 1
+   FROM clockgrove.authority_decisions decision
+  WHERE ((decision.tenant_id = decision_cognition_reads.tenant_id) AND (decision.authority_decision_id = decision_cognition_reads.authority_decision_id) AND (decision.command_id = decision_cognition_reads.command_id) AND (decision.outcome = 'allow'::text) AND (decision.timeline_id = decision_cognition_reads.timeline_id) AND (((decision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))))));
+
+ALTER TABLE clockgrove.moderation_shadow ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.partition_cognition ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY partition_cognition_reader ON clockgrove.partition_cognition FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
+
+CREATE POLICY partition_cognition_writer ON clockgrove.partition_cognition FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (EXISTS ( SELECT 1
+   FROM clockgrove.authority_decisions decision
+  WHERE ((decision.tenant_id = partition_cognition.tenant_id) AND (decision.authority_decision_id = partition_cognition.authority_decision_id) AND (decision.command_id = partition_cognition.command_id) AND (decision.outcome = 'allow'::text) AND (decision.timeline_id = partition_cognition.timeline_id) AND (((decision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))))));
+
+CREATE POLICY perception_cursor_mover ON clockgrove.perception_cursors FOR UPDATE USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id)))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id))));
+
+CREATE POLICY perception_cursor_reader ON clockgrove.perception_cursors FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
+
+CREATE POLICY perception_cursor_writer ON clockgrove.perception_cursors FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id))));
+
+ALTER TABLE clockgrove.perception_cursors ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE clockgrove.snapshot_cognition ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY snapshot_cognition_reader ON clockgrove.snapshot_cognition FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
+
+CREATE POLICY snapshot_cognition_writer ON clockgrove.snapshot_cognition FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (EXISTS ( SELECT 1
+   FROM clockgrove.snapshots snapshot
+  WHERE ((snapshot.tenant_id = snapshot_cognition.tenant_id) AND (snapshot.snapshot_id = snapshot_cognition.snapshot_id) AND (((snapshot.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))))));
+
+ALTER TABLE clockgrove.wake_triage ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY wake_triage_operator ON clockgrove.wake_triage FOR SELECT USING (clockgrove.runtime_wake_triage_operator(tenant_id, world_id, timeline_id, space_id));
+
+REVOKE ALL ON FUNCTION clockgrove.activation_perception_subscribers(t text, w text, tl text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.activation_perception_subscribers(t text, w text, tl text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.activation_perceptions(t text, w text, tl text, a text, after bigint, page integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.activation_perceptions(t text, w text, tl text, a text, after bigint, page integer) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.actor_cognition_head(t text, w text, tl text, a text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, row_session_id text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, row_session_id text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_session_id text, row_query text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_session_id text, row_query text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_id text, row_query text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_id text, row_query text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.actor_memory_query(row_query text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.actor_memory_query(row_query text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_session_id text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_session_id text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_actor_id text, payload jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_actor_id text, payload jsonb) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.cognitive_search_vector(row_text text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.cognitive_search_vector(row_text text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.finish_moderation_shadow(t text, s text, m text, evidence jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.finish_moderation_shadow(t text, s text, m text, evidence jsonb) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.finish_wake_triage(t text, s text, m text, evidence jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.finish_wake_triage(t text, s text, m text, evidence jsonb) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.guard_actor_belief() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.guard_perception_activation_cursor() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.guard_perception_cursor() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.lock_perception_cursors(p_tenant text, p_timeline text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.lock_perception_cursors(p_tenant text, p_timeline text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.read_wake_triage_report(t text, w text, tl text, s text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.read_wake_triage_report(t text, w text, tl text, s text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.record_actor_reply_shadow(t text, s text, m text, evidence jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.record_actor_reply_shadow(t text, s text, m text, evidence jsonb) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.reserve_moderation_shadow(t text, s text, m text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.reserve_moderation_shadow(t text, s text, m text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, ceiling bigint, daily bigint, day_length bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, ceiling bigint, daily bigint, day_length bigint) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, ceiling bigint, daily bigint, day_length bigint, wall_day date) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.reserve_wake_triage(t text, s text, m text, ceiling bigint, daily bigint, day_length bigint, wall_day date) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.runtime_actor_memory_reader(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.runtime_actor_memory_reader(row_tenant_id text, row_world_id text, row_timeline_id text, row_actor_id text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.runtime_wake_triage_operator(t text, w text, tl text, s text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.runtime_wake_triage_operator(t text, w text, tl text, s text) TO clockgrove_runtime;
+
+GRANT UPDATE(perception_cursor) ON TABLE clockgrove.actor_activation_policies TO clockgrove_runtime;
+
+GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.actor_beliefs TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.cognitive_events TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.cognitive_search TO clockgrove_runtime;
+
+GRANT SELECT ON TABLE clockgrove.cognitive_search_journal TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.decision_cognition_reads TO clockgrove_runtime;
+
+GRANT SELECT ON TABLE clockgrove.moderation_shadow TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.partition_cognition TO clockgrove_runtime;
+
+GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.perception_cursors TO clockgrove_runtime;
+
+GRANT SELECT,INSERT ON TABLE clockgrove.snapshot_cognition TO clockgrove_runtime;
+
+GRANT SELECT ON TABLE clockgrove.wake_triage TO clockgrove_runtime;
