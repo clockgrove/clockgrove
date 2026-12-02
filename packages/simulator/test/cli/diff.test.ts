@@ -1,17 +1,27 @@
 import { copyFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { canonicalBytes } from "@clockgrove/kernel";
-import { encodeResource } from "@clockgrove/world-pack-sdk";
+import { canonicalBytes, executeWorldKernel, type WorldKernelInput } from "@clockgrove/kernel";
+import { buildWorldPack, decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { compareWithReference } from "../../cli/reference.js";
+import {
+  compareWithReference,
+  KernelEventStream,
+  parseReference,
+  referenceBytes,
+  referenceSteps,
+  scenarioReference,
+  valueHash,
+} from "../../cli/reference.js";
 import { runNamedScenario } from "../../cli/scenario.js";
+import { createSimulatorPackPorts, runScenario } from "../../src/index.js";
 import {
   FIXTURE_SCENARIO,
   type FixturePackOptions,
   fixtureScenario,
   writeFixturePack,
 } from "../conformance/fixture-pack.js";
-import { advance, SECTION_EPOCH } from "../scenario/harness.js";
+import { loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
+import { advance, ports, SECTION_EPOCH } from "../scenario/harness.js";
 import { invoke, temporaryDirectory } from "./helpers.js";
 
 const WEATHER_JSON = '{"type":"world.weather.set","version":2,"payload":{"rainIntensity":0}}';
@@ -137,3 +147,67 @@ describe("simulate diff", () => {
     });
   });
 });
+
+type Rec = Record<string, any>;
+
+// The runtime's journal parity compares a Journal run with a committed reference's `parity` hashes and
+// makes no kernel run of its own; its long runs hash a pure run's kernel outcomes the same way. Both must
+// equal what the reference records from the bundle, or parity would fail (or pass) for the wrong reason.
+it("records the parity hashes a pure run's kernel outcomes give", async () => {
+  const pack = await loadPack(join(WORLDS_ROOT, "fixture"));
+  const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+  if (!built.ok) throw new Error(`fixture build failed: ${JSON.stringify(built.error)}`);
+  // rule-chain records rule firings, whose events carry `ruleFiringId` in the bundle only.
+  const file = pack.scenarios.find((entry) => entry.name === "rule-chain")!;
+  const streams = new Map<string, KernelEventStream>();
+  const ran = await runScenario(
+    {
+      artifact: built.value.artifact,
+      source: pack.source,
+      scenario: decodeResource(file.bytes, "rule-chain.json"),
+    },
+    {
+      ...ports,
+      driver: (run: string) => {
+        const events = new KernelEventStream();
+        streams.set(run, events);
+        return {
+          call: async (input: WorldKernelInput) => {
+            const outcome = executeWorldKernel(input);
+            if (outcome.ok) for (const event of outcome.result.events) events.add(event);
+            return outcome;
+          },
+        };
+      },
+    },
+  );
+  if (!ran.ok) throw new Error(`scenario refused: ${JSON.stringify(ran.error)}`);
+  const committed = parseReference(
+    new Uint8Array(await readFile(join(WORLDS_ROOT, "fixture", "goldens", "rule-chain.json"))),
+  );
+  expect(committed).not.toBeNull();
+  const bundle = ran.value.bundle as unknown as Rec;
+  expect(committed!.runs.map((run) => run.name)).toEqual(bundle.runs.map((run: Rec) => run.name));
+  for (const run of bundle.runs as Rec[]) {
+    const parity = committed!.runs.find((entry) => entry.name === run.name)!.parity!;
+    expect(parity.events).toBe(streams.get(run.name)!.digest());
+    expect(parity.randomState).toBe(valueHash(run.randomState.after));
+    expect(parity.schedules).toBe(valueHash(run.schedule.remaining));
+    expect(parity.steps).toEqual(referenceSteps(run.commands));
+  }
+
+  // A different outcome of one step changes that step's hash, so the reference no longer matches.
+  const changed = structuredClone(bundle);
+  changed.runs[0].commands[0].outcome = { ...changed.runs[0].commands[0].outcome, extra: 1 };
+  const before = scenarioReference(canonicalBytes(bundle));
+  const after = scenarioReference(canonicalBytes(changed));
+  expect(after.runs[0]!.parity!.steps[0]!.outcome).not.toBe(
+    before.runs[0]!.parity!.steps[0]!.outcome,
+  );
+  expect(after.runs[0]!.parity!.steps.slice(1)).toEqual(before.runs[0]!.parity!.steps.slice(1));
+
+  // A reference whose parity hashes are malformed is not a reference file.
+  const malformed = JSON.parse(new TextDecoder().decode(referenceBytes(before)));
+  malformed.runs[0].parity.events = "not a digest";
+  expect(parseReference(new TextEncoder().encode(JSON.stringify(malformed)))).toBeNull();
+}, 120_000);

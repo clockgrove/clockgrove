@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { outputsDirectory } from "../../cli/reference.js";
 import { checkScenarioGoldenLayout } from "./checks.js";
 import { ConformanceFailure } from "./failure.js";
 import { FIXTURE_SCENARIO, type FixturePackOptions, writeFixturePack } from "./fixture-pack.js";
@@ -142,7 +143,7 @@ describe("conformance negative controls", () => {
       expect(failure.message).toMatch(/differing parts: .*runs\[main\]\.events/u);
       const actual = join(pack.directory, "goldens", `${FIXTURE_SCENARIO}.actual.json`);
       expect(failure.message).toContain(actual);
-      const outputs = join(pack.directory, "outputs", FIXTURE_SCENARIO);
+      const outputs = outputsDirectory(pack.directory, FIXTURE_SCENARIO);
       expect(failure.message).toContain(`full outputs in ${outputs}`);
       const output = /actual (\S+\.json);/u.exec(failure.message)?.[1];
       expect(output?.startsWith(outputs)).toBe(true);

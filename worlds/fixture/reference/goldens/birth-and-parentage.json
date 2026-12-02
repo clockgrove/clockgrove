@@ -35,6 +35,25 @@
     {
       "finalStateHash": "516cebad8a63ee38f62aa22e57c2d5638a1d5bf7f5c90549ed4de1249a025bd1",
       "name": "main",
+      "parity": {
+        "events": "881:d51e731cd22b84454fffe6cab92c89c0e56b21f7811774251839104e26e1d0d1",
+        "randomState": "ea07bc088480b98de631a5faadc33147a1f9fce1823eecd43d20d26ec0c1db97",
+        "schedules": "f3e36340eb9a0efbe841d85b9f536090a8bfbe255b7962f9b8ed6cd0d49db21c",
+        "steps": [
+          {
+            "identity": "ea1001e31239f1785ff18b404afba728a9a02e729e316d393249242aacc47e3b",
+            "outcome": "2c76e13cf50fbecadde368994460601cac30b3e775f1e7e8b94fe244df988a62"
+          },
+          {
+            "identity": "40d5fcdb6efd8b0dc4fda17ad234cb7f4835882c9e0bca445bc2f8c34f0ceecb",
+            "outcome": "2bac7f4106169185f00674ed72d52e9fa3ce698fa8318cca6212f607f76e41b3"
+          },
+          {
+            "identity": "a57c9c9f8b51b5f00b1d59b03d62ed0945861034256803a1d715a0fc35ffd885",
+            "outcome": "4af13d3d7d572d25be70294a921d88185c7915c8396ad96ce5f567b2f841fc55"
+          }
+        ]
+      },
       "parts": {
         "cognition": "bac2322096826fac4805141b58110f32cd2cd758746144c1b262a611c4b2e0a1",
         "commands": "d5f9863f85935646919c39e4542775dca2ef20a19c6fa095c209ba1226789b17",
@@ -57,6 +76,17 @@
     {
       "finalStateHash": "516cebad8a63ee38f62aa22e57c2d5638a1d5bf7f5c90549ed4de1249a025bd1",
       "name": "uninterrupted",
+      "parity": {
+        "events": "881:0c513931b02bcfe35f77e0de4387847a25b57022d060ae437e05cdcea23a1b3f",
+        "randomState": "ea07bc088480b98de631a5faadc33147a1f9fce1823eecd43d20d26ec0c1db97",
+        "schedules": "f3e36340eb9a0efbe841d85b9f536090a8bfbe255b7962f9b8ed6cd0d49db21c",
+        "steps": [
+          {
+            "identity": "3a77ec3043e313f063c3bde40a43fa9a5854db1c6067f8c3e22228f0748588ff",
+            "outcome": "53b72eacdade10ff5f86312d101ac94f6b43915c725ac6834fe95e106624b72d"
+          }
+        ]
+      },
       "parts": {
         "cognition": "b62bf5b806f017274c08433b51292381c53229a91f4f1e94c115cd8397dc3ee8",
         "commands": "d1b7b042ea2ecc7fb026db52480d6b59135ccea243579f1363920315559acd11",

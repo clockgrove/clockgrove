@@ -174,7 +174,11 @@ exits 1 with `WORKERS_UNAVAILABLE` at `--runtime`.
   matches when the committed file is exactly the reference of the bundle bytes, so their SHA-256 is the recorded one. For a `mismatch`, `golden.difference` is
   `{ fields, paths }`: the sorted differing top-level bundle fields (`runs` when any run part differs) and the
   differing parts rooted at `bundle`, such as `bundle.assertions` or `bundle.runs[main].events`; otherwise it
-  is `null`.
+  is `null`. A difference that names no single part is reported unprefixed in `paths`: `runs (<expected run
+  names> != <actual run names>)` when the runs differ in name or order, `<reference is not a reference file>`
+  (then `fields` holds the same value), `<canonical encoding>` when the bundle's SHA-256 differs although every
+  part matches, and `<reference file contents>` when only a copied value (`bundleHash`, a run's
+  `finalStateHash`, `parity`) or the file's layout differs; in the last two cases `fields` is empty.
 
 The result has no runtime field. The runtime is reported only in `observations.runtime`: `node/<version>` with
 the measured duration and peak memory for `node`; `Cloudflare-Workers (workerd)` with `peakMemoryBytes` null

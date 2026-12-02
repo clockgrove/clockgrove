@@ -35,6 +35,37 @@
     {
       "finalStateHash": "2afecbe81ab807ff3214afb116f416cefdba5620bfaea90916b9cc9fe367daba",
       "name": "main",
+      "parity": {
+        "events": "111:467e78fb41699a835ebf50d1fa490d9201e2c20af1ebc235701709dfbd76e5be",
+        "randomState": "e2688c1300bf257554cfb9103e58e7bce6cd51903e7475a23c76a5652359a678",
+        "schedules": "c5e3f20183b897c3cb9053c324fafd17e82a85fd27d40a55d69b26af3ebde6e0",
+        "steps": [
+          {
+            "identity": "97be4a2ade1b543e773589da7951bc6527904de14449e22aaf7610b71c14d2e1",
+            "outcome": "340d1d1493e819494c80383a5314212ec1a28ac0c7786de73ad9525d44f83369"
+          },
+          {
+            "identity": "15c30b95d9b871cf9c407a9406dc886d612171611df8c29397f87f1fcfe14b35",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "40c241c05cbf56df41858808b0bb79b7426b47f18c8b1c3afffdc8cfcf397877",
+            "outcome": "a7a0be7f88fe3d228450ae81a5a41f09ad615923f98c3523eb92d1b76a1dd344"
+          },
+          {
+            "identity": "d1adcdc9cf6fd7a0f3d4935ca932065078905a464f15335e725baaa414942fa2",
+            "outcome": "b39803bff0c4e68bb64b4a02addb19740f6d245199a926e00241e70777952a9f"
+          },
+          {
+            "identity": "59e1ec406d113ad95e87d2502c7dbdf902f3d46547f7ab66bb43136cea55f343",
+            "outcome": "2253d04892682823368bb174b959615f6dc25563f7097c4287a0173f1408ab1c"
+          },
+          {
+            "identity": "fc0c1d15e646bd4d95562ecb146df1caa2061c573b9798e4f2c68687e2d16708",
+            "outcome": "2eae020e4f6d00973e76b55ab2b85c53ae2cfc585abe56f8b87664c05d6c829c"
+          }
+        ]
+      },
       "parts": {
         "cognition": "79d1572baa62795311d50b2988c49c7bddb385a26b351fdf74091dc28760581a",
         "commands": "43faac7747606234d98a0dc1306fe908823b530637d5029fbf05124e1c30dc30",
@@ -57,6 +88,25 @@
     {
       "finalStateHash": "86d85e80df5369191788686fb19776ece3746a49254eb21bf939b0ac0782771c",
       "name": "offline",
+      "parity": {
+        "events": "112:6545cf1b74d4f27cb638842add1436ca04dde0ffaaf739618a1088e4e467d9c7",
+        "randomState": "e2688c1300bf257554cfb9103e58e7bce6cd51903e7475a23c76a5652359a678",
+        "schedules": "c5e3f20183b897c3cb9053c324fafd17e82a85fd27d40a55d69b26af3ebde6e0",
+        "steps": [
+          {
+            "identity": "97be4a2ade1b543e773589da7951bc6527904de14449e22aaf7610b71c14d2e1",
+            "outcome": "340d1d1493e819494c80383a5314212ec1a28ac0c7786de73ad9525d44f83369"
+          },
+          {
+            "identity": "15c30b95d9b871cf9c407a9406dc886d612171611df8c29397f87f1fcfe14b35",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "40c241c05cbf56df41858808b0bb79b7426b47f18c8b1c3afffdc8cfcf397877",
+            "outcome": "b4edcb91d17e14089e0125c502c945571911245dbd63142f0ca0030ee6834bc1"
+          }
+        ]
+      },
       "parts": {
         "cognition": "106d91bbd14e8058e9b8aaebfc57fe68bf3b6c01d33b0bcdeb7ad94401ba7b73",
         "commands": "e70ff7f641a02b671c38069e73f54cfeb57a14b947fadf75598f1f596ccf5413",

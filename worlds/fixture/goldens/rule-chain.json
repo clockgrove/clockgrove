@@ -35,6 +35,25 @@
     {
       "finalStateHash": "8b6f1b38b2525faaf4e5681fcbf357eaddbd812cff52cf39ce25d79348209021",
       "name": "main",
+      "parity": {
+        "events": "29:79ac8e08193b100b22d49ca3e898ad295fcf3dab54ce17eb63199e13b556a00b",
+        "randomState": "47d6275b06a8cc5144580fb8244cbb1a1c0a9b6fc152727c43941d598c6c3b42",
+        "schedules": "fc06ff9d6affdef802c1a421a37b80d84d78b7508eede93e58e6e7b9cd83ea74",
+        "steps": [
+          {
+            "identity": "c2865bdefbb1f1355c63e4fda43f887ee6955aef696cf34322fffea53ff7f292",
+            "outcome": "79bdd573d14f1ab3d667285232569a29bb9f2b195709ebf53b00e5b964831be9"
+          },
+          {
+            "identity": "520c07db38d506726a315f7363aab428c5ef7860b6509cf44a9d83b218c018be",
+            "outcome": "ebbf93375ee69d319aae92dd152b1640bb6223245c5e41bb8efd9a552033da88"
+          },
+          {
+            "identity": "2b18449675b72cee74fe06b1337d185a208eda5c2fd1d4317320860180dc3487",
+            "outcome": "914bb27fff377494bfe07ea74ff7dbcbdcfea05140cafd37c44fbaf0c7da4363"
+          }
+        ]
+      },
       "parts": {
         "commands": "4c7b0dab0fdab09b4a7df971347f3540dab43767da7c9189bdf91b3ac66f9109",
         "decisions": "4bd389dfa757d1aa9220af5f95c670388ffb0f847a514369ba36c9bda02ed1b0",
@@ -56,6 +75,21 @@
     {
       "finalStateHash": "8b6f1b38b2525faaf4e5681fcbf357eaddbd812cff52cf39ce25d79348209021",
       "name": "uninterrupted",
+      "parity": {
+        "events": "29:79ac8e08193b100b22d49ca3e898ad295fcf3dab54ce17eb63199e13b556a00b",
+        "randomState": "47d6275b06a8cc5144580fb8244cbb1a1c0a9b6fc152727c43941d598c6c3b42",
+        "schedules": "fc06ff9d6affdef802c1a421a37b80d84d78b7508eede93e58e6e7b9cd83ea74",
+        "steps": [
+          {
+            "identity": "c2865bdefbb1f1355c63e4fda43f887ee6955aef696cf34322fffea53ff7f292",
+            "outcome": "79bdd573d14f1ab3d667285232569a29bb9f2b195709ebf53b00e5b964831be9"
+          },
+          {
+            "identity": "2b18449675b72cee74fe06b1337d185a208eda5c2fd1d4317320860180dc3487",
+            "outcome": "914bb27fff377494bfe07ea74ff7dbcbdcfea05140cafd37c44fbaf0c7da4363"
+          }
+        ]
+      },
       "parts": {
         "commands": "9638d7bf0a99cb12267351d6408f790065e9aed37ba8ff8e945319f1ab743d98",
         "decisions": "4bd389dfa757d1aa9220af5f95c670388ffb0f847a514369ba36c9bda02ed1b0",

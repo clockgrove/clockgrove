@@ -35,6 +35,17 @@
     {
       "finalStateHash": "77e5ed0180f69f4ab4d14d4abd8b7ee4ebe8d63ecb738378180d346bf8229ae6",
       "name": "main",
+      "parity": {
+        "events": "3377:40868d9c4accec55e61fc16e916d398a0eac1b2615486214ee5b881195fab4b0",
+        "randomState": "ea07bc088480b98de631a5faadc33147a1f9fce1823eecd43d20d26ec0c1db97",
+        "schedules": "9e8ba386338c859eeb46ca60e573ebce9496463b8847a8a0371019e3fc4eb40c",
+        "steps": [
+          {
+            "identity": "0f8cdce8fd9912801de7227723b734f0407cf36d28888761a43a0c40b97bb3e9",
+            "outcome": "2b67c97c94ce52a3b4b9a29ea2b35ac70cba6ca3feb3985e8fba98dc2cabef8e"
+          }
+        ]
+      },
       "parts": {
         "cognition": "87dd06f3355f545ddb7d04172763d2f25285dce8e50b3bdaec124ded1b980a7d",
         "commands": "fb3146149e53e5aac6ecc64726ba7d79472dc038f532d57e4a8d22b5a1d1adb3",
@@ -57,6 +68,21 @@
     {
       "finalStateHash": "77e5ed0180f69f4ab4d14d4abd8b7ee4ebe8d63ecb738378180d346bf8229ae6",
       "name": "halves",
+      "parity": {
+        "events": "3377:26dcc7d9a58730a0dcb19500c32ef3352e866510d42355f9139acffbe273745d",
+        "randomState": "ea07bc088480b98de631a5faadc33147a1f9fce1823eecd43d20d26ec0c1db97",
+        "schedules": "9e8ba386338c859eeb46ca60e573ebce9496463b8847a8a0371019e3fc4eb40c",
+        "steps": [
+          {
+            "identity": "f5fee96f57f520ddc99df7403f3dd93651606baed978544be9395c10ad020ecc",
+            "outcome": "108b6ed5224b966ea1b9ac6adc5054f4a17bff622ce1896616303d4a71a7cdc2"
+          },
+          {
+            "identity": "0a2773c2210081bc5adcf328e501b696fb898449494a91741d3518430634ac4a",
+            "outcome": "6e2ac0c69c50d90840c7bdb0c9e074d171516a94fe63abac6f359fce9349d9cc"
+          }
+        ]
+      },
       "parts": {
         "cognition": "e944bb231035573274af85bccab93c7cab010e01a9212902a2066a3cc69a1c58",
         "commands": "c0d0726587018f501d9b891473e1e50950bf183ad968ad3f16b529218cf3a69b",

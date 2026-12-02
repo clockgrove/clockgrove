@@ -154,7 +154,7 @@ interface ScenarioOutcome {
 /**
  * Runs every committed scenario in Node and in workerd and checks parity, assertions, references,
  * observations and rule-intent coverage. Workers and temporary directories are disposed even when a
- * check fails; each run's full output is kept under `outputs/<scenario>/`, and on a mismatch the actual
+ * check fails; each run's full output is kept in its `outputsDirectory`, and on a mismatch the actual
  * reference is written next to the committed one; both are reported by path.
  * With `workers: false` only the Node run, its assertions, golden, observations and rule intents
  * are checked. With `node: false` the workerd run is the one checked, and `workersSessions`

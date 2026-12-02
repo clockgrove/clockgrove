@@ -35,6 +35,29 @@
     {
       "finalStateHash": "3c25cebce3b3066f38eca555fdb40b1c7dd82c5dad1379472b06de32fd5fdbaf",
       "name": "main",
+      "parity": {
+        "events": "19:7a15759ed9942bf532da50818e8e5cd44c7fe5005755c2b057f6eb4b21d02a23",
+        "randomState": "47d6275b06a8cc5144580fb8244cbb1a1c0a9b6fc152727c43941d598c6c3b42",
+        "schedules": "b915ecd841841dde9eb4e381271861bc237a01a099cff53477a445911a6b4c0f",
+        "steps": [
+          {
+            "identity": "9b84a126b000aeb4dcb563e7deec69d187f1ad9bae0c83ec58cee289faa8d424",
+            "outcome": "79bdd573d14f1ab3d667285232569a29bb9f2b195709ebf53b00e5b964831be9"
+          },
+          {
+            "identity": "4ae1e94b2b3c246f30f66c2d41ffd8258f898c84bd4861655210d6c979337b69",
+            "outcome": "74ef8707c48eab471c62bd283c6d102d7f347990e31feaee2f6d3929a9d44eb2"
+          },
+          {
+            "identity": "042cabb233bb814a08cec47c58413a10a7ede66428dc42b4fa2d795962c7c3e1",
+            "outcome": "6fc77bbce4a5ea5bf7ec24282a5fe18a27a9b8284505ba2fc7f8783aa3f86f3e"
+          },
+          {
+            "identity": "768371d1fdf60fac7bba2d76013972b804f48f3fd2332e29ee7dab541beabe44",
+            "outcome": "7b25be3124e5094ece51ed3c1d87ac6fce688103633ee7699fc2a2df550e18d6"
+          }
+        ]
+      },
       "parts": {
         "commands": "2c3dcf636f2e446678c96b5e6d87c2f4d7102d9a17093d2d29bd8d662e9510ea",
         "decisions": "c9cfd13fe8515fd682887f7fdd7f75575d5bfde717b0b0e2974565711b414d70",

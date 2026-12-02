@@ -35,6 +35,117 @@
     {
       "finalStateHash": "0a59c6a9e669e00f46c3d9dc34c0896cd911d0a91e5ac4bf862da2b39d2039a7",
       "name": "main",
+      "parity": {
+        "events": "1183:b7484d00521bff42a67e4991348be95f40d836a5f68c787a6eae193c3f56d881",
+        "randomState": "ea07bc088480b98de631a5faadc33147a1f9fce1823eecd43d20d26ec0c1db97",
+        "schedules": "e51743f991f1fc7b9a8d1970ec360a3e51e4ea8f52e358a75b09341f6b9ae45f",
+        "steps": [
+          {
+            "identity": "9c18106ce6a51200373b60903e1931895240e9354f04fab7c865e290ee2d6b08",
+            "outcome": "340d1d1493e819494c80383a5314212ec1a28ac0c7786de73ad9525d44f83369"
+          },
+          {
+            "identity": "f0d20d4961c6429efa9809ad5d670bdb16f198558c291faa191a645a73f957b7",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "75cfd713982ce390b57226ac8284218762f98d290760b13284cd8c74893751d8",
+            "outcome": "acc4c7da0569d530c605f09c44593749c7ef78b49f08e693654de751b507a436"
+          },
+          {
+            "identity": "ee9a9aa92965eb35238110eccebc2bedab3df6df46b72db5d6e7d000827f732c",
+            "outcome": "31151a633f2e95a0c3dfc7d859ddbfbf05c395c1bf0f459b8c9f3789c18e1bda"
+          },
+          {
+            "identity": "baf7be8105f1b1a4b990016ce4bf2beb4a9b0e3937492d0eb5a8b9c03c2afba7",
+            "outcome": "a7a0be7f88fe3d228450ae81a5a41f09ad615923f98c3523eb92d1b76a1dd344"
+          },
+          {
+            "identity": "52c0cce6192f29e13e22b70e9cd5077c5caa30a0f6a6d9100a0b4592235004ce",
+            "outcome": "31151a633f2e95a0c3dfc7d859ddbfbf05c395c1bf0f459b8c9f3789c18e1bda"
+          },
+          {
+            "identity": "4de3d7ec537b2e956f09a80aef3631840aa148aa6c587f4acfd15d2e96f2381b",
+            "outcome": "a7a0be7f88fe3d228450ae81a5a41f09ad615923f98c3523eb92d1b76a1dd344"
+          },
+          {
+            "identity": "df602e318d781c51479fb6cd6eab63c4165ab8680b11b71c38e4caf77b34e0b8",
+            "outcome": "31151a633f2e95a0c3dfc7d859ddbfbf05c395c1bf0f459b8c9f3789c18e1bda"
+          },
+          {
+            "identity": "af8b25d958de19536084368a031cb2be6231a704ca67646071595fbf46193a97",
+            "outcome": "a7a0be7f88fe3d228450ae81a5a41f09ad615923f98c3523eb92d1b76a1dd344"
+          },
+          {
+            "identity": "77e9ff436f0e1052eb396f61e6ccfaec06933fb8aade144653dd8267d35e44e8",
+            "outcome": "31151a633f2e95a0c3dfc7d859ddbfbf05c395c1bf0f459b8c9f3789c18e1bda"
+          },
+          {
+            "identity": "f49b88be3da30d10c15092cce206d88ec8c19d062075a3e1cb890bffd694208e",
+            "outcome": "a7a0be7f88fe3d228450ae81a5a41f09ad615923f98c3523eb92d1b76a1dd344"
+          },
+          {
+            "identity": "168f6bec5f83e4dd2d712fc01c4d2cf99aa68f51692266338b853f0ccb0bee2f",
+            "outcome": "31151a633f2e95a0c3dfc7d859ddbfbf05c395c1bf0f459b8c9f3789c18e1bda"
+          },
+          {
+            "identity": "e0e2ef84b5a7ced13c379b3666e033f1cea183f69aff9f21bef43c326151a7c5",
+            "outcome": "a7a0be7f88fe3d228450ae81a5a41f09ad615923f98c3523eb92d1b76a1dd344"
+          },
+          {
+            "identity": "fdcc507a56b4826e3b0a71ff0126c641770c0e87a4e97d429911a32df0c2e133",
+            "outcome": "31151a633f2e95a0c3dfc7d859ddbfbf05c395c1bf0f459b8c9f3789c18e1bda"
+          },
+          {
+            "identity": "6da06c0ecff59b2f2fe292d1263fc0f2ab746a33e2dfab515bdcfbf7482a404c",
+            "outcome": "a7a0be7f88fe3d228450ae81a5a41f09ad615923f98c3523eb92d1b76a1dd344"
+          },
+          {
+            "identity": "1cc60107e5540882a482def2f45b9cdd013ad8102b3db6046db7d52ef40fc991",
+            "outcome": "31151a633f2e95a0c3dfc7d859ddbfbf05c395c1bf0f459b8c9f3789c18e1bda"
+          },
+          {
+            "identity": "f2f4ac8d4362b861cfec1173aa38408be07de5ea151ee71b9d596dd9bd266888",
+            "outcome": "a7a0be7f88fe3d228450ae81a5a41f09ad615923f98c3523eb92d1b76a1dd344"
+          },
+          {
+            "identity": "fe89c407b7ffc1b435e4ab0540a5a58ed751f46dbe930285798d8e5e2f37c739",
+            "outcome": "31151a633f2e95a0c3dfc7d859ddbfbf05c395c1bf0f459b8c9f3789c18e1bda"
+          },
+          {
+            "identity": "cbd945cc95a6b27c346c01c5d0dcb1dffed14ecab1bb7a9e747daeca162599ab",
+            "outcome": "a7a0be7f88fe3d228450ae81a5a41f09ad615923f98c3523eb92d1b76a1dd344"
+          },
+          {
+            "identity": "ca6defb3cde045f990e2c4e45c5ff0181c56a606f76d5c37540eb1a2e2f26238",
+            "outcome": "31151a633f2e95a0c3dfc7d859ddbfbf05c395c1bf0f459b8c9f3789c18e1bda"
+          },
+          {
+            "identity": "f76ec43ab1e1f30abbbe6e73f3e9abb431ccd7fe6b4ba298398f685112f48131",
+            "outcome": "a7a0be7f88fe3d228450ae81a5a41f09ad615923f98c3523eb92d1b76a1dd344"
+          },
+          {
+            "identity": "bdd47e098d506696cd3cc7fc77a69290cbb6e9bf2b299c207ebc256126fa201c",
+            "outcome": "31151a633f2e95a0c3dfc7d859ddbfbf05c395c1bf0f459b8c9f3789c18e1bda"
+          },
+          {
+            "identity": "aee3bfbf881ed942add443fbbcbf1cf2011431d2a8c84af45b9dd24c406227ad",
+            "outcome": "a7a0be7f88fe3d228450ae81a5a41f09ad615923f98c3523eb92d1b76a1dd344"
+          },
+          {
+            "identity": "fa7ed6b9ae8965a446c5461fa3fcbb2c726c9278f2dfcc7cad0b6b565852e595",
+            "outcome": "ac5e8119f270a3731147749b14d27df328f401efc982a68720de8ade7eb8efa1"
+          },
+          {
+            "identity": "eb4ef337c61b7210f91015a1e62966f168758ec5f2c426517aa7752836094abb",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "2d4efa19d7fdb332bea868501e99e60f20f773f01992e0160d5ffd668ce43d42",
+            "outcome": "78d28f5daa899084d05e160446a758e899bdce8c32a547e487e9dac0645a61df"
+          }
+        ]
+      },
       "parts": {
         "cognition": "70c12610625f25c253799ad041a3d3e05d862eb8b77a908314e70badc9d90c2a",
         "commands": "28c3f2141cd4c158ae9ac4410a317378dcd646e5264868e6edc9d02f4ca3851f",

@@ -35,6 +35,113 @@
     {
       "finalStateHash": "ccc9f2caa9e950fc9898c9b126dd6422bb2da8546022ce120ceafd83a6d66206",
       "name": "main",
+      "parity": {
+        "events": "163:f1ee492dc0d8b73bcabbd793ebbbdd3f6feb849d33129169884bc7a379307fe5",
+        "randomState": "e2688c1300bf257554cfb9103e58e7bce6cd51903e7475a23c76a5652359a678",
+        "schedules": "363f5c58cf5273a004b1b7d5e9416d2160691d81ee450aba94c2c60d06700526",
+        "steps": [
+          {
+            "identity": "fb5c1c70c42ce2edcd8c3d8ef93ed6eeb15556b8c4f2cb2b4cfea30fb9fbec51",
+            "outcome": "d3997bbf8f10739cf9074658cd33852a30801f04e4e995c51067dd201cd5ac24"
+          },
+          {
+            "identity": "c6a45c3158b69061dd227f56ab5b25639d870cf95bc8ec7e68a487a24caa76f6",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "e404f2c018aaa43d2fa43c5bc6ae85a36fa6358298a711283df324823bdd39d2",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "4caee6ddd162a3740aeb5633c9044895ff26afea3cc220d87425e89828c692cd",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "fd9dc72032d3b92491b63cbcd850a6f3d0cba5085d8e5365743322fb1ccbd073",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "9978edf46f737543cf6c833034c02489bfcb269acf51408cec7202f4328a2ecc",
+            "outcome": "acc4c7da0569d530c605f09c44593749c7ef78b49f08e693654de751b507a436"
+          },
+          {
+            "identity": "7b1f69b2b2f9c3ad8b7e7807484b4572f9c207a92a9d7a4e44e9ac17fd0638a9",
+            "outcome": "7fc1a4a50b451fc4d0c08a56bb53388143c1e3d8db195c5af31d1bb133e121b7"
+          },
+          {
+            "identity": "e9b68170160021cd3124d8fb8542b31437be7428bcef39940e299c7a39ec5ab9",
+            "outcome": "b2af997b346b8db7ca4ab98d1ff58bcb3742e6081635ba24cceaca60f540ffac"
+          },
+          {
+            "identity": "2d311ea88e6d5200da93a8208813ac6c7eca78259d4f881740a5dcc77606549d",
+            "outcome": "b2af997b346b8db7ca4ab98d1ff58bcb3742e6081635ba24cceaca60f540ffac"
+          },
+          {
+            "identity": "094746c6135f6767dbc187229c1c2375d9043a2bf3d164f64fc4691d62b3cb38",
+            "outcome": "b2af997b346b8db7ca4ab98d1ff58bcb3742e6081635ba24cceaca60f540ffac"
+          },
+          {
+            "identity": "aeb4f9199c4db95b705207080a7aaf9bdc97c7bbf0ef8d221770febd2811914b",
+            "outcome": "b2af997b346b8db7ca4ab98d1ff58bcb3742e6081635ba24cceaca60f540ffac"
+          },
+          {
+            "identity": "9db5f08ae26a06c1084998d5e3fe064987c7bd2f88fd5f5c580e77c6f39b4cf4",
+            "outcome": "b2af997b346b8db7ca4ab98d1ff58bcb3742e6081635ba24cceaca60f540ffac"
+          },
+          {
+            "identity": "9b57643c2549613967d8f41df2d1371ddb5bfcf5c4d4503d579e70efbdab0ea7",
+            "outcome": "b2af997b346b8db7ca4ab98d1ff58bcb3742e6081635ba24cceaca60f540ffac"
+          },
+          {
+            "identity": "ff855f593d9f3d028eb9b161d14d06f2fc59bf1247be67bf952ce1690fd93df7",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "1fc826e69b6be4e21810e31b921b69f72f055ae7734366f9a6f62b8dfb0b7491",
+            "outcome": "9b3e81a525af2ddb53276b31aadc5853394d06d41679297c83a9baf98de77c22"
+          },
+          {
+            "identity": "953e1e20a95c719ad8a591697444ca4e764dbf2f85a4b997f5018d7c0858b2d3",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "6e7acd8a6510a53f10bbb325d15179ace275fde46a91959084a2866e7b8c09b7",
+            "outcome": "646d33ab3a10a193ff3eec03cc3aab58e52d42bc3eb683cea044c01f1aa0c2d4"
+          },
+          {
+            "identity": "9d5299f17f47a2947ed3f0f7920a108e64a5f6f7e69fdffd68b6bc26ec9fa005",
+            "outcome": "a7a0be7f88fe3d228450ae81a5a41f09ad615923f98c3523eb92d1b76a1dd344"
+          },
+          {
+            "identity": "0345fc821f767d4ba815b535127b0428a7eb6bd368b3f8d66f84a99ae60e5bdf",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "c4b0f81fb6861e1f6755b5b9d4574077d3b9df6c6c0284fabb2f1b314c689b6a",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "ec0e980041a9a3e9321859c5c663d7c3afcef1c1ecdc69a59950a3e8961818eb",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "ef77f84727328c3d04a25801d661a4bff78bbc20eb680fc8271af35a8ccaa0b7",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "b4837c5ff33434185b84b4b8fd8525db6898ff8ab0b55a63ce807c9f6a6fddcc",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "d7d7a6d439a3954639becdce34edace190c45cece3c2a4b18c00c27e072925a7",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "448f6e2d69a32065533a446736735d9a51b7e6cb9cc8d3b241bc2aa1cef9f69f",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          }
+        ]
+      },
       "parts": {
         "cognition": "b263655174cb8d285c8e4783e28b196bead47baf206724cc18e1c876b1a4c878",
         "commands": "fb8f1fea0434860d41a6f0a8830127add0a0ed2a42ec6b033cedf77dc3b28c45",
@@ -57,6 +164,85 @@
     {
       "finalStateHash": "3143d8b69378fc27175a404f87d867604804317be1c2cad7622a5a389274d94e",
       "name": "offline",
+      "parity": {
+        "events": "100:a78f1d11bf14f54e6430786d25160411fb142e02ff33c2f85ae7522c7faa3dbd",
+        "randomState": "e2688c1300bf257554cfb9103e58e7bce6cd51903e7475a23c76a5652359a678",
+        "schedules": "363f5c58cf5273a004b1b7d5e9416d2160691d81ee450aba94c2c60d06700526",
+        "steps": [
+          {
+            "identity": "fb5c1c70c42ce2edcd8c3d8ef93ed6eeb15556b8c4f2cb2b4cfea30fb9fbec51",
+            "outcome": "d3997bbf8f10739cf9074658cd33852a30801f04e4e995c51067dd201cd5ac24"
+          },
+          {
+            "identity": "c6a45c3158b69061dd227f56ab5b25639d870cf95bc8ec7e68a487a24caa76f6",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "e404f2c018aaa43d2fa43c5bc6ae85a36fa6358298a711283df324823bdd39d2",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "4caee6ddd162a3740aeb5633c9044895ff26afea3cc220d87425e89828c692cd",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "fd9dc72032d3b92491b63cbcd850a6f3d0cba5085d8e5365743322fb1ccbd073",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "9978edf46f737543cf6c833034c02489bfcb269acf51408cec7202f4328a2ecc",
+            "outcome": "acc4c7da0569d530c605f09c44593749c7ef78b49f08e693654de751b507a436"
+          },
+          {
+            "identity": "7b1f69b2b2f9c3ad8b7e7807484b4572f9c207a92a9d7a4e44e9ac17fd0638a9",
+            "outcome": "7fc1a4a50b451fc4d0c08a56bb53388143c1e3d8db195c5af31d1bb133e121b7"
+          },
+          {
+            "identity": "e9b68170160021cd3124d8fb8542b31437be7428bcef39940e299c7a39ec5ab9",
+            "outcome": "b2af997b346b8db7ca4ab98d1ff58bcb3742e6081635ba24cceaca60f540ffac"
+          },
+          {
+            "identity": "2d311ea88e6d5200da93a8208813ac6c7eca78259d4f881740a5dcc77606549d",
+            "outcome": "b2af997b346b8db7ca4ab98d1ff58bcb3742e6081635ba24cceaca60f540ffac"
+          },
+          {
+            "identity": "094746c6135f6767dbc187229c1c2375d9043a2bf3d164f64fc4691d62b3cb38",
+            "outcome": "b2af997b346b8db7ca4ab98d1ff58bcb3742e6081635ba24cceaca60f540ffac"
+          },
+          {
+            "identity": "aeb4f9199c4db95b705207080a7aaf9bdc97c7bbf0ef8d221770febd2811914b",
+            "outcome": "b2af997b346b8db7ca4ab98d1ff58bcb3742e6081635ba24cceaca60f540ffac"
+          },
+          {
+            "identity": "9db5f08ae26a06c1084998d5e3fe064987c7bd2f88fd5f5c580e77c6f39b4cf4",
+            "outcome": "b2af997b346b8db7ca4ab98d1ff58bcb3742e6081635ba24cceaca60f540ffac"
+          },
+          {
+            "identity": "9b57643c2549613967d8f41df2d1371ddb5bfcf5c4d4503d579e70efbdab0ea7",
+            "outcome": "b2af997b346b8db7ca4ab98d1ff58bcb3742e6081635ba24cceaca60f540ffac"
+          },
+          {
+            "identity": "ff855f593d9f3d028eb9b161d14d06f2fc59bf1247be67bf952ce1690fd93df7",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "1fc826e69b6be4e21810e31b921b69f72f055ae7734366f9a6f62b8dfb0b7491",
+            "outcome": "9b3e81a525af2ddb53276b31aadc5853394d06d41679297c83a9baf98de77c22"
+          },
+          {
+            "identity": "953e1e20a95c719ad8a591697444ca4e764dbf2f85a4b997f5018d7c0858b2d3",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "6e7acd8a6510a53f10bbb325d15179ace275fde46a91959084a2866e7b8c09b7",
+            "outcome": "646d33ab3a10a193ff3eec03cc3aab58e52d42bc3eb683cea044c01f1aa0c2d4"
+          },
+          {
+            "identity": "9d5299f17f47a2947ed3f0f7920a108e64a5f6f7e69fdffd68b6bc26ec9fa005",
+            "outcome": "a7a0be7f88fe3d228450ae81a5a41f09ad615923f98c3523eb92d1b76a1dd344"
+          }
+        ]
+      },
       "parts": {
         "cognition": "b263655174cb8d285c8e4783e28b196bead47baf206724cc18e1c876b1a4c878",
         "commands": "74d92c504c2e4a28f6c7032aa5cb359b984e0f3f4f07c47ee9bf677be89a71ce",

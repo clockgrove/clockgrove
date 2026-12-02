@@ -3,7 +3,7 @@
 // hashes) the conformance suite reports as mismatches. It runs the suite, moves each
 // goldens/<scenario>.actual.json reference the suite wrote over the committed one, and runs the suite
 // again; any other failure leaves the references exactly as they were. The full outputs of both runs
-// stay under <pack>/outputs/<scenario>/, git-ignored, for review.
+// stay under the checkout's .scenario-outputs/<pack path>/<scenario>/, git-ignored, for review.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";

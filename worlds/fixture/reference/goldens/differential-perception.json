@@ -35,6 +35,21 @@
     {
       "finalStateHash": "cce6664308457362e010f30d6a2d26e664f226f7480851cdb09cb9491d92ab84",
       "name": "main",
+      "parity": {
+        "events": "39:faffe402d11828b12949412db999bcb5b00e3be0c61a28114e31cd669e93ca12",
+        "randomState": "e2688c1300bf257554cfb9103e58e7bce6cd51903e7475a23c76a5652359a678",
+        "schedules": "a676008aac8cc1a694ddafd6d3edd9ffd6be7a78f156c2afafc103293b957942",
+        "steps": [
+          {
+            "identity": "2d724a7b30504aad4307310f51eae06f64a7a6f5e2d47b71895a30ae0c321025",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "35c56e4749b3770bfd05668690c9dc43289859993337c6ce6e32a08268b2a4b7",
+            "outcome": "5fede2ed48a395e4d8eaf45f6f61202a5309c501ee9aa7d7bfbcacbd0087cb77"
+          }
+        ]
+      },
       "parts": {
         "cognition": "6872890c5b1fc63ce80763abb0ccd6792390b166557b59dcef25c672d7fd1727",
         "commands": "b394336b1340c74a2c89c85e316fde60557f86e8b9345e5972116c78696f2cde",

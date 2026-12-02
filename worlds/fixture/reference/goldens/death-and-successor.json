@@ -35,6 +35,17 @@
     {
       "finalStateHash": "fbd1b4ba6f091cc5284451370af5087800da31509985d2e854d60d3e0e731ece",
       "name": "main",
+      "parity": {
+        "events": "1664:2c75ddbbcb85d3ea857bad9e9554436c7cebde5b0e8d8f413f8450e7991e6883",
+        "randomState": "ea07bc088480b98de631a5faadc33147a1f9fce1823eecd43d20d26ec0c1db97",
+        "schedules": "2f97ef62ec12c1aa8433b42adf773de41da20c9d9a06ef0c1b0bb7eb85ecb214",
+        "steps": [
+          {
+            "identity": "0856327c1ee379685e45ced4e3ce85af8397ffefb86b9c202acdf49422563a93",
+            "outcome": "03594c9deabc26c3da8e2a99cc5333e4c87082fa302a3b8be407f46d2ed43dc3"
+          }
+        ]
+      },
       "parts": {
         "cognition": "7455e01a9fed4cf094d43bcaf5af60f5e5f4245cb4b84103b3bc0804af3f0dca",
         "commands": "0010520af7e1a9d754619d13d9804ad8a8e3c0f23081e92b603ca28088cfd768",

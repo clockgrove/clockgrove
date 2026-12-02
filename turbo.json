@@ -18,7 +18,8 @@
         "../../tsconfig.base.json",
         "$TURBO_ROOT$/examples/world-packs/**",
         "$TURBO_ROOT$/assets/**",
-        "$TURBO_ROOT$/worlds/**"
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
       ],
       "outputs": [],
       "env": ["CONTRACT_BASE_COMMIT"]
@@ -52,6 +53,7 @@
         "../../apps/runtime/src/**",
         "$TURBO_ROOT$/examples/world-packs/**",
         "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
         "$TURBO_ROOT$/assets/**"
       ],
       "outputs": [],

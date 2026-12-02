@@ -49,10 +49,11 @@ failure, 2 means invalid arguments or a directory option that is missing or not 
 and 70 means an unexpected internal error. Failures print their diagnostic to stderr. A missing
 manifest in an existing pack directory is a `load-pack` conformance failure. Reference mismatches
 use the same review workflow below; committed references are never rewritten.
-The command writes git-ignored review copies into the pack directory on every run, passing or
-not: each scenario's full output under `outputs/<scenario-name>/` and, on a mismatch,
-`goldens/<scenario-name>.actual.json`. Add `outputs/` and `goldens/*.actual.json` under the pack to
-the world repository's `.gitignore`, so that only the references are committed.
+Only a reference mismatch (or a missing reference) writes into the pack directory, as before:
+`goldens/<scenario-name>.actual.json`, which the world repository's `.gitignore` should list. The full
+outputs kept for review go to the operating system's temporary directory, under
+`clockgrove-scenario-outputs/<pack directory name>-<path hash>/<scenario-name>/`, never into the world
+repository, so a passing check leaves its tree clean; a failure names the directory.
 Temporary Workers resources are disposed on success and failure.
 
 This entry point supports the same dependency-free packs as the shared suite. It does not
@@ -141,8 +142,8 @@ worlds/<dir>/README.md
 
 `long-runs/` holds the summarised 30-day and one-year scenario documents that `pnpm run
 qualify:wave1:long-runs` runs in the qualification workflow. Neither this suite nor the CLI reads them, they
-have no references and they are not in the pack artifact. `outputs/` (git-ignored) holds the full outputs the
-suite keeps for review; it is not part of the pack.
+have no references and they are not in the pack artifact. The full outputs the suite keeps for review are
+outside the pack, under the checkout's git-ignored `.scenario-outputs/` (see below).
 
 `manifest.json` and the scenario files use the SDK resource JSON conventions (`encodeResource` /
 `decodeResource`: key-sorted JSON, bigints written as `{"$bigint":"n"}`). Resource files are the bytes the
@@ -156,8 +157,18 @@ A reference (`packages/simulator/cli/reference.ts`) is JSON with sorted keys and
   bundleHash, pack, artifact,      copied from the bundle
   fields: { <field>: sha256 },     each top-level bundle field except runs
   runs: [{ name, finalStateHash,   each run, in bundle order
-           parts: { <part>: sha256 } }] }   each recorded field of the run: events, decisions, finalState, ...
+           parts: { <part>: sha256 },   each recorded field of the run: events, decisions, finalState, ...
+           parity: { events, randomState, schedules, steps: [{ identity, outcome, retryConflict? }] } }] }
 ```
+
+`parity` holds what the runtime's journal parity (`apps/runtime/test/journal-parity.ts`) compares a
+Journal run of the scenario with, so it reads the committed file and makes no kernel run of its own:
+`events` is `<count>:<sha256>` of the run's kernel events in order (each without the record's `call`,
+`reducer` and `ruleFiringId` and without `attribution.authorityDecisionId`), `randomState` and
+`schedules` hash the canonical `randomState.after` and `schedule.remaining`, and each step hashes a
+recorded command's identity (step, role, chunk, command ID) and outcome, marking a retry with whether
+it was refused as a `revision-conflict`. The bundle's `sha256` covers these values too, so they are
+checked whenever the reference is.
 
 A part's hash is the SHA-256 of that field's canonical node as JSON text. A run matches its reference
 only when the committed file is byte for byte the reference of its bundle, whose `sha256` covers the whole
@@ -174,7 +185,9 @@ else is discovered; there is no registry or configuration. The suite loads the m
 builds the SDK source `{ manifest, resources, dependencyArtifacts: [] }`; packs with dependencies are not
 supported by the suite. When no pack is committed (or `worlds/` is absent) only the engine-neutrality check
 runs and the suite passes. A changed file under `worlds/` invalidates the cached Turbo `test` result,
-because the task inputs include `$TURBO_ROOT$/worlds/**`.
+because the task inputs include `$TURBO_ROOT$/worlds/**`; the git-ignored `goldens/*.actual.json` review
+copies are excluded from those inputs, and the kept full outputs are outside `worlds/`, so a test run
+does not invalidate its own cache.
 
 ## Checks
 
@@ -206,7 +219,7 @@ bytes, and the checked bundle with its reference.
 
 References are reviewed artifacts: the suite never writes, rewrites or deletes a committed file under
 `worlds/`. Every run keeps its full bundle, in exact canonical bytes, as
-`worlds/<dir>/outputs/<scenario-name>/<sha256>.json`. That directory is git-ignored and holds at most two
+`.scenario-outputs/worlds/<dir>/<scenario-name>/<sha256>.json` at the repository root. That directory is git-ignored and holds at most two
 outputs per scenario: the one the committed reference records, when it ever ran on this machine, and the
 newest other one. On a mismatch, `golden-match` fails with a message that names the scenario and each
 differing part: a top-level field such as `assertions`, or a part of a named run such as
@@ -225,8 +238,13 @@ To review a change that alters scenario outcomes:
 
 1. Before making the change, run `pnpm run goldens:regenerate` once on the commit it starts from. Every
    reference matches there, so it changes nothing, but it runs every scenario and keeps each one's
-   expected output under `outputs/`. This is the precondition for step 4: the `pnpm test` run covers
-   only some scenarios, and a CI runner keeps nothing.
+   expected output under `.scenario-outputs/`. This is the precondition for step 4: the `pnpm test` run covers
+   only some scenarios, and a CI runner keeps nothing. The expected output a failure names is always the
+   one the working-tree reference records, and only that one and the newest other output are kept, so
+   the base commit's output survives one regeneration: after the first `goldens:regenerate` rewrites a
+   reference, a later mismatching run of that scenario (a second regeneration, `pnpm test`, or another
+   comparer) names the rewritten reference's output as expected and removes the base one. To diff
+   against the base again, repeat this step on the base commit.
 2. After the change, run `pnpm run goldens:regenerate` from the repository root. It runs this suite (`conformance.test.ts`)
    over every scenario, moves each `*.actual.json` that a `golden-match` failure names over its reference
    (a missing reference, which also fails `scenario-golden-layout`, is accepted the same way), and runs the
@@ -239,8 +257,9 @@ To review a change that alters scenario outcomes:
    rewritten reference shows the same thing hash by hash. A behaviour change that should only touch
    decisions, for example, must not change `events` or `finalState`.
 4. When a changed part needs a closer look, diff the two full outputs the failure names under
-   `worlds/<dir>/outputs/<scenario-name>/` with `simulate diff <expected> <actual>` ([CLI](cli.md)), which
-   names the differing fields and paths. The expected output is there when step 1 ran on this checkout.
+   `.scenario-outputs/worlds/<dir>/<scenario-name>/` with `simulate diff <expected> <actual>` ([CLI](cli.md)), which
+   names the differing fields and paths. The expected output is the base commit's when step 1 ran on
+   this checkout and no mismatching run of the scenario followed the first regeneration (see step 1).
 
 A merge that conflicts on references is resolved the same way: take either side's references and
 regenerate. `CLOCKGROVE_CONFORMANCE_WORLDS` points the suite at another worlds root; the command ignores it
@@ -262,7 +281,7 @@ failure output; the test still fails until the values are committed.
    `expectedSeedProjectionHash` (use any 64-hex placeholder until then). A wrong but well-formed seed
    projection hash fails `seed-genesis` with the actual value.
 3. A `golden-match` failure names `goldens/<scenario-name>.actual.json` and the full output under
-   `outputs/<scenario-name>/`. Review the output and the reported parts, then copy the actual reference
+   `.scenario-outputs/`. Review the output and the reported parts, then copy the actual reference
    unchanged to `goldens/<scenario-name>.json`.
 4. Rerun `pnpm test` until it passes, then commit the pack.
 

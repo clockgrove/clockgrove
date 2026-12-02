@@ -17,8 +17,6 @@ async function snapshot(root: string): Promise<Record<string, string>> {
   })) {
     if (!entry.isFile()) continue;
     const path = join(entry.parentPath, entry.name);
-    // Kept full outputs are git-ignored review copies, not part of the pack.
-    if (path.slice(root.length + 1).split("/")[1] === "outputs") continue;
     files[path.slice(root.length + 1)] = (await readFile(path)).toString("base64");
   }
   return files;

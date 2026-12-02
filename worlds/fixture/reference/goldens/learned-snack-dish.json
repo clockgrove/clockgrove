@@ -35,6 +35,33 @@
     {
       "finalStateHash": "670ff0e7ce280fc030df8edf706d9a8662320aaaa46e918baeb1656bf1f5f2f4",
       "name": "main",
+      "parity": {
+        "events": "87:2e29a4450a0ba7a4d778c619bbcac21294a65859f7365a885d0894c9a94d4bf2",
+        "randomState": "e2688c1300bf257554cfb9103e58e7bce6cd51903e7475a23c76a5652359a678",
+        "schedules": "78f858b18ca49aed0162f85d6e1e4a3c40bf3d6480e22cc0a3956b60061f6ae9",
+        "steps": [
+          {
+            "identity": "820fb6b74b09b01e223e45ada52606abbb4fc601c9a57be6ec16486b31bac1c0",
+            "outcome": "340d1d1493e819494c80383a5314212ec1a28ac0c7786de73ad9525d44f83369"
+          },
+          {
+            "identity": "13530e33832833ba759f58953d0d4405a64df3147307ad3f3077dc302278bec6",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "3d82fbb6af009a9c81ef639408682f3a252f7488027d1d9a8c4fbb0033c237c3",
+            "outcome": "fd9992409cd493e402d91a7492429549db1da6af849a45291f8422aa7787f3d5"
+          },
+          {
+            "identity": "e5574bcb87cd4a58dfffd62e9749c9de8a10687858f6ac84e1d030ac7a552b12",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "89bf82cc97a9a97de35efd7145680ab047eb94625ac5cfae3b17c05cb55d020d",
+            "outcome": "3ba6f86a9427a27878185d65ab97900f807bcacbe3091c593edb1320cf85f16e"
+          }
+        ]
+      },
       "parts": {
         "cognition": "11be0d1d6b60307f413280f9feaa40cc86227e1566ab4b90fe0b8a726dae9f4b",
         "commands": "c463a661fcbcb876123e5ecd39d3157b66d8a2037db38e5bead2fc8ad9381f91",
@@ -57,6 +84,29 @@
     {
       "finalStateHash": "2c20f0ad40f84a8345ac6088869b2df53f939fc4569f2e1b5c2d36d56a6c06ca",
       "name": "control",
+      "parity": {
+        "events": "77:2debe58012b9a7804efe1e98838b46199f9a877eacb00e22348cb3a9ed4da6fc",
+        "randomState": "e2688c1300bf257554cfb9103e58e7bce6cd51903e7475a23c76a5652359a678",
+        "schedules": "a676008aac8cc1a694ddafd6d3edd9ffd6be7a78f156c2afafc103293b957942",
+        "steps": [
+          {
+            "identity": "820fb6b74b09b01e223e45ada52606abbb4fc601c9a57be6ec16486b31bac1c0",
+            "outcome": "340d1d1493e819494c80383a5314212ec1a28ac0c7786de73ad9525d44f83369"
+          },
+          {
+            "identity": "3d82fbb6af009a9c81ef639408682f3a252f7488027d1d9a8c4fbb0033c237c3",
+            "outcome": "ac5e8119f270a3731147749b14d27df328f401efc982a68720de8ade7eb8efa1"
+          },
+          {
+            "identity": "e5574bcb87cd4a58dfffd62e9749c9de8a10687858f6ac84e1d030ac7a552b12",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "89bf82cc97a9a97de35efd7145680ab047eb94625ac5cfae3b17c05cb55d020d",
+            "outcome": "8ceb60bb108e215a151b6b50326dbddfb4d7ffbbdbbb07f45458bea2a3b8ee63"
+          }
+        ]
+      },
       "parts": {
         "cognition": "40b704b9e90ae6f47bc19c24a704a4353029e19f079ea48b58eedef9b4a04561",
         "commands": "4b551e8ac9ce92df024018e5adf2db67d25baf2e666770f41fa320667f321989",

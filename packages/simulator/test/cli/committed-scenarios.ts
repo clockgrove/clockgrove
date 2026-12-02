@@ -20,8 +20,8 @@ export async function committedScenarios(): Promise<{ pack: string; name: string
 
 /**
  * The SHA-256 of every file under `root`. With `committedOnly`, a pack's git-ignored review copies
- * (`<pack>/outputs/` and `goldens/*.actual.json`, which a conformance run in a parallel test file may
- * write or remove at any moment) are left out, so only what a checkout commits is compared.
+ * (`goldens/*.actual.json`, which a conformance run in a parallel test file may write or remove at any
+ * moment) are left out, so only what a checkout commits is compared.
  */
 export async function treeDigest(
   root: string,
@@ -41,7 +41,7 @@ async function committedWalk(
   for (const entry of await readdir(join(base, relative), { withFileTypes: true })) {
     const next = relative === "" ? entry.name : `${relative}/${entry.name}`;
     if (entry.isDirectory()) {
-      if (entry.name !== "outputs") await committedWalk(base, next, out);
+      await committedWalk(base, next, out);
     } else if (entry.isFile() && !entry.name.endsWith(".actual.json"))
       out[next] = new Uint8Array(await readFile(join(base, next)));
   }

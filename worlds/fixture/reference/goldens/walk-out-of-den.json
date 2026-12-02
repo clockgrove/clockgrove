@@ -35,6 +35,125 @@
     {
       "finalStateHash": "c4fcde0b2165b9400a858ec7abd8b21d484b73bef9b0487f558940d5b060ed78",
       "name": "main",
+      "parity": {
+        "events": "294:73cff1f98839b8f8c8db24e7c0ea14ff497dd58e5e6d0a50c955add91a4c057b",
+        "randomState": "e2688c1300bf257554cfb9103e58e7bce6cd51903e7475a23c76a5652359a678",
+        "schedules": "a676008aac8cc1a694ddafd6d3edd9ffd6be7a78f156c2afafc103293b957942",
+        "steps": [
+          {
+            "identity": "b3b8e695f403763efe9f84a594b416527e3d6c00f290f8c30b594a1123844262",
+            "outcome": "d3997bbf8f10739cf9074658cd33852a30801f04e4e995c51067dd201cd5ac24"
+          },
+          {
+            "identity": "6c579eb92f4f456d6f227071ae4eb14c127a84d39697288b75b78659e8572d33",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "78725e16a61898f887805030aef9ea32a57d80057e57cd497ef91240c8d5cac1",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "0195c59c10dfde1e21db955f0afa527af494673666e28d75d70992cefa81404b",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "1a0a948e62cc38bcc3a79230db7f508a51ae66bdd9813e39f9e190d05d4ec3b6",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "e07468c5bb1a571f64e8a551eb85153c8048d19a1dd7fe3c1a0dae04ca1c7ff6",
+            "outcome": "8ceb60bb108e215a151b6b50326dbddfb4d7ffbbdbbb07f45458bea2a3b8ee63"
+          },
+          {
+            "identity": "4f6db10315b8adaea55008db40eb104aece2ba9d416a1a53deb26928d59a9be4",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "62f7c0658ce6ddbcf3b0e718b45eff59a65e02f156afb406947e91cc28127492",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "13c9223509e3680fed9103135bf85eff7c5fc6dd7c0867c9aced6a2722098681",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "36877f2bc1b0c8bd2c23077ffc993a8006a4172533e179aa1d7b72621ac88395",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "950ed0bd84e12565195a7de81c756e6a72568683c08c432b95a5eba4b78fa7fb",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "4f96b14d0156e92aea3ce1302e422cc04aa39773c08d8fa6bb301efb0c1b3a5c",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "62c7c6e26b43e76563b98686a145512e1a8b33d713e6c68c1438ce0a5705aa00",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "c12f193710b23e4249275b5b2789dac49e1702e382a8efee1c0876c931661115",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "f1d54661d8d024ad356dbb66071b9191832a6eec3e53c19d98b6e0e13cd788ad",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "25e6360e64cf201e8a9cabf223d6fa1fb16a1b44a328cf3f5d37fcc61a8940a9",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "c6206d99639b7f6c3ae5a860241bac483ddb6daa155eb7492927abd1aa4c487b",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "740be4b8eabab0e1897cd6f6da1a917b48bc93ce906159283997865ebdaf3ecd",
+            "outcome": "a7a0be7f88fe3d228450ae81a5a41f09ad615923f98c3523eb92d1b76a1dd344"
+          },
+          {
+            "identity": "b5edd7261a2221190a77aae219c8efa4f4cc9e2c1254ac90febdc1abda0cc7da",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "460fd70828865448dbf6e8da86103fcf24de46e6cb6ad29d4f3c446d56b40349",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "52fd3cfb77c786bb5115d9607c391a7adf97aae447b1f9505cae767f27bd2d56",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "cae7e64a35bad29e861b1f1204ac6332e13fad229ea288b072178ec86858e617",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "5aadc1251605ce4e1b96d5ba3461ea1de0ad502f0720e381cd6e548c32cbdbe5",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          },
+          {
+            "identity": "64ba3cf7a3eee618e9ae194489d1b13d615ada6a3fc97610c11c026eb34bd379",
+            "outcome": "b39803bff0c4e68bb64b4a02addb19740f6d245199a926e00241e70777952a9f"
+          },
+          {
+            "identity": "f308960757a2a7ae601b8c1362d1724b67fa1cea603bd99a46918121d7a90c3a",
+            "outcome": "c60cb8f4729d71fe304c711c693f0614eba9f19f92855041a2133fbe2c96b678"
+          },
+          {
+            "identity": "f7b6e2781083fa1e9dad3404fca7efad67289c41a2c0e90466f5eaa5e1ed8d80",
+            "outcome": "cf08071eebf156c061b64bd612d2313f21eae2e2a8707464e2505d7ec1804544"
+          },
+          {
+            "identity": "5fc2fd3b5fe1ffc8ad7c2807e1f950af8a0e7b36fcd4a8e4a6869dd84e83f8bb",
+            "outcome": "9612af5df84e17c5237d814d161774edf1d6023638a3802aff8acd6e9f2d2db7"
+          },
+          {
+            "identity": "fdd9aa5cc2b484625f8ef83de212780d8e48281218b3807491adb7177c12c604",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          }
+        ]
+      },
       "parts": {
         "cognition": "0da85eeed00527a751f3c2ee27586fbe9d712f7e6b9e04af7fc3b446ef051cf3",
         "commands": "cae6000baf34715e07d450d387a15d91fcfbd8d46914df3c5257eca1567b9538",
@@ -57,6 +176,33 @@
     {
       "finalStateHash": "c212f5932f5fb430dd4047270b7a852cd6e85d7e7c1b24fef62c727e5e47f073",
       "name": "offline",
+      "parity": {
+        "events": "89:abad43a28c50d75cde724b8b5a73f8340d18cec7217ed62acafc7997e8e60d3b",
+        "randomState": "e2688c1300bf257554cfb9103e58e7bce6cd51903e7475a23c76a5652359a678",
+        "schedules": "a676008aac8cc1a694ddafd6d3edd9ffd6be7a78f156c2afafc103293b957942",
+        "steps": [
+          {
+            "identity": "b3b8e695f403763efe9f84a594b416527e3d6c00f290f8c30b594a1123844262",
+            "outcome": "5fede2ed48a395e4d8eaf45f6f61202a5309c501ee9aa7d7bfbcacbd0087cb77"
+          },
+          {
+            "identity": "f308960757a2a7ae601b8c1362d1724b67fa1cea603bd99a46918121d7a90c3a",
+            "outcome": "c60cb8f4729d71fe304c711c693f0614eba9f19f92855041a2133fbe2c96b678"
+          },
+          {
+            "identity": "f7b6e2781083fa1e9dad3404fca7efad67289c41a2c0e90466f5eaa5e1ed8d80",
+            "outcome": "cf08071eebf156c061b64bd612d2313f21eae2e2a8707464e2505d7ec1804544"
+          },
+          {
+            "identity": "5fc2fd3b5fe1ffc8ad7c2807e1f950af8a0e7b36fcd4a8e4a6869dd84e83f8bb",
+            "outcome": "9612af5df84e17c5237d814d161774edf1d6023638a3802aff8acd6e9f2d2db7"
+          },
+          {
+            "identity": "fdd9aa5cc2b484625f8ef83de212780d8e48281218b3807491adb7177c12c604",
+            "outcome": "5984eb93edfa2ac07aba0299ed91b91cdc5d651aa8a2bd09827fca4dd125447b"
+          }
+        ]
+      },
       "parts": {
         "cognition": "d166fdf11236ee84789df5c245b51666b96d8063bb47ac1fe7f01b1c3f8ef541",
         "commands": "d7e065292dda727e3b1f4af6677aa0eb49acf2205dcb64a4ca7d9a9df4bbe930",

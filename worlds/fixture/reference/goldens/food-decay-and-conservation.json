@@ -35,6 +35,50 @@
     {
       "finalStateHash": "39ee2809af6ec99d5e40745c3c6f8d6343d414f70cd673b8ec105b727113058a",
       "name": "main",
+      "parity": {
+        "events": "353:c61a871f7dc3a4b561b19fe5a586160bfca802e5e71c627241eb67bdcb3e3c99",
+        "randomState": "ea07bc088480b98de631a5faadc33147a1f9fce1823eecd43d20d26ec0c1db97",
+        "schedules": "697426c30ef42ade279b3412abd8e0fa8f36a2325992dc0d6c51c8bea212c066",
+        "steps": [
+          {
+            "identity": "b48e5d08fcffea3e9c7c02a6eb0274fe9d5f778fcc1aee2a09bcc676cf4c386f",
+            "outcome": "340d1d1493e819494c80383a5314212ec1a28ac0c7786de73ad9525d44f83369"
+          },
+          {
+            "identity": "bce55c2da8a90ab429fdd8f8559609c8aebe9a664a8f0d64b873e1386917f982",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "92708c2ee8b18445aed264a4b50c19b6bda572c9b91ff0ef501879363bac090c",
+            "outcome": "803f259d745d41ca2b3c79861ebfa51d7d3a4a5a6b083b2607f880a85b614905",
+            "retryConflict": true
+          },
+          {
+            "identity": "ea8d3f5f07dea4d3a6d550c26d5748709e60b3dddc71288247b9cc8c97a9a3c6",
+            "outcome": "b4edcb91d17e14089e0125c502c945571911245dbd63142f0ca0030ee6834bc1"
+          },
+          {
+            "identity": "19114b1a5ba54f8e93c3d6861b63941c73a867ccfefcc5dbddd6f7af5a19c138",
+            "outcome": "7cd929c0d5ea75f8ba993d3d67bf5ba38c7ae1ad6c444a95530d1e06b1b14abc"
+          },
+          {
+            "identity": "c0634a31fd06b3529294103dc94d14809ef65e7490df8e24df2afba81cf97ecf",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "3bdf062263fe4cdfceabc510aba112447c63ba297a97940714b546c80be81048",
+            "outcome": "389cbbc26768b75014a98d18f4ffc4cdd7e0e0fbc61bf2654c933369dbfa60b2"
+          },
+          {
+            "identity": "304ead7400507c33a2c9dbdc432827e906603647b31e6e41bf4235319ee83da8",
+            "outcome": "e3681b353b25d759445be605b912ca0eb2e25d20b2076c7f99544d8497e53865"
+          },
+          {
+            "identity": "9d8bcd85f73eace51055eb7f73eb405fcf0df906c45575a0c1fa992b9ab317c6",
+            "outcome": "4ae1d363e18043f4f7b19471b74214565ca4a01817d16615d8949979d30a4a92"
+          }
+        ]
+      },
       "parts": {
         "cognition": "f11fa4c0f82a725a99c7bf8febf75207af7586e0854f9318d3fea9d71b46c27e",
         "commands": "82a7ecd501aaa230d5c0240dc7e7fd85ba7f55038dd582e35a599832546b31ae",
