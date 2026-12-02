@@ -19,8 +19,8 @@ const simulated = (spanMs: bigint) => {
   run.catch(() => undefined);
   return () => run;
 };
-const simulateTenDays = simulated(864000000n);
-const simulateOneDay = simulated(86400000n);
+// 36 hours hold every case the margin tests need (a tie, a single candidate, a believed target).
+const simulateSpan = simulated(129600000n);
 
 interface Margin {
   readonly gap: string;
@@ -34,7 +34,8 @@ interface ShadowRecord {
 
 const alias = { alias: "test.shadow", model: "test-model" };
 
-it("runs the supported CLI on a selected external pack with models off and preserves replay", async () => {
+// The CLI runs in its own process, so the in-process run below shares its wall-clock time.
+it.concurrent("runs the supported CLI on a selected external pack with models off over the shortest span", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "shadow-command-"));
   try {
     const alias = path.join(directory, "alias.json");
@@ -42,7 +43,7 @@ it("runs the supported CLI on a selected external pack with models off and prese
     const pack = path.join(directory, "world-pack");
     await cp(path.join(root, "worlds/fixture/reference"), pack, { recursive: true });
     await writeFile(alias, JSON.stringify({ alias: "test.shadow", model: "test-model" }));
-    await promisify(execFile)(
+    const { stdout } = await promisify(execFile)(
       process.execPath,
       [
         path.join(root, "scripts/decision-shadow.mjs"),
@@ -52,15 +53,18 @@ it("runs the supported CLI on a selected external pack with models off and prese
         alias,
         "--out",
         output,
+        // The shortest span the command accepts; replay over a day is proven in-process below.
         "--span-ms",
-        "86400000",
+        "1",
         "--spend-microusd",
         "0",
         "--models-off",
       ],
       { cwd: directory, timeout: 60_000 },
     );
+    expect(stdout).toBe(`Decision shadow report written to ${output}\n`);
     const report = JSON.parse(await readFile(output, "utf8"));
+    expect(report).toMatchObject({ spanMs: "1", modelsOff: true });
     expect(report.budget).toEqual({
       capMicrousd: 0,
       perCallCeilingMicrousd: 1000,
@@ -70,7 +74,7 @@ it("runs the supported CLI on a selected external pack with models off and prese
     expect(report.replay.matches).toBe(true);
     expect(report.records).toEqual([]);
     // No margin given: the documented default samples every decision; cohorts use the pack's margin.
-    expect(report.sampling).toEqual({ rule: "every-decision", margin: "76250000" });
+    expect(report.sampling).toEqual({ rule: "every-decision", margin: "115" });
     expect(report.cohortMargin).toEqual({ margin: null, marginBp: 0, source: "pack" });
     expect(report.utilityAgreement.skipped).toEqual({
       decisions: 1,
@@ -84,14 +88,14 @@ it("runs the supported CLI on a selected external pack with models off and prese
     });
     expect(report.reference).toMatchObject({ total: 3, correct: 0, accuracy: null });
     expect(report.finalStateHash).toBe(
-      "f60b48efa3adb0c2e48c46d446cc6ab6b10fd7457a02071eba2931acd2d012b8",
+      "750018d9155d3a7b680d9be58ad6c1062337dc766d662cd36ef2d683c6e7c105",
     );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });
 
-it("scores labelled fixture state variations through a scripted provider independently and reserves unknown-cost calls across the whole run", async () => {
+it.concurrent("scores labelled fixture state variations through a scripted provider independently and reserves unknown-cost calls across the whole run", async () => {
   const { runShadowDay } = await import(runnerUrl);
   const calls: unknown[] = [];
   const adapter = {
@@ -197,12 +201,12 @@ it("scores labelled fixture state variations through a scripted provider indepen
   );
 });
 
-it("classifies within and outside the pack's declared margin apart from sampling, over a ten-day run", async () => {
+it("classifies within and outside the pack's declared margin apart from sampling, over a 36-hour run", async () => {
   const { shadowMargins, declarations } = await import(runnerUrl);
   const { runDecisionShadow, decisionShadowSkips, decisionShadowReport } = await import(
     applicationUrl
   );
-  const simulation = await simulateTenDays();
+  const simulation = await simulateSpan();
   // As runShadowDay composes them: margins, declarations, then the records and the skips.
   const run = async (margin?: bigint, cohortMargin?: bigint) => {
     const margins = shadowMargins(simulation, margin, cohortMargin);
@@ -224,22 +228,22 @@ it("classifies within and outside the pack's declared margin apart from sampling
   const wide = await run(10n ** 12n);
   expect(wide.margins.sampling).toEqual({ rule: "operator-margin", margin: 10n ** 12n });
   expect(wide.margins.cohort).toEqual({ margin: { maxMarginBp: 0 }, source: "pack" });
-  expect(cohorts(wide)).toEqual({ within: 1, outside: 31 });
-  expect(wide.report.points[0].outsideMargin.decisions).toBe(31);
+  expect(cohorts(wide)).toEqual({ within: 1, outside: 5 });
+  expect(wide.report.points[0].outsideMargin.decisions).toBe(5);
   expect(
     wide.records
       .filter((record) => record.utilityMargin.withinDeclaredMargin === false)
       .every((record) => BigInt(record.utilityMargin.gap) > 0n),
   ).toBe(true);
   // Every committed decision is either sampled or counted as skipped with its reason.
-  expect(wide.records.length + wide.report.skipped.decisions).toBe(33);
+  expect(wide.records.length + wide.report.skipped.decisions).toBe(7);
   expect(wide.report.skipped.reasons["single-candidate"]).toBe(1);
   // Without a margin the default samples the same decisions.
-  expect(cohorts(await run())).toEqual({ within: 1, outside: 31 });
+  expect(cohorts(await run())).toEqual({ within: 1, outside: 5 });
   // A stated cohort margin replaces the pack's for classification only.
   const stated = await run(undefined, 5000000n);
   expect(stated.margins.cohort).toEqual({ margin: 5000000n, source: "operator" });
-  expect(cohorts(stated)).toEqual({ within: 4, outside: 28 });
+  expect(cohorts(stated)).toEqual({ within: 4, outside: 2 });
   // At the pack's own margin only the exact tie is sampled: the dependent's believed snack dish has
   // evidence (issue 523), so it is no novelty request; the rest are counted as skipped, none
   // silently dropped.
@@ -248,7 +252,7 @@ it("classifies within and outside the pack's declared margin apart from sampling
   expect(declared.records.filter((record) => record.trigger.margin === null)).toHaveLength(0);
   expect(declared.report.skipped.reasons).toMatchObject({
     "single-candidate": 1,
-    "no-ambiguity-condition": 31,
+    "no-ambiguity-condition": 5,
     "trigger-not-met": 0,
   });
 });
@@ -256,7 +260,7 @@ it("classifies within and outside the pack's declared margin apart from sampling
 it("samples a version-2 pack's no-evidence target beside the operator's raw margin", async () => {
   const { shadowMargins, declarations } = await import(runnerUrl);
   const { decisionShadowSkips } = await import(applicationUrl);
-  const simulation = await simulateTenDays();
+  const simulation = await simulateSpan();
   type Candidate = {
     score: bigint;
     excludedReason?: string;
@@ -296,7 +300,7 @@ it("charges an unknown cost against the point's spend budget and reports a share
   const { createModelGateway, decisionAlias, InMemoryModelBudget, ScriptedDecider } = await import(
     gatewayUrl
   );
-  const simulation = await simulateOneDay();
+  const simulation = await simulateSpan();
   const definition = decisionAlias(alias);
   const declarations = (maxMicrousd: number) => ({
     ambiguity: { schemaVersion: 1, conditions: [{ kind: "score-margin", maxMargin: 10n ** 12n }] },
@@ -351,8 +355,7 @@ it("charges an unknown cost against the point's spend budget and reports a share
     ["cant-tell", null],
     ["cant-tell", null],
     ["cant-tell", null],
-    ["over-budget", "spend"],
-    ["over-budget", "spend"],
+    ...Array.from({ length: 3 }, () => ["over-budget", "spend"]),
   ]);
   // A decider that reports neither cost nor reservation exhausts the point's spend at once.
   const bare = await runDecisionShadow({
@@ -371,10 +374,7 @@ it("charges an unknown cost against the point's spend budget and reports a share
   });
   expect(statuses(bare).map(([status]) => status)).toEqual([
     "cant-tell",
-    "over-budget",
-    "over-budget",
-    "over-budget",
-    "over-budget",
+    ...Array.from({ length: 5 }, () => "over-budget"),
   ]);
   // The gateway's own budget (1000) refuses the second reservation: over budget, not failed.
   const shared = await runDecisionShadow({
@@ -384,16 +384,13 @@ it("charges an unknown cost against the point's spend budget and reports a share
   });
   expect(statuses(shared)).toEqual([
     ["cant-tell", null],
-    ["over-budget", "shared-budget"],
-    ["over-budget", "shared-budget"],
-    ["over-budget", "shared-budget"],
-    ["over-budget", "shared-budget"],
+    ...Array.from({ length: 5 }, () => ["over-budget", "shared-budget"]),
   ]);
-  expect(decisionShadowReport(shared).points[0]).toMatchObject({ failed: 0, overBudget: 4 });
+  expect(decisionShadowReport(shared).points[0]).toMatchObject({ failed: 0, overBudget: 5 });
 });
 
 it("states a scale for every feature the native scorer records", async () => {
-  const simulation = await simulateTenDays();
+  const simulation = await simulateSpan();
   const names = new Set<string>(
     simulation.subjects.flatMap(
       (subject: { trace: { candidates: { features: Record<string, bigint> }[] } }) =>
@@ -405,7 +402,7 @@ it("states a scale for every feature the native scorer records", async () => {
 
 it("states every actor-level feature once and groups disagreements only within the same feature bands", async () => {
   const { runDecisionShadow } = await import(applicationUrl);
-  const simulation = await simulateOneDay();
+  const simulation = await simulateSpan();
   // The level each scale declares matches what the scorer records: actor features on every candidate.
   const candidates = simulation.subjects.flatMap(
     (subject: { trace: { candidates: { features: Record<string, bigint> }[] } }) =>
