@@ -192,7 +192,7 @@ looks ahead: it runs the advance through the kernel without recording anything, 
 after now at which an event or schedule rule emits an intent, and stops the advance there (a new part of the
 same chunk). The chunk keeps one `commands` record, with the chunk's own command ID and `targetTime`; when
 it ran in more than one part, the record adds `parts`, the number of parts, and `partCommands`, each part's
-`{ commandId, targetTime }` in order: the first part runs under the chunk's command ID with its own, earlier
+`{ commandId, targetTime }` in order (a summarised run, which keeps its records bounded, records `parts` only): the first part runs under the chunk's command ID with its own, earlier
 `targetTime`, each later part under its own ID, and the events of each part carry that part's ID. An advance
 stopped more than the chunk bound times without the simulation time moving is refused
 `SCENARIO_BOUND_EXCEEDED`. The calls of the
@@ -284,7 +284,8 @@ In a summarised run, each ordered record list (`events`, `decisions`, `scheduled
 `{ count, digest }`. `digest` chains SHA-256 over consecutive batches of 1024 records,
 `digest = sha256(canonicalBytes([previous, batch]))` from `previous = null`, closed by the last (possibly
 empty) batch. It digests the records a full recording would list, so call and chunk boundaries do not
-change it. Every other run field (`commands`, `schedule`, `randomState`, `eventCounts`,
+change it. Every other run field (`commands`, except that a chunk run in parts keeps `parts` without its
+`partCommands` list, which grows with the parts; `schedule`, `randomState`, `eventCounts`,
 `scriptedInputsUsed`, `startStateHash`, `finalState`, `finalStateHash`, `replay`) is the same as in a full
 recording. `replay` replays each kernel call's events as they arrive instead of the whole list at the end.
 The run also carries `recording: "summarised"` and `summary`:

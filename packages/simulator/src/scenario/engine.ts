@@ -32,7 +32,6 @@ import {
   dispatchWorldDecision,
   emptyResourceQuantityChanges,
   evaluateRules,
-  RULE_MAX_FIRINGS,
   executeWorldKernel,
   foldWorldCognition,
   learnedCognition,
@@ -40,6 +39,7 @@ import {
   PERCEIVABLE_EVENT_TYPES,
   RESOURCE_CONSERVATION_INVARIANT,
   RESOURCE_CONSERVATION_VERSION,
+  RULE_MAX_FIRINGS,
   type RuleCommandIntent,
   type RuleTraceEntry,
   resolveAudience,
@@ -1167,7 +1167,8 @@ export async function executePlan(
       treeCommands += 1;
       ranFirings.set(firingId, state.simulationTime);
       const payload: Rec = { schemaVersion: intent.commandVersion };
-      for (const [key, value] of Object.entries(intent.payload)) payload[key] = payloadValue(key, value);
+      for (const [key, value] of Object.entries(intent.payload))
+        payload[key] = payloadValue(key, value);
       const command = makeCommand(idFor(`rule:${firingId}`), intent.commandType, payload);
       const outer = { depth, runningFiring };
       depth = firing.depth;
@@ -1192,11 +1193,11 @@ export async function executePlan(
           : outcome.status === "stored"
             ? { commandId: command.commandId, disposition: "stored" }
             : {
-              commandId: command.commandId,
-              disposition: "committed",
-              calls: outcome.calls,
-              events: outcome.events,
-            },
+                commandId: command.commandId,
+                disposition: "committed",
+                calls: outcome.calls,
+                events: outcome.events,
+              },
       );
       await runQueued(at);
     }
@@ -1369,7 +1370,7 @@ export async function executePlan(
               advanceEnd = undefined;
             }
             parts += 1;
-            partCommands.push({ commandId: command.commandId, targetTime: end });
+            if (!summarised) partCommands.push({ commandId: command.commandId, targetTime: end });
             calls += Number(last.calls ?? 0);
             events += Number(last.events ?? 0);
             firedDepth = 0;
@@ -1403,7 +1404,11 @@ export async function executePlan(
           chunkPayload,
           expectedRevisionOf(chunkCommand),
           last.status === "stored" ? last : { ...last, calls, events },
-          { mode: step.mode, ...(parts > 1 ? { parts, partCommands } : {}) },
+          {
+            mode: step.mode,
+            // A summarised run keeps its records bounded: the part count only.
+            ...(parts > 1 ? { parts, ...(summarised ? {} : { partCommands }) } : {}),
+          },
         );
         if (refused) break;
       }

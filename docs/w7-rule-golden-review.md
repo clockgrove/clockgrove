@@ -366,3 +366,10 @@ Run `main` firings:
 ## Native parity: the expected divergence
 
 The native owner executes no pack rules until the native-owner Objective. `apps/runtime/test/world-owner/native-parity.ts` (used by `native-parity.postgres.test.ts` and `native-parity.long-run.test.ts`) and `autonomous-parity.ts` therefore run each scenario with `rules: "off"` and compare the native owner with a pure run of that same document, not with the golden. Against the goldens, the native owner's final state differs in every run above with a committed firing, by exactly those firings; the next Objective removes the opt-out.
+
+## Review pass: part commands and carried depth
+
+`pnpm run goldens:regenerate` rewrote the same 19 goldens again. I compared each with its predecessor after removing `partCommands` and `bundleHash`:
+
+- **Every golden:** each advance chunk run in more than one part now records `partCommands`, each part's `{ commandId, targetTime }`, beside `parts`. No event, decision, state or hash changed.
+- **`fixture/goldens/rule-chain.json` and `fixture/goldens/neutral-conformance.json`:** besides `partCommands`, only depths changed (nine values across both). `beacon.on-tide`'s weather command at 120000 re-dues the decision at 120000. The advance's next part runs that zero-time decision at the tide firing's depth 1, so `beacon.on-choice`, which the decision's `routine.selected` fires, now runs at depth 2, not 1. Its evaluation records depth 1, and its intent depth 2. The firing still commits, so its events and every hash are unchanged.

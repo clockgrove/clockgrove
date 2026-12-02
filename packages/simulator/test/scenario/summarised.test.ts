@@ -79,6 +79,8 @@ describe("summarised recording", () => {
     for (const [index, fullRecorded] of full.runs.entries()) {
       const fullRun: Rec = { ...fullRecorded };
       const run: Rec = { ...summarised.runs[index] };
+      // A summarised run keeps a stopped chunk's `parts` count, not its growing `partCommands`.
+      fullRun.commands = fullRun.commands.map(({ partCommands: _parts, ...entry }: Rec) => entry);
       for (const field of [
         "randomState",
         "commands",
