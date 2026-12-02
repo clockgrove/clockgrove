@@ -153,6 +153,7 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
       commandId: string,
       response: Awaited<ReturnType<NativeWorldOwner["submit"]>>,
     ) => void,
+    private readonly evictAfterStart = false,
   ) {}
 
   /**
@@ -161,8 +162,10 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
    * command's start (issue 498), so in a world that learns the decisions would follow the pass's
    * timing, which differs by mode. The owner's pass is faulted for the whole run instead: commands
    * commit, no belief is recorded, and every mode, like the headless owner that runs no pass, reads
-   * none. Learned parity is the scenario parity's (`verify:runtime-scenario-parity`). A replaced owner
-   * starts unfaulted, so this runs again after each replacement.
+   * none. Learned parity is the scenario parity's (`verify:runtime-scenario-parity`). The owner keeps
+   * the fault in its local storage, so an incarnation that keeps it (workerd evicts an idle owner,
+   * issue 616) stays faulted; one that loses it starts unfaulted, so this runs again after each
+   * replacement.
    */
   private async suspendLearning(): Promise<void> {
     const query = new URLSearchParams(this.owner.scope).toString();
@@ -193,6 +196,9 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
     }
     if (this.mode === "headless")
       await configureAutonomousOwner(this.owner, this.wall, this.commandLimit(), false);
+    // The owner idles while the runner computes the pure advance; an idle owner may be evicted
+    // (issue 616). A new incarnation over the same local storage is what eviction leaves.
+    if (this.evictAfterStart) await this.owner.replace(false);
   }
 
   private commandLimit(): number {
@@ -600,6 +606,10 @@ export async function autonomousScenarioParity(
   owner: NativeWorldOwner,
   scenario: string,
   observe?: (observation: AutonomousCommandObservation) => void,
+  {
+    modes = AUTONOMOUS_MODES,
+    evictAfterStart = false,
+  }: { readonly modes?: readonly AutonomousMode[]; readonly evictAfterStart?: boolean } = {},
 ): Promise<AutonomousParity[]> {
   const { document: committed } = await scenarioDocument(
     join(REPO_ROOT, "worlds", owner.packName, "scenarios", `${scenario}.json`),
@@ -642,7 +652,7 @@ export async function autonomousScenarioParity(
   if (!pure.ok) throw new Error(`pure scenario refused: ${pure.error.code} ${pure.error.path}`);
   const expectedResponses = new Map<string, Awaited<ReturnType<NativeWorldOwner["submit"]>>>();
   const results: AutonomousParity[] = [];
-  for (const mode of AUTONOMOUS_MODES) {
+  for (const mode of modes) {
     let chain = Promise.resolve();
     let last: string | undefined;
     const capture = async (run: string) => {
@@ -693,17 +703,23 @@ export async function autonomousScenarioParity(
             }
             await driver.start();
           });
-          const driver = new AutonomousScenarioDriver(owner, mode, chain, (commandId, response) => {
-            const key = `${run}:${commandId}`;
-            if (mode === "headless")
-              expectedResponses.set(key, autonomousSemanticResponse(response));
-            else
-              expect(
-                autonomousSemanticResponse(response),
-                `${owner.packName}/${scenario}:${run}:${mode}:${commandId}`,
-              ).toEqual(expectedResponses.get(key));
-            observe?.({ run, mode, commandId, response });
-          });
+          const driver = new AutonomousScenarioDriver(
+            owner,
+            mode,
+            chain,
+            (commandId, response) => {
+              const key = `${run}:${commandId}`;
+              if (mode === "headless")
+                expectedResponses.set(key, autonomousSemanticResponse(response));
+              else
+                expect(
+                  autonomousSemanticResponse(response),
+                  `${owner.packName}/${scenario}:${run}:${mode}:${commandId}`,
+                ).toEqual(expectedResponses.get(key));
+              observe?.({ run, mode, commandId, response });
+            },
+            evictAfterStart,
+          );
           return driver;
         },
       },

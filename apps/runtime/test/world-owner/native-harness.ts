@@ -134,6 +134,8 @@ export async function runNativeWorldOwnerProcess(
     prepare = async (_fixture: DatabaseFixture): Promise<void> => undefined,
     /** Concurrent loopback connections to PostgreSQL (16 by default); the server allows 16 more. */
     connections = undefined as number | undefined,
+    /** Runs only the child's tests whose names match (Vitest's `-t`); every test by default. */
+    testNamePattern = undefined as string | undefined,
   } = {},
 ): Promise<void> {
   await withSubprocessDeadline(async () => {
@@ -253,6 +255,7 @@ export async function runNativeWorldOwnerProcess(
                 "--config",
                 vitestConfig,
                 testFile,
+                ...(testNamePattern === undefined ? [] : ["-t", testNamePattern]),
                 ...(process.env.CLOCKGROVE_WAVE4_CHILD_RESULTS
                   ? [
                       "--reporter=default",
@@ -364,6 +367,8 @@ export async function withNativeWorldOwner(
   let runtime: NativeRuntime | undefined;
   let provisioningFaultsDisabled = false;
   let provisioningLaunchDisabled = false;
+  // The test SpaceDO restores its perception fault only within this session (issue 616).
+  const ownerSession = randomUUID();
   const connection = (role: string) => {
     const url = new URL(`postgres://${role}@127.0.0.1:${fixture.port}/clockgrove`);
     url.password = fixture.environment.PGPASSWORD ?? ["local", "fixture"].join("-");
@@ -492,6 +497,7 @@ export async function withNativeWorldOwner(
             ? { NATIVE_USAGE_ADMISSION_ORIGIN: process.env.NATIVE_USAGE_ADMISSION_ORIGIN }
             : {}),
           NATIVE_PROVISIONING_FAULTS_DISABLED: provisioningFaultsDisabled,
+          NATIVE_OWNER_SESSION: ownerSession,
           AUTH_DATABASE_URL: connection("clockgrove_auth_verifier"),
           ...(mcp ? { MCP_AUTH_DATABASE_URL: connection("clockgrove_mcp_auth_writer") } : {}),
           MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
