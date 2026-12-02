@@ -137,8 +137,13 @@ entry. The input is never changed.
 
 **Firing identity.** `ruleFiringId({worldId, timelineId, ruleId, ruleVersion, triggerKey, intentKey})` is
 `rule-firing:` and the SHA-256 of the canonical `[worldId, timelineId, ruleId, ruleVersion, triggerKey,
-intentKey]`, so one intent of one firing on one timeline has one ID however often it is evaluated. The scenario
-runner uses it when it executes intents ([scenarios](../../simulator/docs/scenarios.md)).
+intentKey]`, so one intent of one firing on one timeline has one ID however often it is evaluated. That holds
+only for a firing whose `triggerKey` is unique on the timeline: an event's `eventId`, a schedule occurrence, or a
+threshold or geofence endpoint. The fallback key of an event without a string `eventId` (its type, time and index)
+is unique only within one `evaluateRules` call, so two such events at one instant, evaluated in two calls, can
+share a firing ID. A caller that executes firings by their ID must therefore give every trigger event an
+`eventId`. The scenario runner does (every kernel event has one) and uses the ID when it executes intents
+([scenarios](../../simulator/docs/scenarios.md)).
 
 **Where rules run.** `evaluateRules` executes nothing. Packs declare rules
 ([collections](../../world-pack-sdk/docs/collections.md)), and the simulator's scenario runner evaluates them and

@@ -79,10 +79,12 @@ id, so a variant step with the same key as a main step gets the same command id.
 ## Kernel driver
 
 `ports.driver` (optional) is `(run) => ({ call, restart? })`, one driver per plan, by run name (`main`
-and each variant). Each kernel call of that plan goes to `call(input)` instead of the pure kernel; it
+and each variant). Each kernel call of that plan goes to `call(input, context?)` instead of the pure kernel; it
 returns the kernel outcome, or `undefined` when the call was answered from a stored outcome (recorded
 as `{ status: "stored", calls: 0, events: 0 }`; nothing changes). `restart()` runs at each `restart`
-step after the snapshot round trip. A driver that calls the pure kernel leaves the bundle
+step after the snapshot round trip. A rule firing's command, and each continuation of it, comes with
+`context` `{ ruleFiringId }`, the firing's ID, for the driver to put on the command's event drafts (the
+Journal's `ruleFiringId`); other calls come without it. A driver that calls the pure kernel leaves the bundle
 byte-identical. The Journal parity harness (`apps/runtime/test/journal-parity.ts`) uses it to run the
 same plans through the world-command use cases against PostgreSQL. A driver that is not a function is
 `MALFORMED_INPUT` at `ports.driver`.
@@ -260,6 +262,11 @@ deterministic command ID for `rule:<firingId>`, and every event that command pro
 
 Firings of `condition-false` and `binding-failed` trace entries are not firings and stay in `trace` only.
 
+An equivalence over `rules` compares each firing's `ruleId`, `ruleVersion`, `trigger.firedAt`, `depth`,
+`disposition`, `reason` and `code`, in order, beside `intents`, `trace` and `cooldowns`. The firing,
+trigger and command IDs are left out: they derive from the command that made the trigger, which differs
+between a live chunk and an aggregate advance of the same span.
+
 A document may set `rules: "off"` (the only value it takes) to record intents without running them, as
 before issue 525: the run then records `disposition: "recorded-not-executed"` and no `firings`, byte for byte
 as before. The five Wave 1 long-run documents set it, as they set `learning: "off"`, by the owner's decision on issue
@@ -343,7 +350,7 @@ The run also carries `recording: "summarised"` and `summary`:
 - `undispatchedDecisions`: consumed `world.decision` schedule entries that could not be dispatched.
 - `equivalenceViews`: for each declared equivalence the run takes part in, `{ id, events, decisions, rules }`:
   the `{ count, digest }` of exactly the compared view of that field (`rules` is `{ intents, trace,
-  cooldowns }`). Equivalences over `events`, `decisions` and `rules` compare these; `eventCounts` and
+  firings, cooldowns }`). Equivalences over `events`, `decisions` and `rules` compare these; `eventCounts` and
   `finalState` compare as in full recording. Each equivalence result equals the full recording's.
 - `eventCountAssertions`: `{ id, observed }` for each `eventCount` assertion on the run, counted while
   recording. `path` assertions read the summarised run, so a path into a replaced list finds `{ count,

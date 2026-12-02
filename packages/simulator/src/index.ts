@@ -11,6 +11,7 @@ export { createSimulatorPackPorts, previewSeedProjection, seedGenesis } from "./
 export type {
   RunScenarioValue,
   ScenarioBundle,
+  ScenarioKernelCallContext,
   ScenarioKernelDriver,
   ScenarioPorts,
   ScenarioRefusalValue,

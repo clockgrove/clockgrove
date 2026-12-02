@@ -1,9 +1,16 @@
 import { copyFile } from "node:fs/promises";
 import { join } from "node:path";
-import { canonicalBytes, RULE_MAX_FIRINGS, sha256Hex } from "@clockgrove/kernel";
+import {
+  canonicalBytes,
+  executeWorldKernel,
+  RULE_MAX_FIRINGS,
+  sha256Hex,
+  type WorldKernelInput,
+} from "@clockgrove/kernel";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createSimulatorPackPorts, runScenario } from "../../src/index.js";
+import { evaluateEquivalence } from "../../src/scenario/compare.js";
 import { SCENARIO_RULE_TREE_BUDGET } from "../../src/scenario/engine.js";
 import { invoke, REPO_ROOT, temporaryDirectory } from "../cli/helpers.js";
 import { loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
@@ -17,6 +24,7 @@ type Rec = Record<string, any>;
 
 let bundle: Rec;
 let again: Rec;
+let input: { artifact: unknown; source: unknown; scenario: unknown };
 let scratch: Awaited<ReturnType<typeof temporaryDirectory>>;
 
 beforeAll(async () => {
@@ -25,7 +33,7 @@ beforeAll(async () => {
   if (!built.ok) throw new Error(`fixture build failed: ${JSON.stringify(built.error)}`);
   const file = pack.scenarios.find((entry) => entry.name === "rule-chain");
   if (file === undefined) throw new Error("rule-chain is missing");
-  const input = {
+  input = {
     artifact: built.value.artifact,
     source: pack.source,
     scenario: decodeResource(file.bytes, "rule-chain.json"),
@@ -68,6 +76,63 @@ describe("rule firings in the scenario engine", () => {
     expect(
       caused.map((event: Rec) => [event.call, event.type, event.payload.rainIntensity]),
     ).toEqual([[1, "weather.changed", 4000]]);
+  });
+
+  it("hands a kernel driver each firing's ID with the calls of the firing's command", async () => {
+    const seen: [string, string | null][] = [];
+    const result = await runScenario(input, {
+      ...ports,
+      driver: (name: string) => ({
+        call: async (call: WorldKernelInput, context?: { ruleFiringId?: string }) => {
+          if (name === "main")
+            seen.push([
+              (call.input as unknown as { command: Rec }).command.commandId,
+              context?.ruleFiringId ?? null,
+            ]);
+          return executeWorldKernel(call);
+        },
+      }),
+    });
+    if (!result.ok) throw new Error(`scenario refused: ${JSON.stringify(result.error)}`);
+    expect(canonicalBytes(result.value.bundle)).toEqual(canonicalBytes(bundle));
+    const ran = main().rules.firings.filter((firing: Rec) => firing.commandId !== null);
+    const handed = seen.filter(([, firing]) => firing !== null);
+    expect(new Map(handed)).toEqual(
+      new Map(ran.map((firing: Rec) => [firing.commandId, firing.firingId])),
+    );
+    const commands = new Set(ran.map((firing: Rec) => firing.commandId));
+    for (const [command, firing] of seen) expect(firing !== null).toBe(commands.has(command));
+  });
+
+  it("compares firings' dispositions in a rules equivalence", () => {
+    const run = main();
+    const changed = structuredClone(run);
+    changed.rules.firings[0] = { ...changed.rules.firings[0], disposition: "refused" };
+    const equivalence = {
+      id: "firings",
+      left: "main",
+      right: "other",
+      fields: ["rules"],
+      eventTypes: [],
+      ignoreEventTypes: [],
+      ignoreStatePaths: [],
+      expect: true,
+    } as never;
+    const same = evaluateEquivalence(
+      equivalence,
+      new Map([
+        ["main", run],
+        ["other", run],
+      ]) as never,
+    );
+    const differs = evaluateEquivalence(
+      equivalence,
+      new Map([
+        ["main", run],
+        ["other", changed],
+      ]) as never,
+    );
+    expect([same.equivalent, differs.equivalent]).toEqual([true, false]);
   });
 
   it("derives each ID from its parts, and a re-run or a restart gives the same firings once", () => {

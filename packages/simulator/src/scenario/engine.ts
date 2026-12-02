@@ -61,7 +61,7 @@ import { checkCapabilityCommand, type ValidatedWorldPack } from "@clockgrove/wor
 import { decodeCanonicalBytes } from "../canonical-decode.js";
 import type { GenesisBundle } from "../genesis.js";
 import type { RandomStreamRecord, RecordList, ScenarioRun } from "./bundle.js";
-import { eventMatches, materialEvent } from "./compare.js";
+import { eventMatches, firingView, materialEvent } from "./compare.js";
 import type { CapabilityVia, ScenarioDocument, ScenarioStep } from "./document.js";
 import { SCENARIO_LIMITS } from "./document.js";
 import { DigestStream, ResourceLedger, SubjectTable } from "./summary.js";
@@ -89,11 +89,20 @@ export type Sha256 = (bytes: Uint8Array) => Promise<string>;
  * runs the same call elsewhere (the Journal parity harness runs it through the journal use cases) and
  * returns the kernel's outcome, or `undefined` when the call was answered from a stored outcome (an
  * exact retry the Journal deduplicates): no kernel call ran and nothing changed. `restart` runs at a
- * `restart` step, after the snapshot round trip.
+ * `restart` step, after the snapshot round trip. A rule firing's command (and each continuation of it)
+ * comes with `context.ruleFiringId`, the firing's ID, so a driver can hand it to the command draft.
  */
 export interface ScenarioKernelDriver {
-  call(input: WorldKernelInput): Promise<WorldKernelOutcome | undefined>;
+  call(
+    input: WorldKernelInput,
+    context?: ScenarioKernelCallContext,
+  ): Promise<WorldKernelOutcome | undefined>;
   restart?(): Promise<void>;
+}
+
+/** What the runner knows of a kernel call beyond its input: the rule firing whose command it runs. */
+export interface ScenarioKernelCallContext {
+  readonly ruleFiringId?: string;
 }
 
 /** The commands one reaction tree runs by default before its further firings are suppressed. */
@@ -427,6 +436,7 @@ export async function executePlan(
       decisions: stream(),
       intents: stream(),
       trace: stream(),
+      firings: stream(),
     }));
   const counted = scenario.assertions.flatMap((assertion) =>
     summarised && assertion.kind === "eventCount" && assertion.run === name
@@ -987,7 +997,12 @@ export async function executePlan(
     if (outcome === undefined) {
       lookedAhead = [];
       const input = kernelInput(command, continuation, by, { state, schedules, random });
-      outcome = driver === undefined ? executeWorldKernel(input) : await driver.call(input);
+      outcome =
+        driver === undefined
+          ? executeWorldKernel(input)
+          : runningFiring === undefined
+            ? await driver.call(input)
+            : await driver.call(input, { ruleFiringId: runningFiring });
     }
     if (outcome === undefined) return { ok: "stored" };
     if (!outcome.ok)
@@ -1224,7 +1239,9 @@ export async function executePlan(
         },
       };
       const record = (outcome: Rec): void => {
-        ruleFirings.push(plain({ ...base, ...outcome }));
+        const firingRecord = plain({ ...base, ...outcome });
+        ruleFirings.push(firingRecord);
+        for (const view of views) view.firings.push(firingView(firingRecord));
       };
       // Prune once per simulation time, not per firing: a large tree at one instant stays linear.
       if (ranPrunedAt !== state.simulationTime) {
@@ -1602,6 +1619,7 @@ export async function executePlan(
             rules: {
               intents: await view.intents.finish(),
               trace: await view.trace.finish(),
+              firings: await view.firings.finish(),
               cooldowns,
             },
           })),
