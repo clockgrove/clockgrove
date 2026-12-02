@@ -716,6 +716,7 @@ it.each(["webgpu", "webgl2"])(
     expect(new Set(day.rows.slice(0, 3).map(({ image }) => image)).size).toBe(3);
     expect([day.rows[8].image === day.rows[0].image, day.gradeChangesPixels]).toEqual([true, true]);
     expect([day.highGrade, day.unlit]).toEqual(["d6dfff", [Math.PI, "ffffff", "ffffff"]]);
+    expect(sliderErrors).toEqual([]);
     // Context loss: the page releases the renderer as the shell does, and its retry rebuilds it
     // from the retained snapshot on a new canvas.
     const released = () =>
