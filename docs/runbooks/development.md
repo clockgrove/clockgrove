@@ -330,8 +330,8 @@ boundary checker. `pnpm check` proves the boundary rules reject their negative f
 `tests/infra/secrets.test.mjs` proves the scanner finds a constructed credential in the
 committed tree, the index and untracked files. `tests/ci/regressions.test.mjs` proves the
 contract checker refuses drift, evidence never promotes an unobserved outcome, Quality measures
-a pull request against the main its merge commit was built on, and CI deadlines settle
-termination-resistant descendants. Contract drift requires
+a pull request against the main its merge commit was built on, and a CI deadline settles
+a termination-resistant command. Contract drift requires
 `scripts/contracts.generated.json` to match the sources: it holds one digest per contract file, so a
 contract change cannot land without its digest line in the diff. The contract version is derived
 from those digests (one `sha256:` digest of the set), never hand-assigned, so pull requests that
