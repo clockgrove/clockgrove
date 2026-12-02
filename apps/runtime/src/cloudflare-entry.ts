@@ -123,6 +123,7 @@ import {
   PostgreSqlRuntimeStateInspector,
   type RuntimeStatePorts,
 } from "./inspector.js";
+import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
 import { composeMcpOperator } from "./mcp-composition.js";
 import {
@@ -159,6 +160,7 @@ import {
 import type { RuntimeScope } from "./types.js";
 import { PostgreSqlUsageInspector } from "./usage.js";
 import { sweepUsageWebhooks } from "./usage-webhooks.js";
+import { backfillWorldGraphs } from "./world-graph-backfill.js";
 import { PostgreSqlClientViewInspector } from "./view-trace.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
@@ -590,6 +592,21 @@ export function composeJournalInspector(
     inspect: (input, context) => inspector((journal) => journal.inspect(input, context)),
     deny: (input, principalId, denial) =>
       inspector((journal) => journal.deny(input, principalId, denial)),
+  };
+}
+
+/** The world graph's bounded traversal (0098); reads only the graph and the events it cites. */
+export function composeGraphInspector(
+  env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
+): RuntimeOwnerBindings["graphTraversal"] {
+  const inspector = <T>(operation: (inspector: PostgreSqlGraphInspector) => Promise<T>) =>
+    withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+      operation(new PostgreSqlGraphInspector(client)),
+    );
+  return {
+    inspect: (input, context) => inspector((graph) => graph.inspect(input, context)),
+    deny: (input, principalId, denial) =>
+      inspector((graph) => graph.deny(input, principalId, denial)),
   };
 }
 
@@ -1620,6 +1637,7 @@ export default {
     const runs = composeRunInspector(env);
     const usage = composeUsageInspector(env);
     const journalPages = composeJournalInspector(env);
+    const graphTraversal = composeGraphInspector(env);
     const usageWebhooks = composeUsageWebhooks(env);
     const usageBudgets = composeUsageBudgets(env);
     const usageAdmissionHooks = composeUsageAdmissionHooks(env);
@@ -1688,6 +1706,7 @@ export default {
         ...(runs === undefined ? {} : { runs }),
         ...(usage === undefined ? {} : { usage }),
         ...(journalPages === undefined ? {} : { journalPages }),
+        ...(graphTraversal === undefined ? {} : { graphTraversal }),
         ...(usageWebhooks === undefined ? {} : { usageWebhooks }),
         ...(usageBudgets === undefined ? {} : { usageBudgets }),
         ...(usageAdmissionHooks === undefined ? {} : { usageAdmissionHooks }),
@@ -1942,24 +1961,31 @@ export default {
     if (controller.cron === runtimeBindingManifest.crons.snapshots)
       return { snapshots: await sweepPartitionSnapshots(env) };
     // Independent recoveries: one failing does not stop the others.
-    const [reactions, provisioning, catchUp, research, usageWebhooks] = await Promise.allSettled([
-      processWorldReactionDispatches(env),
-      reconcileOpenWorldProvisioning(env),
-      reconcileOpenWorldCatchUp(env),
-      composeRuntime(env).research?.sweep(),
-      deliverUsageWebhooks(env),
-    ]);
+    const [reactions, provisioning, catchUp, research, usageWebhooks, graphBackfill] =
+      await Promise.allSettled([
+        processWorldReactionDispatches(env),
+        reconcileOpenWorldProvisioning(env),
+        reconcileOpenWorldCatchUp(env),
+        composeRuntime(env).research?.sweep(),
+        deliverUsageWebhooks(env),
+        // Worlds older than the graph (0097) are projected from their journals, once each (0098).
+        withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+          backfillWorldGraphs(client),
+        ),
+      ]);
     if (reactions.status === "rejected") throw reactions.reason;
     if (provisioning.status === "rejected") throw provisioning.reason;
     if (catchUp.status === "rejected") throw catchUp.reason;
     if (research.status === "rejected") throw research.reason;
     if (usageWebhooks.status === "rejected") throw usageWebhooks.reason;
+    if (graphBackfill.status === "rejected") throw graphBackfill.reason;
     return {
       reactions: reactions.value,
       provisioning: provisioning.value,
       catchUp: catchUp.value,
       research: research.value,
       usageWebhooks: usageWebhooks.value,
+      graphBackfill: graphBackfill.value,
     };
   },
 };

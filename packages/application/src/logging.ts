@@ -111,6 +111,13 @@ export type RuntimeResponseCode =
   | "document_not_found"
   | "conversation_not_found"
   | "inspection_rate_limited"
+  /** The world graph traversal's start node is absent or above the caller's ceiling (issue 543). */
+  | "graph_node_not_found"
+  /** A world graph traversal over one of its bounds (`GRAPH_TRAVERSAL_REFUSALS`). */
+  | "graph_depth_exceeded"
+  | "graph_node_cap_exceeded"
+  | "graph_edge_type_unknown"
+  | "graph_deadline_exceeded"
   | "world_catching_up"
   /** The world's mode is `read_only` or `paused` (issue 329, 0085). */
   | "world_mode_refused"

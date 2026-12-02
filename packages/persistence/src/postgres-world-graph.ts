@@ -1,10 +1,17 @@
-import type {
-  RuntimeAuthorizationContext,
-  WorldGraphBatch,
-  WorldGraphScope,
-  WorldGraphStore,
+import {
+  GraphNodeNotFoundError,
+  GraphTraversalRefusedError,
+  type RuntimeAuthorizationContext,
+  type WorldGraphBatch,
+  type WorldGraphScope,
+  type WorldGraphStore,
+  type WorldGraphTraversalRequest,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  decodeOpaqueId,
+  GRAPH_TRAVERSAL_DEADLINE_MS,
+  type GraphTraversal,
+} from "@clockgrove/contracts";
 
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
@@ -68,5 +75,47 @@ export class PostgreSqlWorldGraphStore implements WorldGraphStore {
       },
       () => project(this.client, scope, batch),
     );
+  }
+}
+
+/**
+ * The bounded traversal (0098): one statement under the caller's own authorization, so row-level
+ * security drops every row of another tenant or of a class the ceiling lacks, with the decided 2 s
+ * statement deadline. A walk over its node cap (`CG028`) or past the deadline (`57014`) is a typed
+ * refusal; nothing of it is returned.
+ */
+export async function traverseWorldGraph(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: WorldGraphScope,
+  request: WorldGraphTraversalRequest,
+): Promise<GraphTraversal> {
+  try {
+    const walk = await withClientTransaction(client, { authorization }, async () => {
+      await client.query(`SET LOCAL statement_timeout = ${GRAPH_TRAVERSAL_DEADLINE_MS}`);
+      const result = await client.query(
+        `SELECT clockgrove.traverse_world_graph($1, $2, $3, $4, $5::text[], $6, $7, $8, $9::bigint)
+           AS walk`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          request.startNodeId,
+          request.edgeTypes,
+          request.direction,
+          request.maxDepth,
+          request.maxNodes,
+          request.asOf?.toString() ?? null,
+        ],
+      );
+      return (result.rows[0] as { walk: Omit<GraphTraversal, "schemaVersion"> | null }).walk;
+    });
+    if (walk === null) throw new GraphNodeNotFoundError(request.startNodeId);
+    return { schemaVersion: 1, nodes: walk.nodes, edges: walk.edges };
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    if (code === "CG028") throw new GraphTraversalRefusedError("graph_node_cap_exceeded");
+    if (code === "57014") throw new GraphTraversalRefusedError("graph_deadline_exceeded");
+    throw error;
   }
 }
