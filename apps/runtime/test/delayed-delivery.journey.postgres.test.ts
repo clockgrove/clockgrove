@@ -156,6 +156,8 @@ it("automatically resumes quiet-hour delivery after actor replacement without an
     );
     // An explicit configuration change requests an early check, but never resumes a delivery itself.
     await configure();
+    // Its check follows the one-minute delayed-contact cadence on the test's clock.
+    await owner.clock.advance(60_000);
     await expect
       .poll(() =>
         owner.sql(
