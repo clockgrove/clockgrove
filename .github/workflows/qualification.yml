@@ -369,3 +369,28 @@ jobs:
           path: ${{ runner.temp }}/wave3-manifest
           if-no-files-found: error
           retention-days: 90
+
+  # A failed nightly run opens one P0 issue, or comments on the open one, so a red night is never
+  # silent (owner decision 2026-12-01: per-PR CI runs only the fast checks, so this run is the only
+  # one that runs test:runtime, the browser journeys and the long runs).
+  report:
+    needs: [qualification, wave1-long-runs, wave3-load-curves, wave2-manifest, wave1-manifest, wave3-manifest]
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the nightly-red issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label qualification-red --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "Failed again on $GITHUB_SHA: $RUN_URL"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --label qualification-red --label P0 \
+              --title "Nightly Qualification failed" \
+              --body "The scheduled Qualification run failed on $GITHUB_SHA: $RUN_URL. It is the only run of test:runtime, the browser journeys and the long runs, so fix it before merging more work."
+          fi
