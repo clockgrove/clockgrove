@@ -79,7 +79,7 @@ export interface ScenarioRun {
     readonly beliefPolicy: string;
     /** `off` when the policy turns learning off for the whole world or the scenario opts out. */
     readonly learning: "on" | "off";
-    /** The relationship policy version; `none` for a replay of a journal that recorded none. */
+    /** The relationship policy version. */
     readonly relationshipPolicy: string;
     readonly episodes: RecordList;
     readonly beliefs: RecordList;

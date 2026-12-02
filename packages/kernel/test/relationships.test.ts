@@ -22,7 +22,6 @@ import {
   relationshipRevisionId,
   reviseRelationship,
   reviseWorldRelationships,
-  UNRECORDED_RELATIONSHIP_POLICY,
 } from "../src/index.js";
 
 // Issue 541: an actor's own perceptions revise its subjective, one-way relationships.
@@ -85,7 +84,7 @@ const ALICE_BOB_FAMILIARITY_1 =
 const off: RelationshipPolicy = { ...DEFAULT, relationships: false };
 
 describe("relationship policy", () => {
-  it("refuses breaches at their path; an unrecorded journal replays with relationships off", () => {
+  it("refuses breaches at their path; no installed policy gives the default", () => {
     const refuse = (value: object, path: string) =>
       expect(() => decodeRelationshipPolicy({ ...RESOURCE, ...value }, "p@1")).toThrow(`${path}:`);
     refuse({ decayIntervalMs: 0 }, "policy.decayIntervalMs");
@@ -94,9 +93,7 @@ describe("relationship policy", () => {
     refuse({ evidence: { ...RESOURCE.evidence, harm: {} } }, "policy.evidence.harm.trust");
     refuse({ optOutActors: ["b", "a"] }, "policy.optOutActors[1]");
     refuse({ extra: 1 }, "policy.extra");
-    expect(relationshipPolicyOf([], null)).toBe(UNRECORDED_RELATIONSHIP_POLICY);
     expect(relationshipPolicyOf([])).toBe(DEFAULT);
-    expect(() => relationshipPolicyOf([], "other@1")).toThrow("recordedVersion:");
   });
 });
 

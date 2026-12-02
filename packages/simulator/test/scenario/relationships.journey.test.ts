@@ -1,6 +1,13 @@
 import { join } from "node:path";
+import {
+  type RelationshipHistoryRevision,
+  relationshipIdOf,
+  relationshipPolicyOf,
+  reviseWorldRelationships,
+} from "@clockgrove/kernel";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
 import { createSimulatorPackPorts, runScenario } from "../../src/index.js";
 import { type LoadedPack, loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
 import { ports } from "./harness.js";
@@ -42,6 +49,7 @@ const THEFT_EVENT = "eventid_f308f4564f97077a";
 let pack: LoadedPack;
 let artifact: unknown;
 let familiarNeighbour: Rec;
+let golden: Rec;
 const step = (key: string): Rec => {
   const found = (familiarNeighbour.steps as Rec[]).find((entry) => entry.key === key);
   if (found === undefined) throw new Error(`familiar-neighbour has no step ${key}`);
@@ -49,25 +57,16 @@ const step = (key: string): Rec => {
 };
 // The shortest span of familiar-neighbour that shows a claim, run in-process. The whole scenario,
 // two decay intervals included, is the golden's, which the conformance suite runs and matches.
-const runSpan = (steps: Rec[], extra: Record<string, unknown> = {}) =>
+const runSpan = (steps: Rec[]) =>
   runScenario(
     { artifact, source: pack.source, scenario: { ...familiarNeighbour, assertions: [], steps } },
-    { ...ports, ...extra },
+    ports,
   );
 // Up to the theft: the 21 arrivals, the keeper's hungry walk to the dish and the dependent's meal.
 const throughTheft = () => {
   const keys = (familiarNeighbour.steps as Rec[]).map((entry) => entry.key as string);
   return keys.slice(0, keys.indexOf("theft") + 1).map(step);
 };
-let theftRun: Promise<Rec>;
-const liveTheftRun = (): Promise<Rec> => {
-  theftRun ??= runSpan(throughTheft()).then((result) => {
-    if (!result.ok) throw new Error(`familiar-neighbour refused: ${JSON.stringify(result.error)}`);
-    return result.value as Rec;
-  });
-  return theftRun;
-};
-
 beforeAll(async () => {
   pack = await loadPack(join(WORLDS_ROOT, "fixture", "reference"));
   const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
@@ -76,6 +75,11 @@ beforeAll(async () => {
   const file = pack.scenarios.find((entry) => entry.name === "familiar-neighbour");
   if (file === undefined) throw new Error("familiar-neighbour is missing");
   familiarNeighbour = decodeResource(file.bytes, "familiar-neighbour.json") as Rec;
+  const goldenFile = pack.goldens.find((entry) => entry.name === "familiar-neighbour");
+  if (goldenFile === undefined) throw new Error("the familiar-neighbour golden is missing");
+  const decoded = decodeCanonicalBytes(goldenFile.bytes);
+  if (!decoded.ok) throw new Error("the familiar-neighbour golden does not decode");
+  golden = decoded.value as Rec;
 }, 60_000);
 
 afterEach(() => {
@@ -91,8 +95,11 @@ describe("actors form attributed, asymmetric relationships from their own experi
     vi.stubGlobal("fetch", () => {
       throw new Error("a model route was called");
     });
+    // This test's own run, inside the stubs: `seen` is what it settled, whatever ran before it.
     perceptions.length = 0;
-    const first = await liveTheftRun();
+    const live = await runSpan(throughTheft());
+    if (!live.ok) throw new Error(`familiar-neighbour refused: ${JSON.stringify(live.error)}`);
+    const first = live.value as Rec;
     const seen = perceptions.slice();
     const second = await runSpan(throughTheft());
     if (!second.ok) throw new Error("familiar-neighbour refused");
@@ -181,74 +188,80 @@ describe("actors form attributed, asymmetric relationships from their own experi
     });
   }, 60_000);
 
-  it("decays an edge by the declared amount per type once a simulated week passes unreinforced", async () => {
-    // The keeper is fed (so it does not wander hungry), the dependent arrives once, and the clock
-    // runs one decay interval past the companion's sight of that arrival.
-    const result = await runSpan([
-      step("before-visits"),
-      step("meal"),
-      step("visit-01"),
-      { key: "one-week", kind: "advance", mode: "fast-forward", to: 9304900000n },
+  it("decays an edge by its type's declared amount exactly one interval after its last reinforcement, not a millisecond before", () => {
+    // The world state the golden holds just before the companion's first decay: each of its edges
+    // toward the dependent, last reinforced by its final sighting of an arrival. Nothing is replayed:
+    // the kernel's relationship fold, as the runner calls it, advances only that edge's clock.
+    const run = (golden.runs as Rec[])[0] as Rec;
+    const scope = { worldId: run.finalState.worldId, timelineId: run.finalState.timelineId };
+    const records = run.cognition.relationships as Rec[];
+    const policy = relationshipPolicyOf([
+      {
+        id: "fixture.relationship",
+        version: 1,
+        value: JSON.parse(
+          new TextDecoder().decode(pack.resourceBytes["policies/relationship.json"]),
+        ),
+      },
     ]);
-    if (!result.ok) throw new Error("familiar-neighbour refused");
-    const revisions = (
-      (result.value.bundle as Rec).runs[0].cognition.relationships as Rec[]
-    ).filter((entry) => entry.fromActorId === "fixture.companion");
-    const edge = (type: string) =>
-      revisions
-        .filter((entry) => entry.type === type)
-        .map((entry) => [
-          entry.revision,
-          entry.cause,
-          entry.magnitude,
-          entry.simulationTime,
-          entry.reinforcedAt,
-        ]);
-    // Reinforced once at 8700015435 (+500 familiarity, +100 trust); 604800000 ms later each loses
-    // its type's declared decay (250 and 100), with no evidence and the same reinforcement time.
-    expect(edge("familiarity")).toEqual([
-      [1, "evidence", 500, 8700015435, 8700015435],
-      [2, "decay", 250, 9304815435, 8700015435],
-    ]);
-    expect(edge("trust")).toEqual([
-      [1, "evidence", 100, 8700015435, 8700015435],
-      [2, "decay", 0, 9304815435, 8700015435],
-    ]);
-    expect(
-      revisions.filter((entry) => entry.cause === "decay").map((entry) => entry.evidence),
-    ).toEqual([null, null]);
-    expect(revisions.find((entry) => entry.type === "familiarity")?.relationshipId).toBe(
-      COMPANION_FAMILIARITY,
-    );
-  }, 60_000);
+    expect(policy.policyVersion).toBe(run.cognition.relationshipPolicy);
+    const interval = policy.decayIntervalMs;
+    expect(interval).toBe(604800000);
 
-  it("replays a journal recorded before #541 with relationships off and the same decisions", async () => {
-    const live = await liveTheftRun();
-    const replayed = await runSpan(throughTheft(), { recordedRelationshipPolicy: null });
-    if (!replayed.ok) throw new Error("familiar-neighbour refused");
-    const [liveRun, replayRun] = [live.bundle, replayed.value.bundle].map(
-      (bundle) => (bundle as Rec).runs[0] as Rec,
-    ) as [Rec, Rec];
-    expect([replayRun.cognition.relationshipPolicy, replayRun.cognition.relationships]).toEqual([
-      "none",
-      [],
-    ]);
-    // Nothing reads relationships: decisions, commands and the final state are the live run's,
-    // the keeper's hungry decision to walk to the dish included.
-    expect(liveRun.decisions.length).toBeGreaterThan(0);
-    expect(replayRun.decisions).toEqual(liveRun.decisions);
-    expect(replayRun.commands).toEqual(liveRun.commands);
-    expect([replayRun.finalStateHash, replayRun.replay.matches]).toEqual([
-      liveRun.finalStateHash,
-      true,
-    ]);
+    for (const [type, before, after] of [
+      ["familiarity", 10000, 9750],
+      ["trust", 2100, 2000],
+    ] as const) {
+      const relationshipId = relationshipIdOf(
+        scope.worldId,
+        "fixture.companion",
+        "fixture.dependent",
+        type,
+      );
+      if (type === "familiarity") expect(relationshipId).toBe(COMPANION_FAMILIARITY);
+      const edge = records.filter((entry) => entry.relationshipId === relationshipId);
+      const firstDecay = edge.findIndex((entry) => entry.cause === "decay");
+      const latest = edge[firstDecay - 1] as Rec;
+      const { call: _call, eventId: _eventId, payloadHash: _payloadHash, ...payload } = latest;
+      expect([latest.cause, latest.magnitude, latest.reinforcedAt]).toEqual([
+        "evidence",
+        before,
+        latest.simulationTime,
+      ]);
+      const fold = (decayUntil: number) =>
+        reviseWorldRelationships([], {
+          policy,
+          scope,
+          history: [{ timelineId: scope.timelineId, payload } as RelationshipHistoryRevision],
+          decayUntil,
+          decayCommandId: "decay-boundary",
+        });
 
-    const mismatched = await runSpan(throughTheft(), {
-      recordedRelationshipPolicy: "fixture.relationship@2",
-    });
-    expect(mismatched.ok ? null : [mismatched.error.code, mismatched.error.path]).toEqual([
-      "MALFORMED_INPUT",
-      "ports.recordedRelationshipPolicy",
-    ]);
-  }, 60_000);
+      // Just under the interval: no decay revision.
+      expect(fold(latest.reinforcedAt + interval - 1)).toEqual([]);
+      // At the interval: one revision, the type's declared decay, no evidence, the same
+      // reinforcement time; it is the revision the runner settled in the golden.
+      const decayed = fold(latest.reinforcedAt + interval);
+      expect(decayed).toHaveLength(1);
+      const { draft } = decayed[0] as { draft: Rec };
+      expect([
+        draft.payload.revision,
+        draft.payload.cause,
+        draft.payload.magnitude,
+        draft.payload.evidence,
+        draft.payload.reinforcedAt,
+        draft.payload.simulationTime,
+      ]).toEqual([
+        latest.revision + 1,
+        "decay",
+        before - policy.types[type].decay,
+        null,
+        latest.reinforcedAt,
+        latest.reinforcedAt + interval,
+      ]);
+      expect(after).toBe(before - policy.types[type].decay);
+      const settled = edge[firstDecay] as Rec;
+      expect([draft.eventId, draft.payloadHash]).toEqual([settled.eventId, settled.payloadHash]);
+    }
+  });
 });

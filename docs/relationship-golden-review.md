@@ -71,8 +71,9 @@ The scenario's own assertions pin the first arrival, the cap, the theft's trust 
 `packages/simulator/test/scenario/relationships.journey.test.ts` does not replay the whole scenario. It runs the shortest span of its steps that shows each claim, in-process:
 
 - **Arrivals, cap and harm.** The steps up to `theft`, run twice with every model route disabled. The two bundles are byte-identical, and the test makes the familiarity, asymmetry and harm assertions above on them.
-- **Decay.** `before-visits`, `meal` and `visit-01`, then one decay interval. The companion's `familiarity` and `trust` each lose their type's declared amount (250 and 100) exactly 604800000 ms after their only reinforcement.
-- **Replay.** The steps up to `theft` again, with `recordedRelationshipPolicy: null`, a journal recorded before this Objective. Relationships are off (policy `none`, no revisions), and the decisions (the keeper's hungry walk to the dish included), commands and final state hash are the live run's.
+- **Decay.** No steps are run. The test starts from the golden's state of the companion's `familiarity` (10000) and `trust` (2100) toward the dependent at their last reinforcement, and folds them through the kernel's relationship fold, as the runner calls it, up to one interval less 1 ms and up to one interval. The first gives no revision; the second gives one per edge, losing its type's declared amount (250 and 100) with no evidence, and it is the decay revision the golden holds (same event ID and payload hash).
+
+Journals recorded before this Objective are not replayed: pre-release, earlier data is not kept compatible (AGENTS.md, owner decision of 2026-12-01), so relationships have no replay port. "No decision changes" rests on the goldens above, which differ from `main` only in the paths listed at the top of this review.
 
 ## Parity harnesses
 

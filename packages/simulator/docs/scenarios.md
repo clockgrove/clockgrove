@@ -171,12 +171,9 @@ version is passed back as read. Any other version than the world's policy is `MA
 policies are themselves refused (two of them, or a malformed one) is `MALFORMED_INPUT` at
 `pack.policies.<path>`, not at the port. A live run leaves it out.
 
-`ports.recordedRelationshipPolicy` (optional) is the same for relationships, passed to kernel
-`relationshipPolicyOf`: `null`, a journal recorded before #541, or `"none"` replays with
-relationships off (version `none`, no revisions), and reaches the same hashes, since nothing reads
-relationships. Any other version than the world's policy is `MALFORMED_INPUT` at
-`ports.recordedRelationshipPolicy`; a refused pack policy is `MALFORMED_INPUT` at
-`pack.policies.<path>`.
+Relationships have no replay port: pre-release, a journal recorded before #541 is not replayed. A
+pack whose relationship policies are refused (two of them, or a malformed one) is `MALFORMED_INPUT`
+at `pack.policies.<path>`.
 
 The reference `familiar-neighbour` scenario pins relationships: the keeper's familiarity toward the
 dependent grows by the policy's increment per arrival up to its cap, the dependent (reduced detail)
