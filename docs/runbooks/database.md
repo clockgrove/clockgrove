@@ -124,7 +124,12 @@ migrations; that authority is never granted to runtime. Production operators mus
 `pnpm run db:migrate` a PostgreSQL administrative
 connection through the ordinary `PGHOST`, `PGPORT`, `PGDATABASE`, and `PGUSER` variables; the
 command does not contain or discover credentials. Drizzle migration files and their journal are
-ordered under `db/migrations/` and checksummed in `clockgrove.schema_migrations`; query-facing core
+ordered under `db/migrations/` and checksummed in `clockgrove.schema_migrations`. `applyMigrations`
+reads every recorded checksum once, refuses one that changed, and runs the pending migrations in
+order in one `psql` session, each in its own transaction followed by `DISCARD ALL`; the first failure
+rolls its migration back and stops, leaving the earlier ones committed (issue #580: one session
+instead of two `psql` processes per migration cut a disposable test database's migration time from
+7.8 s to 1.4 s). Query-facing core
 tables are declared in `packages/persistence/src/schema.ts`. Reviewed SQL owns extension enablement,
 constraints, triggers, grants, and RLS because those operations require PostgreSQL-specific
 semantics.
