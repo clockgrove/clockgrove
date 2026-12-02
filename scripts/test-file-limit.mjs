@@ -18,6 +18,10 @@ const { limitSeconds, exceptions } = JSON.parse(
 // config's timeouts, not by the per-file limit. scripts/check-test-file-limit.mjs holds the same
 // pattern and refuses such a file on the exception list.
 export const LONG_RUN_FILE = /\.long-run\.test\.[cm]?[jt]s$/u;
+// `pnpm run goldens:regenerate` runs the conformance file over every scenario
+// (CLOCKGROVE_CONFORMANCE_EVERY_SCENARIO), a command rather than a test run, like the capture runs.
+const CONFORMANCE_FILE = "packages/simulator/test/conformance/conformance.test.ts";
+const regenerateRun = process.env.CLOCKGROVE_CONFORMANCE_EVERY_SCENARIO === "1";
 let started = performance.now();
 
 beforeAll(() => {
@@ -28,6 +32,7 @@ beforeAll(() => {
 afterAll(({}, suite) => {
   const seconds = (performance.now() - started) / 1000;
   const file = path.relative(root, suite.file?.filepath ?? suite.filepath).replaceAll("\\", "/");
+  if (regenerateRun && file === CONFORMANCE_FILE) return;
   if (LONG_RUN_FILE.test(file)) return;
   if (seconds > limitSeconds && !exceptions.includes(file))
     throw new Error(

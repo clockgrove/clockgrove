@@ -132,15 +132,21 @@ describe("conformance negative controls", () => {
   });
 
   it(
-    "fails a mismatched golden and writes the actual bundle beside it",
+    "fails a mismatched reference, naming the run and part, and keeps both outputs for review",
     async () => {
       const pack = await packWith("mismatch-pack", { golden: "mismatch" });
       const failure = await failureOf(() => nodeOnly(pack));
       expect(failure.message).toContain('pack "mismatch-pack"');
       expect(failure.message).toContain('check "golden-match"');
-      expect(failure.message).toMatch(/differing bundle fields: .*runs/u);
+      expect(failure.message).toContain(`scenario ${FIXTURE_SCENARIO}: reference mismatch`);
+      expect(failure.message).toMatch(/differing parts: .*runs\[main\]\.events/u);
       const actual = join(pack.directory, "goldens", `${FIXTURE_SCENARIO}.actual.json`);
       expect(failure.message).toContain(actual);
+      const outputs = join(pack.directory, "outputs", FIXTURE_SCENARIO);
+      expect(failure.message).toContain(`full outputs in ${outputs}`);
+      const output = /actual (\S+\.json);/u.exec(failure.message)?.[1];
+      expect(output?.startsWith(outputs)).toBe(true);
+      expect(existsSync(output!)).toBe(true);
       const committed = await readFile(join(pack.directory, "goldens", `${FIXTURE_SCENARIO}.json`));
       expect(Array.from(committed)).toEqual(Array.from(pack.goldens[0]!.bytes));
     },
@@ -148,7 +154,7 @@ describe("conformance negative controls", () => {
   );
 
   it(
-    "fails a missing golden without writing one into the pack",
+    "fails a missing reference without writing one into the pack",
     async () => {
       const pack = await packWith("missing-pack", { golden: "missing" });
       const failure = await failureOf(() => nodeOnly(pack));
