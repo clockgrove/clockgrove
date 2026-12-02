@@ -82,8 +82,8 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       # A pull request runs what its change can affect. The licence, SBOM and advisory checks run
-      # when it touches a dependency manifest; infrastructure validation and the plan run when it
-      # touches infrastructure. Main pushes and the nightly run always run all of them, so a new
+      # when it touches a dependency manifest; infrastructure validation, the plan and the cloud suite
+      # run when it touches infrastructure, their tests, any script or a dependency manifest. Main pushes and the nightly run always run all of them, so a new
       # advisory turns main red once, not every open pull request.
       - name: Choose what this pull request's checks share runs
         if: ${{ matrix.share == 'checks' && github.event_name == 'pull_request' }}
@@ -93,7 +93,9 @@ jobs:
           if ! printf '%s\n' "$changed" | grep -Eq '(^|/)package\.json$|^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$|^\.npmrc$|^scripts/supply-chain\.mjs$'; then
             printf 'CLOCKGROVE_SUPPLY_CHAIN_SCOPE=tree\n' >> "$GITHUB_ENV"
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^infra/|^tests/infra/|^scripts/infra|^scripts/test-cloud\.mjs$|^\.github/'; then
+          # Every script counts: infra:validate, infra:plan and test:cloud import shared scripts
+          # (scripts/lib/opentofu.mjs, scripts/ci/*), and a list of them would drift.
+          if printf '%s\n' "$changed" | grep -Eq '^infra/|^tests/(infra|cloud)/|^scripts/|^\.github/|(^|/)package\.json$|^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$'; then
             commands="$commands,infra-validate"
             printf 'RUN_INFRASTRUCTURE=true\n' >> "$GITHUB_ENV"
           fi
