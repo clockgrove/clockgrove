@@ -69,8 +69,13 @@ it("accepts exactly each closed scene vocabulary, and each boot state only its o
     [["material"], (kind) => decodeFeedSummary({ ...feed, kind })],
     [["observer"], (kind) => decodeSceneAudience({ kind, hash: "audience", spaceIds: [] })],
     [
-      ["assets_unavailable", "renderer_unavailable"],
-      (reason) => decodeWorldBootState({ ...boots[7], reason }),
+      ["assets_unavailable", "renderer_unavailable", "presentation_refused"],
+      (reason) =>
+        decodeWorldBootState({
+          ...boots[7],
+          reason,
+          ...(reason === "presentation_refused" && { refusal: "surfaces.decals.high: too small" }),
+        }),
     ],
     [
       ["followed", "stayed_within_space"],

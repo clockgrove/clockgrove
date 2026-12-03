@@ -1,7 +1,14 @@
 import { ContractDecodeError, decodeScenePatch, decodeSceneSurfaces } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
-import { snapshot } from "../../../packages/client/test/convergence-fixture.js";
+import { scope, snapshot } from "../../../packages/client/test/convergence-fixture.js";
 import { decodeWorldPresentations } from "../src/scene-look.js";
+import {
+  bootStatusText,
+  presentationCause,
+  reduceBoot,
+  routeResolving,
+  type WorldBootEvent,
+} from "../src/world-boot.js";
 import { objectSurfacePoint, surfaceSentences } from "../src/world-scene-adapter.js";
 import { Headless3DAdapter } from "./headless-3d-adapter.js";
 
@@ -150,6 +157,26 @@ it("derives the surface look from the feed's facts and the pack's presentation, 
   const [coat] = high?.zones[1]?.decals ?? [];
   expect([coat?.actorId, coat?.at, coat?.u, coat?.v]).toEqual(["keeper", 3n, 0.5, 0.5]);
 
+  withSurfaces.tier = "medium";
+  const medium = withSurfaces.surfaceLook;
+  expect([medium?.budget, medium?.withheld]).toEqual([3, 0]);
+  expect(medium?.zones.map((z) => z.layers.map((l) => [l.channel, l.opacity]))).toEqual([
+    [
+      ["wear", 0.45],
+      ["dust", 0.1],
+    ],
+    [["wear", 0.45]],
+  ]);
+  expect(
+    medium?.zones.flatMap((z) =>
+      z.decals.map((d) => [z.zoneId, d.actorId, d.at, d.u, d.v, d.tint, d.length, d.opacity]),
+    ),
+  ).toEqual([
+    ["floor", null, 2n, 0, 1, "#c9a27a", 0.08, 0.675],
+    ["floor", null, 1n, 0.3, 0.7, "#c9a27a", 0.12, 1],
+    ["coat", "keeper", 3n, 0.5, 0.5, "#c9a27a", 0.06, 0.5125],
+  ]);
+
   withSurfaces.tier = "low";
   expect(withSurfaces.surfaceLook?.zones.map((z) => z.layers.map((l) => l.opacity))).toEqual([
     [0.35],
@@ -185,6 +212,37 @@ it("derives the surface look from the feed's facts and the pack's presentation, 
   const load = () => refused.loadSnapshot({ ...base, surfaces });
   expect(load).toThrow(ContractDecodeError);
   expect(load).toThrow("surfaces.decals.medium: SURFACE_DECAL_BUDGET_EXCEEDED: holds 2 of 3 marks");
+
+  // The shell carries the refusal to the text path naming the field; it is no missing atlas.
+  const refusal = (() => {
+    try {
+      load();
+    } catch (error) {
+      return presentationCause(error);
+    }
+    throw new Error("the refused presentation must throw");
+  })();
+  expect(refusal).toEqual({
+    reason: "presentation_refused",
+    refusal: "surfaces.decals.medium: SURFACE_DECAL_BUDGET_EXCEEDED: holds 2 of 3 marks",
+  });
+  expect(presentationCause(new Error("atlas page missing"))).toEqual({
+    reason: "assets_unavailable",
+  });
+  const revision = base.revision;
+  let boot = routeResolving("boot", "/worlds/route");
+  for (const event of [
+    { type: "identify", scope },
+    { type: "authorize" },
+    { type: "join", scope },
+    { type: "snapshot", scope, revision },
+    { type: "assets", requestId: "boot" },
+    { type: "fallback", requestId: "boot", revision, ...refusal },
+  ] as WorldBootEvent[])
+    boot = reduceBoot(boot, event);
+  expect(bootStatusText(boot)).toBe(
+    `Arrival: text scene ready at revision ${revision}; presentation refused: surfaces.decals.medium: SURFACE_DECAL_BUDGET_EXCEEDED: holds 2 of 3 marks.`,
+  );
 });
 
 // Issue 267: an object-hosted zone's marks lie on the tilted floor (√3 of depth per unit down the

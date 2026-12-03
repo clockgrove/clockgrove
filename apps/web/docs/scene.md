@@ -48,8 +48,9 @@ that does not load, or an animation listed on two pages reports `asset_cache` `f
 `assetId/animationFamily`, and reported ready as one `asset_cache` `loaded`, which advances boot to
 `critical_assets_ready`. The renderer also reports when it becomes unavailable, with a
 reason: a missing, unverifiable or unloadable reviewed atlas is `assets_unavailable` and a lost
-WebGL context is `renderer_unavailable`. The shell then destroys the adapter and shows the text
-path. The reducer's committed projection is untouched.
+WebGL context is `renderer_unavailable`. A presentation the client refuses, such as a decal budget
+that cannot hold the labelled zones' marks, is `presentation_refused`, and the arrival status names
+the refused field and why. The shell then destroys the adapter and shows the text path. The reducer's committed projection is untouched.
 
 ## Material delivery
 

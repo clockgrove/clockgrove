@@ -112,8 +112,8 @@ export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): Scen
     ...(audio && {
       audio: { ...audio, cues: audio.cues.filter((cue) => entities.has(cue.objectId)) },
     }),
-    // A zone on an object the patch removed leaves the scene with it; a removed marker is unnamed,
-    // in its marks and in the sentence.
+    // A zone on an object the patch removed leaves the scene with it; a removed marker is unnamed
+    // in its marks.
     ...(surfaces && {
       surfaces: {
         ...surfaces,

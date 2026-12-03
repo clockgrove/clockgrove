@@ -704,10 +704,12 @@ position. The states, in order:
 | `identity_resolved`, `membership_authorized`, `joining_space` | `scope` | 1, 2, 3 |
 | `snapshot_ready`, `critical_assets_ready` | `scope`, `projectionRevision` | 4, 5 |
 | `scene_ready` | `scope`, `projectionRevision`, `terminal: true` | 6 |
-| `text_ready` | `scope`, `projectionRevision`, `terminal: true`, `reason` | 6 |
+| `text_ready` | `scope`, `projectionRevision`, `terminal: true`, `reason`; `refusal` with `presentation_refused` | 6 |
 
-`text_ready` means the scene is usable as text because `assets_unavailable` or
-`renderer_unavailable`. After arriving, only the renderer moves a client between `scene_ready` and
+`text_ready` means the scene is usable as text because `assets_unavailable`,
+`renderer_unavailable` or `presentation_refused`. A client that refuses its pack's presentation
+data ends at `presentation_refused`, and `refusal` names the refused field and why
+(`surfaces.decals.medium: SURFACE_DECAL_BUDGET_EXCEEDED: holds 2 of 3 marks`). After arriving, only the renderer moves a client between `scene_ready` and
 `text_ready`.
 
 ## Example
@@ -742,7 +744,7 @@ does not. Update the document for the change, then regenerate the table with
 | `packages/contracts/src/scene-protocol.ts` | `38699290ffd7bfacf49309513df4520e7601281b20c380a9b4b33b7e0598284d` |
 | `packages/contracts/src/scene-connection.ts` | `8cc378383f635b614dcb31c4eaff8638abc937578ecac7808d9fa79df4a30b49` |
 | `packages/contracts/src/scene-interactions.ts` | `15d4bb58c8347916087293a2e868decdbab34ce4335893067679df5aedf08603` |
-| `packages/contracts/src/scene-arrival.ts` | `d7a8b2ac7b624603d7f05813501bc530e5310384facf01a555372e87138eb83f` |
+| `packages/contracts/src/scene-arrival.ts` | `a765f17649a551b8a9ae7903272ce0ae9f2739445486fecda8f91b0c09594926` |
 | `packages/contracts/src/scene-surfaces.ts` | `3cf96e8e5140e245450476a2167125aba1cf13693037ee60b39f316bd29c2577` |
 | `packages/contracts/src/browser-protocol.ts` | `1b0a727b6cdc2f497e20d13f982ece62b5e6621f1643e7388449e56903fa089f` |
 | `packages/contracts/src/material.ts` | `2840d7a6d9b4f5b09fd55d6ca7f06f6a06fdbf78260e9cc825b69dd3dab3cab6` |

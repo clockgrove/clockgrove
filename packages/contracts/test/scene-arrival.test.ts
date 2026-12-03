@@ -46,6 +46,17 @@ it("preserves resumable arrival, terminal semantic fallback and authorized viewi
   };
   expect(decoded[7]).toEqual(textReady);
   expect(decoded[8]).toEqual({ ...textReady, reason: "renderer_unavailable" });
+  // A refused presentation names the field it refused; no other reason carries a refusal.
+  const refusal = "surfaces.decals.high: SURFACE_DECAL_BUDGET_EXCEEDED: holds 2 of 3 marks";
+  expect(decodeWorldBootState({ ...boots[7], reason: "presentation_refused", refusal })).toEqual({
+    ...textReady,
+    reason: "presentation_refused",
+    refusal,
+  });
+  expect(() => decodeWorldBootState({ ...boots[7], reason: "presentation_refused" })).toThrow(
+    "boot.refusal",
+  );
+  expect(() => decodeWorldBootState({ ...boots[7], refusal })).toThrow(ContractDecodeError);
   expect(() => decodeWorldBootState({ ...boots[7], terminal: false })).toThrow(ContractDecodeError);
   expect(() => decodeWorldBootState({ ...boots[7], projectionRevision: undefined })).toThrow(
     ContractDecodeError,
