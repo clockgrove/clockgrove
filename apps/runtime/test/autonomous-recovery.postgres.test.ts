@@ -25,7 +25,7 @@ describe("native committed alarm recovery", () => {
     210_000,
   );
   it.skipIf(!isNativeWorldOwnerChild())(
-    "advances after Resume without a client session or subsequent HTTP requests",
+    "advances after Resume without a client credential or subsequent HTTP requests",
     async () => {
       await withNativeWorldOwner(async (owner) => {
         await owner.reset();
@@ -48,7 +48,8 @@ describe("native committed alarm recovery", () => {
           });
           expect(response.status).toBe(200);
         }
-        await owner.sql("UPDATE clockgrove_auth.session SET \"expiresAt\"='1970-01-01'");
+        // No credential authenticates from here: every identity link is revoked.
+        await owner.sql("UPDATE clockgrove_management.identity_links SET revoked_at=now()");
         const next =
           BigInt(await owner.sql("SELECT simulation_time::text FROM clockgrove.partition_states")) +
           owner.world.behavior.policy.decisionIntervalMs;
@@ -59,7 +60,7 @@ describe("native committed alarm recovery", () => {
         );
         expect(
           await owner.sql(
-            'SELECT count(*)::text FROM clockgrove_auth.session WHERE "expiresAt" > now()',
+            "SELECT count(*)::text FROM clockgrove_management.identity_links WHERE revoked_at IS NULL",
           ),
         ).toBe("0");
       });

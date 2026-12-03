@@ -549,7 +549,7 @@ CREATE TABLE clockgrove_auth.verification (
 );
 
 CREATE TABLE clockgrove_management.identity_links (
-    environment text NOT NULL,
+    issuer text NOT NULL,
     subject text NOT NULL,
     external_identity_id text NOT NULL,
     principal_id text NOT NULL,
@@ -656,7 +656,7 @@ ALTER TABLE ONLY clockgrove_management.identity_links
     ADD CONSTRAINT identity_links_external_identity_id_key UNIQUE (external_identity_id);
 
 ALTER TABLE ONLY clockgrove_management.identity_links
-    ADD CONSTRAINT identity_links_pkey PRIMARY KEY (environment, subject);
+    ADD CONSTRAINT identity_links_pkey PRIMARY KEY (issuer, subject);
 
 ALTER TABLE ONLY clockgrove_management.principals
     ADD CONSTRAINT principals_pkey PRIMARY KEY (principal_id);
@@ -818,11 +818,11 @@ CREATE POLICY timeline_fork_writer ON clockgrove.timelines AS RESTRICTIVE FOR IN
 
 ALTER TABLE clockgrove_management.identity_links ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY identity_lookup ON clockgrove_management.identity_links FOR SELECT TO clockgrove_management_reader USING (((revoked_at IS NULL) AND (environment = current_setting('lookup.environment'::text, true)) AND ((subject = current_setting('lookup.subject'::text, true)) OR (external_identity_id = current_setting('lookup.identity'::text, true)))));
+CREATE POLICY identity_lookup ON clockgrove_management.identity_links FOR SELECT TO clockgrove_management_reader USING (((revoked_at IS NULL) AND (((issuer = current_setting('lookup.issuer'::text, true)) AND (subject = current_setting('lookup.subject'::text, true))) OR (external_identity_id = current_setting('lookup.identity'::text, true)))));
 
 CREATE POLICY principal_lookup ON clockgrove_management.principals FOR SELECT TO clockgrove_management_reader USING (((revoked_at IS NULL) AND ((principal_id = current_setting('app.principal_id'::text, true)) OR (EXISTS ( SELECT 1
    FROM clockgrove_management.identity_links link
-  WHERE ((link.principal_id = principals.principal_id) AND (link.environment = current_setting('lookup.environment'::text, true)) AND ((link.subject = current_setting('lookup.subject'::text, true)) OR (link.external_identity_id = current_setting('lookup.identity'::text, true)))))))));
+  WHERE ((link.principal_id = principals.principal_id) AND (((link.issuer = current_setting('lookup.issuer'::text, true)) AND (link.subject = current_setting('lookup.subject'::text, true))) OR (link.external_identity_id = current_setting('lookup.identity'::text, true)))))))));
 
 ALTER TABLE clockgrove_management.principals ENABLE ROW LEVEL SECURITY;
 

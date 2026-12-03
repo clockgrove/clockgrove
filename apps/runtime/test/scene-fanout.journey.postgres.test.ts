@@ -7,6 +7,8 @@ import {
   SCENE_PROTOCOL,
 } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { TEST_ISSUER } from "../local/test-issuer.js";
+import { fixtureIssuer } from "./living-hall-fixture.js";
 import { advanceCommand, provisionTestWorld, truthOf } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -40,13 +42,9 @@ it("fans one committed change out to every scene socket and measures it per turn
       inheritOutput: true,
       prepare: async (fixture) => {
         await truthOf(fixture)(
-          `INSERT INTO clockgrove_auth."user" (id,name,email,"emailVerified","createdAt","updatedAt")
-            SELECT 'load-subject-'||n,'Load '||n,'load'||n||'@example.test',true,now(),now() FROM generate_series(1,${PRINCIPALS}) n;
-          INSERT INTO clockgrove_auth.session (id,token,"userId","expiresAt","createdAt","updatedAt")
-            SELECT 'load-session-'||n,'load-token-'||n,'load-subject-'||n,now()+interval '1 hour',now(),now() FROM generate_series(1,${PRINCIPALS}) n;
-          INSERT INTO clockgrove_management.principals SELECT 'principal-load-'||n, NULL FROM generate_series(1,${PRINCIPALS}) n;
+          `INSERT INTO clockgrove_management.principals SELECT 'principal-load-'||n, NULL FROM generate_series(1,${PRINCIPALS}) n;
           INSERT INTO clockgrove_management.identity_links
-            SELECT 'local','load-subject-'||n,'identity-load-'||n,'principal-load-'||n,NULL FROM generate_series(1,${PRINCIPALS}) n;
+            SELECT '${TEST_ISSUER}','load-subject-'||n,'identity-load-'||n,'principal-load-'||n,NULL FROM generate_series(1,${PRINCIPALS}) n;
           INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id)
             SELECT DISTINCT tenant_id,'principal-load-'||n FROM clockgrove.world_memberships, generate_series(1,${PRINCIPALS}) n;
           INSERT INTO clockgrove.world_memberships
@@ -54,8 +52,7 @@ it("fans one committed change out to every scene socket and measures it per turn
             SELECT tenant_id,world_id,timeline_id,space_id,'principal-load-'||n,'membership-load-'||n,'persona-load-'||n,roles,
             ARRAY['runtime:world-observe'],privacy_ceiling,committed_at
             FROM clockgrove.world_memberships, generate_series(1,${PRINCIPALS}) n WHERE principal_id='principal-runtime';
-          UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe','runtime:world-command'] WHERE principal_id='principal-runtime';
-          UPDATE clockgrove_auth.session SET token='hall-inspect' WHERE token='local-reader-session'`,
+          UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe','runtime:world-command'] WHERE principal_id='principal-runtime'`,
         );
       },
     });
@@ -80,12 +77,11 @@ it("fans one committed change out to every scene socket and measures it per turn
 
     // Each socket resumes from nothing, then acknowledges every frame it applies, as the web does.
     const sockets: { socket: { close(): void }; frames: Frame[] }[] = [];
+    const issuer = await fixtureIssuer();
     for (let n = 1; n <= PRINCIPALS; n += 1) {
+      const token = await issuer.mint(`load-subject-${n}`, { expiresIn: 3600 });
       for (let k = 0; k < PER_PRINCIPAL; k += 1) {
-        const socket = new WebSocket(url, [
-          SCENE_PROTOCOL,
-          `${SCENE_CREDENTIAL_PREFIX}load-token-${n}`,
-        ]);
+        const socket = new WebSocket(url, [SCENE_PROTOCOL, `${SCENE_CREDENTIAL_PREFIX}${token}`]);
         const frames: Frame[] = [];
         socket.addEventListener("open", () =>
           socket.send(
@@ -146,15 +142,11 @@ it("fans one committed change out to every scene socket and measures it per turn
       ]);
 
       const committedAt = performance.now();
-      const { status, body } = await native.submit(
-        {
-          ...advanceCommand(world, "load-rain", 0n, BigInt(joined)),
-          type: "world.weather.set",
-          payload: { schemaVersion: 2, rainIntensity: 7000 },
-        },
-        {},
-        "hall-inspect",
-      );
+      const { status, body } = await native.submit({
+        ...advanceCommand(world, "load-rain", 0n, BigInt(joined)),
+        type: "world.weather.set",
+        payload: { schemaVersion: 2, rainIntensity: 7000 },
+      });
       expect(status, JSON.stringify(body)).toBe(200);
       const changed = await revision();
       await expect

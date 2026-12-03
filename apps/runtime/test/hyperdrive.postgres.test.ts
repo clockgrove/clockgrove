@@ -15,7 +15,7 @@ import {
   withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
-import { composeReferenceAuthentication } from "../src/better-auth-adapter.js";
+import { createTestIssuer } from "../local/test-issuer.js";
 import {
   composeRuntime,
   injectRuntimeComposition,
@@ -36,7 +36,7 @@ interface DatabaseFixture {
 }
 
 describe("Hyperdrive PostgreSQL adapter", () => {
-  it("composes fresh stored-session authentication and durable authority over isolated PostgreSQL", async () => {
+  it("composes trusted-issuer authentication and durable authority over isolated PostgreSQL", async () => {
     await withDisposableDatabase(async ({ tools, environment }: DatabaseFixture) => {
       await applyMigrations(tools, environment);
       const connection = (role: string) => connectionString(environment, "clockgrove", role);
@@ -62,16 +62,19 @@ describe("Hyperdrive PostgreSQL adapter", () => {
           "utf8",
         ),
       );
+      const issuer = await createTestIssuer();
+      await psql(
+        tools,
+        environment,
+        `UPDATE clockgrove_management.identity_links SET issuer = '${issuer.issuer}' WHERE subject = 'local-subject'`,
+      );
       injectRuntimeComposition(undefined);
-      const fixtureSecret = "local-reader-verification".repeat(2);
-      const fixtureCredential = ["local", "reader", "session"].join("-");
+      const fixtureCredential = await issuer.mint("local-subject", { expiresIn: 3600 });
       const env = {
         HYPERDRIVE: { connectionString: connection("clockgrove_runtime") },
-        AUTH_DATABASE_URL: connection("clockgrove_auth_verifier"),
         MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
         WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_world_reader"),
-        BETTER_AUTH_SECRET: fixtureSecret,
-        AUTH_ORIGIN: "https://auth.example.test",
+        TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
         PROVIDER_ENVIRONMENT: "local",
       } as RuntimeEnvironment;
       const dependencies = composeRuntime(env);
@@ -103,9 +106,9 @@ describe("Hyperdrive PostgreSQL adapter", () => {
             ? { name: "QueueMessageRefusedError", code: "inconsistent" }
             : { message: "runtime queue effect is unavailable in Wave 0" },
         );
-      const request = (overrides = {}) => {
+      const request = (overrides = {}, credential = fixtureCredential) => {
         const input = authenticationRequest(overrides);
-        input.headers.set("authorization", `Bearer ${fixtureCredential}`);
+        input.headers.set("authorization", `Bearer ${credential}`);
         input.headers.set("x-correlation-id", "correlation-runtime");
         return input;
       };
@@ -150,26 +153,19 @@ describe("Hyperdrive PostgreSQL adapter", () => {
           { env: environment, encoding: "utf8", timeout: 30_000 },
         ).stdout;
       let terminated = "";
-      const observedFailure = composeReferenceAuthentication(fixtureSecret, {
-        baseURL: env.AUTH_ORIGIN!,
-        environment: "local",
-        connectionString: env.AUTH_DATABASE_URL!,
-        resolveIdentity: async (environmentName, subject) => {
-          const identity = await withHyperdrivePostgreSqlClient(
-            env.MANAGEMENT_DATABASE_URL!,
-            (client) =>
-              new PostgreSqlManagementReaders(client, "local").resolveIdentity(
-                environmentName,
-                subject,
-              ),
-          );
-          terminated = terminate("usename = 'clockgrove_auth_verifier'");
-          return identity;
-        },
-      });
-      await expect(observedFailure.authenticate(fixtureCredential)).rejects.toThrow(
-        "authentication refused",
-      );
+      const query = HyperdrivePostgreSqlClient.prototype.query;
+      // The identity link read confirms: a termination after its COMMIT refuses the token.
+      const afterLinkCommit = vi
+        .spyOn(HyperdrivePostgreSqlClient.prototype, "query")
+        .mockImplementation(async function (this: HyperdrivePostgreSqlClient, text, values) {
+          const result = await query.call(this, text, values);
+          if (text === "COMMIT") terminated = terminate("usename = 'clockgrove_management_reader'");
+          return result;
+        });
+      await expect(
+        dependencies.authentication.provider.authenticate(fixtureCredential),
+      ).rejects.toMatchObject({ name: "TokenRefusedError", reason: "issuer-unavailable" });
+      afterLinkCommit.mockRestore();
       expect(terminated).toBe("t\n");
       // An operation-owned client that confirms, as authentication reads do, refuses the same
       // ordering after its last query. Over loopback TCP Node reads the server's termination
@@ -196,7 +192,6 @@ describe("Hyperdrive PostgreSQL adapter", () => {
         spaceId: authority.spaceId!,
       };
       // Composed authority reads confirm: the same termination after a World read's COMMIT refuses.
-      const query = HyperdrivePostgreSqlClient.prototype.query;
       const afterCommit = vi
         .spyOn(HyperdrivePostgreSqlClient.prototype, "query")
         .mockImplementation(async function (this: HyperdrivePostgreSqlClient, text, values) {
@@ -209,12 +204,19 @@ describe("Hyperdrive PostgreSQL adapter", () => {
       ).rejects.toThrow("authentication refused");
       afterCommit.mockRestore();
       expect(terminated).toBe("t\n");
-      const outage = new URL(env.AUTH_DATABASE_URL!);
       // An endpoint nothing listens on: a missing abstract socket, or loopback port 1.
-      if (outage.searchParams.has("host"))
-        outage.searchParams.set("host", "\0clockgrove-nonexistent-owned-test-socket");
-      else outage.port = "1";
-      const unavailable = composeRuntime({ ...env, AUTH_DATABASE_URL: outage.toString() });
+      const outage = (role: string) => {
+        const url = new URL(connection(role));
+        if (url.searchParams.has("host"))
+          url.searchParams.set("host", "\0clockgrove-nonexistent-owned-test-socket");
+        else url.port = "1";
+        return url.toString();
+      };
+      const unavailable = composeRuntime({
+        ...env,
+        MANAGEMENT_DATABASE_URL: outage("clockgrove_management_reader"),
+        WORLD_AUTHORIZATION_DATABASE_URL: outage("clockgrove_world_reader"),
+      });
       expect(
         (
           await new RuntimeWorker(
@@ -229,16 +231,19 @@ describe("Hyperdrive PostgreSQL adapter", () => {
         "UPDATE clockgrove_management.workspace_memberships SET revoked_at = now()",
       );
       expect((await authenticator.authenticate(request())).workspaceMembershipId).toBeUndefined();
+      const expired = await issuer.mint("local-subject", {
+        issuedAt: Math.floor(Date.now() / 1000) - 3600,
+        expiresIn: 3599,
+      });
+      // The same issuer URL and subject, signed by a key the world does not trust.
+      const forged = await (await createTestIssuer()).mint("local-subject", { expiresIn: 3600 });
       // Each revocation, expiry or malformed authority refuses: 401 for authentication, 403 (a new
       // command each, since an exact retry would return the stored outcome) for world authority.
-      for (const [sql, status, commandId] of [
+      for (const [sql, status, commandId, credential] of [
         ["UPDATE clockgrove_management.principals SET revoked_at = now()", 401],
+        ["UPDATE clockgrove_management.principals SET revoked_at = NULL", 401, undefined, expired],
         [
-          `UPDATE clockgrove_management.principals SET revoked_at = NULL; UPDATE clockgrove_auth.session SET "expiresAt" = now() - interval '1 second'`,
-          401,
-        ],
-        [
-          `UPDATE clockgrove_auth.session SET "expiresAt" = now() + interval '1 hour'; UPDATE clockgrove.world_memberships SET roles = ARRAY['duplicate', 'duplicate']`,
+          "UPDATE clockgrove.world_memberships SET roles = ARRAY['duplicate', 'duplicate']",
           403,
           "command-duplicate-roles",
         ],
@@ -259,22 +264,26 @@ describe("Hyperdrive PostgreSQL adapter", () => {
         ],
         ["UPDATE clockgrove_management.identity_links SET revoked_at = now()", 401],
         [
-          "UPDATE clockgrove_management.identity_links SET revoked_at = NULL, environment = 'staging'",
+          "UPDATE clockgrove_management.identity_links SET revoked_at = NULL, issuer = 'https://other.issuer.test'",
           401,
         ],
         [
-          "UPDATE clockgrove_management.identity_links SET environment = 'local'; DELETE FROM clockgrove_auth.session",
+          `UPDATE clockgrove_management.identity_links SET issuer = '${issuer.issuer}'`,
           401,
+          undefined,
+          forged,
         ],
       ] as const) {
         await psql(tools, environment, sql);
         expect(
-          (await worker.fetch(request(commandId === undefined ? {} : { commandId }))).status,
+          (await worker.fetch(request(commandId === undefined ? {} : { commandId }, credential)))
+            .status,
         ).toBe(status);
       }
       for (const invalid of [
-        { AUTH_ORIGIN: "http://auth.example.test" },
-        { AUTH_DATABASE_URL: connection("clockgrove_runtime") },
+        { TRUSTED_ISSUERS: "" },
+        { TRUSTED_ISSUERS: "not JSON" },
+        { WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_runtime") },
         { MANAGEMENT_DATABASE_URL: "" },
         {
           MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader").replace(
@@ -282,8 +291,7 @@ describe("Hyperdrive PostgreSQL adapter", () => {
             "/other?",
           ),
         },
-        { AUTH_DATABASE_URL: `${env.AUTH_DATABASE_URL}&user=clockgrove_migrator` },
-        { BETTER_AUTH_SECRET: "" },
+        { MANAGEMENT_DATABASE_URL: `${env.MANAGEMENT_DATABASE_URL}&user=clockgrove_migrator` },
       ]) {
         const config = composeRuntime({ ...env, ...invalid });
         const denied = new RuntimeWorker(
@@ -295,18 +303,20 @@ describe("Hyperdrive PostgreSQL adapter", () => {
       await withHyperdrivePostgreSqlClient(
         connection("clockgrove_management_reader"),
         async (client) => {
-          const reader = new PostgreSqlManagementReaders(client, "local");
-          expect(await reader.resolveIdentity("staging", "local-subject")).toBeUndefined();
-          expect(await reader.resolveIdentity("local", "unmapped-subject")).toBeUndefined();
+          const reader = new PostgreSqlManagementReaders(client);
+          expect(
+            await reader.resolveIdentity("https://other.issuer.test", "local-subject"),
+          ).toBeUndefined();
+          expect(await reader.resolveIdentity(issuer.issuer, "unmapped-subject")).toBeUndefined();
           expect(
             await reader.resolvePrincipal({
               externalIdentityId: decodeOpaqueId("unknown", "ExternalIdentityId"),
             }),
           ).toBeUndefined();
           const cleared = await client.query(
-            "SELECT nullif(current_setting('lookup.environment', true), '') AS environment",
+            "SELECT nullif(current_setting('lookup.issuer', true), '') AS issuer",
           );
-          expect(cleared.rows).toEqual([{ environment: null }]);
+          expect(cleared.rows).toEqual([{ issuer: null }]);
           await expect(
             client.query(
               "INSERT INTO clockgrove.tenant_principals VALUES ('tenant-runtime', 'unauthorized')",

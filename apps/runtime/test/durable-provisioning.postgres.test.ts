@@ -465,7 +465,7 @@ describe("native durable world birth", () => {
         });
         expect(await owner.submit(command, {}, "invalid-session")).toEqual({
           status: 401,
-          body: { error: "authentication_refused" },
+          body: { error: "authentication_refused", reason: "malformed-token" },
         });
         expect(await owner.submit(command, {}, "outsider-session-token")).toEqual({
           status: 403,

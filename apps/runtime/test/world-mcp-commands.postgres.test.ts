@@ -11,7 +11,7 @@ import { TrustedRuntimeRequestAuthenticator } from "../src/trusted-composition.j
 import { RuntimeWorker } from "../src/worker.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { handleWorldMcpRequest } from "../src/world-mcp-server.js";
-import { sessionStoreAuthentication } from "./living-hall-fixture.js";
+import { issuerAuthentication } from "./living-hall-fixture.js";
 import { advanceCommand, withClient } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -33,7 +33,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         "UPDATE clockgrove.world_memberships SET persona_id='persona-mcp', grants=array_append(grants,'runtime:world-observe')",
       );
       const environment = native.fixture.environment;
-      const authentication = sessionStoreAuthentication(environment);
+      const authentication = issuerAuthentication(environment);
       const authenticator = new TrustedRuntimeRequestAuthenticator({
         ...authentication,
         workspace: { resolveWorkspace: async () => undefined },
@@ -100,7 +100,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       );
       await client.connect(
         new StreamableHTTPClientTransport(new URL("https://world-mcp.internal/mcp"), {
-          authProvider: { token: async () => credential },
+          authProvider: { token: () => native.token(credential) },
           fetch: (url, init) => handleWorldMcpRequest(application, new Request(url, init)),
         }),
       );

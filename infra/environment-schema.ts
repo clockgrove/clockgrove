@@ -53,6 +53,18 @@ export const environmentSchema = z
       origin: safe.pipe(z.url({ protocol: /^https$/ })),
       providerEnvironment: z.enum(environments),
       transport: z.literal("direct-postgresql"),
+      /** The token issuers the world trusts (issue 669); a shared key's value is a secret. */
+      trustedIssuers: z.array(
+        z.strictObject({
+          kind: z.enum(["oidc", "shared-key"]),
+          issuer: safe.pipe(z.url({ protocol: /^https$/ })),
+          audience: safe,
+        }),
+      )
+        // The runtime refuses a list naming one issuer twice, and then trusts no issuer at all.
+        .refine((list) => new Set(list.map(({ issuer }) => issuer)).size === list.length, {
+          message: "each trusted issuer is named once",
+        }),
     }),
     domains: z.strictObject({ runtime: domain, dnsTarget: domain }),
     // The Cloudflare plan of the zone serving `domains`: it decides which rate-limiting rule the

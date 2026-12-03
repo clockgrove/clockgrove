@@ -33,6 +33,7 @@ import {
   resolveInboundSourceIdentity,
   runtimeLogRecord,
   safeMcpNetworkRefusal,
+  TokenRefusedError,
   WORLD_INGEST_GRANT,
   type WorldCommandResult,
   WorldContinuationPendingError,
@@ -617,7 +618,7 @@ export class RuntimeWorker {
         );
       } catch (error) {
         if (error instanceof AuthenticationRefusedError)
-          return jsonResponse({ error: "authentication_refused" }, 401);
+          return jsonResponse(authenticationRefusalBody(error), 401);
         if (error instanceof AuthorizationRefusedError)
           return jsonResponse({ error: "authorization_refused" }, 403);
         // Closed refusal codes only; no request body, provider text or exception enters logs.
@@ -864,7 +865,7 @@ export class RuntimeWorker {
       return await this.bindings.sceneConnection(scope, context, interest);
     } catch (error) {
       if (error instanceof AuthenticationRefusedError)
-        return jsonResponse({ error: "authentication_refused" }, 401);
+        return jsonResponse(authenticationRefusalBody(error), 401);
       if (error instanceof AuthorizationRefusedError)
         return jsonResponse({ error: "authorization_refused" }, 403);
       if (error instanceof ContractDecodeError)
@@ -975,7 +976,7 @@ export class RuntimeWorker {
       }
       if (error instanceof AuthenticationRefusedError) {
         note.authorization = "unauthenticated";
-        return refusal(note, "authentication_refused", 401);
+        return authenticationRefusal(note, error);
       }
       if (error instanceof AuthorizationRefusedError) {
         note.authorization = "denied";
@@ -1254,7 +1255,7 @@ export class RuntimeWorker {
     } catch (error) {
       if (error instanceof AuthenticationRefusedError) {
         note.authorization = "unauthenticated";
-        return refusal(note, "authentication_refused", 401);
+        return authenticationRefusal(note, error);
       }
       if (error instanceof AuthorizationRefusedError) {
         note.authorization = "denied";
@@ -1744,7 +1745,7 @@ export class RuntimeWorker {
   private observationRefusal(note: RequestNote, error: unknown): Response {
     if (error instanceof AuthenticationRefusedError) {
       note.authorization = "unauthenticated";
-      return refusal(note, "authentication_refused", 401);
+      return authenticationRefusal(note, error);
     }
     if (error instanceof AuthorizationRefusedError) {
       note.authorization = "denied";
@@ -2289,7 +2290,7 @@ export class RuntimeWorker {
         return route.tooLarge?.() ?? refusal(note, route.invalid, 413);
       if (error instanceof AuthenticationRefusedError) {
         note.authorization = "unauthenticated";
-        return refusal(note, "authentication_refused", 401);
+        return authenticationRefusal(note, error);
       }
       if (error instanceof AuthorizationRefusedError) {
         note.authorization = "denied";
@@ -2388,6 +2389,24 @@ function jsonResponse(
     status,
     headers: { "content-type": "application/json", ...headers },
   });
+}
+
+/**
+ * An authentication refusal. A refused token names its reason (`token-expired`, `wrong-audience`,
+ * `unsigned-token`, `unknown-issuer`...) so a client can tell a stale token from a foreign one.
+ */
+function authenticationRefusalBody(error: unknown): {
+  error: "authentication_refused";
+  reason?: string;
+} {
+  return error instanceof TokenRefusedError
+    ? { error: "authentication_refused", reason: error.reason }
+    : { error: "authentication_refused" };
+}
+
+function authenticationRefusal(note: RequestNote, error: unknown): Response {
+  note.code = "authentication_refused";
+  return jsonResponse(authenticationRefusalBody(error), 401);
 }
 
 /** A refusal answered with its stable code. */

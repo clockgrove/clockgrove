@@ -35,7 +35,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         const response = await fetch(new URL("/actor-agent", await owner.origin()), {
           method: "POST",
           headers: {
-            authorization: `Bearer ${["local", "reader", "session"].join("-")}`,
+            authorization: `Bearer ${await owner.token()}`,
             "content-type": "application/json",
           },
           body: JSON.stringify({

@@ -57,7 +57,7 @@ describe("authenticated native physical owner", () => {
         expect(await owner.durable()).toBe(unready);
         expect(await owner.submit(first, {}, "invalid-session")).toEqual({
           status: 401,
-          body: { error: "authentication_refused" },
+          body: { error: "authentication_refused", reason: "malformed-token" },
         });
         expect(await owner.submit(first, {}, "")).toEqual({
           status: 401,
@@ -83,7 +83,7 @@ describe("authenticated native physical owner", () => {
         });
         expect(await owner.submit(first, {}, "invalid-session")).toEqual({
           status: 401,
-          body: { error: "authentication_refused" },
+          body: { error: "authentication_refused", reason: "malformed-token" },
         });
         expect(await owner.durable()).toBe(unready);
 

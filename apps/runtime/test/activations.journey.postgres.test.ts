@@ -29,9 +29,7 @@ it.skipIf(isNativeWorldOwnerChild())(
         await truthOf(fixture)(
           `UPDATE clockgrove.world_memberships
             SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe', 'runtime:world-command'])),
-                privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation"]}';
-          -- The sessions outlive the test clock's advance to the next UTC midnight.
-          UPDATE clockgrove_auth.session SET "expiresAt" = "expiresAt" + interval '1 day'`,
+                privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation"]}'`,
         );
       },
     });

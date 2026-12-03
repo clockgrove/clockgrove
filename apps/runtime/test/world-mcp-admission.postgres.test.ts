@@ -2,8 +2,9 @@ import { WorldMcpAdmission } from "@clockgrove/application";
 import { PostgreSqlWorldMcpAdmission } from "@clockgrove/persistence";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
+import { TEST_ISSUER } from "../local/test-issuer.js";
 import { handleAdmittedWorldMcpRequest } from "../src/world-mcp-admission.js";
-import { sessionStoreAuthentication } from "./living-hall-fixture.js";
+import { fixtureIssuer, issuerAuthentication } from "./living-hall-fixture.js";
 import { withClient } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -22,8 +23,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
   async () => {
     await withNativeWorldOwner(async (owner) => {
       const environment = owner.fixture.environment;
-      const memberCredential = "local-reader-session";
-      const authenticate = sessionStoreAuthentication(environment);
+      const authenticate = issuerAuthentication(environment);
+      // A second identity of the same principal: its own token, sharing the principal's budget.
+      const secondCredential = await (await fixtureIssuer()).mint("second-subject", {
+        expiresIn: 3600,
+      });
       let applicationCalls = 0;
       const application = {
         async fetch(request: Request) {
@@ -50,12 +54,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
           }),
           request,
         );
-      const raw = (body: string, credential = memberCredential) =>
+      const raw = async (body: string, credential = "local-reader-session") =>
         exchange(
           new Request("https://world-mcp.internal/mcp", {
             method: "POST",
             headers: {
-              authorization: `Bearer ${credential}`,
+              authorization: `Bearer ${await owner.token(credential)}`,
               "content-type": "application/json",
               accept: "application/json, text/event-stream",
               "mcp-protocol-version": "2026-07-28",
@@ -92,7 +96,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         "INSERT INTO clockgrove.world_mcp_budgets VALUES ('principal-runtime', date_trunc('minute',clock_timestamp()) + interval '1 hour', 0, 0)",
       );
       await owner.sql(
-        "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe'); INSERT INTO clockgrove_auth.session (id, token, \"userId\", \"expiresAt\", \"createdAt\", \"updatedAt\") VALUES ('second-session', 'second-credential', 'local-subject', now()+interval '1 hour', now(), now())",
+        `UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe'); INSERT INTO clockgrove_management.identity_links VALUES ('${TEST_ISSUER}', 'second-subject', 'identity-runtime-second', 'principal-runtime', NULL)`,
       );
       const client = new Client(
         { name: "admission-fixture", version: "1.0.0" },
@@ -101,7 +105,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       try {
         await client.connect(
           new StreamableHTTPClientTransport(new URL("https://world-mcp.internal/mcp"), {
-            authProvider: { token: async () => memberCredential },
+            authProvider: { token: () => owner.token() },
             fetch: (url, init) => exchange(new Request(url, init)),
           }),
         );
@@ -119,14 +123,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await client.close();
       }
       await reset();
-      expect((await raw(catalog, "second-credential")).status).toBe(200);
+      expect((await raw(catalog, secondCredential)).status).toBe(200);
       expect(await counters()).toBe("1|2");
       await pin();
       await owner.sql(
         "UPDATE clockgrove.world_mcp_budgets SET calls=59, work_units=118 WHERE principal_id='principal-runtime'",
       );
       expect(
-        (await Promise.all([raw(catalog), raw(catalog, "second-credential")]))
+        (await Promise.all([raw(catalog), raw(catalog, secondCredential)]))
           .map((response) => response.status)
           .sort(),
       ).toEqual([200, 429]);
@@ -177,7 +181,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           await exchange(
             new Request("https://world-mcp.internal/mcp", {
               method: "POST",
-              headers: { authorization: `Bearer ${memberCredential}` },
+              headers: { authorization: `Bearer ${await owner.token()}` },
               body: exhaustedBody,
               duplex: "half",
             } as RequestInit & { duplex: "half" }),
@@ -198,14 +202,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
       await owner.sql(
         "UPDATE clockgrove.world_mcp_budgets SET work_units=239 WHERE principal_id='principal-runtime'",
       );
-      expect((await raw(catalog, "second-credential")).status).toBe(429);
+      expect((await raw(catalog, secondCredential)).status).toBe(429);
       expect(await counters()).toBe("4|240");
       await reset();
       expect((await raw(catalog)).status).toBe(200);
       expect(await counters()).toBe("1|2");
       await pin();
-      await owner.sql("DELETE FROM clockgrove_auth.session WHERE token='second-credential'");
-      expect((await raw(catalog, "second-credential")).status).toBe(401);
+      await owner.sql(
+        "UPDATE clockgrove_management.identity_links SET revoked_at=now() WHERE subject='second-subject'",
+      );
+      expect((await raw(catalog, secondCredential)).status).toBe(401);
       expect(await counters()).toBe("1|2");
       await expect(
         withClient(environment, (connection) =>

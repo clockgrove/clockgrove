@@ -46,7 +46,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const agent = async (fields: object) => {
         const response = await fetch(new URL("/actor-agent", await owner.origin()), {
           method: "POST",
-          headers: { authorization: `Bearer ${MEMBER}`, "x-correlation-id": "native-turns" },
+          headers: {
+            authorization: `Bearer ${await owner.token(MEMBER)}`,
+            "x-correlation-id": "native-turns",
+          },
           body: JSON.stringify({
             version: 1,
             ...owner.scope,
@@ -79,7 +82,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             method: "POST",
             headers: {
               accept: "application/x-ndjson",
-              authorization: `Bearer ${MEMBER}`,
+              authorization: `Bearer ${await owner.token(MEMBER)}`,
               "content-type": "application/json",
             },
             body: JSON.stringify({

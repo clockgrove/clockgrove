@@ -42,14 +42,10 @@ it("issues PKCE OAuth and member keys with fresh mapped authority and immediate 
         "clockgrove",
         "clockgrove_mcp_auth_writer",
       ),
-      resolveIdentity: (environment, subject) =>
+      resolveIdentity: (issuer, subject) =>
         withClient(
           fixture.environment,
-          (client) =>
-            new PostgreSqlManagementReaders(client, environment).resolveIdentity(
-              environment,
-              subject,
-            ),
+          (client) => new PostgreSqlManagementReaders(client).resolveIdentity(issuer, subject),
           "clockgrove",
           "clockgrove_management_reader",
         ),

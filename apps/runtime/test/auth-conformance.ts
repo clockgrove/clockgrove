@@ -61,6 +61,8 @@ export function authenticationConformance(
       const context = await f.authority.authenticator.authenticate(
         authenticationRequest({}, credential),
       );
+      // A second identity link of its own (one link per external identity), same person.
+      expect(context.externalIdentityId).not.toBe("identity-runtime");
       expect(context.principalId).toBe("principal-runtime");
       expect(context.worldMembershipId).toBe("world-membership");
     });

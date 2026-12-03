@@ -70,6 +70,7 @@
   "authentication": {
     "origin": "https://ci.runtime.example.org",
     "providerEnvironment": "ci",
-    "transport": "direct-postgresql"
+    "transport": "direct-postgresql",
+    "trustedIssuers": []
   }
 }

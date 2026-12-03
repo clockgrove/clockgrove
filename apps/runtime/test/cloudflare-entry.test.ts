@@ -1,36 +1,36 @@
 import { InMemoryRuntimeLogger } from "@clockgrove/application";
 import { expect, it } from "vitest";
-import {
-  composeReferenceAuthentication,
-  type ReferenceAuthenticationConfiguration,
-  refusingAuthenticationProvider,
-} from "../src/better-auth-adapter.js";
+import { createTestIssuer } from "../local/test-issuer.js";
 import * as native from "../src/cloudflare-entry.js";
+import { composeTrustedIssuers, refusingAuthenticationProvider } from "../src/trusted-issuers.js";
 import { authenticationFixture } from "./auth-fixture.js";
 
-const config: ReferenceAuthenticationConfiguration = {
-  baseURL: "https://auth.example.test",
-  environment: "staging",
-  connectionString: "postgres://localhost/auth",
-  resolveIdentity: async () => undefined,
-};
-const fixtureSecret = "configuration".repeat(4);
-
-it("refuses authentication for a missing or weak secret or malformed configuration", () => {
-  expect(composeReferenceAuthentication(fixtureSecret, config)).not.toBe(
-    refusingAuthenticationProvider,
-  );
-  for (const [authSecret, invalid] of [
-    [undefined, config],
-    [" ".repeat(32), config],
-    [fixtureSecret, undefined],
-    [fixtureSecret, { ...config, baseURL: "http://auth.example.test" }],
-    [fixtureSecret, { ...config, baseURL: "https://auth.example.test/path" }],
-    [fixtureSecret, { ...config, connectionString: "https://database.example.test" }],
+it("trusts no issuer unless every trusted issuer setting is valid", async () => {
+  const test = (await createTestIssuer()).setting;
+  const links = async () => undefined;
+  const key = "k".repeat(43);
+  const shared = { kind: "shared-key", issuer: "https://game.example.test", audience: "world" };
+  const settings = (list: unknown, keys?: unknown, environment = "ci") => ({
+    TRUSTED_ISSUERS: JSON.stringify(list),
+    ...(keys === undefined ? {} : { TRUSTED_ISSUER_KEYS: JSON.stringify(keys) }),
+    PROVIDER_ENVIRONMENT: environment,
+  });
+  expect(composeTrustedIssuers(settings([test]), links)).not.toBe(refusingAuthenticationProvider);
+  expect(
+    composeTrustedIssuers(settings([shared], { [shared.issuer]: key }, "production"), links),
+  ).not.toBe(refusingAuthenticationProvider);
+  for (const [env, identityLinks] of [
+    [{}, links],
+    [settings([test]), undefined],
+    [settings([test], undefined, "production"), links],
+    [settings([{ kind: "oidc", issuer: "http://idp.example.test", audience: "world" }]), links],
+    [settings([shared]), links],
+    [settings([shared], { [shared.issuer]: "too-short" }), links],
+    [settings([test, test]), links],
+    [settings([{ ...test, kind: "none" }]), links],
+    [{ TRUSTED_ISSUERS: "{", PROVIDER_ENVIRONMENT: "ci" }, links],
   ] as const)
-    expect(composeReferenceAuthentication(authSecret, invalid)).toBe(
-      refusingAuthenticationProvider,
-    );
+    expect(composeTrustedIssuers(env, identityLinks)).toBe(refusingAuthenticationProvider);
 });
 
 it("never lets an injected test provider bypass the configured authentication", () => {

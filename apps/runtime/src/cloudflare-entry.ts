@@ -93,9 +93,7 @@ import {
   rankedEntities,
 } from "./actor-model.js";
 import {
-  composeReferenceAuthentication,
   composeWorldMcpAuthentication,
-  type ReferenceAuthenticationConfiguration,
   type WorldMcpAuthentication,
   type WorldMcpAuthenticationConfiguration,
 } from "./better-auth-adapter.js";
@@ -170,6 +168,11 @@ import {
   type RuntimeAuthenticationDependencies,
   TrustedRuntimeRequestAuthenticator,
 } from "./trusted-composition.js";
+import {
+  composeTrustedIssuers,
+  type IdentityLinkResolver,
+  refusingAuthenticationProvider,
+} from "./trusted-issuers.js";
 import type { RuntimeScope } from "./types.js";
 import { PostgreSqlUsageInspector } from "./usage.js";
 import { sweepUsageWebhooks } from "./usage-webhooks.js";
@@ -1096,6 +1099,10 @@ export interface RuntimeEnvironment {
   readonly WORLD_AUTHORIZATION_DATABASE_URL?: string;
   readonly AUTH_ORIGIN?: string;
   readonly PROVIDER_ENVIRONMENT?: string;
+  /** The token issuers this world trusts (issue 669): a JSON list of trusted issuer settings. */
+  readonly TRUSTED_ISSUERS?: string;
+  /** Optional secret: a JSON object mapping each shared-key issuer to its base64url key. */
+  readonly TRUSTED_ISSUER_KEYS?: string;
   readonly HYPERDRIVE?: HyperdriveBinding;
   readonly METRICS?: AnalyticsEngineDataset;
   /** `resources.buckets.artifacts` of the environment; without it, spilling artifacts fail closed. */
@@ -1211,6 +1218,7 @@ export const runtimeBindingManifest = {
   variables: [
     "AUTH_ORIGIN",
     "PROVIDER_ENVIRONMENT",
+    "TRUSTED_ISSUERS",
     "WORLD_REACTIONS_QUEUE_NAME",
     "COGNITIVE_INDEXING_QUEUE_NAME",
     "EXTERNAL_EFFECTS_QUEUE_NAME",
@@ -1252,7 +1260,8 @@ export type RuntimeCompositionFunction = (env: RuntimeEnvironment) => Omit<
   "journal" | "canonical" | "logger"
 > &
   Partial<Pick<RuntimeComposition, "journal" | "canonical" | "logger">> & {
-    readonly referenceAuthentication?: ReferenceAuthenticationConfiguration;
+    /** Maps a verified (issuer, subject) to its identity link; absent, every token is refused. */
+    readonly identityLinks?: IdentityLinkResolver;
     readonly worldMcpAuthenticationConfiguration?: WorldMcpAuthenticationConfiguration;
   };
 let composition: RuntimeCompositionFunction | undefined;
@@ -1289,10 +1298,7 @@ export function composeRuntime(env: RuntimeEnvironment): RuntimeComposition {
     logger: composedLogger(supplied, env),
     authentication: {
       ...supplied.authentication,
-      provider: composeReferenceAuthentication(
-        env.BETTER_AUTH_SECRET,
-        supplied.referenceAuthentication,
-      ),
+      provider: composeTrustedIssuers(env, supplied.identityLinks),
     },
   };
   let worldMcpAuthentication: WorldMcpAuthentication | undefined;
@@ -1608,10 +1614,10 @@ function defaultRuntimeComposition(
 ): ReturnType<RuntimeCompositionFunction> {
   const management = <T>(operation: (reader: PostgreSqlManagementReaders) => Promise<T>) =>
     authenticationRead(env.MANAGEMENT_DATABASE_URL, "clockgrove_management_reader", (client) =>
-      operation(new PostgreSqlManagementReaders(client, env.PROVIDER_ENVIRONMENT ?? "")),
+      operation(new PostgreSqlManagementReaders(client)),
     );
   const authentication: RuntimeAuthenticationDependencies = {
-    provider: composeReferenceAuthentication(undefined, undefined),
+    provider: refusingAuthenticationProvider,
     mapping: {
       resolvePrincipal: (identity) => management((reader) => reader.resolvePrincipal(identity)),
     },
@@ -1633,80 +1639,69 @@ function defaultRuntimeComposition(
       correlationId: decodeOpaqueId(crypto.randomUUID(), "CorrelationId"),
     }),
   };
-  let referenceAuthentication: ReferenceAuthenticationConfiguration | undefined;
+  let identityLinks: IdentityLinkResolver | undefined;
   try {
-    const origin = new URL(env.AUTH_ORIGIN ?? "");
     assertReaderConnection(env.HYPERDRIVE?.connectionString, "clockgrove_runtime");
     for (const [connection, role] of [
-      [env.AUTH_DATABASE_URL, "clockgrove_auth_verifier"],
       [env.MANAGEMENT_DATABASE_URL, "clockgrove_management_reader"],
       [env.WORLD_AUTHORIZATION_DATABASE_URL, "clockgrove_world_reader"],
     ])
       assertReaderConnection(connection, role!);
     if (
-      origin.protocol !== "https:" ||
-      origin.origin !== env.AUTH_ORIGIN ||
       !["local", "ci", "development", "staging", "production"].includes(
         env.PROVIDER_ENVIRONMENT ?? "",
       )
     )
       throw new Error("invalid authentication configuration");
-    const authStorage = new URL(env.AUTH_DATABASE_URL!);
-    for (const connection of [
-      env.MANAGEMENT_DATABASE_URL!,
-      env.WORLD_AUTHORIZATION_DATABASE_URL!,
-    ]) {
-      const readerStorage = new URL(connection);
-      if (
-        readerStorage.hostname !== authStorage.hostname ||
-        readerStorage.port !== authStorage.port ||
-        readerStorage.pathname !== authStorage.pathname ||
-        readerStorage.searchParams.get("host") !== authStorage.searchParams.get("host")
-      )
-        throw new Error("mismatched authority storage");
-    }
-    if (new URL(env.HYPERDRIVE!.connectionString).pathname !== authStorage.pathname)
+    const managementStorage = new URL(env.MANAGEMENT_DATABASE_URL!);
+    const worldStorage = new URL(env.WORLD_AUTHORIZATION_DATABASE_URL!);
+    if (
+      worldStorage.hostname !== managementStorage.hostname ||
+      worldStorage.port !== managementStorage.port ||
+      worldStorage.pathname !== managementStorage.pathname ||
+      worldStorage.searchParams.get("host") !== managementStorage.searchParams.get("host")
+    )
+      throw new Error("mismatched authority storage");
+    if (new URL(env.HYPERDRIVE!.connectionString).pathname !== managementStorage.pathname)
       throw new Error("mismatched canonical database");
     if (!["local", "ci"].includes(env.PROVIDER_ENVIRONMENT!)) {
-      for (const connection of [
-        env.AUTH_DATABASE_URL!,
-        env.MANAGEMENT_DATABASE_URL!,
-        env.WORLD_AUTHORIZATION_DATABASE_URL!,
-      ])
+      for (const connection of [managementStorage, worldStorage])
         if (
-          new URL(connection).searchParams.get("sslmode") !== "verify-full" ||
-          new URL(connection).searchParams.has("host")
+          connection.searchParams.get("sslmode") !== "verify-full" ||
+          connection.searchParams.has("host")
         )
           throw new Error("invalid direct PostgreSQL transport");
     }
-    referenceAuthentication = {
-      baseURL: env.AUTH_ORIGIN!,
-      environment: env.PROVIDER_ENVIRONMENT!,
-      connectionString: env.AUTH_DATABASE_URL!,
-      resolveIdentity: (environment, subject) =>
-        management((reader) => reader.resolveIdentity(environment, subject)),
-    };
+    identityLinks = (issuer, subject) =>
+      management((reader) => reader.resolveIdentity(issuer, subject));
   } catch {
-    /* Missing/invalid configuration selects the refusing provider. */
+    /* Missing/invalid configuration leaves no identity links: every token is refused. */
   }
   let worldMcpAuthenticationConfiguration: WorldMcpAuthenticationConfiguration | undefined;
-  if (referenceAuthentication !== undefined && env.MCP_AUTH_DATABASE_URL !== undefined) {
+  if (identityLinks !== undefined && env.MCP_AUTH_DATABASE_URL !== undefined) {
     try {
+      // Until Better Auth leaves (issue 669, part 3), the world MCP server's OAuth users are
+      // linked under the deployment's environment name as their issuer.
+      const origin = new URL(env.AUTH_ORIGIN ?? "");
       const writer = new URL(env.MCP_AUTH_DATABASE_URL);
-      const verifier = new URL(referenceAuthentication.connectionString);
+      const management = new URL(env.MANAGEMENT_DATABASE_URL!);
       if (
-        writer.hostname !== verifier.hostname ||
-        writer.port !== verifier.port ||
-        writer.pathname !== verifier.pathname ||
-        writer.searchParams.get("host") !== verifier.searchParams.get("host") ||
-        (!["local", "ci"].includes(referenceAuthentication.environment) &&
+        origin.protocol !== "https:" ||
+        origin.origin !== env.AUTH_ORIGIN ||
+        writer.hostname !== management.hostname ||
+        writer.port !== management.port ||
+        writer.pathname !== management.pathname ||
+        writer.searchParams.get("host") !== management.searchParams.get("host") ||
+        (!["local", "ci"].includes(env.PROVIDER_ENVIRONMENT!) &&
           (writer.searchParams.get("sslmode") !== "verify-full" || writer.searchParams.has("host")))
       )
         throw new Error("mismatched credential storage");
       worldMcpAuthenticationConfiguration = {
-        ...referenceAuthentication,
+        baseURL: env.AUTH_ORIGIN!,
+        environment: env.PROVIDER_ENVIRONMENT!,
         connectionString: env.MCP_AUTH_DATABASE_URL,
-        resourceURL: `${referenceAuthentication.baseURL}/mcp`,
+        resourceURL: `${env.AUTH_ORIGIN}/mcp`,
+        resolveIdentity: identityLinks,
       };
     } catch {
       /* Invalid optional credential storage leaves MCP unavailable. */
@@ -1715,7 +1710,7 @@ function defaultRuntimeComposition(
   return {
     authentication,
     consumers: worldReactionConsumers(env),
-    ...(referenceAuthentication === undefined ? {} : { referenceAuthentication }),
+    ...(identityLinks === undefined ? {} : { identityLinks }),
     ...(worldMcpAuthenticationConfiguration === undefined
       ? {}
       : { worldMcpAuthenticationConfiguration }),

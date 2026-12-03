@@ -26,6 +26,7 @@ import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { seedProvisioningBirth } from "../src/workflows.js";
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
 import { readScenario, runScenario } from "./scenario.js";
+import { createTestIssuer } from "./test-issuer.js";
 
 const require = createRequire(import.meta.url);
 const wranglerPackage = require.resolve("wrangler/package.json");
@@ -144,12 +145,11 @@ export async function localWorldBirth(source: PackSource) {
 
 const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
 
-/** The identity, session and memberships of one local principal, as SQL. */
+/** The identity link and memberships of one local principal, as SQL. */
 function principalRows(
   name: string,
   principalId: string,
-  credential: string,
-  sessionMs: number,
+  issuer: string,
   scope: { readonly tenantId: string; readonly worldId: string; readonly timelineId: string },
   spaces: readonly string[],
   grants: readonly string[],
@@ -158,10 +158,8 @@ function principalRows(
   const subject = `local-${name}`;
   const privacy = JSON.stringify({ version: 1, allowedCategories: ceiling });
   return [
-    `INSERT INTO clockgrove_auth."user" (id, name, email, "emailVerified", "createdAt", "updatedAt") VALUES (${literal(subject)}, ${literal(`Local ${name}`)}, ${literal(`${name}@local.invalid`)}, true, now(), now());`,
-    `INSERT INTO clockgrove_auth.session (id, token, "userId", "expiresAt", "createdAt", "updatedAt") VALUES (${literal(`${subject}-session`)}, ${literal(credential)}, ${literal(subject)}, now() + interval '${Math.ceil(sessionMs / 1000)} seconds', now(), now());`,
     `INSERT INTO clockgrove_management.principals VALUES (${literal(principalId)}, NULL) ON CONFLICT DO NOTHING;`,
-    `INSERT INTO clockgrove_management.identity_links VALUES ('local', ${literal(subject)}, ${literal(`identity-${name}`)}, ${literal(principalId)}, NULL);`,
+    `INSERT INTO clockgrove_management.identity_links VALUES (${literal(issuer)}, ${literal(subject)}, ${literal(`identity-${name}`)}, ${literal(principalId)}, NULL);`,
     `INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES (${literal(scope.tenantId)}, ${literal(principalId)}) ON CONFLICT DO NOTHING;`,
     ...spaces.map(
       (spaceId, index) =>
@@ -278,11 +276,17 @@ export async function runLocalWorld(
     const spaces = birth.spaces.map((space) => space.spaceId);
     const firstSpace = spaces[0];
     if (firstSpace === undefined) throw new Error("the pack declares no space");
-    const credentials = { owner: token(), player: token() };
     const scenario =
       options.scenario === undefined
         ? undefined
         : await readScenario(options.pack, options.scenario);
+    // The world trusts a test issuer of its own; each principal's token lasts as long as the world.
+    const issuer = await createTestIssuer();
+    const lifetime = { expiresIn: Math.ceil(options.sessionMs / 1000) };
+    const credentials = {
+      owner: await issuer.mint("local-owner", lifetime),
+      player: await issuer.mint("local-player", lifetime),
+    };
     await withDisposableDatabase(
       async (fixture: {
         tools: { psql: string };
@@ -319,8 +323,7 @@ export async function runLocalWorld(
             principalRows(
               "owner",
               "principal-runtime",
-              credentials.owner,
-              options.sessionMs,
+              issuer.issuer,
               scope,
               spaces,
               OWNER_GRANTS,
@@ -329,8 +332,7 @@ export async function runLocalWorld(
             principalRows(
               "player",
               "principal-player",
-              credentials.player,
-              options.sessionMs,
+              issuer.issuer,
               scope,
               spaces,
               PLAYER_GRANTS,
@@ -386,11 +388,6 @@ export async function runLocalWorld(
               r2Buckets: { ARTIFACTS_BUCKET: "local-artifacts" },
               bindings: {
                 ...bindings,
-                AUTH_DATABASE_URL: connection(
-                  fixture.environment,
-                  port,
-                  "clockgrove_auth_verifier",
-                ),
                 MANAGEMENT_DATABASE_URL: connection(
                   fixture.environment,
                   port,
@@ -402,7 +399,9 @@ export async function runLocalWorld(
                   "clockgrove_world_reader",
                 ),
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
-                // Per-run secrets: nothing they protect outlives the run.
+                TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
+                // Per-run secrets: nothing they protect outlives the run. BETTER_AUTH_SECRET signs
+                // scene joins.
                 MCP_CREDENTIAL_KEY: randomBytes(32).toString("base64url"),
                 BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
                 USAGE_WEBHOOK_SECRET: randomBytes(32).toString("hex"),
@@ -411,8 +410,6 @@ export async function runLocalWorld(
                   current: "local-kek-1",
                   keys: { "local-kek-1": randomBytes(32).toString("base64url") },
                 }),
-                // The runtime accepts only an https origin; nothing local is served there.
-                AUTH_ORIGIN: "https://localhost",
                 PROVIDER_ENVIRONMENT: "local",
                 WORLD_REACTIONS_QUEUE_NAME: "local-world-reactions",
                 COGNITIVE_INDEXING_QUEUE_NAME: "local-cognitive-indexing",
@@ -488,8 +485,4 @@ export async function runLocalWorld(
       () => undefined,
     );
   }
-}
-
-function token(): string {
-  return randomBytes(24).toString("base64url");
 }

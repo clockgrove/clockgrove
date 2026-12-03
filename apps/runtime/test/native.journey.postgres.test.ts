@@ -11,6 +11,7 @@ import { digest } from "../../../scripts/ci/evidence.mjs";
 import { psql, psqlQuery } from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local recovery helper has no declarations.
 import { completeAuthoritySnapshot as canonicalSnapshot } from "../../../scripts/database/restore.mjs";
+import { createTestIssuer } from "../local/test-issuer.js";
 import { authenticationRequest } from "./auth-fixture.js";
 
 const require = createRequire(import.meta.url);
@@ -53,7 +54,8 @@ describe("native Durable Object PostgreSQL recovery journey", () => {
 
           await fixture.withLoopbackTransport(async (port) => {
             const fixturePassword = ["local", "fixture"].join("-");
-            const fixtureSecret = "local-reader-verification".repeat(2);
+            const issuer = await createTestIssuer();
+            const member = await issuer.mint("local-subject", { expiresIn: 3600 });
             const connection = (role: string) => {
               const url = new URL(`postgres://${role}@127.0.0.1:${port}/clockgrove`);
               url.password = inherited.environment.PGPASSWORD ?? fixturePassword;
@@ -79,21 +81,15 @@ describe("native Durable Object PostgreSQL recovery journey", () => {
                   },
                   hyperdrives: { HYPERDRIVE: connection("clockgrove_runtime") },
                   bindings: {
-                    AUTH_DATABASE_URL: connection("clockgrove_auth_verifier"),
                     MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
                     WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_world_reader"),
-                    BETTER_AUTH_SECRET: fixtureSecret,
-                    AUTH_ORIGIN: "https://auth.example.test",
+                    TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
                     PROVIDER_ENVIRONMENT: "local",
                   },
                 }),
               );
             };
-            const fetch = async (
-              inspect = false,
-              overrides = {},
-              credential = "local-reader-session",
-            ) => {
+            const fetch = async (inspect = false, overrides = {}, credential = member) => {
               const request = authenticationRequest(overrides, credential);
               const response = await runtime!.dispatchFetch(
                 `http://local.invalid/${inspect ? "inspect" : "v1/runtime/no-op"}`,

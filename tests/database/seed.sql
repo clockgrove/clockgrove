@@ -199,7 +199,7 @@ INSERT INTO clockgrove_management.principals (principal_id)
 VALUES ('principal-a'), ('principal-b');
 
 INSERT INTO clockgrove_management.identity_links (
-  environment, subject, external_identity_id, principal_id
+  issuer, subject, external_identity_id, principal_id
 ) VALUES
   ('test', 'subject-a', 'identity-a', 'principal-a'),
   ('test', 'subject-b', 'identity-b', 'principal-b');

@@ -164,7 +164,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
           error: true,
           value: { ok: false, status: 400, code: "invalid_tool_input" },
         });
-        await owner.sql("DELETE FROM clockgrove_auth.session WHERE token='local-reader-session'");
+        await owner.sql(
+          "UPDATE clockgrove_management.identity_links SET revoked_at=now() WHERE subject='local-subject'",
+        );
         await expect(
           client.callTool({ name: "changeset_apply", arguments: scope }),
         ).rejects.toThrow();

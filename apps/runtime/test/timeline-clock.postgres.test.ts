@@ -9,6 +9,7 @@ import {
 import { type CommandEnvelope, decodeOpaqueId } from "@clockgrove/contracts";
 import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
 import { describe, expect, it } from "vitest";
+import { fixtureIssuer } from "./living-hall-fixture.js";
 import { advanceCommand, commandCounts, commandRequest } from "./world-fixture.js";
 import { configureAutonomousOwner } from "./world-owner/autonomous-parity.js";
 import {
@@ -238,17 +239,18 @@ describe("journal-backed native timeline clock", () => {
         expect((await inspect()).clockPolicy).toEqual(running);
         await sql("UPDATE clockgrove.partition_states SET clock_policy=NULL");
         expect((await inspect()).clockPolicy).toEqual(running);
-        await sql("UPDATE clockgrove_auth.session SET \"expiresAt\"='1970-01-01'");
-        try {
-          expect(await owner.submit(control("expired-session-clock", "ResumeWorld"))).toEqual({
-            status: 401,
-            body: { error: "authentication_refused" },
-          });
-          const advanced = await owner.request("/advance-clock", scope, "");
-          expect(advanced.status).toBe(200);
-        } finally {
-          await sql("UPDATE clockgrove_auth.session SET \"expiresAt\"='2099-01-01'");
-        }
+        const expired = await (await fixtureIssuer()).mint("local-subject", {
+          issuedAt: Math.floor(owner.clock.now() / 1000) - 3600,
+          expiresIn: 3599,
+        });
+        expect(
+          await owner.submit(control("expired-session-clock", "ResumeWorld"), {}, expired),
+        ).toEqual({
+          status: 401,
+          body: { error: "authentication_refused", reason: "token-expired" },
+        });
+        const advanced = await owner.request("/advance-clock", scope, "");
+        expect(advanced.status).toBe(200);
         const after = await inspect();
         expect(after.document.state.simulationTime).toBe(initial.document.state.simulationTime);
         expect(after.clockPolicy).toEqual(running);

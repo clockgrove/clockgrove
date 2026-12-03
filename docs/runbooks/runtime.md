@@ -57,6 +57,35 @@ required; a working client connection procedure accompanies that delivery. Talk 
 on the channel-neutral session path. Remote MCP installation described elsewhere in
 this runbook connects Clockgrove to another server and is a separate path.
 
+## Trusted token issuers
+
+The engine authenticates; it does not sign anyone up or in (issue 669). A game's own app (a wrapper page, a website, a launcher) signs players in with whatever provider it chooses and hands the client a short-lived token. The client passes the token on; the runtime checks it, maps (issuer, subject) to its principal and applies its own authorization.
+
+**Configure issuers.** A world's deployment settings name every issuer it trusts in `TRUSTED_ISSUERS`, a JSON list; hosted environments declare it as `authentication.trustedIssuers` in `infra/environments/<environment>.json`, which deploy writes to the Worker:
+
+```json
+[
+  { "kind": "oidc", "issuer": "https://login.example-game.com", "audience": "my-world" },
+  { "kind": "shared-key", "issuer": "https://api.example-game.com", "audience": "my-world" }
+]
+```
+
+- `oidc`: an OpenID Connect issuer (https). The runtime reads `jwks_uri` from `<issuer>/.well-known/openid-configuration` and verifies RS256, PS256, ES256 or EdDSA signatures with the published keys. A token signed with a key the runtime has not seen refetches the key set (at most once per 30 s), so key rotation needs no redeploy. Discovery and the key set are fetched once per Worker isolate, each fetch is aborted after 5 s, a discovery document above 64 KiB is refused, and a failed discovery is retried at most once per 30 s. While the issuer cannot be reached its tokens are refused as `issuer-unavailable`, which a client retries rather than minting a new token.
+- `shared-key`: a game's own backend minting short-lived HS256 world tokens. The key is in the optional secret `TRUSTED_ISSUER_KEYS`, a JSON object mapping the issuer to its base64url key of at least 32 bytes. A deploy stops when a `shared-key` issuer in the environment's `authentication.trustedIssuers` has no key there.
+- `test`: the built-in test issuer, with its public keys inline. Honoured only when `PROVIDER_ENVIRONMENT` is `local` or `ci`.
+
+With no issuer configured, or any entry invalid, the world trusts nobody and refuses every request.
+
+**What a token must carry.** `iss` naming a configured issuer, `aud` equal to its `audience`, `sub`, and `exp` in the future (no clock tolerance). The token must be signed; `alg: none` is refused. At most 8 KiB.
+
+**Who the token is.** The pair (issuer, subject) is looked up in Management's identity links (`clockgrove_management.identity_links`). An unlinked pair is refused; a linked one resolves to the principal, whose world membership, persona, roles and grants come from the engine's own records, never from the token. Linking a second (issuer, subject) to an existing principal keeps one person across providers.
+
+**Pass a token.** HTTP requests send `Authorization: Bearer <token>`. The scene stream (`GET /v1/projection`, a WebSocket) carries it in the `clockgrove.bearer.<token>` subprotocol next to `clockgrove.scene.v1`, because browsers cannot set headers on a WebSocket.
+
+**Refusals.** A refused token answers 401 `{ "error": "authentication_refused", "reason": ... }` with one of `malformed-token`, `unsigned-token`, `unknown-issuer`, `invalid-signature`, `wrong-audience`, `token-expired`, `token-not-yet-valid`, `unmapped-identity` or `issuer-unavailable`. The token itself is never logged, stored or echoed.
+
+**Local worlds and tests.** `pnpm dev:world` and the engine's tests use the built-in test issuer (`apps/runtime/local/test-issuer.ts`); the ready line's owner and player credentials are tokens it minted, lasting the session.
+
 ## Placement and authority
 
 ### Authenticated world commands
@@ -853,7 +882,7 @@ would call for the existing seams:
 **Harness facts.** One workerd process runs every Durable Object, the Worker and the Workflows, so
 worlds waking together share one isolate's CPU, and PostgreSQL runs on the same host. Requests
 authenticate through readers that each open their own PostgreSQL connection
-([Better Auth reference composition](development.md#better-auth-reference-composition)), so a burst
+([Trusted issuers](development.md#trusted-issuers)), so a burst
 needs a connection per in-flight request: in a trial run with the harness's default 16 loopback
 connections, 28 of 32 commands at 16 clients were refused `authentication_refused` before reaching
 the mailbox. The fixture therefore allows 384 loopback connections (four per client at 96) and

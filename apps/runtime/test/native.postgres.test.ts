@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { applyMigrations, psql, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { ownedSubprocess, withSubprocessDeadline } from "../../../scripts/lib/subprocess.mjs";
+import { TEST_ISSUER } from "../local/test-issuer.js";
 
 const require = createRequire(import.meta.url);
 const wranglerPackage = require.resolve("wrangler/package.json");
@@ -76,6 +77,12 @@ describe("native Durable Object PostgreSQL recovery ownership", () => {
               new URL("../../../db/fixtures/authentication-readers.sql", import.meta.url),
               "utf8",
             ),
+          );
+          // The journey's runtime trusts the built-in test issuer it starts with.
+          await psql(
+            fixture.tools,
+            fixture.environment,
+            `UPDATE clockgrove_management.identity_links SET issuer = '${TEST_ISSUER}' WHERE issuer = 'local'`,
           );
           let port = 0;
           await fixture.withLoopbackTransport(async (ownedPort: number) => {

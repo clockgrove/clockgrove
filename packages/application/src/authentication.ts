@@ -17,13 +17,71 @@ import type {
 
 import { NO_PRIVACY_CEILING } from "./authority-decision.js";
 
-/** A provider adapter verifies session mechanics and translates its subject to an opaque link ID. */
+/**
+ * An identity the edge verified, translated to its opaque Management link. When it came from a
+ * trusted issuer's token, `authentication` says which issuer vouched for it and for how long; the
+ * token itself never travels past the edge.
+ */
 export interface VerifiedExternalIdentity {
   readonly externalIdentityId: ExternalIdentityId;
+  readonly authentication?: TokenAuthentication;
+}
+
+/** How and when an identity was authenticated: the issuer, the token's issue and expiry times. */
+export interface TokenAuthentication {
+  readonly issuer: string;
+  readonly authenticatedAt: number;
+  readonly expiresAt: number;
 }
 
 export interface AuthProviderPort {
   authenticate(credential: string): Promise<VerifiedExternalIdentity>;
+}
+
+/** Why a token was refused. Stable codes: clients and tests read them, never a provider's text. */
+export type TokenRefusalReason =
+  | "malformed-token"
+  | "unsigned-token"
+  | "unknown-issuer"
+  | "invalid-signature"
+  | "wrong-audience"
+  | "token-expired"
+  | "token-not-yet-valid"
+  | "unmapped-identity"
+  | "issuer-unavailable";
+
+/** What an issuer vouches for once it has checked the token's signature, issuer, audience and expiry. */
+export interface VerifiedToken {
+  readonly issuer: string;
+  readonly subject: string;
+  readonly audience: readonly string[];
+  /** Milliseconds since the epoch. */
+  readonly issuedAt: number;
+  /** Milliseconds since the epoch. */
+  readonly expiresAt: number;
+  /** The token's remaining claims, as the issuer wrote them; read only through a claim mapping. */
+  readonly claims: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * The issuer port at the engine's edge: one trusted issuer verifies one token, or refuses with
+ * `TokenRefusedError`. Adapters (OIDC, a game backend's shared key, the test issuer) sit behind it.
+ */
+export interface IssuerPort {
+  readonly issuer: string;
+  verify(token: string): Promise<VerifiedToken>;
+}
+
+export class AuthenticationRefusedError extends Error {
+  override readonly name: string = "AuthenticationRefusedError";
+}
+
+/** A refused token, naming the reason. Never carries the token or a provider's message. */
+export class TokenRefusedError extends AuthenticationRefusedError {
+  override readonly name = "TokenRefusedError";
+  constructor(readonly reason: TokenRefusalReason) {
+    super(`token refused: ${reason}`);
+  }
 }
 
 /** Management authority. Resolving or linking identity never provisions a world. */
@@ -69,10 +127,6 @@ export interface WorldAuthorizationPort {
     principalId: PrincipalId,
     scope: RuntimeAuthorizationScope,
   ): Promise<WorldAuthorization | undefined>;
-}
-
-export class AuthenticationRefusedError extends Error {
-  override readonly name = "AuthenticationRefusedError";
 }
 
 /** What a refused authorization resolved, recorded as a deny AuthorityDecision's inputs. */

@@ -147,7 +147,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
         "UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe']",
       );
       expect(await read("run_receipt", { ...scope, runId })).toEqual(refused);
-      await owner.sql("DELETE FROM clockgrove_auth.session WHERE token='local-reader-session'");
+      await owner.sql(
+        "UPDATE clockgrove_management.identity_links SET revoked_at=now() WHERE subject='local-subject'",
+      );
       expect(await read("world_directory", { version: 1 })).toEqual({
         ok: false,
         status: 401,

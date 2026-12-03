@@ -218,7 +218,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(responses.every((response) => response.headers.get("mcp-session-id") === null)).toBe(
           true,
         );
-        await owner.sql("DELETE FROM clockgrove_auth.session WHERE token='local-reader-session'");
+        await owner.sql(
+          "UPDATE clockgrove_management.identity_links SET revoked_at=now() WHERE subject='local-subject'",
+        );
         await expect(client.listTools()).rejects.toThrow();
         expect(responses.at(-1)!.status).toBe(401);
       } finally {
