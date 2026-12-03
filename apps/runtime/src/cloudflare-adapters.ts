@@ -2650,17 +2650,25 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const deps = this.actorModelDeps();
     if (deps !== undefined) return actorResponder(deps);
     return async (session, caretakerMessages, input) => {
-      const reply = scriptedConversationReply(session, caretakerMessages, input);
+      const { stale, ...reply } = scriptedConversationReply(session, caretakerMessages, input);
       if (reply.command === undefined) return reply;
       const scene = await this.perceive(
         session.scope,
         session.participants[0] as ConversationSessionParticipant,
       );
+      // A stale proposal expects the world as it was before its last change, so the world owner
+      // refuses it; at revision 0 there is no earlier world and it expects the perceived one.
+      const revision =
+        scene === undefined
+          ? undefined
+          : stale && /^[1-9]\d*$/u.test(scene.revision)
+            ? (BigInt(scene.revision) - 1n).toString()
+            : scene.revision;
       return {
         ...reply,
         command: {
           ...reply.command,
-          ...(scene === undefined ? {} : { expectedRevision: scene.revision }),
+          ...(revision === undefined ? {} : { expectedRevision: revision }),
         },
       };
     };

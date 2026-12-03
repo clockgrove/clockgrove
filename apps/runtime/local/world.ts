@@ -2,8 +2,9 @@
 // disposable PostgreSQL cluster and served by the production Worker, with the remote MCP installation
 // operator and its local MCP server composed (issue 670, ./world-entry.ts), in workerd (Miniflare) on
 // loopback. It imports no test code, so a client needs only the command, `@clockgrove/client` and
-// the protocol. scripts/dev-world.mjs is the launcher: it parses the options, prints the ready line
-// and turns a signal into `stop`.
+// the protocol. With a scenario (issue 674, ./scenario.ts) it brings the world into that named
+// state through ordinary protocol requests before it reports ready. scripts/dev-world.mjs is the
+// launcher: it parses the options, prints the ready line and turns a signal into `stop`.
 import { randomBytes } from "node:crypto";
 import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -24,6 +25,7 @@ import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { seedProvisioningBirth } from "../src/workflows.js";
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
+import { readScenario, runScenario } from "./scenario.js";
 
 const require = createRequire(import.meta.url);
 const wranglerPackage = require.resolve("wrangler/package.json");
@@ -59,6 +61,8 @@ export interface LocalWorldOptions {
   readonly pack: string;
   /** Reseeds every random stream the pack declares; the pack's own seeds when absent. */
   readonly seed?: string | undefined;
+  /** The pack's local scenario (`local-scenarios/<name>.json`) run before the world is ready. */
+  readonly scenario?: string | undefined;
   /** The loopback port the world listens on; 0 picks a free one. */
   readonly port: number;
   /** How long the world and its credentials last. */
@@ -80,6 +84,8 @@ export interface LocalWorldReady {
   readonly spaces: readonly string[];
   readonly pack: { readonly id: string; readonly version: string; readonly contentHash: string };
   readonly seed: string | null;
+  /** The scenario the world was brought into; null without one. */
+  readonly scenario: string | null;
   readonly owner: { readonly principalId: string; readonly credential: string };
   readonly player: { readonly principalId: string; readonly credential: string };
   /** The deterministic MCP server the world can install (./mcp-fixture.ts). */
@@ -273,6 +279,10 @@ export async function runLocalWorld(
     const firstSpace = spaces[0];
     if (firstSpace === undefined) throw new Error("the pack declares no space");
     const credentials = { owner: token(), player: token() };
+    const scenario =
+      options.scenario === undefined
+        ? undefined
+        : await readScenario(options.pack, options.scenario);
     await withDisposableDatabase(
       async (fixture: {
         tools: { psql: string };
@@ -414,17 +424,20 @@ export async function runLocalWorld(
             const origin = new URL((await runtime.ready) as URL).origin;
             const scene = new URL("/v1/projection", origin);
             scene.protocol = "ws:";
+            const worldScope = {
+              tenantId: scope.tenantId,
+              worldId: scope.worldId,
+              timelineId: scope.timelineId,
+              spaceId: firstSpace,
+            };
+            if (scenario !== undefined)
+              await runScenario(scenario, { origin, scope: worldScope, credentials });
             ready({
               event: "clockgrove.world.ready",
               version: 1,
               origin,
               scene: scene.toString(),
-              scope: {
-                tenantId: scope.tenantId,
-                worldId: scope.worldId,
-                timelineId: scope.timelineId,
-                spaceId: firstSpace,
-              },
+              scope: worldScope,
               spaces,
               pack: {
                 id: artifact.packId,
@@ -432,6 +445,7 @@ export async function runLocalWorld(
                 contentHash: artifact.contentHash,
               },
               seed: options.seed ?? null,
+              scenario: options.scenario ?? null,
               owner: { principalId: "principal-runtime", credential: credentials.owner },
               player: { principalId: "principal-player", credential: credentials.player },
               mcp: mcpFixtureEndpoints(),

@@ -1,0 +1,179 @@
+// A local world's scenario (issue 674): pack data in `<pack>/local-scenarios/<name>.json` that brings
+// the world started by `pnpm dev:world --scenario <name>` into a named state. It is a short list of
+// ordinary protocol requests made as the owner or the player, each checked against its expected
+// status, so a scenario reaches only what any client could; it never touches the database.
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
+/** A scenario name: also its file's basename. */
+export const SCENARIO_NAME = /^[a-z0-9][a-z0-9-]*$/u;
+/** A scenario is a handful of requests, not a workload. */
+const MAX_STEPS = 64;
+const ANSWER_LIMIT = 2000;
+
+export interface ScenarioStep {
+  readonly as: "owner" | "player";
+  readonly post: string;
+  readonly body: unknown;
+  readonly save: Readonly<Record<string, string>>;
+  readonly status: number;
+}
+
+export interface Scenario {
+  readonly name: string;
+  readonly description: string;
+  readonly steps: readonly ScenarioStep[];
+}
+
+export interface ScenarioWorld {
+  readonly origin: string;
+  readonly scope: {
+    readonly tenantId: string;
+    readonly worldId: string;
+    readonly timelineId: string;
+    readonly spaceId: string;
+  };
+  readonly credentials: { readonly owner: string; readonly player: string };
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function onlyKeys(value: Record<string, unknown>, allowed: readonly string[], where: string) {
+  const unknown = Object.keys(value).filter((key) => !allowed.includes(key));
+  if (unknown.length > 0) throw new Error(`${where} has unknown keys: ${unknown.join(", ")}`);
+}
+
+/** Reads and validates `<pack>/local-scenarios/<name>.json`. */
+export async function readScenario(pack: string, name: string): Promise<Scenario> {
+  if (!SCENARIO_NAME.test(name)) throw new Error(`scenario name "${name}" is not valid`);
+  const file = path.join(pack, "local-scenarios", `${name}.json`);
+  const where = `scenario "${name}"`;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await readFile(file, "utf8"));
+  } catch (error) {
+    throw new Error(`${where} cannot be read from ${file}: ${(error as Error).message}`);
+  }
+  if (!isRecord(parsed)) throw new Error(`${where} is not a JSON object`);
+  onlyKeys(parsed, ["scenarioVersion", "description", "steps"], where);
+  if (parsed.scenarioVersion !== 1) throw new Error(`${where} must have scenarioVersion 1`);
+  if (typeof parsed.description !== "string" || parsed.description.length === 0)
+    throw new Error(`${where} must have a description`);
+  const steps = parsed.steps;
+  if (!Array.isArray(steps) || steps.length === 0)
+    throw new Error(`${where} must have a non-empty steps array`);
+  if (steps.length > MAX_STEPS)
+    throw new Error(`${where} has ${steps.length} steps; at most ${MAX_STEPS} are allowed`);
+  return {
+    name,
+    description: parsed.description,
+    steps: steps.map((step: unknown, index) => {
+      const at = `${where} step ${index + 1}`;
+      if (!isRecord(step)) throw new Error(`${at} is not a JSON object`);
+      onlyKeys(step, ["as", "post", "body", "save", "status"], at);
+      if (step.as !== "owner" && step.as !== "player")
+        throw new Error(`${at}: "as" must be "owner" or "player"`);
+      if (typeof step.post !== "string" || !step.post.startsWith("/v1/runtime/"))
+        throw new Error(`${at}: "post" must be a path starting with /v1/runtime/`);
+      if (!isRecord(step.body)) throw new Error(`${at}: "body" must be a JSON object`);
+      const save = step.save ?? {};
+      if (!isRecord(save) || Object.values(save).some((value) => typeof value !== "string"))
+        throw new Error(`${at}: "save" must map variable names to dot paths`);
+      const status = step.status ?? 200;
+      if (typeof status !== "number" || !Number.isInteger(status))
+        throw new Error(`${at}: "status" must be an HTTP status`);
+      return { as: step.as, post: step.post, body: step.body, save, status } as ScenarioStep;
+    }),
+  };
+}
+
+/** Replaces `${name}` in every string of `value`; a string that is exactly one takes its value. */
+function substitute(value: unknown, variables: ReadonlyMap<string, unknown>): unknown {
+  if (typeof value === "string") {
+    const lookup = (name: string) => {
+      if (!variables.has(name)) throw new Error(`unknown variable \${${name}}`);
+      return variables.get(name);
+    };
+    const whole = /^\$\{([^}]+)\}$/u.exec(value);
+    if (whole !== null) return lookup(whole[1] as string);
+    return value.replace(/\$\{([^}]+)\}/gu, (_, name: string) => {
+      const found = lookup(name);
+      return typeof found === "string" ? found : JSON.stringify(found);
+    });
+  }
+  if (Array.isArray(value)) return value.map((item) => substitute(item, variables));
+  if (isRecord(value))
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, substitute(item, variables)]),
+    );
+  return value;
+}
+
+function at(value: unknown, dotPath: string): unknown {
+  let current = value;
+  for (const key of dotPath.split(".")) {
+    if (Array.isArray(current) && /^\d+$/u.test(key)) current = current[Number(key)];
+    else if (isRecord(current)) current = current[key];
+    else return undefined;
+  }
+  return current;
+}
+
+/** Runs every step of `scenario` against the world in order; the first failure throws. */
+export async function runScenario(scenario: Scenario, world: ScenarioWorld): Promise<void> {
+  const variables = new Map<string, unknown>([
+    ...Object.entries(world.scope),
+    ["scope", world.scope],
+  ]);
+  for (const [index, step] of scenario.steps.entries()) {
+    let status: number | undefined;
+    let text = "";
+    const fail = (reason: string): never => {
+      throw new Error(
+        `scenario "${scenario.name}" step ${index + 1} (POST ${step.post}) failed: ${reason}; status ${
+          status ?? "none"
+        }; answer: ${text.slice(0, ANSWER_LIMIT)}`,
+      );
+    };
+    let stream = false;
+    try {
+      const body = JSON.stringify(substitute(step.body, variables));
+      const response = await fetch(new URL(step.post, world.origin), {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${world.credentials[step.as]}`,
+          "content-type": "application/json",
+          accept: "application/x-ndjson, application/json",
+        },
+        body,
+      });
+      status = response.status;
+      stream = (response.headers.get("content-type") ?? "").includes("application/x-ndjson");
+      text = await response.text();
+    } catch (error) {
+      fail((error as Error).message);
+    }
+    if (status !== step.status) fail(`expected status ${step.status}`);
+    // Talk answers a stream of frames; its last frame, the receipt, is the answer.
+    const json = stream
+      ? (text
+          .split("\n")
+          .filter((line) => line.trim().length > 0)
+          .at(-1) ?? "")
+      : text;
+    let answer: unknown;
+    try {
+      answer = JSON.parse(json);
+    } catch (error) {
+      fail(`the answer is not JSON: ${(error as Error).message}`);
+    }
+    if (stream && (!isRecord(answer) || answer.type !== "receipt"))
+      fail("the stream did not end with a receipt");
+    for (const [name, dotPath] of Object.entries(step.save)) {
+      const value = at(answer, dotPath);
+      if (value === undefined) fail(`the answer has nothing at "${dotPath}" to save as ${name}`);
+      variables.set(name, value);
+    }
+  }
+}
