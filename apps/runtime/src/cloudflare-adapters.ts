@@ -93,6 +93,7 @@ import {
   PostgreSqlRunRecorder,
   PostgreSqlWakeTriage,
   PostgreSqlWorldProvisioningStore,
+  TOOL_EVIDENCE_HEADING,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import {
@@ -2649,8 +2650,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   protected responder(): ConversationResponder {
     const deps = this.actorModelDeps();
     if (deps !== undefined) return actorResponder(deps);
-    return async (session, caretakerMessages, input) => {
-      const { stale, ...reply } = scriptedConversationReply(session, caretakerMessages, input);
+    return async (session, caretakerMessages, input, prompt) => {
+      const { stale, ...reply } = scriptedConversationReply(
+        session,
+        caretakerMessages,
+        input,
+        prompt.includes(TOOL_EVIDENCE_HEADING),
+      );
       if (reply.command === undefined) return reply;
       const scene = await this.perceive(
         session.scope,

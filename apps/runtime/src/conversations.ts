@@ -62,12 +62,14 @@ export type ConversationStores = <T>(
  * it was before its last change and the world owner refuses it (`revision_conflict`).
  * `fixture:call <capability> <type>` proposes an arbitrary capability, which the registry's grants
  * then decide (the injection journey); `fixture:use <capability> <json>` proposes any capability
- * with that input.
+ * with that input, once: when the turn's prompt already holds a tool's recorded result
+ * (`evidenced`), it answers instead, so a turn makes one call and comes to rest (issue 674).
  */
 export function scriptedConversationReply(
   _session: ConversationSession,
   caretakerMessages: number,
   input: string,
+  evidenced = false,
 ): ConversationResponse & { readonly stale?: true } {
   const text = `Scripted fixture reply: you have said ${caretakerMessages} ${
     caretakerMessages === 1 ? "thing" : "things"
@@ -94,6 +96,7 @@ export function scriptedConversationReply(
   // `fixture:use <capability> <json>` proposes any capability with that input (issue 322).
   const use = /^fixture:use (\S+) (\{[\s\S]*\})$/.exec(input);
   if (use !== null) {
+    if (evidenced) return { text };
     let parsed: unknown;
     try {
       parsed = JSON.parse(use[2] as string);
