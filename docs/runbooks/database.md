@@ -73,8 +73,14 @@ database `clockgrove_baseline`, and serves copies of it to the run's workers thr
   callers wait for it and copy it. The native harness keeps one per pack, holding the provisioned
   world, its readers and outsider identity.
 
-Server-wide state is shared: roles, `pg_stat_activity`, `pg_locks`, the server's lifetime and
-database names. A test file that stops or restarts the server, changes or counts roles' sessions,
+Server-wide state is shared: roles, `pg_stat_activity`, `pg_locks`, the server's lifetime,
+database names, and transaction ids with the snapshot horizon. A write transaction another file
+holds open keeps `pg_snapshot_xmin` back in every copy, so an activation event it overlaps reads as
+unsettled until it ends; the owner checks again a second later and tests wait with `expect.poll`.
+Copies are kept apart by name, not by the endpoint: it passes every name but `clockgrove` through,
+so test support names each database it makes after its copy (`<copy>_…`). A developer command a
+test spawns (`pnpm dev:world`, `pnpm playground`) drops `CLOCKGROVE_TEST_DATABASE_SERVER` from its
+session's environment and builds and removes its own cluster. A test file that stops or restarts the server, changes or counts roles' sessions,
 reads `pg_locks` by relation or creates databases by fixed names calls
 `needsOwnDatabaseServer("<why>")` once at its top level; every database it asks for then comes from
 a cluster started for that call, as does every call that passes server `settings` and every call
@@ -970,8 +976,9 @@ pnpm run verify:docs
 ## Owned local backup/restore integrity
 
 W0-010 qualification extends the existing disposable cluster with one custom-format pg_dump/
-pg_restore roundtrip. Verified 18.6 tools restore into clockgrove_owned_restore, explicitly created
-in the already owned cluster. Cluster-global accepted admin/migrator/runtime roles are verified
+pg_restore roundtrip. Verified 18.6 tools restore into `<database>_restore`, named after the
+fixture's database and explicitly created on its server (on the shared test server, a sibling the
+server drops with the copy). Cluster-global accepted admin/migrator/runtime roles are verified
 before restore; database dumps cannot recreate them. The schema baseline and the committed runtime
 journal journey establish source history. Every canonical row is compared exactly, including bytea
 command/event bytes, hashes, stable receipts, stream/partition heads and dispatch counts. Schema

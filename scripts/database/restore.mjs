@@ -85,8 +85,9 @@ export async function restoredSchemaPolicy(tools, environment) {
 
 export async function withRestoredHistory(fixture, operation) {
   const { tools, environment, temporaryRoot } = fixture;
-  // This connection exists only inside the helper's freshly initialized, owned cluster.
-  const destination = { ...environment, PGDATABASE: "clockgrove_owned_restore" };
+  // Named after the fixture's own database (`<copy>_restore` on the shared test server), so the
+  // server drops it with that copy and no other borrower's restore shares its name.
+  const destination = { ...environment, PGDATABASE: `${fixture.database ?? "clockgrove"}_restore` };
   const admin = { ...environment, PGDATABASE: "postgres" };
   const dump = path.join(temporaryRoot, "private-history.dump");
   let created = false;
@@ -108,7 +109,7 @@ export async function withRestoredHistory(fixture, operation) {
     await psql(
       tools,
       admin,
-      "CREATE DATABASE clockgrove_owned_restore OWNER clockgrove_migrator TEMPLATE template0 ENCODING 'UTF8';",
+      `CREATE DATABASE ${destination.PGDATABASE} OWNER clockgrove_migrator TEMPLATE template0 ENCODING 'UTF8';`,
     );
     created = true;
     await run(tools.pg_restore, ["--exit-on-error", "--dbname", destination.PGDATABASE, dump], {
@@ -146,7 +147,7 @@ export async function withRestoredHistory(fixture, operation) {
     );
   } finally {
     try {
-      if (created) await psql(tools, admin, "DROP DATABASE clockgrove_owned_restore;");
+      if (created) await psql(tools, admin, `DROP DATABASE ${destination.PGDATABASE};`);
     } finally {
       await rm(dump, { force: true });
     }

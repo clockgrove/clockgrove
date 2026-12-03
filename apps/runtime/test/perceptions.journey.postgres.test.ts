@@ -28,6 +28,8 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
 import { advanceCommand, connect } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -35,6 +37,8 @@ import {
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+
+needsOwnDatabaseServer("it waits for a lock wait in pg_stat_activity");
 
 // Issue 484 part 2: the world records what its cognitive actors perceive, after each commit.
 const FILE = "apps/runtime/test/perceptions.journey.postgres.test.ts";

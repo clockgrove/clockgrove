@@ -125,11 +125,14 @@ async function launch() {
   }
   // A closed terminal fails writes; the world still stops and cleans up.
   for (const stream of [process.stdout, process.stderr]) stream.on("error", () => undefined);
+  const { CLOCKGROVE_TEST_DATABASE_SERVER: _testServer, ...environment } = process.env;
   const world = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
     cwd: root,
     detached: true,
     stdio: ["ignore", 2, 2, "ipc"],
-    env: { ...process.env, [CHILD]: JSON.stringify(options) },
+    // The world builds and removes a cluster of its own, also when a test run with a shared
+    // database server spawns this command: that run's server is for its own test files (issue 586).
+    env: { ...environment, [CHILD]: JSON.stringify(options) },
   });
   const relay = (chunk) => process.stderr.writable && process.stderr.write(chunk);
   let stopping = false;
