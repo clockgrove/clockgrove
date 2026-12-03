@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "window",
   "animationFamily": "static",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "518e3d6353d46e153272c51a19ab4e076a465af773422c6cbe70071a5909aba0",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 640,
-    "y": 176
-  },
   "accessibilityLabel": "A lit porch window"
 }

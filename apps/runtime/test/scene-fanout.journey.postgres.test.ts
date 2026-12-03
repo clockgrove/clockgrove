@@ -93,7 +93,7 @@ it("fans one committed change out to every scene socket and measures it per turn
               protocolVersion: 1,
               type: "resume",
               lastAppliedRevision: null,
-              assetManifestVersion: 2,
+              assetManifestVersion: 3,
             }),
           ),
         );

@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "dependent",
   "animationFamily": "play",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "1c89e9ec8caaf80eadcabdf0f16cb58eb8a4afb21e813d0566810b2aa03fbc8e",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 128,
-    "y": 48
-  },
   "accessibilityLabel": "The kit playing"
 }

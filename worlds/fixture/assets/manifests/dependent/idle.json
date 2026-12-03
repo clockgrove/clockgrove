@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "dependent",
   "animationFamily": "idle",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "6403bf18799cb0f4ee991a13749dd69ceab4012e7f61610e22e0ee7c44e4da65",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 0,
-    "y": 48
-  },
   "accessibilityLabel": "The kit standing"
 }

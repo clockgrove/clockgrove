@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "keeper",
   "animationFamily": "sniff",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "9d02b0cc8bf7e52a2194efd54c792a038f3cd8b20bd9007f26a9742e44c79f84",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 256,
-    "y": 80
-  },
   "accessibilityLabel": "Keeper sniffing"
 }

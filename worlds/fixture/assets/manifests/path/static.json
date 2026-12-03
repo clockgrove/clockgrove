@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "path",
   "animationFamily": "static",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "4a7d3c9dccd4488e7db62b94db704485b38cf4abdcf58061d5bd318e1ab65c39",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 560,
-    "y": 80
-  },
   "accessibilityLabel": "A dirt path"
 }

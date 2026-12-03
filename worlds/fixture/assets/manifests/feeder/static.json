@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "feeder",
   "animationFamily": "static",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "f423be87eb77ee998d4ee60e23844438c8853819cd247fe8fc3d5495d4315293",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 640,
-    "y": 48
-  },
   "accessibilityLabel": "The snack feeder"
 }

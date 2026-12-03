@@ -89,7 +89,7 @@ it("preflights the declared profile for every CLI action before changing reviewe
     profile.sizes.actor.maxWidth = 256;
     fs.writeFileSync(profilePath, JSON.stringify(profile));
     expect(run("build").status).toBe(0);
-    expect(fs.readFileSync(join(world, "assets/reviewed/fixture.png")).length).toBeGreaterThan(0);
+    expect(fs.readFileSync(join(world, "assets/reviewed/world.png")).length).toBeGreaterThan(0);
     expect(fs.readFileSync(join(world, "assets/license-report.md"), "utf8")).toContain(
       "fixture-critter",
     );

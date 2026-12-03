@@ -40,13 +40,14 @@ Manifest and presentation shapes are owned by the
 - `contentHash` equals the SHA-256 of the source bytes.
 - The PNG is 8-bit RGBA ("transparency") of `frames.width * frames.count` by `frames.height`
   ("dimensions").
-- Manifest version 2 admits frame edges up to the 2048 px WebGL envelope.
+- Manifest version 3 admits frame edges up to the 2048 px WebGL envelope.
 - A declared `reference/asset-style.json` supplies alpha, colour, edge and per-role frame limits.
   Missing and malformed profiles are refused with `STYLE_PROFILE_REQUIRED` and `STYLE_PROFILE_INVALID`.
 - Binary alpha permits only 0 and 255; soft alpha accepts all byte values. Bounds use 255 for
   binary profiles and `boundsThreshold` for soft profiles, including pixels equal to the threshold.
 - Palette profiles check every nonzero-alpha colour against the world palette. Manifest
-  palettes still list exactly the colours used by that asset. Strictness applies to the whole
+  palettes still list exactly the colours used by that asset, in any order; an absent `palette`
+  lists none, so each used colour is reported as not listed. Strictness applies to the whole
   world, not to each asset: `exact` requires every declared world colour to appear in at least
   one of the world's manifests, while `subset` permits unused world colours. A single asset may
   use part of an `exact` palette. `validateSource` checks one asset; `worldPaletteProblems`
@@ -62,13 +63,14 @@ Manifest and presentation shapes are owned by the
 
 `validateSource(manifest, bytes, manifestPath, profile)` requires an explicit decoded profile;
 omission returns `STYLE_PROFILE_REQUIRED`. `check`, `build` and `update-golden` preflight every
-source against the profile, then the world palette rule, then atlas placements, before writing any
+source against the profile, then the world palette rule, before writing any
 reviewed or golden output. A world with no manifests under `assets/manifests` is refused with
 `ASSETS_REQUIRED`. Profile and source refusals exit 1; an unknown command exits 2.
 
 ## Packing
 
-Strips sort by (`atlasId`, `assetId`, `animationFamily`). A strip that fits one page packs as one
+Manifests carry no atlas placement; the build computes it. Every strip packs into one logical
+atlas, `world` (`ATLAS_ID`), sorted by (`assetId`, `animationFamily`). A strip that fits one page packs as one
 block. A strip at most 2048 px wide is a single row of its frames. A wider strip wraps its frames
 into the fewest rows of at most 2048 px, with the frames spread evenly across them (frame `i` sits
 in column `i mod columns`, row `floor(i / columns)`): an 8-frame strip of 300 px frames becomes two
@@ -83,14 +85,11 @@ new page at 0,0, and the next strip continues that page's shelf. A 5-frame strip
 and count the manifest and profile admit can be built. Only a frame larger than a page is refused
 (`ATLAS_SIZE`), and the manifest's 2048 px frame envelope already refuses that.
 
-Each declared `atlasId` is a logical group. Its shelf width is the larger of 1024 px and its widest
-block, bounded by 2048 px. Blocks are placed left to right; a block that does not fit starts a new
-row at the previous row's y plus its tallest block. If the row would exceed 2048 px in height,
-packing starts a new page.
+The shelf width is the larger of 1024 px and the widest block, bounded by 2048 px. Blocks are
+placed left to right; a block that does not fit starts a new row at the previous row's y plus its
+tallest block. If the row would exceed 2048 px in height, packing starts a new page.
 
-The first page keeps the logical `atlasId`. Overflow pages receive deterministic kebab-case
-`-page-N` suffixes, starting at 2 and skipping every declared atlas id and every previously
-generated output id. Each page
+The first page is `world`; overflow pages are `world-page-2`, `world-page-3`, ... Each page
 writes its own PNG and animation JSON; the JSON's `atlasId` identifies the physical page. A page
 lists the animations whose first frame it holds. A frame held by a later page carries that page's
 `atlasId` beside its rectangle; a frame without one is on the listing page. A page that holds only
@@ -98,11 +97,9 @@ continued frames lists no animations. A page image is the maximum extent of its 
 transparent background, at most 2048 by 2048 px.
 `atlases.json` lists every page id in build order, so the local shell can load all of them.
 
-A manifest's recorded `atlas.x/y` must equal its page-local computed placement ("atlas location").
 Placements and page identities are computed over every manifest, so a pending asset keeps its
 slot while only approved ones are built. Removing an asset from the layout can change later
-placements; changing its review status does not. Existing groups that fit a 1024 px shelf and a
-single page, with no strip wider than 2048 px, retain their output bytes.
+placements; changing its review status does not.
 
 Numbers: the 1024 px baseline shelf width is the issue 813 decision; the 2048 px page envelope
 is WebGL's guaranteed minimum texture size. `MAX_ASSET_FRAME_EDGE` is the 2048 px manifest
@@ -120,7 +117,7 @@ requires `worlds/fixture/assets/reviewed` to equal a fresh build of exactly the 
 with every file under `worlds/` among its inputs (`turbo.json`), so an asset-only change re-runs the
 gate on a warm local cache instead of replaying an earlier pass.
 
-Generated assets use manifest version 2's complete provenance: `model`, `provider`, `route`,
+Generated assets use manifest version 3's complete provenance: `model`, `provider`, `route`,
 `providerTermsVersion`, prompt or serialized parameters, reference hashes and `outputGrant`.
 The provider grant uses the tool-neutral fields `license`, `plan`, `commercial`, `relabel` and,
 when required, `attribution`; see the
@@ -192,7 +189,7 @@ Upload to the validation deployment and the RW-0409 exit stay pending on issue 3
 
 `node worlds/fixture/tools/generate-assets.mjs` regenerates neutral checkerboard rectangles
 from the committed manifest frame sizes and bounds. It preserves review records, writes sources
-under `worlds/fixture/assets/source`, and updates content hashes and atlas placements.
+under `worlds/fixture/assets/source`, and updates content hashes.
 `pnpm --filter @clockgrove/assets run build` rebuilds the fixture atlas and license report;
 `update-golden` renders its scene and resets changed approval as usual.
 
@@ -214,7 +211,7 @@ rule and 256 px frame limits for every role. Other profiles can declare soft alp
 bounds threshold, unrestricted colour, palette subsets, transparent borders and larger
 frames within the platform envelope.
 
-The validator and fixture CLI enforce the declared profile. Manifest version 2 allows larger
+The validator and fixture CLI enforce the declared profile. Manifest version 3 allows larger
 frames within the platform envelope, while the declared role limits and atlas strip budget
 still apply. A soft-alpha, unrestricted-colour profile continues to accept binary-alpha
 placeholders alongside painterly assets. Bounded multi-atlas packing supports larger strips and
@@ -283,7 +280,8 @@ source under the world directory. Missing sources, hash mismatches, grid or cove
 out-of-range values and excessive adjacent-frame change are refused. The loop seam is checked
 with the same world-declared bound. The pipeline never repairs a refused map.
 
-The atlas build packs channels and renditions into aligned pages and writes each page twice:
+The atlas build packs each density and channel into its own aligned atlas, `world-<density>x-<channel>`
+(overflow `world-<density>x-<channel>-page-N`), and writes each page twice:
 `<page>.ktx2`, the GPU texture, and `<page>.png`, the lossless fallback. The KTX2 file holds Basis
 Universal UASTC LDR 4×4 with Zstandard supercompression (`compressed.format` `ktx2-uastc`): one
 file that a client transcodes to whichever block format its GPU samples, ASTC 4×4 on phones, BC7

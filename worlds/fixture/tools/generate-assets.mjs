@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const { decodeAssetManifest } = await import("../../../packages/contracts/src/index.ts");
-const { packAtlas, assetKey } = await import("../../../packages/assets/src/atlas.ts");
 const { encodePng } = await import("../../../packages/assets/src/png.ts");
 const { sha256Hex } = await import("../../../packages/assets/src/validate.ts");
 const manifests = "worlds/fixture/assets/manifests";
@@ -22,7 +21,6 @@ const files = readdirSync(join(root, manifests))
         return [{ path, manifest: decodeAssetManifest(value, path) }];
       }),
   );
-const placements = packAtlas(files.map((file) => file.manifest));
 for (const file of files) {
   const manifest = JSON.parse(readFileSync(join(root, file.path), "utf8"));
   const { width, height, count } = manifest.frames;
@@ -40,7 +38,5 @@ for (const file of files) {
   mkdirSync(dirname(source), { recursive: true });
   writeFileSync(source, bytes);
   manifest.contentHash = sha256Hex(bytes);
-  const placement = placements.get(assetKey(manifest));
-  manifest.atlas = { atlasId: placement.atlasId, x: placement.x, y: placement.y };
   writeFileSync(join(root, file.path), `${JSON.stringify(manifest, null, 2)}\n`);
 }

@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "den",
   "animationFamily": "static",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "da6e5431a41b188b5980f854176d7363c2b341cc5dcf3b80a9206d329927bfd9",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 768,
-    "y": 0
-  },
   "accessibilityLabel": "The den"
 }

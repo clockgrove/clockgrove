@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { runAssetsCli } from "../src/cli.js";
-import { decodePng, encodePng, repositoryRoot, sha256Hex } from "../src/index.js";
+import { ATLAS_ID, decodePng, encodePng, repositoryRoot, sha256Hex } from "../src/index.js";
 import { decodePackPresentation } from "../src/presentation.js";
 
 it.each(["pixel", "cartoon", "painterly"])(
@@ -168,7 +168,7 @@ it.each(["pixel", "cartoon", "painterly"])(
           expect(run("build").status).toBe(0);
           const reviewed = join(world, "assets/reviewed");
           const pages = JSON.parse(readFileSync(join(reviewed, "atlases.json"), "utf8")).atlases;
-          const { atlasId } = stripManifest.atlas;
+          const atlasId = ATLAS_ID;
           expect(pages).toEqual(height === 4 ? [atlasId] : [atlasId, `${atlasId}-page-2`]);
           const frames = JSON.parse(
             readFileSync(join(reviewed, `${atlasId}.animations.json`), "utf8"),
@@ -345,7 +345,7 @@ it("decodes pack presentation metadata and refuses a doubly bound object", () =>
   };
   const presentation = {
     presentationVersion: 1,
-    assetManifestVersion: 2,
+    assetManifestVersion: 3,
     pack: { id: "p", version: "1.0.0" },
     bindings: [binding],
     effects: [{ role: "rain", assetId: "fixture-rain", animationFamily: "loop", objectId: null }],

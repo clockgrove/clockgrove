@@ -105,7 +105,7 @@ it("derives effects, lighting and materials from the feed's facts and the world'
   const record = {
     presentation: {
       presentationVersion: 1,
-      assetManifestVersion: 2,
+      assetManifestVersion: 3,
       pack: { id: "clockgrove.fixture-hall", version: "1.0.0" },
       bindings: [{ ...binding, material }],
       effects: [
@@ -320,7 +320,7 @@ it("draws each actor in its activity's family when the pack draws it, and refuse
       {
         presentation: {
           presentationVersion: 1,
-          assetManifestVersion: 2,
+          assetManifestVersion: 3,
           pack: { id: "generated-world", version: "1.0.0" },
           bindings: [
             {

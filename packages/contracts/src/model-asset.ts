@@ -1,4 +1,5 @@
 import {
+  ASSET_MANIFEST_VERSION,
   type AssetManifest,
   type AssetOutputGrant,
   decodeAssetManifest,
@@ -185,7 +186,7 @@ export function decodeModelAssetManifest(value: unknown, path = "manifest"): Mod
     path,
   );
   literal(v.kind, ["model"], `${path}.kind`);
-  literalVersion(v.assetManifestVersion, 2, `${path}.assetManifestVersion`);
+  literalVersion(v.assetManifestVersion, ASSET_MANIFEST_VERSION, `${path}.assetManifestVersion`);
   const assetId = string(v.assetId, `${path}.assetId`);
   if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(assetId))
     throw new ContractDecodeError(`${path}.assetId`, "expected a kebab-case id");
@@ -440,7 +441,7 @@ export function decodeModelAssetManifest(value: unknown, path = "manifest"): Mod
     throw new ContractDecodeError(`${path}.license`, "expected an SPDX identifier");
   return Object.freeze({
     kind: "model",
-    assetManifestVersion: 2,
+    assetManifestVersion: ASSET_MANIFEST_VERSION,
     assetId,
     source: Object.freeze({
       kind,

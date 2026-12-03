@@ -42,7 +42,7 @@ export const SCENE_PROTOCOL_VERSION = 1;
  */
 export const SCENE_PROJECTION_VERSION = 2;
 export const SCENE_PRIOR_PROJECTION_VERSION = 1;
-export const SCENE_ASSET_MANIFEST_VERSION = 2;
+export const SCENE_ASSET_MANIFEST_VERSION = 3;
 export const SCENE_CLIENT_VERSION = 1;
 export type SceneLane = "projection" | "transient" | "operator";
 export interface SceneEnvelope<T> extends BrowserScope {
@@ -59,7 +59,7 @@ export interface SceneCompatibility {
   readonly projectionVersion:
     | typeof SCENE_PRIOR_PROJECTION_VERSION
     | typeof SCENE_PROJECTION_VERSION;
-  readonly assetManifestVersion: 2;
+  readonly assetManifestVersion: typeof SCENE_ASSET_MANIFEST_VERSION;
   readonly clientVersion: 1;
 }
 export type SceneCompatibilityCode =
@@ -118,7 +118,7 @@ export function decodeSceneCompatibility(
   exactKeys(v, ["projectionVersion", "assetManifestVersion", "clientVersion"], [], path);
   return {
     projectionVersion: v.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION ? 1 : 2,
-    assetManifestVersion: 2,
+    assetManifestVersion: SCENE_ASSET_MANIFEST_VERSION,
     clientVersion: 1,
   };
 }
@@ -824,13 +824,12 @@ export interface SceneAsset {
   readonly anchor: readonly string[];
   readonly footprint: readonly string[];
   readonly bounds: readonly string[];
-  readonly palette: readonly string[];
+  readonly palette?: readonly string[];
   readonly contentHash: string;
-  readonly atlasLocation: string;
   readonly accessibilityLabel: string;
 }
 export interface SceneAssetManifest {
-  readonly version: 2;
+  readonly version: typeof SCENE_ASSET_MANIFEST_VERSION;
   readonly contentHash: string;
   readonly assets: readonly SceneAsset[];
 }
@@ -847,12 +846,10 @@ export function decodeSceneAsset(value: unknown, path = "asset"): SceneAsset {
       "anchor",
       "footprint",
       "bounds",
-      "palette",
       "contentHash",
-      "atlasLocation",
       "accessibilityLabel",
     ],
-    ["semanticEntityId"],
+    ["semanticEntityId", "palette"],
     path,
   );
   const p = record(v.provenance, `${path}.provenance`);
@@ -894,9 +891,8 @@ export function decodeSceneAsset(value: unknown, path = "asset"): SceneAsset {
     anchor: array(v.anchor, `${path}.anchor`, string),
     footprint: array(v.footprint, `${path}.footprint`, string),
     bounds: array(v.bounds, `${path}.bounds`, string),
-    palette: array(v.palette, `${path}.palette`, string),
+    ...(v.palette === undefined ? {} : { palette: array(v.palette, `${path}.palette`, string) }),
     contentHash: string(v.contentHash, `${path}.contentHash`),
-    atlasLocation: string(v.atlasLocation, `${path}.atlasLocation`),
     accessibilityLabel: string(v.accessibilityLabel, `${path}.accessibilityLabel`),
   };
 }
@@ -911,7 +907,7 @@ export function decodeSceneAssetManifest(value: unknown, path = "manifest"): Sce
     );
   exactKeys(v, ["version", "contentHash", "assets"], [], path);
   return {
-    version: 2,
+    version: SCENE_ASSET_MANIFEST_VERSION,
     contentHash: string(v.contentHash, `${path}.contentHash`),
     assets: array(v.assets, `${path}.assets`, decodeSceneAsset),
   };

@@ -30,6 +30,7 @@ export function throwIfProblems(problems: readonly ConformanceProblem[]): void {
 
 export const CHECKS = {
   load: "load-pack",
+  assetManifests: "asset-manifests",
   validateBuild: "validate-and-build",
   reproducible: "reproducible-build",
   immutable: "artifact-immutability",

@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "companion",
   "animationFamily": "sniff",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "ef80bf3a0b8c320cb5a00729bbcc2449479343efca25fef83eb4ddfafc77e0ca",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 512,
-    "y": 0
-  },
   "accessibilityLabel": "Companion sniffing"
 }

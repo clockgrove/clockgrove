@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "tree",
   "animationFamily": "static",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "d3ce2856765d57398baf213ea8685406ef64e687975e1bc4917bdf43339328a9",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 832,
-    "y": 80
-  },
   "accessibilityLabel": "The cedar tree"
 }

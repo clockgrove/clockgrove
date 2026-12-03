@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "visitor",
   "animationFamily": "play",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "065b0756ee252da3108e1ee7e1124b5d202a0ed66b0a6b6c8ed6c77a7315fa1f",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 128,
-    "y": 176
-  },
   "accessibilityLabel": "Visitor playing"
 }

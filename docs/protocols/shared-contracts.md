@@ -137,7 +137,7 @@ The [scene protocol specification](scene-protocol.md) describes the same wire fo
 
 ## Asset manifests and pack presentation
 
-`packages/contracts/src/asset-manifest.ts` freezes asset-manifest version 2, the version a scene
+`packages/contracts/src/asset-manifest.ts` freezes asset-manifest version 3, the version a scene
 snapshot's `compatibility.assetManifestVersion` names. One `AssetManifest` describes one sprite strip,
 identified by `assetId` and `animationFamily` (`idle`, `walk`, `sniff`, `eat`, `play`, `shelter`,
 `static`, `loop`). It records the Wave 4 plan §12 fields: `source` (kind, path
@@ -145,11 +145,16 @@ identified by `assetId` and `animationFamily` (`idle`, `walk`, `sniff`, `eat`, `
 (described below), `review`
 (status `pending`, `approved` or `rejected`, the human reviewer's login and time, both null exactly
 when pending), `semantic` (role, entity, archetype), `frames` (width and height up to 2048 px, count up to
-32, and a duration exactly when animated), `anchor`, `footprint` in millimetres, opaque `bounds`, a sorted
-`palette`, the source `contentHash`, the `atlas` location of frame 0 and an `accessibilityLabel`.
+32, and a duration exactly when animated), `anchor`, `footprint` in millimetres, opaque `bounds`, an
+optional `palette`, the source `contentHash` and an `accessibilityLabel`. The `palette` lists the
+unique lowercase `#rrggbb` colours the source uses in the order the manifest's writer gives them
+(Assetgrove's `manifest` hand-off preset writes it from the world's template); it is absent when the
+world's style profile does not constrain colour. A manifest describes the asset, not where a build
+put it: it carries no atlas position. Atlas positions live only in the atlas index the asset build
+writes, so a manifest that still carries `atlas` is refused as `manifest.atlas: unknown field`.
 `decodeAssetManifest` refuses unknown fields, missing structural fields and non-kebab-case ids.
-Version 1 is no longer accepted; repository manifests and presentations use version 2, and scene
-snapshots advertise `compatibility.assetManifestVersion: 2`. Simulation-pack versions and hashes
+Only version 3 is accepted; repository manifests and presentations use it, and scene
+snapshots advertise `compatibility.assetManifestVersion: 3`. Simulation-pack versions and hashes
 are independent of this presentation migration. The 2048 px frame envelope is WebGL's guaranteed
 minimum texture size; each world's style profile and the atlas strip budget impose tighter limits.
 
@@ -207,7 +212,7 @@ redistributable Creative Commons licenses). The committed negative fixtures
 (`decodePackPresentation`, the surface and audio decoders and `surfaceDecalRefusal`) lives in the
 asset pipeline, `packages/assets/src/presentation.ts` (`@clockgrove/assets/presentation`), not in
 contracts: the engine never reads it. It declares
-`assetManifestVersion: 2` and names the pack's id and
+`assetManifestVersion: 3` and names the pack's id and
 version. Its `bindings` have the `PackPresentationBinding` shape (`@clockgrove/assets/presentation`; the feed carries no bindings) and bind each stable object ID
 at most once. A binding with `sway: true` declares that its object sways in the wind; without it the
 object stands still, whatever its asset is named (the renderer reads nothing else). Its `effects` bind the scene roles `path`, `rain`, `puddle`, `lantern`, `window` and
@@ -231,7 +236,7 @@ conformance does not read it.
 ### 3D model assets
 
 `ModelAssetManifest` (`packages/contracts/src/model-asset.ts`) adds `kind: "model"` at
-asset-manifest version 2. `decodeAnyAssetManifest` dispatches this kind and otherwise uses the
+asset-manifest version 3. `decodeAnyAssetManifest` dispatches this kind and otherwise uses the
 unchanged strip decoder; `AssetManifest` and `decodeAssetManifest` remain the strip APIs.
 Models share `assetId`, `source`, `license`, `provenance`, `review`, `semantic` and
 `accessibilityLabel` with strips, and use the same `assetDeployRefusals` licence and human-review
@@ -292,7 +297,7 @@ its own directory; validation is described in the asset pipeline's
 ### Audio assets
 
 `AudioAssetManifest` (`packages/contracts/src/audio-asset.ts`, issue 474) adds `kind: "audio"` at
-asset-manifest version 2; `decodeAnyAssetManifest` dispatches it. Audio shares `assetId`, `source`,
+asset-manifest version 3; `decodeAnyAssetManifest` dispatches it. Audio shares `assetId`, `source`,
 `license`, `provenance`, `review`, `semantic` and `accessibilityLabel` with strips and models, and the
 same `assetDeployRefusals` gate, which names it `<assetId>/audio`. Its `output` carries the field
 names of Assetgrove's audio hand-off ([assetgrove#553](https://github.com/clockgrove/assetgrove/issues/553)):
@@ -373,10 +378,10 @@ alpha, transparent-pixel edges and its existing exact two-colour palette. All 36
 manifests currently declare that same palette.
 
 The asset source validator and fixture CLI enforce this profile. Palette profiles retain
-manifest palette inventory checks; unrestricted colour profiles do not require a full-colour
-inventory in the manifest. Missing world profiles are refused with `STYLE_PROFILE_REQUIRED`,
+manifest palette inventory checks, in any order, and a manifest without a palette lists none of
+its colours; unrestricted colour profiles do not require a palette in the manifest. Missing world profiles are refused with `STYLE_PROFILE_REQUIRED`,
 malformed ones with `STYLE_PROFILE_INVALID`; rule failures use `STYLE_ALPHA`, `STYLE_PALETTE`,
-`STYLE_EDGE` and `STYLE_SIZE`. Manifest version 2 admits frames up to the 2048 px platform
+`STYLE_EDGE` and `STYLE_SIZE`. Manifest version 3 admits frames up to the 2048 px platform
 envelope; the fixture's pixel-art profile supplies its 256 px limits. Bounded multi-atlas packing
 is implemented. Worlds outside this repository run the same checks through the
 [external-world commands](../../packages/assets/docs/pipeline.md#external-world-commands).

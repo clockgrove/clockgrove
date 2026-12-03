@@ -1,3 +1,4 @@
+import { checkAssetManifests } from "./asset-manifests.js";
 import {
   checkArtifactImmutability,
   checkContractCoverage,
@@ -10,8 +11,9 @@ import { loadPack } from "./pack-source.js";
 import { ResourceLedger } from "./runtime.js";
 import { checkScenarios } from "./scenarios.js";
 
-export async function checkExternalPack(directory: string) {
+export async function checkExternalPack(directory: string, assetsRoot: string) {
   const pack = await loadPack(directory);
+  await checkAssetManifests(pack.name, assetsRoot);
   const build = await checkValidateAndBuild(pack);
   await checkReproducibleBuild(pack);
   await checkArtifactImmutability(pack);

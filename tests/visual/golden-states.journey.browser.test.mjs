@@ -241,7 +241,7 @@ const captureGoldenStates = async (backend) => {
         // §16 asset 404: the reviewed atlas is missing behind a loaded renderer.
         if (missingAtlas)
           await page.route(
-            (url) => url.pathname === "/fixture-world.png",
+            (url) => url.pathname === "/world.png",
             (route) => route.fulfill({ status: 404 }),
           );
         await page.goto(`http://127.0.0.1:${port}/`);

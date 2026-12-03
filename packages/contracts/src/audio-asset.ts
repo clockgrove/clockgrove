@@ -1,4 +1,8 @@
-import type { AssetManifest, AssetOutputGrant } from "./asset-manifest.js";
+import {
+  ASSET_MANIFEST_VERSION,
+  type AssetManifest,
+  type AssetOutputGrant,
+} from "./asset-manifest.js";
 import {
   array,
   ContractDecodeError,
@@ -167,7 +171,7 @@ export function decodeAudioAssetManifest(value: unknown, path = "manifest"): Aud
     path,
   );
   literal(v.kind, ["audio"], `${path}.kind`);
-  literalVersion(v.assetManifestVersion, 2, `${path}.assetManifestVersion`);
+  literalVersion(v.assetManifestVersion, ASSET_MANIFEST_VERSION, `${path}.assetManifestVersion`);
   const assetId = kebabId(v.assetId, `${path}.assetId`);
   const source = record(v.source, `${path}.source`);
   exactKeys(source, ["kind", "path", "creator", "tool"], [], `${path}.source`);
@@ -351,7 +355,7 @@ export function decodeAudioAssetManifest(value: unknown, path = "manifest"): Aud
 
   return Object.freeze({
     kind: "audio",
-    assetManifestVersion: 2,
+    assetManifestVersion: ASSET_MANIFEST_VERSION,
     assetId,
     source: Object.freeze({
       kind,

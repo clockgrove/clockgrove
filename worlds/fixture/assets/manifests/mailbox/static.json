@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "mailbox",
   "animationFamily": "static",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "074e36d041590e408e1080dfac4e785d8bdd16a207c1a29b9cb97b4beb86c7a2",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 544,
-    "y": 80
-  },
   "accessibilityLabel": "A mailbox"
 }

@@ -28,7 +28,7 @@ const profile = decodeAssetStyleProfile({
     ]),
   ),
 });
-function entry(id: string, height: number, y: number, atlasId = "sheet", width = 600, count = 2) {
+function entry(id: string, height: number, width = 600, count = 2) {
   const rgba = new Uint8Array(width * count * height * 4);
   for (let f = 0; f < count; f++)
     rgba.set([23, 97, 201 - f, 180], (width * count + f * width + 1) * 4);
@@ -41,28 +41,19 @@ function entry(id: string, height: number, y: number, atlasId = "sheet", width =
     anchor: { x: 1, y: 1 },
     bounds: { x: 1, y: 1, width: 1, height: 1 },
     contentHash: sha256Hex(bytes),
-    atlas: { atlasId, x: 0, y },
   });
   expect(validateSource(manifest, bytes, undefined, profile)).toEqual([]);
   return { manifest, bytes };
 }
 
-it("builds bounded deterministic pages for large soft-alpha strips, preserving pending slots and declared IDs", () => {
-  const entries = [
-    entry("a", 1000, 0),
-    entry("b", 1000, 1000),
-    entry("c", 600, 0),
-    entry("d", 200, 600),
-  ];
-  const reserved = entry("reserved", 4, 0, "sheet-page-2", 4);
-  entries.push(reserved);
+it("builds bounded deterministic pages for large soft-alpha strips, preserving pending slots", () => {
+  const entries = [entry("a", 1000), entry("b", 1000), entry("c", 600), entry("d", 200)];
   const layout = entries.map((e) => e.manifest);
   expect([...packAtlas(layout).values()]).toEqual([
-    { atlasId: "sheet", x: 0, y: 0, width: 1200, height: 1000, columns: 2, continued: [] },
-    { atlasId: "sheet", x: 0, y: 1000, width: 1200, height: 1000, columns: 2, continued: [] },
-    { atlasId: "sheet-page-3", x: 0, y: 0, width: 1200, height: 600, columns: 2, continued: [] },
-    { atlasId: "sheet-page-3", x: 0, y: 600, width: 1200, height: 200, columns: 2, continued: [] },
-    { atlasId: "sheet-page-2", x: 0, y: 0, width: 8, height: 4, columns: 2, continued: [] },
+    { atlasId: "world", x: 0, y: 0, width: 1200, height: 1000, columns: 2, continued: [] },
+    { atlasId: "world", x: 0, y: 1000, width: 1200, height: 1000, columns: 2, continued: [] },
+    { atlasId: "world-page-2", x: 0, y: 0, width: 1200, height: 600, columns: 2, continued: [] },
+    { atlasId: "world-page-2", x: 0, y: 600, width: 1200, height: 200, columns: 2, continued: [] },
   ]);
   const atlases = buildAtlases(entries);
   expect(buildAtlases([...entries].reverse(), [...layout].reverse())).toEqual(atlases);
@@ -73,12 +64,11 @@ it("builds bounded deterministic pages for large soft-alpha strips, preserving p
       JSON.parse(a.animations).image.height,
     ]),
   ).toEqual([
-    ["sheet", 1200, 2000],
-    ["sheet-page-3", 1200, 800],
-    ["sheet-page-2", 8, 4],
+    ["world", 1200, 2000],
+    ["world-page-2", 1200, 800],
   ]);
   const [subset] = buildAtlases([entries[3]!], layout);
-  expect(subset!.atlasId).toBe("sheet-page-3");
+  expect(subset!.atlasId).toBe("world-page-2");
   expect(JSON.parse(subset!.animations).animations[0].frames).toEqual([
     { x: 0, y: 600, width: 600, height: 200 },
     { x: 600, y: 600, width: 600, height: 200 },
@@ -90,7 +80,7 @@ it("builds bounded deterministic pages for large soft-alpha strips, preserving p
   ]);
   expect(image.rgba.subarray(0, 600 * 1200 * 4).every((v) => v === 0)).toBe(true);
   // An 8-frame strip of 300 px frames (2400 px) wraps into two rows of four; each frame keeps its rect.
-  const walk = entry("walk", 300, 0, "walk", 300, 8);
+  const walk = entry("walk", 300, 300, 8);
   const [wrapped] = buildAtlases([walk]);
   const frames = JSON.parse(wrapped!.animations).animations[0].frames;
   expect([frames[3], frames[4], frames[7]]).toEqual([
@@ -111,7 +101,7 @@ it("builds bounded deterministic pages for large soft-alpha strips, preserving p
 
 it("continues a strip whose rows pass one page onto further pages; each frame names its page", () => {
   // Every frame size the profile envelope admits packs at any count the manifest allows.
-  const base = entry("base", 4, 0, "hero", 4, 2).manifest;
+  const base = entry("base", 4, 4, 2).manifest;
   const strip = (width: number, height: number, count: number) => ({
     ...base,
     frames: { ...base.frames, width, height, count },
@@ -128,40 +118,40 @@ it("continues a strip whose rows pass one page onto further pages; each frame na
       return [p.atlasId, p.columns, p.width, p.height, p.continued];
     }),
   ).toEqual([
-    ["hero", 2, 2048, 2048, [{ atlasId: "hero-page-2", x: 0, y: 0, width: 1024, height: 1024 }]],
+    ["world", 2, 2048, 2048, [{ atlasId: "world-page-2", x: 0, y: 0, width: 1024, height: 1024 }]],
     [
-      "hero",
+      "world",
       2,
       1400,
       1400,
       [
-        { atlasId: "hero-page-2", x: 0, y: 0, width: 1400, height: 1400 },
-        { atlasId: "hero-page-3", x: 0, y: 0, width: 700, height: 700 },
+        { atlasId: "world-page-2", x: 0, y: 0, width: 1400, height: 1400 },
+        { atlasId: "world-page-3", x: 0, y: 0, width: 700, height: 700 },
       ],
     ],
-    ["hero", 4, 2048, 2048, [{ atlasId: "hero-page-2", x: 0, y: 0, width: 512, height: 512 }]],
+    ["world", 4, 2048, 2048, [{ atlasId: "world-page-2", x: 0, y: 0, width: 512, height: 512 }]],
     [
-      "hero",
+      "world",
       2,
       2048,
       2048,
       Array.from({ length: 15 }, (_, n) => ({
-        atlasId: `hero-page-${n + 2}`,
+        atlasId: `world-page-${n + 2}`,
         x: 0,
         y: 0,
         width: 2048,
         height: 2048,
       })),
     ],
-    ["hero", 2, 2048, 1025, [{ atlasId: "hero-page-2", x: 0, y: 0, width: 1024, height: 1025 }]],
+    ["world", 2, 2048, 1025, [{ atlasId: "world-page-2", x: 0, y: 0, width: 1024, height: 1025 }]],
   ]);
   // Built: a 5-frame strip of 1024 px frames fills page one with four frames; the fifth leads
-  // page two, and the next strip in the group continues that page's shelf.
-  const hero = entry("hero", 1024, 0, "hero", 1024, 5);
-  const next = entry("next", 4, 0, "hero", 4, 2);
-  const layout = [hero.manifest, { ...next.manifest, atlas: { ...next.manifest.atlas, x: 1024 } }];
-  const atlases = buildAtlases([hero, { ...next, manifest: layout[1]! }], layout);
-  expect(atlases.map((a) => a.atlasId)).toEqual(["hero", "hero-page-2"]);
+  // page two, and the next strip continues that page's shelf.
+  const hero = entry("hero", 1024, 1024, 5);
+  const next = entry("next", 4, 4, 2);
+  const layout = [hero.manifest, next.manifest];
+  const atlases = buildAtlases([hero, next], layout);
+  expect(atlases.map((a) => a.atlasId)).toEqual(["world", "world-page-2"]);
   const [first, second] = atlases.map((a) => JSON.parse(a.animations));
   expect(first.animations.map((a: { assetId: string }) => a.assetId)).toEqual(["hero"]);
   expect(first.animations[0].frames).toEqual([
@@ -169,7 +159,7 @@ it("continues a strip whose rows pass one page onto further pages; each frame na
     { x: 1024, y: 0, width: 1024, height: 1024 },
     { x: 0, y: 1024, width: 1024, height: 1024 },
     { x: 1024, y: 1024, width: 1024, height: 1024 },
-    { atlasId: "hero-page-2", x: 0, y: 0, width: 1024, height: 1024 },
+    { atlasId: "world-page-2", x: 0, y: 0, width: 1024, height: 1024 },
   ]);
   expect(second.animations.map((a: { assetId: string }) => a.assetId)).toEqual(["next"]);
   expect(second.animations[0].frames[0]).toEqual({ x: 1024, y: 0, width: 4, height: 4 });
@@ -182,7 +172,5 @@ it("continues a strip whose rows pass one page onto further pages; each frame na
     const at = ((f.y + 1) * page.width + f.x + 1) * 4;
     expect([...page.rgba.subarray(at, at + 4)]).toEqual([23, 97, 201 - n, 180]);
   });
-  expect(buildAtlases([{ ...next, manifest: layout[1]! }, hero], [...layout].reverse())).toEqual(
-    atlases,
-  );
+  expect(buildAtlases([next, hero], [...layout].reverse())).toEqual(atlases);
 });

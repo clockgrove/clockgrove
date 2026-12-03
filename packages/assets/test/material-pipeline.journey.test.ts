@@ -14,7 +14,6 @@ import {
   decodePng,
   encodePng,
   materialAtlasFiles,
-  packAtlas,
   readManifests,
   sha256Hex,
   uploadReviewedAssets,
@@ -97,7 +96,6 @@ function art(role: "actor" | "object", normal = [64, 64, 64]) {
     bounds: { x: 1, y: 1, width: 2, height: 2 },
     anchor: { x: 2, y: 3 },
     palette: ["#202020"],
-    atlas: { atlasId: "lit", x: 0, y: 0 },
     contentHash: sha256Hex(bytes),
     material: { materialVersion: 1, renditions },
   });
@@ -106,10 +104,7 @@ function art(role: "actor" | "object", normal = [64, 64, 64]) {
 function world() {
   const root = mkdtempSync(join(tmpdir(), "material-world-"));
   const entries = [art("actor"), art("object")];
-  const layout = packAtlas(entries.map((e) => e.manifest));
   for (const entry of entries) {
-    const p = layout.get(`${entry.manifest.assetId}/${entry.manifest.animationFamily}`)!;
-    entry.manifest = { ...entry.manifest, atlas: { ...entry.manifest.atlas, x: p.x, y: p.y } };
     const json = join(
       root,
       "assets/manifests",
@@ -175,8 +170,8 @@ it("validates generated fixture-style actor and prop images through CLI, packing
           .map((t) => [t.atlasId, sha256Hex(t.compressed)]),
       ),
     ).toEqual({
-      "lit-1x-albedo": "9e538333e160f9c583543ad4aa74ebe035c3a7164fc0a16138600b3aad8eb7ee",
-      "lit-1x-normal": "e2e551786e017394271de98764aac273f234caf851047002f8fef833a8d85f97",
+      "world-1x-albedo": "9e538333e160f9c583543ad4aa74ebe035c3a7164fc0a16138600b3aad8eb7ee",
+      "world-1x-normal": "e2e551786e017394271de98764aac273f234caf851047002f8fef833a8d85f97",
     });
     expect(materialAtlasFiles(atlases)).toHaveLength(40);
     const built = () =>
@@ -282,7 +277,7 @@ it("validates generated fixture-style actor and prop images through CLI, packing
       [...MATERIAL_CHANNELS].sort(),
     );
     expect(metadata.animations[0].material.renditions[1].channels.albedo.frames[2]).toEqual({
-      atlasId: "lit-2x-albedo",
+      atlasId: "world-2x-albedo",
       x: 16,
       y: 0,
       width: 8,

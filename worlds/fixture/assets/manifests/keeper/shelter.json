@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "keeper",
   "animationFamily": "shelter",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "c4746f1cacf3d4af93668a75d2343a0ad89f90090a568365f09f4f668edb640f",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 128,
-    "y": 80
-  },
   "accessibilityLabel": "Keeper sheltering"
 }

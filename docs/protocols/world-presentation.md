@@ -36,7 +36,12 @@ Set `CLOCKGROVE_WORLD_SHELL` to the absolute path of a JSON document before star
 building the web app. The same input is compiled into the browser and used for the HTML title.
 Without it the shell uses its neutral default, with no atlas. Set `CLOCKGROVE_WORLD_ASSETS`
 to the world's reviewed static-asset directory, the asset build's output: the `atlases.json`
-index and each page's PNG and animation JSON it lists. An explicit path must name an existing directory; relative paths resolve from
+index and each page's PNG and animation JSON it lists. Frame positions live only in that atlas
+index; a world's asset manifests (asset-manifest version 3, written by Assetgrove's `manifest`
+hand-off preset from the world's template) describe each asset and carry no atlas position, and
+their `palette` is in the order Assetgrove writes it, or absent when the world's
+[style profile](shared-contracts.md#world-asset-style-profile) leaves colour unrestricted
+([asset manifests](shared-contracts.md#asset-manifests-and-pack-presentation)). An explicit path must name an existing directory; relative paths resolve from
 Vite's working directory. Without this input the current compatibility default is
 the world's reviewed asset directory. Set `CLOCKGROVE_WORLD_PRESENTATION` to the world's
 `runtime.json` (or any JSON document `{"presentationVersion": 1, "presentations": [...]}` of the

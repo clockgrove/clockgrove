@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "companion",
   "animationFamily": "shelter",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "570860dcef0dde7ca5d96a3c71bcd8797269c7a73bde0ea090972ced142e3d44",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 384,
-    "y": 0
-  },
   "accessibilityLabel": "Companion sheltering"
 }

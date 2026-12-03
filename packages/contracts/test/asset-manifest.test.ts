@@ -54,7 +54,18 @@ it("refuses manifests that misname, omit provenance or hide a reviewer", () => {
       { review: { status: "pending", reviewer: "someone", reviewedAt: null, notes: "" } },
       "manifest.review: a reviewed asset names its reviewer and time; a pending one names neither",
     ],
-    [{ palette: ["#808080", "#202020"] }, "manifest.palette: expected sorted, unique colours"],
+    [{ palette: ["#808080", "#808080"] }, "manifest.palette: expected unique colours"],
+    [{ atlas: { atlasId: "fixture", x: 0, y: 0 } }, "manifest.atlas: unknown field"],
   ] as const)
     expect(() => decodeAssetManifest({ ...approved, ...change })).toThrow(message);
+});
+
+it("takes the palette in its writer's order, or none when the world leaves colour open", () => {
+  const approved = fixture("approved") as Record<string, unknown>;
+  expect(decodeAssetManifest({ ...approved, palette: ["#808080", "#202020"] }).palette).toEqual([
+    "#808080",
+    "#202020",
+  ]);
+  const { palette: _, ...unconstrained } = approved;
+  expect(decodeAssetManifest(unconstrained)).not.toHaveProperty("palette");
 });

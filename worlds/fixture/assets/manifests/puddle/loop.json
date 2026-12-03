@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "puddle",
   "animationFamily": "loop",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "79bb8007ce58aefb56b1a443a9e1ed8a92b92871ce7df9a5ecf7faa592803f8c",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 600,
-    "y": 80
-  },
   "accessibilityLabel": "A puddle"
 }

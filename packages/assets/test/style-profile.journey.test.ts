@@ -57,7 +57,6 @@ function entry(alpha = 255, edge = false) {
     bounds: { x: 1, y: 1, width: 1, height: 1 },
     palette: ["#202020"],
     contentHash: sha256Hex(bytes),
-    atlas: { atlasId: "sample", x: 0, y: 0 },
   });
   return { manifest, bytes, rgba };
 }

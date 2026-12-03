@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "visitor",
   "animationFamily": "walk",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "03db7a510f36c9903f788f67377bbcb6b83b25eaf6ba9c3ae4b6d06bdc50cbcb",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 512,
-    "y": 176
-  },
   "accessibilityLabel": "Visitor walking"
 }
