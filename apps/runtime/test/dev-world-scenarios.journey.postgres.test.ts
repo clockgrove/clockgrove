@@ -40,7 +40,7 @@ async function withScenario<T>(
       }),
     ]);
     const ready = JSON.parse(line);
-    const owner = { credential: ready.owner.credential, scope: ready.scope };
+    const owner = { credential: async () => ready.owner.credential, scope: ready.scope };
     return await use(new WorldClient(ready.origin), owner, ready);
   } finally {
     if (child.exitCode === null) child.kill("SIGTERM");

@@ -78,11 +78,36 @@ What a client does with each code is in [Reconnect and recovery](#reconnect-and-
 
 ## Connecting
 
-Open a WebSocket (use `wss` for an `https` origin):
+A browser cannot set headers on a WebSocket, so a client first exchanges its token for a
+connection ticket to one scope. Native clients use the same path.
+
+```
+POST /v1/connection-tickets
+Authorization: Bearer <token>
+
+{ "tenantId": "<id>", "worldId": "<id>", "timelineId": "<id>", "spaceId": "<id>" }
+```
+
+The body has exactly those four keys. The answer is 200 `{ "ticket": "<ticket>", "expiresAt":
+<epoch ms>, "expiresInMs": <ms> }` with `cache-control: no-store`; `expiresInMs` is the life the
+ticket had when issued, so a client measures what is left from when it sent the exchange on its own
+monotonic clock, never by comparing `expiresAt` with a device clock that may be skewed. The exchange needs the `runtime:world-observe` grant
+in that scope: a refused token is 401 `authentication_refused` with its `reason`, a missing grant
+403 `authorization_refused`, another body 400 `invalid_scene_scope`. A ticket lasts 30 s, never
+past the token's own expiry, opens only its own scope and is not stored by the server; exchange
+again for each connection. The TypeScript SDK (`@clockgrove/client`) does this itself: it takes a
+credential provider (`() => Promise<string>`), calls it for each exchange (every connect and
+reconnect, and again for a ticket with 5 s or less left), retries a transport failure, 429, 5xx or
+401 `issuer-unavailable` twice (after 1 s and 2 s) and another 401 once with a fresh token. A 401
+after that retry, or a 403, is reported as `authorization_lost` with no reconnect; an exchange that
+still fails after its retries is a lost connection, reconnected like a closed socket. See
+[Refusals and errors](#refusals-and-errors) for each answer.
+
+Then open a WebSocket (use `wss` for an `https` origin):
 
 ```
 GET /v1/projection?tenantId=<id>&worldId=<id>&timelineId=<id>&spaceId=<id>
-Sec-WebSocket-Protocol: clockgrove.scene.v1, clockgrove.bearer.<credential>
+Sec-WebSocket-Protocol: clockgrove.scene.v1, clockgrove.ticket.<ticket>
 ```
 
 | Query parameter | Meaning |
@@ -96,8 +121,8 @@ Any other parameter, any other value or a repeated parameter is refused. To chan
 new socket.
 
 The `Sec-WebSocket-Protocol` header lists exactly two entries: `clockgrove.scene.v1` and one
-`clockgrove.bearer.<credential>`, where `<credential>` is the session's bearer token. The
-credential never goes in the URL, an `Authorization` header or a cookie on this route. The server
+`clockgrove.ticket.<ticket>`. The ticket never goes in the URL, and the token itself, an
+`Authorization` header or a cookie does not open this route. The server
 selects `clockgrove.scene.v1`. If the selected subprotocol is anything else, close the socket and
 treat the world as unavailable.
 
@@ -450,7 +475,7 @@ outstanding request (backfill or snapshot). The numbers below are `SCENE_RECOVER
 | Largest revision gap | 64 | The runtime reads at most 64 revisions of history to recover. |
 | Gap wait | 1000 ms | The first reconnect delay, to let reordered patches arrive. |
 | Request lifetime | 30000 ms | The runtime owner mailbox's request deadline. |
-| Socket open timeout (`SCENE_OPEN_TIMEOUT_MS`) | 30000 ms | The same deadline, from the socket's creation to its opening. |
+| Socket open timeout (`SCENE_OPEN_TIMEOUT_MS`) | 30000 ms | The same deadline, from the start of the connect (the ticket exchange included) to the socket's opening. |
 
 For each projection message:
 
@@ -536,7 +561,7 @@ compares it exactly. "Delivered" below means that, since the socket's latest `re
 | `ready` | On the current socket, a projection is committed and delivered, no patch is buffered, and no snapshot or backfill is outstanding. |
 | `recovering` | The current socket has been `ready` once, and now a patch is buffered (an out-of-order patch reports `recovering` with the committed revision), a backfill or snapshot is outstanding, or `recovery/snapshot_required` arrived. Also reported, keeping the committed scene, when a reconnect is scheduled (a close, an error or a reconnecting control). The new socket then reports `connecting` until it is `ready` again. |
 | `unavailable` | Final. The reconnect attempts ran out, a socket could not be created ([before it opens](#a-socket-that-fails-before-it-opens)), the server selected another subprotocol, a non-reconnecting `disconnect` arrived, or a frame was a broken stream. The scene is discarded. |
-| `authorization_lost` | Final. `disconnect/unauthorized` arrived. The scene is discarded. |
+| `authorization_lost` | Final. `disconnect/unauthorized` arrived, or the [connection-ticket exchange](#connecting) was refused: 401 again after the retry with a fresh token, or 403. No socket is opened and nothing reconnects. The scene is discarded. |
 | A compatibility code | Final, for a newer server or any code without the older-server direction ([Versions](#versions-and-compatibility)). The scene is discarded. |
 
 A snapshot with a new audience is reported as the old scene discarded (`recovering`, or
@@ -550,9 +575,12 @@ reported each time it changes, and again with each newly committed projection. E
 Every HTTP call is a `POST` to the world's origin with these headers, and is never cached:
 
 ```
-authorization: Bearer <credential>
+authorization: Bearer <token>
 content-type: application/json
 ```
+
+The SDK asks its credential provider for the token on every call, so a resent call carries a fresh
+one.
 
 An error answer is a JSON object `{"error": "<code>", ...}`. A transport failure, a 5xx or an
 answer that does not decode means the server decided nothing.
@@ -700,8 +728,14 @@ shapes are in [living-yard observation](living-yard-observation.md).
 
 | Where | Code or reason | Meaning | Client action |
 | --- | --- | --- | --- |
+| Exchange | `400 invalid_scene_scope` | The `POST /v1/connection-tickets` body is not exactly the four scope keys. | Client bug. Do not retry. |
+| Exchange | `401 authentication_refused`, reason `issuer-unavailable` | The token's issuer's published keys could not be fetched; the token itself was not judged. | Retry with backoff, like a 503. Not an authorization loss. |
+| Exchange | `401 authentication_refused`, any other reason (`token-expired`, `wrong-audience`, `unsigned-token`, `unknown-issuer`, `invalid-signature`...) | The token was refused; the reason names why. | Exchange once more with a fresh token; a second 401 is `authorization_lost`. |
+| Exchange | `403 authorization_refused` | The token has no `runtime:world-observe` grant in that scope. | Report `authorization_lost`. Do not reconnect. |
+| Exchange | `429`, `5xx` or a transport failure | Busy or unavailable. | Retry with backoff (the SDK: after 1 s and 2 s), then reconnect like a closed socket. |
 | Upgrade | `400 invalid_scene_scope` | Bad or repeated query parameter. | Fix the URL. Do not retry. |
-| Upgrade | `401 authentication_refused` | Missing, empty or invalid bearer subprotocol. | Sign in again. |
+| Upgrade | `401 authentication_refused`, reason `invalid-ticket` | Missing, empty or invalid ticket, or one for another scope. | Exchange a new ticket. |
+| Upgrade | `401 authentication_refused`, reason `ticket-expired` | The ticket's 30 s have passed. | Exchange a new ticket. |
 | Upgrade | `403 authorization_refused` | No observe grant or no `public_scene`. | Report authorization lost. |
 | Upgrade | `403 conversation_interest_refused` | `conversation=true` without the conversation category. | Reconnect without it. |
 | Upgrade | `403 operator_interest_refused` | `operator=true` without `runtime:world-inspect`. | Reconnect without it. |
@@ -724,7 +758,8 @@ shapes are in [living-yard observation](living-yard-observation.md).
 | Navigation | `permission_denied`, `target_hidden`, `unavailable` | Refused follow dispositions (status 200). | Clear the selection; keep the view. |
 | Command | `400 invalid_world_command` | An Influence body that does not decode. | Client bug. |
 | Command | `400 invalid_inspection_request` | A Say, navigation or read body that does not decode. | Client bug. |
-| Command | `401 authentication_refused` | The credential is invalid or expired. | Sign in again. |
+| Command | `401 authentication_refused` | The token is invalid or expired; `reason` names why. | Get a fresh token from the game's sign-in. |
+| Command | `401 authentication_refused`, reason `issuer-unavailable` | The token's issuer's published keys could not be fetched. | Retry the same body later, like a 503; the credential is not lost. |
 | Command | `403 authorization_refused` | No grant for this command (Say also needs a world persona). | Show the refusal. |
 | Command | `403 channel_identity_unverified` | A Say through an unverified channel identity. | Show the refusal. |
 | Command | `403` or `409` rejected receipt | The world rejected the Influence intent (`reason` says why). | Show the receipt. |
@@ -792,11 +827,11 @@ does not. Update the document for the change, then regenerate the table with
 | Source | Digest |
 | --- | --- |
 | `packages/contracts/src/scene-protocol.ts` | `396797e3f55163fcab3431cb6820484bb4d74559fc205e99a399191fbeff3b77` |
-| `packages/contracts/src/scene-connection.ts` | `9484a88a68a4262e1e4587cd6ffd949c934e80bd1418e7f0a029975f68f1c365` |
+| `packages/contracts/src/scene-connection.ts` | `2d76304244a8de1d70b3346e2fe193c78c196930f9ad325e69d9a4520da4bdb8` |
 | `packages/contracts/src/scene-interactions.ts` | `1eaac54c8cec6f8401a207cc76d672e447547979f0d17c1cfd676adc3bcfa84b` |
 | `packages/contracts/src/scene-arrival.ts` | `a765f17649a551b8a9ae7903272ce0ae9f2739445486fecda8f91b0c09594926` |
 | `packages/contracts/src/scene-surfaces.ts` | `2ee3526f0b23f9b9bcb7bfb58a2a26810a04e56fe8798cd2eb594b7dd5d022f6` |
 | `packages/contracts/src/browser-protocol.ts` | `5310e27098ca36bd09aa9c3d62b77e028f734429dc0ce86308cb501f762c767c` |
 | `packages/contracts/src/spatial-units.ts` | `09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248` |
-| `packages/client/src/scene-stream.ts` | `dd14f143728dbb25676c0dc878423f026c38482b208b551508d6a6694bbbc549` |
-| `packages/client/src/world-client.ts` | `ca6ce213facd88fdf1f99ef7561c7e4da7926a7486bff074b92ff820721edc13` |
+| `packages/client/src/scene-stream.ts` | `c98375dc68439cdcac4578b36edb3ac931b54e6fab9c09fda518cdf6ebd38f28` |
+| `packages/client/src/world-client.ts` | `16aadef27b446c677f9ee742b15e3fe170298f2636562676d037a802b8e56fdc` |

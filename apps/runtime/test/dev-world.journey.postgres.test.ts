@@ -95,11 +95,16 @@ async function processesNaming(directory: string): Promise<string[]> {
 // owner installs, reviews and revokes the world's local MCP server through the protocol alone.
 it("runs pnpm dev:world for the plain-text client and an MCP installation, and leaves nothing behind", async () => {
   const temporary = await mkdtemp(path.join(tmpdir(), "dev-world-run-"));
-  const world = spawn(process.execPath, ["scripts/dev-world.mjs", "--port", "0"], {
-    cwd: root,
-    stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, TMPDIR: temporary },
-  });
+  const GAME_PAGE = "http://localhost:5173";
+  const world = spawn(
+    process.execPath,
+    ["scripts/dev-world.mjs", "--port", "0", "--client-origin", GAME_PAGE],
+    {
+      cwd: root,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, TMPDIR: temporary },
+    },
+  );
   let stdout = "";
   let stderr = "";
   world.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
@@ -151,6 +156,18 @@ it("runs pnpm dev:world for the plain-text client and an MCP installation, and l
       await runtimeState(origin, scope, owner.credential),
       await runtimeState(origin, scope, player.credential),
     ]).toEqual([200, 403]);
+    // A game page on the named origin may read the world's answers; another origin may not.
+    const preflight = async (from: string) =>
+      (
+        await fetch(new URL("/v1/connection-tickets", origin), {
+          method: "OPTIONS",
+          headers: { origin: from, "access-control-request-method": "POST" },
+        })
+      ).headers.get("access-control-allow-origin");
+    expect([await preflight(GAME_PAGE), await preflight("http://localhost:5174")]).toEqual([
+      GAME_PAGE,
+      null,
+    ]);
 
     // Remote MCP installation: list, install, consent to (review) and remove (revoke).
     const install = (action: string, fields?: object) =>
@@ -298,9 +315,11 @@ it("starts the same world for the same --seed and advances it the same way", asy
         });
         const statuses: string[] = [];
         const revisions: bigint[] = [];
+        // The ready line's token lasts as long as the world, so the provider returns it each time.
+        const credential = async () => ready.player.credential as string;
         const scene = new SceneProjectionClient(
           ready.scope,
-          () => sceneSocket(ready.scope, ready.player.credential, ready.origin),
+          () => sceneSocket(ready.scope, credential, ready.origin),
           (status, living) => {
             statuses.push(status);
             if (status === "ready" && living !== undefined) revisions.push(BigInt(living.revision));

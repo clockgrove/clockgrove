@@ -190,9 +190,10 @@ it("authenticates human HTTP controls and records exact decisions and operator r
       (await call("approval", { approvalId: "http-approval", tenantId: "tenant-b" })).status,
     ).toBe(403);
     expect(
+      // Issue 669: no origin coupling; a page on another origin is answered on its token alone.
       (
         await handleEffectEndpoint(
-          new Request("https://local.test/v1/runtime/effects/decide", {
+          new Request("https://local.test/v1/runtime/effects/approval", {
             method: "POST",
             headers: {
               origin: "https://foreign.example",
@@ -203,13 +204,12 @@ it("authenticates human HTTP controls and records exact decisions and operator r
               ...scope,
               commandId: "foreign-origin",
               approvalId: "http-approval",
-              decision: "approved",
             }),
           }),
           ports,
         )
       ).status,
-    ).toBe(403);
+    ).toBe(200);
 
     // Each answer decodes through the client contract `@clockgrove/client` publishes.
     expect(

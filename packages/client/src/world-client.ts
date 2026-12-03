@@ -41,18 +41,80 @@ import {
   type WorldReadiness,
   type WorldStatus,
 } from "@clockgrove/contracts/client";
+import type { CredentialProvider } from "./credentials.js";
 import { sameSceneScope } from "./scene-patch.js";
 import { type ClientTelemetry, record } from "./telemetry.js";
 
+/**
+ * A refused request: its status and, when the answer named one, its reason (a 401's
+ * `authentication_refused` reason such as `token-expired` or `membership-banned`, else the answer's
+ * `error` code), so a ban can be told from an expired token.
+ */
 export class ApiRefusal extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly reason?: string,
+  ) {
     super(`Runtime request refused (${status})`);
+  }
+}
+
+/**
+ * The runtime answers 401 `issuer-unavailable` when a trusted issuer's published keys cannot be
+ * fetched. That is the issuer's outage, not the token's fault: a client retries it like a 503 and
+ * does not treat it as lost authorization.
+ */
+export const ISSUER_UNAVAILABLE = "issuer-unavailable";
+
+/** The reason a refusal's JSON body names: its `reason`, else its `error` code. */
+export function refusalReason(json: unknown): string | undefined {
+  if (json === null || typeof json !== "object") return undefined;
+  const { reason, error } = json as { reason?: unknown; error?: unknown };
+  if (typeof reason === "string") return reason;
+  return typeof error === "string" ? error : undefined;
+}
+
+/** The `ApiRefusal` a non-OK answer carries; a 401 `issuer-unavailable` is reported as 503. */
+export async function refusalFrom(response: Response): Promise<ApiRefusal> {
+  let json: unknown;
+  try {
+    json = await response.json();
+  } catch {}
+  const reason = refusalReason(json);
+  const status = response.status === 401 && reason === ISSUER_UNAVAILABLE ? 503 : response.status;
+  return new ApiRefusal(status, reason);
+}
+
+/**
+ * The credential provider's token, or the signal's reason as soon as it aborts, so a provider that
+ * never settles cannot hold a disconnect or an open timeout. A provider that fails is a 401.
+ */
+export async function tokenFrom(
+  credential: CredentialProvider,
+  signal: AbortSignal | undefined,
+): Promise<string> {
+  signal?.throwIfAborted();
+  let aborted: (() => void) | undefined;
+  const cancelled = new Promise<never>((_resolve, reject) => {
+    aborted = () => reject(signal?.reason);
+    signal?.addEventListener("abort", aborted, { once: true });
+  });
+  try {
+    return await Promise.race([
+      credential().catch(() => {
+        throw new ApiRefusal(401);
+      }),
+      cancelled,
+    ]);
+  } finally {
+    if (aborted) signal?.removeEventListener("abort", aborted);
   }
 }
 
 /** The credential and scope of one observation, with the hooks its answers report through. */
 export interface WorldAccess {
-  readonly credential: string;
+  /** Called once per request, each resend included. */
+  readonly credential: CredentialProvider;
   readonly scope: BrowserScope;
   /** The runtime refused the credential (401) on an interaction. */
   readonly unauthorized?: () => void;
@@ -158,31 +220,35 @@ export class WorldClient {
 
   private async read<T>(
     endpoint: ObservationEndpoint | "/v1/runtime/world-directory",
-    credential: string,
+    credential: CredentialProvider,
     body: object,
     signal: AbortSignal,
     decode: (value: unknown) => T,
   ): Promise<T> {
+    // A read whose provider gives no token is refused as unauthenticated, before any request.
+    const token = await tokenFrom(credential, signal);
     try {
       const response = await this.send(endpoint, {
         method: "POST",
         signal,
         cache: "no-store",
-        headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!response.ok) throw new ApiRefusal(response.status);
+      if (!response.ok) throw await refusalFrom(response);
       return decode(await response.json());
     } catch (error) {
       record(this.options.telemetry, "client_errors", "query");
-      // Callers retain only public status, never transport or decoder diagnostics.
-      throw new ApiRefusal(error instanceof ApiRefusal ? error.status : 503);
+      // Callers retain only public status and reason, never transport or decoder diagnostics.
+      throw error instanceof ApiRefusal
+        ? new ApiRefusal(error.status, error.reason)
+        : new ApiRefusal(503);
     }
   }
 
   private async readObservation<T extends BrowserScope>(
     endpoint: ObservationEndpoint,
-    credential: string,
+    credential: CredentialProvider,
     request: BrowserScope,
     signal: AbortSignal,
     decode: (value: unknown) => T,
@@ -192,7 +258,7 @@ export class WorldClient {
     return value;
   }
 
-  readDirectory(credential: string, signal: AbortSignal): Promise<WorldDirectory> {
+  readDirectory(credential: CredentialProvider, signal: AbortSignal): Promise<WorldDirectory> {
     return this.read(
       "/v1/runtime/world-directory",
       credential,
@@ -203,7 +269,7 @@ export class WorldClient {
   }
 
   readWorldStatus(
-    credential: string,
+    credential: CredentialProvider,
     scope: BrowserScope,
     signal: AbortSignal,
   ): Promise<WorldStatus> {
@@ -221,17 +287,18 @@ export class WorldClient {
    * `world_not_ready` and its provisioning state; any other refusal is kept.
    */
   async readWorldReadiness(
-    credential: string,
+    credential: CredentialProvider,
     scope: BrowserScope,
     signal: AbortSignal,
   ): Promise<WorldReadiness> {
+    const token = await tokenFrom(credential, signal);
     let response: Response;
     try {
       response = await this.send("/v1/runtime/world-readiness", {
         method: "POST",
         signal,
         cache: "no-store",
-        headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({ version: 1, ...scope }),
       });
     } catch {
@@ -240,7 +307,7 @@ export class WorldClient {
     }
     // A refusal (a world the principal may not observe, an expired session) is the arrival's
     // answer, not a client error: it is returned unmeasured, as the directory's refusal is.
-    if (response.status !== 200 && response.status !== 409) throw new ApiRefusal(response.status);
+    if (response.status !== 200 && response.status !== 409) throw await refusalFrom(response);
     try {
       return decodeWorldReadiness(await response.json());
     } catch {
@@ -250,7 +317,7 @@ export class WorldClient {
   }
 
   async readEntity(
-    credential: string,
+    credential: CredentialProvider,
     request: EntityRequest,
     signal: AbortSignal,
   ): Promise<EntitySelection> {
@@ -266,7 +333,7 @@ export class WorldClient {
   }
 
   async readWhy(
-    credential: string,
+    credential: CredentialProvider,
     request: RecordedWhyRequest,
     signal: AbortSignal,
   ): Promise<RecordedWhy> {
@@ -282,7 +349,7 @@ export class WorldClient {
   }
 
   async readFlashback(
-    credential: string,
+    credential: CredentialProvider,
     request: FlashbackRequest,
     signal: AbortSignal,
   ): Promise<Flashback> {
@@ -299,7 +366,7 @@ export class WorldClient {
 
   /** Marks of an entity, a region or a zone; an answer about another target is refused. */
   async readMarks(
-    credential: string,
+    credential: CredentialProvider,
     request: FlashbackMarksRequest,
     signal: AbortSignal,
   ): Promise<FlashbackMarks> {
@@ -322,7 +389,7 @@ export class WorldClient {
   }
 
   readViewTrace(
-    credential: string,
+    credential: CredentialProvider,
     request: ClientViewTraceRequest,
     signal: AbortSignal,
   ): Promise<ClientViewTrace> {
@@ -337,16 +404,17 @@ export class WorldClient {
 
   /** A command's receipt status from its causal chain; "denied" without inspection authority. */
   async inspectCommand(
-    credential: string,
+    credential: CredentialProvider,
     scope: BrowserScope,
     commandId: string,
     signal: AbortSignal,
   ): Promise<"denied" | "unavailable" | { readonly commandId: string; readonly status: string }> {
+    const token = await tokenFrom(credential, signal);
     const response = await this.send("/v1/runtime/causal-chain", {
       method: "POST",
       signal,
       cache: "no-store",
-      headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ schemaVersion: 1, ...scope, commandId }),
     });
     if (response.status === 403) return "denied";
@@ -383,17 +451,24 @@ export class WorldClient {
   ): Promise<RuntimeAnswer> {
     if (!access) return { status: 0, body: undefined, refused: CLIENT_RESULT_CODES.notSignedIn };
     const { scope, credential } = access;
+    let token: string;
+    try {
+      token = await credential();
+    } catch {
+      return { status: 0, body: undefined, refused: CLIENT_RESULT_CODES.notSignedIn };
+    }
     try {
       const response = await this.send(endpoint, {
         method: "POST",
         cache: "no-store",
-        headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify(
           nestedScope ? { version: 1, scope, ...body } : { version: 1, ...scope, ...body },
         ),
       });
       const json: unknown = await response.json().catch(() => undefined);
-      if (response.status === 401) access.unauthorized?.();
+      if (response.status === 401 && refusalReason(json) !== ISSUER_UNAVAILABLE)
+        access.unauthorized?.();
       const error = (json as { error?: unknown } | undefined)?.error;
       if (error === "world_mode_refused") access.worldModeRefused?.();
       return { status: response.status, body: json, refused: refusalOf(response.status, json) };
@@ -426,13 +501,19 @@ export class WorldClient {
     targetSpaceId: SpaceId,
     selectedEntityId?: ObjectId,
   ): Promise<FollowDisposition | "changed" | "failed" | "denied"> {
+    let token: string;
+    try {
+      token = await access.credential();
+    } catch {
+      return "denied";
+    }
     let response: Response;
     try {
       response = await this.send("/v1/runtime/viewed-space", {
         method: "POST",
         cache: "no-store",
         headers: {
-          authorization: `Bearer ${access.credential}`,
+          authorization: `Bearer ${token}`,
           "content-type": "application/json",
         },
         body: JSON.stringify({
@@ -446,7 +527,11 @@ export class WorldClient {
     } catch {
       return "failed";
     }
-    if (response.status === 401 || response.status === 403) return "denied";
+    if (response.status === 401 || response.status === 403) {
+      // The issuer's outage is a failure to retry, not a denial.
+      const { status } = await refusalFrom(response);
+      return status === 503 ? "failed" : "denied";
+    }
     if (response.status === 204) return "changed";
     try {
       if (response.status !== 200) throw new ApiRefusal(response.status);
@@ -506,20 +591,27 @@ export class WorldClient {
     onPhase: (phase: string, callId?: string) => void,
   ): Promise<TalkOutcome> {
     if (!access) return { kind: "refused", status: 0, error: CLIENT_RESULT_CODES.notSignedIn };
+    let token: string;
+    try {
+      token = await access.credential();
+    } catch {
+      return { kind: "refused", status: 0, error: CLIENT_RESULT_CODES.notSignedIn };
+    }
     try {
       const response = await this.send("/v1/runtime/talk", {
         method: "POST",
         cache: "no-store",
         headers: {
-          authorization: `Bearer ${access.credential}`,
+          authorization: `Bearer ${token}`,
           "content-type": "application/json",
           accept: "application/x-ndjson",
         },
         body: JSON.stringify({ version: 1, ...access.scope, ...turn }),
       });
-      if (response.status === 401) access.unauthorized?.();
       if (!response.headers.get("content-type")?.includes("application/x-ndjson")) {
         const json: unknown = await response.json().catch(() => undefined);
+        if (response.status === 401 && refusalReason(json) !== ISSUER_UNAVAILABLE)
+          access.unauthorized?.();
         const receipt = response.status === 200 ? tryDecode(decodeTalkReceipt, json) : undefined;
         if (receipt) return { kind: "receipt", status: 200, receipt };
         const error = (json as { error?: unknown } | undefined)?.error;

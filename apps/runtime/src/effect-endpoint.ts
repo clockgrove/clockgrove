@@ -44,9 +44,6 @@ export async function handleEffectEndpoint(
 ): Promise<Response> {
   const headers = { "cache-control": "no-store" };
   if (request.method !== "POST") return new Response(null, { status: 405, headers });
-  const origin = request.headers.get("origin");
-  if (origin !== null && origin !== new URL(request.url).origin)
-    return Response.json({ error: "effect_origin_refused" }, { status: 403, headers });
   try {
     const auth = new TrustedRuntimeRequestAuthenticator(ports.authentication);
     const identified = await auth.identify(request);

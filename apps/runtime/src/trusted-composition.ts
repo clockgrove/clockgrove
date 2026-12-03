@@ -93,6 +93,18 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     return { ...(await this.principalOf(request, identity)), scope, commandId: input.commandId };
   }
 
+  /**
+   * `identify` for an identity already verified another way (a scene stream's connection ticket):
+   * the same principal mapping, with the scope the caller decoded and no command.
+   */
+  async identifyVerified(
+    request: Request,
+    identity: VerifiedExternalIdentity,
+    scope: RuntimeAuthorizationScope,
+  ): Promise<IdentifiedRuntimeRequest> {
+    return { ...(await this.principalOf(request, identity)), scope, commandId: undefined };
+  }
+
   private async verifiedIdentity(request: Request): Promise<VerifiedExternalIdentity> {
     const credential = request.headers.get("authorization");
     if (credential === null || !/^Bearer \S+$/u.test(credential)) {

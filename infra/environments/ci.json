@@ -71,6 +71,7 @@
     "origin": "https://ci.runtime.example.org",
     "providerEnvironment": "ci",
     "transport": "direct-postgresql",
-    "trustedIssuers": []
+    "trustedIssuers": [],
+    "clientOrigins": []
   }
 }

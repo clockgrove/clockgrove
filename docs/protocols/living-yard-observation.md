@@ -178,9 +178,10 @@ history reader verifies it. Events outside the caller's privacy ceiling are abse
 ## Authorized scene stream
 
 The default world observer uses one WebSocket at `/v1/projection`, with exactly the four
-scope IDs as URL query parameters. The credential is carried in the dedicated
-`clockgrove.bearer.` WebSocket subprotocol alongside `clockgrove.scene.v1`; it is never a URL
-parameter or cookie session. Every upgrade verifies the provider session and scoped
+scope IDs as URL query parameters. The observer first exchanges its token at
+`POST /v1/connection-tickets` for a 30-second ticket to that scope and carries it in the
+`clockgrove.ticket.` WebSocket subprotocol alongside `clockgrove.scene.v1`; neither the ticket nor
+the token is ever a URL parameter or cookie session. Every upgrade verifies the ticket and scoped
 `runtime:world-observe` authorization and `public_scene` privacy allowance. The response selects
 only `clockgrove.scene.v1`. The stream reauthorizes current scoped membership and this grant before
 each projection serialization, including after connection replacement. Operator-lane messages are

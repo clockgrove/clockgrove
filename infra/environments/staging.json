@@ -71,6 +71,7 @@
     "origin": "https://staging.clockgrove.dev",
     "providerEnvironment": "staging",
     "transport": "direct-postgresql",
-    "trustedIssuers": []
+    "trustedIssuers": [],
+    "clientOrigins": []
   }
 }

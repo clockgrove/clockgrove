@@ -51,7 +51,7 @@ it("prints the fixture world's recorded scene and round-trips one say command", 
   });
   const client = await runTextClient({
     origin: "http://127.0.0.1:5173",
-    credential: "observer-secret",
+    credential: async () => "observer-secret",
     scope,
     input: (async function* () {
       yield await typedLine;
@@ -124,7 +124,7 @@ it("keeps the socket for a nested region and opens one for another authority spa
   const lines = ["go hall", "go beacon.yard"];
   const client = await runTextClient({
     origin: "http://127.0.0.1:5173",
-    credential: "observer-secret",
+    credential: async () => "observer-secret",
     scope,
     input: (async function* () {
       yield* lines;

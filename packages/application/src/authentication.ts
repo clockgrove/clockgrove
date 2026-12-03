@@ -48,7 +48,10 @@ export type TokenRefusalReason =
   | "token-expired"
   | "token-not-yet-valid"
   | "unmapped-identity"
-  | "issuer-unavailable";
+  | "issuer-unavailable"
+  /** A scene stream join without a valid connection ticket for its scope. */
+  | "invalid-ticket"
+  | "ticket-expired";
 
 /** What an issuer vouches for once it has checked the token's signature, issuer, audience and expiry. */
 export interface VerifiedToken {
@@ -163,13 +166,17 @@ export type RuntimeAuthority = Pick<
   | "privacyCeiling"
 >;
 
-/** Authentication: maps a verified provider identity to its principal, or refuses. */
+/**
+ * Authentication: maps a verified provider identity to its principal, or refuses as
+ * `unmapped-identity`, as a token whose link is revoked is refused, so a connection ticket issued
+ * before the revocation is refused at the join with the same reason.
+ */
 export async function resolveRuntimePrincipal(
   identity: VerifiedExternalIdentity,
   mapping: PrincipalMappingPort,
 ): Promise<PrincipalId> {
   const principalId = await mapping.resolvePrincipal(identity);
-  if (principalId === undefined) throw new AuthenticationRefusedError("unmapped identity");
+  if (principalId === undefined) throw new TokenRefusedError("unmapped-identity");
   return principalId;
 }
 

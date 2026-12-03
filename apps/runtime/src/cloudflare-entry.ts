@@ -116,6 +116,7 @@ import {
 import { type AnalyticsEngineDataset, analyticsEngineMetrics } from "./cloudflare-metrics.js";
 import { PostgreSqlCognitionInspector } from "./cognition.js";
 import type { ConversationStores, TurnOwners } from "./conversations.js";
+import { clientOrigins, withCors } from "./cors.js";
 import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
 import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
@@ -1107,6 +1108,8 @@ export interface RuntimeEnvironment {
   readonly PROVIDER_ENVIRONMENT?: string;
   /** The token issuers this world trusts (issue 669): a JSON list of trusted issuer settings. */
   readonly TRUSTED_ISSUERS?: string;
+  /** A JSON list of the browser origins whose pages may read answers (CORS); `cors.ts`. */
+  readonly CLIENT_ORIGINS?: string;
   /** Optional secret: a JSON object mapping each shared-key issuer to its base64url key. */
   readonly TRUSTED_ISSUER_KEYS?: string;
   readonly HYPERDRIVE?: HyperdriveBinding;
@@ -1227,6 +1230,7 @@ export const runtimeBindingManifest = {
     "AUTH_ORIGIN",
     "PROVIDER_ENVIRONMENT",
     "TRUSTED_ISSUERS",
+    "CLIENT_ORIGINS",
     "WORLD_REACTIONS_QUEUE_NAME",
     "COGNITIVE_INDEXING_QUEUE_NAME",
     "EXTERNAL_EFFECTS_QUEUE_NAME",
@@ -1766,315 +1770,319 @@ export interface MessageBatch {
   }[];
 }
 
-export default {
-  async fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
-    if (new URL(request.url).pathname === LOCAL_CLOCK_ADVANCE_ROUTE) {
-      if (env.PROVIDER_ENVIRONMENT !== "local")
-        return Response.json({ error: "local_clock_unavailable" }, { status: 404 });
-      return handleLocalClockAdvance(request, {
-        authentication: composeRuntime(env).authentication,
-        advance: async (scope, context, target) => {
-          const canonical = await withCommandOwner(
-            env.HYPERDRIVE?.connectionString ?? "",
-            (owner) => owner.reader.route(worldAuthorization(context), scope),
-          );
-          const canonicalScope = { ...scope, spaceId: canonical.spaceId };
-          const route = await runtimeRouteName("space", canonicalScope);
-          const stub = env.SPACE_DO.get(env.SPACE_DO.idFromName(route));
-          if (stub.advanceLocalClock === undefined)
-            throw new Error("local clock advance unavailable");
-          // Called on the stub itself: an RPC method taken off its stub is not callable.
-          return unwrapWorldCommandRpc(
-            await callWorldOwner(() => stub.advanceLocalClock!(canonicalScope, context, target)),
-          );
-        },
-      });
-    }
-    const dependencies = composeRuntime(env);
-    if (isEffectRoute(new URL(request.url).pathname)) {
-      const configuration = dependencies.researchConfiguration;
-      const research = dependencies.research;
-      if (env.PROVIDER_ENVIRONMENT !== "local" || !configuration || !research)
-        return Response.json({ error: "effect_controls_unavailable" }, { status: 503 });
-      return handleEffectEndpoint(request, {
-        authentication: dependencies.authentication,
-        research,
-        configuration,
-        wake: async (target) => {
-          const route = await runtimeRouteName(
-            "actor-agent",
-            target.scope,
-            decodeOpaqueId(target.actorId, "SubjectId"),
-          );
-          await env.ACTOR_AGENT_DO.get(env.ACTOR_AGENT_DO.idFromName(route)).toolCompleted(target);
-        },
-      });
-    }
-    const connection = env.HYPERDRIVE?.connectionString ?? "";
-    const conversations = composeConversations(env);
-    const runs = composeRunInspector(env);
-    const usage = composeUsageInspector(env);
-    const journalPages = composeJournalInspector(env);
-    const graphTraversal = composeGraphInspector(env);
-    const usageWebhooks = composeUsageWebhooks(env);
-    const usageBudgets = composeUsageBudgets(env);
-    const usageAdmissionHooks = composeUsageAdmissionHooks(env);
-    const worldModes = composeWorldModes(env);
-    const worldOffers = composeWorldOffers(env);
-    const ingestion = composeIngestion(env);
-    const ingestionDeletion = composeIngestionDeletion(env);
-    const cognition = composeCognition(env);
-    const inspector = <T>(operation: (inspector: PostgreSqlCausalInspector) => Promise<T>) =>
-      withHyperdrivePostgreSqlClient(connection, (client) =>
-        operation(new PostgreSqlCausalInspector(client)),
-      );
-    const runtimeState = <T>(
-      operation: (inspector: PostgreSqlRuntimeStateInspector) => Promise<T>,
-    ) =>
-      withHyperdrivePostgreSqlClient(connection, (client) =>
-        operation(new PostgreSqlRuntimeStateInspector(client, runtimeStatePorts(env))),
-      );
-    const operator = <T>(operation: (operator: PostgreSqlRuntimeOperator) => Promise<T>) =>
-      withHyperdrivePostgreSqlClient(connection, (client) =>
-        operation(
-          new PostgreSqlRuntimeOperator(client, async (message) => {
-            if (env.WORLD_REACTIONS_QUEUE === undefined)
-              throw new Error("world reactions Queue required");
-            await env.WORLD_REACTIONS_QUEUE.send(message);
+async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
+  if (new URL(request.url).pathname === LOCAL_CLOCK_ADVANCE_ROUTE) {
+    if (env.PROVIDER_ENVIRONMENT !== "local")
+      return Response.json({ error: "local_clock_unavailable" }, { status: 404 });
+    return handleLocalClockAdvance(request, {
+      authentication: composeRuntime(env).authentication,
+      advance: async (scope, context, target) => {
+        const canonical = await withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+          owner.reader.route(worldAuthorization(context), scope),
+        );
+        const canonicalScope = { ...scope, spaceId: canonical.spaceId };
+        const route = await runtimeRouteName("space", canonicalScope);
+        const stub = env.SPACE_DO.get(env.SPACE_DO.idFromName(route));
+        if (stub.advanceLocalClock === undefined)
+          throw new Error("local clock advance unavailable");
+        // Called on the stub itself: an RPC method taken off its stub is not callable.
+        return unwrapWorldCommandRpc(
+          await callWorldOwner(() => stub.advanceLocalClock!(canonicalScope, context, target)),
+        );
+      },
+    });
+  }
+  const dependencies = composeRuntime(env);
+  if (isEffectRoute(new URL(request.url).pathname)) {
+    const configuration = dependencies.researchConfiguration;
+    const research = dependencies.research;
+    if (env.PROVIDER_ENVIRONMENT !== "local" || !configuration || !research)
+      return Response.json({ error: "effect_controls_unavailable" }, { status: 503 });
+    return handleEffectEndpoint(request, {
+      authentication: dependencies.authentication,
+      research,
+      configuration,
+      wake: async (target) => {
+        const route = await runtimeRouteName(
+          "actor-agent",
+          target.scope,
+          decodeOpaqueId(target.actorId, "SubjectId"),
+        );
+        await env.ACTOR_AGENT_DO.get(env.ACTOR_AGENT_DO.idFromName(route)).toolCompleted(target);
+      },
+    });
+  }
+  const connection = env.HYPERDRIVE?.connectionString ?? "";
+  const conversations = composeConversations(env);
+  const runs = composeRunInspector(env);
+  const usage = composeUsageInspector(env);
+  const journalPages = composeJournalInspector(env);
+  const graphTraversal = composeGraphInspector(env);
+  const usageWebhooks = composeUsageWebhooks(env);
+  const usageBudgets = composeUsageBudgets(env);
+  const usageAdmissionHooks = composeUsageAdmissionHooks(env);
+  const worldModes = composeWorldModes(env);
+  const worldOffers = composeWorldOffers(env);
+  const ingestion = composeIngestion(env);
+  const ingestionDeletion = composeIngestionDeletion(env);
+  const cognition = composeCognition(env);
+  const inspector = <T>(operation: (inspector: PostgreSqlCausalInspector) => Promise<T>) =>
+    withHyperdrivePostgreSqlClient(connection, (client) =>
+      operation(new PostgreSqlCausalInspector(client)),
+    );
+  const runtimeState = <T>(operation: (inspector: PostgreSqlRuntimeStateInspector) => Promise<T>) =>
+    withHyperdrivePostgreSqlClient(connection, (client) =>
+      operation(new PostgreSqlRuntimeStateInspector(client, runtimeStatePorts(env))),
+    );
+  const operator = <T>(operation: (operator: PostgreSqlRuntimeOperator) => Promise<T>) =>
+    withHyperdrivePostgreSqlClient(connection, (client) =>
+      operation(
+        new PostgreSqlRuntimeOperator(client, async (message) => {
+          if (env.WORLD_REACTIONS_QUEUE === undefined)
+            throw new Error("world reactions Queue required");
+          await env.WORLD_REACTIONS_QUEUE.send(message);
+        }),
+      ),
+    );
+  const mcpRequest = isWorldMcpRoute(new URL(request.url).pathname);
+  const runtimeAuthentication =
+    mcpRequest && dependencies.worldMcpAuthentication !== undefined
+      ? { ...dependencies.authentication, provider: dependencies.worldMcpAuthentication.provider }
+      : dependencies.authentication;
+  const worker = new RuntimeWorker(
+    new TrustedRuntimeRequestAuthenticator(runtimeAuthentication),
+    {
+      mcp: env.PROVIDER_ENVIRONMENT === "local" ? dependencies.mcp : undefined,
+      // The scene join assertion's secret for now; part 3 of issue 669 gives tickets their own key.
+      connectionTickets: { secret: env.BETTER_AUTH_SECRET ?? "" },
+      sceneConnection: async (scope, context, interest) => {
+        const canonical = await dependencies.canonical.loadReadyRuntimeState(context, scope);
+        const assertion = await signSceneJoin(env.BETTER_AUTH_SECRET ?? "", {
+          principalId: context.principalId,
+          audience: { ...scope, privacyClass: "public_scene", interest },
+          protocol: "clockgrove.scene.v1",
+          authorityEpoch: canonical.authorityEpoch,
+        });
+        const route = await runtimeRouteName("space", scope);
+        const stub = env.SPACE_DO.get(env.SPACE_DO.idFromName(route));
+        if (stub.fetch === undefined) return new Response(null, { status: 503 });
+        return stub.fetch(
+          new Request("https://scene.internal/v1/projection", {
+            headers: {
+              upgrade: "websocket",
+              "sec-websocket-protocol": "clockgrove.scene.v1",
+              [SCENE_JOIN_HEADER]: assertion,
+            },
           }),
+        );
+      },
+      journal: dependencies.journal,
+      ...(conversations === undefined
+        ? {}
+        : {
+            conversations,
+            deliveries: (operation) => withGovernedDelivery(env, operation),
+            turns: composeTurnOwners(env),
+            activations: composeActivationOwners(env),
+          }),
+      ...(runs === undefined ? {} : { runs }),
+      ...(usage === undefined ? {} : { usage }),
+      ...(journalPages === undefined ? {} : { journalPages }),
+      ...(graphTraversal === undefined ? {} : { graphTraversal }),
+      ...(usageWebhooks === undefined ? {} : { usageWebhooks }),
+      ...(usageBudgets === undefined ? {} : { usageBudgets }),
+      ...(usageAdmissionHooks === undefined ? {} : { usageAdmissionHooks }),
+      ...(worldModes === undefined ? {} : { worldModes }),
+      ...(worldOffers === undefined ? {} : { worldOffers }),
+      ...(ingestion === undefined ? {} : { ingestion }),
+      ...(ingestionDeletion === undefined ? {} : { ingestionDeletion }),
+      ...(cognition === undefined ? {} : { cognition }),
+      changeViewedSpace: (request, authorize) =>
+        withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+          new PostgreSqlViewedSpaceReader(client).change(request, authorize),
         ),
-      );
-    const mcpRequest = isWorldMcpRoute(new URL(request.url).pathname);
-    const runtimeAuthentication =
-      mcpRequest && dependencies.worldMcpAuthentication !== undefined
-        ? { ...dependencies.authentication, provider: dependencies.worldMcpAuthentication.provider }
-        : dependencies.authentication;
-    const worker = new RuntimeWorker(
-      new TrustedRuntimeRequestAuthenticator(runtimeAuthentication),
-      {
-        mcp: env.PROVIDER_ENVIRONMENT === "local" ? dependencies.mcp : undefined,
-        sceneConnection: async (scope, context, interest) => {
-          const canonical = await dependencies.canonical.loadReadyRuntimeState(context, scope);
-          const assertion = await signSceneJoin(env.BETTER_AUTH_SECRET ?? "", {
-            principalId: context.principalId,
-            audience: { ...scope, privacyClass: "public_scene", interest },
-            protocol: "clockgrove.scene.v1",
-            authorityEpoch: canonical.authorityEpoch,
-          });
-          const route = await runtimeRouteName("space", scope);
-          const stub = env.SPACE_DO.get(env.SPACE_DO.idFromName(route));
-          if (stub.fetch === undefined) return new Response(null, { status: 503 });
-          return stub.fetch(
-            new Request("https://scene.internal/v1/projection", {
-              headers: {
-                upgrade: "websocket",
-                "sec-websocket-protocol": "clockgrove.scene.v1",
-                [SCENE_JOIN_HEADER]: assertion,
-              },
-            }),
-          );
-        },
-        journal: dependencies.journal,
-        ...(conversations === undefined
-          ? {}
-          : {
-              conversations,
-              deliveries: (operation) => withGovernedDelivery(env, operation),
-              turns: composeTurnOwners(env),
-              activations: composeActivationOwners(env),
-            }),
-        ...(runs === undefined ? {} : { runs }),
-        ...(usage === undefined ? {} : { usage }),
-        ...(journalPages === undefined ? {} : { journalPages }),
-        ...(graphTraversal === undefined ? {} : { graphTraversal }),
-        ...(usageWebhooks === undefined ? {} : { usageWebhooks }),
-        ...(usageBudgets === undefined ? {} : { usageBudgets }),
-        ...(usageAdmissionHooks === undefined ? {} : { usageAdmissionHooks }),
-        ...(worldModes === undefined ? {} : { worldModes }),
-        ...(worldOffers === undefined ? {} : { worldOffers }),
-        ...(ingestion === undefined ? {} : { ingestion }),
-        ...(ingestionDeletion === undefined ? {} : { ingestionDeletion }),
-        ...(cognition === undefined ? {} : { cognition }),
-        changeViewedSpace: (request, authorize) =>
+      observation: {
+        select: (input, context) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-            new PostgreSqlViewedSpaceReader(client).change(request, authorize),
+            new PostgreSqlEntitySelectionReader(client).select(input, context, BigInt(now())),
           ),
-        observation: {
-          select: (input, context) =>
-            withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-              new PostgreSqlEntitySelectionReader(client).select(input, context, BigInt(now())),
+        observe: (scope, context) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            new PostgreSqlLivingSceneReader(new PostgreSqlWorldOwnerReader(client)).observe(
+              scope,
+              context,
             ),
-          observe: (scope, context) =>
-            withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-              new PostgreSqlLivingSceneReader(new PostgreSqlWorldOwnerReader(client)).observe(
-                scope,
-                context,
-              ),
-            ),
-          state: (scope, context) =>
-            withHyperdrivePostgreSqlClient(
-              env.HYPERDRIVE?.connectionString ?? "",
-              async (client) =>
-                (
-                  await new PostgreSqlLivingSceneReader(
-                    new PostgreSqlWorldOwnerReader(client),
-                  ).hydrateObserved(scope, context)
-                ).stored.document.state,
-            ),
-          status: (scope, context) =>
-            withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-              new PostgreSqlWorldStatusReader(client).read(scope, context),
-            ),
-          marks: (request, context) =>
-            withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-              new PostgreSqlFlashbackMarksReader(client).read(request, context),
-            ),
-        },
-        // Membership rows are visible only to the world reader, through its directory function.
-        worldDirectory: (principalId) => {
-          const connection = env.WORLD_AUTHORIZATION_DATABASE_URL;
-          assertReaderConnection(connection, "clockgrove_world_reader");
-          return withHyperdrivePostgreSqlClient(connection, (client) =>
-            readWorldDirectory(client, principalId),
-          );
-        },
-        worldReadiness: (principalId, scope) => {
-          const connection = env.WORLD_AUTHORIZATION_DATABASE_URL;
-          assertReaderConnection(connection, "clockgrove_world_reader");
-          return withHyperdrivePostgreSqlClient(connection, (client) =>
-            readWorldReadiness(client, principalId, scope),
-          );
-        },
-        flashback: {
-          inspect: (input, context) =>
-            withHyperdrivePostgreSqlClient(connection, (client) =>
-              new PostgreSqlFlashbackReader(client, new PostgreSqlCausalInspector(client), {
-                artifacts: composeArtifactStore(env, client),
-                decodeResource,
-              }).inspect(input, context),
-            ),
-          deny: (input, principalId, denial) =>
-            inspector((owner) => owner.deny(input, principalId, denial)),
-        },
-        inspector: {
-          inspect: (input, context) => inspector((owner) => owner.inspect(input, context)),
-          recordedWhy: (input, context) => inspector((owner) => owner.recordedWhy(input, context)),
-          deny: (input, principalId, denial) =>
-            inspector((owner) => owner.deny(input, principalId, denial)),
-        },
-        decisionCognition: {
-          inspect: (input, context) =>
-            withHyperdrivePostgreSqlClient(connection, (client) =>
-              new PostgreSqlDecisionCognitionInspector(client).inspect(input, context),
-            ),
-          deny: (input, principalId, denial) =>
-            withHyperdrivePostgreSqlClient(connection, (client) =>
-              new PostgreSqlDecisionCognitionInspector(client).deny(input, principalId, denial),
-            ),
-        },
-        viewTrace: {
-          inspect: (input, context) =>
-            withHyperdrivePostgreSqlClient(connection, (client) =>
-              new PostgreSqlClientViewInspector(client).inspect(input, context),
-            ),
-          deny: (input, principalId, denial) =>
-            withHyperdrivePostgreSqlClient(connection, (client) =>
-              new PostgreSqlClientViewInspector(client).deny(input, principalId, denial),
-            ),
-        },
-        runtimeState: {
-          inspect: (input, context) => runtimeState((owner) => owner.inspect(input, context)),
-          deny: (input, principalId, denial) =>
-            runtimeState((owner) => owner.deny(input, principalId, denial)),
-        },
-        operator: {
-          inspect: (input, context) => operator((owner) => owner.act(input, context)),
-          deny: (input, principalId, denial) =>
-            operator((owner) => owner.deny(input, principalId, denial)),
-        },
-        worldCommands: {
-          prepare: (input, principalId) =>
-            withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => {
-              const tenantMember = await owner.reader.isTenantMember(
-                { tenantId: input.scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
-                input.scope,
-              );
-              if (!tenantMember) return { tenantMember: false, ready: false };
-              const stored = await owner.stored(input, principalId);
-              if (stored !== undefined) return { tenantMember: true, ready: true, stored };
-              return {
-                tenantMember: true,
-                ready: await owner.reader.isReady(
-                  {
-                    tenantId: input.scope.tenantId,
-                    principalId,
-                    privacyCeiling: NO_PRIVACY_CEILING,
-                  },
-                  input.scope,
-                ),
-                mode: await owner.mode(input.scope),
-              };
-            }),
-          deny: (input, principalId, denial) =>
-            withCommandOwner(
-              env.HYPERDRIVE?.connectionString ?? "",
-              (owner) => owner.deny(input, principalId, denial),
-              analyticsEngineMetrics(env.METRICS),
-            ),
-          prepareBuilt: (scope, principalId, commandId, build, options) =>
-            withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-              owner.prepareBuilt(scope, principalId, commandId, build, options),
-            ),
-          submit: async (input, context) => {
-            const route = await runtimeRouteName("world", input.scope);
-            const result = await callWorldOwner(() =>
-              env.WORLD_DO.get(env.WORLD_DO.idFromName(route)).submitWorldCommand(input, context),
+          ),
+        state: (scope, context) =>
+          withHyperdrivePostgreSqlClient(
+            env.HYPERDRIVE?.connectionString ?? "",
+            async (client) =>
+              (
+                await new PostgreSqlLivingSceneReader(
+                  new PostgreSqlWorldOwnerReader(client),
+                ).hydrateObserved(scope, context)
+              ).stored.document.state,
+          ),
+        status: (scope, context) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            new PostgreSqlWorldStatusReader(client).read(scope, context),
+          ),
+        marks: (request, context) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            new PostgreSqlFlashbackMarksReader(client).read(request, context),
+          ),
+      },
+      // Membership rows are visible only to the world reader, through its directory function.
+      worldDirectory: (principalId) => {
+        const connection = env.WORLD_AUTHORIZATION_DATABASE_URL;
+        assertReaderConnection(connection, "clockgrove_world_reader");
+        return withHyperdrivePostgreSqlClient(connection, (client) =>
+          readWorldDirectory(client, principalId),
+        );
+      },
+      worldReadiness: (principalId, scope) => {
+        const connection = env.WORLD_AUTHORIZATION_DATABASE_URL;
+        assertReaderConnection(connection, "clockgrove_world_reader");
+        return withHyperdrivePostgreSqlClient(connection, (client) =>
+          readWorldReadiness(client, principalId, scope),
+        );
+      },
+      flashback: {
+        inspect: (input, context) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlFlashbackReader(client, new PostgreSqlCausalInspector(client), {
+              artifacts: composeArtifactStore(env, client),
+              decodeResource,
+            }).inspect(input, context),
+          ),
+        deny: (input, principalId, denial) =>
+          inspector((owner) => owner.deny(input, principalId, denial)),
+      },
+      inspector: {
+        inspect: (input, context) => inspector((owner) => owner.inspect(input, context)),
+        recordedWhy: (input, context) => inspector((owner) => owner.recordedWhy(input, context)),
+        deny: (input, principalId, denial) =>
+          inspector((owner) => owner.deny(input, principalId, denial)),
+      },
+      decisionCognition: {
+        inspect: (input, context) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlDecisionCognitionInspector(client).inspect(input, context),
+          ),
+        deny: (input, principalId, denial) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlDecisionCognitionInspector(client).deny(input, principalId, denial),
+          ),
+      },
+      viewTrace: {
+        inspect: (input, context) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlClientViewInspector(client).inspect(input, context),
+          ),
+        deny: (input, principalId, denial) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlClientViewInspector(client).deny(input, principalId, denial),
+          ),
+      },
+      runtimeState: {
+        inspect: (input, context) => runtimeState((owner) => owner.inspect(input, context)),
+        deny: (input, principalId, denial) =>
+          runtimeState((owner) => owner.deny(input, principalId, denial)),
+      },
+      operator: {
+        inspect: (input, context) => operator((owner) => owner.act(input, context)),
+        deny: (input, principalId, denial) =>
+          operator((owner) => owner.deny(input, principalId, denial)),
+      },
+      worldCommands: {
+        prepare: (input, principalId) =>
+          withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => {
+            const tenantMember = await owner.reader.isTenantMember(
+              { tenantId: input.scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+              input.scope,
             );
-            return unwrapWorldCommandRpc(result);
-          },
-        },
-        getSpace(routeName: string, scope: RuntimeScope): PortableSpaceDO {
-          const stub = env.SPACE_DO.get(env.SPACE_DO.idFromName(routeName));
-          // The portable binding names a concrete shell. Only this provider seam
-          // adapts its two used methods to RPC; no portable signature is changed.
-          return {
-            initialize: async (context) =>
-              unwrapWorldCommandRpc(await callWorldOwner(() => stub.initialize(scope, context))),
-            // Owner refusals cross RPC as typed replies; class identity does not survive it.
-            submitNoOp: async (context, input, disposition) =>
-              unwrapWorldCommandRpc(
-                await callWorldOwner(() => stub.submitNoOp(scope, context, input, disposition)),
+            if (!tenantMember) return { tenantMember: false, ready: false };
+            const stored = await owner.stored(input, principalId);
+            if (stored !== undefined) return { tenantMember: true, ready: true, stored };
+            return {
+              tenantMember: true,
+              ready: await owner.reader.isReady(
+                {
+                  tenantId: input.scope.tenantId,
+                  principalId,
+                  privacyCeiling: NO_PRIVACY_CEILING,
+                },
+                input.scope,
               ),
-          } as PortableSpaceDO;
+              mode: await owner.mode(input.scope),
+            };
+          }),
+        deny: (input, principalId, denial) =>
+          withCommandOwner(
+            env.HYPERDRIVE?.connectionString ?? "",
+            (owner) => owner.deny(input, principalId, denial),
+            analyticsEngineMetrics(env.METRICS),
+          ),
+        prepareBuilt: (scope, principalId, commandId, build, options) =>
+          withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.prepareBuilt(scope, principalId, commandId, build, options),
+          ),
+        submit: async (input, context) => {
+          const route = await runtimeRouteName("world", input.scope);
+          const result = await callWorldOwner(() =>
+            env.WORLD_DO.get(env.WORLD_DO.idFromName(route)).submitWorldCommand(input, context),
+          );
+          return unwrapWorldCommandRpc(result);
         },
       },
-      dependencies.logger,
-    );
-    if (mcpRequest) {
-      const authentication = dependencies.worldMcpAuthentication;
-      const resourceURL = dependencies.worldMcpResourceURL;
-      if (authentication === undefined || resourceURL === undefined)
-        return Response.json({ error: "mcp_unavailable" }, { status: 503 });
-      return handleWorldMcpEndpoint(request, {
-        resourceURL,
-        authentication,
-        admission: new WorldMcpAdmission({
-          provider: authentication.provider,
-          mapping: dependencies.authentication.mapping,
-          store: {
-            reserve: (principalId, phase, work) =>
-              withHyperdrivePostgreSqlClient(connection, (client) =>
-                new PostgreSqlWorldMcpAdmission(client).reserve(principalId, phase, work),
-              ),
-          },
-        }),
-        application: (clientId) => ({
-          fetch: (input: Request) => worker.fetch(input),
-          submitCommand: (input: Request) => worker.fetchMcpCommand(input, clientId),
-        }),
-      });
-    }
-    return worker.fetch(request);
+      getSpace(routeName: string, scope: RuntimeScope): PortableSpaceDO {
+        const stub = env.SPACE_DO.get(env.SPACE_DO.idFromName(routeName));
+        // The portable binding names a concrete shell. Only this provider seam
+        // adapts its two used methods to RPC; no portable signature is changed.
+        return {
+          initialize: async (context) =>
+            unwrapWorldCommandRpc(await callWorldOwner(() => stub.initialize(scope, context))),
+          // Owner refusals cross RPC as typed replies; class identity does not survive it.
+          submitNoOp: async (context, input, disposition) =>
+            unwrapWorldCommandRpc(
+              await callWorldOwner(() => stub.submitNoOp(scope, context, input, disposition)),
+            ),
+        } as PortableSpaceDO;
+      },
+    },
+    dependencies.logger,
+  );
+  if (mcpRequest) {
+    const authentication = dependencies.worldMcpAuthentication;
+    const resourceURL = dependencies.worldMcpResourceURL;
+    if (authentication === undefined || resourceURL === undefined)
+      return Response.json({ error: "mcp_unavailable" }, { status: 503 });
+    return handleWorldMcpEndpoint(request, {
+      resourceURL,
+      authentication,
+      clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
+      admission: new WorldMcpAdmission({
+        provider: authentication.provider,
+        mapping: dependencies.authentication.mapping,
+        store: {
+          reserve: (principalId, phase, work) =>
+            withHyperdrivePostgreSqlClient(connection, (client) =>
+              new PostgreSqlWorldMcpAdmission(client).reserve(principalId, phase, work),
+            ),
+        },
+      }),
+      application: (clientId) => ({
+        fetch: (input: Request) => worker.fetch(input),
+        submitCommand: (input: Request) => worker.fetchMcpCommand(input, clientId),
+      }),
+    });
+  }
+  return worker.fetch(request);
+}
+
+export default {
+  fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
+    return withCors(request, clientOrigins(env.CLIENT_ORIGINS), () => runtimeFetch(request, env));
   },
   async queue(batch: MessageBatch, env: RuntimeEnvironment): Promise<void> {
     const names = [

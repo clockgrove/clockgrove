@@ -75,6 +75,8 @@ export interface LocalWorldOptions {
   readonly scenario?: string | undefined;
   /** The loopback port the world listens on; 0 picks a free one. */
   readonly port: number;
+  /** Browser origins whose pages may read the world's answers (`CLIENT_ORIGINS`); none when absent. */
+  readonly clientOrigins?: readonly string[] | undefined;
   /** How long the world and its credentials last. */
   readonly sessionMs: number;
 }
@@ -430,6 +432,7 @@ export async function runLocalWorld(
                 ),
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
                 TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
+                CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
                 RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),
                 // Per-run secrets: nothing they protect outlives the run. BETTER_AUTH_SECRET signs
                 // scene joins.

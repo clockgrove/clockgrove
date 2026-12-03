@@ -2,9 +2,11 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { RuntimeMetricPoint } from "@clockgrove/application";
 import {
+  CONNECTION_TICKET_ROUTE,
+  decodeConnectionTicket,
   encodeSceneConnectionControl,
-  SCENE_CREDENTIAL_PREFIX,
   SCENE_PROTOCOL,
+  SCENE_TICKET_PREFIX,
 } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { TEST_ISSUER } from "../local/test-issuer.js";
@@ -80,8 +82,10 @@ it("fans one committed change out to every scene socket and measures it per turn
     const issuer = await fixtureIssuer();
     for (let n = 1; n <= PRINCIPALS; n += 1) {
       const token = await issuer.mint(`load-subject-${n}`, { expiresIn: 3600 });
+      const exchanged = await native.request(CONNECTION_TICKET_ROUTE, scope, token);
+      const { ticket } = decodeConnectionTicket(exchanged.body);
       for (let k = 0; k < PER_PRINCIPAL; k += 1) {
-        const socket = new WebSocket(url, [SCENE_PROTOCOL, `${SCENE_CREDENTIAL_PREFIX}${token}`]);
+        const socket = new WebSocket(url, [SCENE_PROTOCOL, `${SCENE_TICKET_PREFIX}${ticket}`]);
         const frames: Frame[] = [];
         socket.addEventListener("open", () =>
           socket.send(

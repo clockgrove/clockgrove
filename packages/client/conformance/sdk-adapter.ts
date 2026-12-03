@@ -63,8 +63,9 @@ export function sdkAdapter(clock: ConformanceClock): ConformanceAdapter {
         switch (action.type) {
           case "connect": {
             const scope = decodeBrowserScope(action.scope);
+            const { credential: token } = action;
             access = {
-              credential: action.credential,
+              credential: async () => token,
               scope,
               unauthorized: () => {
                 unauthorized = true;

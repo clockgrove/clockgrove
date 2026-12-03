@@ -30,15 +30,15 @@ export async function main(argv: readonly string[]): Promise<number> {
     process.stdout.write(USAGE);
     return 0;
   }
-  const credential = values.credential ?? process.env.CLOCKGROVE_CREDENTIAL;
-  if (!credential || !values.tenant || !values.world || !values.timeline || !values.space) {
+  const token = values.credential ?? process.env.CLOCKGROVE_CREDENTIAL;
+  if (!token || !values.tenant || !values.world || !values.timeline || !values.space) {
     process.stderr.write(USAGE);
     return 2;
   }
   const lines = createInterface({ input: process.stdin, terminal: false });
   const client = await runTextClient({
     origin: values.origin,
-    credential,
+    credential: async () => token,
     scope: decodeBrowserScope({
       tenantId: values.tenant,
       worldId: values.world,

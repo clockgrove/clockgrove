@@ -163,7 +163,11 @@ const runtime: typeof fetch = async (input) => {
   return Response.json(answers[path], { status: path in answers ? 200 : 404 });
 };
 const world = new WorldClient("https://world.example", { fetch: runtime });
-const receipt = await world.say({ credential: "owner-credential", scope }, actorId, "Good morning");
+const receipt = await world.say(
+  { credential: async () => "owner-credential", scope },
+  actorId,
+  "Good morning",
+);
 expectEqual("say", "refused" in receipt ? receipt : receipt.speech.text, "Good morning");
 const walk: RunWalk = decodeRunWalk(
   await (await runtime("https://world.example/v1/runtime/runs/inspect")).json(),
