@@ -70,8 +70,7 @@ it("converges on recorded runtime frames and recovers its state after a reconnec
   b?.socket.onopen?.();
   expect(JSON.stringify(b?.messages[0])).toBe(recorded.resumed.resume);
   for (const frame of recorded.resumed.frames) b?.deliver(frame);
-  // The runtime's snapshot omits empty `effects`; its patches always carry `set_effects`.
-  expect(seen.at(-1)).toEqual(["ready", { effects: [], ...head.payload }]);
+  expect(seen.at(-1)).toEqual(["ready", head.payload]);
   await client.disconnect();
 });
 

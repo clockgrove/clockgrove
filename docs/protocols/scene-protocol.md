@@ -56,10 +56,9 @@ the same way, because an unknown field may carry meaning the client cannot honou
 | Projection version | `2` (current), `1` (prior) | A snapshot's `compatibility.projectionVersion`; a patch's `set_compatibility` operation. |
 | Asset manifest version | `2` | `compatibility.assetManifestVersion`; the client's `resume`. |
 | Client version | `1` | `compatibility.clientVersion`. |
-| Material version | `2` | A presentation binding's `material.materialVersion`. |
 
 A decoder accepts projection version 2 and the one prior version 1. A version-1 projection carries
-none of `effects`, `lighting`, `movements`, `surfaces` and `audio`, and a version-1 patch carries
+none of `pack`, `routes`, `movements`, `surfaces` and `audio`, and a version-1 patch carries
 none of their `set_*` operations. Optional fields and operations may be added within a projection
 version; a client built before such an addition sees an unknown field and treats it as a decode
 error.
@@ -74,7 +73,6 @@ missing-field error. The compatibility codes are:
 | `unsupported_projection_version` | A `projectionVersion` is neither 1 nor 2. |
 | `unsupported_asset_manifest_version` | An `assetManifestVersion` (or an asset manifest's `version`) is not 2. |
 | `unsupported_client_version` | A `clientVersion` is not 1. |
-| `unsupported_material_version` | A `materialVersion` is not 2. |
 
 What a client does with each code is in [Reconnect and recovery](#reconnect-and-recovery).
 
@@ -150,8 +148,8 @@ them apart by `type`.
 | `feedCursor` | string | The material-feed position this projection reflects. Opaque. |
 | `audienceHash` | string | Identifies the server's audience decision. Opaque; it grants nothing. |
 | `privateCognition` | array | Optional. Present only when the audience allows `private_cognition`. |
-| `effects` | array | Optional, version 2. Placed presentation effects. |
-| `lighting` | object | Optional, version 2. Light rig parameters. |
+| `pack` | object | Optional, version 2. The installed pack, below. |
+| `routes` | array | Optional, version 2. Paths through the projected frames, below. |
 | `movements` | array | Optional, version 2. Movement records. |
 | `surfaces` | object | Optional, version 2. Graded surface zones. |
 | `audio` | object | Optional, version 2. Soundtrack and sound cues. |
@@ -206,25 +204,10 @@ display text.
 | `assetId` | string | The asset to draw. |
 | `animationFamily` | string | The animation strip to play, for example `idle`, `walk`, `sniff`, `eat`, `shelter`. |
 | `accessibilityLabel` | string | Text for screen readers and the text scene. |
-| `material` | object | Optional. Lit material delivery, below. |
 | `sway` | `true` | Optional. Present only as `true`: the object sways in the wind. Absent, it stands still. |
 
-A material delivery is `{materialVersion: 2, renditions}`. `renditions` lists densities `1`, `2`
-and optionally `4`, in that order. Each rendition is `{density, channels}`. `channels` maps a
-channel name to a texture. The names are `albedo` (always present), `normal`, `height`,
-`emissive`, `roughness`, `wetness`, `wind`, `flow`, `ao` and `translucency`; any other name is
-refused:
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `image` | object | `{sha256, width, height, bytes}` of the PNG: content hash, pixel size, byte size, all positive. |
-| `compressed` | object | `{sha256, format: "ktx2-uastc", bytes}` of the KTX2 (Basis Universal UASTC) file. |
-| `frames` | array | `{x, y, width, height, atlasId?}` pixel rectangles, one per animation frame. |
-| `encoding` | string | Optional. `srgb` or `linear`. |
-| `pages` | array | Optional. `{atlasId, image, compressed}` atlas pages; `atlasId` matches `[a-z0-9-]+`. A frame's `atlasId` names its page. |
-
-Every frame lies within its image or page. All channels of all renditions have the same frame
-count; a rendition's frames are the density-1 frames scaled by `density`.
+A binding says what to draw, not how it is lit: the material a family draws is in the presentation
+data a client loads for the scene's `pack`.
 
 ### Interactions
 
@@ -251,24 +234,19 @@ Each entry is `{ref, kind, actorId, targetObjectId, value}`: a distinct referenc
 or `memory`, the projected actor that holds it, the object it is about, and an integer value. It
 is present only for an audience allowed `private_cognition`.
 
-### Effects
+### Pack
 
-Each effect is `{role, assetId, animationFamily, pose}`. `role` is `puddle`, `lantern` or `window`.
-An effect says where it may show, not whether: show puddles while it rains (`rainIntensity > 0`)
-and lanterns and windows at night by the projected clock.
+`pack` is `{id, version}`: the world's installed pack. The feed carries facts, not a look: a client
+picks the presentation data it loads itself (art, placed effects, lighting, materials) by the
+pack's `id`. It is absent from an offline composition's snapshot, which names no installed pack.
 
-### Lighting
+### Routes
 
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `directional` | array | `{kind, direction, colour, intensity}`. `kind` is `sun` or `moon`; `direction` is three numbers, each −1 to 1, of unit length within 10^-6; `intensity` is a finite non-negative number. |
-| `placed` | array | `{kind, pose, colour, intensity, rangeMetres}`. `kind` is `lantern` or `window`; `rangeMetres` is the light's reach in metres. |
-| `weatherIntensity` | number | 0 to 1: rain strength (`rainIntensity / 10000`). |
-| `gradingKey` | string | The colour grade to use. The runtime sends `day`, `overcast`, `dawn`, `dusk` or `night`. |
-| `environment` | object | Optional. `{daylight, ambientColour, ambientIntensity, backgroundColour, fogColour, gradeColour}`; `daylight` is 0 (night) to 1 (day), `ambientIntensity` a non-negative number, the rest colours. |
-
-Lighting is derived from the clock, weather and effects. A projection without it means the client
-uses its own default light rig.
+Each route is `{frameId, frameVersion, from, to}`: one edge of the world's anchor graph in a frame
+the scene projects at that version, `from` and `to` being its two anchors' frame-local coordinates
+as decimal strings, one per dimension. Routes are listed in graph then edge order; the field is
+absent when no projected frame has one. A client may place things along them, such as the fixture
+web client's puddles at each route's midpoint.
 
 ### Movements
 
@@ -339,11 +317,11 @@ Each operation is an object with `op` and exactly the fields listed:
 | `set_feed_cursor` | `feedCursor` | Replace `feedCursor`. |
 | `set_compatibility` | `compatibility` | Replace `compatibility`. It also declares the versions the patch was built for. |
 | `set_private_cognition` | `entries` | Replace the whole `privateCognition` list. |
-| `set_effects` | `effects` | Replace the whole `effects` list. Version 2. |
+| `set_pack` | `pack` | Replace `pack`. Version 2. |
+| `set_routes` | `routes` | Replace the whole `routes` list; an empty list removes it. Version 2. |
 | `set_movements` | `movements` | Replace the whole `movements` list. Version 2. |
 | `set_surfaces` | `surfaces` (object or `null`) | Replace `surfaces`; `null` removes it. Version 2. |
 | `set_audio` | `audio` (object or `null`) | Replace `audio`; `null` removes it. Version 2. |
-| `set_lighting` | `lighting` (object or `null`) | Replace `lighting`; `null` removes it. Version 2. |
 
 Any other `op` is a decode error. A patch whose `set_compatibility` declares projection version 1
 must not carry a version-2 operation. The decoder checks every `set_compatibility` version before
@@ -762,7 +740,7 @@ does not. Update the document for the change, then regenerate the table with
 
 | Source | Digest |
 | --- | --- |
-| `packages/contracts/src/scene-protocol.ts` | `58365389dc9cc97c1436a43c21fb322f2f57cb679fe60299e5691aaa68f2afb7` |
+| `packages/contracts/src/scene-protocol.ts` | `38699290ffd7bfacf49309513df4520e7601281b20c380a9b4b33b7e0598284d` |
 | `packages/contracts/src/scene-connection.ts` | `f87c4c2456989a93872e35c3de3aed7887830b60c393e43d006927df9ea00206` |
 | `packages/contracts/src/scene-interactions.ts` | `15d4bb58c8347916087293a2e868decdbab34ce4335893067679df5aedf08603` |
 | `packages/contracts/src/scene-arrival.ts` | `d7a8b2ac7b624603d7f05813501bc530e5310384facf01a555372e87138eb83f` |

@@ -75,7 +75,6 @@ export function renderScene(scene: SceneProjection): string {
     ...(scene.audio?.cues ?? []).map(
       (cue) => `${name(cue.objectId)}: ${cue.event} (since ${formatClock(cue.since)})`,
     ),
-    ...(scene.effects ?? []).map((effect) => `${effect.role}: ${effect.animationFamily}`),
     ...(scene.privateCognition ?? []).map(
       (entry) =>
         `${name(entry.actorId)} ${entry.kind} about ${name(entry.targetObjectId)}: ${entry.value}`,

@@ -30,6 +30,7 @@ import {
   SCENE_PROJECTION_VERSION,
   type SceneConnectionAttachment,
   type SceneProjection,
+  type SceneRoute,
   SELECTION_EVIDENCE,
   type SelectionNeeds,
   type SelectionPlant,
@@ -71,11 +72,9 @@ import {
   sceneHierarchyOf,
 } from "./scene-navigation.js";
 import {
-  materialSceneLighting,
   presentsSurfaces,
   type ScenePresentationInput,
   sceneAudio,
-  sceneEffects,
   scenePresentationBindings,
   sceneSurfaces,
 } from "./scene-presentation.js";
@@ -536,6 +535,35 @@ const SCENE_BACKFILL_EVENT_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Every anchor-graph edge in a frame the scene projects at its version, in graph then edge order,
+ * as its two anchors' coordinates: where the world's paths run, which a client may draw on.
+ */
+export function sceneRoutes(
+  state: Pick<WorldState, "anchorGraphs">,
+  frames: readonly LivingSpatialFrame[],
+): SceneRoute[] {
+  const shown = new Set(frames.map((frame) => `${frame.frameId}@${frame.version}`));
+  return (state.anchorGraphs ?? []).flatMap((graph) => {
+    if (!shown.has(`${graph.frameId}@${graph.frameVersion}`)) return [];
+    const anchors = new Map(graph.anchors.map((anchor) => [anchor.anchorId, anchor]));
+    return graph.edges.flatMap((edge) => {
+      const from = anchors.get(edge.from);
+      const to = anchors.get(edge.to);
+      return from === undefined || to === undefined
+        ? []
+        : [
+            {
+              frameId: graph.frameId,
+              frameVersion: graph.frameVersion,
+              from: from.coordinates.map(String),
+              to: to.coordinates.map(String),
+            },
+          ];
+    });
+  });
+}
+
+/**
  * The scene projection of `state` for one audience decision: shared by the live scene stream and
  * a flashback's replayed frames (issue 273), so both draw a state by the same rules. `stored`
  * supplies the installed pack's presentation and routing; `feedCursor` is the partition sequence
@@ -565,14 +593,7 @@ export function sceneProjectionOf(
           },
         ],
   );
-  const effects = sceneEffects(stored, state, scene.frames, projected, presentations);
-  const lighting = materialSceneLighting(
-    stored,
-    presentations,
-    BigInt(scene.simulationTime),
-    scene.weather,
-    effects,
-  );
+  const routes = sceneRoutes(state, scene.frames);
   const presentationBindings = scenePresentationBindings(
     stored,
     state.entities,
@@ -610,7 +631,6 @@ export function sceneProjectionOf(
     revision: BigInt(scene.revision),
     simulationTime: BigInt(scene.simulationTime),
     weather: scene.weather,
-    ...(lighting === undefined ? {} : { lighting }),
     hierarchy: sceneHierarchyOf(scene.spaceId, state),
     frames: scene.frames,
     entities: scene.entities,
@@ -623,7 +643,10 @@ export function sceneProjectionOf(
     feedCursor: feedCursor.toString(),
     audienceHash: decision.hash,
     ...(privateCognition === undefined ? {} : { privateCognition }),
-    ...(effects.length === 0 ? {} : { effects }),
+    ...(stored.packId === undefined || stored.packVersion === undefined
+      ? {}
+      : { pack: { id: stored.packId, version: stored.packVersion } }),
+    ...(routes.length === 0 ? {} : { routes }),
     ...(movements.length === 0 ? {} : { movements }),
     ...(surfaces === undefined ? {} : { surfaces }),
     ...(audio === undefined ? {} : { audio }),

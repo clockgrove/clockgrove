@@ -1,15 +1,9 @@
 import {
   decodePackPresentation,
-  decodeSceneMaterialDelivery,
-  defaultSceneLighting,
-  type LivingPose,
   type LivingSpatialFrame,
   type ObjectId,
   type PackPresentation,
   type SceneAudio,
-  type SceneEffect,
-  type SceneLighting,
-  type SceneMaterialDelivery,
   type ScenePresentationBinding,
   type SceneSoundCue,
   type SceneSurfaceHost,
@@ -31,7 +25,6 @@ import {
 export interface ScenePresentationInput {
   readonly presentation: PackPresentation;
   readonly drawable: readonly string[];
-  readonly materials?: Readonly<Record<string, SceneMaterialDelivery>>;
   readonly activity: {
     readonly families: readonly string[];
     readonly moving: string;
@@ -67,21 +60,7 @@ export function decodeScenePresentations(
       )
     )
       throw new Error("invalid world presentation activity or drawable families");
-    return {
-      presentation,
-      drawable,
-      activity,
-      ...(value.materials === undefined
-        ? {}
-        : {
-            materials: Object.fromEntries(
-              Object.entries(value.materials).map(([key, material]) => [
-                key,
-                decodeSceneMaterialDelivery(material),
-              ]),
-            ),
-          }),
-    };
+    return { presentation, drawable, activity };
   });
 }
 
@@ -138,11 +117,9 @@ export function scenePresentationBindings(
         family !== undefined && input?.drawable.includes(`${binding.assetId}/${family}`)
           ? family
           : binding.animationFamily;
-      const material =
-        input?.materials?.[`${binding.assetId}/${animationFamily}`] ??
-        (animationFamily === binding.animationFamily ? binding.material : undefined);
-      const { material: _defaultMaterial, ...base } = binding;
-      return { ...base, animationFamily, ...(material === undefined ? {} : { material }) };
+      // The material a family draws is the client's to choose from its own presentation data.
+      const { material: _material, ...base } = binding;
+      return { ...base, animationFamily };
     });
 }
 
@@ -193,63 +170,6 @@ export function sceneAudio(
     }
   }
   return { ...(audio.soundtrack === undefined ? {} : { soundtrack: audio.soundtrack }), cues };
-}
-
-/** Floor of (a + b) / 2: the arithmetic shift floors, where bigint division truncates toward zero. */
-function midpoint(a: bigint, b: bigint): bigint {
-  return (a + b) >> 1n;
-}
-
-/**
- * The installed pack's placed effects for the projected scene: a puddle at the midpoint of every
- * anchor-graph edge in a projected frame, and a lantern or window at its object's pose.
- */
-export function sceneEffects(
-  pack: { readonly packId?: string },
-  state: Pick<WorldState, "entities" | "anchorGraphs">,
-  frames: readonly LivingSpatialFrame[],
-  projected: ReadonlySet<ObjectId>,
-  inputs: readonly ScenePresentationInput[] = [],
-): SceneEffect[] {
-  const input = inputs.find((item) => item.presentation.pack.id === pack.packId);
-  const presentation = input?.presentation;
-  if (presentation === undefined) return [];
-  const shown = new Set(frames.map((frame) => `${frame.frameId}@${frame.version}`));
-  const byId = new Map(state.entities.map((entity) => [entity.objectId, entity]));
-  const effects: SceneEffect[] = [];
-  for (const effect of presentation.effects) {
-    const { assetId, animationFamily } = effect;
-    if (effect.role === "puddle") {
-      for (const graph of state.anchorGraphs ?? []) {
-        if (!shown.has(`${graph.frameId}@${graph.frameVersion}`)) continue;
-        const anchors = new Map(graph.anchors.map((anchor) => [anchor.anchorId, anchor]));
-        for (const edge of graph.edges) {
-          const from = anchors.get(edge.from);
-          const to = anchors.get(edge.to);
-          if (from === undefined || to === undefined) continue;
-          const pose: LivingPose = {
-            frameId: graph.frameId,
-            frameVersion: graph.frameVersion,
-            coordinates: from.coordinates.map((value, axis) =>
-              String(midpoint(value, to.coordinates[axis] as bigint)),
-            ),
-          };
-          effects.push({ role: "puddle", assetId, animationFamily, pose });
-        }
-      }
-    } else if (effect.role === "lantern" || effect.role === "window") {
-      if (effect.objectId === null || !projected.has(effect.objectId)) continue;
-      const entity = byId.get(effect.objectId);
-      if (entity === undefined) continue;
-      const pose: LivingPose = {
-        frameId: entity.pose.frameId,
-        frameVersion: entity.pose.frameVersion,
-        coordinates: entity.pose.coordinates.map(String),
-      };
-      effects.push({ role: effect.role, assetId, animationFamily, pose });
-    }
-  }
-  return effects;
 }
 
 /**
@@ -401,23 +321,4 @@ export function sceneSurfaces(
     });
   }
   return { decals: presented.decals, zones };
-}
-
-/** Compatibility export: the default presentation rig is shared with offline compositions. */
-export const sceneLighting = defaultSceneLighting;
-
-/** Material worlds opt into explicit lighting; legacy flat worlds retain their wire shape. */
-export function materialSceneLighting(
-  pack: { readonly packId?: string },
-  inputs: readonly ScenePresentationInput[],
-  simulationTime: bigint,
-  weather: { readonly rainIntensity: number },
-  effects: readonly SceneEffect[],
-): SceneLighting | undefined {
-  const input = inputs.find((item) => item.presentation.pack.id === pack.packId);
-  return input &&
-    (input.materials !== undefined ||
-      input.presentation.bindings.some((binding) => binding.material !== undefined))
-    ? sceneLighting(simulationTime, weather, effects)
-    : undefined;
 }

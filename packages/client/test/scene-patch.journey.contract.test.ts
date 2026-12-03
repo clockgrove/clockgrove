@@ -35,18 +35,19 @@ const removeKeeper = [
   })),
 ];
 
-it("sets and clears lighting, and removes an entity with its bindings", () => {
-  const lighting = {
-    directional: [
-      { kind: "sun" as const, direction: [0, 0, -1] as const, colour: "#fff1d6", intensity: 1 },
-    ],
-    placed: [],
-    weatherIntensity: 0.6,
-    gradingKey: "overcast",
-  };
-  const lit = step(projection, [{ op: "set_lighting", lighting }]);
-  expect([lit.revision, lit.lighting]).toEqual([projection.revision + 1n, lighting]);
-  expect(step(lit, [{ op: "set_lighting", lighting: null }])).not.toHaveProperty("lighting");
+it("sets the pack, sets and clears routes, and removes an entity with its bindings", () => {
+  const pack = { id: "clockgrove.fixture-hall", version: "2.0.0" };
+  const routes = [{ frameId: "hall-frame", frameVersion: 1, from: ["0", "0"], to: ["4", "2"] }];
+  const routed = step(projection, [
+    { op: "set_pack", pack },
+    { op: "set_routes", routes },
+  ]);
+  expect([routed.revision, routed.pack, routed.routes]).toEqual([
+    projection.revision + 1n,
+    pack,
+    routes,
+  ]);
+  expect(step(routed, [{ op: "set_routes", routes: [] }])).not.toHaveProperty("routes");
   const left = step(projection, removeKeeper);
   expect([left.entities, left.presentationBindings, left.interactions]).toEqual([[], [], []]);
   // An entity that is not projected cannot keep a binding: the whole state is validated.
