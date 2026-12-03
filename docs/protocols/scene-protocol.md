@@ -257,19 +257,22 @@ two projections; draw any other pose change as a cut.
 
 ### Surfaces
 
-`surfaces` is `{decals, zones}`. `decals` is `{low, medium, high}`: the most close-range mark decals
-to draw at each quality tier, integers 0 to 256. Each zone, distinct by `zoneId`:
+`surfaces` is `{hold?, zones}`: simulated facts only. `hold`, when present, is `{rainIntensity,
+until}`: the rain intensity (0 to 10000 basis points) the world holds against its weather schedule
+until simulation time `until` (a decimal), under which the channels settled. Each zone, distinct by
+`zoneId`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `zoneId`, `label` | string | Identity and display label, trimmed and non-empty. |
+| `zoneId` | string | Identity, trimmed and non-empty. |
 | `host` | object | `{kind: "object", objectId}`, or `{kind: "region", regionId, frameId, frameVersion, min, max}` where `min` and `max` are two signed decimals each, the rectangle's corners in that frame. |
 | `channels` | array | `{channel, value, max, bands}`: the settled level `value` (0 to `max`, `max` 1 to 1000000) and the names of the current bands. |
-| `treatments` | array | `{channel, band, tiers}`; `tiers` is `{low, medium, high}`, each `{tint, opacity, marks}`: a colour, 0 to 1, and whether marks show as decals. |
+| `markCapacity` | integer | The most marks the zone keeps, 0 to 256. |
 | `marks` | array | Recent marks, oldest first: `{actorId, at, intensity, point}`. `actorId` is a projected entity or `null`; `at` is simulation time; `intensity` is 1 to 10000; `point` is `{u, v}`, each 0 to 10000, a position on the zone in ten-thousandths. |
-| `sentence` | string or `null` | The text-scene sentence, `null` when no current band has a treatment. |
 
-See [surface treatments](world-presentation.md#surface-treatments-267).
+A zone's label, its band treatments, the decal budgets and the text-scene sentence are not in the
+feed: a client derives them from these facts and the pack's presentation data; see
+[surface treatments](world-presentation.md#surface-treatments-267).
 
 ### Audio
 
@@ -333,10 +336,7 @@ Apply a patch to a copy of the projection, never in place. After the operations,
 - drop private cognition entries, movements and sound cues of an entity no longer projected, and
   drop `movements` entirely if it becomes empty;
 - drop a surface zone whose host object is no longer projected;
-- set a mark's `actorId` to `null` when its actor is no longer projected. If that actor left the
-  zone's newest mark, remove the closing clause `; most recently by <label>.` from the zone's
-  sentence and end it with `.`, where `<label>` was the actor's binding `accessibilityLabel`, else
-  its entity `presentation.label`, else its ID.
+- set a mark's `actorId` to `null` when its actor is no longer projected.
 
 Then validate the copy as a whole snapshot. If it is invalid, discard it and treat the stream as
 broken; never show a partly applied patch.
@@ -393,7 +393,6 @@ A `disconnect` precedes a close:
 | `unsupported_protocol` | 1008 | The client's control has another protocol version. | Stop; the client must be updated. |
 | `unauthorized` | 1008 | The principal lost the observe grant or `public_scene`. | Stop and report authorization lost; sign in again. |
 | `stale_authority_epoch` | 1008 | The space moved to another owner. | Reconnect with backoff. |
-| `surface_decal_budget_exceeded` | 1011 | The installed pack's marks do not fit its decal budget. | Stop; the world is misconfigured. |
 | `internal_error` | 1011 | The server failed. | Stop; offer a manual retry. |
 
 ## Client controls
@@ -741,10 +740,10 @@ does not. Update the document for the change, then regenerate the table with
 | Source | Digest |
 | --- | --- |
 | `packages/contracts/src/scene-protocol.ts` | `38699290ffd7bfacf49309513df4520e7601281b20c380a9b4b33b7e0598284d` |
-| `packages/contracts/src/scene-connection.ts` | `f87c4c2456989a93872e35c3de3aed7887830b60c393e43d006927df9ea00206` |
+| `packages/contracts/src/scene-connection.ts` | `8cc378383f635b614dcb31c4eaff8638abc937578ecac7808d9fa79df4a30b49` |
 | `packages/contracts/src/scene-interactions.ts` | `15d4bb58c8347916087293a2e868decdbab34ce4335893067679df5aedf08603` |
 | `packages/contracts/src/scene-arrival.ts` | `d7a8b2ac7b624603d7f05813501bc530e5310384facf01a555372e87138eb83f` |
-| `packages/contracts/src/scene-surfaces.ts` | `08ed3dac5f816bce20c8b9ca40fb41cfac01308dcc24ebedb943b5b025d06932` |
+| `packages/contracts/src/scene-surfaces.ts` | `3cf96e8e5140e245450476a2167125aba1cf13693037ee60b39f316bd29c2577` |
 | `packages/contracts/src/browser-protocol.ts` | `1b0a727b6cdc2f497e20d13f982ece62b5e6621f1643e7388449e56903fa089f` |
 | `packages/contracts/src/material.ts` | `2840d7a6d9b4f5b09fd55d6ca7f06f6a06fdbf78260e9cc825b69dd3dab3cab6` |
 | `packages/contracts/src/spatial-units.ts` | `09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248` |
