@@ -1,4 +1,3 @@
 {
-  "limitSeconds": 60,
-  "exceptions": []
+  "limitSeconds": 60
 }
