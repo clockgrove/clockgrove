@@ -238,23 +238,7 @@ authorized entity and Why queries and replace the projection with an empty autho
 Cancelled queries cannot publish late completions; lifetime and intent checks prevent old errors
 or transport cleanup from retiring a successor. Recorded receipt evidence is not recomputed.
 
-React + Vite owns routing, authentication, HUD, panels, chat placeholder, event feed, inspector,
-accessibility, errors, and responsive layout. Three.js owns canvas rendering, camera, depth order,
-picking, movement interpolation, animations, particles, weather, highlights, and local visual
-effects. `WorldSceneAdapter` remains the only React/renderer bridge and consumes renderer-neutral
-semantic scene data. Zustand owns transient cross-panel selection and view state through
-`useSceneView` and `useWhyView`; neither store contains server responses, query status or credentials.
-
-The renderer-neutral `scenePresentations` adapter resolves committed presentation bindings by
-semantic object ID into placeholder and material resource, animation and accessibility-label choices.
-The headless 3D fixture uses those choices to construct frame-local scene nodes; its journey asserts
-nonempty binding-derived material output alongside exact object IDs, 3D frames, revisions and intents.
-
-The local Chromium journey exercises native runtime/PostgreSQL committed delivery, the renderer and
-semantic output, and interruption recovery. It does not establish hosted Cloudflare hibernation,
-restart or deployment qualification. Full qualification remains pending under issue 853 and issue 3;
-pilot evaluation remains deferred to issue 817. The predeclared pilot remains unevaluated and permits
-no recording.
+Rendering, routing, panels, view state and local visual effects belong to a downstream client, not to the engine. The engine supplies the projection, the scene feed and the reads described here; its own proof is the SDK, the plain-text client and the protocol conformance suite. This does not establish hosted Cloudflare hibernation, restart or deployment qualification. Full qualification remains pending under issue 853 and issue 3; pilot evaluation remains deferred to issue 817. The predeclared pilot remains unevaluated and permits no recording.
 
 ## Selected public entity
 
