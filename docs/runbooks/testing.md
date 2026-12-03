@@ -43,6 +43,17 @@ Moving a slow test to the nightly run is not an answer to these questions.
 
 To run one file, name its package and give the path relative to that package: `pnpm --filter @clockgrove/runtime test test/material-scene.journey.contract.test.ts`. At the repository root, `pnpm test <file>` hands the path to Turborepo as a task name and fails with "Could not find task", so no test runs. Runtime Postgres files run through the root runtime config with a database: `pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts`.
 
+## Reused results
+
+`pnpm check` and `pnpm test` run their package tasks through Turborepo, which replays a task's earlier result when the hash of everything it reads is unchanged. A wrong reuse would hide a failure, so `turbo.json` declares the reads broadly (owner decision, 2026-12-01: when in doubt, a path is a global input):
+
+- A package's `check` and `test` hash its own files, and through the `transit` task the files of every workspace package it depends on. A package whose files read another package outside its dependencies adds that package's `transit` to its `check`'s `dependsOn` (`test` depends on `check`).
+- Every path outside `packages/*` and `apps/*` is in `globalDependencies`, so a change there re-runs every task. Only documentation (`docs/**` and root `*.md`) that no code names may stay out, so a docs-only change reuses every result.
+- `@clockgrove/testkit#test` (its secret scan reads the whole checkout), `test:db`, `test:runtime`, `test:long-run`, `test:replay` and the browser config are never cached. A failed task is never cached.
+- In CI a pull request restores the cache that main's last Quality run saved and only reads it (`TURBO_CACHE=local:r`); only a main push saves it, after running every task.
+
+`scripts/check-task-inputs.mjs`, run by `pnpm check`, holds the rule. It refuses a file outside the package tree that is not a global input (documentation excepted), a document a string literal in any code file names that is not one, and a package read outside a task's dependencies and inputs. Its negative control appends a line to `docs/protocols/realtime-projection.md`, which `packages/contracts/test/scene-wire.test.ts` reads, and to `packages/contracts/src/index.ts`, and requires Turbo's dry-run hashes of `@clockgrove/contracts#test` and `@clockgrove/kernel#test` to change; a change to `apps/web` or to an unread document must leave them unchanged. Each file is restored afterwards. `node scripts/check-task-inputs.mjs --list` prints the problems alone.
+
 ## Budget, checked by `pnpm check`
 
 `scripts/check-test-budget.mjs` compares the change with its base (`CONTRACT_BASE_COMMIT` in CI: a pull request's merge-commit first parent, a push's previous `main`; else the merge base with `origin/main`). It counts code lines in `.ts`, `.tsx`, `.mjs`, `.js` and `.sql` files, including uncommitted and untracked ones:
