@@ -40,7 +40,7 @@ import {
   type WorldDirectory,
   type WorldReadiness,
   type WorldStatus,
-} from "@clockgrove/contracts";
+} from "@clockgrove/contracts/client";
 import { sameSceneScope } from "./scene-patch.js";
 import { type ClientTelemetry, record } from "./telemetry.js";
 

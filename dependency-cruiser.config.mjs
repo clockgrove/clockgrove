@@ -175,10 +175,10 @@ export const forbidden = [
     name: "client-depends-only-on-contracts",
     severity: "error",
     comment:
-      "The scene protocol client SDK may import only itself and shared contracts: no React, renderer, state-library or web app source, so any browser or Node host can embed it.",
+      "The scene protocol client SDK may import only itself and the client-facing contracts entry (packages/contracts/src/client.ts, compiled into the published package): no React, renderer, state-library or web app source, so any browser or Node host can embed it.",
     from: { path: clientSource },
     to: {
-      pathNot: `^(?:${contractsSource.slice(1)}|${clientSource.slice(1)})`,
+      pathNot: `^(?:packages/contracts/src/client\\.ts$|${clientSource.slice(1)})`,
     },
   },
   {

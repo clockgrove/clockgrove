@@ -1204,6 +1204,10 @@ export const SELECTION_EVIDENCE = Object.freeze({
   history: "canonical",
 } as const satisfies Record<string, InspectorEvidenceClass>);
 
+/** A command receipt's status, as the journal records it and the causal chain and Why answer it. */
+export const COMMAND_RECEIPT_STATUSES = ["pending", "committed", "rejected", "failed"] as const;
+export type CommandReceiptStatus = (typeof COMMAND_RECEIPT_STATUSES)[number];
+
 /** Recorded Why: the retained receipt, traces and schedule rows as read; links computed from them. */
 export const RECORDED_WHY_EVIDENCE = Object.freeze({
   receipt: "canonical",

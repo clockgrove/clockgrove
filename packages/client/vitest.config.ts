@@ -1,10 +1,13 @@
 import { defineConfig } from "vitest/config";
 
+const contracts = (entry: string) => new URL(`../contracts/src/${entry}.ts`, import.meta.url).pathname;
+
 export default defineConfig({
   resolve: {
-    alias: {
-      "@clockgrove/contracts": new URL("../contracts/src/index.ts", import.meta.url).pathname,
-    },
+    alias: [
+      { find: /^@clockgrove\/contracts\/client$/u, replacement: contracts("client") },
+      { find: /^@clockgrove\/contracts$/u, replacement: contracts("index") },
+    ],
   },
   test: {
     testTimeout: 30_000,

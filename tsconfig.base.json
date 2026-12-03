@@ -23,6 +23,7 @@
     "paths": {
       "@clockgrove/client": ["./packages/client/src/index.ts"],
       "@clockgrove/contracts": ["./packages/contracts/src/index.ts"],
+      "@clockgrove/contracts/client": ["./packages/contracts/src/client.ts"],
       "@clockgrove/contracts/trusted": ["./packages/contracts/src/trusted.ts"],
       "@clockgrove/domain": ["./packages/domain/src/index.ts"],
       "@clockgrove/kernel": ["./packages/kernel/src/index.ts"],

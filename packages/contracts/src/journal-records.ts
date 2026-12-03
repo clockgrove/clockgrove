@@ -1,3 +1,4 @@
+import { COMMAND_RECEIPT_STATUSES, type CommandReceiptStatus } from "./browser-protocol.js";
 import { type ActorAddress, type ActorTargetBinding, decodeActorAddress } from "./actor-address.js";
 import { uniqueIds } from "./execution-context.js";
 import type {
@@ -173,8 +174,6 @@ export function decodeAuthorityDecision(
   );
 }
 
-export const COMMAND_RECEIPT_STATUSES = ["pending", "committed", "rejected", "failed"] as const;
-export type CommandReceiptStatus = (typeof COMMAND_RECEIPT_STATUSES)[number];
 export type CommandReceiptProvenance = "attributed" | "legacy-wave0";
 
 export type JsonValue =
