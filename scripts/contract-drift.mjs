@@ -205,13 +205,27 @@ export async function checkContractDrift(root) {
   return { version: contractVersion(expected.files), files: expected.files };
 }
 // Refuses to record a changed scene protocol source while the specification text is unchanged
-// against the committed inventory, so a protocol change carries its specification change.
+// against the committed inventory, so a protocol change carries its specification change. Only a
+// missing inventory skips that rule; one that does not parse (conflict markers, say) or has no
+// `sceneSpecification` is refused, so the rule cannot be bypassed by a broken inventory.
 // A blank line between entries keeps neighbouring digests in separate merge hunks, so pull requests
 // that change adjacent contract files merge without a textual conflict.
 export async function generateContractInventory(root) {
-  const committed = await committedInventory(root).catch(() => undefined);
+  let committed;
+  try {
+    committed = await committedInventory(root);
+  } catch (error) {
+    if (error?.code !== "ENOENT")
+      throw new Error(
+        `${INVENTORY} cannot be read (${error.message}); take the default branch's ${INVENTORY}, then run ${regenerate}`,
+      );
+  }
   const expected = await expectedInventory(root);
   const previous = committed?.sceneSpecification;
+  if (committed && !previous)
+    throw new Error(
+      `${INVENTORY} has no sceneSpecification; take the default branch's ${INVENTORY}, then run ${regenerate}`,
+    );
   if (previous && previous.document === expected.sceneSpecification.document) {
     const changed = PINNED_SOURCES.filter(
       (name) => previous.sources?.[name] !== expected.sceneSpecification.sources[name],

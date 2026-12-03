@@ -830,4 +830,6 @@ recorded under `sceneSpecification` in the generated contract inventory,
 here. `pnpm check` fails when one of those sources or this document changes and the inventory is not
 regenerated. Update this document for a protocol change, then regenerate the inventory with
 `node scripts/contract-drift.mjs . --generate`, which refuses a changed source while this document is
-unchanged.
+unchanged. That rule is held when the inventory is generated, against the committed inventory:
+generation also refuses an inventory that does not parse or has no `sceneSpecification`, so take the
+default branch's inventory before regenerating.

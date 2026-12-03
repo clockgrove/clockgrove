@@ -115,11 +115,58 @@ it("scene protocol change needs its specification change and a regenerated inven
     await expect(generateContractInventory(directory)).rejects.toThrow(
       `${changed} changed but ${SCENE_SPEC} did not; update ${SCENE_SPEC}`,
     );
+    // A broken inventory cannot bypass that refusal: one holding conflict markers, or one without
+    // `sceneSpecification`, is refused rather than silently rewritten.
+    const inventory = path.join(directory, INVENTORY);
+    const committed = await readFile(inventory, "utf8");
+    await writeFile(inventory, `<<<<<<< ours\n${committed}=======\n${committed}>>>>>>> theirs\n`);
+    await expect(generateContractInventory(directory)).rejects.toThrow(
+      `${INVENTORY} cannot be read`,
+    );
+    const { sceneSpecification, ...withoutSpecification } = JSON.parse(committed);
+    expect(sceneSpecification).toBeDefined();
+    await writeFile(inventory, JSON.stringify(withoutSpecification));
+    await expect(generateContractInventory(directory)).rejects.toThrow(
+      `${INVENTORY} has no sceneSpecification`,
+    );
+    await writeFile(inventory, committed);
     await writeFile(path.join(directory, SCENE_SPEC), "\nThe connection gains a field.\n", {
       flag: "a",
     });
     await generateContractInventory(directory);
     await checkContractDrift(directory);
+  }));
+// Two pull requests from one base regenerate the inventory for neighbouring non-scene contracts
+// (`channels.ts` and `client.ts`, adjacent `files` entries); a three-way merge of the two inventories
+// (one `git merge-file` spawn) is clean and equals the inventory of both changes, so they land in
+// either order with a new version each.
+it("inventories of different contract changes from one base merge cleanly into both", () =>
+  inTemporary("clockgrove-contract-clean-merge-", async (directory) => {
+    await copyContractInputs(directory);
+    const sources = path.join(directory, "packages/contracts/src");
+    const inventoryFile = path.join(directory, INVENTORY);
+    const snapshot = async (name) => {
+      const { version } = await generateContractInventory(directory);
+      await cp(inventoryFile, path.join(directory, name));
+      return version;
+    };
+    const change = (file, branch) =>
+      writeFile(path.join(sources, file), `export type Race${branch} = "${branch}";\n`, {
+        flag: "a",
+      });
+    const original = await readFile(path.join(sources, "channels.ts"), "utf8");
+    const versions = new Set([await snapshot("base.json")]);
+    await change("channels.ts", "a");
+    versions.add(await snapshot("a.json"));
+    await writeFile(path.join(sources, "channels.ts"), original);
+    await change("client.ts", "b");
+    versions.add(await snapshot("b.json"));
+    await change("channels.ts", "a");
+    versions.add(await snapshot("both.json"));
+    expect(versions.size).toBe(4);
+    const merged = run("git", ["merge-file", "-p", "a.json", "base.json", "b.json"], directory);
+    expect(merged.status, merged.stderr).toBe(0);
+    expect(merged.stdout).toBe(await readFile(path.join(directory, "both.json"), "utf8"));
   }));
 // Two branches from one base each change a different scene contract (neighbours in every section
 // of the inventory) and the specification, and regenerate. Merging both, the only conflict is in
