@@ -5,6 +5,7 @@
 // stored: only the linked (issuer, subject), who linked it and when.
 
 import {
+  AuthenticationRefusedError,
   AuthorizationRefusedError,
   IDENTITY_LINK_GRANT,
   type IdentityLinkPort,
@@ -35,9 +36,19 @@ function answer(status: number, body: unknown): Response {
   return Response.json(body, { status, headers: NO_STORE });
 }
 
+/** A reader or issuer that cannot answer (the database down, say): a closed 503, never a throw. */
+function unavailable(note: { outcome?: RuntimeLogOutcome }): Response {
+  note.outcome = "unavailable";
+  return answer(503, { error: "identity_links_unavailable" });
+}
+
 /**
  * `POST IDENTITY_LINK_ROUTE`. A bearer refusal is thrown as the `AuthenticationRefusedError` it is,
- * for the caller's ordinary 401; every other answer is made here.
+ * for the caller's ordinary 401; every other answer, an outage included, is made here.
+ *
+ * The new identity is linked to the bearer's own principal, never to one the body names: the route
+ * is a person's, holding the game's grant, linking a second identity of their own. A game's service
+ * Caller naming another principal is not part of this contract.
  */
 export async function identityLink(
   request: Request,
@@ -70,7 +81,9 @@ export async function identityLink(
       return body;
     });
   } catch (error) {
-    if (!(error instanceof InvalidLinkBody) && !(error instanceof ContractDecodeError)) throw error;
+    if (error instanceof AuthenticationRefusedError) throw error;
+    if (!(error instanceof InvalidLinkBody) && !(error instanceof ContractDecodeError))
+      return unavailable(note);
     note.outcome = "refused";
     return answer(error instanceof InvalidLinkBody ? error.status : 400, {
       error: "invalid_identity_link_request",
@@ -91,26 +104,30 @@ export async function identityLink(
       IDENTITY_LINK_GRANT,
     );
   } catch (error) {
-    if (!(error instanceof AuthorizationRefusedError)) throw error;
+    if (error instanceof AuthenticationRefusedError) throw error;
+    if (!(error instanceof AuthorizationRefusedError)) return unavailable(note);
     note.authorization = "denied";
     note.outcome = "refused";
     return answer(403, { error: "authorization_refused" });
   }
   note.authorization = "authorized";
-  if (links === undefined) {
-    note.outcome = "unavailable";
-    return answer(503, { error: "identity_links_unavailable" });
-  }
+  if (links === undefined) return unavailable(note);
   // Who linked: the bearer's own (issuer, subject), read from the token that authenticated above.
-  const bearer = await authenticator.verifyToken(
-    (request.headers.get("authorization") ?? "").slice("Bearer ".length),
-  );
-  const linker = { issuer: bearer.issuer, subject: bearer.subject };
+  let linker: { issuer: string; subject: string };
+  try {
+    const bearer = await authenticator.verifyToken(
+      (request.headers.get("authorization") ?? "").slice("Bearer ".length),
+    );
+    linker = { issuer: bearer.issuer, subject: bearer.subject };
+  } catch (error) {
+    if (error instanceof AuthenticationRefusedError) throw error;
+    return unavailable(note);
+  }
   let token: VerifiedToken;
   try {
     token = await authenticator.verifyToken(credential);
   } catch (error) {
-    if (!(error instanceof TokenRefusedError)) throw error;
+    if (!(error instanceof TokenRefusedError)) return unavailable(note);
     note.outcome = "refused";
     return answer(401, { error: "link_token_refused", reason: error.reason });
   }
@@ -118,8 +135,7 @@ export async function identityLink(
   try {
     linked = await links.linkIdentity(token.issuer, token.subject, identified.principalId, linker);
   } catch {
-    note.outcome = "unavailable";
-    return answer(503, { error: "identity_links_unavailable" });
+    return unavailable(note);
   }
   if (linked === "taken") {
     note.outcome = "conflict";

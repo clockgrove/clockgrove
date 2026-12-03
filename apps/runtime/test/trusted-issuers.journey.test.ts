@@ -588,6 +588,25 @@ describe("trusted issuers", () => {
       });
   });
 
+  it("a reader outage on the identity link route answers a closed 503, not an unhandled throw", async () => {
+    const issuer = await createTestIssuer();
+    const { worker, mapping } = runtime(issuer);
+    vi.spyOn(mapping, "resolvePrincipal").mockRejectedValue(new Error("database down"));
+    const response = await worker.fetch(
+      new Request(`http://runtime.test${IDENTITY_LINK_ROUTE}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${await issuer.mint("player")}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ ...SCOPE, token: await issuer.mint("player-two") }),
+      }),
+    );
+    expect(response.status).toBe(503);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ error: "identity_links_unavailable" });
+  });
+
   it("refuses a token for another audience", async () => {
     const issuer = await createTestIssuer();
     const { worker } = runtime(issuer);

@@ -114,8 +114,8 @@ export interface IdentityLinkPort {
 }
 
 /**
- * The world grant that lets a membership link a further identity to its principal. No role holds it
- * by default: a game gives it to the memberships, or the service, that may link.
+ * The world grant that lets a membership link a further identity to its own principal. No role holds
+ * it by default: a game gives it to the memberships that may link.
  */
 export const IDENTITY_LINK_GRANT = "runtime:identity-link";
 
