@@ -111,3 +111,18 @@ it("logs a failed Queue delivery once through the composed logger, by transport 
     native.injectRuntimeComposition(undefined);
   }
 });
+
+// Issue 679: a deployed world has no local clock; it refuses the advance before composing anything.
+it("refuses the local clock advance in a deployed world", async () => {
+  const response = await native.default.fetch(
+    new Request("https://world.example.test/v1/runtime/clock/advance", {
+      method: "POST",
+      body: JSON.stringify({ spanMs: 1 }),
+    }),
+    { PROVIDER_ENVIRONMENT: "production" } as native.RuntimeEnvironment,
+  );
+  expect([response.status, await response.json()]).toEqual([
+    404,
+    { error: "local_clock_unavailable" },
+  ]);
+});

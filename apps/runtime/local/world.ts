@@ -3,7 +3,9 @@
 // operator and its local MCP server composed (issue 670, ./world-entry.ts), in workerd (Miniflare) on
 // loopback. It imports no test code, so a client needs only the command, `@clockgrove/client` and
 // the protocol. With a scenario (issue 674, ./scenario.ts) it brings the world into that named
-// state through ordinary protocol requests before it reports ready. scripts/dev-world.mjs is the
+// state through ordinary protocol requests before it reports ready. Its clock stays paused; the
+// owner moves it forward on command through the local-only advance route (issue 679), which runs the
+// alarm's own due work, so a client sees the scene patches. scripts/dev-world.mjs is the
 // launcher: it parses the options, prints the ready line and turns a signal into `stop`.
 import { randomBytes } from "node:crypto";
 import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -94,6 +96,11 @@ export interface LocalWorldReady {
   readonly seed: string | null;
   /** The scenario the world was brought into; null without one. */
   readonly scenario: string | null;
+  /**
+   * The clock is paused; POST the advance URL with the owner credential, the scope and `spanMs` to
+   * move it forward by that span (issue 679).
+   */
+  readonly clock: { readonly running: false; readonly advance: string };
   readonly owner: { readonly principalId: string; readonly credential: string };
   readonly player: { readonly principalId: string; readonly credential: string };
   /** The deterministic MCP server the world can install (./mcp-fixture.ts). */
@@ -479,6 +486,10 @@ export async function runLocalWorld(
               },
               seed: options.seed ?? null,
               scenario: options.scenario ?? null,
+              clock: {
+                running: false,
+                advance: new URL("/v1/runtime/clock/advance", origin).toString(),
+              },
               owner: { principalId: "principal-runtime", credential: credentials.owner },
               player: { principalId: "principal-player", credential: credentials.player },
               mcp: mcpFixtureEndpoints(),

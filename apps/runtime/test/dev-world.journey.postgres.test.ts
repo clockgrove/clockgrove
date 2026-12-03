@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { SceneProjectionClient, sceneSocket } from "../../../packages/client/src/index.js";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -59,6 +60,25 @@ async function mcp(
   return { status: response.status, body: await response.json() };
 }
 
+/** One local clock advance by `spanMs` or to `throughMs` simulated milliseconds (issue 679). */
+async function advance(
+  ready: { clock: { advance: string }; scope: object },
+  credential: string,
+  to: { spanMs: number } | { throughMs: number },
+): Promise<{ status: number; body: any }> {
+  const response = await fetch(ready.clock.advance, {
+    method: "POST",
+    headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+    body: JSON.stringify({ ...ready.scope, ...to }),
+  });
+  return { status: response.status, body: await response.json() };
+}
+
+/** Resolves once `done()` holds, polling every 50 ms. */
+async function until(done: () => boolean): Promise<void> {
+  while (!done()) await new Promise((resolve) => setTimeout(resolve, 50));
+}
+
 /** The processes whose command line names `directory`. */
 async function processesNaming(directory: string): Promise<string[]> {
   const named: string[] = [];
@@ -110,6 +130,7 @@ it("runs pnpm dev:world for the plain-text client and an MCP installation, and l
       },
       seed: null,
       scenario: null,
+      clock: { running: false, advance: `${origin}/v1/runtime/clock/advance` },
       owner: { principalId: "principal-runtime", credential: expect.any(String) },
       player: { principalId: "principal-player", credential: expect.any(String) },
       mcp: {
@@ -238,9 +259,13 @@ it("runs pnpm dev:world for the plain-text client and an MCP installation, and l
 }, 60_000);
 
 // `--seed` through the command: the same seed provisions the same artifact, another seed another.
-// The last world's launcher is killed outright; the world still removes everything it made.
-it("starts the same world for the same --seed", async () => {
+// The owner advances the paused clock one simulated day (issue 679); a client watching with the
+// player's credential receives the patches on its one socket, and the same seed and advances give
+// the same revisions. The player may not advance it. The last world's launcher is killed outright;
+// the world still removes everything it made.
+it("starts the same world for the same --seed and advances it the same way", async () => {
   const hashes = [];
+  const advances = [];
   for (const seed of ["client-test", "client-test", "another"]) {
     const temporary = await mkdtemp(path.join(tmpdir(), "dev-world-seed-"));
     const world = spawn(
@@ -266,6 +291,45 @@ it("starts the same world for the same --seed", async () => {
       // The provisioned world answers its owner.
       expect(await runtimeState(ready.origin, ready.scope, ready.owner.credential)).toBe(200);
       hashes.push(ready.pack.contentHash);
+      if (seed !== "another") {
+        expect(await advance(ready, ready.player.credential, { spanMs: 1 })).toEqual({
+          status: 403,
+          body: { error: "authorization_refused" },
+        });
+        const statuses: string[] = [];
+        const revisions: bigint[] = [];
+        const scene = new SceneProjectionClient(
+          ready.scope,
+          () => sceneSocket(ready.scope, ready.player.credential, ready.origin),
+          (status, living) => {
+            statuses.push(status);
+            if (status === "ready" && living !== undefined) revisions.push(BigInt(living.revision));
+          },
+        );
+        await scene.connect();
+        await until(() => revisions.length > 0);
+        const snapshot = revisions[0] ?? 0n;
+        // Half a day each: the fixture's night ends at 6 h and its first decision falls at 24 h.
+        // The second names its absolute target, so repeating it (a retry after a 503) moves nothing.
+        const day = { throughMs: 8_640_000_000 + 86_400_000 };
+        const answers = [
+          await advance(ready, ready.owner.credential, { spanMs: 43_200_000 }),
+          await advance(ready, ready.owner.credential, day),
+        ];
+        for (const answer of answers) expect(answer).toMatchObject({ status: 200 });
+        expect(await advance(ready, ready.owner.credential, day)).toEqual({
+          status: 200,
+          body: { ...answers[1]?.body, commands: 0, complete: true },
+        });
+        const last = BigInt(answers[1]?.body.revision);
+        expect(last).toBeGreaterThan(snapshot);
+        await until(() => revisions.at(-1) === last);
+        scene.disconnect();
+        // Every revision after the snapshot arrived as a patch on the first socket: no reconnect.
+        expect(statuses.slice(statuses.indexOf("ready"))).not.toContain("connecting");
+        expect(statuses).not.toContain("recovering");
+        advances.push(answers.map(({ body }) => body));
+      }
     } finally {
       if (world.exitCode === null) world.kill(seed === "another" ? "SIGKILL" : "SIGTERM");
     }
@@ -284,4 +348,6 @@ it("starts the same world for the same --seed", async () => {
   const [first, again, other] = hashes;
   expect(again).toBe(first);
   expect(other).not.toBe(first);
+  expect(advances[0]?.[1]).toMatchObject({ simulationTime: String(8_640_000_000 + 86_400_000) });
+  expect(advances[1]).toEqual(advances[0]);
 }, 60_000);
