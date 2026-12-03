@@ -3,6 +3,7 @@
 **Status:** Accepted  
 **Version:** 1.0  
 **Date:** December 03, 2026  
+**Accepted baseline:** `clockgrove-prd-v0.5.md` v0.5.10, [clockgrove-cloudflare-implementation-plan.md](../clockgrove-cloudflare-implementation-plan.md) v3.12, and implementation Waves 0–12 (the runtime's `CLIENT_ORIGINS` setting, `apps/runtime/src/cors.ts`)  
 **Scope:** Cross-origin browser clients of the world runtime (issue 669)
 
 ---
