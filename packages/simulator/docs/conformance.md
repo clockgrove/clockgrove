@@ -26,20 +26,16 @@ pnpm --dir clockgrove install --frozen-lockfile --ignore-scripts
 ```
 
 Keep this checkout separate from the world repository. From the world repository, invoke the
-checkout's conformance entry point with the world's pack and asset-manifest directories:
+checkout's conformance entry point with the world's pack directory:
 
 ```sh
-node ../clockgrove/scripts/check-world-pack.mjs \
-  --pack worlds/sample --assets assets/manifests
+node ../clockgrove/scripts/check-world-pack.mjs --pack worlds/sample
 ```
 
-Both options are required exactly once; paths are absolute or relative to the caller's working
-directory. Every `*.json` file under `--assets`, at any depth, must decode as the current asset
-manifest contract ([asset manifests](../../../docs/protocols/shared-contracts.md#asset-manifests-and-pack-presentation));
-the `asset-manifests` check runs first and names the file and field, so a manifest that still
-records an atlas position fails with `<assetId>/<family>.json: manifest.atlas: unknown field`. An
-empty directory passes. Conformance never reads a world's presentation
-([presentation records](../../../docs/protocols/world-presentation.md#presentation-records)). The
+`--pack` is required exactly once; the path is absolute or relative to the caller's working
+directory. Conformance checks no asset manifests and never reads a world's art or presentation: the
+pack names its assets by id only, and their files, licence and review belong to the client that
+draws the world ([asset ids](../../../docs/protocols/shared-contracts.md#asset-ids)). The
 command never discovers or tests Clockgrove's committed packs. It reads the selected
 pack in the layout below and reuses the shared validation/build, reproducibility, immutability,
 genesis, contract coverage and scenario/golden-layout checks. Every selected
@@ -76,15 +72,14 @@ Raccoon World's actual repository layout:
 git clone https://github.com/clockgrove/clockgrove.git ../clockgrove
 git -C ../clockgrove checkout --detach "${CLOCKGROVE_COMMIT:?set the pinned platform commit}"
 pnpm --dir ../clockgrove install --frozen-lockfile --ignore-scripts
-node ../clockgrove/scripts/check-world-pack.mjs \
-  --pack worlds/raccoons --assets assets/manifests
+node ../clockgrove/scripts/check-world-pack.mjs --pack worlds/raccoons
 ```
 
 Provision the pinned Node and pnpm versions before installation, on a runner supported by the
 checkout's workerd toolchain. This single check validates the pack, runs every committed scenario
 in both runtimes, and compares every reference; a nonzero exit must fail the CI job. For another
-world, change only the two world-relative input paths. The world remains the current directory.
-The check needs asset manifests, not hydrated art bytes.
+world, change only the world-relative pack path. The world remains the current directory.
+The check needs no art.
 
 Local verification used Raccoon World commit
 `bfb69ada45a0ac549d5fceec5e42add26b7aa33e` against Clockgrove commit
@@ -100,7 +95,6 @@ worlds/<dir>/resources/<manifest path>        the exact resource bytes
 worlds/<dir>/scenarios/<scenario-name>.json   scenario documents ([Scenarios](scenarios.md))
 worlds/<dir>/goldens/<scenario-name>.json     the scenario's reference: hashes of the bundle runScenario returns
 worlds/<dir>/long-runs/<scenario-name>.json   long-horizon qualification scenarios (not part of the pack)
-worlds/<dir>/presentation.json             optional presentation metadata (not part of the pack)
 worlds/<dir>/README.md
 ```
 
@@ -160,7 +154,6 @@ Failures are `pack "<dir>": check "<check>": <detail>`, one line per problem.
 | Check | Proves |
 | --- | --- |
 | `load-pack` | the manifest and scenario files decode as SDK resource JSON |
-| `asset-manifests` | external packs only: every `*.json` under `--assets` decodes with `decodeAnyAssetManifest` at the current asset-manifest version; no manifest records an atlas position |
 | `validate-and-build` | `validateWorldPack` and `buildWorldPack` with `createSimulatorPackPorts` succeed |
 | `reproducible-build` | building the same source twice and from a reordered copy gives identical artifact references (content, resource-manifest, asset-manifest and migration-set hashes) and identical artifact bytes |
 | `artifact-immutability` | the built artifact and bytes record are frozen and cannot be changed by the caller, mutating returned bytes does not affect a later build, and building leaves the loaded source (manifest and resources) unchanged |
@@ -245,8 +238,7 @@ A pack author who can only run `pnpm test` and read the checkout gets every valu
 failure output; the test still fails until the values are committed.
 
 1. Run `pnpm test`.
-2. `validate-and-build` failures end with `actual values:`: each manifest resource `sha256` (and asset
-   `byteLength`) that differs from the bytes under `resources/`, and the actual
+2. `validate-and-build` failures end with `actual values:`: each manifest resource `sha256` that differs from the bytes under `resources/`, and the actual
    `expectedSeedProjectionHash` (use any 64-hex placeholder until then). A wrong but well-formed seed
    projection hash fails `seed-genesis` with the actual value.
 3. A `golden-match` failure names `goldens/<scenario-name>.actual.json` and the full output under

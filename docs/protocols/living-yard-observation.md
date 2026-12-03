@@ -85,7 +85,7 @@ writes nothing and is logged once as `scene_observation_answered`.
 Readiness is its own route by decision (2026-11-07): the directory stays a list of observable, ready
 worlds, so adding unready worlds there would change its meaning for every caller and widen what a
 member can enumerate. Retry re-reads readiness and never restarts provisioning, because observation
-grants no mutation authority. The web client re-reads a provisioning world every 2,000 ms (decision:
+grants no mutation authority. A client re-reads a provisioning world every 2,000 ms (decision:
 about one provisioning step, and at most one indexed read per waiting viewer every two seconds); a
 failed world waits for Retry.
 
@@ -191,8 +191,7 @@ the observer codecs. It preserves lossless revisions, scope, audience and compat
 scene fields retain the renderer-neutral `LivingScene` meaning above for the renderer and semantic text.
 Duplicate or stale state is ignored. A patch must start at the last applied revision; gaps request
 recovery instead of changing the scene. Only compatible successfully applied revisions are
-acknowledged, bound to the current connection version. Resume declares the last applied revision
-and asset-manifest version. Recovery and disconnect controls use the typed runtime vocabulary.
+acknowledged, bound to the current connection version. Resume declares the last applied revision. Recovery and disconnect controls use the typed runtime vocabulary.
 
 Compatible gap recovery publishes **degraded** while preserving the last committed scene. A reducer
 transition that discards the authorized projection also clears Query's scene and projection and
@@ -239,23 +238,7 @@ authorized entity and Why queries and replace the projection with an empty autho
 Cancelled queries cannot publish late completions; lifetime and intent checks prevent old errors
 or transport cleanup from retiring a successor. Recorded receipt evidence is not recomputed.
 
-React + Vite owns routing, authentication, HUD, panels, chat placeholder, event feed, inspector,
-accessibility, errors, and responsive layout. Three.js owns canvas rendering, camera, depth order,
-picking, movement interpolation, animations, particles, weather, highlights, and local visual
-effects. `WorldSceneAdapter` remains the only React/renderer bridge and consumes renderer-neutral
-semantic scene data. Zustand owns transient cross-panel selection and view state through
-`useSceneView` and `useWhyView`; neither store contains server responses, query status or credentials.
-
-The renderer-neutral `scenePresentations` adapter resolves committed presentation bindings by
-semantic object ID into placeholder and material resource, animation and accessibility-label choices.
-The headless 3D fixture uses those choices to construct frame-local scene nodes; its journey asserts
-nonempty binding-derived material output alongside exact object IDs, 3D frames, revisions and intents.
-
-The local Chromium journey exercises native runtime/PostgreSQL committed delivery, the renderer and
-semantic output, and interruption recovery. It does not establish hosted Cloudflare hibernation,
-restart or deployment qualification. Full qualification remains pending under issue 853 and issue 3;
-pilot evaluation remains deferred to issue 817. The predeclared pilot remains unevaluated and permits
-no recording.
+Rendering, routing, panels, view state and local visual effects belong to a downstream client, not to the engine. The engine supplies the projection, the scene feed and the reads described here; its own proof is the SDK, the plain-text client and the protocol conformance suite. This does not establish hosted Cloudflare hibernation, restart or deployment qualification. Full qualification remains pending under issue 853 and issue 3; pilot evaluation remains deferred to issue 817. The predeclared pilot remains unevaluated and permits no recording.
 
 ## Selected public entity
 

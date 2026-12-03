@@ -49,7 +49,6 @@ it("commits complete validated projections atomically and distinguishes input re
   );
   for (const [field, code] of [
     ["projectionVersion", "unsupported_projection_version"],
-    ["assetManifestVersion", "unsupported_asset_manifest_version"],
     ["clientVersion", "unsupported_client_version"],
   ] as const)
     refusal({
@@ -63,7 +62,7 @@ it("commits complete validated projections atomically and distinguishes input re
         constructor: SceneCompatibilityError,
         code,
         actual: 4,
-        expected: { projectionVersion: 2, assetManifestVersion: 3, clientVersion: 1 }[field],
+        expected: { projectionVersion: 2, clientVersion: 1 }[field],
       }),
     );
   const defect = new Error("internal sentinel");

@@ -66,7 +66,6 @@ import {
   decodeOpaqueId,
   decodeSceneConnectionAttachment,
   encodeOperatorSceneMessage,
-  encodeSceneConnectionControl,
   parseSceneClientControl,
   SCENE_PROTOCOL,
   SceneCompatibilityError,
@@ -675,19 +674,6 @@ export class SpaceDO extends OwnerAdapter {
       if (typeof message !== "string") throw new ContractDecodeError("control", "text required");
       control = parseSceneClientControl(message);
     } catch (error) {
-      if (
-        error instanceof SceneCompatibilityError &&
-        error.code === "unsupported_asset_manifest_version"
-      ) {
-        socket.send(
-          encodeSceneConnectionControl({
-            protocolVersion: 1,
-            type: "recovery",
-            reason: "asset_manifest_changed",
-          }),
-        );
-        return;
-      }
       const reason: SceneDisconnectReason =
         error instanceof SceneCompatibilityError
           ? "unsupported_protocol"

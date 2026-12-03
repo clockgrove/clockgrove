@@ -217,7 +217,7 @@ function expectedOperations(canonical: HydratedWorldOwner): ScenePatchOperation[
     { op: "set_feed_cursor", feedCursor: canonical.coveredHeadSequence.toString() },
     {
       op: "set_compatibility",
-      compatibility: { projectionVersion: 2, assetManifestVersion: 3, clientVersion: 1 },
+      compatibility: { projectionVersion: 2, clientVersion: 1 },
     },
   ];
 }
@@ -313,7 +313,6 @@ describe("native recoverable bounded scene delivery", () => {
               protocolVersion: 1,
               type: "resume",
               lastAppliedRevision,
-              assetManifestVersion: 3,
             }),
           );
         const ack = (socket: NativeSocket, at: bigint, connectionVersion: number) =>
@@ -325,15 +324,6 @@ describe("native recoverable bounded scene delivery", () => {
               connectionVersion,
             }),
           );
-        first.socket.send(
-          JSON.stringify({
-            protocolVersion: 1,
-            type: "resume",
-            lastAppliedRevision: null,
-            assetManifestVersion: 1,
-          }),
-        );
-        await first.received.recovery("asset_manifest_changed");
         resume(first.socket, null);
         const snapshot = await first.received.snapshot();
         expect([snapshot.lane, snapshot.type, snapshot.projectionRevision]).toEqual([
@@ -344,7 +334,6 @@ describe("native recoverable bounded scene delivery", () => {
         expect(snapshot.payload.audienceHash).toBe(expectedAudience);
         expect(snapshot.payload.compatibility).toEqual({
           projectionVersion: 2,
-          assetManifestVersion: 3,
           clientVersion: 1,
         });
         expect([

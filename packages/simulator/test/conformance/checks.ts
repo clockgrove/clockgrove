@@ -39,12 +39,11 @@ const RESOURCE_FIELDS = [
   "actors",
   "policies",
   "cognitiveSeeds",
-  "assets",
   "migrations",
 ] as const;
 
 /**
- * Author feedback for a refused pack: every manifest resource hash (and asset length) that differs
+ * Author feedback for a refused pack: every manifest resource hash that differs
  * from the committed bytes, and the actual seed projection of the pack with those values corrected.
  * Information only; the check still fails.
  */
@@ -61,10 +60,6 @@ async function actualValues(pack: LoadedPack): Promise<string[]> {
       const sha256 = await sha256Hex(bytes);
       if (entry.sha256 !== sha256) values.push(`${loc}.sha256 (${entry.path}) ${sha256}`);
       entry.sha256 = sha256;
-      if (field === "assets" && entry.byteLength !== bytes.byteLength) {
-        values.push(`${loc}.byteLength (${entry.path}) ${bytes.byteLength}`);
-        entry.byteLength = bytes.byteLength;
-      }
     }
   }
   const recorded: unknown = manifest.expectedSeedProjectionHash;

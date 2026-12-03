@@ -39,7 +39,7 @@ sockets and sends it only to sockets whose last decided audience includes the op
 
 `SceneProjection` carries scope and revision, simulation clock and weather, visible spatial
 hierarchy, renderer-neutral 2D/3D spatial frames and poses, entities, interaction summaries,
-material-feed cursor, audience hash and projection, asset-manifest and client compatibility
+material-feed cursor, audience hash and projection and client compatibility
 versions. Frame identities, units, axes, origins, gravity and parent transforms
 retain the `LivingSpatialFrame` semantics; a renderer does not become spatial authority.
 A snapshot is internally consistent: frames and entities are distinct, each interaction summary
@@ -49,9 +49,9 @@ in the hierarchy and lead to a root without a cycle.
 
 The feed carries no presentation bindings and no sound cues. A client derives each object's
 binding (asset, animation family, label) and each actor's sounds from the facts below (`pack`,
-`movements`, `activities`) and the pack's presentation data, which it loads itself
-([pack presentation](shared-contracts.md#asset-manifests-and-pack-presentation)). Presentation is
-not world truth, so state hashes never depend on it.
+`movements`, `activities`) and its own data; the engine refers to assets by id only
+([asset ids](shared-contracts.md#asset-ids)). Presentation is not world truth, so state hashes never
+depend on it.
 
 The feed carries facts, and each client decides how they look (issue 648). The optional `pack` field
 is the installed pack's `{id, version}`, by which a client picks the presentation data it loads
@@ -59,9 +59,9 @@ itself; `set_pack` replaces it, and every successor patch carries it. The option
 lists every anchor-graph edge in a projected frame, at its version, as
 `{frameId, frameVersion, from, to}`, the coordinates of its two anchors, in graph then edge order;
 it is absent when there is none, and `set_routes` replaces the whole list in a patch whenever the
-projection has the field or had it. The web client places the pack's `puddle`, `lantern` and
-`window` effects, derives its light rig, each object's binding and that binding's material from these facts and its
-own presentation data (web scene); the runtime computes none of them.
+projection has the field or had it. A client places its effects and derives its light rig, each
+object's binding and that binding's material from these facts and its own data; the runtime computes
+none of them.
 
 `pack`, `routes` and their operations are projection version 2. Decoders accept the current version
 2 and the one prior version 1. A version-1 snapshot must not carry a version-2 field, and a patch
@@ -103,8 +103,8 @@ The optional `surfaces` field carries the installed pack's graded surfaces as fa
 issue 648): the rain hold the channels settled under, when the weather departs from its schedule,
 and each declared zone whose host is in the scene, with its channels settled at the scene's time and
 their current bands, its mark capacity and its recent marks. How a zone looks (its label, band
-treatments, decal budgets and text-path sentence) is the client's to derive from these facts and the
-pack's presentation data ([surface treatments](world-presentation.md#surface-treatments-267)). It is
+treatments, decal budgets and text-path sentence) is the client's to derive from these facts and its
+own data ([surface state in the scene](world-presentation.md#surface-state-in-the-scene-267)). It is
 absent when the installed pack declares no surface, names only projected objects as hosts and as
 mark actors (a mark left by an actor the scene does not project carries `actorId: null`), and is
 projection version 2 like `routes`. `set_surfaces` replaces it whole (`null` removes it); a patch
@@ -214,9 +214,9 @@ projection the shell holds at that moment. Progress is the one each state implie
 the milestones after `route_resolving`, and `completed` is the state's position, from 0 for
 `route_resolving` to 6; both ready states are complete.
 
-Snapshots declare projection, asset-manifest and client compatibility versions. Strict decoding
+Snapshots declare projection and client compatibility versions. Strict decoding
 refuses incompatible values with stable distinguishable error codes suitable for a visible recovery
-surface. The envelope, snapshot compatibility record and asset manifest decoders check a present
+surface. The envelope and snapshot compatibility record decoders check a present
 version before strict shape, so a newer peer that also adds or drops fields still receives its
 stable code rather than a generic field error; an absent version field remains a generic
 missing-field error. A patch declares its compatibility with a `set_compatibility` operation. The
@@ -268,7 +268,7 @@ Refusals answer `200` with the disposition so the client can show it, and are lo
 (`permission_denied` also as `denied`); authentication failure
 answers `401` and a malformed request `400 invalid_inspection_request`. The decision reads
 canonical state only: it commits no command, moves no actor, changes no inventory and opens or
-retires no scene connection. The web client acts on the answer with its one scene connection: a
+retires no scene connection. A client acts on the answer with its one scene connection: a
 nested region keeps the socket, another authority space replaces it through the retire-then-open
 route handoff, and a refusal clears the selection with its Query data. A transport or server failure is not a
 disposition: the client keeps the selection and says the request failed. Before Wave 11 no actor
@@ -334,13 +334,10 @@ public-speech path (owner decision on issue 811, 2026-11-05). See
 [private conversations](conversations.md). The card's conversation region lists the actor's
 sessions, and only explicit public speech enters the spatial speech region.
 
-## Audience, assets and privacy
+## Audience and privacy
 
-Audience and compatibility records have strict decoders. Asset manifests identify source,
-creator/tool, license, generated prompt/reference provenance, review status, semantic entity or
-archetype binding, animation family, anchor, footprint, bounds, an optional palette, content hash
-and accessibility label; atlas positions are not part of an asset manifest. Review/provenance metadata describes an asset; it confers no viewing or
-simulation authority.
+Audience and compatibility records have strict decoders. The scene vocabulary holds no asset
+manifest: an asset's files, provenance, licence and review belong to the client that draws it.
 
 Public projection excludes private cognition, raw event payloads, hidden entities, secrets,
 capability grants irrelevant to the caller and provider identifiers. Public encoding reconstructs
@@ -379,11 +376,11 @@ committed goldens verify exact `encodeObserverSceneMessage` bytes, including ide
 operations and values beyond JSON's safe-integer range. The patch starts at the snapshot revision.
 
 ```json
-{"tenantId":"tenant-scene","worldId":"world-hall","timelineId":"timeline-main","spaceId":"hall","protocolVersion":1,"messageId":"message-snapshot","sentAt":"2026-10-30T22:00:00Z","traceparent":"00-00000000000000000000000000000001-0000000000000001-01","projectionRevision":"9007199254740993","lane":"projection","type":"snapshot","payload":{"tenantId":"tenant-scene","worldId":"world-hall","timelineId":"timeline-main","spaceId":"hall","privacyClass":"public_scene","compatibility":{"projectionVersion":2,"assetManifestVersion":3,"clientVersion":1},"revision":"9007199254740993","simulationTime":"9007199254740995","weather":{"rainIntensity":6000},"hierarchy":[{"spaceId":"hall","label":"Hall"},{"spaceId":"den","label":"Den","parentSpaceId":"hall"}],"frames":[{"frameId":"hall-frame","version":1,"dimensions":2,"unit":{"name":"millimetre","fractionalDigits":0},"axes":{"axes":[{"name":"x","positiveDirection":"east"},{"name":"y","positiveDirection":"north"}]},"origin":["0","0"],"gravity":{"kind":"constant-vector","vector":["0","-9800"]}}],"entities":[{"objectId":"keeper","archetypeId":"resident","pose":{"frameId":"hall-frame","frameVersion":1,"coordinates":["-9007199254740993","2"]},"presentation":{"kind":"placeholder","label":"Keeper"}}],"interactions":[{"entityId":"keeper","mode":"cognitive","actions":[{"kind":"inspect","availability":"enabled"},{"kind":"history","availability":"enabled"},{"kind":"why","availability":"enabled"},{"kind":"talk","availability":"enabled"}]}],"feedCursor":"feed-7","audienceHash":"audience-hall-observer","pack":{"id":"clockgrove.fixture-hall","version":"1.0.0"},"routes":[{"frameId":"hall-frame","frameVersion":1,"from":["2","4"],"to":["6","6"]}],"activities":[{"objectId":"keeper","action":"rest","atTarget":true}]}}
+{"tenantId":"tenant-scene","worldId":"world-hall","timelineId":"timeline-main","spaceId":"hall","protocolVersion":1,"messageId":"message-snapshot","sentAt":"2026-10-30T22:00:00Z","traceparent":"00-00000000000000000000000000000001-0000000000000001-01","projectionRevision":"9007199254740993","lane":"projection","type":"snapshot","payload":{"tenantId":"tenant-scene","worldId":"world-hall","timelineId":"timeline-main","spaceId":"hall","privacyClass":"public_scene","compatibility":{"projectionVersion":2,"clientVersion":1},"revision":"9007199254740993","simulationTime":"9007199254740995","weather":{"rainIntensity":6000},"hierarchy":[{"spaceId":"hall","label":"Hall"},{"spaceId":"den","label":"Den","parentSpaceId":"hall"}],"frames":[{"frameId":"hall-frame","version":1,"dimensions":2,"unit":{"name":"millimetre","fractionalDigits":0},"axes":{"axes":[{"name":"x","positiveDirection":"east"},{"name":"y","positiveDirection":"north"}]},"origin":["0","0"],"gravity":{"kind":"constant-vector","vector":["0","-9800"]}}],"entities":[{"objectId":"keeper","archetypeId":"resident","pose":{"frameId":"hall-frame","frameVersion":1,"coordinates":["-9007199254740993","2"]},"presentation":{"kind":"placeholder","label":"Keeper"}}],"interactions":[{"entityId":"keeper","mode":"cognitive","actions":[{"kind":"inspect","availability":"enabled"},{"kind":"history","availability":"enabled"},{"kind":"why","availability":"enabled"},{"kind":"talk","availability":"enabled"}]}],"feedCursor":"feed-7","audienceHash":"audience-hall-observer","pack":{"id":"clockgrove.fixture-hall","version":"1.0.0"},"routes":[{"frameId":"hall-frame","frameVersion":1,"from":["2","4"],"to":["6","6"]}],"activities":[{"objectId":"keeper","action":"rest","atTarget":true}]}}
 ```
 
 ```json
-{"tenantId":"tenant-scene","worldId":"world-hall","timelineId":"timeline-main","spaceId":"hall","protocolVersion":1,"messageId":"message-patch","sentAt":"2026-10-30T22:00:00Z","traceparent":"00-00000000000000000000000000000001-0000000000000001-01","projectionRevision":"9007199254740994","lane":"projection","type":"patch","payload":{"fromRevision":"9007199254740993","toRevision":"9007199254740994","operations":[{"op":"upsert_entity","entity":{"objectId":"keeper","archetypeId":"resident","pose":{"frameId":"hall-frame","frameVersion":1,"coordinates":["-9007199254740993","2"]},"presentation":{"kind":"placeholder","label":"Keeper"}}},{"op":"remove_entity","objectId":"leaf"},{"op":"upsert_frame","frame":{"frameId":"hall-frame","version":1,"dimensions":2,"unit":{"name":"millimetre","fractionalDigits":0},"axes":{"axes":[{"name":"x","positiveDirection":"east"},{"name":"y","positiveDirection":"north"}]},"origin":["0","0"],"gravity":{"kind":"constant-vector","vector":["0","-9800"]}}},{"op":"remove_frame","frameId":"old-frame"},{"op":"set_clock","simulationTime":"9007199254740997"},{"op":"set_weather","weather":{"rainIntensity":7000}},{"op":"upsert_space","space":{"spaceId":"porch","label":"Porch","parentSpaceId":"hall"}},{"op":"remove_space","spaceId":"shed"},{"op":"upsert_interaction","interaction":{"entityId":"keeper","mode":"cognitive","actions":[{"kind":"inspect","availability":"enabled"},{"kind":"history","availability":"enabled"},{"kind":"why","availability":"enabled"},{"kind":"talk","availability":"enabled"}]}},{"op":"remove_interaction","objectId":"leaf"},{"op":"set_pack","pack":{"id":"clockgrove.fixture-hall","version":"1.0.0"}},{"op":"set_routes","routes":[{"frameId":"hall-frame","frameVersion":1,"from":["2","4"],"to":["6","6"]}]},{"op":"set_activities","activities":[{"objectId":"keeper","action":"rest","atTarget":true}]},{"op":"set_feed_cursor","feedCursor":"feed-8"},{"op":"set_compatibility","compatibility":{"projectionVersion":2,"assetManifestVersion":3,"clientVersion":1}}],"sourceEventIds":["event-rain","event-rest"],"audienceHash":"audience-hall-observer"}}
+{"tenantId":"tenant-scene","worldId":"world-hall","timelineId":"timeline-main","spaceId":"hall","protocolVersion":1,"messageId":"message-patch","sentAt":"2026-10-30T22:00:00Z","traceparent":"00-00000000000000000000000000000001-0000000000000001-01","projectionRevision":"9007199254740994","lane":"projection","type":"patch","payload":{"fromRevision":"9007199254740993","toRevision":"9007199254740994","operations":[{"op":"upsert_entity","entity":{"objectId":"keeper","archetypeId":"resident","pose":{"frameId":"hall-frame","frameVersion":1,"coordinates":["-9007199254740993","2"]},"presentation":{"kind":"placeholder","label":"Keeper"}}},{"op":"remove_entity","objectId":"leaf"},{"op":"upsert_frame","frame":{"frameId":"hall-frame","version":1,"dimensions":2,"unit":{"name":"millimetre","fractionalDigits":0},"axes":{"axes":[{"name":"x","positiveDirection":"east"},{"name":"y","positiveDirection":"north"}]},"origin":["0","0"],"gravity":{"kind":"constant-vector","vector":["0","-9800"]}}},{"op":"remove_frame","frameId":"old-frame"},{"op":"set_clock","simulationTime":"9007199254740997"},{"op":"set_weather","weather":{"rainIntensity":7000}},{"op":"upsert_space","space":{"spaceId":"porch","label":"Porch","parentSpaceId":"hall"}},{"op":"remove_space","spaceId":"shed"},{"op":"upsert_interaction","interaction":{"entityId":"keeper","mode":"cognitive","actions":[{"kind":"inspect","availability":"enabled"},{"kind":"history","availability":"enabled"},{"kind":"why","availability":"enabled"},{"kind":"talk","availability":"enabled"}]}},{"op":"remove_interaction","objectId":"leaf"},{"op":"set_pack","pack":{"id":"clockgrove.fixture-hall","version":"1.0.0"}},{"op":"set_routes","routes":[{"frameId":"hall-frame","frameVersion":1,"from":["2","4"],"to":["6","6"]}]},{"op":"set_activities","activities":[{"objectId":"keeper","action":"rest","atTarget":true}]},{"op":"set_feed_cursor","feedCursor":"feed-8"},{"op":"set_compatibility","compatibility":{"projectionVersion":2,"clientVersion":1}}],"sourceEventIds":["event-rain","event-rest"],"audienceHash":"audience-hall-observer"}}
 ```
 
 ## Authorized scene connection transport
@@ -452,13 +449,12 @@ cancels gap/retry timers and detaches callbacks before close; a successor waits 
 
 `scene-connection.ts` publishes a separate strict control vocabulary without changing
 `SceneEnvelope`, `SceneProjection` or `ScenePatch`. Every control has `protocolVersion: 1`.
-Client `resume` carries `lastAppliedRevision` (null or a lossless decimal revision) and
-`assetManifestVersion: 3`. It is a recovery hint, not an acknowledgement. Client `ack` carries
+Client `resume` carries `lastAppliedRevision` (null or a lossless decimal revision). It is a recovery hint, not an acknowledgement. Client `ack` carries
 `revision` and `connectionVersion` and means the client actually applied that revision on that
 connection. Admission alone delivers no projection and therefore cannot establish such an ack.
 
 Server `recovery` reasons are `snapshot_required`, `revision_unavailable`,
-`asset_manifest_changed`, `backpressure` and `runtime_restarted`. Server `disconnect` reasons
+`backpressure` and `runtime_restarted`. Server `disconnect` reasons
 are `malformed_control`, `unsupported_protocol`, `unauthorized`, `stale_authority_epoch`,
 and `internal_error`. Notices contain typed reasons, never exception details. Strict codecs reject
 unknown fields, wrong directions, unsupported versions and malformed revisions. Revisions use
@@ -474,7 +470,7 @@ raw owner documents and event payloads never enter the wire projection.
 
 A fresh upgrade receives no projection until a compatible resume declares its cursor. A resume
 uses the stored acknowledged revision when available, otherwise the client's applied
-revision hint. The compatible asset-manifest version is validated by the control codec. A verified
+revision hint. A verified
 contiguous PostgreSQL Journal range can produce one ordered patch spanning that range. Recovery
 reads at most 64 event revisions (an engineering choice taken from the due-work input window of
 issue 651, before issue 931 lowered `DUE_WORK_ADVANCE_BUDGET` to 16, as a conservative history count rather

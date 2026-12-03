@@ -147,23 +147,9 @@ export interface PlannedMigrationStep {
   readonly payload: Readonly<Record<string, unknown>>;
 }
 
-export interface AssetEntry extends ResourceEntry {
-  readonly mediaType: string;
-  readonly byteLength: number;
-  readonly license: string;
-  readonly provenance: {
-    readonly source: string;
-    readonly method: string;
-    readonly reviewStatus: string;
-  };
-  readonly generation: {
-    readonly provider: string;
-    readonly model: string;
-    readonly parametersSha256: string;
-  } | null;
-  readonly dimensions: { readonly width: number; readonly height: number } | null;
-  readonly anchors: readonly { readonly name: string; readonly x: number; readonly y: number }[];
-  readonly footprint: { readonly width: number; readonly depth: number } | null;
+/** A pack names its assets by identity only; how an asset looks or sounds belongs to the client. */
+export interface AssetEntry {
+  readonly id: string;
 }
 
 export interface RandomStreamEntry {

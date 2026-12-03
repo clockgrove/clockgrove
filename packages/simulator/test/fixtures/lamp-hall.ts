@@ -67,7 +67,6 @@ const actor = (id: string, placement: Json | null): Json => ({
 export interface FixtureContext {
   docs: Record<string, unknown>;
   manifest: Json;
-  assetBytes: { current: Uint8Array };
 }
 
 export interface FixtureOptions {
@@ -136,11 +135,6 @@ export async function buildLampHallSource(options: FixtureOptions = {}): Promise
       },
     },
   };
-  const assetBytes = {
-    current: new TextEncoder().encode(
-      '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><title>lamp</title></svg>',
-    ),
-  };
   const manifest: Json = {
     schemaVersion: 2,
     id: "fixture.lamp-hall",
@@ -183,20 +177,7 @@ export async function buildLampHallSource(options: FixtureOptions = {}): Promise
         draws: 0,
       },
     ],
-    assets: [
-      {
-        id: "lamp.badge",
-        version: 1,
-        path: "assets/lamp.svg",
-        mediaType: "image/svg+xml",
-        license: "CC0-1.0",
-        provenance: { source: "clockgrove-fixture", method: "hand-authored", reviewStatus: "approved" },
-        generation: null,
-        dimensions: null,
-        anchors: [],
-        footprint: null,
-      },
-    ],
+    assets: [{ id: "lamp.badge" }],
     seedCommands: [
       { key: "lamp.drizzle", type: "world.weather.set", version: 2, payload: weather(2500) },
       { key: "lamp.downpour", type: "world.weather.set", version: 2, payload: weather(7500) },
@@ -207,17 +188,12 @@ export async function buildLampHallSource(options: FixtureOptions = {}): Promise
       EXPECTED_SEED_PROJECTION_HASHES[version] ??
       "0".repeat(64),
   };
-  options.edit?.({ docs, manifest, assetBytes });
+  options.edit?.({ docs, manifest });
 
   const resources: Record<string, Uint8Array> = {};
   for (const [path, value] of Object.entries(docs)) resources[path] = encodeResource(value);
   for (const field of ["archetypes", "traits", "spaces", "actors", "rules", "policies"])
     for (const item of manifest[field] as Json[]) item.sha256 = await sha256Hex(resources[item.path]!);
-  for (const item of manifest.assets as Json[]) {
-    resources[item.path] = assetBytes.current;
-    item.sha256 = await sha256Hex(assetBytes.current);
-    item.byteLength = assetBytes.current.byteLength;
-  }
   return { manifest, resources, dependencyArtifacts: [] };
 }
 

@@ -63,20 +63,6 @@
       }
     }
   },
-  "overrides": [
-    {
-      "includes": ["tests/**"],
-      "linter": {
-        "rules": {
-          "performance": {
-            // Browser journeys call Playwright's Locator.innerText(), a test-API method, to read the
-            // rendered (CSS-aware) text on purpose; the rule takes it for the DOM property.
-            "useDomNodeTextContent": "off"
-          }
-        }
-      }
-    }
-  ],
   "javascript": {
     "formatter": {
       "quoteStyle": "double",

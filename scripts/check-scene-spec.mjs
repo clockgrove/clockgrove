@@ -13,7 +13,6 @@ export const PINNED_SOURCES = [
   "packages/contracts/src/scene-arrival.ts",
   "packages/contracts/src/scene-surfaces.ts",
   "packages/contracts/src/browser-protocol.ts",
-  "packages/contracts/src/material.ts",
   "packages/contracts/src/spatial-units.ts",
   "packages/client/src/scene-stream.ts",
   "packages/client/src/world-client.ts",

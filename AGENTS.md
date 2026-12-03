@@ -17,7 +17,7 @@ This repository owns Clockgrove product/runtime truth. Resolve product/runtime a
 - `packages/testkit`: no contract document.
 - `packages/world-pack-sdk`: [source and compatibility](packages/world-pack-sdk/docs/source-and-compatibility.md), [collections](packages/world-pack-sdk/docs/collections.md), [migrations](packages/world-pack-sdk/docs/migrations.md), [hashing and output](packages/world-pack-sdk/docs/hashing-and-output.md), [refusal codes](packages/world-pack-sdk/docs/refusal-codes.md), [fixtures](packages/world-pack-sdk/docs/fixtures.md).
 - `apps/runtime`: [README](apps/runtime/README.md), [runtime runbook](docs/runbooks/runtime.md).
-- World inputs: [theme and presentation](docs/protocols/world-presentation.md).
+- World inputs: [world inputs and asset ids](docs/protocols/world-presentation.md).
 - Timelines and forks: [timeline kinds, the fork contract and its manifest](docs/protocols/timelines.md).
 - Usage and commerce hooks: [usage events](docs/protocols/usage.md).
 - Source ingestion: [context ingestion](docs/protocols/context-ingestion.md).

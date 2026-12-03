@@ -134,13 +134,12 @@ describe("seedGenesis", () => {
     const raised = cliPorts({ WORLD_PACK_LIMITS: '{"resources":2048}' }).ports;
     expect(raised.packLimits).toEqual({ resources: 2048 });
     const source = await buildLampHallSource({
-      edit: ({ manifest }) => {
-        for (let n = 0; n < 1100; n++)
-          manifest.assets.push({
-            ...manifest.assets[0],
-            id: `lamp.a${n}`,
-            path: `assets/a${n}.svg`,
-          });
+      edit: ({ docs, manifest }) => {
+        for (let n = 0; n < 1100; n++) {
+          const path = `traits/t${n}.json`;
+          docs[path] = { id: `lamp.t${n}`, version: 1, traits: [], components: {} };
+          manifest.traits.push({ id: `lamp.t${n}`, version: 1, path });
+        }
       },
     });
     const built = await buildWorldPack(source, createSimulatorPackPorts(raised));

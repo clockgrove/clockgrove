@@ -1107,7 +1107,7 @@ export interface RuntimeEnvironment {
   readonly METRICS?: AnalyticsEngineDataset;
   /** `resources.buckets.artifacts` of the environment; without it, spilling artifacts fail closed. */
   readonly ARTIFACTS_BUCKET?: R2BucketBinding;
-  /** `resources.buckets.assets`: content-addressed reviewed assets; the asset pipeline uploads to it and the runtime never writes it. */
+  /** `resources.buckets.assets`: deployment owns what it holds; the runtime never writes it. */
   readonly ASSETS_BUCKET?: R2BucketBinding;
   /**
    * The versioned KEK secret `WebCryptoKeyring` reads. Conversations are stored only under it:

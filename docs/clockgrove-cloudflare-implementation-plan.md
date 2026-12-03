@@ -2913,7 +2913,7 @@ Dynamic lights, weather intensity and grading keys must arrive through scene pro
 never be inferred from artwork. Renderers consume supported channels and retain albedo fallback,
 the text path and reduced-motion behaviour.
 
-The [material source and style-policy contracts](protocols/shared-contracts.md#lit-material-source-declarations)
+The [material source and style-policy contracts](protocols/shared-contracts.md#asset-ids), since removed from the engine (issue 665),
 connect world-supplied sources to owning asset roles and frame metadata. Image acceptance checks
 coverage, ranges and temporal stability before aligned channel/rendition packing. Packed output
 includes deterministic KTX2 (Basis Universal UASTC) textures and PNG fallbacks. Scene delivery exposes every channel;

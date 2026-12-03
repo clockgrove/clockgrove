@@ -9,7 +9,6 @@ import { decodeOpaqueId, type ObjectId } from "./ids.js";
 import { PRIVACY_CATEGORIES, type PrivacyCategory } from "./privacy.js";
 import {
   decodeSceneConnectionMetadata,
-  SCENE_ASSET_MANIFEST_VERSION,
   SCENE_PROTOCOL_VERSION,
   SceneCompatibilityError,
   type SceneConnectionMetadata,
@@ -138,7 +137,6 @@ export interface SceneResumeControl {
   readonly protocolVersion: typeof SCENE_PROTOCOL_VERSION;
   readonly type: "resume";
   readonly lastAppliedRevision: bigint | null;
-  readonly assetManifestVersion: typeof SCENE_ASSET_MANIFEST_VERSION;
 }
 
 export interface SceneAcknowledgementControl {
@@ -151,7 +149,6 @@ export interface SceneAcknowledgementControl {
 export type SceneRecoveryReason =
   | "snapshot_required"
   | "revision_unavailable"
-  | "asset_manifest_changed"
   | "backpressure"
   | "runtime_restarted";
 export type SceneDisconnectReason =
@@ -193,20 +190,7 @@ export function decodeSceneConnectionControl(
   const protocolVersion = SCENE_PROTOCOL_VERSION;
   switch (v.type) {
     case "resume":
-      exactKeys(
-        v,
-        ["protocolVersion", "type", "lastAppliedRevision", "assetManifestVersion"],
-        [],
-        path,
-      );
-      if (v.assetManifestVersion !== SCENE_ASSET_MANIFEST_VERSION) {
-        throw new SceneCompatibilityError(
-          "unsupported_asset_manifest_version",
-          v.assetManifestVersion,
-          SCENE_ASSET_MANIFEST_VERSION,
-          `${path}.assetManifestVersion`,
-        );
-      }
+      exactKeys(v, ["protocolVersion", "type", "lastAppliedRevision"], [], path);
       return {
         protocolVersion,
         type: v.type,
@@ -214,7 +198,6 @@ export function decodeSceneConnectionControl(
           v.lastAppliedRevision === null
             ? null
             : unsignedDecimal(v.lastAppliedRevision, `${path}.lastAppliedRevision`),
-        assetManifestVersion: SCENE_ASSET_MANIFEST_VERSION,
       };
     case "ack":
       exactKeys(v, ["protocolVersion", "type", "revision", "connectionVersion"], [], path);
@@ -231,13 +214,7 @@ export function decodeSceneConnectionControl(
         type: v.type,
         reason: literal(
           v.reason,
-          [
-            "snapshot_required",
-            "revision_unavailable",
-            "asset_manifest_changed",
-            "backpressure",
-            "runtime_restarted",
-          ],
+          ["snapshot_required", "revision_unavailable", "backpressure", "runtime_restarted"],
           `${path}.reason`,
         ),
       };

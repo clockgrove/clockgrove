@@ -9,9 +9,8 @@ import {
   type TraitDefinition,
   type WorldBehaviorPolicy,
 } from "@clockgrove/domain";
-import parseSpdx from "spdx-expression-parse";
 import { fail } from "../errors.js";
-import { resolveWorldPackLimits, type WorldPackLimits } from "../limits.js";
+import { resolveWorldPackLimits } from "../limits.js";
 import { decodeResource } from "../manifest/encoding.js";
 import {
   ACTOR_COMMAND_POLICY_TYPE,
@@ -70,8 +69,6 @@ import {
 const MAX_SIM_TIME = (1n << 63n) - 1n;
 const WALL_EPOCH =
   /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}Z$/u;
-const MEDIA_TYPE = /^[a-z]+\/[a-z0-9.+-]+$/u;
-const REVIEW_STATUS = ["approved", "pending", "rejected"];
 
 const MANIFEST_FIELDS = [
   "schemaVersion",
@@ -139,124 +136,12 @@ function artifactRef(value: unknown, path: string): WorldPackArtifactRef {
   };
 }
 
-const NEW_ASSET_FIELDS = ["generation", "dimensions", "anchors", "footprint"];
-const MAX_DIMENSION = 16384;
-const MAX_FOOTPRINT = 256;
-
-function checkSpdx(node: parseSpdx.Info, path: string): void {
-  if ("left" in node) {
-    checkSpdx(node.left, path);
-    checkSpdx(node.right, path);
-  } else if (/^(?:LicenseRef|DocumentRef)-/u.test(node.license))
-    fail("INVALID_LICENSE", path, "expected a listed SPDX identifier, not a custom reference");
-}
-
-/** An asset licence is an SPDX identifier or expression whose every identifier is on the SPDX list. */
-function checkLicense(license: string, path: string): void {
-  let node: parseSpdx.Info;
-  try {
-    node = parseSpdx(license);
-  } catch {
-    return fail("INVALID_LICENSE", path, "expected an SPDX licence identifier or expression");
-  }
-  checkSpdx(node, path);
-}
-
-function boundedInteger(value: unknown, path: string, min: number, max: number): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max)
-    return fail("INVALID_ASSET", path, `expected an integer from ${min} to ${max}`);
-  return value;
-}
-
-/** Schema-2 asset metadata: generation provenance, dimensions, anchors and footprint. */
-function assetMetadata(
-  full: Rec,
-  loc: string,
-  limits: WorldPackLimits,
-): Pick<AssetEntry, "generation" | "dimensions" | "anchors" | "footprint"> {
-  let generation: AssetEntry["generation"] = null;
-  if (full.generation !== null) {
-    const path = `${loc}.generation`;
-    const record = exact(
-      full.generation,
-      ["provider", "model", "parametersSha256"],
-      [],
-      path,
-      "INVALID_PROVENANCE",
-    );
-    const parametersSha256 = record.parametersSha256;
-    if (typeof parametersSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(parametersSha256))
-      fail(
-        "INVALID_PROVENANCE",
-        `${path}.parametersSha256`,
-        "expected lowercase hexadecimal SHA-256",
-      );
-    generation = {
-      provider: text(record.provider, `${path}.provider`, "INVALID_PROVENANCE"),
-      model: text(record.model, `${path}.model`, "INVALID_PROVENANCE"),
-      parametersSha256: parametersSha256 as string,
-    };
-  }
-
-  let dimensions: AssetEntry["dimensions"] = null;
-  if (full.dimensions !== null) {
-    const path = `${loc}.dimensions`;
-    const record = exact(full.dimensions, ["width", "height"], [], path, "INVALID_ASSET");
-    dimensions = {
-      width: boundedInteger(record.width, `${path}.width`, 1, MAX_DIMENSION),
-      height: boundedInteger(record.height, `${path}.height`, 1, MAX_DIMENSION),
-    };
-  }
-
-  const anchorsPath = `${loc}.anchors`;
-  if (!Array.isArray(full.anchors)) fail("INVALID_ASSET", anchorsPath, "expected an anchor list");
-  const rawAnchors = full.anchors as unknown[];
-  if (rawAnchors.length > limits.anchors) fail("LIMIT_EXCEEDED", anchorsPath, "too many anchors");
-  if (rawAnchors.length > 0 && dimensions === null)
-    fail("INVALID_ASSET", anchorsPath, "anchors require dimensions");
-  const anchorNames = new Set<string>();
-  const anchors = rawAnchors.map((raw, index) => {
-    const path = `${anchorsPath}[${index}]`;
-    const record = exact(raw, ["name", "x", "y"], [], path, "INVALID_ASSET");
-    const name = text(record.name, `${path}.name`, "INVALID_ASSET");
-    if (anchorNames.has(name)) fail("DUPLICATE_IDENTITY", `${path}.name`, "duplicate anchor name");
-    anchorNames.add(name);
-    return {
-      name,
-      x: boundedInteger(record.x, `${path}.x`, 0, dimensions!.width),
-      y: boundedInteger(record.y, `${path}.y`, 0, dimensions!.height),
-    };
-  });
-
-  let footprint: AssetEntry["footprint"] = null;
-  if (full.footprint !== null) {
-    const path = `${loc}.footprint`;
-    const record = exact(full.footprint, ["width", "depth"], [], path, "INVALID_ASSET");
-    footprint = {
-      width: boundedInteger(record.width, `${path}.width`, 1, MAX_FOOTPRINT),
-      depth: boundedInteger(record.depth, `${path}.depth`, 1, MAX_FOOTPRINT),
-    };
-  }
-  return { generation, dimensions, anchors, footprint };
-}
-
-function parseRefs(
-  manifest: Rec,
-  field: string,
-  withAsset: boolean,
-  paths: Set<string>,
-  limits: WorldPackLimits,
-): Located<ResourceEntry & Partial<AssetEntry>>[] {
-  const result: Located<ResourceEntry & Partial<AssetEntry>>[] = [];
+function parseRefs(manifest: Rec, field: string, paths: Set<string>): Located<ResourceEntry>[] {
+  const result: Located<ResourceEntry>[] = [];
   const identities = new Set<string>();
   array(manifest[field], `manifest.${field}`).forEach((raw, index) => {
     const loc = `manifest.${field}[${index}]`;
-    const record = exact(
-      raw,
-      ["id", "version", "path", "sha256"],
-      withAsset ? ["mediaType", "byteLength", "license", "provenance", ...NEW_ASSET_FIELDS] : [],
-      loc,
-    );
+    const record = exact(raw, ["id", "version", "path", "sha256"], [], loc);
     const id = identity(record.id, `${loc}.id`);
     const version = positiveVersion(record.version, `${loc}.version`);
     if (identities.has(`${id}@${version}`))
@@ -266,58 +151,21 @@ function parseRefs(
     const sha256 = hash(record.sha256, `${loc}.sha256`);
     if (paths.has(path)) fail("DUPLICATE_IDENTITY", `${loc}.path`, "resource path used twice");
     paths.add(path);
-    const entry: ResourceEntry & Partial<AssetEntry> = { id, version, path, sha256 };
-    if (withAsset) {
-      const full = exact(
-        raw,
-        [
-          "id",
-          "version",
-          "path",
-          "sha256",
-          "mediaType",
-          "byteLength",
-          "license",
-          "provenance",
-          ...NEW_ASSET_FIELDS,
-        ],
-        [],
-        loc,
-      );
-      const mediaType = text(full.mediaType, `${loc}.mediaType`, "INVALID_ASSET");
-      if (!MEDIA_TYPE.test(mediaType)) fail("INVALID_ASSET", `${loc}.mediaType`, "bad media type");
-      const byteLength = nonNegativeInteger(full.byteLength, `${loc}.byteLength`, "INVALID_ASSET");
-      const license = text(full.license, `${loc}.license`, "INVALID_LICENSE");
-      checkLicense(license, `${loc}.license`);
-      const source = exact(
-        full.provenance,
-        ["source", "method", "reviewStatus"],
-        [],
-        `${loc}.provenance`,
-        "INVALID_PROVENANCE",
-      );
-      const reviewStatus = text(
-        source.reviewStatus,
-        `${loc}.provenance.reviewStatus`,
-        "INVALID_PROVENANCE",
-      );
-      if (!REVIEW_STATUS.includes(reviewStatus))
-        fail("INVALID_PROVENANCE", `${loc}.provenance.reviewStatus`, "unknown review status");
-      Object.assign(entry, {
-        mediaType,
-        byteLength,
-        license,
-        provenance: {
-          source: text(source.source, `${loc}.provenance.source`, "INVALID_PROVENANCE"),
-          method: text(source.method, `${loc}.provenance.method`, "INVALID_PROVENANCE"),
-          reviewStatus,
-        },
-        ...assetMetadata(full, loc, limits),
-      });
-    }
-    result.push({ entry, loc });
+    result.push({ entry: { id, version, path, sha256 }, loc });
   });
   return result;
+}
+
+/** An asset is named by its identity alone; the client owns everything else about it. */
+function parseAssets(manifest: Rec): AssetEntry[] {
+  const ids = new Set<string>();
+  return array(manifest.assets, "manifest.assets").map((raw, index) => {
+    const loc = `manifest.assets[${index}]`;
+    const id = identity(exact(raw, ["id"], [], loc).id, `${loc}.id`);
+    if (ids.has(id)) fail("DUPLICATE_IDENTITY", loc, "duplicate asset identity");
+    ids.add(id);
+    return { id };
+  });
 }
 
 function parseRandomStreams(manifest: Rec): RandomStreamEntry[] {
@@ -696,13 +544,6 @@ export async function validateWorldPackSource(
   const original = exact(top.manifest, MANIFEST_FIELDS, [], "manifest");
   if (original.schemaVersion !== 1 && original.schemaVersion !== WORLD_PACK_SCHEMA_VERSION)
     fail("UNSUPPORTED_SCHEMA_VERSION", "manifest.schemaVersion", "only schema versions 1 and 2");
-  if (original.schemaVersion === 1 && Array.isArray(original.assets))
-    original.assets.forEach((asset: unknown, index: number) => {
-      if (!isRecord(asset)) return;
-      for (const key of NEW_ASSET_FIELDS)
-        if (Object.hasOwn(asset, key))
-          fail("UNKNOWN_FIELD", `manifest.assets[${index}].${key}`, "unknown field in schema 1");
-    });
   const manifest = upcastWorldPackManifest(original);
   const id = identity(manifest.id, "manifest.id");
   const version = text(manifest.version, "manifest.version", "INVALID_VERSION");
@@ -780,15 +621,15 @@ export async function validateWorldPackSource(
   const seedCommands = parseSeedCommands(manifest.seedCommands, catalog, ports, limits);
 
   const claimed = new Set<string>();
-  const archetypes = parseRefs(manifest, "archetypes", false, claimed, limits);
-  const traits = parseRefs(manifest, "traits", false, claimed, limits);
-  const spaces = parseRefs(manifest, "spaces", false, claimed, limits);
-  const rules = parseRefs(manifest, "rules", false, claimed, limits);
-  const actors = parseRefs(manifest, "actors", false, claimed, limits);
-  const policies = parseRefs(manifest, "policies", false, claimed, limits);
-  const cognitive = parseRefs(manifest, "cognitiveSeeds", false, claimed, limits);
-  const assets = parseRefs(manifest, "assets", true, claimed, limits) as Located<AssetEntry>[];
-  const migrationRefs = parseRefs(manifest, "migrations", false, claimed, limits);
+  const archetypes = parseRefs(manifest, "archetypes", claimed);
+  const traits = parseRefs(manifest, "traits", claimed);
+  const spaces = parseRefs(manifest, "spaces", claimed);
+  const rules = parseRefs(manifest, "rules", claimed);
+  const actors = parseRefs(manifest, "actors", claimed);
+  const policies = parseRefs(manifest, "policies", claimed);
+  const cognitive = parseRefs(manifest, "cognitiveSeeds", claimed);
+  const assets = parseAssets(manifest);
+  const migrationRefs = parseRefs(manifest, "migrations", claimed);
   const randomStreams = parseRandomStreams(manifest);
   const expected = hash(manifest.expectedSeedProjectionHash, "manifest.expectedSeedProjectionHash");
 
@@ -801,7 +642,6 @@ export async function validateWorldPackSource(
     ...actors,
     ...policies,
     ...cognitive,
-    ...assets,
     ...migrationRefs,
   ]) {
     const bytes = resources.get(entry.path);
@@ -812,12 +652,6 @@ export async function validateWorldPackSource(
         "HASH_MISMATCH",
         `${loc}.sha256`,
         `declared hash differs from the supplied bytes: expected ${entry.sha256}, actual ${actual}`,
-      );
-    if ("byteLength" in entry && entry.byteLength !== bytes.byteLength)
-      fail(
-        "ASSET_LENGTH_MISMATCH",
-        `${loc}.byteLength`,
-        `declared length differs: expected ${entry.byteLength}, actual ${bytes.byteLength}`,
       );
     bytesOf.set(entry.path, bytes);
   }
@@ -1141,7 +975,7 @@ export async function validateWorldPackSource(
     actors: entries(actors),
     policies: entries(policies),
     cognitiveSeeds: entries(cognitive),
-    assets: assets.map(({ entry }) => ({ ...entry })).sort(byIdentity),
+    assets: assets.sort((left, right) => compareText(left.id, right.id)),
     randomStreams,
     expectedSeedProjectionHash: expected,
     clockPolicy,

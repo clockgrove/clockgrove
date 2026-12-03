@@ -166,7 +166,6 @@ async function build(edit: (context: Context) => void = () => undefined) {
     },
     "policies/behavior.json": behavior(),
   };
-  const svg = new TextEncoder().encode("<svg/>");
   const randomStreams = [
     {
       name: "weather",
@@ -196,26 +195,7 @@ async function build(edit: (context: Context) => void = () => undefined) {
     ],
     cognitiveSeeds: [],
     randomStreams,
-    assets: [
-      {
-        id: "unit.badge",
-        version: 1,
-        path: "assets/badge.svg",
-        sha256: await ports.sha256(svg),
-        mediaType: "image/svg+xml",
-        byteLength: svg.byteLength,
-        license: "CC0-1.0",
-        provenance: {
-          source: "unit",
-          method: "hand-authored",
-          reviewStatus: "approved",
-        },
-        generation: null,
-        dimensions: { width: 64, height: 32 },
-        anchors: [],
-        footprint: null,
-      },
-    ],
+    assets: [{ id: "unit.badge" }],
     seedCommands: seeds(),
     migrations: [],
     expectedSeedProjectionHash: await ports.sha256(ports.canonicalBytes(randomStreams)),
@@ -223,7 +203,6 @@ async function build(edit: (context: Context) => void = () => undefined) {
   edit({ docs, manifest });
   const resources: Record<string, Uint8Array> = {};
   for (const [path, value] of Object.entries(docs)) resources[path] = encodeResource(value);
-  resources["assets/badge.svg"] = svg;
   for (const field of ["archetypes", "traits", "spaces", "actors", "rules", "policies"] as const)
     for (const item of manifest[field] as Json[])
       item.sha256 = await ports.sha256(resources[item.path]!);
@@ -372,13 +351,6 @@ const cases: Case[] = [
     },
   ],
 
-  ...["Proprietary", "CC-BY-NC", "LicenseRef-Mine"].map(
-    (license): Case => [
-      "INVALID_LICENSE",
-      "manifest.assets[0].license",
-      ({ manifest }) => (manifest.assets[0].license = license),
-    ],
-  ),
   [
     "UNSUPPORTED_SCHEMA_VERSION",
     "manifest.schemaVersion",
@@ -582,20 +554,18 @@ const cases: Case[] = [
     "manifest.actors[0].placement.coordinates",
     (c) => (actor(c).placement.coordinates = [2001n, 20n]),
   ],
+  ...["version", "path", "sha256", "mediaType", "license", "anchors"].map(
+    (field): Case => [
+      "UNKNOWN_FIELD",
+      `manifest.assets[0].${field}`,
+      ({ manifest }) => (manifest.assets[0][field] = field === "version" ? 1 : "x"),
+    ],
+  ),
+  ["INVALID_IDENTITY", "manifest.assets[0].id", ({ manifest }) => (manifest.assets[0].id = "x")],
   [
-    "INVALID_ASSET",
-    "manifest.assets[0].anchors[0].x",
-    ({ manifest }) => (manifest.assets[0].anchors = [{ name: "a", x: 65, y: 0 }]),
-  ],
-  [
-    "INVALID_PROVENANCE",
-    "manifest.assets[0].generation.parametersSha256",
-    ({ manifest }) =>
-      (manifest.assets[0].generation = {
-        provider: "p",
-        model: "m",
-        parametersSha256: "A".repeat(64),
-      }),
+    "DUPLICATE_IDENTITY",
+    "manifest.assets[1]",
+    ({ manifest }) => manifest.assets.push({ id: "unit.badge" }),
   ],
 ];
 
@@ -642,15 +612,15 @@ describe("world pack refusals", () => {
 
   it("states the declared and actual hash of a tampered resource", async () => {
     const source = await build();
-    const bytes = source.resources["assets/badge.svg"]!.slice();
+    const bytes = source.resources["traits/needs.json"]!.slice();
     bytes[1] = 0x58;
-    source.resources["assets/badge.svg"] = bytes;
-    const declared = (source.manifest.assets as Json[])[0]!.sha256;
+    source.resources["traits/needs.json"] = bytes;
+    const declared = (source.manifest.traits as Json[])[0]!.sha256;
     expect(await buildWorldPack(source, ports)).toEqual({
       ok: false,
       error: {
         code: "HASH_MISMATCH",
-        path: "manifest.assets[0].sha256",
+        path: "manifest.traits[0].sha256",
         message: `declared hash differs from the supplied bytes: expected ${declared}, actual ${await ports.sha256(bytes)}`,
       },
     });
@@ -682,11 +652,7 @@ describe("world pack refusals", () => {
   });
 });
 
-describe("licences and pack size", () => {
-  it.each(["MIT OR Apache-2.0", "(MIT AND CC-BY-4.0)"])("accepts %s", async (license) => {
-    await built(({ manifest }) => (manifest.assets[0].license = license));
-  });
-
+describe("pack size", () => {
   async function richPack(actors: number, assets: number) {
     const source = await build(({ docs, manifest }) => {
       for (let n = 0; n < actors; n++) {
@@ -697,15 +663,8 @@ describe("licences and pack size", () => {
         };
         manifest.actors.push({ id: `unit.actor${n}`, version: 1, path });
       }
-      for (let n = 0; n < assets; n++)
-        manifest.assets.push({
-          ...manifest.assets[0],
-          id: `unit.a${n}`,
-          path: `assets/a${n}.svg`,
-        });
+      for (let n = 0; n < assets; n++) manifest.assets.push({ id: `unit.a${n}` });
     });
-    for (let n = 0; n < assets; n++)
-      source.resources[`assets/a${n}.svg`] = source.resources["assets/badge.svg"]!;
     return source;
   }
 
@@ -720,7 +679,7 @@ describe("licences and pack size", () => {
   });
 
   it("admits a pack beyond the default only when the owner raises the limit", async () => {
-    const source = await richPack(1, 1100);
+    const source = await richPack(1100, 0);
     expect(await buildWorldPack(source, ports)).toEqual(
       refusal("LIMIT_EXCEEDED", "source.resources"),
     );
@@ -736,7 +695,7 @@ describe("artifact identity", () => {
       (c) => (doc(c, "rules/chime.json").budget.maxFanout = 3),
       ({ manifest }) => (manifest.capabilities[0].kind = "influence"),
       ({ manifest }) => manifest.seedCommands.reverse(),
-      ({ manifest }) => (manifest.assets[0].dimensions = { width: 64, height: 33 }),
+      ({ manifest }) => (manifest.assets[0].id = "unit.banner"),
     ];
     for (const edit of edits) expect((await built(edit)).artifact.contentHash).not.toBe(base);
   });

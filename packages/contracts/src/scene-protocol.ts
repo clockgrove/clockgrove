@@ -42,7 +42,6 @@ export const SCENE_PROTOCOL_VERSION = 1;
  */
 export const SCENE_PROJECTION_VERSION = 2;
 export const SCENE_PRIOR_PROJECTION_VERSION = 1;
-export const SCENE_ASSET_MANIFEST_VERSION = 3;
 export const SCENE_CLIENT_VERSION = 1;
 export type SceneLane = "projection" | "transient" | "operator";
 export interface SceneEnvelope<T> extends BrowserScope {
@@ -59,15 +58,12 @@ export interface SceneCompatibility {
   readonly projectionVersion:
     | typeof SCENE_PRIOR_PROJECTION_VERSION
     | typeof SCENE_PROJECTION_VERSION;
-  readonly assetManifestVersion: typeof SCENE_ASSET_MANIFEST_VERSION;
   readonly clientVersion: 1;
 }
 export type SceneCompatibilityCode =
   | "unsupported_protocol_version"
   | "unsupported_projection_version"
-  | "unsupported_asset_manifest_version"
-  | "unsupported_client_version"
-  | "unsupported_material_version";
+  | "unsupported_client_version";
 export class SceneCompatibilityError extends ContractDecodeError {
   constructor(
     readonly code: SceneCompatibilityCode,
@@ -101,13 +97,6 @@ export function decodeSceneCompatibility(
       SCENE_PROJECTION_VERSION,
       `${path}.projectionVersion`,
     );
-  if ("assetManifestVersion" in v && v.assetManifestVersion !== SCENE_ASSET_MANIFEST_VERSION)
-    throw new SceneCompatibilityError(
-      "unsupported_asset_manifest_version",
-      v.assetManifestVersion,
-      SCENE_ASSET_MANIFEST_VERSION,
-      `${path}.assetManifestVersion`,
-    );
   if ("clientVersion" in v && v.clientVersion !== SCENE_CLIENT_VERSION)
     throw new SceneCompatibilityError(
       "unsupported_client_version",
@@ -115,10 +104,9 @@ export function decodeSceneCompatibility(
       SCENE_CLIENT_VERSION,
       `${path}.clientVersion`,
     );
-  exactKeys(v, ["projectionVersion", "assetManifestVersion", "clientVersion"], [], path);
+  exactKeys(v, ["projectionVersion", "clientVersion"], [], path);
   return {
     projectionVersion: v.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION ? 1 : 2,
-    assetManifestVersion: SCENE_ASSET_MANIFEST_VERSION,
     clientVersion: 1,
   };
 }
@@ -806,109 +794,4 @@ export function decodeOperatorSceneMessage(value: unknown): OperatorSceneMessage
 }
 export function encodeOperatorSceneMessage(value: OperatorSceneMessage): string {
   return JSON.stringify(decodeOperatorSceneMessage(value), decimalBigints);
-}
-export interface SceneAssetProvenance {
-  readonly source: string;
-  readonly creator: string;
-  readonly tool?: string;
-  readonly license: string;
-  readonly generated?: { readonly prompt: string; readonly references: readonly string[] };
-}
-export interface SceneAsset {
-  readonly assetId: string;
-  readonly provenance: SceneAssetProvenance;
-  readonly reviewStatus: "pending" | "approved" | "rejected";
-  readonly semanticEntityId?: ObjectId;
-  readonly semanticArchetypeId: string;
-  readonly animationFamily: string;
-  readonly anchor: readonly string[];
-  readonly footprint: readonly string[];
-  readonly bounds: readonly string[];
-  readonly palette?: readonly string[];
-  readonly contentHash: string;
-  readonly accessibilityLabel: string;
-}
-export interface SceneAssetManifest {
-  readonly version: typeof SCENE_ASSET_MANIFEST_VERSION;
-  readonly contentHash: string;
-  readonly assets: readonly SceneAsset[];
-}
-export function decodeSceneAsset(value: unknown, path = "asset"): SceneAsset {
-  const v = record(value, path);
-  exactKeys(
-    v,
-    [
-      "assetId",
-      "provenance",
-      "reviewStatus",
-      "semanticArchetypeId",
-      "animationFamily",
-      "anchor",
-      "footprint",
-      "bounds",
-      "contentHash",
-      "accessibilityLabel",
-    ],
-    ["semanticEntityId", "palette"],
-    path,
-  );
-  const p = record(v.provenance, `${path}.provenance`);
-  exactKeys(p, ["source", "creator", "license"], ["tool", "generated"], `${path}.provenance`);
-  let generated: SceneAssetProvenance["generated"];
-  if (p.generated !== undefined) {
-    const g = record(p.generated, `${path}.provenance.generated`);
-    exactKeys(g, ["prompt", "references"], [], `${path}.provenance.generated`);
-    generated = {
-      prompt: string(g.prompt, `${path}.provenance.generated.prompt`),
-      references: array(g.references, `${path}.provenance.generated.references`, string),
-    };
-  }
-  return {
-    assetId: string(v.assetId, `${path}.assetId`),
-    provenance: {
-      source: string(p.source, `${path}.provenance.source`),
-      creator: string(p.creator, `${path}.provenance.creator`),
-      license: string(p.license, `${path}.provenance.license`),
-      ...(p.tool === undefined ? {} : { tool: string(p.tool, `${path}.provenance.tool`) }),
-      ...(generated === undefined ? {} : { generated }),
-    },
-    reviewStatus: literal(
-      v.reviewStatus,
-      ["pending", "approved", "rejected"],
-      `${path}.reviewStatus`,
-    ),
-    ...(v.semanticEntityId === undefined
-      ? {}
-      : {
-          semanticEntityId: decodeOpaqueId(
-            v.semanticEntityId,
-            "ObjectId",
-            `${path}.semanticEntityId`,
-          ),
-        }),
-    semanticArchetypeId: string(v.semanticArchetypeId, `${path}.semanticArchetypeId`),
-    animationFamily: string(v.animationFamily, `${path}.animationFamily`),
-    anchor: array(v.anchor, `${path}.anchor`, string),
-    footprint: array(v.footprint, `${path}.footprint`, string),
-    bounds: array(v.bounds, `${path}.bounds`, string),
-    ...(v.palette === undefined ? {} : { palette: array(v.palette, `${path}.palette`, string) }),
-    contentHash: string(v.contentHash, `${path}.contentHash`),
-    accessibilityLabel: string(v.accessibilityLabel, `${path}.accessibilityLabel`),
-  };
-}
-export function decodeSceneAssetManifest(value: unknown, path = "manifest"): SceneAssetManifest {
-  const v = record(value, path);
-  if ("version" in v && v.version !== SCENE_ASSET_MANIFEST_VERSION)
-    throw new SceneCompatibilityError(
-      "unsupported_asset_manifest_version",
-      v.version,
-      SCENE_ASSET_MANIFEST_VERSION,
-      `${path}.version`,
-    );
-  exactKeys(v, ["version", "contentHash", "assets"], [], path);
-  return {
-    version: SCENE_ASSET_MANIFEST_VERSION,
-    contentHash: string(v.contentHash, `${path}.contentHash`),
-    assets: array(v.assets, `${path}.assets`, decodeSceneAsset),
-  };
 }
