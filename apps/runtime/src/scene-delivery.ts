@@ -29,7 +29,7 @@ import { SurfaceDecalBudgetRefusedError } from "./scene-presentation.js";
  * `unacknowledged` is one existing four-command owner activation's worth of outstanding frames
  * (`OWNER_ACTIVATION_BUDGET` in owner-activation.ts).
  * `stalledMs` is a decision: 30 s, the client's own wait for progress on an outstanding request
- * (`SCENE_RECOVERY.requestTimeoutMs` in apps/web/src/projection.ts, the owner mailbox's
+ * (`SCENE_RECOVERY.requestTimeoutMs` in packages/client/src/scene-stream.ts, the owner mailbox's
  * `SPACE_MAILBOX_BOUNDS.requestDeadlineMs`), so a client is dropped only after it has made no
  * progress for as long as it would itself wait. A burst of commits never counts, only silence.
  * Each connection retains one replaceable projection; the PostgreSQL reader bounds history separately.

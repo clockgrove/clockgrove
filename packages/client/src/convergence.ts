@@ -4,8 +4,7 @@ import {
   type ObserverSceneMessage,
   type SceneProjection,
 } from "@clockgrove/contracts";
-import { sameSceneScope as sameScope } from "./scene-projection.js";
-import { applyScenePatch } from "./world-scene-adapter.js";
+import { applyScenePatch, sameSceneScope as sameScope } from "./scene-patch.js";
 
 export interface RecoveryBudget {
   readonly maxBufferedPatches: number;

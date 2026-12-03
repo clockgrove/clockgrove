@@ -1,3 +1,4 @@
+import { emptyScene, type SceneStateProjection, sameSceneScope } from "@clockgrove/client";
 import type {
   BrowserScope,
   ClientViewTrace,
@@ -19,7 +20,6 @@ import { type QueryKey, type QueryState, skipToken, useQuery } from "@tanstack/r
 import { useSyncExternalStore } from "react";
 import { ApiRefusal } from "./api.js";
 import type { SceneSession } from "./scene-api.js";
-import { emptyScene, type SceneStateProjection, sameSceneScope } from "./scene-projection.js";
 
 export const sceneProjectionKey = ["living-scene", "projection"] as const;
 // Keys describe public identity and intent only. Credential strings cannot occupy an ID slot.

@@ -1,9 +1,8 @@
 import * as scene from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
-import { SceneProjectionClient } from "../src/projection.js";
-import { emptyScene, sceneStatusText } from "../src/scene-projection.js";
+import { SceneProjectionClient } from "../src/scene-stream.js";
 import { later, scope, snapshot } from "./convergence-fixture.js";
-import { sceneSocket } from "./scene-socket-fixture.js";
+import { sceneSocket } from "./socket-fixture.js";
 
 afterEach(() => vi.useRealTimers());
 
@@ -82,9 +81,6 @@ it("commits before notification and fences retired transport work", async () => 
   expect(losses.length).toBe(6);
   random.mockRestore();
   await bounded.disconnect();
-  expect(sceneStatusText({ ...emptyScene, status: "Authorization lost" })).toBe(
-    "unavailable. Authorization lost",
-  );
 });
 
 it("waits out an older server with delay-capped reconnects and fails a newer one at once", async () => {

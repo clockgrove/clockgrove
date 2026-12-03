@@ -14,7 +14,7 @@ const fixture = (name: string): unknown =>
   JSON.parse(
     readFileSync(
       new URL(
-        `../../../packages/contracts/test/fixtures/realtime-projection/${name}.golden.json`,
+        `../../contracts/test/fixtures/realtime-projection/${name}.golden.json`,
         import.meta.url,
       ),
       "utf8",

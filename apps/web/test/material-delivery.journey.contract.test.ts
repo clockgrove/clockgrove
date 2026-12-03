@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { applyScenePatch } from "@clockgrove/client";
 import {
   decodeSceneMaterialDelivery,
   decodeScenePatch,
@@ -6,13 +7,12 @@ import {
   type SceneMaterialDelivery,
 } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { snapshot } from "../../../packages/client/test/convergence-fixture.js";
 import {
-  applyScenePatch,
   MATERIAL_DELIVERY_BUDGET,
   materialPageCost,
   selectMaterialRendition,
 } from "../src/world-scene-adapter.js";
-import { snapshot } from "./convergence-fixture.js";
 import { Headless3DAdapter } from "./headless-3d-adapter.js";
 
 it("delivers every channel to an adapter while an albedo-only client selects density within budgets", () => {

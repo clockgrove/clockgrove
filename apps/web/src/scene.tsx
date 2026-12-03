@@ -1,3 +1,4 @@
+import { sameSceneScope, sceneSocket } from "@clockgrove/client";
 import type { ClientViewTrace, LivingScene, SceneProjection, SpaceId } from "@clockgrove/contracts";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { BrowserAuthenticationPort } from "./api.js";
@@ -11,7 +12,7 @@ import { PlaygroundPack, playgroundHosted } from "./playground-pack.js";
 import { ArrivalReadiness, CompatibilityRecovery } from "./recovery.js";
 import type { RendererContent } from "./renderer-content.js";
 import { SceneSession, type ViewTraceProjection } from "./scene-api.js";
-import { sameSceneScope, sceneStatusText } from "./scene-projection.js";
+import { sceneStatusText } from "./scene-projection.js";
 import {
   useDirectoryQuery,
   useSceneStateProjection,
@@ -32,7 +33,6 @@ import {
 } from "./scene-state.js";
 import { EntityRail } from "./selection.js";
 import { worldShell } from "./shell.js";
-import { browserSceneSocket } from "./socket.js";
 import {
   ANNOUNCE_INTERVAL_MS,
   LiveChanges,
@@ -300,7 +300,7 @@ export function WorldApp({
         (scope, credential) => {
           // The session opens the one scene socket only after the previous observation retired.
           useWorldBoot.getState().advance({ type: "join", scope });
-          return browserSceneSocket(scope, credential, origin);
+          return sceneSocket(scope, credential, origin);
         },
         authentication,
         (objectId) => useSceneView.getState().select(objectId),

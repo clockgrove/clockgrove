@@ -170,10 +170,10 @@ operation order and lossless values.
 
 ## Pure projection convergence
 
-`apps/web/src/convergence.ts` exports `initialConvergence(scope)` and
+`packages/client/src/convergence.ts` exports `initialConvergence(scope)` and
 `reduceProjection(state, action)`. The reducer has no React, Phaser, socket, clock or network
 dependency. It consumes the real observer contracts through `decodeObserverSceneMessage` and
-reuses `applyScenePatch`, which `projection.ts` reexports for the existing consumer. Transport
+reuses `applyScenePatch` from `packages/client/src/scene-patch.ts`. Transport
 execution remains separate: returning a recovery request neither reconnects nor sends a control.
 These functions confer no canonical mutation or authorization power.
 
@@ -550,7 +550,7 @@ receive `revision_unavailable` or a patch it cannot apply, and reconnects. The b
 `revision_unavailable` and `runtime_restarted` with a fresh connection and a resume from its applied
 revision, since only a fresh connection restarts at connection version 1. It reconnects the same
 way after a close, `recovery/backpressure` or `disconnect/stale_authority_epoch`, with jittered
-exponential backoff from 1 s over five attempts (`SCENE_RECONNECT` in `apps/web/src/projection.ts`).
+exponential backoff from 1 s over five attempts (`SCENE_RECONNECT` in `packages/client/src/scene-stream.ts`).
 A detected patch gap instead uses the pure reducer and the existing connection's resume protocol. An applied
 projection resets the count, and a sixth loss in a row is unavailable.
 
