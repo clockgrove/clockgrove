@@ -183,7 +183,7 @@ it("reports invalid_answer for an answer it cannot decode and passes a server co
     Response.json({ error: "forbidden" }, { status: 403 }),
     Response.json({ unexpected: true }),
   );
-  const access: WorldAccess = { credential: "observer", scope };
+  const access: WorldAccess = { credential: observer, scope };
   expect(await client.say(access, "a" as ObjectId, "Hello")).toEqual({
     refused: "invalid_answer",
   });
