@@ -1132,20 +1132,28 @@ fixtureIt(
             ),
           )
           .toBe("t");
+        // The pass set its deadline between the submit and now, on a clock that also moves with real
+        // time: it is due between `submittedAt` and `lockSeen`, plus `HINT_PASS_DEADLINE_MS`.
+        const lockSeen = owner.clock.now();
         const settling = settle(owner);
-        // Two seconds short of the deadline on the test's clock, the pass is still held: a pass that
-        // gave up before it would have settled within half a second (timers check every 100 ms).
-        await owner.clock.advance(HINT_PASS_DEADLINE_MS - 2_000);
+        // Not before the deadline: set to 2 s short of its earliest due time, read from the submit,
+        // so the real time already spent above does not count against the margin. Only this `set`
+        // call and the 500 ms window below spend it, leaving about 1.5 s for the set's Durable
+        // Object calls on a slow runner. A pass that gave up before the deadline would have settled
+        // within the window (timers check every 100 ms).
+        await owner.clock.set(submittedAt + HINT_PASS_DEADLINE_MS - 2_000);
         expect(
           await Promise.race([
             settling.then(() => "settled"),
             new Promise((resolve) => setTimeout(resolve, 500, "held")),
           ]),
         ).toBe("held");
-        await owner.clock.advance(2_000);
+        // Past its latest due time, the pass gives up.
+        await owner.clock.set(Math.max(owner.clock.now(), lockSeen + HINT_PASS_DEADLINE_MS));
         const passes = await settling;
         const settledAfter = owner.clock.now() - submittedAt;
-        // The pass gave up at the deadline, not before and not long after, and moved nothing.
+        // The pass gave up, not long after the deadline, and moved nothing. The lower bound holds by
+        // the clock's own advance (the "held" check above is what proves "not before").
         expect(settledAfter).toBeGreaterThanOrEqual(HINT_PASS_DEADLINE_MS);
         expect(settledAfter).toBeLessThan(45_000);
         expect(passes).toMatchObject({ started: expect.any(Number) });
