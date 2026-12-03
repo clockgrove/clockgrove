@@ -462,8 +462,12 @@ export function WorldApp({
   const viewing =
     state.projection?.hierarchy.find((place) => place.spaceId === (viewed ?? scene?.spaceId))
       ?.label ?? shown?.spaceLabel;
-  const effects =
-    state.projection && effectsText(lookScene(state.projection, worldPresentations), dayLengthMs);
+  // The look is derived once per committed projection, not on every render of the shell.
+  const projection = state.projection;
+  const effects = useMemo(
+    () => projection && effectsText(lookScene(projection, worldPresentations), dayLengthMs),
+    [projection, dayLengthMs],
+  );
   return (
     <div
       ref={shell}

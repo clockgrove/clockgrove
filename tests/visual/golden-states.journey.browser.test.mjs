@@ -173,7 +173,7 @@ const captureGoldenStates = async (backend) => {
         throw new Error(
           `Capture selection is absent from the world: ${id ?? "supply --actor and --object"}`,
         );
-    const presentation = path.join(root, "worlds", packDirectory(pack), "runtime.json");
+    const presentation = path.resolve(root, "worlds", packDirectory(pack), "runtime.json");
     if (existsSync(presentation)) process.env.CLOCKGROVE_WORLD_PRESENTATION ??= presentation;
     const server = await createServer({
       root: path.join(root, "apps/web"),
