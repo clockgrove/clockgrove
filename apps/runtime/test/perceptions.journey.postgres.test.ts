@@ -27,7 +27,7 @@ import {
   PostgreSqlWorldProvisioningStore,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import { advanceCommand, connect } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -121,7 +121,8 @@ async function worldWriter(owner: NativeWorldOwner) {
   return { scope, authorization };
 }
 
-it.skipIf(!parent)(
+// The two worlds' children each own their cluster and runtime, so they run side by side (issue 632).
+it.concurrent.skipIf(!parent)(
   "records perceptions of the fixture world",
   () =>
     runNativeWorldOwnerProcess(FILE, "fixture/reference", {
@@ -138,7 +139,7 @@ it.skipIf(!parent)(
     }),
   540_000,
 );
-it.skipIf(!parent)(
+it.concurrent.skipIf(!parent)(
   "records none in the playground world",
   () => runNativeWorldOwnerProcess(FILE, "playground", { timeoutMs: 240_000 }),
   300_000,
@@ -150,10 +151,48 @@ const FIXTURE = "fixture/reference";
 const fixtureIt = it.skipIf(childPack !== FIXTURE);
 let later: Awaited<ReturnType<typeof walk>>;
 
+/**
+ * The fixture world's tests share one runtime (issue 632), in order, each starting where the last
+ * left the world, as they did over its storage and database when each started its own.
+ */
+function sharedNativeWorldOwner() {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let started = (_owner: NativeWorldOwner) => {};
+  const owner = new Promise<NativeWorldOwner>((resolve) => {
+    started = resolve;
+  });
+  const done = withNativeWorldOwner(async (running) => {
+    started(running);
+    await released;
+  });
+  const stopped = done.then(() => {
+    throw new Error("the fixture world's runtime stopped");
+  });
+  return {
+    owner: Promise.race([owner, stopped]),
+    close: async () => {
+      release();
+      await done;
+    },
+  };
+}
+let fixtureOwner: ReturnType<typeof sharedNativeWorldOwner> | undefined;
+beforeAll(() => {
+  if (childPack === FIXTURE) fixtureOwner = sharedNativeWorldOwner();
+});
+afterAll(() => fixtureOwner?.close());
+async function withFixtureOwner(operation: (owner: NativeWorldOwner) => Promise<void>) {
+  if (fixtureOwner === undefined) throw new Error("the fixture world's runtime is not started");
+  await operation(await fixtureOwner.owner);
+}
+
 fixtureIt(
   "gives each cognitive actor in an event's audience exactly one perception of it",
   async () => {
-    await withNativeWorldOwner(async (owner) => {
+    await withFixtureOwner(async (owner) => {
       await walk(owner, "m1", "fixture.keeper", 60_000n);
       await walk(owner, "m2", "fixture.companion", 9_500n);
       await walk(owner, "m3", "fixture.keeper", 9_000n);
@@ -192,7 +231,7 @@ fixtureIt(
 fixtureIt(
   "gives an actor that comes into range no perception of what happened before",
   async () => {
-    await withNativeWorldOwner(async (owner) => {
+    await withFixtureOwner(async (owner) => {
       // While the keeper was 60000 away the companion's walk was seen by the dependent only.
       expect(await perceptions(owner, "payload->>'sourceEventId' = 'm2:event:0'")).toBe(
         "fixture.companion/event-actor/full fixture.dependent/space-contents/reduced",
@@ -222,7 +261,7 @@ fixtureIt(
 fixtureIt(
   "leaves the perceptions unchanged by a retried command and by batches delivered again or late",
   async () => {
-    await withNativeWorldOwner(async (owner) => {
+    await withFixtureOwner(async (owner) => {
       const before = await fingerprint(owner);
       expect(before).toMatch(/^57\/\w+\/44\/true\/57$/u);
       expect((await owner.submit(later)).status).toBe(200);
@@ -255,7 +294,7 @@ fixtureIt(
 fixtureIt(
   "records the perceptions of a gap once when cognition fails and recovers",
   async () => {
-    await withNativeWorldOwner(async (owner) => {
+    await withFixtureOwner(async (owner) => {
       await owner.reset();
       const fault = (on: boolean) =>
         owner.request(`/scene/perception-fault?${query(owner)}&on=${on}`, null);
@@ -299,7 +338,7 @@ fixtureIt(
 fixtureIt(
   "wakes the actor once, with reason perception, for each perception its configuration matches",
   async () => {
-    await withNativeWorldOwner(async (owner) => {
+    await withFixtureOwner(async (owner) => {
       const member = "local-reader-session";
       const post = async (op: string, fields: object) => {
         const response = await owner.request(
@@ -348,7 +387,12 @@ fixtureIt(
         );
       const wake = (id: string) =>
         `{"kind": "perception", "perceptionId": "${id}"}|${id}|perception:${id}`;
-      await expect.poll(woken, { timeout: 60_000 }).toBe(wake(w1));
+      // The hint arms the keeper's prompt check one second ahead; the test's clock passes it.
+      const wokenOnClock = async () => {
+        await owner.clock.advance(1_000);
+        return woken();
+      };
+      await expect.poll(wokenOnClock, { timeout: 60_000 }).toBe(wake(w1));
       expect((await post("inspect", {})).activations).toEqual([
         expect.objectContaining({
           configurationId: "seen-walk",
@@ -362,7 +406,9 @@ fixtureIt(
       await walk(owner, "w2", "fixture.companion", 9_400n);
       await settle(owner);
       const w2 = await perceptionOf("w2");
-      await expect.poll(woken, { timeout: 60_000 }).toBe([w1, w2].sort().map(wake).join(" "));
+      await expect
+        .poll(wokenOnClock, { timeout: 60_000 })
+        .toBe([w1, w2].sort().map(wake).join(" "));
     });
   },
   240_000,
@@ -371,7 +417,7 @@ fixtureIt(
 fixtureIt(
   "wakes the actor for a perception configuration that names no event type",
   async () => {
-    await withNativeWorldOwner(async (owner) => {
+    await withFixtureOwner(async (owner) => {
       const member = "local-reader-session";
       const created = await owner.request(
         "/v1/runtime/conversations/create",
@@ -406,11 +452,14 @@ fixtureIt(
       // The dependent has no other configuration, so only the unscoped one arms its poll; it wakes the dependent, with reason perception.
       await expect
         .poll(
-          () =>
-            owner.sql(
+          async () => {
+            // Its prompt check is armed one second ahead; the test's clock passes it.
+            await owner.clock.advance(1_000);
+            return owner.sql(
               `SELECT count(*) > 0 AND bool_and(reason->>'kind' = 'perception')
                  FROM clockgrove.actor_activations WHERE actor_id = 'fixture.dependent'`,
-            ),
+            );
+          },
           { timeout: 60_000 },
         )
         .toBe("t");
@@ -444,7 +493,7 @@ function variant(
 fixtureIt(
   "forms one direct episode when the keeper eats from the snack dish, and none below the threshold",
   async () => {
-    await withNativeWorldOwner(async (owner) => {
+    await withFixtureOwner(async (owner) => {
       const ate = () =>
         owner.sql(
           `SELECT coalesce(min(event_id), '') FROM clockgrove.cognitive_events
@@ -456,7 +505,7 @@ fixtureIt(
       // The household fills the dish; the keeper grows hungry and eats.
       let at = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
       for (let step = 0; (await ate()) === "" && step < 40; step += 1) {
-        at += 21_600_000n;
+        at += 43_200_000n;
         const advanced = await owner.submit(advanceCommand(owner.world, `eat-${step}`, at, null));
         expect(advanced.status).toBe(200);
         await settle(owner);
@@ -655,7 +704,7 @@ fixtureIt(
 fixtureIt(
   "rebuilds the keeper's perceptions, episodes and beliefs from the journal as they were recorded live",
   async () => {
-    await withNativeWorldOwner(async (owner) => {
+    await withFixtureOwner(async (owner) => {
       const { scope, authorization } = await worldWriter(owner);
       const live = (await storedDrafts(owner, `actor_id = '${KEEPER}'`)).map(({ draft }) => draft);
       expect(live.filter((draft) => draft.type === "EpisodeRecorded").length).toBeGreaterThan(0);
@@ -740,7 +789,7 @@ fixtureIt(
 fixtureIt(
   "records the belief revision a decision read while the pass lagged, as the why trace names it",
   async () => {
-    await withNativeWorldOwner(async (owner) => {
+    await withFixtureOwner(async (owner) => {
       const held = JSON.parse(
         await owner.sql(
           `SELECT json_build_object('beliefId', belief_id, 'revision', revision, 'confidence', confidence,
@@ -893,7 +942,7 @@ fixtureIt(
 fixtureIt(
   "refuses an unsupported episode with a typed code and commits nothing",
   async () => {
-    await withNativeWorldOwner(async (owner) => {
+    await withFixtureOwner(async (owner) => {
       const { scope, authorization } = await worldWriter(owner);
       const client = connect(owner.fixture.environment);
       try {
@@ -1047,10 +1096,12 @@ fixtureIt(
 
 // Issue 498 part 3: a pass that hangs is abandoned at the 30 s deadline (`HINT_PASS_DEADLINE_MS`),
 // the physical world goes on, and the next commit's pass records the gap from the cursor, once.
+// The deadline follows the test's clock (issue 632), which passes it without a real wait.
+const HINT_PASS_DEADLINE_MS = 30_000;
 fixtureIt(
   "abandons a pass held past its deadline, and the next commit's pass records the gap once",
   async () => {
-    await withNativeWorldOwner(async (owner) => {
+    await withFixtureOwner(async (owner) => {
       const cursor = () => owner.sql("SELECT covered_sequence FROM clockgrove.perception_cursors");
       const held = await cursor();
       // A second connection holds the cursor row, as a hung connection would: the pass waits on it.
@@ -1063,18 +1114,39 @@ fixtureIt(
         let at = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
         at += 21_600_000n;
         const submitted = performance.now();
+        const submittedAt = owner.clock.now();
         expect((await owner.submit(advanceCommand(owner.world, "held-1", at, null))).status).toBe(
           200,
         );
         // The command commits without waiting on the pass: any bound under the 30 s
-        // `HINT_PASS_DEADLINE_MS` shows that, since a command that waited would return only after it.
+        // `HINT_PASS_DEADLINE_MS` shows that, since a command that waited would return only after it
+        // (the clock is not advanced until it has returned).
         // 20 s leaves 10 s below it, so the command's own work on a slow CI runner stays inside.
         expect(performance.now() - submitted).toBeLessThan(20_000);
         expect(await revision(owner)).toBeGreaterThan(physical);
-        const passes = await settle(owner);
-        const settledAfter = performance.now() - submitted;
+        // The pass waits on the held row; its deadline was set before it asked for a connection.
+        await expect
+          .poll(() =>
+            owner.sql(
+              "SELECT count(*) > 0 FROM pg_stat_activity WHERE usename = 'clockgrove_runtime' AND wait_event_type = 'Lock'",
+            ),
+          )
+          .toBe("t");
+        const settling = settle(owner);
+        // Two seconds short of the deadline on the test's clock, the pass is still held: a pass that
+        // gave up before it would have settled within half a second (timers check every 100 ms).
+        await owner.clock.advance(HINT_PASS_DEADLINE_MS - 2_000);
+        expect(
+          await Promise.race([
+            settling.then(() => "settled"),
+            new Promise((resolve) => setTimeout(resolve, 500, "held")),
+          ]),
+        ).toBe("held");
+        await owner.clock.advance(2_000);
+        const passes = await settling;
+        const settledAfter = owner.clock.now() - submittedAt;
         // The pass gave up at the deadline, not before and not long after, and moved nothing.
-        expect(settledAfter).toBeGreaterThanOrEqual(30_000);
+        expect(settledAfter).toBeGreaterThanOrEqual(HINT_PASS_DEADLINE_MS);
         expect(settledAfter).toBeLessThan(45_000);
         expect(passes).toMatchObject({ started: expect.any(Number) });
         const { started, settled } = passes as { started: number; settled: number };
