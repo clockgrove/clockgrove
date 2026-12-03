@@ -16,6 +16,7 @@ import entry from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
 import { composeTrustedIssuers, oidcIssuer } from "../src/trusted-issuers.js";
 import { RuntimeWorker } from "../src/worker.js";
+import { handleWorldMcpEndpoint, type WorldMcpEndpoint } from "../src/world-mcp-endpoint.js";
 import { authenticationFixture, authenticationRequest } from "./auth-fixture.js";
 
 const identity = decodeOpaqueId("identity-runtime", "ExternalIdentityId");
@@ -146,7 +147,8 @@ describe("trusted issuers", () => {
     expect([preflight.status, Object.fromEntries(preflight.headers)]).toEqual([
       204,
       {
-        "access-control-allow-headers": "authorization, content-type, x-correlation-id",
+        "access-control-allow-headers":
+          "authorization, content-type, x-correlation-id, mcp-protocol-version, mcp-session-id, last-event-id",
         "access-control-allow-methods": "GET, POST, OPTIONS",
         "access-control-allow-origin": GAME_PAGE,
         "access-control-max-age": "600",
@@ -170,6 +172,59 @@ describe("trusted issuers", () => {
     };
     expect(await answer(GAME_PAGE)).toEqual([200, GAME_PAGE]);
     expect(await answer("https://elsewhere.example")).toEqual([200, null]);
+  });
+
+  it("a malformed client origin list trusts no origin at all", async () => {
+    const GAME_PAGE = "https://play.game.example";
+    for (const setting of [
+      JSON.stringify([`${GAME_PAGE}/`, 1]),
+      JSON.stringify([GAME_PAGE, 1]),
+      JSON.stringify(GAME_PAGE),
+      GAME_PAGE,
+    ]) {
+      const preflight = await entry.fetch(
+        new Request(`http://runtime.test${CONNECTION_TICKET_ROUTE}`, {
+          method: "OPTIONS",
+          headers: { origin: GAME_PAGE, "access-control-request-method": "POST" },
+        }),
+        { CLIENT_ORIGINS: setting } as never,
+      );
+      expect([
+        setting,
+        preflight.status,
+        preflight.headers.get("access-control-allow-origin"),
+      ]).toEqual([setting, 204, null]);
+    }
+  });
+
+  it("the world MCP endpoint admits a configured browser origin only on the MCP resource, never on its cookie-reading OAuth routes", async () => {
+    const GAME_PAGE = "https://play.game.example";
+    const handled = vi.fn(async () => new Response(null, { status: 204 }));
+    const endpoint = {
+      resourceURL: "https://runtime.test/mcp",
+      authentication: {
+        handle: handled,
+        authenticate: async () => {
+          throw new Error("refused");
+        },
+      },
+      clientOrigins: new Set([GAME_PAGE]),
+    } as unknown as WorldMcpEndpoint;
+    const status = async (path: string, origin: string) =>
+      (
+        await handleWorldMcpEndpoint(
+          new Request(`https://runtime.test${path}`, { method: "POST", headers: { origin } }),
+          endpoint,
+        )
+      ).status;
+    // On `/mcp` the configured origin reaches the bearer check (401 without a token).
+    expect(await status("/mcp", GAME_PAGE)).toBe(401);
+    expect(await status("/mcp", "https://elsewhere.example")).toBe(403);
+    for (const path of ["/api/auth/oauth2/token", "/api/auth/api-key/create"]) {
+      expect([path, await status(path, GAME_PAGE)]).toEqual([path, 403]);
+      expect([path, await status(path, "https://runtime.test")]).toEqual([path, 204]);
+    }
+    expect(handled).toHaveBeenCalledTimes(2);
   });
 
   it("a game backend's shared-key token is accepted", async () => {

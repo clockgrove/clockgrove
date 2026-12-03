@@ -41,21 +41,31 @@ export const CONNECTION_TICKET_ROUTE = "/v1/connection-tickets";
  */
 export const CONNECTION_TICKET_LIFETIME_MS = 30_000;
 
-/** The answer to a ticket exchange: an opaque ticket for one scope, and when it stops opening one. */
+/**
+ * The answer to a ticket exchange: an opaque ticket for one scope, and when it stops opening one.
+ * A client measures the remaining life from `expiresInMs` and its own monotonic clock from when it
+ * sent the exchange, never by comparing `expiresAt` with its device clock, which may be skewed.
+ */
 export interface ConnectionTicket {
   readonly ticket: string;
-  /** Epoch milliseconds. */
+  /** Epoch milliseconds, on the server's clock. */
   readonly expiresAt: number;
+  /** Milliseconds the ticket had left when the server issued it. */
+  readonly expiresInMs: number;
 }
 
 export function decodeConnectionTicket(value: unknown, path = "ticket"): ConnectionTicket {
   const v = record(value, path);
-  exactKeys(v, ["ticket", "expiresAt"], [], path);
+  exactKeys(v, ["ticket", "expiresAt", "expiresInMs"], [], path);
   const ticket = string(v.ticket, `${path}.ticket`);
   // A subprotocol is an HTTP token; a JWT's base64url segments and dots all are.
   if (!/^[A-Za-z0-9_.-]{1,4096}$/u.test(ticket))
     throw new ContractDecodeError(`${path}.ticket`, "expected an opaque ticket");
-  return { ticket, expiresAt: nonNegativeInteger(v.expiresAt, `${path}.expiresAt`) };
+  return {
+    ticket,
+    expiresAt: nonNegativeInteger(v.expiresAt, `${path}.expiresAt`),
+    expiresInMs: nonNegativeInteger(v.expiresInMs, `${path}.expiresInMs`),
+  };
 }
 
 /**

@@ -89,13 +89,14 @@ Stable repository facts for contributors, human or agent. Each rule has its reas
 It serves the runtime's HTTP routes and the scene socket and nothing else: no user interface, no static assets, no MCP relay.
 
 ```text
-pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--scenario <name>]
+pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--scenario <name>] [--client-origin <origin>]...
 ```
 
 - `--seed <text>` reseeds every random stream the pack declares from that text (the kernel's installation seeding, [random streams](../../packages/kernel/docs/random-streams.md)) and records the seed projection it gives. The same pack and seed start the same world every run, so a client's tests are repeatable; without `--seed` the pack's own declared seeds are used. A pack with no random streams starts the same world whatever the seed.
 - `--port <port>` is the loopback port, 8787 by default (wrangler's local port); `--port 0` picks a free one, so several worlds and test runs can run side by side.
 - `--hours <hours>` bounds the run and its credentials' lifetime, 4 by default (a decision: it covers one session; restart for more).
 - `--scenario <name>` starts the world in one of the pack's named states, `<pack>/local-scenarios/<name>.json`, reached through ordinary protocol requests and the world's scripted model route before the ready line is printed. An unknown name exits 2 and lists the pack's scenarios. The fixture world's scenarios and the file format are in the [runtime runbook](runtime.md#local-world-scenarios).
+- `--client-origin <origin>` names a browser page's exact origin, such as `http://localhost:5173`, whose scripts may read the world's answers through CORS (the world's `CLIENT_ORIGINS`); repeat it for more. Without it no other origin may read them. A native client needs none. Anything but an exact origin exits 2.
 
 **The ready line.** When the world accepts connections the command prints one line of JSON on stdout, the only thing it prints there; its progress and the runtime's logs go to stderr:
 

@@ -36,19 +36,23 @@ export function webSocketTransport(url: URL, protocols?: string[]): ProjectionSo
 export type SceneSocketFactory = (
   scope: BrowserScope,
   credential: CredentialProvider,
+  // Aborts the ticket exchange when the connect it serves is retired or times out.
+  signal?: AbortSignal,
 ) => ProjectionSocket | Promise<ProjectionSocket>;
 
 /**
  * Exchanges a fresh token for a connection ticket (`connectionTicket`), then opens `/v1/projection`
- * with the ticket as a subprotocol. The token itself never reaches the socket.
+ * with the ticket as a subprotocol. The token itself never reaches the socket. An aborted `signal`
+ * stops the exchange and opens no socket.
  */
 export async function sceneSocket(
   scope: BrowserScope,
   credential: CredentialProvider,
   origin: string,
-  options: { readonly fetch?: typeof fetch } = {},
+  options: { readonly fetch?: typeof fetch; readonly signal?: AbortSignal } = {},
 ): Promise<ProjectionSocket> {
   const { ticket } = await connectionTicket(origin, scope, credential, options);
+  options.signal?.throwIfAborted();
   const url = new URL("/v1/projection", origin.replace(/^http/u, "ws"));
   for (const key of ["tenantId", "worldId", "timelineId", "spaceId"] as const)
     url.searchParams.set(key, scope[key]);

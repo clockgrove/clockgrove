@@ -165,7 +165,10 @@ export interface TextClientHandle {
 /** Prints the scene feed of one scope and sends the commands read from `input`, one per line. */
 export async function runTextClient(options: TextClientOptions): Promise<TextClientHandle> {
   const { origin, credential, output } = options;
-  const open = options.openSocket ?? ((scope, key) => sceneSocket(scope, key, origin));
+  const open =
+    options.openSocket ??
+    ((scope, key, signal) =>
+      sceneSocket(scope, key, origin, signal === undefined ? {} : { signal }));
   const world = new WorldClient(origin, options.fetch ? { fetch: options.fetch } : {});
   const print = (text: string) => output.write(text.endsWith("\n") ? text : `${text}\n`);
   let scope = options.scope;
@@ -180,7 +183,7 @@ export async function runTextClient(options: TextClientOptions): Promise<TextCli
     let shown: SceneStreamStatus | undefined;
     stream = new SceneProjectionClient(
       scope,
-      () => open(next, credential),
+      (signal) => open(next, credential, signal),
       (status, _, scene) => {
         if (scene && scene !== latest) print(renderScene(scene));
         latest = scene ?? latest;

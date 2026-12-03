@@ -16,7 +16,9 @@ export type CredentialProvider = () => Promise<string>;
 
 /**
  * Engineering decision: a ticket with 5 s or less left is not used, since the socket upgrade that
- * follows the exchange may not reach the server before it expires; the exchange runs again.
+ * follows the exchange may not reach the server before it expires; the exchange runs again. What is
+ * left is the answer's `expiresInMs` less the time since the exchange was sent, on the monotonic
+ * clock, so a device clock that is ahead of the server's does not make every ticket look stale.
  */
 export const TICKET_RENEW_MARGIN_MS = 5_000;
 // Engineering decision: two retries of a failed exchange, after `SCENE_RECONNECT`'s 1 s first delay
@@ -27,18 +29,26 @@ const TICKET_RETRY_DELAYS_MS = [SCENE_RECONNECT.firstDelayMs, SCENE_RECONNECT.fi
  * Exchanges a fresh token for a scene connection ticket of one scope. A transport failure, 429 or
  * 5xx and a ticket about to expire are retried (`TICKET_RETRY_DELAYS_MS`); a 401 is retried once
  * with a fresh token. Anything else throws `ApiRefusal` with the status, 503 for a transport or
- * decoding failure, or 401 when the provider gives no token.
+ * decoding failure, or 401 when the provider gives no token. An aborted `signal` stops it at once,
+ * throwing the signal's reason, and is passed to each `fetch`.
  */
 export async function connectionTicket(
   origin: string,
   scope: BrowserScope,
   credential: CredentialProvider,
-  options: { readonly fetch?: typeof fetch; readonly now?: () => number } = {},
+  options: {
+    readonly fetch?: typeof fetch;
+    // A monotonic clock in milliseconds; only differences between its readings are used.
+    readonly now?: () => number;
+    readonly signal?: AbortSignal;
+  } = {},
 ): Promise<ConnectionTicket> {
-  const now = options.now ?? Date.now;
+  const now = options.now ?? (() => performance.now());
+  const { signal } = options;
   const { tenantId, worldId, timelineId, spaceId } = scope;
   let refreshed = false;
   for (let retry = 0; ; retry++) {
+    signal?.throwIfAborted();
     let token: string;
     try {
       token = await credential();
@@ -47,6 +57,8 @@ export async function connectionTicket(
     }
     let status: number;
     let wait = true;
+    signal?.throwIfAborted();
+    const sentAt = now();
     try {
       const response = await (options.fetch ?? globalThis.fetch)(
         new URL(CONNECTION_TICKET_ROUTE, origin),
@@ -55,17 +67,19 @@ export async function connectionTicket(
           cache: "no-store",
           headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
           body: JSON.stringify({ tenantId, worldId, timelineId, spaceId }),
+          ...(signal === undefined ? {} : { signal }),
         },
       );
       status = response.status;
       if (response.ok) {
         const ticket = decodeConnectionTicket(await response.json());
-        if (ticket.expiresAt - now() > TICKET_RENEW_MARGIN_MS) return ticket;
+        if (ticket.expiresInMs - (now() - sentAt) > TICKET_RENEW_MARGIN_MS) return ticket;
         // A fresh token yields a fresh ticket at once; there is nothing to wait out.
         status = 503;
         wait = false;
       }
-    } catch {
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason ?? error;
       status = 503;
     }
     if (status === 401 && !refreshed) {
@@ -75,6 +89,20 @@ export async function connectionTicket(
     }
     const delay = TICKET_RETRY_DELAYS_MS[retry];
     if ((status !== 429 && status < 500) || delay === undefined) throw new ApiRefusal(status);
-    if (wait) await new Promise((resolve) => setTimeout(resolve, delay));
+    if (wait) await pause(delay, signal);
   }
+}
+
+function pause(delayMs: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const aborted = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", aborted);
+      resolve();
+    }, delayMs);
+    signal?.addEventListener("abort", aborted, { once: true });
+  });
 }

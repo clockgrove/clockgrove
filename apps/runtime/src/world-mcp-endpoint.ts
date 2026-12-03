@@ -50,9 +50,14 @@ export async function handleWorldMcpEndpoint(
   if (url.origin !== resource.origin || !isWorldMcpRoute(url.pathname))
     return Response.json({ error: "not_found" }, { status: 404 });
   // MCP's HTTP transport requires an Origin check against DNS rebinding: a browser page is admitted
-  // only from the resource's own origin or a configured client origin; a native client sends none.
+  // only from the resource's own origin, or from a configured client origin on the MCP resource
+  // itself, which authenticates by bearer token alone; a native client sends none. The `/api/auth`
+  // routes still read a cookie session until Better Auth leaves (issue 669), so they never admit a
+  // configured origin.
   const origin = request.headers.get("origin");
-  if (origin !== null && origin !== resource.origin && !endpoint.clientOrigins?.has(origin))
+  const clientOrigin =
+    url.pathname === resource.pathname && origin !== null && endpoint.clientOrigins?.has(origin);
+  if (origin !== null && origin !== resource.origin && !clientOrigin)
     return Response.json({ error: "origin_refused" }, { status: 403 });
   if (
     url.pathname === RESOURCE_METADATA ||

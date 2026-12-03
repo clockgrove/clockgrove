@@ -394,7 +394,7 @@ without a `conversation` ceiling allowance is 403 `conversation_interest_refused
 interest means joining again. Its `Sec-WebSocket-Protocol` request lists `clockgrove.scene.v1` and exactly
 one `clockgrove.ticket.<ticket>` carrier. The ticket comes from `POST /v1/connection-tickets`
 with `Authorization: Bearer <token>` and the four scope IDs as the body; it answers 200
-`{ ticket, expiresAt }` (`cache-control: no-store`) under the same observe grant, and the ticket
+`{ ticket, expiresAt, expiresInMs }` (`cache-control: no-store`) under the same observe grant, and the ticket
 lasts 30 s, never past the token's expiry. The response selects only `clockgrove.scene.v1`.
 Tokens and tickets in query parameters, a token in the subprotocol, Authorization-only upgrades
 and cookie-only sessions do not authenticate this route: they are 401 with reason

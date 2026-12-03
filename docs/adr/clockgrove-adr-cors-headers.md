@@ -10,7 +10,7 @@
 
 ## Decision
 
-The runtime writes its CORS headers itself, in `apps/runtime/src/cors.ts`, about forty lines, rather than through a library. It answers a preflight from an origin the deployment names in `CLIENT_ORIGINS` with the allowed methods (`GET, POST, OPTIONS`), request headers (`authorization, content-type, x-correlation-id`) and a 600 s `Access-Control-Max-Age`. It adds `Access-Control-Allow-Origin`, `Access-Control-Expose-Headers` and `Vary: Origin` to that origin's answers. It never sends `Access-Control-Allow-Credentials`, because the runtime authenticates by bearer tokens and sets no cookies. A request with no Origin (a native client) or from another origin is still answered on its token, only without CORS headers, since an Origin grants nothing when no ambient credential exists.
+The runtime writes its CORS headers itself, in `apps/runtime/src/cors.ts`, about forty lines, rather than through a library. It answers a preflight from an origin the deployment names in `CLIENT_ORIGINS` with the allowed methods (`GET, POST, OPTIONS`), request headers (`authorization, content-type, x-correlation-id`, and the MCP transport's `mcp-protocol-version, mcp-session-id, last-event-id`) and a 600 s `Access-Control-Max-Age`. It adds `Access-Control-Allow-Origin`, `Access-Control-Expose-Headers` and `Vary: Origin` to that origin's answers. It never sends `Access-Control-Allow-Credentials`, because every route a configured origin may call authenticates by bearer tokens and reads no cookie. A request with no Origin (a native client) or from another origin is still answered on its token, only without CORS headers, since an Origin grants nothing when no ambient credential exists.
 
 ## What we looked at
 

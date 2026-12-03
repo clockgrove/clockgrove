@@ -323,6 +323,7 @@ describe("native authenticated hibernatable scene admission", () => {
             body: { error: "authentication_refused", reason: "token-expired" },
           });
           const link = `issuer='${TEST_ISSUER}' AND subject='local-subject'`;
+          const ticketBeforeRevocation = await carrier();
           await owner.sql(
             `UPDATE clockgrove_management.identity_links SET revoked_at=now() WHERE ${link}`,
           );
@@ -330,6 +331,13 @@ describe("native authenticated hibernatable scene admission", () => {
             status: 401,
             body: { error: "authentication_refused", reason: "unmapped-identity" },
           });
+          // A ticket issued before the revocation is refused at the join: it re-maps the identity.
+          const revokedJoin = await owner.upgrade(route, ticketBeforeRevocation);
+          expect([revokedJoin.status, revokedJoin.webSocket, await revokedJoin.json()]).toEqual([
+            401,
+            null,
+            { error: "authentication_refused", reason: "unmapped-identity" },
+          ]);
           await owner.sql(
             `UPDATE clockgrove_management.identity_links SET revoked_at=NULL WHERE ${link}`,
           );

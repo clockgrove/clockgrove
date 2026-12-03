@@ -70,6 +70,15 @@ describe("infrastructure validator", () => {
         authentication: { ...base.authentication, trustedIssuers: [issuer, issuer] },
       }),
     ).toThrow(/each trusted issuer is named once/u);
+    const origins = (clientOrigins: unknown[]) =>
+      environmentSchema.safeParse({
+        ...base,
+        authentication: { ...base.authentication, clientOrigins },
+      }).success;
+    // Only exact https origins, or http on localhost, name a browser client.
+    expect(origins(["https://play.game.example", "http://localhost:5173"])).toBe(true);
+    for (const refused of ["http://game.example", "https://play.game.example/", "*", 1])
+      expect([refused, origins([refused])]).toEqual([refused, false]);
   });
   it("rejects Wrangler deployment drift from the manifest and runtime entry", async () => {
     const surface = deploymentSurface(

@@ -56,7 +56,7 @@ export async function signConnectionTicket(
     .setJti(crypto.randomUUID())
     .setExpirationTime(exp)
     .sign(ticketKey(secret));
-  return { ticket, expiresAt: exp * 1000 };
+  return { ticket, expiresAt: exp * 1000, expiresInMs: Math.max(0, exp * 1000 - now) };
 }
 
 function decodeAuthentication(value: unknown): TokenAuthentication {

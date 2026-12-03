@@ -94,6 +94,8 @@ export class SceneProjectionClient {
   private attempts = 0;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private openTimer: ReturnType<typeof setTimeout> | undefined;
+  // Aborts the current connect's ticket exchange on a disconnect, a newer connect or the open timeout.
+  private opening: AbortController | undefined;
   // Each shown cue's dedupe key and when it stops counting, on the `performance.now()` clock.
   private cueKeys = new Map<string, number>();
   // The server is older than this client: reconnecting without an attempt cap until it matches.
@@ -101,7 +103,8 @@ export class SceneProjectionClient {
   constructor(
     private readonly scope: BrowserScope,
     // A promise is a ticket exchange; a 401 or 403 `ApiRefusal` from it is `authorization_lost`.
-    private readonly open: () => ProjectionSocket | Promise<ProjectionSocket>,
+    // The signal aborts when this connect is retired or times out (`SCENE_OPEN_TIMEOUT_MS`).
+    private readonly open: (signal: AbortSignal) => ProjectionSocket | Promise<ProjectionSocket>,
     private readonly changed: (
       status: SceneStreamStatus,
       scene: LivingScene | undefined,
@@ -121,9 +124,16 @@ export class SceneProjectionClient {
     if (generation !== this.generation) return;
     this.changed("connecting", undefined);
     if (generation !== this.generation) return;
+    const controller = new AbortController();
+    this.opening = controller;
+    // The open timeout covers the ticket exchange too, so a stalled exchange is a loss like a socket
+    // that does not open.
+    this.openTimer = setTimeout(() => {
+      if (generation === this.generation) this.recover();
+    }, SCENE_OPEN_TIMEOUT_MS);
     let opening: ProjectionSocket | Promise<ProjectionSocket>;
     try {
-      opening = this.open();
+      opening = this.open(controller.signal);
     } catch {
       record(this.telemetry, "client_errors", "socket");
       if (generation === this.generation) this.fail("unavailable");
@@ -149,9 +159,7 @@ export class SceneProjectionClient {
       return;
     }
     this.socket = socket;
-    this.openTimer = setTimeout(() => {
-      if (generation === this.generation) this.recover();
-    }, SCENE_OPEN_TIMEOUT_MS);
+    this.opening = undefined;
     this.convergence = timed(
       this.telemetry,
       "reducer_latency_ms",
@@ -466,6 +474,8 @@ export class SceneProjectionClient {
     clearTimeout(this.retry);
     clearTimeout(this.gapTimer);
     clearTimeout(this.openTimer);
+    this.opening?.abort();
+    this.opening = undefined;
     this.generation++;
     const generation = this.generation;
     const socket = this.socket;
