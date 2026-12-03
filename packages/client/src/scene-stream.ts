@@ -220,6 +220,8 @@ export class SceneProjectionClient {
       // A new audience's snapshot replaces the scene directly, but the old scene is reported
       // discarded first, so nothing a consumer derived from the old audience survives.
       if (previous && next && previous.audienceHash !== next.audienceHash) {
+        // An acknowledgement belongs to its audience: the new one's revision is not yet acknowledged.
+        acknowledged = null;
         this.changed(reachedReady ? "recovering" : "connecting", undefined);
         if (generation !== this.generation) return;
       }

@@ -755,7 +755,7 @@
     },
     {
       "name": "open-timeout-reconnects",
-      "claim": "A socket that has not opened 30000 ms after it was created is a loss: the client reports recovering, abandons it and reconnects on the SCENE_RECONNECT schedule (scene protocol: SCENE_OPEN_TIMEOUT_MS).",
+      "claim": "A socket that has not opened 30000 ms after it was created is a loss: the client reports recovering, abandons it and reconnects on the SCENE_RECONNECT schedule; a socket that has opened stays open past the timeout (scene protocol: SCENE_OPEN_TIMEOUT_MS).",
       "steps": [
         {
           "connect": {}
@@ -801,10 +801,36 @@
           ]
         },
         {
+          "deliver": "recovery-snapshot-required"
+        },
+        {
+          "deliver": "snapshot-0"
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "0",
+              "connectionVersion": 1
+            }
+          ]
+        },
+        {
           "advance": 30000
         },
         {
           "expectSockets": 2
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": []
         }
       ],
       "scope": {
@@ -816,7 +842,7 @@
     },
     {
       "name": "new-audience-snapshot-replaces-the-scene",
-      "claim": "A snapshot whose audienceHash differs from the committed one replaces the scene directly, whatever its revision, and is acknowledged; it does not request another snapshot (scene protocol: Ordering and convergence, step 2).",
+      "claim": "A snapshot whose audienceHash differs from the committed one replaces the scene directly, whatever its revision, and is acknowledged even at a revision already acknowledged for the old audience; it does not request another snapshot (scene protocol: Ordering and convergence, step 2).",
       "steps": [
         {
           "connect": {}
@@ -894,7 +920,27 @@
           ]
         },
         {
-          "deliver": "patch-25-39"
+          "deliver": "snapshot-0"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "0",
+              "connectionVersion": 1
+            }
+          ]
+        },
+        {
+          "deliver": "patch-25-39-audience-b"
         },
         {
           "expectSent": [

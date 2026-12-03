@@ -118,7 +118,8 @@ After the socket opens, the server sends nothing until the client sends `resume`
   ([Reconnect and recovery](#reconnect-and-recovery)).
 - **It does not open in time.** A socket may take at most 30000 ms (`SCENE_OPEN_TIMEOUT_MS`, the
   runtime owner mailbox's request deadline) from its creation to open. If it has not opened by then,
-  close it and treat it as a loss: reconnect with backoff. The timeout counts toward the reconnect
+  close it and treat it as a loss: reconnect with backoff. Opening ends the timeout; an opened
+socket is never closed by it. The timeout counts toward the reconnect
   attempts like any other loss.
 
 ## Envelope
@@ -351,14 +352,15 @@ projection. Losing every cue leaves the scene's meaning unchanged.
 | `kind` | string | `footstep`, `splash`, `particle`, `sound`, `emote`, `hover_hint` or `animation_transition`. |
 | `objectId` | ID | The entity the cue is about. |
 | `reference` | string | What to play or show, for example an asset or animation name. |
-| `expiresAt` | timestamp | Later than the envelope's `sentAt`. Do not show the cue after it. |
+| `expiresAt` | timestamp | Later than the envelope's `sentAt`. It only sets the cue's lifetime, below; never compare it with the client's clock. |
 | `dedupeKey` | string | Show at most one cue per key while the key counts, below. |
 
 A key counts from the arrival of the cue that was shown with it, for that cue's lifetime,
 `expiresAt` minus the envelope's `sentAt`, measured on the client's own clock, so a skew between
 the client's and the server's clocks changes nothing. A cue that arrives while its key counts is
 not shown and does not extend the time. Once the time has passed, the key is forgotten, and the
-next cue with it is shown. Show a cue for at most its lifetime. Forget every key when the scene is
+next cue with it is shown. Show a cue for at most its lifetime from its arrival, even when the
+client's clock is already past its `expiresAt`. Forget every key when the scene is
 discarded (a final status or a disconnect by the client); a reconnect keeps them.
 
 No runtime source emits cues yet; a client must still accept them.
@@ -428,8 +430,11 @@ send a `resume`. Remember the last four delivered `projectionRevision` values of
 version: the ledger. After every projection message, whether it was applied, buffered, or ignored
 as stale or a duplicate, first add its `projectionRevision` to the ledger, then compare the
 committed revision with the ledger. If the committed revision is in the ledger and not yet
-acknowledged, send `ack` for it and forget the ledger entries up to it. Acknowledge only the
-committed revision, never another revision in the ledger. So a stale re-delivery of the patch that
+acknowledged, send `ack` for it and forget the ledger entries up to it. An acknowledgement belongs
+to its audience: a snapshot with a new `audienceHash` (step 2 of Ordering and convergence) is not
+yet acknowledged even at a revision acknowledged for the old audience, which the server sends when
+only the audience changed, so it is acknowledged again (the `new-audience-snapshot-replaces-the-scene`
+conformance scenario). Acknowledge only the committed revision, never another revision in the ledger. So a stale re-delivery of the patch that
 ends at the committed revision is what acknowledges it: after a backfill delivers 0→25 while the
 buffered 25→39 is already applied, then 25→39 again, the client sends `ack` 39 and never `ack` 25
 (the `gap-wait-then-backfill-resume` conformance scenario). Sending a frame never counts as
@@ -457,7 +462,8 @@ For each projection message:
 2. If its `audienceHash` differs from the committed one, discard the projection and the buffer,
    and remember the new `audienceHash`. Nothing from the old audience may survive. A snapshot is
    then applied by step 3 as if no projection were committed, whatever its revision: it is the new
-   audience's whole projection, so no request is sent. A patch cannot be applied without its
+   audience's whole projection, so no request is sent, and it is acknowledged as a revision not yet
+acknowledged (Client controls). A patch cannot be applied without its
    audience's base, so it requests a snapshot.
 3. A snapshot is applied when there is no projection, when its revision is newer, or when it equals
    the committed revision while a snapshot request is outstanding. Otherwise it is stale; ignore
@@ -797,5 +803,5 @@ does not. Update the document for the change, then regenerate the table with
 | `packages/contracts/src/browser-protocol.ts` | `5310e27098ca36bd09aa9c3d62b77e028f734429dc0ce86308cb501f762c767c` |
 | `packages/contracts/src/material.ts` | `2840d7a6d9b4f5b09fd55d6ca7f06f6a06fdbf78260e9cc825b69dd3dab3cab6` |
 | `packages/contracts/src/spatial-units.ts` | `09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248` |
-| `packages/client/src/scene-stream.ts` | `b007636d36f6262287013f8cc45060d2626a9c54e6ed82e2afe3d7a317e4ade7` |
+| `packages/client/src/scene-stream.ts` | `df975b9cedb99101577bb6c6c9f93034fd6e90a6cff2197d30c27e720e757ac5` |
 | `packages/client/src/world-client.ts` | `ca6ce213facd88fdf1f99ef7561c7e4da7926a7486bff074b92ff820721edc13` |
