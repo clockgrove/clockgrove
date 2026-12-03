@@ -9,7 +9,6 @@ This repository owns Clockgrove product/runtime truth. Resolve product/runtime a
 - `packages/client`: [README](packages/client/README.md), [scene protocol specification](docs/protocols/scene-protocol.md), [realtime projection](docs/protocols/realtime-projection.md), [release runbook](docs/runbooks/release.md).
 - `packages/contracts`: [shared contracts](docs/protocols/shared-contracts.md), [private cognitive events](docs/protocols/cognitive-events.md), [world changesets](docs/protocols/changesets.md), [world graph](docs/protocols/world-graph.md).
 - `packages/application`: [capability registry and grants](docs/protocols/capabilities.md), [remote MCP installation](docs/protocols/mcp.md), [decision shadow](docs/protocols/decision-shadow.md).
-- `packages/assets`: [asset pipeline](packages/assets/docs/pipeline.md).
 - `packages/domain`: [spatial](packages/domain/docs/spatial.md), [environment](packages/domain/docs/environment.md), [ecology](packages/domain/docs/ecology.md), [wellbeing](packages/domain/docs/wellbeing.md), [utility](packages/domain/docs/utility.md), [lifecycle](packages/domain/docs/lifecycle.md), [rules](packages/domain/docs/rules.md), [components](packages/domain/docs/components.md), [component catalog](packages/domain/docs/component-catalog.md), [component composition](packages/domain/docs/component-composition.md), [surfaces](packages/domain/docs/surfaces.md).
 - `packages/kernel`: [random streams](packages/kernel/docs/random-streams.md), [evidence](packages/kernel/docs/evidence.md), [executor](packages/kernel/docs/executor.md), [containment](packages/kernel/docs/containment.md), [spatial movement](packages/kernel/docs/spatial-movement.md), [perception](packages/kernel/docs/perception.md), [beliefs](packages/kernel/docs/beliefs.md), [relationships](packages/kernel/docs/relationships.md), [scheduler](packages/kernel/docs/scheduler.md), [environment](packages/kernel/docs/environment.md), [ecology](packages/kernel/docs/ecology.md), [wellbeing](packages/kernel/docs/wellbeing.md), [utility decisions](packages/kernel/docs/utility-decisions.md), [lifecycle](packages/kernel/docs/lifecycle.md), [rules](packages/kernel/docs/rules.md), [surfaces](packages/kernel/docs/surfaces.md).
 - `packages/model-gateway`: [model gateway](packages/model-gateway/docs/model-gateway.md).
@@ -22,7 +21,6 @@ This repository owns Clockgrove product/runtime truth. Resolve product/runtime a
 - Timelines and forks: [timeline kinds, the fork contract and its manifest](docs/protocols/timelines.md).
 - Usage and commerce hooks: [usage events](docs/protocols/usage.md).
 - Source ingestion: [context ingestion](docs/protocols/context-ingestion.md).
-- `apps/web`: [README](apps/web/README.md), [isometric scene](apps/web/docs/scene.md), [shell UI tokens](DESIGN.md).
 
 ## Documentation conventions
 
@@ -34,7 +32,7 @@ This repository owns Clockgrove product/runtime truth. Resolve product/runtime a
 ## Product and capability boundaries
 
 - The deterministic simulation and typed application paths own canonical physical mutation. Models and tools may reason and propose, but do not become world-truth authority.
-- PostgreSQL is canonical durable world history. Runtime actors, queues, caches, indexes, browser state, and provider sessions are recoverable execution or projection state.
+- PostgreSQL is canonical durable world history. Runtime actors, queues, caches, indexes, client state, and provider sessions are recoverable execution or projection state.
 - Keep provider SDK types behind project-owned adapters and composition roots. Preserve provider-neutral durable contracts.
 - `clockgrove/pendulum` is an external development capability. It may operate this repository, but must not become a product/runtime dependency or override accepted Clockgrove authority.
 - Agent skills live in `.agents/skills/<name>/`, and `.claude/skills/<name>` is a symlink to each. They are guidance, not authority: where a skill and this file or a repository doc differ, the file or doc wins.
@@ -60,12 +58,12 @@ This repository owns Clockgrove product/runtime truth. Resolve product/runtime a
 
 - Commands, required tools, workspace rules and runtime composition facts live in [`docs/runbooks/development.md`](docs/runbooks/development.md). Read it before adding a package, check or dependency.
 - Tests follow [`docs/runbooks/testing.md`](docs/runbooks/testing.md): unit tests are scaffolding while building and are deleted before handoff; keep one integration test per claim, goldens and the database attack suite. `pnpm check` enforces the test budget.
-- Tests that launch a browser live in the `include` of `tests/ci/vitest.browser.config.ts`, which runs only in the CI jobs that install Chromium (Qualification, nightly and on dispatch); `pnpm check` refuses Playwright anywhere else.
+- The engine runs no browser: no test, check or job launches one, and `pnpm check` refuses a Playwright or `@vitest/browser` import or a browser launch in any engine source file.
 - Answer the six questions of [`docs/runbooks/design-checklist.md`](docs/runbooks/design-checklist.md) (authority, growth, attribution, hot-path cost, test independence, sourced numbers) in a design note before writing code, and again at handoff with `file:line` evidence. Reviewers check the answers.
 - **Pre-release means no backward compatibility** (owner decision, 2026-12-01). Schemas, contracts and file formats change in place, and the same change updates every caller. Do not add migration history, upcasters, backfills, version shims, deprecation paths or tests that earlier data still loads. Before 1.0 a database schema change edits the `db/schema/` baseline in place: nothing preserves earlier schemas or stored data, and a deployed database is recreated from the baseline. World-pack migrations are a product feature for pack authors and are not covered by this rule.
-- **Clockgrove is a library, not an app.** It tests its own contracts. User journeys through a browser, visual snapshots of a themed world and deployment evidence belong to the app that uses Clockgrove. Do not add a browser journey for behaviour a contract test can prove.
+- **Clockgrove is a library, not an app.** It is an SDK: it proves itself through its contracts, its SDK, the plain-text client (`pnpm text-client`) and the protocol conformance suite (`packages/client/conformance`). Clients with a user interface live downstream, and nothing here depends on, names or links to them. User journeys through a browser, visual snapshots of a themed world and deployment evidence belong to the app that uses Clockgrove.
 - **Every operation needs a reason to exist now.** A test, check or job that takes time must protect a current claim; see "A slow test must earn its time" in the testing runbook. One-time work (a spike, a comparison, a proof that two things are equal) is deleted in the pull request that records its result.
-- Do not run the browser journeys or `test:runtime` before pushing. They run nightly in Qualification; a red run there is fixed as its own issue.
+- Do not run `test:runtime` before pushing. It runs nightly in Qualification; a red run there is fixed as its own issue.
 - Run `pnpm format` before finishing a change. It applies Biome's formatting and safe fixes, which `pnpm check` only verifies.
 - Use the current wave's commands and exit evidence. Do not implement later-wave behavior merely to make an earlier wave appear complete.
 - Validate package boundaries, deterministic contracts, the schema baseline, authorization isolation, clean bootstrap, and recovery in proportion to the affected Work Item.

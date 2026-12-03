@@ -6,8 +6,9 @@
 // journeys write their §18 samples beside the manifest, and runs the scripted evals. It maps every
 // §17 scenario, the crash matrix, the security fixtures, the §18 gates and the §20 items to the
 // tests that prove them, aggregates the §18 measurements, and keeps hosted and real-provider items
-// pending on issue 3 and the rubric pilot pending on its owner. The manifest and its evidence are
-// written once to a directory this run owns and made read-only; a second run never overwrites them.
+// pending on issue 3 and the rubric pilot pending on its owner; a row whose claim is only what a
+// person sees is not applicable to the engine. The manifest and its evidence are written once to a
+// directory this run owns and made read-only; a second run never overwrites them.
 // Exit 0 when the manifest is written, whatever the exit decision.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -26,9 +27,9 @@ const HOSTED = { ownerIssue: 3, blockedOn: [1, 2] };
 const json = async (file) => JSON.parse(await readFile(file, "utf8"));
 /**
  * The §17 local suites in plan order, then the database attack suite, with the files each runs
- * (package.json names the same files; tests/ci/qualify-wave5.test.mjs checks they agree). A
- * browser suite needs CI=true, the guard of tests/ci/vitest.browser.config.ts. Decision: 15 minutes
- * per suite, as qualify:wave4, except test:db, which runs every PostgreSQL attack file: 60 minutes.
+ * (package.json names the same files; tests/ci/qualify-wave5.test.mjs checks they agree).
+ * Decision: 15 minutes per suite, except test:db, which runs every PostgreSQL attack file: 60 minutes.
+ * The §17 browser suites (the matrix's notEngineSuites) are not the engine's and are not run.
  */
 const SUITES = (await json(path.join(root, MATRIX))).suites.map((suite) => ({
   ...suite,
@@ -185,18 +186,14 @@ for (const suite of SUITES) {
   const started = Date.now();
   const result = await ownedSubprocess("pnpm", ["run", suite.name], {
     cwd: root,
-    env: {
-      ...localEnv,
-      CLOCKGROVE_WAVE5_EVIDENCE: evidence,
-      ...(suite.browser ? { CI: "true" } : {}),
-    },
+    env: { ...localEnv, CLOCKGROVE_WAVE5_EVIDENCE: evidence },
     timeoutMs: (suite.timeoutMinutes ?? 15) * 60_000,
   });
   const log = `${result.stdout}${result.stderr}`;
   await writeFile(path.join(evidence, `${suite.name.replaceAll(":", "-")}.log`), log);
   suites.push({
     name: suite.name,
-    command: `${suite.browser ? "env CI=true " : ""}pnpm run ${suite.name}`,
+    command: `pnpm run ${suite.name}`,
     status: result.status === 0 && !result.error ? "passed" : "failed",
     exitCode: result.status,
     durationMs: Date.now() - started,
@@ -252,6 +249,11 @@ const resolve = async (row) => {
       suite,
       result: suite === null ? "outside-wave5-suites" : passed(suite) ? "passed" : "failed",
     });
+  }
+  // A row whose claim is only what a person sees is not the engine's: no evidence, no blocker.
+  if (row.notApplicable) {
+    assert.equal(row.evidence.length, 0, `${row.id}: a not-applicable row cites no evidence`);
+    return { ...row, evidence: evidenceRows, status: "not-applicable" };
   }
   const proven =
     evidenceRows.length > 0 &&
@@ -584,16 +586,12 @@ const section20 = [
 );
 
 const uiAccessibility = {
-  suites: ["test:e2e:chat", "test:e2e:approvals"].map((name) => ({
-    name,
-    status: passed(name) ? "passed" : "failed",
-  })),
   rows: ["X14", "S14"].map((id) => ({ id, status: byId(id).status })),
 };
 
 const deviations = [
   ...allRows
-    .filter(({ status }) => status !== "passed")
+    .filter(({ status }) => status !== "passed" && status !== "not-applicable")
     .map(({ id, scenario, item, status, deviation }) => ({
       id,
       item: scenario ?? item,

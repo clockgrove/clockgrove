@@ -4,11 +4,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { canonicalCommands, verifyLfs } from "../bootstrap.mjs";
-import {
-  browserCommand,
-  localRecoveryCommand,
-  nativeRecoveryCommand,
-} from "./canonical-commands.mjs";
+import { localRecoveryCommand, nativeRecoveryCommand } from "./canonical-commands.mjs";
 import {
   collectEvidence,
   digest,
@@ -39,7 +35,6 @@ if (strictCi) {
     "actual CI run attempt required",
   );
   assert.equal(process.env.GITHUB_SHA, commit, "actual CI candidate identity required");
-  await readPassingReceipt(directory, "browser", { commit, tree }, browserCommand);
   await readPassingReceipt(directory, "build", { commit, tree }, [
     "node",
     "scripts/ci/build.mjs",
@@ -49,9 +44,7 @@ if (strictCi) {
 const ciFiles = strictCi ? await fileInventory(path.join(directory, "build")) : null;
 if (strictCi)
   assert(
-    ciFiles.length &&
-      ciFiles.some((file) => file.path.startsWith("worker/")) &&
-      ciFiles.some((file) => file.path.startsWith("web/")),
+    ciFiles.length && ciFiles.some((file) => file.path.startsWith("worker/")),
     "complete actual CI build inventory required",
   );
 assert.equal(
@@ -157,9 +150,8 @@ if (hydrated) {
       }
       const inventory = await fileInventory(path.join(owner, `${label}-build`));
       assert(
-        inventory.some((file) => file.path.startsWith("worker/")) &&
-          inventory.some((file) => file.path.startsWith("web/")),
-        "complete worker/web inventory required",
+        inventory.some((file) => file.path.startsWith("worker/")),
+        "complete worker inventory required",
       );
       builds.push({ inventory, buildDigest: digest(JSON.stringify(inventory)) });
     }

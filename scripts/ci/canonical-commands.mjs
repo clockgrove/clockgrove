@@ -13,13 +13,6 @@ export const canonicalCommands = [
   ["supply-chain", ["pnpm", "run", "verify:supply-chain"]],
 ];
 
-export const browserCommand = [
-  "node",
-  "node_modules/vitest/vitest.mjs",
-  "run",
-  "--config",
-  "tests/ci/vitest.browser.config.ts",
-];
 export const localRecoveryCommand = [
   "node",
   "node_modules/vitest/vitest.mjs",

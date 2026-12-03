@@ -10,7 +10,6 @@ export default defineConfig({
     expect: { poll: { timeout: 30_000 } },
     projects: [
       "packages/*",
-      "apps/web",
       {
         test: {
           name: "infra",
@@ -47,7 +46,6 @@ export default defineConfig({
             "tests/ci/qualify-wave1.test.mjs",
             "tests/ci/qualify-wave2.test.mjs",
             "tests/ci/qualify-wave3.test.mjs",
-            "tests/ci/qualify-wave4-evidence.test.mjs",
             "tests/ci/qualify-wave5.test.mjs",
           ],
         },

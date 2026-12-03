@@ -159,7 +159,7 @@ Amended (2026-11-07): the owner-supplied reference is committed at [docs/design/
 
 All tokens live in versioned CSS variables and a design-token package. Color alone never carries state.
 
-Amended (2026-11-09): satisfied for the world-agnostic shell by [DESIGN.md](../../DESIGN.md), which holds the shell's default UI tokens in Google Labs' DESIGN.md format and generates the versioned `--cg-v1-*` CSS variables, with a drift check and a pinned lint in `pnpm check`. A world's tokens override them through the theme seam of [world presentation](../protocols/world-presentation.md). The Raccoon World palette listed above lives in that world's repository, not in the shell defaults.
+Amended (2026-11-09): satisfied for the world-agnostic shell by DESIGN.md, which holds the shell's default UI tokens in Google Labs' DESIGN.md format and generates the versioned `--cg-v1-*` CSS variables, with a drift check and a pinned lint in `pnpm check`. A world's tokens override them through the theme seam of [world presentation](../protocols/world-presentation.md). The Raccoon World palette listed above lives in that world's repository, not in the shell defaults.
 
 ### 4.3 Required desktop regions
 
@@ -444,7 +444,7 @@ external worlds can use painterly or flat-cartoon profiles. The issue 813
 WebGL/atlas envelope. Generated manifest v2 provenance records provider output
 grants; MIT requires permission to relicense, CC-BY retains attribution, and
 non-commercial or provider-retained outputs cannot deploy. External authors use
-[world-location asset commands](../../packages/assets/docs/pipeline.md#external-world-commands)
+world-location asset commands
 from a pinned checkout, including single-asset validation, reviewed atlas and
 licence builds, and human-approved golden rendering.
 
@@ -649,7 +649,7 @@ Amended (2026-11-06): the §15.1 suites are package scripts (see [development.md
 Amended (2026-11-07): the owner delegated the review of the §15.3 golden captures to an agent. An agent may approve a capture in `tests/visual/approved-captures.json` on the owner's explicit delegation, recorded in the pull request that adds the approval. CI never approves a capture.
 
 Amended (2026-11-09): the fixture caller and an external-world command use one capture suite,
-[`golden-states.journey.browser.test.mjs`](../../tests/visual/golden-states.journey.browser.test.mjs).
+`golden-states.journey.browser.test.mjs`.
 The matrix is 1536×864, 1280×720 and 390×844 on WebGPU and forced WebGL2, with dusk/rain at
 low, medium and high quality (and the existing night/rain tier captures). From any working
 directory, an author invokes a separately installed, exact-commit checkout's
@@ -660,8 +660,8 @@ actor needs recorded Why evidence; a reactive actor remains valid before cogniti
 Captures and hashes stay in the world repository, together with its `approved-captures.json`.
 Only an exact approved file/digest pair counts; a changed capture returns to pending until
 reviewed again. CI never approves, and the existing fixture invocation and approval file stay
-unchanged. See the [pinned-checkout instructions](../../packages/simulator/docs/conformance.md#external-visual-goldens)
-and [visual golden workflow](../../tests/visual/README.md).
+unchanged. See the pinned-checkout instructions
+and visual golden workflow.
 
 ---
 

@@ -10,15 +10,15 @@ Clockgrove is the platform, not a particular world. [Raccoon World](https://gith
 
 Clockgrove is an engine you deploy yourself, not a hosted service. The unit of deployment is a world: your world pack plus a pinned Clockgrove, deployed into your own cloud account. Nobody signs in to Clockgrove itself. It has two kinds of user:
 
-- **Developers** clone Clockgrove, write a world pack and configure their own cloud and identity provider. Clockgrove supplies the runtime (one Cloudflare Worker with World, Space and ActorAgent Durable Objects, queues, workflows, a Neon PostgreSQL journal and R2), the default React + Three.js web client and the world MCP server. Its deploy tooling targets only this repository's qualified commit, for the `development` and validation environments; deploying a developer's world pack, and any `production` deployment, are not built yet.
-- **Players** will sign in to a world's deployment. Google is the decided first sign-in provider, through the Better Auth reference adapter, with Clerk as an optional adapter. Neither Google sign-in nor the Clerk adapter is built yet: today the Better Auth adapter only verifies sessions (bearer tokens, the MCP OAuth provider and API keys). Owner tools such as approvals and run inspection live inside that deployment, for its owner role.
+- **Developers** clone Clockgrove, write a world pack and configure their own cloud and identity provider. Clockgrove supplies the runtime (one Cloudflare Worker with World, Space and ActorAgent Durable Objects, queues, workflows, a Neon PostgreSQL journal and R2), the world MCP server, the TypeScript client SDK with a plain-text client, and the protocol conformance suite any client can run. Clockgrove is an SDK, not a UI: clients with a user interface are built downstream, and nothing here depends on them. Its deploy tooling targets only this repository's qualified commit, for the `development` and validation environments; deploying a developer's world pack, and any `production` deployment, are not built yet.
+- **Players** will sign in to a world's deployment. Google is the decided first sign-in provider, through the Better Auth reference adapter, with Clerk as an optional adapter. Neither Google sign-in nor the Clerk adapter is built yet: today the Better Auth adapter only verifies sessions (bearer tokens, the MCP OAuth provider and API keys). The deployment's runtime serves the approval and run-inspection routes for its owner role; the tools that present them are clients.
 
 > Build persistent worlds from deterministic physical truth plus subjective, agentic cognition.
 
 **Before you go further:**
 
 - Clockgrove is in active development, with no release and no hosted demo. Everything here runs on your own machine. See [Status](#status).
-- The supported setup is Linux with Node.js 24.21.0 and pnpm 12.9.1, both exact. The browser view also needs PostgreSQL 18.6 with pgvector 0.8.7, also exact.
+- The supported setup is Linux with Node.js 24.21.0 and pnpm 12.9.1, both exact. A local world (`pnpm dev:world`) also needs PostgreSQL 18.6 with pgvector 0.8.7, also exact.
 - Local use needs no account, API key or cloud resource, and costs nothing.
 - Pull requests from outside contributors are not accepted before 1.0. Issues are welcome. See [Help, security, contributing and license](#help-security-contributing-and-license).
 
@@ -30,7 +30,7 @@ Clockgrove is an engine you deploy yourself, not a hosted service. The unit of d
 | Write a world pack and check it against the engine | `packages/world-pack-sdk`, pack conformance | Built |
 | Keep a world's history in PostgreSQL and replay it | `packages/persistence`, `db/schema` | Built |
 | Run a world on the actor runtime (Cloudflare Workers; workerd locally) | `apps/runtime` | Built locally; hosted qualification pending |
-| Run a local world for any client, and watch it in a browser | `pnpm dev:world`, `apps/web` | Wave 4, underway |
+| Run a local world for any client, and watch it with the plain-text client | `pnpm dev:world`, `packages/client` | Wave 4, underway |
 | Talk with inhabitants and connect tools over MCP | `apps/runtime`, `packages/model-gateway` | Wave 5, in progress; not in the local world below |
 | Memory and learning, authoring through preview timelines, the Raccoon World demo, hosted and shared worlds | See the wave plans | Planned, Waves 6 to 12 |
 
@@ -117,12 +117,6 @@ It starts a temporary PostgreSQL cluster and the runtime in workerd, and when th
 CLOCKGROVE_CREDENTIAL=<player credential> pnpm text-client --tenant <id> --world <id> --timeline <id> --space <id>
 ```
 
-To watch it in the web client, start `CLOCKGROVE_WORLD_ORIGIN=http://127.0.0.1:8787 pnpm --filter @clockgrove/web dev`, open `/worlds/<tenant>/<world>/<timeline>/<space>` on the printed Vite URL and sign in with a credential from the line.
-
-<img src="tests/visual/dusk-rain-high@1280x720.png" width="640" alt="The web client showing the fixture world at dusk in heavy rain: a clock and weather bar, a scene of placeholder shapes, and a feed of events such as a water bowl collecting rain">
-
-*The web client on the fixture world, from the repository's reviewed visual captures ([`tests/visual/`](tests/visual/README.md)). The captured world has been advanced by its test. The fixture's art is plain placeholder shapes on purpose; a real world brings its own.*
-
 ## How it fits together
 
 The words this repository uses:
@@ -148,7 +142,7 @@ The parts and what each does:
 | `packages/application`, `packages/contracts`, [`packages/domain`](packages/domain/README.md) | Typed application authority, shared contracts and domain vocabulary. |
 | [`packages/model-gateway`](packages/model-gateway/README.md) | The one path from cognition to a language model. |
 | [`apps/runtime`](apps/runtime/README.md) | The world runtime for Cloudflare Workers: commands, scheduling, realtime scene delivery. |
-| [`apps/web`](apps/web/README.md) | The browser client: scene, event feed, Why inspector and a complete text path. |
+| [`packages/client`](packages/client/README.md) | The TypeScript client SDK, the plain-text client (`pnpm text-client`) and the protocol conformance suite. |
 | [`worlds/fixture`](worlds/fixture/README.md) | Clockgrove's own test worlds. Platform code names no other world. |
 | `infra/` | Environment and deployment configuration (OpenTofu, Wrangler). Not needed locally. |
 
@@ -182,7 +176,6 @@ Local development and CI need none: the local world runs on a temporary database
 | `simulate advance` exits 1 with `TARGET_NOT_AFTER_CURRENT` | `--to` is an absolute simulation time. Use a value after the world's current time. |
 | The CLI printed JSON with a `refusal` | Look up `refusal.code` in the [CLI reference](packages/simulator/docs/cli.md#exit-codes) and the [refusal codes](packages/simulator/docs/refusal-codes.md). |
 | `pnpm dev:world` fails with `PostgreSQL 18.6 is required` | Every PostgreSQL tool must report 18.6, with pgvector 0.8.7. See [local prerequisites](docs/runbooks/database.md#local-prerequisites-and-isolation). |
-| The browser shows **World not available.** | Open the world route built from the ready line's `scope` and sign in with its owner or player credential. |
 | A temporary database is left behind | Only a SIGKILL of the launcher causes this. Stop with Ctrl-C instead, and delete the leftover directory from your temporary folder. |
 
 ## Documentation
@@ -202,7 +195,7 @@ Start with the [documentation index](docs/clockgrove-documentation-index.md). It
 | Operate the runtime | [Runtime runbook](docs/runbooks/runtime.md), [infrastructure runbook](docs/runbooks/infrastructure.md) |
 | Find a package's contract | The [documentation map](AGENTS.md#documentation-map) in AGENTS.md |
 | Read how residents write field guides and how "why" comparisons work | [Field guides and counterfactual Why ADR](docs/adr/clockgrove-adr-field-guides-and-counterfactual-why.md) |
-| Follow the brand and visual direction | [BRAND.md](BRAND.md), [STYLE.md](STYLE.md), [DESIGN.md](DESIGN.md) |
+| Follow the brand and visual direction | [BRAND.md](BRAND.md), [STYLE.md](STYLE.md) |
 | Learn how AI-made content is disclosed to players | [AI content disclosure policy](docs/policy/ai-content-disclosure.md) |
 
 ## Working on Clockgrove
@@ -226,7 +219,7 @@ Canonical repository content is written as if it may be public. Personal deploym
 
 ## Status
 
-There is no release line and no version to depend on yet: the root package is `0.0.0` and private, and a world repository pins a Clockgrove commit. The foundation, deterministic kernel, journal and replay, and actor runtime (Waves 0 to 3) are built. The visual projection and web client (Wave 4) are underway, and qualification on the validation deployment is still pending. Conversations, models, capabilities and MCP (Wave 5) are in progress, and not yet part of the local world. Later waves add memory and learning, authoring, the reference-world demo and the open-source release. GitHub Issues hold the live state of each wave.
+There is no release line and no version to depend on yet: the root package is `0.0.0` and private, and a world repository pins a Clockgrove commit. The foundation, deterministic kernel, journal and replay, and actor runtime (Waves 0 to 3) are built. The visual projection (Wave 4) is underway, and qualification on the validation deployment is still pending. Conversations, models, capabilities and MCP (Wave 5) are in progress, and not yet part of the local world. Later waves add memory and learning, authoring, the reference-world demo and the open-source release. GitHub Issues hold the live state of each wave.
 
 ## Help, security, contributing and license
 

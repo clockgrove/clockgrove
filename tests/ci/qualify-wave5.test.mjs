@@ -41,6 +41,7 @@ it("cites only present markers in files a suite of the run runs", () => {
   for (const row of rows) {
     expect(["full", "partial", "gap"]).toContain(row.coverage);
     if (row.coverage !== "full") expect(row.deviation, row.id).toMatch(/\S/u);
+    if (row.notApplicable) expect(row.evidence, row.id).toEqual([]);
   }
 });
 
@@ -76,8 +77,11 @@ it("maps every §17 suite and scenario, fiber phase, wake kind and security fixt
   );
   const section = plan.slice(plan.indexOf("## 17."), plan.indexOf("## 18."));
   const required = [...section.matchAll(/^pnpm (\S+)$/gmu)].map((match) => match[1]);
+  // The browser suites are not the engine's: the engine has no user interface.
+  const pending = matrix.notEngineSuites;
+  expect(pending).toEqual(["test:e2e:chat", "test:e2e:approvals"]);
   expect(suites.map(({ name }) => name)).toEqual([
-    ...required.filter((name) => name !== "qualify:wave5:staging"),
+    ...required.filter((name) => name !== "qualify:wave5:staging" && !pending.includes(name)),
     "test:db",
   ]);
   const scenarios = [...section.matchAll(/^- (.+);?$/gmu)].length;

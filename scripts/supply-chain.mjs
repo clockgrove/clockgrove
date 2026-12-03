@@ -30,15 +30,7 @@ const allowedLicenses = new Set([
 // Licences a person verified for packages whose registry metadata declares none, keyed by exact
 // name@version and backed by the upstream licence file. Another version of the same package is
 // unlicensed again until someone re-verifies it. The expression still goes through the allowlist.
-const verifiedLicenses = new Map([
-  [
-    "@google/design.md@0.4.0",
-    {
-      license: "Apache-2.0",
-      evidence: "https://github.com/google-labs-code/design.md/blob/0.4.0/LICENSE",
-    },
-  ],
-]);
+const verifiedLicenses = new Map();
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Advisories a person reviewed and accepted until a date, keyed by exact `name@version` and the
 // advisory's GHSA id, each with why it does not apply here and the evidence. Another locked version,
@@ -116,7 +108,7 @@ export async function checkDependencyPolicy(directory) {
 // (one AND expression), so the allowlist fails closed: the list says which licences the package is
 // under, not that a user may choose one; else the verified record for exactly that key. A malformed
 // array (empty, or an entry whose type is not one SPDX identifier) declares nothing.
-export function componentLicenses(key, metadata) {
+export function componentLicenses(key, metadata, verified = verifiedLicenses) {
   if (metadata.license) return [{ expression: metadata.license }];
   const legacy = metadata.licenses;
   if (
@@ -130,8 +122,8 @@ export function componentLicenses(key, metadata) {
     )
   )
     return [{ expression: legacy.map((entry) => entry.type).join(" AND ") }];
-  const verified = verifiedLicenses.get(key);
-  return verified ? [{ expression: verified.license, acknowledgement: "concluded" }] : [];
+  const record = verified.get(key);
+  return record ? [{ expression: record.license, acknowledgement: "concluded" }] : [];
 }
 export function checkLicense(license, component) {
   assert(
@@ -254,12 +246,30 @@ export function checkProvenanceInventory(directory) {
   if (problems.length) throw new Error(`provenance inventory:\n${problems.join("\n")}`);
 }
 const execute = promisify(execFile);
+// A registry response that stalls mid-transfer is abandoned after 15 s without progress and tried
+// again, rather than holding one attempt open for the whole minute: a single stalled connection
+// used to spend every retry and fail the check on the network, not on the dependencies.
+const registryCurlOptions = [
+  "--fail",
+  "--silent",
+  "--show-error",
+  "--connect-timeout",
+  "15",
+  "--speed-limit",
+  "1",
+  "--speed-time",
+  "15",
+  "--max-time",
+  "60",
+  "--retry",
+  "5",
+  "--retry-max-time",
+  "300",
+];
 async function registry(url) {
-  const result = await execute(
-    "curl",
-    ["--fail", "--silent", "--show-error", "--max-time", "60", "--retry", "2", url],
-    { maxBuffer: 32 * 1024 * 1024 },
-  );
+  const result = await execute("curl", [...registryCurlOptions, url], {
+    maxBuffer: 32 * 1024 * 1024,
+  });
   return JSON.parse(result.stdout);
 }
 export async function lockedComponents(directory) {
@@ -354,11 +364,12 @@ export async function verifySupplyChain(
         execFileSync(
           "curl",
           [
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--retry",
-            "2",
+            ...registryCurlOptions,
+            // The bulk advisory lookup answers for the whole lockfile at once, so it gets longer.
+            "--speed-time",
+            "60",
+            "--max-time",
+            "180",
             "--header",
             "Content-Type: application/json",
             "--data-binary",

@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -285,13 +285,3 @@ it("starts the same world for the same --seed", async () => {
   expect(again).toBe(first);
   expect(other).not.toBe(first);
 }, 60_000);
-
-// `node scripts/capture-world.mjs --help` prints its usage and exits 0.
-it("prints capture-world's usage", () => {
-  const help = spawnSync(process.execPath, ["scripts/capture-world.mjs", "--help"], {
-    cwd: root,
-    encoding: "utf8",
-    timeout: 30_000,
-  });
-  expect([help.status, help.stdout], help.stderr).toEqual([0, expect.stringContaining("Usage:")]);
-}, 30_000);
