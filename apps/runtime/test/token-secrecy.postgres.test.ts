@@ -1,11 +1,14 @@
 // Issue 669: no token or connection ticket is stored, journaled or logged. Every kind of request
-// that carries one runs through the composed runtime, then every row of every table and every
-// console line is searched for it.
+// that carries one runs through the composed runtime (commands, the ticket exchange, the scene
+// stream upgrade a ticket opens, identity linking, the world MCP server, a service issuer's token),
+// then every row of every table, every console line and what the scene join hands on is searched.
 import { readFile } from "node:fs/promises";
 import {
   CONNECTION_TICKET_ROUTE,
   decodeConnectionTicket,
   IDENTITY_LINK_ROUTE,
+  SCENE_PROTOCOL,
+  SCENE_TICKET_PREFIX,
 } from "@clockgrove/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -16,7 +19,7 @@ import {
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
 import { createTestIssuer } from "../local/test-issuer.js";
-import {
+import entry, {
   composeRuntime,
   injectRuntimeComposition,
   type RuntimeEnvironment,
@@ -67,20 +70,42 @@ describe("token secrecy", () => {
         ),
       );
       const issuer = await createTestIssuer();
+      // A game backend's service issuer, its `backend` subject linked to the same principal.
+      const service = await createTestIssuer("https://backend.clockgrove.test");
       await psql(
         tools,
         environment,
         `UPDATE clockgrove_management.identity_links SET issuer = '${issuer.issuer}' WHERE subject = 'local-subject';
-         UPDATE clockgrove.world_memberships SET grants = ARRAY['runtime:no-op', 'runtime:world-observe', 'runtime:identity-link']`,
+         INSERT INTO clockgrove_management.identity_links (issuer, subject, external_identity_id, principal_id)
+         VALUES ('${service.issuer}', 'backend', 'identity-backend', 'principal-runtime');
+         UPDATE clockgrove.world_memberships SET grants = ARRAY['runtime:no-op', 'runtime:world-observe', 'runtime:identity-link'],
+           privacy_ceiling = '{"version":1,"allowedCategories":["operator_evidence","public_scene"]}'`,
       );
-      injectRuntimeComposition(undefined);
-      const dependencies = composeRuntime({
+      // What the composed scene join hands the scene's owner: its URL and every header.
+      const handedOn: string[] = [];
+      const env = {
         HYPERDRIVE: { connectionString: connection("clockgrove_runtime") },
         MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
         WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_world_reader"),
-        TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
+        TRUSTED_ISSUERS: JSON.stringify([
+          issuer.setting,
+          { ...service.setting, callerKind: "service" },
+        ]),
         PROVIDER_ENVIRONMENT: "local",
-      } as RuntimeEnvironment);
+        RUNTIME_ORIGIN: "http://runtime.test",
+        RUNTIME_SIGNING_SECRET: TICKET_SIGNING_KEY,
+        SPACE_DO: {
+          idFromName: (name: string) => name,
+          get: () => ({
+            fetch: async (request: Request) => {
+              handedOn.push(request.url, JSON.stringify([...request.headers]));
+              return new Response(null, { status: 204 });
+            },
+          }),
+        },
+      } as unknown as RuntimeEnvironment;
+      injectRuntimeComposition(undefined);
+      const dependencies = composeRuntime(env);
       const owners = new LocalRuntimeOwnerBindings(dependencies.canonical, dependencies.journal);
       const worker = new RuntimeWorker(
         new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
@@ -100,46 +125,107 @@ describe("token secrecy", () => {
         "local-subject",
       );
       const second = await issuer.mint("linked-subject", { expiresIn: 3600 });
+      const backend = await service.mint("backend", { expiresIn: 3600 });
       const command = (credential: string, overrides = {}) => {
         const input = authenticationRequest(overrides);
         input.headers.set("authorization", `Bearer ${credential}`);
         input.headers.set("x-correlation-id", "correlation-secrecy");
         return worker.fetch(input);
       };
-      const post = (route: string, body: unknown) =>
+      const post = (route: string, body: unknown, credential = valid) =>
         worker.fetch(
           new Request(`http://runtime.test${route}`, {
             method: "POST",
-            headers: { authorization: `Bearer ${valid}`, "content-type": "application/json" },
+            headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
             body: JSON.stringify(body),
           }),
         );
+      const ticketFor = async (credential: string) => {
+        const exchanged = await post(CONNECTION_TICKET_ROUTE, SCOPE, credential);
+        expect(exchanged.status).toBe(200);
+        return decodeConnectionTicket(await exchanged.json()).ticket;
+      };
+      // The scene stream upgrade as a native client opens it: the ticket beside the scene protocol.
+      const join = async (carried: string) => {
+        const url = new URL("http://runtime.test/v1/projection");
+        for (const [key, value] of Object.entries(SCOPE)) url.searchParams.set(key, value);
+        const request = new Request(url, {
+          headers: {
+            upgrade: "websocket",
+            "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_TICKET_PREFIX}${carried}`,
+          },
+        });
+        return (await entry.fetch(request, env)).status;
+      };
+      // The world MCP server, which reads the token again for the client it names.
+      const mcp = async (credential: string) =>
+        (
+          await entry.fetch(
+            new Request("http://runtime.test/mcp", {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${credential}`,
+                accept: "application/json, text/event-stream",
+                "content-type": "application/json",
+                "mcp-protocol-version": "2025-11-25",
+              },
+              body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+            }),
+            env,
+          )
+        ).status;
 
       expect((await command(valid)).status).toBe(200);
       expect((await command(valid, { spaceId: "different" })).status).toBe(403);
       for (const refused of [expired, forged, untrusted])
         expect((await command(refused)).status).toBe(401);
-      const exchanged = await post(CONNECTION_TICKET_ROUTE, SCOPE);
-      expect(exchanged.status).toBe(200);
-      const { ticket } = decodeConnectionTicket(await exchanged.json());
+      const ticket = await ticketFor(valid);
+      expect(await join(ticket)).toBe(204);
+      const serviceTicket = await ticketFor(backend);
+      expect(await join(serviceTicket)).toBe(204);
+      expect(handedOn.length).toBe(4);
+      const mcpToken = await issuer.mint("local-subject", { claims: { azp: "agent" } });
+      expect(await mcp(mcpToken)).toBe(200);
+      expect(await mcp(expired)).toBe(401);
+      // A game backend's command, journaled with the service as its caller.
+      const serviceCommand = await command(backend, {
+        commandId: "command-runtime-service",
+        actionId: "action-runtime-service",
+        eventId: "event-runtime-service",
+        authorityDecisionId: "authority-runtime-service",
+        expectedProjectionRevision: "1",
+      });
+      expect(serviceCommand.status).toBe(200);
       expect(await (await post(IDENTITY_LINK_ROUTE, { ...SCOPE, token: second })).json()).toEqual({
         linked: true,
       });
 
       const dump = (await psqlQuery(tools, environment, DUMP_SQL)) as string;
-      // Not vacuous: the dump holds the journaled command, its decision and the new link.
+      // Not vacuous: the dump holds the person's and the service's journaled commands, their
+      // decisions and the new link.
       expect(
         await psqlQuery(
           tools,
           environment,
           `SELECT (SELECT string_agg(correlation_id, ',') FROM clockgrove.events) || '|' ||
-             (SELECT string_agg(outcome, ',') FROM clockgrove.authority_decisions) || '|' ||
+             (SELECT string_agg(outcome || ':' || coalesce(inputs->>'callerKind', '-'), ',' ORDER BY authority_decision_id)
+                FROM clockgrove.authority_decisions) || '|' ||
              (SELECT linked_by_subject FROM clockgrove_management.identity_links WHERE subject = 'linked-subject')`,
         ),
-      ).toBe("correlation-secrecy|allow|local-subject\n");
+      ).toBe("correlation-secrecy,correlation-secrecy|allow:person,allow:service|local-subject\n");
       expect(logged.length).toBeGreaterThan(0);
-      const output = logged.join("\n");
-      for (const carried of [valid, expired, forged, untrusted, second, ticket])
+      const output = [...logged, ...handedOn].join("\n");
+      for (const carried of [
+        valid,
+        expired,
+        forged,
+        untrusted,
+        second,
+        backend,
+        mcpToken,
+        ticket,
+        serviceTicket,
+      ])
         for (const fragment of [carried, carried.slice(carried.lastIndexOf(".") + 1)]) {
           expect(dump).not.toContain(fragment);
           // bytea columns (command bytes) are dumped as hex.
