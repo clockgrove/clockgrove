@@ -48,7 +48,7 @@ The pure reducer behind this is `initialConvergence(scope)` and `reduceProjectio
 
 ## Telemetry
 
-The optional `ClientTelemetry` hook (`src/telemetry.ts`), `{ measure(name, category, value) }`, receives reducer latency and client error counts. Without it nothing is measured.
+The optional `ClientTelemetry` hook (`src/telemetry.ts`), `{ measure(name, category, value) }`, receives reducer latency, scene recovery and client socket error points. Without it nothing is measured.
 
 ## Send a command
 
