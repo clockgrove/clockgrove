@@ -2,7 +2,12 @@ import {
   AuthorizationRefusedError,
   type RuntimeAuthorizationContext,
 } from "@clockgrove/application";
-import { type BrowserScope, decodeBrowserScope } from "@clockgrove/contracts";
+import {
+  type BrowserScope,
+  decodeBrowserScope,
+  EFFECT_CONTROL_ROUTES,
+  type EffectControlRoute,
+} from "@clockgrove/contracts";
 import { composeEffectControls, type EffectControlsConfiguration } from "./effect-controls.js";
 import type { ResearchConfiguration, ResearchResumeTarget } from "./research.js";
 import {
@@ -78,34 +83,37 @@ export async function handleEffectEndpoint(
       if (typeof value !== "string" || !value || value.length > 1024) throw new Error();
       return value;
     };
+    if (!(EFFECT_CONTROL_ROUTES as readonly string[]).includes(action))
+      return Response.json({ error: "not_found" }, { status: 404, headers });
+    const route = action as EffectControlRoute;
     let value: unknown;
-    if (action === "approvals") {
+    if (route === "approvals") {
       if (body.sessionId !== undefined && typeof body.sessionId !== "string") throw new Error();
       value = { approvals: await controls.approvals(scope, body.sessionId as string | undefined) };
-    } else if (action === "approval") {
+    } else if (route === "approval") {
       value = await controls.approval({ scope, approvalId: text("approvalId") });
-    } else if (action === "decide" || action === "revoke") {
+    } else if (route === "decide" || route === "revoke") {
       const approvalId = text("approvalId");
       const target = { scope, approvalId };
-      if (action === "revoke") value = await controls.revoke(target);
+      if (route === "revoke") value = await controls.revoke(target);
       else {
         if (body.decision !== "approved" && body.decision !== "denied") throw new Error();
         value = await controls.decide(target, body.decision);
       }
       const resume = await ports.research.approvalTarget(scope, approvalId);
       if (resume) await ports.wake(resume);
-    } else if (action === "uncertain") {
+    } else if (route === "uncertain") {
       value = { uncertain: await controls.uncertain(scope, body.sessionId as string | undefined) };
-    } else if (action === "retry") {
+    } else if (route === "retry") {
       value = await ports.research.retry(scope, text("effectId"), context);
-    } else if (action === "resolve") {
+    } else {
       if (body.disposition !== "done" && body.disposition !== "failed") throw new Error();
       value = await controls.resolve(
         { scope, effectId: text("effectId") },
         text("attemptId"),
         body.disposition,
       );
-    } else return Response.json({ error: "not_found" }, { status: 404, headers });
+    }
     return Response.json(value, { headers });
   } catch {
     return Response.json({ error: "effect_control_refused" }, { status: 403, headers });

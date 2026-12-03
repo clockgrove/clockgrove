@@ -1002,7 +1002,9 @@ attempt.
 
 The authenticated local `/v1/runtime/effects/` POST surface provides `approvals`, `approval`,
 `decide`, `revoke`, `uncertain`, `resolve` and `retry`. Requests carry the complete scope and a command
-identity; human identity comes only from the verified bearer session. The designated
+identity; human identity comes only from the verified bearer session. Their request and
+answer shapes and decoders, and those of `/v1/runtime/mcp/`, are the contracts' owner controls
+(`packages/contracts/src/owner-controls.ts`), which `@clockgrove/client` publishes. The designated
 approver can inspect the exact encrypted argument preview and decide approved or denied.
 Session uncertainty reads require current membership, conversation privacy and participation
 in the exact scoped session; only that session’s canonical proposal events are included.

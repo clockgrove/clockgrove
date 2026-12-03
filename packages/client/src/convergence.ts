@@ -3,7 +3,7 @@ import {
   decodeObserverSceneMessage,
   type ObserverSceneMessage,
   type SceneProjection,
-} from "@clockgrove/contracts";
+} from "@clockgrove/contracts/client";
 import { applyScenePatch, sameSceneScope as sameScope } from "./scene-patch.js";
 
 export interface RecoveryBudget {

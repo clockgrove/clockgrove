@@ -3,7 +3,7 @@ import type {
   LivingScene,
   SceneCompatibilityCode,
   SceneProjection,
-} from "@clockgrove/contracts";
+} from "@clockgrove/contracts/client";
 import { sameSceneScope } from "./scene-patch.js";
 
 export interface SceneStateProjection {

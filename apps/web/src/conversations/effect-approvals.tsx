@@ -1,27 +1,11 @@
+import {
+  decodeEffectApprovalsAnswer,
+  decodeUncertainEffectsAnswer,
+  type EffectApprovalPreview,
+  type UncertainEffect,
+} from "@clockgrove/contracts";
 import { useCallback, useEffect, useState } from "react";
 import type { SceneSession } from "../scene-api.js";
-
-interface ApprovalPreview {
-  readonly approval: {
-    readonly approvalId: string;
-    readonly worldId: string;
-    readonly timelineId: string;
-    readonly spaceId: string;
-    readonly effectId: string;
-    readonly state: string;
-    readonly expiresAt: string;
-    readonly decidedBy: string | null;
-  };
-  readonly capability?: string;
-  readonly arguments: unknown;
-}
-interface UncertainWrite {
-  readonly effectId: string;
-  readonly callId: string;
-  readonly attemptId: string;
-  readonly outcomeCode: string;
-  readonly retryAllowed: boolean;
-}
 
 /** Previews and decisions are server-authorized anew on every request. */
 export function EffectApprovals({
@@ -33,20 +17,18 @@ export function EffectApprovals({
   readonly sessionId?: string | undefined;
   readonly operator?: boolean;
 }) {
-  const [approvals, setApprovals] = useState<ApprovalPreview[]>([]);
-  const [uncertain, setUncertain] = useState<UncertainWrite[]>([]);
+  const [approvals, setApprovals] = useState<readonly EffectApprovalPreview[]>([]);
+  const [uncertain, setUncertain] = useState<readonly UncertainEffect[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const refresh = useCallback(async () => {
-    const result = await session.effectRequest<{ approvals: ApprovalPreview[] }>(
-      "approvals",
-      sessionId ? { sessionId } : {},
+    const result = decodeEffectApprovalsAnswer(
+      await session.effectRequest<unknown>("approvals", sessionId ? { sessionId } : {}),
     );
     setApprovals(result.approvals);
     if (operator || sessionId) {
-      const unresolved = await session.effectRequest<{ uncertain: UncertainWrite[] }>(
-        "uncertain",
-        sessionId ? { sessionId } : {},
+      const unresolved = decodeUncertainEffectsAnswer(
+        await session.effectRequest<unknown>("uncertain", sessionId ? { sessionId } : {}),
       );
       setUncertain(unresolved.uncertain);
     }

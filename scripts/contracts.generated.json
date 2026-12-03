@@ -8,11 +8,13 @@
 
     "audio-asset.ts": "1d6cbae475864e9cc362ab8a14c27894ed5a58921d34bbbdab0d643258e13374",
 
-    "browser-protocol.ts": "1b0a727b6cdc2f497e20d13f982ece62b5e6621f1643e7388449e56903fa089f",
+    "browser-protocol.ts": "5310e27098ca36bd09aa9c3d62b77e028f734429dc0ce86308cb501f762c767c",
 
     "changesets.ts": "c0f88c7d6312db7a8c417a6874d77d21ed6a31a536b67e3f5858446656288cde",
 
     "channels.ts": "8606814b06b231f896a88935b3070a0d5abf2bb4b713dacb2bfb06f630e1a9d6",
+
+    "client.ts": "6afd83b70cc0ac9cffdd16d69a5d5d385557300328b6b92bf13cd632470ccb03",
 
     "cognition.ts": "343037e648ea5976e7cbba113190887d636c8f6219e8e3f9b7b48d5119686ffe",
 
@@ -32,17 +34,19 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "a2b8ce81abb3ceeb5687369c6f0207fd4496d55a2ffca1346bb206083f981fe1",
+    "index.ts": "ebc630440d6e9c40cbde620e7b17c376b68faa856678c5c514e1c92b277129ed",
 
     "ingestion.ts": "7b9eed537cac0939e7982d4cb89bc28c2959c28a74fdd57fec988f7216df9ae9",
 
-    "journal-records.ts": "025e8d7cbd49e52ebc86774612437350b31e78c8868bc035c9138cfa9d1dd9c7",
+    "journal-records.ts": "038d7f38d0974feb79508a16925fd84a1f931cb8fa87b320cc5d58a3c606e628",
 
     "material.ts": "2840d7a6d9b4f5b09fd55d6ca7f06f6a06fdbf78260e9cc825b69dd3dab3cab6",
 
     "model-asset.ts": "201bd7b97abd65e61a7df8964fa0e04418d91e3c862019d386b2147df4ed8b1d",
 
     "offers.ts": "e5ea4b0cb165121d91ae9d7530465391b9afaefc560322668d3d2bcf74f165dd",
+
+    "owner-controls.ts": "f0b6dd6852133a77c386abb645b9f0aff41584101e1e52b84137140ee7e187c2",
 
     "privacy.ts": "eee0e6d1cc4846816e590b3d4a59c46e35909831e303249b54c326e7b9bd9c28",
 

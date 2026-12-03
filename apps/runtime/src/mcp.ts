@@ -22,7 +22,7 @@ import {
   type RuntimeAuthorizationContext,
   SafeMcpHttpClient,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, MCP_ROUTES, type McpRoute } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   type McpSecretPostgreSqlClient,
@@ -35,18 +35,9 @@ import {
 import { now, nowDate } from "./clock.js";
 
 export const MCP_INSTALL_GRANT = "runtime:mcp-install";
-export const MCP_ROUTES = [
-  "list",
-  "connect",
-  "connect-static",
-  "oauth-begin",
-  "oauth-callback",
-  "review",
-  "bind",
-  "refresh",
-  "revoke",
-] as const;
-export type McpRuntimeAction = (typeof MCP_ROUTES)[number];
+/** The routes are the client contract's (`@clockgrove/contracts` owner controls). */
+export { MCP_ROUTES };
+export type McpRuntimeAction = McpRoute;
 
 /** Trusted composition only. Never accept these ports or OAuth registration from HTTP inputs. */
 export interface McpRuntimeConfiguration {

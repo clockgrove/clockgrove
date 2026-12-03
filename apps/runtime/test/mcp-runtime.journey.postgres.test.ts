@@ -5,7 +5,11 @@ import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { McpDiscoverySnapshot } from "@clockgrove/application";
+import {
+  decodeMcpChangeAnswer,
+  decodeMcpInstallationsAnswer,
+  decodeMcpOAuthBeginAnswer,
+} from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {
   applyMigrations,
@@ -249,8 +253,8 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
             ).toEqual({ status: 200, body: { ok: true } });
             const listed = await post("list");
             expect(listed.status).toBe(200);
-            const row = (listed.body as { installations: { snapshot: McpDiscoverySnapshot }[] })
-              .installations[0]!;
+            // Each answer decodes through the client contract `@clockgrove/client` publishes.
+            const row = decodeMcpInstallationsAnswer(listed.body).installations[0]!;
             const candidate = row.snapshot.candidates[0]!;
             expect(
               await post("review", {
@@ -282,7 +286,9 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
               ).status,
             ).toBe(200);
             changedSchema = true;
-            expect((await post("refresh", { installationId: "static" })).status).toBe(200);
+            const refreshed = await post("refresh", { installationId: "static" });
+            expect(refreshed.status).toBe(200);
+            expect(decodeMcpChangeAnswer(refreshed.body)).toEqual({ ok: true });
             expect(
               await sql(
                 "SELECT reviews::text FROM clockgrove.mcp_installations WHERE installation_id='static'",
@@ -293,9 +299,7 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
               url: "https://fixture.example/oauth",
             });
             expect(pending.status).toBe(200);
-            const navigation = new URL(
-              (pending.body as { authorizationUrl: string }).authorizationUrl,
-            );
+            const navigation = new URL(decodeMcpOAuthBeginAnswer(pending.body).authorizationUrl);
             expect(navigation.searchParams.get("code_challenge_method")).toBe("S256");
             expect(
               (

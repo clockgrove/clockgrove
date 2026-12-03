@@ -1,4 +1,4 @@
-import { type TalkReceipt, TERMINAL_TURN_PHASES } from "@clockgrove/contracts";
+import { type TalkReceipt, TERMINAL_TURN_PHASES } from "@clockgrove/contracts/client";
 import type { Refused, WorldAccess, WorldClient } from "./world-client.js";
 
 /**

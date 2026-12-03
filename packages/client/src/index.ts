@@ -1,17 +1,6 @@
-// The contract vocabulary a client host needs, so it can depend on this package alone.
-export {
-  type BrowserScope,
-  decodeBrowserScope,
-  decodeOpaqueId,
-  type FollowDisposition,
-  type InfluenceReceipt,
-  type LivingEntity,
-  type LivingScene,
-  type ObjectId,
-  type SayReceipt,
-  type SceneProjection,
-  type SpaceId,
-} from "@clockgrove/contracts";
+// The whole client-facing protocol (the contracts package's client entry), so a client host depends on
+// this package alone; the published package carries it compiled in.
+export * from "@clockgrove/contracts/client";
 export {
   type ConvergenceState,
   initialConvergence,

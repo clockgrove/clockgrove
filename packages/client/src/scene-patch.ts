@@ -4,7 +4,7 @@ import {
   type LivingScene,
   type ScenePatch,
   type SceneProjection,
-} from "@clockgrove/contracts";
+} from "@clockgrove/contracts/client";
 
 /** Apply an already decoded contiguous patch, then validate the complete projected state. */
 export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): SceneProjection {

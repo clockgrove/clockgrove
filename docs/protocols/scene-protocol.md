@@ -6,7 +6,9 @@ scene socket, every message a world sends on it, every command a client sends on
 commands a scene client uses, and every refusal.
 
 The design record behind these rules is [realtime projection](realtime-projection.md). The
-TypeScript client that implements this document is [`@clockgrove/client`](../../packages/client/README.md).
+TypeScript client that implements this document is [`@clockgrove/client`](../../packages/client/README.md),
+published on npm with this protocol's types and decoders built in (the contracts' client entry,
+`packages/contracts/src/client.ts`).
 Real recorded frames are in
 [`scene-messages.json`](../../packages/client/test/fixtures/scene-messages.json). When this document
 and the pinned sources disagree, the sources win and this document is a bug.
@@ -726,8 +728,8 @@ does not. Update the document for the change, then regenerate the table with
 | `packages/contracts/src/scene-interactions.ts` | `15d4bb58c8347916087293a2e868decdbab34ce4335893067679df5aedf08603` |
 | `packages/contracts/src/scene-arrival.ts` | `a765f17649a551b8a9ae7903272ce0ae9f2739445486fecda8f91b0c09594926` |
 | `packages/contracts/src/scene-surfaces.ts` | `2ee3526f0b23f9b9bcb7bfb58a2a26810a04e56fe8798cd2eb594b7dd5d022f6` |
-| `packages/contracts/src/browser-protocol.ts` | `1b0a727b6cdc2f497e20d13f982ece62b5e6621f1643e7388449e56903fa089f` |
+| `packages/contracts/src/browser-protocol.ts` | `5310e27098ca36bd09aa9c3d62b77e028f734429dc0ce86308cb501f762c767c` |
 | `packages/contracts/src/material.ts` | `2840d7a6d9b4f5b09fd55d6ca7f06f6a06fdbf78260e9cc825b69dd3dab3cab6` |
 | `packages/contracts/src/spatial-units.ts` | `09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248` |
-| `packages/client/src/scene-stream.ts` | `5d32951495428c3a2d6486f1f509b162091fa3bbf7d0596bdb5d22a682c59636` |
-| `packages/client/src/world-client.ts` | `3cc215c25d54a79b642c1d529074777e5932a27ad2837fe154a2b4e7fde3f577` |
+| `packages/client/src/scene-stream.ts` | `39ed7b65023f92436dd4d21876e48996472df39930d6e7226815b0d523c63d68` |
+| `packages/client/src/world-client.ts` | `0e21886ad157c9c3de7ec94ba3d9ef67421d7d67abd8792d204b0a0f3b60834f` |
