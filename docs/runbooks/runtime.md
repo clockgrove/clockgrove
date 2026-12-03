@@ -70,8 +70,8 @@ The engine authenticates; it does not sign anyone up or in (issue 669). A game's
 ]
 ```
 
-- `oidc`: an OpenID Connect issuer (https). The runtime reads `jwks_uri` from `<issuer>/.well-known/openid-configuration` and verifies RS256, PS256, ES256 or EdDSA signatures with the published keys. A token signed with a key the runtime has not seen refetches the key set (at most once per 30 s), so key rotation needs no redeploy.
-- `shared-key`: a game's own backend minting short-lived HS256 world tokens. The key is in the optional secret `TRUSTED_ISSUER_KEYS`, a JSON object mapping the issuer to its base64url key of at least 32 bytes.
+- `oidc`: an OpenID Connect issuer (https). The runtime reads `jwks_uri` from `<issuer>/.well-known/openid-configuration` and verifies RS256, PS256, ES256 or EdDSA signatures with the published keys. A token signed with a key the runtime has not seen refetches the key set (at most once per 30 s), so key rotation needs no redeploy. Discovery and the key set are fetched once per Worker isolate, each fetch is aborted after 5 s, a discovery document above 64 KiB is refused, and a failed discovery is retried at most once per 30 s. While the issuer cannot be reached its tokens are refused as `issuer-unavailable`, which a client retries rather than minting a new token.
+- `shared-key`: a game's own backend minting short-lived HS256 world tokens. The key is in the optional secret `TRUSTED_ISSUER_KEYS`, a JSON object mapping the issuer to its base64url key of at least 32 bytes. A deploy stops when a `shared-key` issuer in the environment's `authentication.trustedIssuers` has no key there.
 - `test`: the built-in test issuer, with its public keys inline. Honoured only when `PROVIDER_ENVIRONMENT` is `local` or `ci`.
 
 With no issuer configured, or any entry invalid, the world trusts nobody and refuses every request.
