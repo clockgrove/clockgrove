@@ -192,15 +192,24 @@ export async function runTextClient(options: TextClientOptions): Promise<TextCli
     scope,
     unauthorized: () => print("status: authorization_lost (the runtime refused the credential)"),
   });
+  // A space in the current scene's hierarchy (the authority space or a nested region) is observed
+  // on the socket already open; only another authority space needs a socket of its own.
+  const view = (next: BrowserScope, said: string) => {
+    if (latest?.hierarchy.some((space) => space.spaceId === next.spaceId)) {
+      print(`${said}; viewing ${next.spaceId} on the ${scope.spaceId} feed`);
+      return;
+    }
+    print(`${said}; connecting to ${next.spaceId}`);
+    return watch(next);
+  };
   const go = async (spaceId: string) => {
     const target = decodeOpaqueId(spaceId, "SpaceId");
     const answer: FollowDisposition | "changed" | "failed" | "denied" =
       await world.changeViewedSpace(access(), target);
-    if (answer === "changed") return watch({ ...scope, spaceId: target });
+    if (answer === "changed") return view({ ...scope, spaceId: target }, `go ${spaceId}: changed`);
     if (typeof answer === "string") return void print(`go ${spaceId}: ${answer}`);
     if (!("scope" in answer)) return void print(`go ${spaceId}: ${answer.disposition}`);
-    print(`go ${spaceId}: ${answer.disposition}`);
-    return watch(answer.scope);
+    return view(answer.scope, `go ${spaceId}: ${answer.disposition}`);
   };
   const run = async (command: TextCommand) => {
     switch (command.kind) {

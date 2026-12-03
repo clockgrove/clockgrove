@@ -40,6 +40,19 @@ Each step is an object with one key. Every expected value is literal.
 | `{"expectRequest": {"method", "path", "authorization"?, "body"}}` | The next request. In `body`, the string `"$uuid"` matches any UUID. |
 | `{"expectResult": {...}}` | The next command result: `{"receipt": ...}` or `{"refused": "<code>"}`, plus `"unauthorized": true` when the client reported a lost credential. |
 
+## Statuses
+
+`expectState.status` is compared exactly. The vocabulary and when each applies are specified in the [scene protocol's Client status section](../../../docs/protocols/scene-protocol.md#client-status); in short:
+
+| Status | When |
+| --- | --- |
+| `connecting` | A socket is opening, or the current socket has not reached `ready` yet. A `recovery/snapshot_required` before the first snapshot stays `connecting`. |
+| `ready` | A projection is committed and delivered on the current socket, with no buffered patch and no outstanding snapshot or backfill. |
+| `recovering` | After `ready` on this socket: a patch is buffered (an out-of-order patch reports `recovering` at the committed revision), a backfill or snapshot is outstanding, or `recovery/snapshot_required` arrived. Also when a reconnect is scheduled, keeping the scene; the new socket reports `connecting` until it is `ready`. |
+| `unavailable` | Final: reconnects ran out, the socket failed or the stream broke. |
+| `authorization_lost` | Final: `disconnect/unauthorized`. |
+| A compatibility code, such as `unsupported_protocol_version` | Final: a newer server's version, or a code with no older-server direction. |
+
 ## Adapter protocol
 
 The runner speaks to an adapter in actions and events (`adapter.ts`). Over a process, each is one JSON object per line (NDJSON): the runner writes actions to the adapter's stdin, and the adapter writes events to its stdout. Each scenario starts a fresh adapter process, and closing stdin ends it. Use stderr for logs.

@@ -114,3 +114,43 @@ it("prints the fixture world's recorded scene and round-trips one say command", 
   await client.stop();
   expect(socket?.close).toHaveBeenCalledOnce();
 });
+
+it("keeps the socket for a nested region and opens one for another authority space", async () => {
+  vi.spyOn(crypto, "randomUUID").mockReturnValue("00000000-0000-4000-8000-000000000002");
+  const printed: string[] = [];
+  const opened: string[] = [];
+  const sockets: ReturnType<typeof sceneSocket>[] = [];
+  const targets: unknown[] = [];
+  const lines = ["go hall", "go beacon.yard"];
+  const client = await runTextClient({
+    origin: "http://127.0.0.1:5173",
+    credential: "observer-secret",
+    scope,
+    input: (async function* () {
+      yield* lines;
+    })(),
+    output: { write: (text: string) => printed.push(text) },
+    openSocket: (next) => {
+      opened.push(next.spaceId);
+      sockets.push(sceneSocket());
+      return sockets.at(-1)!.socket;
+    },
+    fetch: (async (_url: URL, init: RequestInit) => {
+      targets.push(JSON.parse(String(init.body)).targetSpaceId);
+      return new Response(null, { status: 204 });
+    }) as typeof fetch,
+  });
+  const [socket] = sockets;
+  socket?.socket.onopen?.();
+  for (const frame of recorded.connected.frames) socket?.deliver(frame);
+  printed.length = 0;
+  await client.done;
+  expect(targets).toEqual(["hall", "beacon.yard"]);
+  expect(opened).toEqual(["beacon.hall", "beacon.yard"]);
+  expect(printed.join("").split("\n").slice(0, 2)).toEqual([
+    "go hall: changed; viewing hall on the beacon.hall feed",
+    "go beacon.yard: changed; connecting to beacon.yard",
+  ]);
+  expect(socket?.close).toHaveBeenCalledOnce();
+  await client.stop();
+});

@@ -211,7 +211,9 @@ display text.
 
 A material delivery is `{materialVersion: 2, renditions}`. `renditions` lists densities `1`, `2`
 and optionally `4`, in that order. Each rendition is `{density, channels}`. `channels` maps a
-channel name (`albedo` is always present) to a texture:
+channel name to a texture. The names are `albedo` (always present), `normal`, `height`,
+`emissive`, `roughness`, `wetness`, `wind`, `flow`, `ao` and `translucency`; any other name is
+refused:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -523,6 +525,25 @@ On a compatibility code, act on its direction:
 Never show a scene that decoded but is semantically mismatched as live. Any other decode error is a
 broken stream: discard and stop, with a manual retry.
 
+## Client status
+
+A client reports one status for its scene feed. It is client state, not a wire message, but every
+client reports the same vocabulary, and the [conformance suite](../../packages/client/conformance/README.md)
+compares it exactly. "Delivered" below means that, since the socket's latest `resume` (or
+`recovery/snapshot_required`), a snapshot or patch has been committed.
+
+| Status | When |
+| --- | --- |
+| `connecting` | A socket is being opened, or the current socket has not yet reached `ready`: nothing is delivered yet, no projection is committed, a patch is buffered, or a snapshot or backfill is outstanding. `recovery/snapshot_required` on such a socket stays `connecting`. |
+| `ready` | On the current socket, a projection is committed and delivered, no patch is buffered, and no snapshot or backfill is outstanding. |
+| `recovering` | The current socket has been `ready` once, and now a patch is buffered (an out-of-order patch reports `recovering` with the committed revision), a backfill or snapshot is outstanding, or `recovery/snapshot_required` arrived. Also reported, keeping the committed scene, when a reconnect is scheduled (a close, an error or a reconnecting control). The new socket then reports `connecting` until it is `ready` again. |
+| `unavailable` | Final. The reconnect attempts ran out, the socket could not be opened, the server selected another subprotocol, a non-reconnecting `disconnect` or `recovery/asset_manifest_changed` arrived, or a frame was a broken stream. The scene is discarded. |
+| `authorization_lost` | Final. `disconnect/unauthorized` arrived. The scene is discarded. |
+| A compatibility code | Final, for a newer server or any code without the older-server direction ([Versions](#versions-and-compatibility)). The scene is discarded. |
+
+A status is reported each time it changes, and again with each newly committed projection. Each
+`recovering` is reported, even when the status was already `recovering`.
+
 ## HTTP commands
 
 Every HTTP call is a `POST` to the world's origin with these headers, and is never cached:
@@ -549,7 +570,10 @@ answer that does not decode means the server decided nothing.
 
 Answers:
 
-- `204` with no body: the view changed and there was no selection.
+- `204` with no body: the view changed and there was no selection. When `targetSpaceId` is in the
+  current scene's `hierarchy` (the observed space or a nested region), keep the socket open and
+  only change the viewed space; otherwise open a socket for the scope with `spaceId` set to
+  `targetSpaceId` and close the old one.
 - `200` with a follow disposition `{requestId, disposition, ...}`:
   - `followed` or `stayed_within_space` also carries `scope` (the scope to observe next),
     `selectedEntityId`, `authorized: true` and `projectable: true`. A nested region keeps the same
@@ -658,6 +682,11 @@ shapes are in [living-yard observation](living-yard-observation.md).
 | Upgrade | `426 unsupported_protocol` | The subprotocol list is not exactly the two entries. | Client bug or update. |
 | Upgrade | `503 scene_connections_full` | 256 sockets per space or 4 per principal are open. Has `retry-after`. | Reconnect with backoff. |
 | Upgrade | `503 owner_mailbox_full` (and other mailbox codes) | The space's owner is busy. Has `retry-after`. | Reconnect with backoff. |
+| Upgrade | `404 space_not_found` | `spaceId` names no authority space; a nested region is not one. | Stop. Observe the region through its authority space's socket. |
+| Upgrade | `409 stale_authority_epoch` | The space's authority moved while the socket was being admitted. | Reconnect with backoff. |
+| Upgrade | `426 incompatible_protocol` | The space's owner received no WebSocket upgrade or another subprotocol. | Client bug or update. Stop. |
+| Upgrade | `500 scene_admission_failed` | The server failed while admitting the socket. | Reconnect with backoff. |
+| Upgrade | `503 scene_unavailable` | This server serves no scene sockets. | Stop as unavailable. |
 | Socket | Each `recovery` reason | See [Server controls](#server-controls). | As listed there. |
 | Socket | Each `disconnect` reason | See [Server controls](#server-controls). | As listed there. |
 | Socket | Each compatibility code | See [Versions](#versions-and-compatibility). | Older server: reconnect without limit. Otherwise stop and offer a refresh. |
@@ -739,5 +768,7 @@ does not. Update the document for the change, then regenerate the table with
 | `packages/contracts/src/scene-arrival.ts` | `d7a8b2ac7b624603d7f05813501bc530e5310384facf01a555372e87138eb83f` |
 | `packages/contracts/src/scene-surfaces.ts` | `08ed3dac5f816bce20c8b9ca40fb41cfac01308dcc24ebedb943b5b025d06932` |
 | `packages/contracts/src/browser-protocol.ts` | `1b0a727b6cdc2f497e20d13f982ece62b5e6621f1643e7388449e56903fa089f` |
+| `packages/contracts/src/material.ts` | `2840d7a6d9b4f5b09fd55d6ca7f06f6a06fdbf78260e9cc825b69dd3dab3cab6` |
+| `packages/contracts/src/spatial-units.ts` | `09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248` |
 | `packages/client/src/scene-stream.ts` | `5d32951495428c3a2d6486f1f509b162091fa3bbf7d0596bdb5d22a682c59636` |
 | `packages/client/src/world-client.ts` | `3cc215c25d54a79b642c1d529074777e5932a27ad2837fe154a2b4e7fde3f577` |
