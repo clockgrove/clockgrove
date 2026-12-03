@@ -1,0 +1,873 @@
+{
+  "source": "Frames recorded from the native runtime on the fixture pack (packages/client/test/fixtures/scene-messages.json), verbatim, except: patch-100-114 is patch-25-39 renumbered, snapshot-0-protocol-2 is snapshot-0 with protocolVersion 2, and disconnect-unauthorized is the runtime's control frame.",
+  "origin": "http://conformance.test",
+  "credential": "observer",
+  "frames": {
+    "recovery-snapshot-required": "{\"protocolVersion\":1,\"type\":\"recovery\",\"reason\":\"snapshot_required\"}",
+    "snapshot-0": "{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"protocolVersion\":1,\"messageId\":\"881ae9d8-d9b3-47f7-ae0a-ac4dec61314f\",\"sentAt\":\"2026-12-02T09:20:45.918Z\",\"projectionRevision\":\"0\",\"lane\":\"projection\",\"type\":\"snapshot\",\"payload\":{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"privacyClass\":\"public_scene\",\"compatibility\":{\"projectionVersion\":2,\"assetManifestVersion\":2,\"clientVersion\":1},\"revision\":\"0\",\"simulationTime\":\"100000\",\"weather\":{\"rainIntensity\":0},\"hierarchy\":[{\"spaceId\":\"beacon.hall\",\"label\":\"beacon.hall\"},{\"spaceId\":\"hall\",\"label\":\"hall\",\"parentSpaceId\":\"beacon.hall\"}],\"frames\":[{\"frameId\":\"frame-hall\",\"version\":1,\"dimensions\":2,\"unit\":{\"name\":\"meter\",\"fractionalDigits\":3},\"axes\":{\"axes\":[{\"name\":\"x\",\"positiveDirection\":\"east\"},{\"name\":\"y\",\"positiveDirection\":\"north\"}]},\"origin\":[\"0\",\"0\"],\"gravity\":{\"kind\":\"constant-vector\",\"vector\":[\"0\",\"0\"]}}],\"entities\":[{\"objectId\":\"beacon.cistern\",\"archetypeId\":\"beacon.cistern-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"200\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.cistern\"}},{\"objectId\":\"beacon.lamp\",\"archetypeId\":\"beacon.lamp-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"300\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.lamp\"}},{\"objectId\":\"beacon.larder\",\"archetypeId\":\"beacon.larder-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"100\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.larder\"}},{\"objectId\":\"beacon.master\",\"archetypeId\":\"beacon.keeper-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"10\",\"20\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.master\"}}],\"presentationBindings\":[],\"interactions\":[{\"entityId\":\"beacon.cistern\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]},{\"entityId\":\"beacon.lamp\",\"mode\":\"inspectable\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"}]},{\"entityId\":\"beacon.larder\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]},{\"entityId\":\"beacon.master\",\"mode\":\"cognitive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"why\",\"availability\":\"enabled\"},{\"kind\":\"talk\",\"availability\":\"disabled\",\"reason\":\"conversation_not_permitted\"}]}],\"feedCursor\":\"3\",\"audienceHash\":\"da4f20b5bf75b592f61dc3edcc747361c5c1449bba38112583b4b069b8ce4199\"}}",
+    "patch-0-25": "{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"protocolVersion\":1,\"messageId\":\"44e2ab07-b464-49e5-935f-df0fb2e1bb47\",\"sentAt\":\"2026-12-02T09:20:46.175Z\",\"projectionRevision\":\"25\",\"lane\":\"projection\",\"type\":\"patch\",\"payload\":{\"fromRevision\":\"0\",\"toRevision\":\"25\",\"operations\":[{\"op\":\"upsert_frame\",\"frame\":{\"frameId\":\"frame-hall\",\"version\":1,\"dimensions\":2,\"unit\":{\"name\":\"meter\",\"fractionalDigits\":3},\"axes\":{\"axes\":[{\"name\":\"x\",\"positiveDirection\":\"east\"},{\"name\":\"y\",\"positiveDirection\":\"north\"}]},\"origin\":[\"0\",\"0\"],\"gravity\":{\"kind\":\"constant-vector\",\"vector\":[\"0\",\"0\"]}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.cistern\",\"archetypeId\":\"beacon.cistern-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"200\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.cistern\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.lamp\",\"archetypeId\":\"beacon.lamp-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"300\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.lamp\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.larder\",\"archetypeId\":\"beacon.larder-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"100\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.larder\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.master\",\"archetypeId\":\"beacon.keeper-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"200\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.master\"}}},{\"op\":\"upsert_space\",\"space\":{\"spaceId\":\"beacon.hall\",\"label\":\"beacon.hall\"}},{\"op\":\"upsert_space\",\"space\":{\"spaceId\":\"hall\",\"label\":\"hall\",\"parentSpaceId\":\"beacon.hall\"}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.cistern\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.lamp\",\"mode\":\"inspectable\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.larder\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.master\",\"mode\":\"cognitive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"why\",\"availability\":\"enabled\"},{\"kind\":\"talk\",\"availability\":\"disabled\",\"reason\":\"conversation_not_permitted\"}]}},{\"op\":\"set_clock\",\"simulationTime\":\"220000\"},{\"op\":\"set_weather\",\"weather\":{\"rainIntensity\":0}},{\"op\":\"set_effects\",\"effects\":[]},{\"op\":\"set_movements\",\"movements\":[{\"objectId\":\"beacon.master\",\"startedAt\":\"160000\",\"endedAt\":\"160100\"}]},{\"op\":\"set_feed_cursor\",\"feedCursor\":\"28\"},{\"op\":\"set_compatibility\",\"compatibility\":{\"projectionVersion\":2,\"assetManifestVersion\":2,\"clientVersion\":1}}],\"sourceEventIds\":[\"recorded-first:event:0\",\"recorded-first:event:1\",\"recorded-first:event:2\",\"recorded-first:event:3\",\"recorded-first:event:4\",\"recorded-first:event:5\",\"recorded-first:event:6\",\"recorded-first:event:7\",\"recorded-first:event:8\",\"recorded-first:event:9\",\"recorded-first:event:10\",\"recorded-first:event:11\",\"recorded-first:event:12\",\"recorded-first:event:13\",\"recorded-first:event:14\",\"recorded-first:event:15\",\"recorded-first:event:16\",\"recorded-first:event:17\",\"recorded-first:event:18\",\"recorded-first:event:19\",\"recorded-first:event:20\",\"recorded-first:event:21\",\"recorded-first:event:22\",\"recorded-first:event:23\",\"recorded-first:event:24\"],\"audienceHash\":\"da4f20b5bf75b592f61dc3edcc747361c5c1449bba38112583b4b069b8ce4199\"}}",
+    "patch-25-39": "{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"protocolVersion\":1,\"messageId\":\"dc4d79f3-7a6b-4665-b2d3-524ffb03e3d6\",\"sentAt\":\"2026-12-02T09:20:46.424Z\",\"projectionRevision\":\"39\",\"lane\":\"projection\",\"type\":\"patch\",\"payload\":{\"fromRevision\":\"25\",\"toRevision\":\"39\",\"operations\":[{\"op\":\"upsert_frame\",\"frame\":{\"frameId\":\"frame-hall\",\"version\":1,\"dimensions\":2,\"unit\":{\"name\":\"meter\",\"fractionalDigits\":3},\"axes\":{\"axes\":[{\"name\":\"x\",\"positiveDirection\":\"east\"},{\"name\":\"y\",\"positiveDirection\":\"north\"}]},\"origin\":[\"0\",\"0\"],\"gravity\":{\"kind\":\"constant-vector\",\"vector\":[\"0\",\"0\"]}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.cistern\",\"archetypeId\":\"beacon.cistern-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"200\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.cistern\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.lamp\",\"archetypeId\":\"beacon.lamp-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"300\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.lamp\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.larder\",\"archetypeId\":\"beacon.larder-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"100\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.larder\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.master\",\"archetypeId\":\"beacon.keeper-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"100\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.master\"}}},{\"op\":\"upsert_space\",\"space\":{\"spaceId\":\"beacon.hall\",\"label\":\"beacon.hall\"}},{\"op\":\"upsert_space\",\"space\":{\"spaceId\":\"hall\",\"label\":\"hall\",\"parentSpaceId\":\"beacon.hall\"}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.cistern\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.lamp\",\"mode\":\"inspectable\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.larder\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.master\",\"mode\":\"cognitive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"why\",\"availability\":\"enabled\"},{\"kind\":\"talk\",\"availability\":\"disabled\",\"reason\":\"conversation_not_permitted\"}]}},{\"op\":\"set_clock\",\"simulationTime\":\"340000\"},{\"op\":\"set_weather\",\"weather\":{\"rainIntensity\":0}},{\"op\":\"set_effects\",\"effects\":[]},{\"op\":\"set_movements\",\"movements\":[{\"objectId\":\"beacon.master\",\"startedAt\":\"340000\"}]},{\"op\":\"set_feed_cursor\",\"feedCursor\":\"42\"},{\"op\":\"set_compatibility\",\"compatibility\":{\"projectionVersion\":2,\"assetManifestVersion\":2,\"clientVersion\":1}}],\"sourceEventIds\":[\"recorded-second:event:0\",\"recorded-second:event:1\",\"recorded-second:event:2\",\"recorded-second:event:3\",\"recorded-second:event:4\",\"recorded-second:event:5\",\"recorded-second:event:6\",\"recorded-second:event:7\",\"recorded-second:event:8\",\"recorded-second:event:9\",\"recorded-second:event:10\",\"recorded-second:event:11\",\"recorded-second:event:12\",\"recorded-second:event:13\"],\"audienceHash\":\"da4f20b5bf75b592f61dc3edcc747361c5c1449bba38112583b4b069b8ce4199\"}}",
+    "patch-100-114": "{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"protocolVersion\":1,\"messageId\":\"dc4d79f3-7a6b-4665-b2d3-524ffb03e3d6\",\"sentAt\":\"2026-12-02T09:20:46.424Z\",\"projectionRevision\":\"114\",\"lane\":\"projection\",\"type\":\"patch\",\"payload\":{\"fromRevision\":\"100\",\"toRevision\":\"114\",\"operations\":[{\"op\":\"upsert_frame\",\"frame\":{\"frameId\":\"frame-hall\",\"version\":1,\"dimensions\":2,\"unit\":{\"name\":\"meter\",\"fractionalDigits\":3},\"axes\":{\"axes\":[{\"name\":\"x\",\"positiveDirection\":\"east\"},{\"name\":\"y\",\"positiveDirection\":\"north\"}]},\"origin\":[\"0\",\"0\"],\"gravity\":{\"kind\":\"constant-vector\",\"vector\":[\"0\",\"0\"]}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.cistern\",\"archetypeId\":\"beacon.cistern-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"200\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.cistern\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.lamp\",\"archetypeId\":\"beacon.lamp-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"300\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.lamp\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.larder\",\"archetypeId\":\"beacon.larder-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"100\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.larder\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.master\",\"archetypeId\":\"beacon.keeper-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"100\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.master\"}}},{\"op\":\"upsert_space\",\"space\":{\"spaceId\":\"beacon.hall\",\"label\":\"beacon.hall\"}},{\"op\":\"upsert_space\",\"space\":{\"spaceId\":\"hall\",\"label\":\"hall\",\"parentSpaceId\":\"beacon.hall\"}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.cistern\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.lamp\",\"mode\":\"inspectable\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.larder\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.master\",\"mode\":\"cognitive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"why\",\"availability\":\"enabled\"},{\"kind\":\"talk\",\"availability\":\"disabled\",\"reason\":\"conversation_not_permitted\"}]}},{\"op\":\"set_clock\",\"simulationTime\":\"340000\"},{\"op\":\"set_weather\",\"weather\":{\"rainIntensity\":0}},{\"op\":\"set_effects\",\"effects\":[]},{\"op\":\"set_movements\",\"movements\":[{\"objectId\":\"beacon.master\",\"startedAt\":\"340000\"}]},{\"op\":\"set_feed_cursor\",\"feedCursor\":\"42\"},{\"op\":\"set_compatibility\",\"compatibility\":{\"projectionVersion\":2,\"assetManifestVersion\":2,\"clientVersion\":1}}],\"sourceEventIds\":[\"recorded-second:event:0\",\"recorded-second:event:1\",\"recorded-second:event:2\",\"recorded-second:event:3\",\"recorded-second:event:4\",\"recorded-second:event:5\",\"recorded-second:event:6\",\"recorded-second:event:7\",\"recorded-second:event:8\",\"recorded-second:event:9\",\"recorded-second:event:10\",\"recorded-second:event:11\",\"recorded-second:event:12\",\"recorded-second:event:13\"],\"audienceHash\":\"da4f20b5bf75b592f61dc3edcc747361c5c1449bba38112583b4b069b8ce4199\"}}",
+    "snapshot-0-protocol-2": "{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"protocolVersion\":2,\"messageId\":\"881ae9d8-d9b3-47f7-ae0a-ac4dec61314f\",\"sentAt\":\"2026-12-02T09:20:45.918Z\",\"projectionRevision\":\"0\",\"lane\":\"projection\",\"type\":\"snapshot\",\"payload\":{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"privacyClass\":\"public_scene\",\"compatibility\":{\"projectionVersion\":2,\"assetManifestVersion\":2,\"clientVersion\":1},\"revision\":\"0\",\"simulationTime\":\"100000\",\"weather\":{\"rainIntensity\":0},\"hierarchy\":[{\"spaceId\":\"beacon.hall\",\"label\":\"beacon.hall\"},{\"spaceId\":\"hall\",\"label\":\"hall\",\"parentSpaceId\":\"beacon.hall\"}],\"frames\":[{\"frameId\":\"frame-hall\",\"version\":1,\"dimensions\":2,\"unit\":{\"name\":\"meter\",\"fractionalDigits\":3},\"axes\":{\"axes\":[{\"name\":\"x\",\"positiveDirection\":\"east\"},{\"name\":\"y\",\"positiveDirection\":\"north\"}]},\"origin\":[\"0\",\"0\"],\"gravity\":{\"kind\":\"constant-vector\",\"vector\":[\"0\",\"0\"]}}],\"entities\":[{\"objectId\":\"beacon.cistern\",\"archetypeId\":\"beacon.cistern-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"200\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.cistern\"}},{\"objectId\":\"beacon.lamp\",\"archetypeId\":\"beacon.lamp-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"300\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.lamp\"}},{\"objectId\":\"beacon.larder\",\"archetypeId\":\"beacon.larder-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"100\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.larder\"}},{\"objectId\":\"beacon.master\",\"archetypeId\":\"beacon.keeper-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"10\",\"20\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.master\"}}],\"presentationBindings\":[],\"interactions\":[{\"entityId\":\"beacon.cistern\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]},{\"entityId\":\"beacon.lamp\",\"mode\":\"inspectable\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"}]},{\"entityId\":\"beacon.larder\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]},{\"entityId\":\"beacon.master\",\"mode\":\"cognitive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"why\",\"availability\":\"enabled\"},{\"kind\":\"talk\",\"availability\":\"disabled\",\"reason\":\"conversation_not_permitted\"}]}],\"feedCursor\":\"3\",\"audienceHash\":\"da4f20b5bf75b592f61dc3edcc747361c5c1449bba38112583b4b069b8ce4199\"}}",
+    "disconnect-unauthorized": "{\"protocolVersion\":1,\"type\":\"disconnect\",\"reason\":\"unauthorized\"}"
+  },
+  "scenarios": [
+    {
+      "name": "connect-resumes-and-snapshot-makes-ready",
+      "claim": "A new connection sends one resume with no applied revision once the socket opens, and the first snapshot makes the scene ready at its revision and is acknowledged (realtime projection protocol: resume, snapshot, ack).",
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      },
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "expectSockets": 1
+        },
+        {
+          "expectState": {
+            "status": "connecting",
+            "revision": null
+          }
+        },
+        {
+          "open": {}
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": null,
+              "assetManifestVersion": 2
+            }
+          ]
+        },
+        {
+          "deliver": "recovery-snapshot-required"
+        },
+        {
+          "expectState": {
+            "status": "connecting",
+            "revision": null
+          }
+        },
+        {
+          "deliver": "snapshot-0"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "0",
+              "connectionVersion": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "in-order-patch-commits",
+      "claim": "A patch whose fromRevision is the committed revision is applied at once and acknowledged at its toRevision (only committed projections are published).",
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      },
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "open": {}
+        },
+        {
+          "deliver": "recovery-snapshot-required"
+        },
+        {
+          "deliver": "snapshot-0"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": null,
+              "assetManifestVersion": 2
+            },
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "0",
+              "connectionVersion": 1
+            }
+          ]
+        },
+        {
+          "deliver": "patch-0-25"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "25",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "25",
+              "connectionVersion": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "out-of-order-patch-buffers-until-contiguous",
+      "claim": "A patch that arrives before its predecessor is buffered without publishing it, and both commit once the predecessor makes them contiguous (SCENE_RECOVERY: up to 4 buffered patches).",
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      },
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "open": {}
+        },
+        {
+          "deliver": "recovery-snapshot-required"
+        },
+        {
+          "deliver": "snapshot-0"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": null,
+              "assetManifestVersion": 2
+            },
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "0",
+              "connectionVersion": 1
+            }
+          ]
+        },
+        {
+          "deliver": "patch-25-39"
+        },
+        {
+          "expectState": {
+            "status": "recovering",
+            "revision": "0"
+          }
+        },
+        {
+          "expectSent": []
+        },
+        {
+          "deliver": "patch-0-25"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "39",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "39",
+              "connectionVersion": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "gap-wait-then-backfill-resume",
+      "claim": "A gap the buffer holds waits one first-reconnect interval (1 s) for its predecessor, then asks for a backfill by resuming from the committed revision on the same socket (SCENE_RECOVERY.gapTimeoutMs).",
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      },
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "open": {}
+        },
+        {
+          "deliver": "recovery-snapshot-required"
+        },
+        {
+          "deliver": "snapshot-0"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": null,
+              "assetManifestVersion": 2
+            },
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "0",
+              "connectionVersion": 1
+            }
+          ]
+        },
+        {
+          "deliver": "patch-25-39"
+        },
+        {
+          "expectState": {
+            "status": "recovering",
+            "revision": "0"
+          }
+        },
+        {
+          "advance": 999
+        },
+        {
+          "expectSent": []
+        },
+        {
+          "advance": 1
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": "0",
+              "assetManifestVersion": 2
+            }
+          ]
+        },
+        {
+          "expectSockets": 1
+        },
+        {
+          "deliver": "patch-0-25"
+        },
+        {
+          "deliver": "patch-25-39"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "39",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "39",
+              "connectionVersion": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "gap-beyond-buffer-requests-snapshot",
+      "claim": "A patch more than 64 revisions past the committed one is never buffered: the client asks for a snapshot at once by resuming with no applied revision, keeping its scene (SCENE_RECOVERY.maxRevisionGap).",
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      },
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "open": {}
+        },
+        {
+          "deliver": "recovery-snapshot-required"
+        },
+        {
+          "deliver": "snapshot-0"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": null,
+              "assetManifestVersion": 2
+            },
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "0",
+              "connectionVersion": 1
+            }
+          ]
+        },
+        {
+          "deliver": "patch-100-114"
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": null,
+              "assetManifestVersion": 2
+            }
+          ]
+        },
+        {
+          "expectState": {
+            "status": "recovering",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSockets": 1
+        }
+      ]
+    },
+    {
+      "name": "dropped-socket-reconnects-and-resumes",
+      "claim": "A closed socket reports recovering with the scene kept, reconnects after the first SCENE_RECONNECT delay (1 s cut by up to half at random: none before 500 ms, one by 1000 ms) and resumes from the last applied revision.",
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      },
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "open": {}
+        },
+        {
+          "deliver": "recovery-snapshot-required"
+        },
+        {
+          "deliver": "snapshot-0"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": null,
+              "assetManifestVersion": 2
+            },
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "0",
+              "connectionVersion": 1
+            }
+          ]
+        },
+        {
+          "deliver": "patch-0-25"
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "25",
+              "connectionVersion": 1
+            }
+          ]
+        },
+        {
+          "close": {}
+        },
+        {
+          "expectState": {
+            "status": "recovering",
+            "revision": "25",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "advance": 499
+        },
+        {
+          "expectSockets": 1
+        },
+        {
+          "advance": 501
+        },
+        {
+          "expectSockets": 2
+        },
+        {
+          "open": {}
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": "25",
+              "assetManifestVersion": 2
+            }
+          ]
+        },
+        {
+          "deliver": "patch-25-39"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "39",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "39",
+              "connectionVersion": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unauthorized-disconnect-is-final",
+      "claim": "A server disconnect with reason unauthorized reports authorization_lost, discards the scene and never reconnects.",
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      },
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "open": {}
+        },
+        {
+          "deliver": "recovery-snapshot-required"
+        },
+        {
+          "deliver": "snapshot-0"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": null,
+              "assetManifestVersion": 2
+            },
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "0",
+              "connectionVersion": 1
+            }
+          ]
+        },
+        {
+          "deliver": "disconnect-unauthorized"
+        },
+        {
+          "expectState": {
+            "status": "authorization_lost",
+            "revision": null
+          }
+        },
+        {
+          "advance": 60000
+        },
+        {
+          "expectSockets": 1
+        },
+        {
+          "expectSent": []
+        }
+      ]
+    },
+    {
+      "name": "newer-protocol-version-is-final",
+      "claim": "A frame of a newer protocol version reports unsupported_protocol_version, discards the scene and never reconnects: only a refreshed client can match it.",
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      },
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "open": {}
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": null,
+              "assetManifestVersion": 2
+            }
+          ]
+        },
+        {
+          "deliver": "snapshot-0-protocol-2"
+        },
+        {
+          "expectState": {
+            "status": "unsupported_protocol_version",
+            "revision": null
+          }
+        },
+        {
+          "advance": 60000
+        },
+        {
+          "expectSockets": 1
+        },
+        {
+          "expectSent": []
+        }
+      ]
+    },
+    {
+      "name": "say-round-trip",
+      "claim": "Say posts the scope, a fresh message ID, the actor and the text to /v1/runtime/say with the credential as a bearer token, and answers the decoded receipt.",
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      },
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "command": {
+            "kind": "say",
+            "actorId": "beacon.master",
+            "text": "Good evening"
+          }
+        },
+        {
+          "expectRequest": {
+            "method": "POST",
+            "path": "/v1/runtime/say",
+            "authorization": "Bearer observer",
+            "body": {
+              "version": 1,
+              "tenantId": "tenantid_ef523c7b1b6c76e7",
+              "worldId": "worldid_cfbf5baf6ec5dba3",
+              "timelineId": "timelineid_fc67e3c3c701016c",
+              "spaceId": "beacon.hall",
+              "messageId": "$uuid",
+              "actorId": "beacon.master",
+              "text": "Good evening"
+            }
+          }
+        },
+        {
+          "respond": {
+            "status": 200,
+            "body": {
+              "type": "public_say",
+              "speech": {
+                "type": "public_speech",
+                "messageId": "conformance-say-1",
+                "scope": {
+                  "tenantId": "tenantid_ef523c7b1b6c76e7",
+                  "worldId": "worldid_cfbf5baf6ec5dba3",
+                  "timelineId": "timelineid_fc67e3c3c701016c",
+                  "spaceId": "beacon.hall"
+                },
+                "speakerId": "beacon.master",
+                "text": "Good evening",
+                "sentAt": "2026-12-02T09:20:47.000Z"
+              },
+              "attribution": {
+                "principalId": "principal-conformance",
+                "personaId": null
+              }
+            }
+          }
+        },
+        {
+          "expectResult": {
+            "receipt": {
+              "type": "public_say",
+              "speech": {
+                "type": "public_speech",
+                "messageId": "conformance-say-1",
+                "scope": {
+                  "tenantId": "tenantid_ef523c7b1b6c76e7",
+                  "worldId": "worldid_cfbf5baf6ec5dba3",
+                  "timelineId": "timelineid_fc67e3c3c701016c",
+                  "spaceId": "beacon.hall"
+                },
+                "speakerId": "beacon.master",
+                "text": "Good evening",
+                "sentAt": "2026-12-02T09:20:47.000Z"
+              },
+              "attribution": {
+                "principalId": "principal-conformance",
+                "personaId": null
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "say-refused-passes-the-server-code",
+      "claim": "A refused Say answers the server's error code as { refused }.",
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      },
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "command": {
+            "kind": "say",
+            "actorId": "beacon.master",
+            "text": "Good evening"
+          }
+        },
+        {
+          "expectRequest": {
+            "method": "POST",
+            "path": "/v1/runtime/say",
+            "authorization": "Bearer observer",
+            "body": {
+              "version": 1,
+              "tenantId": "tenantid_ef523c7b1b6c76e7",
+              "worldId": "worldid_cfbf5baf6ec5dba3",
+              "timelineId": "timelineid_fc67e3c3c701016c",
+              "spaceId": "beacon.hall",
+              "messageId": "$uuid",
+              "actorId": "beacon.master",
+              "text": "Good evening"
+            }
+          }
+        },
+        {
+          "respond": {
+            "status": 409,
+            "body": {
+              "error": "conversation_muted"
+            }
+          }
+        },
+        {
+          "expectResult": {
+            "refused": "conversation_muted"
+          }
+        }
+      ]
+    },
+    {
+      "name": "influence-refused-passes-the-server-code",
+      "claim": "Influence posts a typed intent (scope, a fresh intent ID, the entity, the seen revision and the resource) to /v1/runtime/influence, and a refusal answers the server's error code as { refused }.",
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      },
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "command": {
+            "kind": "influence",
+            "objectId": "beacon.cistern",
+            "resourceKind": "water",
+            "expectedRevision": "25"
+          }
+        },
+        {
+          "expectRequest": {
+            "method": "POST",
+            "path": "/v1/runtime/influence",
+            "authorization": "Bearer observer",
+            "body": {
+              "version": 1,
+              "tenantId": "tenantid_ef523c7b1b6c76e7",
+              "worldId": "worldid_cfbf5baf6ec5dba3",
+              "timelineId": "timelineid_fc67e3c3c701016c",
+              "spaceId": "beacon.hall",
+              "intentId": "$uuid",
+              "objectId": "beacon.cistern",
+              "expectedRevision": "25",
+              "resourceKind": "water"
+            }
+          }
+        },
+        {
+          "respond": {
+            "status": 409,
+            "body": {
+              "error": "world_mode_refused",
+              "mode": "read_only"
+            }
+          }
+        },
+        {
+          "expectResult": {
+            "refused": "world_mode_refused"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unauthorized-command-reports-lost-credential",
+      "claim": "A 401 answer to a command is refused with the server's code and reports the lost credential.",
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      },
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "command": {
+            "kind": "say",
+            "actorId": "beacon.master",
+            "text": "Good evening"
+          }
+        },
+        {
+          "expectRequest": {
+            "method": "POST",
+            "path": "/v1/runtime/say",
+            "authorization": "Bearer observer",
+            "body": {
+              "version": 1,
+              "tenantId": "tenantid_ef523c7b1b6c76e7",
+              "worldId": "worldid_cfbf5baf6ec5dba3",
+              "timelineId": "timelineid_fc67e3c3c701016c",
+              "spaceId": "beacon.hall",
+              "messageId": "$uuid",
+              "actorId": "beacon.master",
+              "text": "Good evening"
+            }
+          }
+        },
+        {
+          "respond": {
+            "status": 401,
+            "body": {
+              "error": "authentication_refused"
+            }
+          }
+        },
+        {
+          "expectResult": {
+            "refused": "authentication_refused",
+            "unauthorized": true
+          }
+        }
+      ]
+    }
+  ]
+}

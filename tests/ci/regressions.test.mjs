@@ -10,6 +10,12 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, it } from "vitest";
 import {
+  checkSceneSpec,
+  generateSceneSpec,
+  PINNED_SOURCES,
+  SCENE_SPEC,
+} from "../../scripts/check-scene-spec.mjs";
+import {
   collectEvidence,
   commandLimitsMs,
   fileInventory,
@@ -85,6 +91,27 @@ it(
     }),
   60_000,
 );
+// A scene contract that gains a field fails the specification check, naming the file, until the
+// specification's pinned table is regenerated.
+it("scene protocol specification check names a changed contract until regenerated", () =>
+  inTemporary("clockgrove-scene-spec-", async (directory) => {
+    for (const name of [SCENE_SPEC, ...PINNED_SOURCES]) {
+      await mkdir(path.dirname(path.join(directory, name)), { recursive: true });
+      await cp(path.join(root, name), path.join(directory, name));
+    }
+    await checkSceneSpec(directory);
+    const changed = "packages/contracts/src/scene-connection.ts";
+    const text = await readFile(path.join(directory, changed), "utf8");
+    const field = "readonly lastAppliedRevision: bigint | null;";
+    expect(text).toContain(field);
+    await writeFile(
+      path.join(directory, changed),
+      text.replace(field, `${field}\n  readonly addedField: string;`),
+    );
+    await expect(checkSceneSpec(directory)).rejects.toThrow(`${changed} changed`);
+    await generateSceneSpec(directory);
+    await checkSceneSpec(directory);
+  }));
 // Two pull requests from one base regenerate the inventory for neighbouring contracts; a three-way
 // merge of the two inventories (one `git merge-file` spawn) is clean and equals the inventory of
 // both changes, so they land in either order with a new version each. Each file's digest is its

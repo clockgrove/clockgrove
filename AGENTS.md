@@ -6,7 +6,7 @@ This repository owns Clockgrove product/runtime truth. Resolve product/runtime a
 
 ## Documentation map
 
-- `packages/client`: [README](packages/client/README.md), [realtime projection](docs/protocols/realtime-projection.md).
+- `packages/client`: [README](packages/client/README.md), [scene protocol specification](docs/protocols/scene-protocol.md), [realtime projection](docs/protocols/realtime-projection.md).
 - `packages/contracts`: [shared contracts](docs/protocols/shared-contracts.md), [private cognitive events](docs/protocols/cognitive-events.md), [world changesets](docs/protocols/changesets.md), [world graph](docs/protocols/world-graph.md).
 - `packages/application`: [capability registry and grants](docs/protocols/capabilities.md), [remote MCP installation](docs/protocols/mcp.md), [decision shadow](docs/protocols/decision-shadow.md).
 - `packages/assets`: [asset pipeline](packages/assets/docs/pipeline.md).

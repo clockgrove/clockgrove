@@ -133,6 +133,7 @@ unchanged; an observation request carries no command or authority decision ident
 ordered patches, transient cues, arrival, compatibility, assets and observer navigation contracts.
 The successor `SceneProjection` is distinct from diagnostic v1 and the separately versioned
 `LivingScene` HTTP observation contract. Decoding a scene never grants viewing or operator authority.
+The [scene protocol specification](scene-protocol.md) describes the same wire for a client in any engine and pins these contracts' digests.
 
 ## Asset manifests and pack presentation
 

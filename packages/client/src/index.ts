@@ -1,3 +1,17 @@
+// The contract vocabulary a client host needs, so it can depend on this package alone.
+export {
+  type BrowserScope,
+  decodeBrowserScope,
+  decodeOpaqueId,
+  type FollowDisposition,
+  type InfluenceReceipt,
+  type LivingEntity,
+  type LivingScene,
+  type ObjectId,
+  type SayReceipt,
+  type SceneProjection,
+  type SpaceId,
+} from "@clockgrove/contracts";
 export {
   type ConvergenceState,
   initialConvergence,

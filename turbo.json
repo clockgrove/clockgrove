@@ -13,6 +13,7 @@
     ".dev.vars.example",
     "docs/protocols/conversations.openapi.json",
     "docs/protocols/realtime-projection.md",
+    "docs/protocols/scene-protocol.md",
     "docs/protocols/shared-contracts.md",
     "docs/runbooks/infrastructure.md",
     "docs/runbooks/runtime.md",

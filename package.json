@@ -67,6 +67,7 @@
     "qualify:wave4": "node scripts/ci/qualify-wave4.mjs",
     "qualify:wave5": "node scripts/ci/qualify-wave5.mjs",
     "dev:world": "node scripts/dev-world.mjs",
+    "text-client": "node packages/client/bin/clockgrove-text.mjs",
     "record:scene-messages": "vitest run --config scripts/record-scene-messages.vitest.config.ts",
     "playground": "node scripts/playground.mjs",
     "shadow:decision": "node scripts/decision-shadow.mjs"

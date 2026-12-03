@@ -1,5 +1,7 @@
 # Realtime scene projection
 
+The engine-neutral wire specification a client is built from is the [scene protocol specification](scene-protocol.md); this document records the design behind it.
+
 `@clockgrove/contracts` owns a closed successor scene vocabulary. This schema freeze defines
 messages and strict codecs. The native transport below implements authorized admission and bounded projection delivery;
 the pure browser convergence reducer is available independently of transport integration, asset delivery and product navigation. PostgreSQL and typed simulation/application
