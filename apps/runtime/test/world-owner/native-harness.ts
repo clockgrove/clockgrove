@@ -184,7 +184,7 @@ export async function runNativeWorldOwnerProcess(
           compatibility_flags: ["nodejs_compat"],
         }),
       );
-      // The Worker bundles while the disposable cluster starts and migrates (issue 580); the
+      // The Worker bundles while the database is copied or built (issue 580); the
       // bundle is awaited before the child needs it and before the directory is removed.
       bundling = ownedSubprocess(
         process.execPath,

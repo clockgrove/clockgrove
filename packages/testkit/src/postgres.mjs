@@ -153,7 +153,8 @@ async function startSharedDatabaseServer() {
  */
 async function listen(onConnection) {
   const connections = new Set();
-  const server = net.createServer((socket) => {
+  // Nagle's algorithm would hold each small protocol message for the peer's delayed ACK.
+  const server = net.createServer({ noDelay: true }, (socket) => {
     connections.add(socket);
     socket.once("close", () => connections.delete(socket));
     onConnection(socket);
@@ -200,7 +201,7 @@ function forward(client, upstream, database) {
         continue;
       }
       client.off("data", onData);
-      const server = net.createConnection(upstream);
+      const server = net.createConnection({ ...upstream, noDelay: true });
       for (const socket of [client, server]) {
         socket.on("error", () => (client.destroy(), server.destroy()));
         socket.on("close", () => (client.destroy(), server.destroy()));

@@ -19,7 +19,6 @@ import {
 } from "../../../packages/simulator/cli/reference.js";
 import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
 import {
-  needsOwnDatabaseServer,
   withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
@@ -34,8 +33,6 @@ import {
   type RunParity,
 } from "./journal-parity.js";
 import type { DatabaseFixture } from "./world-fixture.js";
-
-needsOwnDatabaseServer("it creates databases from the clockgrove template by name");
 
 /**
  * The per-PR subset, cut to stay under the 60 s per-file limit with rules executing (owner decision,

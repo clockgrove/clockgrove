@@ -415,10 +415,10 @@ export class ParityCluster {
   async world(pack: string): Promise<ParityWorld> {
     const known = this.worlds.get(pack);
     if (known !== undefined) return known;
-    const template = `parity_template_${pack}`;
+    const template = `${this.name}_parity_template_${pack}`;
     await admin(
       this.fixture,
-      `CREATE DATABASE "${template.replaceAll('"', '""')}" TEMPLATE clockgrove`,
+      `CREATE DATABASE "${template.replaceAll('"', '""')}" TEMPLATE ${this.name}`,
     );
     const world: ParityWorld = {
       ...(await provisionTestWorld(this.fixture, await testWorld(pack), PRINCIPAL, template)),
@@ -428,10 +428,15 @@ export class ParityCluster {
     return world;
   }
 
+  /** The migrated database's name on its server; every database made here is named after it. */
+  private get name(): string {
+    return this.fixture.database ?? "clockgrove";
+  }
+
   /** A new database cloned from `template` (no connection to it may be open). */
   async clone(template: string): Promise<string> {
     this.databases += 1;
-    const database = `parity_${this.databases}`;
+    const database = `${this.name}_parity_${this.databases}`;
     await admin(
       this.fixture,
       `CREATE DATABASE ${database} TEMPLATE "${template.replaceAll('"', '""')}"`,

@@ -59,12 +59,14 @@ import {
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { seedProvisioningBirth as seedBirth } from "../src/workflows.js";
 
-// Shared by the PostgreSQL integration tests: clusters held across a file's tests, connections, the
+// Shared by the PostgreSQL integration tests: databases held across a file's tests, connections, the
 // shipped and lamp packs as provisionable worlds, and the pure kernel model a Journal run must match.
 
 export interface DatabaseFixture {
   readonly tools: { readonly psql: string };
   readonly environment: Readonly<Record<string, string>>;
+  /** The database's name on its server; clients reach it as `clockgrove` (scripts/database/lib.mjs). */
+  readonly database?: string;
 }
 
 export interface PackSource {

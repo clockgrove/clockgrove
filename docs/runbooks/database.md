@@ -51,6 +51,37 @@ and proves resource removal once with ordinary `/tmp` and once with a deliberate
 the long-path case deliberately fails after its query to exercise the same unconditional cleanup
 path.
 
+### One shared server per test run
+
+A `vitest.runtime.config.ts` run (`test:runtime`, the files `test:db` names, every named `test:*`
+script on that config) starts one cluster in its global setup (`@clockgrove/testkit/postgres`,
+`packages/testkit/src/postgres.mjs`, issue 586), applies the schema baseline to it once as the
+database `clockgrove_baseline`, and serves copies of it to the run's workers through
+`CLOCKGROVE_TEST_DATABASE_SERVER`. Each `withDisposableDatabase` call then gets:
+
+- **its own database**, `clockgrove_<n>`, made by `CREATE DATABASE … TEMPLATE` and dropped with
+  every `clockgrove_<n>_…` database beside it when the call ends. `applyMigrations` on that fresh
+  copy claims the baseline already in it (the server marks the copy with a database comment) and
+  returns; a second call is refused, as on any database that holds the schema.
+- **its own endpoint**, an abstract Unix socket (`socket`) or a loopback TCP port (`loopback`) in
+  the run's main process. The endpoint reads only the startup packet and renames its database
+  `clockgrove` to the copy, so a test that names `clockgrove` reaches its copy; every other name, and
+  every byte after the startup packet, passes unchanged. `fixture.database` is the copy's name on
+  the server.
+- **a template of its own state**, when it passes `template: { name, build }`: the first caller in
+  the run builds it from a fresh copy and the server keeps it as `clockgrove_template_<n>`; later
+  callers wait for it and copy it. The native harness keeps one per pack, holding the provisioned
+  world, its readers and outsider identity.
+
+Server-wide state is shared: roles, `pg_stat_activity`, `pg_locks`, the server's lifetime and
+database names. A test file that stops or restarts the server, changes or counts roles' sessions,
+reads `pg_locks` by relation or creates databases by fixed names calls
+`needsOwnDatabaseServer("<why>")` once at its top level; every database it asks for then comes from
+a cluster started for that call, as does every call that passes server `settings` and every call
+outside such a run (plain Node scripts, the long-run and load-curve configs). The shared cluster
+allows 500 connections and runs with `fsync`, `synchronous_commit` and `full_page_writes` off,
+since nothing in it outlives the run.
+
 ### Fixture transport: `socket` or `loopback`
 
 The helper (`databaseTransport` in `scripts/database/lib.mjs`) picks the transport in this order:
@@ -78,7 +109,7 @@ a fresh 256-bit password from `crypto.randomBytes`. The admin password reaches `
 `0600` file in the run's owner-private temporary root, deleted as soon as `initdb` returns; every
 login role gets the same password as a SCRAM verifier computed in the helper, so no SQL statement,
 error or server log carries it. The fixture hands it out only as `PGPASSWORD` in its
-`environment` and in the URLs built from it (`connectionString` in
+`environment`, in the shared server's `CLOCKGROVE_TEST_DATABASE_SERVER` and in the URLs built from it (`connectionString` in
 `apps/runtime/test/world-fixture.ts`, the native harness's Hyperdrive bindings); it is never
 logged or written elsewhere. Inside a Pendulum sandbox the loopback listener is also confined to
 the sandbox's own network namespace.
