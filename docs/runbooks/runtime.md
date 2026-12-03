@@ -2116,6 +2116,19 @@ An owner's own Talk turn cannot call a remote tool in a local world: research ad
 `apps/runtime/test/dev-world-scenarios.journey.postgres.test.ts` (per PR, in `test:db`) starts each fixture scenario through the command, reads its state through `@clockgrove/client`, revokes the `grants` scenario's grant; reads the `approvals` state twice 2.5 s apart (the same both times), approves its pending call and finds the call run and the turn answered, marks its uncertain one done, then configures one more heartbeat call through the protocol and denies it; and starts `conversations` twice with one seed to compare the state.
 
 
+## Local world clock
+
+A world `pnpm dev:world` starts (issue 679) is born with its clock paused: the timeline's clock policy is `running: false` until a `ResumeWorld`, and the fixture pack decides once a simulated day at 1x, so on its own the world does not change. The ready line says so, `"clock": { "running": false, "advance": "<origin>/v1/runtime/clock/advance" }`, and a client's tests move it on command.
+
+`POST {origin}/v1/runtime/clock/advance` takes the owner credential as a bearer (grant `runtime:world-clock`) and a JSON body `{ "tenantId", "worldId", "timelineId", "spaceId", "spanMs" }`: the ready line's `scope` and a positive integer of simulated milliseconds. It moves the space's partition forward by `spanMs` through the clock's own path: the trusted due-work `world.advance` steps through the alarm runs due in the span, one deadline per transaction, then settles lazily to the target (`PostgreSqlCommandOwner.advanceBy`, `apps/runtime/src/world-commands.ts`). The route is `apps/runtime/src/local-clock.ts`; it runs in the space owner (`SpaceDO.advanceLocalClock`) as one mailbox entry. So it writes the same journaled events the running clock would, and every committed step sends the scene patch the clock would; nothing writes to the database directly.
+
+It answers 200 `{ "simulationTime": "<decimal>", "revision": "<decimal>", "commands": <n>, "complete": true | false }`. One request runs at most 32 due-work commands (`LOCAL_ADVANCE_MAX_COMMANDS`, a decision: at the 75 to 350 ms a due-work transaction takes, 32 end within the space mailbox's 30 s request deadline); `"complete": false` means the span held more work, so advance again. It refuses `400 invalid_clock_advance` (a body it cannot read or a `spanMs` that is not a positive integer), 401 for the credential, `403 authorization_refused` for a principal without the clock grant (the player), `404 space_not_found`, and the owner mailbox's 503 codes with `retry-after`. A world whose `PROVIDER_ENVIRONMENT` is not `local`, that is every deployed world, answers `404 local_clock_unavailable`; the Worker entry checks it before anything is composed and the space owner checks it again.
+
+Advancing is deterministic: the same pack, `--seed`, scenario and advances give the same revisions and simulation times, as long as the clock stays paused. `ResumeWorld` and `SetClockPolicy` (through `/v1/runtime/commands`, with the owner's clock grant) still run the clock at a rate on wall time, which is not repeatable.
+
+`apps/runtime/test/dev-world.journey.postgres.test.ts` (per PR, in `test:db`) starts the world twice with one seed, connects `SceneProjectionClient` with the player credential, advances one simulated day with the owner credential, receives the patches and compares the two runs' revisions; the player is refused the advance. `apps/runtime/test/cloudflare-entry.test.ts` checks that a production environment answers `404 local_clock_unavailable`.
+
+
 ## Proactive delivery configuration
 
 The existing authenticated activation configure route accepts optional

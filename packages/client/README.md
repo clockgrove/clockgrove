@@ -105,6 +105,18 @@ An owner tool installs remote MCP servers on that world with the owner credentia
 
 A pack defines its own in `<pack>/local-scenarios/<name>.json`: a list of requests made as the owner or the player, a step polled until the world has finished its work, and whether the world runs or holds its actors' tool calls. The [runtime runbook](../../docs/runbooks/runtime.md#local-world-scenarios) gives the format and each scenario's state; `apps/runtime/test/dev-world-scenarios.journey.postgres.test.ts` reads each through `WorldClient`.
 
+**Advance the clock.** The world is born with its clock paused (the ready line's `clock.running` is `false`), so it changes only when a test acts. The owner moves it forward by a span of simulated milliseconds, and the `SceneProjectionClient` then receives the patches each committed step sends:
+
+```ts
+await fetch(new URL("/v1/runtime/clock/advance", origin), {
+  method: "POST",
+  headers: { authorization: `Bearer ${owner.credential}`, "content-type": "application/json" },
+  body: JSON.stringify({ ...scope, spanMs: 86_400_000 }), // one simulated day
+}); // { simulationTime, revision, commands, complete }; advance again while complete is false
+```
+
+The same pack, seed, scenario and advances give the same revisions and simulation times. A deployed world refuses it (`404 local_clock_unavailable`). The [runtime runbook](../../docs/runbooks/runtime.md#local-world-clock) gives the contract.
+
 ## Conformance suite
 
 [`conformance/`](conformance/README.md) checks any client, in any language, against fixture-world scenarios through a small adapter. It runs one adapter in-process or any adapter program over NDJSON on stdio: `node packages/client/conformance/cli.mjs -- <adapter command>`. This SDK passes all of it per PR.
@@ -119,4 +131,4 @@ A pack defines its own in `<pack>/local-scenarios/<name>.json`: a list of reques
 
 ## Tests
 
-The tests run in Node with no browser or server: `pnpm --filter @clockgrove/client test`. `test/recorded-scene.journey.contract.test.ts` replays scene socket frames recorded from the runtime (`test/fixtures/scene-messages.json`, written by `pnpm record:scene-messages`); the `convergence-*` and `stream-convergence` contracts cover the reducer and the reconnect schedule. `test/world-client.journey.contract.test.ts` covers the request bodies, refusal mapping and Talk resend against a stub `fetch`. `test/conformance.journey.contract.test.ts` runs the conformance suite, `test/text-client.journey.contract.test.ts` prints the recorded fixture-world scene and round-trips one Say, and `test/package.journey.contract.test.ts` runs the release's pack, verify and check commands. Against a live world, `apps/runtime/test/dev-world.journey.postgres.test.ts` (per PR, in `test:db`) starts `pnpm dev:world`, connects the plain-text client with the ready line's player credential and round-trips a Say, then installs, reviews and revokes the local MCP server with the owner credential.
+The tests run in Node with no browser or server: `pnpm --filter @clockgrove/client test`. `test/recorded-scene.journey.contract.test.ts` replays scene socket frames recorded from the runtime (`test/fixtures/scene-messages.json`, written by `pnpm record:scene-messages`); the `convergence-*` and `stream-convergence` contracts cover the reducer and the reconnect schedule. `test/world-client.journey.contract.test.ts` covers the request bodies, refusal mapping and Talk resend against a stub `fetch`. `test/conformance.journey.contract.test.ts` runs the conformance suite, `test/text-client.journey.contract.test.ts` prints the recorded fixture-world scene and round-trips one Say, and `test/package.journey.contract.test.ts` runs the release's pack, verify and check commands. Against a live world, `apps/runtime/test/dev-world.journey.postgres.test.ts` (per PR, in `test:db`) starts `pnpm dev:world`, connects the plain-text client with the ready line's player credential and round-trips a Say, then installs, reviews and revokes the local MCP server with the owner credential; started twice with one seed, it advances the clock one simulated day and receives the same patch revisions in both runs.

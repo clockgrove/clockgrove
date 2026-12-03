@@ -1,0 +1,88 @@
+import {
+  AuthenticationRefusedError,
+  AuthorizationRefusedError,
+  JournalRouteNotFoundError,
+} from "@clockgrove/application";
+import { ContractDecodeError } from "@clockgrove/contracts";
+import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { OwnerMailboxError } from "./mailbox.js";
+import {
+  type RuntimeAuthenticationDependencies,
+  TrustedRuntimeRequestAuthenticator,
+} from "./trusted-composition.js";
+import type { RuntimeScope } from "./types.js";
+
+/** The local-only clock advance route (issue 679). */
+export const LOCAL_CLOCK_ADVANCE_ROUTE = "/v1/runtime/clock/advance";
+
+/** The grant a clock control needs, as for the clock commands (issue 679). */
+export const LOCAL_CLOCK_GRANT = "runtime:world-clock";
+
+export interface LocalClockAdvance {
+  readonly simulationTime: bigint;
+  readonly revision: bigint;
+  readonly commands: number;
+  readonly complete: boolean;
+}
+
+export interface LocalClockPorts {
+  readonly authentication: RuntimeAuthenticationDependencies;
+  advance(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    spanMs: bigint,
+  ): Promise<LocalClockAdvance>;
+}
+
+class InvalidClockAdvanceError extends Error {}
+
+/** Moves a local world's clock forward by the body's `spanMs` for its owner (issue 679). */
+export async function handleLocalClockAdvance(
+  request: Request,
+  ports: LocalClockPorts,
+): Promise<Response> {
+  const headers = { "cache-control": "no-store" };
+  if (request.method !== "POST") return new Response(null, { status: 405, headers });
+  try {
+    const auth = new TrustedRuntimeRequestAuthenticator(ports.authentication);
+    let spanMs: unknown;
+    const identified = await auth.identifyWith(request, async () => {
+      const body: unknown = await request.json().catch(() => undefined);
+      if (typeof body !== "object" || body === null) throw new InvalidClockAdvanceError();
+      spanMs = (body as Record<string, unknown>).spanMs;
+      // The advance is no client command; its request ID is minted here.
+      return { ...body, commandId: crypto.randomUUID() };
+    });
+    if (typeof spanMs !== "number" || !Number.isSafeInteger(spanMs) || spanMs <= 0)
+      throw new InvalidClockAdvanceError();
+    const context = await auth.authorize(identified, undefined, LOCAL_CLOCK_GRANT);
+    const advanced = await ports.advance(identified.scope, context, BigInt(spanMs));
+    return Response.json(
+      {
+        simulationTime: advanced.simulationTime.toString(),
+        revision: advanced.revision.toString(),
+        commands: advanced.commands,
+        complete: advanced.complete,
+      },
+      { headers },
+    );
+  } catch (error) {
+    if (error instanceof InvalidClockAdvanceError || error instanceof ContractDecodeError)
+      return Response.json({ error: "invalid_clock_advance" }, { status: 400, headers });
+    if (error instanceof AuthenticationRefusedError)
+      return Response.json({ error: "authentication_refused" }, { status: 401, headers });
+    if (error instanceof AuthorizationRefusedError)
+      return Response.json({ error: "authorization_refused" }, { status: 403, headers });
+    if (error instanceof JournalRouteNotFoundError)
+      return Response.json({ error: "space_not_found" }, { status: 404, headers });
+    if (error instanceof OwnerMailboxError)
+      return Response.json(
+        { error: error.code, retryAfterSeconds: error.retryAfterSeconds },
+        {
+          status: 503,
+          headers: { ...headers, "retry-after": String(error.retryAfterSeconds) },
+        },
+      );
+    return Response.json({ error: "clock_advance_failed" }, { status: 500, headers });
+  }
+}

@@ -133,6 +133,7 @@ import {
   type RuntimeStatePorts,
 } from "./inspector.js";
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
+import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { composeMcpOperator } from "./mcp-composition.js";
 import {
   PostgreSqlEntitySelectionReader,
@@ -179,7 +180,12 @@ import { sweepUsageWebhooks } from "./usage-webhooks.js";
 import { PostgreSqlClientViewInspector } from "./view-trace.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
-import { callWorldOwner, PostgreSqlCommandOwner, unwrapWorldCommandRpc } from "./world-commands.js";
+import {
+  callWorldOwner,
+  PostgreSqlCommandOwner,
+  unwrapWorldCommandRpc,
+  worldAuthorization,
+} from "./world-commands.js";
 import { handleWorldMcpEndpoint, isWorldMcpRoute } from "./world-mcp-endpoint.js";
 
 /**
@@ -1135,7 +1141,9 @@ export interface RuntimeEnvironment {
       SpaceDO,
       "initialize" | "submitNoOp" | "submitWorldCommand" | "resumeWorldCommand" | "inspectWorld"
     > &
-      Partial<Pick<SpaceDO, "catchUp" | "prepareCatchUp" | "runtimeState" | "fetch">>
+      Partial<
+        Pick<SpaceDO, "catchUp" | "prepareCatchUp" | "runtimeState" | "fetch" | "advanceLocalClock">
+      >
   >;
   /** Local-only retained credential owner; never exposed as a public route. */
   readonly MCP_OPERATOR_DO?: DurableObjectNamespace<
@@ -1760,6 +1768,28 @@ export interface MessageBatch {
 
 export default {
   async fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
+    if (new URL(request.url).pathname === LOCAL_CLOCK_ADVANCE_ROUTE) {
+      if (env.PROVIDER_ENVIRONMENT !== "local")
+        return Response.json({ error: "local_clock_unavailable" }, { status: 404 });
+      return handleLocalClockAdvance(request, {
+        authentication: composeRuntime(env).authentication,
+        advance: async (scope, context, spanMs) => {
+          const canonical = await withCommandOwner(
+            env.HYPERDRIVE?.connectionString ?? "",
+            (owner) => owner.reader.route(worldAuthorization(context), scope),
+          );
+          const canonicalScope = { ...scope, spaceId: canonical.spaceId };
+          const route = await runtimeRouteName("space", canonicalScope);
+          const stub = env.SPACE_DO.get(env.SPACE_DO.idFromName(route));
+          if (stub.advanceLocalClock === undefined)
+            throw new Error("local clock advance unavailable");
+          // Called on the stub itself: an RPC method taken off its stub is not callable.
+          return unwrapWorldCommandRpc(
+            await callWorldOwner(() => stub.advanceLocalClock!(canonicalScope, context, spanMs)),
+          );
+        },
+      });
+    }
     const dependencies = composeRuntime(env);
     if (isEffectRoute(new URL(request.url).pathname)) {
       const configuration = dependencies.researchConfiguration;

@@ -59,6 +59,7 @@ import {
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { SPATIAL_MAX_TIME } from "@clockgrove/domain";
 import { worldContinuousAt } from "@clockgrove/kernel";
 import {
   type ClockOwnerState,
@@ -603,6 +604,52 @@ export class PostgreSqlCommandOwner {
   }
 
   /**
+   * Local clock advance (issue 679): runs the due work and lazy settle the alarm would run to move
+   * simulation time forward by `spanMs`, one transaction per step, at most
+   * `LOCAL_ADVANCE_MAX_COMMANDS` steps. It works whether or not the clock policy is running and never
+   * changes the policy; `complete` is false when the step bound stopped it short of the target.
+   */
+  async advanceBy(scope: RuntimeScope, spanMs: bigint, ownerGeneration?: bigint) {
+    let owner = await this.reader.clockOwner(scope, ownerGeneration);
+    if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+    const sum = owner.simulationTime + spanMs;
+    const target = sum < SPATIAL_MAX_TIME ? sum : SPATIAL_MAX_TIME;
+    const commands: WorldCommandResult[] = [];
+    for (let steps = 0; steps < LOCAL_ADVANCE_MAX_COMMANDS; steps++) {
+      const current: ClockOwnerState = owner;
+      const due =
+        current.continuation || (current.nextDueAt !== null && current.nextDueAt <= target);
+      if (!due && current.simulationTime >= target) break;
+      let stop = false;
+      try {
+        const result = due
+          ? await this.dueWorkStep(current, scope, ownerGeneration, nextThrough(current))
+          : await this.dueWorkStep(current, scope, ownerGeneration, target, true);
+        commands.push(...result.commands);
+        stop = result.status === "refused" || result.status === "idle";
+      } catch (error) {
+        if (
+          !(
+            error instanceof JournalRevisionConflictError &&
+            (error.kind === "partition" || error.kind === "clock-policy")
+          )
+        )
+          throw error;
+        this.retried(scope);
+      }
+      const next = await this.reader.clockOwner(scope, ownerGeneration);
+      if (next === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+      owner = next;
+      if (stop) break;
+    }
+    const complete =
+      owner.simulationTime >= target &&
+      !owner.continuation &&
+      (owner.nextDueAt === null || owner.nextDueAt > target);
+    return { commands, simulationTime: owner.simulationTime, revision: owner.revision, complete };
+  }
+
+  /**
    * Environment boundaries up to earned time as one trusted lazy advance (boundary events only, no
    * per-actor integration). It counts as a step; a refused or incomplete advance (event budget)
    * refuses the command with `WorldCatchingUpError`.
@@ -1056,6 +1103,14 @@ function nextThrough(owner: ClockOwnerState): bigint {
  * sleep ran 7 steps in 280 to 462 ms, and after 8 minutes it was refused after 8 (280 to 419 ms).
  */
 export const OVERDUE_DEADLINE_LIMIT = 8;
+
+/**
+ * Decision (issue 679): a local clock advance runs at most 32 due-work steps per request. At the 75
+ * to 350 ms per due-work transaction the runtime runbook records, 32 steps end within the space
+ * mailbox's 30 s `requestDeadlineMs` (`SPACE_MAILBOX_BOUNDS`); a longer span reports `complete:
+ * false` and is advanced again.
+ */
+export const LOCAL_ADVANCE_MAX_COMMANDS = 32;
 
 /**
  * Decision (issue 366): the latency budget of a client command's inline catch-up is 1,000 ms,
