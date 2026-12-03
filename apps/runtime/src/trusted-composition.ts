@@ -7,7 +7,6 @@ import {
   resolveRuntimePrincipal,
   TokenRefusedError,
   type VerifiedExternalIdentity,
-  type VerifiedToken,
   type WorkspaceAuthorizationPort,
   type WorldAuthorizationPort,
 } from "@clockgrove/application";
@@ -17,7 +16,7 @@ import {
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
 
-import type { TokenVerifierPort } from "./trusted-issuers.js";
+import type { IssuedToken, TokenVerifierPort } from "./trusted-issuers.js";
 import type { RuntimeRequestAuthenticator } from "./worker.js";
 
 export interface RuntimeAuthenticationDependencies {
@@ -110,7 +109,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
   }
 
   /** A token checked by the world's trusted issuers alone, linked or not; refuses with its reason. */
-  async verifyToken(credential: string): Promise<VerifiedToken> {
+  async verifyToken(credential: string): Promise<IssuedToken> {
     const provider = this.dependencies.provider;
     if (provider.verifyToken === undefined) throw new TokenRefusedError("unknown-issuer");
     return provider.verifyToken(credential);

@@ -46,6 +46,7 @@ export async function signConnectionTicket(
     scope: { ...scope },
     auth: { ...identity.authentication },
     facts: { ...identity.facts },
+    ...(identity.callerKind === "service" ? { kind: "service" } : {}),
   })
     .setProtectedHeader({ alg: "HS256", typ: TYPE })
     .setIssuer(ISSUER)
@@ -77,7 +78,7 @@ function decodeClaims(payload: JWTPayload, scope: BrowserScope): VerifiedExterna
   exactKeys(
     payload,
     ["iss", "aud", "sub", "scope", "iat", "jti", "exp", "auth", "facts"],
-    [],
+    ["kind"],
     "ticket",
   );
   const claimed = decodeBrowserScope(payload.scope);
@@ -88,10 +89,13 @@ function decodeClaims(payload: JWTPayload, scope: BrowserScope): VerifiedExterna
     claimed.spaceId !== scope.spaceId
   )
     throw new ContractDecodeError("ticket.scope", "another scope");
+  if (payload.kind !== undefined && payload.kind !== "service")
+    throw new ContractDecodeError("ticket.kind", "service");
   return {
     externalIdentityId: decodeOpaqueId(payload.sub, "ExternalIdentityId"),
     authentication: decodeAuthentication(payload.auth),
     facts: decodeEngineFacts(payload.facts, "ticket.facts"),
+    ...(payload.kind === "service" ? { callerKind: "service" as const } : {}),
   };
 }
 

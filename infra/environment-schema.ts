@@ -60,6 +60,8 @@ export const environmentSchema = z
           claims: z
             .strictObject({ role: safe.optional(), ageVerified: safe.optional(), region: safe.optional() })
             .optional(),
+          /** `service` when the issuer mints a game backend's own credential; a person's by default. */
+          callerKind: z.enum(["person", "service"]).optional(),
         }),
       )
         // The runtime refuses a list naming one issuer twice, and then trusts no issuer at all.

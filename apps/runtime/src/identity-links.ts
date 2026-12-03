@@ -12,12 +12,11 @@ import {
   type RuntimeAuthorizationResult,
   type RuntimeLogOutcome,
   TokenRefusedError,
-  type VerifiedToken,
 } from "@clockgrove/application";
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 
 import type { TrustedRuntimeRequestAuthenticator } from "./trusted-composition.js";
-import { MAX_TOKEN_BYTES } from "./trusted-issuers.js";
+import { type IssuedToken, MAX_TOKEN_BYTES } from "./trusted-issuers.js";
 
 /** Engineering bound: the scope and `token` around the largest token the issuers would read. */
 const MAX_BODY_BYTES = MAX_TOKEN_BYTES + 1024;
@@ -48,7 +47,7 @@ function unavailable(note: { outcome?: RuntimeLogOutcome }): Response {
  *
  * The new identity is linked to the bearer's own principal, never to one the body names: the route
  * is a person's, holding the game's grant, linking a second identity of their own. A game's service
- * Caller naming another principal is not part of this contract.
+ * Caller is refused as the bearer, and a service issuer's token is never linked to a person.
  */
 export async function identityLink(
   request: Request,
@@ -110,6 +109,11 @@ export async function identityLink(
     note.outcome = "refused";
     return answer(403, { error: "authorization_refused" });
   }
+  if (identified.identity.callerKind === "service") {
+    note.authorization = "denied";
+    note.outcome = "refused";
+    return answer(403, { error: "authorization_refused" });
+  }
   note.authorization = "authorized";
   if (links === undefined) return unavailable(note);
   // Who linked: the bearer's own (issuer, subject), read from the token that authenticated above.
@@ -123,13 +127,17 @@ export async function identityLink(
     if (error instanceof AuthenticationRefusedError) throw error;
     return unavailable(note);
   }
-  let token: VerifiedToken;
+  let token: IssuedToken;
   try {
     token = await authenticator.verifyToken(credential);
   } catch (error) {
     if (!(error instanceof TokenRefusedError)) return unavailable(note);
     note.outcome = "refused";
     return answer(401, { error: "link_token_refused", reason: error.reason });
+  }
+  if (token.callerKind === "service") {
+    note.outcome = "refused";
+    return answer(403, { error: "identity_link_service_token" });
   }
   let linked: "linked" | "taken";
   try {
