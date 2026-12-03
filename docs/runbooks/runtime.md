@@ -1514,6 +1514,14 @@ configured session's channel and thread, the person's own: every delivery of a w
 addressed through its configured session's binding. A configured session that is archived or
 deleted gets no wake session: its wakes are refused as before.
 
+The activation journal page is a runtime setting: bind `ACTIVATION_EVENT_PAGE` to an integer from
+1 to 64; unset, it is 64, the decided page (`activationEventPage`,
+`packages/persistence/src/postgres-activations.ts`). A smaller page only makes a check read fewer
+journal events at once. The setting is read each time the runtime opens the activation store, so a
+value outside the range, an empty string included, fails every activation store operation:
+configure, inspect, wake, each check and a turn's activation reads alike. Tests bind a small page so
+a check's cursor crosses pages on tens of events.
+
 Receipts are never deleted, so `actor_activations` grows for each actor's life by up to
 `wakeLimit` rows per period (about 1,440 rows a day for one once-a-minute heartbeat). The per-turn
 reads that find a receipt by its turn or its activation use indexes from 0072, and inspection reads

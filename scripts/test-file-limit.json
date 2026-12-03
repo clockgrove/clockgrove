@@ -1,7 +1,6 @@
 {
   "limitSeconds": 60,
   "exceptions": [
-    "apps/runtime/test/activations.journey.postgres.test.ts",
     "apps/runtime/test/autonomous-parity.postgres.test.ts",
     "apps/runtime/test/durable-provisioning.postgres.test.ts",
     "apps/runtime/test/research.journey.postgres.test.ts"

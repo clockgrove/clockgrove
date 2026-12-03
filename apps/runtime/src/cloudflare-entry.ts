@@ -47,6 +47,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import {
+  activationEventPage,
   activationEventSubscribers,
   activationPerceptionSubscribers,
   conversationMessageLimit,
@@ -562,7 +563,10 @@ export function withActorProcesses<T>(
 
 /** Proactive activation metadata over canonical PostgreSQL, never local owner storage. */
 export function withActivations<T>(
-  env: Pick<RuntimeEnvironment, "HYPERDRIVE" | "CONVERSATION_MESSAGE_LIMIT">,
+  env: Pick<
+    RuntimeEnvironment,
+    "HYPERDRIVE" | "CONVERSATION_MESSAGE_LIMIT" | "ACTIVATION_EVENT_PAGE"
+  >,
   operation: (activations: PostgreSqlActivations) => Promise<T>,
 ): Promise<T> {
   return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
@@ -571,6 +575,7 @@ export function withActivations<T>(
         client,
         conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
         now,
+        activationEventPage(env.ACTIVATION_EVENT_PAGE),
       ),
     ),
   );
@@ -1106,6 +1111,11 @@ export interface RuntimeEnvironment {
   readonly ARTIFACT_KEYRING?: string;
   /** Messages a conversation session takes, 2 to 1,000; unset is 1,000 (issue 366). */
   readonly CONVERSATION_MESSAGE_LIMIT?: string;
+  /**
+   * Journal events one activation check reads, 1 to 64; unset is 64 (issue 630). A smaller page
+   * only makes a check read less; a test sets it to read a cursor across pages.
+   */
+  readonly ACTIVATION_EVENT_PAGE?: string;
   /** The production model route's keys (the actor); without either, the actor answers from the scripted fixture. */
   readonly ANTHROPIC_API_KEY?: string;
   readonly AI_GATEWAY_API_KEY?: string;

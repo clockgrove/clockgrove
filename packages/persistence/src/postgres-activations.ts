@@ -21,6 +21,15 @@ type Row = Record<string, unknown>;
 /** Journal events one activation check reads. */
 const ACTIVATION_EVENT_PAGE = 64;
 
+/** An activation check's journal page from its setting: undefined is the default, else 1 to 64. */
+export function activationEventPage(setting: string | undefined): number {
+  if (setting === undefined) return ACTIVATION_EVENT_PAGE;
+  const page = Number(setting);
+  if (!Number.isInteger(page) || page < 1 || page > ACTIVATION_EVENT_PAGE)
+    throw new Error("ACTIVATION_EVENT_PAGE must be an integer from 1 to 64");
+  return page;
+}
+
 /** One activation check's journal read. */
 export interface ActivationEventPage {
   readonly events: readonly {
@@ -80,6 +89,8 @@ export class PostgreSqlActivations {
     /** The session message limit wake sessions rotate at: the conversation store's own. */
     private readonly messageLimit: number = CONVERSATION_MESSAGE_LIMIT,
     private readonly now: () => number = () => Date.now(),
+    /** Journal events one check reads; a smaller page only makes `events` read less. */
+    private readonly eventPage: number = ACTIVATION_EVENT_PAGE,
   ) {}
 
   /**
@@ -533,14 +544,14 @@ export class PostgreSqlActivations {
           a.scope.timelineId,
           policy.event_cursor_transaction,
           policy.event_cursor,
-          ACTIVATION_EVENT_PAGE + 1,
+          this.eventPage + 1,
           a.actorId,
           policy.space_id,
         ],
       );
       // Settled rows sort before every unsettled one: their transactions are older.
       const rows = result.rows as Row[];
-      const settled = rows.filter((r) => r.settled === true).slice(0, ACTIVATION_EVENT_PAGE);
+      const settled = rows.filter((r) => r.settled === true).slice(0, this.eventPage);
       return {
         events: settled.map((r) => ({
           eventId: String(r.event_id),

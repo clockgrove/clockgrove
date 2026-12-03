@@ -1720,6 +1720,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         inspection.configurations.length === 0
           ? { events: [], more: false }
           : await withActivations(this.environment, (store) => store.events(address));
+      if (inspection.configurations.length > 0) this.activationEventsRead(page);
       more = page.more;
       events: for (const event of page.events) {
         for (const configuration of inspection.configurations
@@ -1872,6 +1873,15 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
    * started waits for the section, and one started but not settled is inside it.
    */
   protected activationArmingStep(_arming: ActivationArming, _step: ActivationArmingStep): void {}
+
+  /**
+   * Called with each journal page a check reads. Production does nothing. The native test owner
+   * records each page's size, so a test sees the page the runtime read, not the one it asked for.
+   */
+  protected activationEventsRead(_page: {
+    readonly events: readonly unknown[];
+    readonly more: boolean;
+  }): void {}
 
   /**
    * Called inside the arming section, after its inspection is read and before it plans. Production
