@@ -50,6 +50,7 @@ function runtime(
     [JSON.stringify([issuer.issuer, "player"]), identity],
     [JSON.stringify([GAME, "game-player"]), identity],
   ]);
+  const linkers = new Map<string, { issuer: string; subject: string }>();
   const provider = composeTrustedIssuers(
     {
       TRUSTED_ISSUERS: JSON.stringify([
@@ -79,16 +80,17 @@ function runtime(
     connectionTickets: { secret: TICKET_SIGNING_KEY },
     // Management's links; the mapping knows one identity, so every link names it.
     identityLinking: {
-      linkIdentity: async (iss, subject) => {
+      linkIdentity: async (iss, subject, _principal, linkedBy) => {
         const key = JSON.stringify([iss, subject]);
         if (links.has(key)) return "taken";
         links.set(key, identity);
+        linkers.set(key, linkedBy);
         return "linked";
       },
     },
     ...(safetyRules === undefined ? {} : { safetyRules }),
   });
-  return { fixture, worker, sceneConnection, provider, mapping, getSpace };
+  return { fixture, worker, sceneConnection, provider, mapping, getSpace, linkers };
 }
 
 const SCOPE = {
@@ -534,9 +536,9 @@ describe("trusted issuers", () => {
     expect(roles).toEqual([["owner"], ["actor"]]);
   });
 
-  it("a linked identity links a second issuer's identity to the same principal, once", async () => {
+  it("a member holding the link grant links a second issuer's identity to the same principal, once, recording who linked it", async () => {
     const issuer = await createTestIssuer();
-    const { fixture, worker } = runtime(issuer);
+    const { fixture, worker, linkers } = runtime(issuer);
     const bearer = await issuer.mint("player");
     // As a native client sends it: no Origin.
     const link = async (token: string) => {
@@ -544,17 +546,28 @@ describe("trusted issuers", () => {
         new Request(`http://runtime.test${IDENTITY_LINK_ROUTE}`, {
           method: "POST",
           headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
-          body: JSON.stringify({ token }),
+          body: JSON.stringify({ ...SCOPE, token }),
         }),
       );
       expect(response.headers.get("cache-control")).toBe("no-store");
       return { status: response.status, body: await response.json() };
     };
     const second = await issuer.mint("player-two");
+    // No role holds the grant by default: a game gives it to the memberships that may link.
+    expect(await link(second)).toEqual({ status: 403, body: { error: "authorization_refused" } });
     await expect(
       fixture.authenticator.authenticate(authenticationRequest({}, second)),
     ).rejects.toMatchObject({ reason: "unmapped-identity" });
+    fixture.setWorldGrants(
+      ["runtime:no-op", "runtime:world-observe", "runtime:identity-link"].map((grant) =>
+        decodeOpaqueId(grant, "GrantRef"),
+      ),
+    );
     expect(await link(second)).toEqual({ status: 201, body: { linked: true } });
+    expect(linkers.get(JSON.stringify([issuer.issuer, "player-two"]))).toEqual({
+      issuer: issuer.issuer,
+      subject: "player",
+    });
     const context = await fixture.authenticator.authenticate(authenticationRequest({}, second));
     expect(context.principalId).toBe(principal);
     expect(await link(second)).toEqual({

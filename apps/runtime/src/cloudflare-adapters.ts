@@ -2063,6 +2063,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     );
     if (
       authority === undefined ||
+      authority.banned === true ||
       authority.tenantId !== scope.tenantId ||
       authority.worldId !== scope.worldId ||
       authority.timelineId !== scope.timelineId ||

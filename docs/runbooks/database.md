@@ -97,8 +97,16 @@ The disposable cluster and a hosted deploy use these roles:
 - `clockgrove_migrator` owns the database schema and applies the baseline;
 - `clockgrove_runtime` is the ordinary login used by canonical application traffic;
 - `clockgrove_support` and `clockgrove_backup` retain their read-only deployment obligations;
-- `clockgrove_management_reader` reads scoped Management identity/principal and optional workspace facts;
-- `clockgrove_world_reader` reads only exact scoped committed World participation through forced RLS.
+- `clockgrove_management_reader` reads scoped Management identity/principal and optional workspace
+  facts, and makes one write: it executes `clockgrove_management.link_identity`, a `SECURITY DEFINER`
+  function that inserts a new identity link (never an update or delete, never a re-pointed pair) to a
+  live principal and records who linked it (`linked_by_issuer`, `linked_by_subject`) and when
+  (`linked_at`). It holds no direct `INSERT`, `UPDATE` or `DELETE` on `identity_links`;
+- `clockgrove_world_reader` reads only exact scoped committed World participation through forced RLS:
+  live memberships, and revoked ones only when they are banned (`banned_at` set), so the runtime can
+  refuse a ban as a ban. A ban is also a revocation: the `world_memberships_ban_revokes` CHECK refuses
+  a `banned_at` without a `revoked_at`. The runtime's reader returns a banned row without its roles
+  or grants.
 
 `applyMigrations(tools, environment)` in `scripts/database/lib.mjs` creates the schema. It checks the
 available pgvector version, refuses a database that already holds the `clockgrove` schema, creates

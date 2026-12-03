@@ -1384,6 +1384,7 @@ export function composeResearchInternalRead(
     );
     if (
       !authority ||
+      authority.banned === true ||
       authority.tenantId !== target.scope.tenantId ||
       authority.worldId !== target.scope.worldId ||
       authority.timelineId !== target.scope.timelineId ||
@@ -1699,8 +1700,8 @@ function defaultRuntimeComposition(
     identityLinks = (issuer, subject) =>
       management((reader) => reader.resolveIdentity(issuer, subject));
     identityLinking = {
-      linkIdentity: (issuer, subject, principalId) =>
-        management((reader) => reader.linkIdentity(issuer, subject, principalId)),
+      linkIdentity: (issuer, subject, principalId, linkedBy) =>
+        management((reader) => reader.linkIdentity(issuer, subject, principalId, linkedBy)),
     };
   } catch {
     /* Missing/invalid configuration leaves no identity links: every token is refused. */

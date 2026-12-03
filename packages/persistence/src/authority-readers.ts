@@ -22,16 +22,24 @@ export class PostgreSqlManagementReaders
 {
   constructor(private readonly client: PostgreSqlClient) {}
 
-  /** Links an unlinked (issuer, subject) pair to a live principal through `link_identity`. */
+  /** Links an unlinked (issuer, subject) pair to a live principal through `link_identity`, recording its linker. */
   async linkIdentity(
     issuer: string,
     subject: string,
     principalId: PrincipalId,
+    linkedBy: { readonly issuer: string; readonly subject: string },
   ): Promise<"linked" | "taken"> {
     const linked = await withClientTransaction(this.client, {}, async () => {
       const { rows } = await this.client.query(
-        "SELECT clockgrove_management.link_identity($1, $2, $3, $4) AS linked",
-        [issuer, subject, principalId, `identity-${crypto.randomUUID()}`],
+        "SELECT clockgrove_management.link_identity($1, $2, $3, $4, $5, $6) AS linked",
+        [
+          issuer,
+          subject,
+          principalId,
+          `identity-${crypto.randomUUID()}`,
+          linkedBy.issuer,
+          linkedBy.subject,
+        ],
       );
       return (rows[0] as { linked?: unknown } | undefined)?.linked;
     });
@@ -131,6 +139,16 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
           [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, principalId],
         );
         if (row === undefined) return undefined;
+        if (row.banned_at !== null && row.banned_at !== undefined)
+          return {
+            principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
+            tenantId: decodeOpaqueId(row.tenant_id, "TenantId"),
+            worldId: decodeOpaqueId(row.world_id, "WorldId"),
+            timelineId: decodeOpaqueId(row.timeline_id, "TimelineId"),
+            spaceId: decodeOpaqueId(row.space_id, "SpaceId"),
+            membershipId: decodeOpaqueId(row.membership_id, "WorldMembershipId"),
+            banned: true as const,
+          };
         return {
           principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
           tenantId: decodeOpaqueId(row.tenant_id, "TenantId"),
@@ -152,7 +170,6 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
             "GrantRef",
           ),
           privacyCeiling: decodePrivacyCeiling(row.privacy_ceiling),
-          ...(row.banned_at === null || row.banned_at === undefined ? {} : { banned: true }),
         };
       },
     );

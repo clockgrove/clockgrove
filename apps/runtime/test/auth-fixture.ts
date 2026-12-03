@@ -82,6 +82,7 @@ export function authenticationFixture(
   let mapped = true;
   // Counts every world-authority resolution, the authority-decision step of a runtime request.
   let worldResolutions = 0;
+  let worldBanned = false;
   const authenticator = new TrustedRuntimeRequestAuthenticator({
     provider: override?.provider ?? provider,
     mapping: {
@@ -92,7 +93,9 @@ export function authenticationFixture(
     world: {
       resolveWorld: async () => {
         worldResolutions += 1;
-        return world;
+        if (world === undefined || !worldBanned) return world;
+        const { principalId, tenantId, worldId, timelineId, spaceId, membershipId } = world;
+        return { principalId, tenantId, worldId, timelineId, spaceId, membershipId, banned: true };
       },
     },
     codeVersion: "test",
@@ -114,7 +117,7 @@ export function authenticationFixture(
       if (world !== undefined) world = { ...world, privacyCeiling: ceiling };
     },
     setWorldBanned: (banned: boolean) => {
-      if (world !== undefined) world = { ...world, banned };
+      worldBanned = banned;
     },
     setWorldRoles: (roles: readonly string[]) => {
       if (world !== undefined)

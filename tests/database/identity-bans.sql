@@ -62,17 +62,25 @@ SET LOCAL ROLE clockgrove_management_reader;
 DO $$
 DECLARE attempt text;
 BEGIN
-  IF NOT clockgrove_management.link_identity('test', 'subject-new', 'principal-a', 'identity-new')
-     OR clockgrove_management.link_identity('test', 'subject-new', 'principal-b', 'identity-other')
-     OR clockgrove_management.link_identity('test', 'subject-a', 'principal-b', 'identity-other')
-     OR clockgrove_management.link_identity('test', 'subject-b', 'principal-a', 'identity-other') THEN
+  IF NOT clockgrove_management.link_identity('test', 'subject-new', 'principal-a', 'identity-new', 'test', 'subject-a')
+     OR clockgrove_management.link_identity('test', 'subject-new', 'principal-b', 'identity-other', 'test', 'subject-a')
+     OR clockgrove_management.link_identity('test', 'subject-a', 'principal-b', 'identity-other', 'test', 'subject-a')
+     OR clockgrove_management.link_identity('test', 'subject-b', 'principal-a', 'identity-other', 'test', 'subject-a') THEN
     RAISE EXCEPTION 'link_identity linked other than exactly the new pair';
   END IF;
+  PERFORM set_config('lookup.issuer', 'test', true), set_config('lookup.subject', 'subject-new', true);
+  IF NOT EXISTS (SELECT 1 FROM clockgrove_management.identity_links
+      WHERE subject = 'subject-new' AND linked_by_issuer = 'test' AND linked_by_subject = 'subject-a'
+        AND linked_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'link_identity did not record who linked the pair and when';
+  END IF;
   FOREACH attempt IN ARRAY ARRAY[
-    $q$SELECT clockgrove_management.link_identity('test', 'subject-gone', 'principal-gone', 'identity-gone')$q$,
-    $q$SELECT clockgrove_management.link_identity('test', 'subject-none', 'principal-none', 'identity-none')$q$,
-    $q$SELECT clockgrove_management.link_identity('test', ' subject-pad', 'principal-a', 'identity-pad')$q$,
-    $q$SELECT clockgrove_management.link_identity('', 'subject-empty', 'principal-a', 'identity-empty')$q$] LOOP
+    $q$SELECT clockgrove_management.link_identity('test', 'subject-gone', 'principal-gone', 'identity-gone', 'test', 'subject-a')$q$,
+    $q$SELECT clockgrove_management.link_identity('test', 'subject-none', 'principal-none', 'identity-none', 'test', 'subject-a')$q$,
+    $q$SELECT clockgrove_management.link_identity('test', ' subject-pad', 'principal-a', 'identity-pad', 'test', 'subject-a')$q$,
+    $q$SELECT clockgrove_management.link_identity('', 'subject-empty', 'principal-a', 'identity-empty', 'test', 'subject-a')$q$,
+    $q$SELECT clockgrove_management.link_identity('test', 'subject-nolinker', 'principal-a', 'identity-nolinker', '', 'subject-a')$q$,
+    $q$SELECT clockgrove_management.link_identity('test', 'subject-nolinker', 'principal-a', 'identity-nolinker', 'test', NULL)$q$] LOOP
     BEGIN
       EXECUTE attempt;
       RAISE EXCEPTION 'link_identity accepted %', attempt;
@@ -80,7 +88,7 @@ BEGIN
     END;
   END LOOP;
   FOREACH attempt IN ARRAY ARRAY[
-    $q$INSERT INTO clockgrove_management.identity_links VALUES ('test', 'subject-x', 'identity-x', 'principal-a', NULL)$q$,
+    $q$INSERT INTO clockgrove_management.identity_links (issuer, subject, external_identity_id, principal_id) VALUES ('test', 'subject-x', 'identity-x', 'principal-a')$q$,
     $q$UPDATE clockgrove_management.identity_links SET principal_id = 'principal-b'$q$,
     $q$DELETE FROM clockgrove_management.identity_links$q$] LOOP
     BEGIN

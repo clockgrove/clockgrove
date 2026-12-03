@@ -104,12 +104,20 @@ export interface PrincipalMappingPort {
  * game changing provider keeps its people. `taken` when the pair is already linked, revoked or not.
  */
 export interface IdentityLinkPort {
+  /** `linkedBy` is the (issuer, subject) of the identity that proved the principal, recorded with the time. */
   linkIdentity(
     issuer: string,
     subject: string,
     principalId: PrincipalId,
+    linkedBy: { readonly issuer: string; readonly subject: string },
   ): Promise<"linked" | "taken">;
 }
+
+/**
+ * The world grant that lets a membership link a further identity to its principal. No role holds it
+ * by default: a game gives it to the memberships, or the service, that may link.
+ */
+export const IDENTITY_LINK_GRANT = "runtime:identity-link";
 
 /** The world roles a role claim may name; any other value of the `role` fact is ignored. */
 export const WORLD_ROLES = ["owner", "player"] as const;
@@ -156,8 +164,8 @@ export interface WorkspaceAuthorizationPort {
 
 export interface WorldAuthorization extends RuntimeAuthorizationScope {
   readonly principalId: PrincipalId;
-  /** A banned membership: world state that refuses the principal whatever token arrives. */
-  readonly banned?: boolean;
+  /** Never set on a live membership: a banned one is a `BannedWorldMembership`. */
+  readonly banned?: never;
   readonly membershipId: WorldMembershipId;
   readonly personaId: WorldPersonaId;
   readonly roles: readonly RoleId[];
@@ -165,12 +173,23 @@ export interface WorldAuthorization extends RuntimeAuthorizationScope {
   readonly privacyCeiling: PrivacyCeiling;
 }
 
+/**
+ * A banned membership: world state that refuses the principal whatever token arrives. It carries no
+ * roles, grants, persona or ceiling, so no caller can build a context from it by mistake; a caller
+ * reading `grants` or `personaId` must first rule the ban out.
+ */
+export interface BannedWorldMembership extends RuntimeAuthorizationScope {
+  readonly principalId: PrincipalId;
+  readonly membershipId: WorldMembershipId;
+  readonly banned: true;
+}
+
 /** Read-only runtime authority over already committed participation facts. */
 export interface WorldAuthorizationPort {
   resolveWorld(
     principalId: PrincipalId,
     scope: RuntimeAuthorizationScope,
-  ): Promise<WorldAuthorization | undefined>;
+  ): Promise<WorldAuthorization | BannedWorldMembership | undefined>;
 }
 
 /** What a refused authorization resolved, recorded as a deny AuthorityDecision's inputs. */

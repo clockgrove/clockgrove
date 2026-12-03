@@ -67,9 +67,12 @@ export interface ConnectionTicket {
 }
 
 /**
- * `POST` with `Authorization: Bearer <token>` of an identity already linked to a principal, and an
- * `IdentityLinkRequest` body naming a second token from a trusted issuer: links that token's
- * (issuer, subject) to the same principal, so a change of provider does not create a new person.
+ * `POST` with `Authorization: Bearer <token>` of an identity already linked to a principal, and a
+ * body `{ tenantId, worldId, timelineId, spaceId, token }` naming a world and a second token from a
+ * trusted issuer. The bearer's membership of that world must hold the `runtime:identity-link` grant,
+ * which no role holds by default (403 `authorization_refused` otherwise). Links the second token's
+ * (issuer, subject) to the same principal, recording who linked it and when, so a change of
+ * provider does not create a new person.
  */
 export const IDENTITY_LINK_ROUTE = "/v1/identity-links";
 
