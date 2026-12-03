@@ -122,7 +122,7 @@ async function worldWriter(owner: NativeWorldOwner) {
 }
 
 // The two worlds' children each own their cluster and runtime, so they run side by side (issue 632).
-it.concurrent.skipIf(!parent)(
+it.skipIf(!parent).concurrent(
   "records perceptions of the fixture world",
   () =>
     runNativeWorldOwnerProcess(FILE, "fixture/reference", {
@@ -139,7 +139,7 @@ it.concurrent.skipIf(!parent)(
     }),
   540_000,
 );
-it.concurrent.skipIf(!parent)(
+it.skipIf(!parent).concurrent(
   "records none in the playground world",
   () => runNativeWorldOwnerProcess(FILE, "playground", { timeoutMs: 240_000 }),
   300_000,
