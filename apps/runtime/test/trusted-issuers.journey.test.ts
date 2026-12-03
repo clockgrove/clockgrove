@@ -7,6 +7,7 @@ import {
   CONNECTION_TICKET_ROUTE,
   decodeConnectionTicket,
   decodeOpaqueId,
+  IDENTITY_LINK_ROUTE,
   SCENE_PROTOCOL,
   SCENE_TICKET_PREFIX,
 } from "@clockgrove/contracts";
@@ -21,6 +22,7 @@ import entry, {
 import { clientOrigins, withCors } from "../src/cors.js";
 import { composeTrustedIssuers, oidcIssuer, oidcIssuers } from "../src/trusted-issuers.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "../src/worker.js";
+import { WorldOwnerUnavailableError } from "../src/world-commands.js";
 import { handleWorldMcpEndpoint, type WorldMcpEndpoint } from "../src/world-mcp-endpoint.js";
 import { authenticationFixture, authenticationRequest } from "./auth-fixture.js";
 
@@ -37,7 +39,7 @@ const GAME_KEY = new TextEncoder().encode("a-game-backend-key-of-32-bytes!!");
 function runtime(
   issuer: TestIssuer,
   {
-    claims = { ageVerified: "age_verified" },
+    claims = { ageVerified: "age_verified", role: "role" },
     safetyRules,
   }: {
     claims?: Record<string, string>;
@@ -68,16 +70,25 @@ function runtime(
     ["runtime:no-op", "runtime:world-observe"].map((grant) => decodeOpaqueId(grant, "GrantRef")),
   );
   const sceneConnection = vi.fn(async () => new Response(null, { status: 204 }));
-  const getSpace = vi.fn(() => {
+  const getSpace = vi.fn<RuntimeOwnerBindings["getSpace"]>(() => {
     throw new Error("must not route");
   });
   const worker = new RuntimeWorker(fixture.authenticator, {
     getSpace,
     sceneConnection,
     connectionTickets: { secret: TICKET_SIGNING_KEY },
+    // Management's links; the mapping knows one identity, so every link names it.
+    identityLinking: {
+      linkIdentity: async (iss, subject) => {
+        const key = JSON.stringify([iss, subject]);
+        if (links.has(key)) return "taken";
+        links.set(key, identity);
+        return "linked";
+      },
+    },
     ...(safetyRules === undefined ? {} : { safetyRules }),
   });
-  return { fixture, worker, sceneConnection, provider, mapping };
+  return { fixture, worker, sceneConnection, provider, mapping, getSpace };
 }
 
 const SCOPE = {
@@ -484,6 +495,84 @@ describe("trusted issuers", () => {
     vi.setSystemTime(Date.now() + 31_000);
     expect(await sceneJoin(worker, carrier)).toEqual(refusedTicket("ticket-expired"));
     expect(sceneConnection).not.toHaveBeenCalled();
+  });
+
+  it("a banned membership is refused on requests, the ticket exchange and the join of an earlier ticket, whatever its role claim", async () => {
+    const issuer = await createTestIssuer();
+    const { fixture, worker, sceneConnection } = runtime(issuer);
+    const token = await issuer.mint("player", { claims: { role: "owner" } });
+    const carrier = await ticketCarrier(worker, token);
+    fixture.setWorldBanned(true);
+    const banned = refusedTicket("membership-banned");
+    expect(await refusal(worker, token)).toEqual(banned);
+    const exchanged = await exchange(worker, token);
+    expect({ status: exchanged.status, body: await exchanged.json() }).toEqual(banned);
+    expect(await sceneJoin(worker, carrier)).toEqual(banned);
+    expect(sceneConnection).not.toHaveBeenCalled();
+  });
+
+  it("a token's owner role claim reaches the space owner's context; an actor membership never takes it", async () => {
+    const issuer = await createTestIssuer();
+    const { fixture, worker, getSpace } = runtime(issuer);
+    const roles: string[][] = [];
+    getSpace.mockImplementation(
+      () =>
+        ({
+          initialize: async (context: { roles: readonly string[] }) => {
+            roles.push([...context.roles]);
+            throw new WorldOwnerUnavailableError();
+          },
+        }) as never,
+    );
+    const owner = await issuer.mint("player", { claims: { role: "owner" } });
+    expect(await refusal(worker, owner)).toEqual({
+      status: 503,
+      body: { error: "owner_unavailable" },
+    });
+    fixture.setWorldRoles(["actor"]);
+    await refusal(worker, owner);
+    expect(roles).toEqual([["owner"], ["actor"]]);
+  });
+
+  it("a linked identity links a second issuer's identity to the same principal, once", async () => {
+    const issuer = await createTestIssuer();
+    const { fixture, worker } = runtime(issuer);
+    const bearer = await issuer.mint("player");
+    // As a native client sends it: no Origin.
+    const link = async (token: string) => {
+      const response = await worker.fetch(
+        new Request(`http://runtime.test${IDENTITY_LINK_ROUTE}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+          body: JSON.stringify({ token }),
+        }),
+      );
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      return { status: response.status, body: await response.json() };
+    };
+    const second = await issuer.mint("player-two");
+    await expect(
+      fixture.authenticator.authenticate(authenticationRequest({}, second)),
+    ).rejects.toMatchObject({ reason: "unmapped-identity" });
+    expect(await link(second)).toEqual({ status: 201, body: { linked: true } });
+    const context = await fixture.authenticator.authenticate(authenticationRequest({}, second));
+    expect(context.principalId).toBe(principal);
+    expect(await link(second)).toEqual({
+      status: 409,
+      body: { error: "identity_already_linked" },
+    });
+    const expired = await issuer.mint("player-three", {
+      issuedAt: Math.floor(Date.now() / 1000) - 600,
+      expiresIn: 300,
+    });
+    for (const [token, reason] of [
+      [issuer.mintUnsigned("player-three"), "unsigned-token"],
+      [expired, "token-expired"],
+    ] as const)
+      expect(await link(token)).toEqual({
+        status: 401,
+        body: { error: "link_token_refused", reason },
+      });
   });
 
   it("refuses a token for another audience", async () => {

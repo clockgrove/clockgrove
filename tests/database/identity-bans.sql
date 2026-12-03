@@ -1,0 +1,106 @@
+-- Bans and identity links (issue 669), as the two reader connections. Runs as the superuser over
+-- seed.sql, which authorization.sql cannot: it logs in as the runtime role and may not assume a
+-- reader role.
+BEGIN;
+INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
+VALUES ('tenant-a', 'principal-banned'), ('tenant-a', 'principal-revoked');
+INSERT INTO clockgrove.world_memberships (
+  tenant_id, world_id, timeline_id, space_id, principal_id, membership_id, persona_id,
+  roles, grants, privacy_ceiling, committed_at, revoked_at, banned_at
+) VALUES
+  ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-banned', 'membership-banned',
+   'persona-banned', ARRAY['member'], ARRAY['runtime:world-observe'],
+   '{"version":1,"allowedCategories":["public_scene"]}', now() - interval '1 minute', now(), now()),
+  ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-revoked', 'membership-revoked',
+   'persona-revoked', ARRAY['member'], ARRAY['runtime:world-observe'],
+   '{"version":1,"allowedCategories":["public_scene"]}', now() - interval '1 minute', now(), NULL);
+DO $$
+DECLARE constraint_name text;
+BEGIN
+  BEGIN
+    UPDATE clockgrove.world_memberships SET banned_at = now() WHERE membership_id = 'world-membership-a';
+    RAISE EXCEPTION 'a ban without a revocation was stored';
+  EXCEPTION WHEN check_violation THEN
+    GET STACKED DIAGNOSTICS constraint_name = CONSTRAINT_NAME;
+    IF constraint_name <> 'world_memberships_ban_revokes' THEN RAISE; END IF;
+  END;
+END;
+$$;
+
+-- The world reader sees a banned membership, so it can say "banned"; a merely revoked one stays absent.
+SET LOCAL ROLE clockgrove_world_reader;
+SELECT set_config('app.tenant_id', 'tenant-a', true), set_config('app.world_id', 'world-a', true),
+       set_config('app.timeline_id', 'timeline-a', true), set_config('app.space_id', 'space-a', true);
+DO $$
+BEGIN
+  PERFORM set_config('app.principal_id', 'principal-banned', true);
+  IF (SELECT count(*) FROM clockgrove.world_memberships WHERE banned_at IS NOT NULL) <> 1 THEN
+    RAISE EXCEPTION 'the world reader did not see the banned membership';
+  END IF;
+  IF EXISTS (SELECT 1 FROM clockgrove.observable_world_scopes()) THEN
+    RAISE EXCEPTION 'a banned membership listed an observable world';
+  END IF;
+  PERFORM set_config('app.principal_id', 'principal-revoked', true);
+  IF EXISTS (SELECT 1 FROM clockgrove.world_memberships) THEN
+    RAISE EXCEPTION 'the world reader saw a revoked, unbanned membership';
+  END IF;
+  PERFORM set_config('app.principal_id', 'principal-a', true);
+  IF (SELECT count(*) FROM clockgrove.observable_world_scopes()) <> 1 THEN
+    RAISE EXCEPTION 'the live observer lost its world';
+  END IF;
+END;
+$$;
+RESET ROLE;
+
+INSERT INTO clockgrove_management.principals (principal_id, revoked_at)
+VALUES ('principal-gone', now());
+UPDATE clockgrove_management.identity_links SET revoked_at = now() WHERE subject = 'subject-b';
+
+-- The Management connection links a new pair once, never re-points a pair, revoked or not, and
+-- writes identity_links only through link_identity.
+SET LOCAL ROLE clockgrove_management_reader;
+DO $$
+DECLARE attempt text;
+BEGIN
+  IF NOT clockgrove_management.link_identity('test', 'subject-new', 'principal-a', 'identity-new')
+     OR clockgrove_management.link_identity('test', 'subject-new', 'principal-b', 'identity-other')
+     OR clockgrove_management.link_identity('test', 'subject-a', 'principal-b', 'identity-other')
+     OR clockgrove_management.link_identity('test', 'subject-b', 'principal-a', 'identity-other') THEN
+    RAISE EXCEPTION 'link_identity linked other than exactly the new pair';
+  END IF;
+  FOREACH attempt IN ARRAY ARRAY[
+    $q$SELECT clockgrove_management.link_identity('test', 'subject-gone', 'principal-gone', 'identity-gone')$q$,
+    $q$SELECT clockgrove_management.link_identity('test', 'subject-none', 'principal-none', 'identity-none')$q$,
+    $q$SELECT clockgrove_management.link_identity('test', ' subject-pad', 'principal-a', 'identity-pad')$q$,
+    $q$SELECT clockgrove_management.link_identity('', 'subject-empty', 'principal-a', 'identity-empty')$q$] LOOP
+    BEGIN
+      EXECUTE attempt;
+      RAISE EXCEPTION 'link_identity accepted %', attempt;
+    EXCEPTION WHEN invalid_parameter_value THEN NULL;
+    END;
+  END LOOP;
+  FOREACH attempt IN ARRAY ARRAY[
+    $q$INSERT INTO clockgrove_management.identity_links VALUES ('test', 'subject-x', 'identity-x', 'principal-a', NULL)$q$,
+    $q$UPDATE clockgrove_management.identity_links SET principal_id = 'principal-b'$q$,
+    $q$DELETE FROM clockgrove_management.identity_links$q$] LOOP
+    BEGIN
+      EXECUTE attempt;
+      RAISE EXCEPTION 'the Management connection wrote identity_links directly: %', attempt;
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+END;
+$$;
+RESET ROLE;
+DO $$
+BEGIN
+  IF (SELECT string_agg(subject || '>' || principal_id || '>' || external_identity_id, ','
+        ORDER BY subject) FROM clockgrove_management.identity_links)
+     IS DISTINCT FROM 'subject-a>principal-a>identity-a,subject-b>principal-b>identity-b,subject-new>principal-a>identity-new' THEN
+    RAISE EXCEPTION 'identity links changed beyond the one new pair';
+  END IF;
+END;
+$$;
+ROLLBACK;
+
+SELECT 'identity_bans_ok';

@@ -476,7 +476,7 @@ function sharedKey(value: string): Uint8Array {
  * The runtime's authentication provider: the token's issuer must be one the world trusts, and the
  * verified (issuer, subject) must be linked to a Management identity. Refusals name their reason.
  */
-export class TrustedIssuers implements AuthProviderPort {
+export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
   private readonly byIssuer: ReadonlyMap<string, TrustedIssuerPort>;
 
   constructor(
@@ -489,10 +489,18 @@ export class TrustedIssuers implements AuthProviderPort {
     this.byIssuer = new Map(issuers.map((issuer) => [issuer.issuer, issuer]));
   }
 
-  async authenticate(credential: string): Promise<VerifiedExternalIdentity> {
+  async verifyToken(credential: string): Promise<VerifiedToken> {
+    return (await this.verified(credential)).token;
+  }
+
+  private async verified(credential: string) {
     const issuer = this.byIssuer.get(claimedIssuer(credential));
     if (issuer === undefined) throw new TokenRefusedError("unknown-issuer");
-    const token = await issuer.verify(credential);
+    return { issuer, token: await issuer.verify(credential) };
+  }
+
+  async authenticate(credential: string): Promise<VerifiedExternalIdentity> {
+    const { issuer, token } = await this.verified(credential);
     let externalIdentityId: ExternalIdentityId | undefined;
     try {
       externalIdentityId = await this.resolveIdentity(token.issuer, token.subject);
@@ -518,8 +526,19 @@ export type IdentityLinkResolver = (
   subject: string,
 ) => Promise<ExternalIdentityId | undefined>;
 
-export const refusingAuthenticationProvider: AuthProviderPort = {
+/**
+ * A token's signature, issuer, audience and expiry checked by the world's trusted issuers, with no
+ * identity link required: the second token of an identity link names an identity not yet linked.
+ */
+export interface TokenVerifierPort {
+  verifyToken(credential: string): Promise<VerifiedToken>;
+}
+
+export const refusingAuthenticationProvider: AuthProviderPort & TokenVerifierPort = {
   async authenticate() {
+    throw new TokenRefusedError("unknown-issuer");
+  },
+  async verifyToken() {
     throw new TokenRefusedError("unknown-issuer");
   },
 };
@@ -536,7 +555,7 @@ export function composeTrustedIssuers(
   },
   identityLinks: IdentityLinkResolver | undefined,
   options: IssuerOptions = {},
-): AuthProviderPort {
+): AuthProviderPort & TokenVerifierPort {
   try {
     const issuers = trustedIssuersFromSettings(
       env.TRUSTED_ISSUERS,

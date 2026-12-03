@@ -103,6 +103,7 @@ it("exchanges a fresh token for a ticket at each connect and reconnect, and open
     ticket: name,
     expiresAt: Date.now() + life,
     expiresInMs: life,
+    authenticationExpiresInMs: 600_000,
   });
   // A refused (expired) token, then a ticket; on reconnect a ticket about to expire, then a fresh one.
   const answers = [
@@ -154,31 +155,105 @@ it("exchanges a fresh token for a ticket at each connect and reconnect, and open
   await client.disconnect();
 });
 
-// A WebSocket stand-in recording each socket opened.
+// A WebSocket stand-in recording each socket opened, the frames sent on it and whether it closed.
 function stubWebSocket() {
   const opened: string[][] = [];
+  const sockets: {
+    sent: string[];
+    closed: boolean;
+    fire: (type: string, event?: { data: string }) => void;
+  }[] = [];
   vi.stubGlobal(
     "WebSocket",
     class {
       protocol = SCENE_PROTOCOL;
-      private readonly closing: (() => void)[] = [];
+      private readonly listeners: [string, (event?: { data: string }) => void][] = [];
+      private readonly state = {
+        sent: [] as string[],
+        closed: false,
+        fire: (type: string, event?: { data: string }) => {
+          for (const [kind, listener] of this.listeners) if (kind === type) listener(event);
+        },
+      };
       constructor(_url: URL, protocols: string[] = []) {
         opened.push(protocols);
+        sockets.push(this.state);
       }
-      addEventListener(type: string, listener: () => void) {
-        if (type === "close") this.closing.push(listener);
+      addEventListener(type: string, listener: (event?: { data: string }) => void) {
+        this.listeners.push([type, listener]);
+      }
+      send(data: string) {
+        this.state.sent.push(data);
       }
       close() {
-        for (const listener of this.closing) listener();
+        this.state.closed = true;
+        this.state.fire("close");
       }
     },
   );
-  return opened;
+  return { opened, sockets };
 }
+
+it("reconnects with a fresh token 5 s before its authentication expires, and at once when the server says it has", async () => {
+  vi.useFakeTimers();
+  const { sockets } = stubWebSocket();
+  let issued = 0;
+  const credential = vi.fn(async () => `token-${++issued}`);
+  const ticket = {
+    ticket: "t.a",
+    expiresAt: Date.now() + 30_000,
+    expiresInMs: 30_000,
+    authenticationExpiresInMs: 60_000,
+  };
+  const fetch = answering([200, ticket], [200, ticket], [200, ticket]);
+  const states: string[] = [];
+  const client = new SceneProjectionClient(
+    scope,
+    (signal) => openSceneSocket(scope, credential, "http://local.test:5173", { fetch, signal }),
+    (status) => states.push(status),
+  );
+  // Opens a socket and delivers the recorded snapshot, answering its resume.
+  const serve = (index: number) => {
+    sockets[index]?.fire("open");
+    for (const data of recorded.connected.frames) sockets[index]?.fire("message", { data });
+    return JSON.parse(sockets[index]?.sent[0] ?? "{}").lastAppliedRevision;
+  };
+  await client.connect();
+  expect(serve(0)).toBe(null);
+  await vi.advanceTimersByTimeAsync(54_999);
+  expect([fetch.mock.calls.length, sockets.length]).toEqual([1, 1]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect([credential.mock.calls.length, sockets.length, sockets[0]?.closed]).toEqual([2, 2, true]);
+  expect(serve(1)).toBe(String(first.payload.revision));
+  sockets[1]?.fire("message", {
+    data: JSON.stringify({
+      protocolVersion: 1,
+      type: "disconnect",
+      reason: "authentication_expired",
+    }),
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect([credential.mock.calls.length, sockets.length, serve(2)]).toEqual([
+    3,
+    3,
+    String(first.payload.revision),
+  ]);
+  // Each renewal keeps the scene, recovering until the new socket delivers.
+  expect(states).toEqual([
+    "connecting",
+    "connecting",
+    "ready",
+    "recovering",
+    "ready",
+    "recovering",
+    "ready",
+  ]);
+  await client.disconnect();
+});
 
 it("measures a ticket's life from the exchange, so a device clock ahead of the server's still connects", async () => {
   vi.useFakeTimers({ now: 1_000_000 });
-  const opened = stubWebSocket();
+  const { opened } = stubWebSocket();
   // The device clock is a minute ahead: by its reading the server's `expiresAt` has passed already.
   vi.setSystemTime(Date.now() + 60_000);
   const fetch = vi.fn(
@@ -186,7 +261,12 @@ it("measures a ticket's life from the exchange, so a device clock ahead of the s
       ({
         ok: true,
         status: 200,
-        json: async () => ({ ticket: "t.a", expiresAt: 1_030_000, expiresInMs: 30_000 }),
+        json: async () => ({
+          ticket: "t.a",
+          expiresAt: 1_030_000,
+          expiresInMs: 30_000,
+          authenticationExpiresInMs: 600_000,
+        }),
       }) as Response,
   );
   const states: string[] = [];
@@ -206,7 +286,7 @@ it("measures a ticket's life from the exchange, so a device clock ahead of the s
 it("bounds a stalled ticket exchange by the open timeout, and a disconnect aborts one in flight", async () => {
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0.5);
-  const opened = stubWebSocket();
+  const { opened } = stubWebSocket();
   const aborted: boolean[] = [];
   // Every exchange stalls until its signal aborts.
   const fetch = vi.fn(
@@ -256,24 +336,29 @@ it.each([
       [401, { error: "authentication_refused", reason: "membership-banned" }],
     ] as const,
   ],
+  [
+    "a 401 membership-banned, final without a fresh-token retry",
+    [[401, { error: "authentication_refused", reason: "membership-banned" }]] as const,
+  ],
   ["a 403", [[403, { error: "forbidden" }]] as const],
 ])(
   "ends the scene as authorization_lost on %s from the exchange, with no reconnect and no socket",
   async (_name, answers) => {
     vi.useFakeTimers();
-    const opened = stubWebSocket();
+    const { opened } = stubWebSocket();
     const fetch = answering(...answers);
+    const credential = vi.fn(async () => "token");
     const states: string[] = [];
     const client = new SceneProjectionClient(
       scope,
-      (signal) =>
-        openSceneSocket(scope, async () => "token", "http://local.test:5173", { fetch, signal }),
+      (signal) => openSceneSocket(scope, credential, "http://local.test:5173", { fetch, signal }),
       (status) => states.push(status),
     );
     await client.connect();
     await vi.advanceTimersByTimeAsync(SCENE_OPEN_TIMEOUT_MS * 4);
-    expect([states, fetch.mock.calls.length, opened]).toEqual([
+    expect([states, credential.mock.calls.length, fetch.mock.calls.length, opened]).toEqual([
       ["connecting", "authorization_lost"],
+      answers.length,
       answers.length,
       [],
     ]);
@@ -302,14 +387,19 @@ it("carries the exchange's refusal reason, so a ban is told from an expired toke
 it("retries a 401 issuer-unavailable like a 503 and recovers, never authorization_lost", async () => {
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0.5);
-  const opened = stubWebSocket();
+  const { opened } = stubWebSocket();
   const unavailable = [
     401,
     { error: "authentication_refused", reason: "issuer-unavailable" },
   ] as const;
   const fetch = answering(unavailable, unavailable, unavailable, [
     200,
-    { ticket: "t.a", expiresAt: Date.now() + 30_000, expiresInMs: 30_000 },
+    {
+      ticket: "t.a",
+      expiresAt: Date.now() + 30_000,
+      expiresInMs: 30_000,
+      authenticationExpiresInMs: 600_000,
+    },
   ]);
   const states: string[] = [];
   const client = new SceneProjectionClient(
@@ -335,7 +425,7 @@ it("retries a 401 issuer-unavailable like a 503 and recovers, never authorizatio
 it("settles connect when the credential provider stalls, at the open timeout and on disconnect", async () => {
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0.5);
-  const opened = stubWebSocket();
+  const { opened } = stubWebSocket();
   const fetch = vi.fn();
   // The provider never answers, as while an identity provider's session refresh hangs.
   const credential = vi.fn(() => new Promise<string>(() => undefined));

@@ -7,6 +7,7 @@ import {
   freeTextRefusal,
   GraphNodeNotFoundError,
   GraphTraversalRefusedError,
+  type IdentityLinkPort,
   IngestionRequestConflictError,
   IngestionRequestNotDeletableError,
   IngestionRequestNotFoundError,
@@ -95,6 +96,7 @@ import {
   type FlashbackMarksRequest,
   type FollowDisposition,
   type GraphTraversal,
+  IDENTITY_LINK_ROUTE,
   INGESTION_MAX_REQUEST_BYTES,
   type InfluenceRequest,
   type IngestionDeletionRequestInput,
@@ -169,6 +171,7 @@ import {
   GRAPH_ROUTES,
   type GraphTraversalInput,
 } from "./graph-inspector.js";
+import { identityLink } from "./identity-links.js";
 import type { IngestionAccepted } from "./ingestion.js";
 import {
   type CausalEntryInput,
@@ -219,9 +222,10 @@ import {
 } from "./purchases.js";
 import { runtimeRouteName } from "./routing.js";
 import { RunNotFoundError } from "./runs.js";
-import type {
-  IdentifiedRuntimeRequest,
-  TrustedRuntimeRequestAuthenticator,
+import {
+  authenticationRefusalBody,
+  type IdentifiedRuntimeRequest,
+  type TrustedRuntimeRequestAuthenticator,
 } from "./trusted-composition.js";
 import {
   type NoOpResponse,
@@ -256,6 +260,8 @@ export interface RuntimeOwnerBindings {
     context: TrustedContext,
     interest: SceneInterest,
   ) => Promise<Response>;
+  /** Management's identity links (`IDENTITY_LINK_ROUTE`); absent, linking answers 503. */
+  readonly identityLinking?: IdentityLinkPort | undefined;
   /** Signs and checks scene stream connection tickets; absent, the exchange and the join answer 503. */
   readonly connectionTickets?: { readonly secret: string };
   /** The world's enabled safety rules (`SAFETY_RULES`); `invalid` refuses what a rule could cover. */
@@ -644,6 +650,25 @@ export class RuntimeWorker {
       );
     if (request.method === "GET" && url.pathname === "/v1/projection")
       return this.joinScene(request);
+    if (request.method === "POST" && url.pathname === IDENTITY_LINK_ROUTE)
+      return this.answer("runtime_action_answered", async (note) => {
+        try {
+          return await identityLink(
+            request,
+            this.authenticator,
+            this.bindings.identityLinking,
+            note,
+            (max) => readBoundedText(request, max),
+          );
+        } catch (error) {
+          if (!(error instanceof AuthenticationRefusedError)) throw error;
+          note.authorization = "unauthenticated";
+          note.code = "authentication_refused";
+          return jsonResponse(authenticationRefusalBody(error), 401, {
+            "cache-control": "no-store",
+          });
+        }
+      });
     if (request.method === "POST" && url.pathname === "/v1/runtime/why")
       return this.answer("causal_chain_inspection_answered", (note) =>
         this.recordedWhy(request, note),
@@ -2458,19 +2483,6 @@ function jsonResponse(
     status,
     headers: { "content-type": "application/json", ...headers },
   });
-}
-
-/**
- * An authentication refusal. A refused token names its reason (`token-expired`, `wrong-audience`,
- * `unsigned-token`, `unknown-issuer`...) so a client can tell a stale token from a foreign one.
- */
-function authenticationRefusalBody(error: unknown): {
-  error: "authentication_refused";
-  reason?: string;
-} {
-  return error instanceof TokenRefusedError
-    ? { error: "authentication_refused", reason: error.reason }
-    : { error: "authentication_refused" };
 }
 
 function authenticationRefusal(note: RequestNote, error: unknown): Response {

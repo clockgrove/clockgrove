@@ -1,5 +1,4 @@
 import type {
-  AuthProviderPort,
   PrincipalMappingPort,
   WorkspaceAuthorization,
   WorldAuthorization,
@@ -12,12 +11,15 @@ import {
   type LocalTestRole,
   type TestSessionEvent,
 } from "../local/test-auth.js";
-import { TrustedRuntimeRequestAuthenticator } from "../src/trusted-composition.js";
+import {
+  type RuntimeAuthenticationDependencies,
+  TrustedRuntimeRequestAuthenticator,
+} from "../src/trusted-composition.js";
 import { trustedTestContext } from "./trusted-context.js";
 
 export function authenticationFixture(
   override?: {
-    provider: AuthProviderPort;
+    provider: RuntimeAuthenticationDependencies["provider"];
     mapping: PrincipalMappingPort;
   },
   role?: LocalTestRole,
@@ -110,6 +112,13 @@ export function authenticationFixture(
     },
     setPrivacyCeiling: (ceiling: WorldAuthorization["privacyCeiling"]) => {
       if (world !== undefined) world = { ...world, privacyCeiling: ceiling };
+    },
+    setWorldBanned: (banned: boolean) => {
+      if (world !== undefined) world = { ...world, banned };
+    },
+    setWorldRoles: (roles: readonly string[]) => {
+      if (world !== undefined)
+        world = { ...world, roles: roles.map((role) => decodeOpaqueId(role, "RoleId")) };
     },
     removeWorkspace: () => {
       workspace = undefined;

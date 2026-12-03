@@ -395,8 +395,9 @@ without a `conversation` ceiling allowance is 403 `conversation_interest_refused
 interest means joining again. Its `Sec-WebSocket-Protocol` request lists `clockgrove.scene.v1` and exactly
 one `clockgrove.ticket.<ticket>` carrier. The ticket comes from `POST /v1/connection-tickets`
 with `Authorization: Bearer <token>` and the four scope IDs as the body; it answers 200
-`{ ticket, expiresAt, expiresInMs }` (`cache-control: no-store`) under the same observe grant, and the ticket
-lasts 30 s, never past the token's expiry. The response selects only `clockgrove.scene.v1`.
+`{ ticket, expiresAt, expiresInMs, authenticationExpiresInMs }` (`cache-control: no-store`) under the same observe grant, and the ticket
+lasts 30 s, never past the token's expiry. A stream lives no longer than its token: once the token
+has expired, the next delivery is replaced by `disconnect/authentication_expired`. The response selects only `clockgrove.scene.v1`.
 Tokens and tickets in query parameters, a token in the subprotocol, Authorization-only upgrades
 and cookie-only sessions do not authenticate this route: they are 401 with reason
 `invalid-ticket`, a lapsed ticket `ticket-expired`. Each upgrade verifies the ticket's signature,
@@ -460,7 +461,7 @@ connection. Admission alone delivers no projection and therefore cannot establis
 Server `recovery` reasons are `snapshot_required`, `revision_unavailable`,
 `backpressure` and `runtime_restarted`. Server `disconnect` reasons
 are `malformed_control`, `unsupported_protocol`, `unauthorized`, `stale_authority_epoch`,
-and `internal_error`. Notices contain typed reasons, never exception details. Strict codecs reject
+`authentication_expired` and `internal_error`. Notices contain typed reasons, never exception details. Strict codecs reject
 unknown fields, wrong directions, unsupported versions and malformed revisions. Revisions use
 bigint internally and decimal strings on the wire. Parsing catches JSON syntax failures;
 unexpected internal exceptions remain internal failures.

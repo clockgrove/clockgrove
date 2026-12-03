@@ -278,6 +278,15 @@ await withDisposableDatabase(async ({ tools, environment }) => {
   );
   const webhooksResult = await psqlQuery(tools, environment, webhooks, { viaStdin: true });
   assertStrict.ok(webhooksResult.includes("usage_webhooks_ok"), "usage webhook checks failed");
+  const identityBans = await readFile(
+    new URL("../../tests/database/identity-bans.sql", import.meta.url),
+    "utf8",
+  );
+  const identityBansResult = await psqlQuery(tools, environment, identityBans, { viaStdin: true });
+  assertStrict.ok(
+    identityBansResult.includes("identity_bans_ok"),
+    "ban and identity link checks failed",
+  );
   await testJournal(tools, environment);
   await testAttributedJournal(tools, environment);
   await testJournalImmutability(tools, environment);

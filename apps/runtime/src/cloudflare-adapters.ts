@@ -448,6 +448,7 @@ export class SpaceDO extends OwnerAdapter {
     const authority = await authentication.world.resolveWorld(attachment.principalId, scope);
     if (
       authority === undefined ||
+      authority.banned === true ||
       authority.principalId !== attachment.principalId ||
       authority.tenantId !== scope.tenantId ||
       authority.worldId !== scope.worldId ||
