@@ -10,25 +10,33 @@ import {
 const FILE = "apps/runtime/test/activations.journey.postgres.test.ts";
 const MEMBER = "local-reader-session";
 const ACTOR = "fixture.keeper";
+/**
+ * The journal page one activation check reads (`ACTIVATION_EVENT_PAGE`, 64 in production): small
+ * enough that a threshold's cursor reaches the day's crossings over more than one page.
+ */
+const PAGE = 32;
+process.env.ACTIVATION_EVENT_PAGE = String(PAGE);
+const DAY = 86_400_000;
 
 it.skipIf(isNativeWorldOwnerChild())(
   "owns proactive PostgreSQL and native runtime",
   async () => {
-    await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
-      // The needs-crossing run below advances the world seventy days, and each actor's cursor pages
-      // through its few thousand events: more than the harness's default two minutes on CI.
-      timeoutMs: 240_000,
+    // The reference pack with its needs near their thresholds (issue 630): one simulated day carries
+    // the needs crossings below in tens of events.
+    await runNativeWorldOwnerProcess(FILE, "fixture/reference+near-needs", {
       prepare: async (fixture) => {
         const { truthOf } = await import("./world-fixture.js");
         await truthOf(fixture)(
           `UPDATE clockgrove.world_memberships
             SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe', 'runtime:world-command'])),
-                privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation"]}'`,
+                privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation"]}';
+          -- The sessions outlive the test clock's advance to the next UTC midnight.
+          UPDATE clockgrove_auth.session SET "expiresAt" = "expiresAt" + interval '1 day'`,
         );
       },
     });
   },
-  300_000,
+  180_000,
 );
 
 it.skipIf(!isNativeWorldOwnerChild())(
@@ -226,7 +234,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
 
       await configure("policy", "threshold", { enabled: false }, 10, false);
 
-      const due = Date.now() + 60_000;
+      const due = owner.clock.now() + 60_000;
       await configure("blocked", "scheduled_intention", { nextWakeAt: due }, 2);
       const blocked = await wake("blocked", "budget-root", {
         kind: "scheduled_intention",
@@ -258,7 +266,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const unblocked = configure("blocked", "scheduled_intention", { enabled: false }, 10);
       await expect.poll(() => agent({ op: "arming" })).toMatchObject({ held: true });
       await agent({ op: "fault", phase: "proposal_validating" });
-      const dailyDue = Date.now() + 1_000;
+      const dailyDue = owner.clock.now() + 5_000;
       const daily = configure("daily", "scheduled_intention", {
         nextWakeAt: dailyDue,
         intervalMs: 86_400_000,
@@ -288,10 +296,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
         nextWakeAt: null,
       });
       // Only SQL observes the autonomous alarm: no client call drains or recovers due work. The
-      // fault ends the incarnation at `proposal_validating`; the successor alarm the owner persisted
-      // before the turn recovers it, and that alarm (floored to a whole second by the SDK) can fire
-      // within milliseconds of the crash, so the crash is read from the durable runs, not the phase.
-      // The poll's 30 s ends before a quiet poll one minute out, so the wake keeps its due time.
+      // daily wake falls due on the test's clock, with no real wait. The fault ends the incarnation
+      // at `proposal_validating`; the successor alarm the owner persisted before the turn recovers
+      // it, and that alarm (floored to a whole second by the SDK) can fire within milliseconds of the
+      // crash, so the crash is read from the durable runs, not the phase. The poll's 30 s ends
+      // before a quiet poll one minute out, so the wake keeps its due time.
+      await owner.clock.advance(Math.max(0, dailyDue - owner.clock.now()));
       await expect
         .poll(() =>
           owner.sql(
@@ -376,7 +386,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       await owner.sql(`UPDATE clockgrove.world_memberships
         SET grants = array_append(grants, 'runtime:world-command')
         WHERE principal_id = 'principal-outsider'`);
-      const errandDue = Date.now() + 10_000;
+      const errandDue = owner.clock.now() + 10_000;
       await configure("errand", "scheduled_intention", {
         nextWakeAt: errandDue,
         compiledRoutine: "noop",
@@ -401,6 +411,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
       );
       expect(blind.status).toBe(404);
       expect(await agent({ op: "alarms" })).toContain(armed);
+      // The due time passes on the test's clock, with no real wait.
+      await owner.clock.advance(Math.max(0, errandDue - owner.clock.now()));
       await expect
         .poll(() =>
           owner.sql(
@@ -506,7 +518,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         .toBe("1");
       await configure("gate", "scheduled_intention", {
         compiledRoutine: "noop",
-        nextWakeAt: Date.now() + 60_000,
+        nextWakeAt: owner.clock.now() + 60_000,
       });
       await agent({ op: "fault", phase: null });
       await agent({ op: "release" });
@@ -535,6 +547,28 @@ it.skipIf(!isNativeWorldOwnerChild())(
         need: "hunger",
         compiledRoutine: "noop",
       });
+      // The needs thresholds the day's crossings test below, configured behind the same wait.
+      const threshold = async (actorId: string, id: string, need: string) => {
+        const opened = await owner.request(
+          "/v1/runtime/conversations/create",
+          { version: 1, ...owner.scope, actorId },
+          MEMBER,
+        );
+        expect(opened.status).toBe(200);
+        await post("configure", {
+          actorId,
+          configuration: configuration(id, "threshold", {
+            sessionId: decodeConversationSession(opened.body).sessionId,
+            eventType: "needs.threshold-crossed",
+            need,
+            compiledRoutine: "noop",
+          }),
+          policy,
+        });
+      };
+      await threshold("fixture.companion", "companion-hunger", "hunger");
+      await threshold("fixture.dependent", "dependent-thirst", "thirst");
+      await threshold("fixture.dependent", "dependent-hunger", "hunger");
       await new Promise((resolve) => setTimeout(resolve, 1_100));
       for (const [key, objectId] of [
         ["companion-moves", "fixture.companion"],
@@ -579,39 +613,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ),
       ).toBe("0");
 
-      // A threshold naming a need wakes only for its own actor's crossing of that need. Advancing
-      // the fixture world to just past the dependent's thirst crossing brings three crossings in one space: the companion's and
-      // a newborn child's hunger and the dependent's thirst. The dependent's hunger threshold sees
-      // its own thirst crossing and others' hunger crossings, and is woken by none of them.
-      const threshold = async (actorId: string, id: string, need: string) => {
-        const opened = await owner.request(
-          "/v1/runtime/conversations/create",
-          { version: 1, ...owner.scope, actorId },
-          MEMBER,
-        );
-        expect(opened.status).toBe(200);
-        await post("configure", {
-          actorId,
-          configuration: configuration(id, "threshold", {
-            sessionId: decodeConversationSession(opened.body).sessionId,
-            eventType: "needs.threshold-crossed",
-            need,
-            compiledRoutine: "noop",
-          }),
-          policy,
-        });
-      };
-      await threshold("fixture.companion", "companion-hunger", "hunger");
-      await threshold("fixture.dependent", "dependent-thirst", "thirst");
-      await threshold("fixture.dependent", "dependent-hunger", "hunger");
-      await new Promise((resolve) => setTimeout(resolve, 1_100));
+      // A threshold naming a need wakes only for its own actor's crossing of that need. The world's
+      // needs start near their thresholds, so one simulated day brings four crossings in one space:
+      // the companion's hunger, then the companion's, the dependent's and the keeper's thirst. The
+      // dependent's hunger threshold sees its own thirst crossing and the companion's hunger
+      // crossing, and is woken by neither; its thirst threshold is woken by its own crossing, not by
+      // the companion's before it.
       expect(
         (
           await owner.submit(
-            advanceCommand(owner.world, "crossings", 14_700_000_000n, null, {
-              maxInputs: 1024,
-              maxEvents: 4096,
-            }),
+            advanceCommand(owner.world, "crossings", 8_640_000_000n + BigInt(DAY), null),
           )
         ).status,
       ).toBe(200);
@@ -623,19 +634,26 @@ it.skipIf(!isNativeWorldOwnerChild())(
            WHERE event_type = 'needs.threshold-crossed'`,
         ),
       ).toBe(
-        "crossings:event:294=fixture.companion:hunger crossings:event:1056=child_f49de9971bf27e7d:hunger crossings:event:3050=fixture.dependent:thirst",
+        "crossings:event:15=fixture.companion:hunger crossings:event:33=fixture.companion:thirst crossings:event:34=fixture.dependent:thirst crossings:event:35=fixture.keeper:thirst",
       );
+      // The dependent's cursor starts at its configuration, before the day's events, so it reads
+      // its own thirst crossing only on a later page than its first.
+      expect(
+        Number(
+          await owner.sql(`SELECT count(*) FROM clockgrove.events
+            WHERE command_id = 'crossings' AND journal_position < (SELECT journal_position
+              FROM clockgrove.events WHERE event_id = 'crossings:event:34')`),
+        ),
+      ).toBeGreaterThanOrEqual(PAGE);
       await expect
-        .poll(
-          () =>
-            owner.sql(
-              `SELECT string_agg(configuration_id || '=' || evidence || '/' || status, ' ' ORDER BY configuration_id)
+        .poll(() =>
+          owner.sql(
+            `SELECT string_agg(configuration_id || '=' || evidence || '/' || status, ' ' ORDER BY configuration_id)
              FROM clockgrove.actor_activations WHERE configuration_id IN ('companion-hunger', 'dependent-thirst')`,
-            ),
-          { timeout: 120_000, interval: 500 },
+          ),
         )
         .toBe(
-          "companion-hunger=journal:crossings:event:294/noop dependent-thirst=journal:crossings:event:3050/noop",
+          "companion-hunger=journal:crossings:event:15/noop dependent-thirst=journal:crossings:event:34/noop",
         );
       expect(
         await owner.sql(
@@ -667,7 +685,22 @@ it.skipIf(!isNativeWorldOwnerChild())(
           `SELECT count(*) FROM clockgrove.actor_activations WHERE causal_root = 'twice-root'`,
         ),
       ).toBe("1");
+
+      // The model budget renews with its period on the test's clock, with no real wait: a daily
+      // period ends at the next UTC midnight, and the reservations made in it end with it.
+      const spent = await post("configure", {
+        configuration: configuration("renewal", "heartbeat", { enabled: false }),
+        policy: { ...policy, budgetPeriodMs: DAY },
+      });
+      const endsAt = (Math.floor(owner.clock.now() / DAY) + 1) * DAY;
+      expect(spent.modelCallsReserved).toBeGreaterThan(0);
+      expect(spent.period).toMatchObject({ periodMs: DAY, endsAt });
+      await owner.clock.set(endsAt);
+      expect(await post("inspect")).toMatchObject({
+        modelCallsReserved: 0,
+        period: { periodMs: DAY, wakes: 0, endsAt: endsAt + DAY },
+      });
     });
   },
-  240_000,
+  90_000,
 );

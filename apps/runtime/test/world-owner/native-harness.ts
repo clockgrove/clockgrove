@@ -23,6 +23,7 @@ import type { LifecycleWorkflowInstance } from "../../src/cloudflare-entry.js";
 import type { RuntimeInitializationResult } from "../../src/types.js";
 import {
   type DatabaseFixture,
+  packDirectory,
   provisionTestWorld,
   testWorld,
   truthOf,
@@ -371,7 +372,7 @@ export async function withNativeWorldOwner(
   const fixture = JSON.parse(inherited) as NativeFixture;
   const presentationSource = JSON.parse(
     await readFile(
-      path.resolve(REPO_ROOT, "worlds", fixture.packName, "runtime.json"),
+      path.resolve(REPO_ROOT, "worlds", packDirectory(fixture.packName), "runtime.json"),
       "utf8",
     ).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return "{}";
@@ -515,6 +516,7 @@ export async function withNativeWorldOwner(
               "ACTOR_REPLY_SHADOW_CONFIG",
               "NATIVE_ACTOR_REPLY_SHADOW_SCRIPT",
               "CONVERSATION_MESSAGE_LIMIT",
+              "ACTIVATION_EVENT_PAGE",
             ].flatMap((key) => (process.env[key] === undefined ? [] : [[key, process.env[key]]])),
           ),
           ...(process.env.WAKE_TRIAGE_CONFIG === undefined

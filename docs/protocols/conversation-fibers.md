@@ -257,8 +257,8 @@ events: after a world command commits, its space owner asks the owner of each ac
 subscription or threshold names a committed event type for a check within one second
 (`clockgrove.activation_event_subscribers`, migration 0042, answers only those actors' routes to the
 world's system principal). Repeated hints coalesce into the policy owner's activation alarm. A
-check that reads a full page of 64 unread events, or sees an event whose transaction has not settled,
-checks again within one second. A failed hint pass logs `activation_hint_failed`; when a commit
+check that reads a full page of unread events (64, unless `ACTIVATION_EVENT_PAGE` sets fewer), or
+sees an event whose transaction has not settled, checks again within one second. A failed hint pass logs `activation_hint_failed`; when a commit
 during it asked for another pass, that pass hints the failed pass's event types too. Quiet
 subscription polling, one minute apart, remains the backstop for a lost or failed hint; unfinished
 turns retry after one second, subject to the model budget. These are explicit local bounds, rather
