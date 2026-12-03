@@ -103,7 +103,7 @@ export interface NativeWorldOwner {
    * A fresh token from the owner's trusted test issuer, issued at the owner's clock, for a named
    * fixture credential (`local-reader-session`, `outsider-session-token`); any other credential is
    * returned unchanged. `request`, `submit` and `upgrade` resolve these names themselves; `fetch`
-   * sends its request as it is (the world MCP server's Better Auth routes take the seeded sessions).
+   * sends its request as it is.
    */
   token(credential?: string): Promise<string>;
   withSqlClient<T>(operation: (client: PostgreSqlClient) => Promise<T>): Promise<T>;
@@ -266,13 +266,9 @@ export async function runNativeWorldOwnerProcess(
               .replaceAll("principal-runtime", "principal-outsider")
               .replaceAll("identity-runtime", "identity-outsider"),
           );
-          // Runtime requests carry the test issuer's tokens; the world MCP server's Better Auth
-          // users stay linked under the provider environment, with identities of their own.
+          // Runtime requests carry the test issuer's tokens.
           await truthOf(fixture)(
-            `UPDATE clockgrove_management.identity_links SET issuer='${TEST_ISSUER}' WHERE issuer='local';
-             INSERT INTO clockgrove_management.identity_links
-               SELECT 'local', subject, external_identity_id || '-mcp', principal_id, NULL
-               FROM clockgrove_management.identity_links WHERE issuer='${TEST_ISSUER}'`,
+            `UPDATE clockgrove_management.identity_links SET issuer='${TEST_ISSUER}' WHERE issuer='local'`,
           );
           await prepare(fixture);
           // The provisioned database, for reset between scenario runs (no connection is open here).
@@ -330,7 +326,7 @@ export async function runNativeWorldOwnerProcess(
           }, connections);
           expect(
             await truthOf(fixture)(
-              "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('clockgrove_runtime','clockgrove_auth_verifier','clockgrove_management_reader','clockgrove_world_reader')",
+              "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('clockgrove_runtime','clockgrove_management_reader','clockgrove_world_reader')",
             ),
           ).toBe("0");
         },
@@ -379,7 +375,6 @@ export function isNativeWorldOwnerChild(): boolean {
 export async function withNativeWorldOwner(
   operation: (owner: NativeWorldOwner) => Promise<void>,
   {
-    mcp = false,
     /** The world's context settings (`WORLD_MODEL_CONFIG`'s `context`), over the pack's model. */
     context = undefined as object | undefined,
     /** The world's approver (`WORLD_APPROVER`) over its `runtime.json`; `null` configures none. */
@@ -562,10 +557,9 @@ export async function withNativeWorldOwner(
           NATIVE_PROVISIONING_FAULTS_DISABLED: provisioningFaultsDisabled,
           NATIVE_OWNER_SESSION: ownerSession,
           NATIVE_CLOCK_OFFSET_MS: String(clockOffsetMs),
-          ...(mcp ? { MCP_AUTH_DATABASE_URL: connection("clockgrove_mcp_auth_writer") } : {}),
           MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
           WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_world_reader"),
-          BETTER_AUTH_SECRET: fixtureSecret,
+          RUNTIME_SIGNING_SECRET: fixtureSecret,
           TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
           USAGE_WEBHOOK_SECRET: NATIVE_USAGE_WEBHOOK_SECRET,
           ARTIFACT_KEYRING: JSON.stringify({
@@ -573,7 +567,7 @@ export async function withNativeWorldOwner(
             current: "native-kek-1",
             keys: { "native-kek-1": Buffer.alloc(32, 7).toString("base64url") },
           }),
-          AUTH_ORIGIN: "https://auth.example.test",
+          RUNTIME_ORIGIN: "https://runtime.example.test",
           PROVIDER_ENVIRONMENT: "local",
           WORLD_REACTIONS_QUEUE_NAME: "rw-production-world-reactions",
           COGNITIVE_INDEXING_QUEUE_NAME: "rw-production-cognitive-indexing",

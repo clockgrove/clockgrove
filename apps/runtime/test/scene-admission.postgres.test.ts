@@ -156,7 +156,7 @@ describe("native authenticated hibernatable scene admission", () => {
         await refuse(
           route,
           {
-            cookie: "better-auth.session_token=local-reader-session",
+            cookie: "session=local-reader-session",
             "sec-websocket-protocol": SCENE_PROTOCOL,
           },
           401,

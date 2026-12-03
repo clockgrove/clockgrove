@@ -41,8 +41,7 @@ Secret names and consumers are declared in `infra/environments/<environment>.sec
 | `MIGRATION_DATABASE_URL` | Controlled direct database migration connection. |
 | `SUPPORT_DATABASE_URL` | Read-only support connection. |
 | `BACKUP_DATABASE_URL` | Backup verification connection. |
-| `BETTER_AUTH_SECRET` | Runtime stored-session verification. |
-| `AUTH_DATABASE_URL` | Generated direct PostgreSQL `clockgrove_auth_verifier` connection. |
+| `RUNTIME_SIGNING_SECRET` | Signs the runtime's connection tickets and internal scene join assertions; at least 32 characters. |
 | `MANAGEMENT_DATABASE_URL` | Generated direct PostgreSQL `clockgrove_management_reader` connection. |
 | `WORLD_AUTHORIZATION_DATABASE_URL` | Generated direct PostgreSQL `clockgrove_world_reader` connection. |
 | `MODEL_PROVIDER_API_KEY` | AI Gateway stored provider key; never an ordinary Worker variable. |
@@ -110,7 +109,7 @@ names what the first deploy checks, so a skipped step fails by name instead of h
    for the plan's default, 5 minutes): Free refuses any explicit value, account-wide.
 7. **GitHub environment.** Create the environment (`staging`) with a required reviewer
    ([Staging sign-off](#staging-sign-off)). Add the environment secrets `CLOUDFLARE_API_TOKEN`,
-   `NEON_API_KEY`, `BETTER_AUTH_SECRET` (at least 32 characters, no surrounding white space),
+   `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space),
    `INFRA_STATE_ACCESS_KEY_ID` and `INFRA_STATE_SECRET_ACCESS_KEY`, and the environment variables
    `INFRA_STATE_BUCKET`, `OWNER_SETUP_READY=true` and `ACTIVATION_PREREQUISITES_READY=true`. Set
    the repository variable `REPOSITORY_DEPLOYMENT_ENABLED=true` last: it is the switch that lets
@@ -226,6 +225,16 @@ holders and ages, never state:
 Lock holders are named by user name only: OpenTofu records `user@hostname`, and deploy logs are
 public.
 
+#### A removed database role
+
+A deploy refuses a plan that deletes an owned resource. Removing a restricted database role (issue 669
+removed `clockgrove_auth_verifier`, key `authentication`) leaves its generated password in state, so
+the next deploy's plan would delete it. Before that deploy, the owner forgets the entry once, holding
+the state settings above in the shell, from a copy of `infra/opentofu` with the generated backend:
+`tofu state rm 'random_password.database["authentication"]'`. OpenTofu's `removed` block cannot name
+one instance of a resource, so the repository carries no such block. The database role itself is
+dropped when the deployed database is recreated from the baseline.
+
 #### Lost state
 
 Most owned resources have unique names, so a create with lost state fails on the existing name.
@@ -328,7 +337,7 @@ one transaction (phase "reviewed database-role grants"). The SQL:
 1. refuses, by name, a restricted role that already exists but is a member of any role (a Neon API
    role is a member of `neon_superuser`) or that `clockgrove_migrator` does not administer;
 2. creates each missing role among `clockgrove_runtime`, `clockgrove_support`, `clockgrove_backup`,
-   `clockgrove_auth_verifier`, `clockgrove_management_reader`, `clockgrove_world_reader` and
+   `clockgrove_management_reader`, `clockgrove_world_reader` and
    `clockgrove_mcp_secrets`, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT, NOREPLICATION and
    NOBYPASSRLS. On PostgreSQL 16 and later the creating role administers the roles it creates, so
    every later deploy can alter them;
@@ -385,9 +394,9 @@ refused at plan review anyway.
 ### Deploy phases
 
 Before provisioning, the deploy requires `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`,
-`BETTER_AUTH_SECRET` and the two `INFRA_STATE_*` secrets, each declared in the environment's
+`RUNTIME_SIGNING_SECRET` and the two `INFRA_STATE_*` secrets, each declared in the environment's
 `*.secrets.json`, the reviewed routing metadata and the two readiness variables. It checks
-`BETTER_AUTH_SECRET` (at least 32 characters, no surrounding whitespace) and that the Cloudflare
+`RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding whitespace) and that the Cloudflare
 account has a workers.dev subdomain: Wrangler publishes a Worker that defines Workflows only on an
 account with one, even with workers.dev routing off, and in CI refuses rather than register it.
 The owner registers it once at `https://dash.cloudflare.com/<account ID>/workers/onboarding`. The
@@ -396,17 +405,17 @@ first-level names only, so a deeper host such as `staging.runtime.<zone>` needs 
 Certificate Manager (Total TLS or an advanced certificate) or a first-level name. It then refuses a
 held state lock and state that lost a duplicable resource, as [OpenTofu state](#opentofu-state)
 describes. The catalog
-above remains canonical. `DATABASE_URL`, `MIGRATION_DATABASE_URL`, `AUTH_DATABASE_URL`,
+above remains canonical. `DATABASE_URL`, `MIGRATION_DATABASE_URL`,
 `MANAGEMENT_DATABASE_URL` and `WORLD_AUTHORIZATION_DATABASE_URL` are generated after OpenTofu
 provisions the owned Neon project/branch/database and migration role; they are never prerequisites
 for first provisioning. Their host, database and role come from the sensitive owned output
 `database_credentials`, with the migration role's Neon-generated password and the OpenTofu-generated
 (`random_password`) passwords of the others; they
 remain in memory and state, and go only to Hyperdrive, the controlled migration connection and the
-named runtime verification/reader secret bindings. Authentication uses verified TLS
+named runtime reader secret bindings. Authentication reads use verified TLS
 (`sslmode=verify-full`) direct PostgreSQL transport on the existing owned Neon database; no
-additional Hyperdrive, provider, destination or compute budget is introduced. `AUTH_ORIGIN` is the
-explicit HTTPS runtime origin and `PROVIDER_ENVIRONMENT` is the canonical manifest environment in
+additional Hyperdrive, provider, destination or compute budget is introduced. `RUNTIME_ORIGIN` is the
+explicit HTTPS runtime origin (`https://` + `domains.runtime`) and `PROVIDER_ENVIRONMENT` is the canonical manifest environment in
 all five Wrangler configurations. Local/CI declare no required secrets and remain refusing until
 explicitly composed. Support, backup, model, Turnstile, Access and observability consumers remain
 pending unless explicitly composed; declarations alone do not release them.

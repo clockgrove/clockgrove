@@ -124,7 +124,7 @@
     "WORLD_REACTIONS_QUEUE_NAME": "rw-production-world-reactions",
     "COGNITIVE_INDEXING_QUEUE_NAME": "rw-production-cognitive-indexing",
     "EXTERNAL_EFFECTS_QUEUE_NAME": "rw-production-external-effects",
-    "AUTH_ORIGIN": "https://production.runtime.example.org",
+    "RUNTIME_ORIGIN": "https://production.runtime.example.org",
     "PROVIDER_ENVIRONMENT": "production",
     "TRUSTED_ISSUERS": "[]",
     "CLIENT_ORIGINS": "[]"

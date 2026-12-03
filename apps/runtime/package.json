@@ -20,8 +20,6 @@
     "test:long-run": "vitest run --config vitest.long-run.config.ts"
   },
   "dependencies": {
-    "@better-auth/api-key": "1.7.29",
-    "@better-auth/oauth-provider": "1.7.29",
     "@clockgrove/application": "workspace:*",
     "@clockgrove/contracts": "workspace:*",
     "@clockgrove/domain": "workspace:*",
@@ -32,10 +30,8 @@
     "@clockgrove/world-pack-sdk": "workspace:*",
     "@modelcontextprotocol/server": "2.4.0",
     "agents": "0.34.1",
-    "better-auth": "1.7.29",
     "eventsource-parser": "4.1.3",
     "jose": "6.2.19",
-    "kysely": "0.29.9",
     "pg": "8.23.1",
     "standardwebhooks": "1.3.0"
   },

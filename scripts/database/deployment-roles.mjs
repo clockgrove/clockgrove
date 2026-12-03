@@ -7,7 +7,6 @@ export const restrictedRoleKeys = [
   "runtime",
   "support",
   "backup",
-  "authentication",
   "management",
   "worldAuthorization",
 ];

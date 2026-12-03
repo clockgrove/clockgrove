@@ -224,21 +224,19 @@ output "hyperdrive_id" {
 
 output "database_identity" {
   value = local.cloud ? {
-    host           = neon_project.world[0].branch.endpoint.host
-    database       = neon_database.world[0].name
-    roles          = local.config.resources.database.roles
-    authentication = local.config.authentication
+    host     = neon_project.world[0].branch.endpoint.host
+    database = neon_database.world[0].name
+    roles    = local.config.resources.database.roles
   } : null
 }
 
 output "database_credentials" {
   sensitive = true
   value = local.cloud ? {
-    project_id     = neon_project.world[0].id
-    branch_id      = neon_project.world[0].branch.id
-    host           = neon_project.world[0].branch.endpoint.host
-    database       = neon_database.world[0].name
-    authentication = local.config.authentication
+    project_id = neon_project.world[0].id
+    branch_id  = neon_project.world[0].branch.id
+    host       = neon_project.world[0].branch.endpoint.host
+    database   = neon_database.world[0].name
     roles = { for key, name in local.config.resources.database.roles : key => {
       name     = name
       password = local.role_passwords[key]

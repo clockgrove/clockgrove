@@ -93,11 +93,6 @@ import {
   rankedEntities,
 } from "./actor-model.js";
 import {
-  composeWorldMcpAuthentication,
-  type WorldMcpAuthentication,
-  type WorldMcpAuthenticationConfiguration,
-} from "./better-auth-adapter.js";
-import {
   type CanonicalRuntimeStateSource,
   PostgreSqlCanonicalRuntimeStateSource,
 } from "./canonical-state.js";
@@ -173,6 +168,7 @@ import {
 import {
   composeTrustedIssuers,
   type IdentityLinkResolver,
+  oidcIssuers,
   refusingAuthenticationProvider,
 } from "./trusted-issuers.js";
 import type { RuntimeScope } from "./types.js";
@@ -1096,15 +1092,14 @@ export interface RuntimeEnvironment {
   readonly MODERATION_SHADOW_CONFIG?: string;
   /** Optional actor-reply shadow judging (issue 271); absent, replies are not judged. */
   readonly ACTOR_REPLY_SHADOW_CONFIG?: string;
-  readonly BETTER_AUTH_SECRET?: string;
+  /** Signs scene join assertions and connection tickets; at least 32 characters. */
+  readonly RUNTIME_SIGNING_SECRET?: string;
   /** Keys each usage webhook's signing secret (0083); absent, webhooks cannot be registered or delivered. */
   readonly USAGE_WEBHOOK_SECRET?: string;
-  readonly AUTH_DATABASE_URL?: string;
-  /** Dedicated credential writer; omitted means first-party MCP is unavailable. */
-  readonly MCP_AUTH_DATABASE_URL?: string;
   readonly MANAGEMENT_DATABASE_URL?: string;
   readonly WORLD_AUTHORIZATION_DATABASE_URL?: string;
-  readonly AUTH_ORIGIN?: string;
+  /** The runtime's own exact origin; the world MCP resource is `${RUNTIME_ORIGIN}/mcp`. */
+  readonly RUNTIME_ORIGIN?: string;
   readonly PROVIDER_ENVIRONMENT?: string;
   /** The token issuers this world trusts (issue 669): a JSON list of trusted issuer settings. */
   readonly TRUSTED_ISSUERS?: string;
@@ -1201,8 +1196,7 @@ export const runtimeBindingManifest = {
   /** Binding to its `resources.buckets` key in `infra/environments/<env>.json`. */
   r2Buckets: { ARTIFACTS_BUCKET: "artifacts", ASSETS_BUCKET: "assets" },
   secrets: [
-    "BETTER_AUTH_SECRET",
-    "AUTH_DATABASE_URL",
+    "RUNTIME_SIGNING_SECRET",
     "MANAGEMENT_DATABASE_URL",
     "WORLD_AUTHORIZATION_DATABASE_URL",
     "ARTIFACT_KEYRING",
@@ -1227,7 +1221,7 @@ export const runtimeBindingManifest = {
     TRANSFER_RECOVERY_WORKFLOW: "TransferRecoveryWorkflow",
   },
   variables: [
-    "AUTH_ORIGIN",
+    "RUNTIME_ORIGIN",
     "PROVIDER_ENVIRONMENT",
     "TRUSTED_ISSUERS",
     "CLIENT_ORIGINS",
@@ -1258,7 +1252,7 @@ export interface RuntimeComposition {
     import("./mcp-composition.js").McpCompositionConfiguration,
     "environment" | "runtimeDatabaseUrl" | "changed" | "withClient" | "openSecretClient"
   >;
-  readonly worldMcpAuthentication?: WorldMcpAuthentication | undefined;
+  /** The world MCP resource; absent, `/mcp` answers `mcp_unavailable`. */
   readonly worldMcpResourceURL?: string | undefined;
   readonly journal: Journal;
   readonly authentication: RuntimeAuthenticationDependencies;
@@ -1274,7 +1268,6 @@ export type RuntimeCompositionFunction = (env: RuntimeEnvironment) => Omit<
   Partial<Pick<RuntimeComposition, "journal" | "canonical" | "logger">> & {
     /** Maps a verified (issuer, subject) to its identity link; absent, every token is refused. */
     readonly identityLinks?: IdentityLinkResolver;
-    readonly worldMcpAuthenticationConfiguration?: WorldMcpAuthenticationConfiguration;
   };
 let composition: RuntimeCompositionFunction | undefined;
 
@@ -1313,19 +1306,16 @@ export function composeRuntime(env: RuntimeEnvironment): RuntimeComposition {
       provider: composeTrustedIssuers(env, supplied.identityLinks),
     },
   };
-  let worldMcpAuthentication: WorldMcpAuthentication | undefined;
-  try {
-    if (supplied.worldMcpAuthenticationConfiguration !== undefined)
-      worldMcpAuthentication = composeWorldMcpAuthentication(
-        env.BETTER_AUTH_SECRET ?? "",
-        supplied.worldMcpAuthenticationConfiguration,
-      );
-  } catch {
-    // Invalid optional MCP credentials never alter ordinary web authentication.
-  }
+  // The world MCP server needs the runtime's own origin and identity links to admit anyone.
+  const runtimeOrigin = env.RUNTIME_ORIGIN;
   const worldMcp = {
-    worldMcpAuthentication,
-    worldMcpResourceURL: supplied.worldMcpAuthenticationConfiguration?.resourceURL,
+    worldMcpResourceURL:
+      supplied.identityLinks !== undefined &&
+      runtimeOrigin !== undefined &&
+      URL.canParse(runtimeOrigin) &&
+      new URL(runtimeOrigin).origin === runtimeOrigin
+        ? `${runtimeOrigin}/mcp`
+        : undefined,
   };
   const connectionString = env.HYPERDRIVE?.connectionString;
   const mcp = composeGuardedMcpOperator(env, injected);
@@ -1689,43 +1679,10 @@ function defaultRuntimeComposition(
   } catch {
     /* Missing/invalid configuration leaves no identity links: every token is refused. */
   }
-  let worldMcpAuthenticationConfiguration: WorldMcpAuthenticationConfiguration | undefined;
-  if (identityLinks !== undefined && env.MCP_AUTH_DATABASE_URL !== undefined) {
-    try {
-      // Until Better Auth leaves (issue 669, part 3), the world MCP server's OAuth users are
-      // linked under the deployment's environment name as their issuer.
-      const origin = new URL(env.AUTH_ORIGIN ?? "");
-      const writer = new URL(env.MCP_AUTH_DATABASE_URL);
-      const management = new URL(env.MANAGEMENT_DATABASE_URL!);
-      if (
-        origin.protocol !== "https:" ||
-        origin.origin !== env.AUTH_ORIGIN ||
-        writer.hostname !== management.hostname ||
-        writer.port !== management.port ||
-        writer.pathname !== management.pathname ||
-        writer.searchParams.get("host") !== management.searchParams.get("host") ||
-        (!["local", "ci"].includes(env.PROVIDER_ENVIRONMENT!) &&
-          (writer.searchParams.get("sslmode") !== "verify-full" || writer.searchParams.has("host")))
-      )
-        throw new Error("mismatched credential storage");
-      worldMcpAuthenticationConfiguration = {
-        baseURL: env.AUTH_ORIGIN!,
-        environment: env.PROVIDER_ENVIRONMENT!,
-        connectionString: env.MCP_AUTH_DATABASE_URL,
-        resourceURL: `${env.AUTH_ORIGIN}/mcp`,
-        resolveIdentity: identityLinks,
-      };
-    } catch {
-      /* Invalid optional credential storage leaves MCP unavailable. */
-    }
-  }
   return {
     authentication,
     consumers: worldReactionConsumers(env),
     ...(identityLinks === undefined ? {} : { identityLinks }),
-    ...(worldMcpAuthenticationConfiguration === undefined
-      ? {}
-      : { worldMcpAuthenticationConfiguration }),
   };
 }
 
@@ -1752,7 +1709,7 @@ async function authenticationRead<T>(
 ): Promise<T> {
   try {
     assertReaderConnection(connection, role);
-    // A termination after the read's last reply refuses, as for the Better Auth verifier.
+    // A termination after the read's last reply refuses: a half-read authority is no authority.
     return await withHyperdrivePostgreSqlClient(connection, operation, { confirm: true });
   } catch {
     throw new AuthenticationRefusedError("authentication refused");
@@ -1844,20 +1801,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         }),
       ),
     );
-  const mcpRequest = isWorldMcpRoute(new URL(request.url).pathname);
-  const runtimeAuthentication =
-    mcpRequest && dependencies.worldMcpAuthentication !== undefined
-      ? { ...dependencies.authentication, provider: dependencies.worldMcpAuthentication.provider }
-      : dependencies.authentication;
   const worker = new RuntimeWorker(
-    new TrustedRuntimeRequestAuthenticator(runtimeAuthentication),
+    new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
     {
       mcp: env.PROVIDER_ENVIRONMENT === "local" ? dependencies.mcp : undefined,
-      // The scene join assertion's secret for now; part 3 of issue 669 gives tickets their own key.
-      connectionTickets: { secret: env.BETTER_AUTH_SECRET ?? "" },
+      connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
       sceneConnection: async (scope, context, interest) => {
         const canonical = await dependencies.canonical.loadReadyRuntimeState(context, scope);
-        const assertion = await signSceneJoin(env.BETTER_AUTH_SECRET ?? "", {
+        const assertion = await signSceneJoin(env.RUNTIME_SIGNING_SECRET ?? "", {
           principalId: context.principalId,
           audience: { ...scope, privacyClass: "public_scene", interest },
           protocol: "clockgrove.scene.v1",
@@ -2052,17 +2003,18 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     },
     dependencies.logger,
   );
-  if (mcpRequest) {
-    const authentication = dependencies.worldMcpAuthentication;
+  if (isWorldMcpRoute(new URL(request.url).pathname)) {
     const resourceURL = dependencies.worldMcpResourceURL;
-    if (authentication === undefined || resourceURL === undefined)
+    if (resourceURL === undefined)
       return Response.json({ error: "mcp_unavailable" }, { status: 503 });
+    const authentication = dependencies.authentication.provider;
     return handleWorldMcpEndpoint(request, {
       resourceURL,
       authentication,
+      authorizationServers: oidcIssuers(env),
       clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
       admission: new WorldMcpAdmission({
-        provider: authentication.provider,
+        provider: authentication,
         mapping: dependencies.authentication.mapping,
         store: {
           reserve: (principalId, phase, work) =>

@@ -440,21 +440,10 @@ export function roleConnections(credentials, config) {
       credentials.database === config.resources.database.database,
     "owned database identity missing",
   );
-  assert.deepEqual(
-    credentials.authentication,
-    config.authentication,
-    "generated authentication configuration mismatch",
-  );
-  assert.equal(
-    config.authentication.transport,
-    "direct-postgresql",
-    "unsupported authentication transport",
-  );
   const connections = {};
   for (const [key, canonical] of [
     ["runtime", "DATABASE_URL"],
     ["migrations", "MIGRATION_DATABASE_URL"],
-    ["authentication", "AUTH_DATABASE_URL"],
     ["management", "MANAGEMENT_DATABASE_URL"],
     ["worldAuthorization", "WORLD_AUTHORIZATION_DATABASE_URL"],
   ]) {

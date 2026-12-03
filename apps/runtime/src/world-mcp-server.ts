@@ -275,6 +275,9 @@ export async function handleWorldMcpRequest(
       {
         route: new URL(request.url).pathname,
         corsOptions: false,
+        // `handleWorldMcpEndpoint` has already admitted the Origin against exact origins (its own
+        // and the configured client origins); the SDK's hostname list would refuse all but localhost.
+        allowedOriginHostnames: "*",
         // Owner decision (#327, 2026-11-25): 2025-era clients connect through the SDK's
         // stateless legacy lane, which retains no session; authentication, grants and
         // tool envelopes are the same on both protocols.
