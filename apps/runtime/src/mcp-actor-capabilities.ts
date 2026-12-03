@@ -14,6 +14,7 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { now } from "./clock.js";
 
 /**
  * The world's own declaration of the commands its actors may propose (issue 359), read from the
@@ -61,7 +62,7 @@ export function readActorMcpCapabilities(
     if (!Number.isSafeInteger(revision) || revision < 0)
       throw new Error("MCP capability revision unavailable");
     return {
-      ...resolveMcpCapabilityRegistry(admission.installations, admission.bindings, context),
+      ...resolveMcpCapabilityRegistry(admission.installations, admission.bindings, context, now),
       revision,
     };
   });

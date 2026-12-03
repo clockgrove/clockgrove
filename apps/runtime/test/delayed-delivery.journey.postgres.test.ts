@@ -13,8 +13,8 @@ const FILE = "apps/runtime/test/delayed-delivery.journey.postgres.test.ts";
 it("automatically resumes quiet-hour delivery after actor replacement without another turn or duplicate send", async () => {
   if (!isNativeWorldOwnerChild()) {
     await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
-      // Two real minute boundaries and alarm cadence fit inside this native child deadline.
-      timeoutMs: 330_000,
+      // The quiet-hour boundary and the alarm cadence follow the test's clock (issue 625).
+      timeoutMs: 120_000,
       prepare: async (fixture) => {
         await truthOf(fixture)(`UPDATE clockgrove.world_memberships
           SET grants=array_append(grants,'runtime:world-observe'),
@@ -51,9 +51,11 @@ it("automatically resumes quiet-hour delivery after actor replacement without an
       actorId,
       sessionId: session.sessionId,
     };
+    const governed = (client: Parameters<Parameters<typeof owner.withSqlClient>[0]>[0]) =>
+      new PostgreSqlGovernedDelivery(client, () => new Date(owner.clock.now()));
     const configureConsent = (enabled: boolean, startMinute: number, endMinute: number) =>
       owner.withSqlClient((client) =>
-        new PostgreSqlGovernedDelivery(client).configureConsent(participant, target, {
+        governed(client).configureConsent(participant, target, {
           enabled,
           timezone: "UTC",
           quietHours: { startMinute, endMinute },
@@ -83,9 +85,10 @@ it("automatically resumes quiet-hour delivery after actor replacement without an
           evidence: "fixture",
         },
       });
-    const now = new Date();
+    // The owner's clock starts 5 s into a minute, so the quiet hours below begin with it.
+    await owner.clock.set(Math.ceil(owner.clock.now() / 60_000) * 60_000 + 5_000);
+    const now = new Date(owner.clock.now());
     const minute = now.getUTCHours() * 60 + now.getUTCMinutes();
-    // Decision: end two minutes ahead so admission cannot race the next minute boundary.
     await configureConsent(true, minute, (minute + 2) % 1440);
     await configure();
     const first = await wake("quiet-note");
@@ -96,10 +99,10 @@ it("automatically resumes quiet-hour delivery after actor replacement without an
     );
     expect(((await agent("alarms")) as string[]).length).toBeGreaterThan(0);
     await owner.replace();
-    // Real SDK alarm, wall clock and recipient UTC quiet-hour boundary; no explicit resume call.
-    await expect
-      .poll(() => owner.sql("SELECT status FROM clockgrove.deliveries"), { timeout: 180_000 })
-      .toBe("approved");
+    // Past the recipient's UTC quiet-hour boundary on the test's clock, the SDK alarm the clock has
+    // passed resumes it; no explicit resume call.
+    await owner.clock.advance(120_000);
+    await expect.poll(() => owner.sql("SELECT status FROM clockgrove.deliveries")).toBe("approved");
     expect(
       await owner.sql(
         "SELECT sink||':'||count(*) FROM clockgrove.delivery_sink_receipts GROUP BY sink",
@@ -107,7 +110,7 @@ it("automatically resumes quiet-hour delivery after actor replacement without an
     ).toBe("fake:1");
     expect(await wake("quiet-note")).toEqual(first);
     const replay = await owner.withSqlClient((client) =>
-      new PostgreSqlGovernedDelivery(client).replay(
+      governed(client).replay(
         participant,
         // The wake's reply, and so its delivery, is in the configured session's wake session.
         { ...target, sessionId: (first as { sessionId: string }).sessionId },
@@ -119,7 +122,7 @@ it("automatically resumes quiet-hour delivery after actor replacement without an
     expect(
       await owner.sql("SELECT count(*) FROM clockgrove.conversation_messages WHERE role='actor'"),
     ).toBe("1");
-    const later = new Date();
+    const later = new Date(owner.clock.now());
     const laterMinute = later.getUTCHours() * 60 + later.getUTCMinutes();
     await configureConsent(true, (laterMinute + 1434) % 1440, (laterMinute + 6) % 1440);
     await wake("revoked-note");
@@ -131,7 +134,7 @@ it("automatically resumes quiet-hour delivery after actor replacement without an
     );
     await configureConsent(true, 0, 0);
     const pending = await owner.withSqlClient(async (client) => {
-      const delivery = new PostgreSqlGovernedDelivery(client);
+      const delivery = governed(client);
       const address = {
         scope: decodeBrowserScope({ ...target.scope, spaceId: "unrelated-alarm-space" }),
         actorId,
@@ -153,16 +156,16 @@ it("automatically resumes quiet-hour delivery after actor replacement without an
     );
     // An explicit configuration change requests an early check, but never resumes a delivery itself.
     await configure();
+    // Its check follows the one-minute delayed-contact cadence on the test's clock.
+    await owner.clock.advance(60_000);
     await expect
-      .poll(
-        () =>
-          owner.sql(
-            "SELECT count(*) FROM clockgrove.deliveries WHERE receipt->>'reason'='consent_required'",
-          ),
-        { timeout: 90_000 },
+      .poll(() =>
+        owner.sql(
+          "SELECT count(*) FROM clockgrove.deliveries WHERE receipt->>'reason'='consent_required'",
+        ),
       )
       .toBe("1");
     expect(await owner.sql("SELECT count(*) FROM clockgrove.delivery_sink_receipts")).toBe("1");
     expect(await owner.sql("SELECT reserved_units FROM clockgrove.delivery_consent")).toBe("2");
   });
-}, 360_000);
+}, 150_000);

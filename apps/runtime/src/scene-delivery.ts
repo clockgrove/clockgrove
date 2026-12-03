@@ -20,6 +20,7 @@ import {
   type SceneResumeControl,
   type SceneTransientCue,
 } from "@clockgrove/contracts";
+import { now as clockNow, nowDate } from "./clock.js";
 import { OwnerMailboxError } from "./mailbox.js";
 import type { SceneAudienceDecision } from "./scene-audience.js";
 import { SurfaceDecalBudgetRefusedError } from "./scene-presentation.js";
@@ -226,7 +227,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     ) => Promise<SceneReadResult>,
     private readonly obsoleteError: (error: unknown) => void,
     private readonly metrics: () => RuntimeMetrics = () => NO_METRICS,
-    private readonly now: () => number = Date.now,
+    private readonly now: () => number = clockNow,
   ) {}
 
   /** Admission times of sockets that have not yet been sent their first projection frame. */
@@ -300,7 +301,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
   admitted(socket: SceneSocket, authorityEpoch: bigint): void {
     this.fresh.add(socket);
     this.epochs.set(socket, authorityEpoch);
-    this.admissions.set(socket, Date.now());
+    this.admissions.set(socket, clockNow());
   }
 
   /** A changed authority epoch ends a socket admitted under the old one: it must rejoin. */
@@ -602,7 +603,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
         timelineId: projection.timelineId,
         spaceId: projection.spaceId,
         messageId: crypto.randomUUID(),
-        sentAt: new Date().toISOString(),
+        sentAt: nowDate().toISOString(),
         projectionRevision: projection.revision,
         lane: "projection" as const,
       };
@@ -636,7 +637,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
           tenantId,
           worldId,
           label: type,
-          value: Date.now() - admittedAt,
+          value: clockNow() - admittedAt,
         });
       }
       intent.lastSent = projection.revision;
@@ -665,7 +666,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
   }
 
   /** Transient presentation never queues behind projection recovery or survives its expiration. */
-  async cue(socket: SceneSocket, cue: SceneTransientCue, now = Date.now()): Promise<void> {
+  async cue(socket: SceneSocket, cue: SceneTransientCue, now = clockNow()): Promise<void> {
     const intent = this.intents.get(socket);
     if (
       intent === undefined ||
@@ -681,7 +682,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
       if (
         !this.current(socket, intent) ||
         this.stale(socket, result) ||
-        Date.parse(cue.expiresAt) <= Date.now() ||
+        Date.parse(cue.expiresAt) <= clockNow() ||
         !projection.entities.some((entity) => entity.objectId === cue.objectId)
       )
         return;

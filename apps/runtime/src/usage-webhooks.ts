@@ -1,6 +1,7 @@
 import { MAX_USAGE_PAGE, type UsageWebhookBody } from "@clockgrove/contracts";
 import { type PostgreSqlClient, PostgreSqlUsageWebhooks } from "@clockgrove/persistence";
 import { Webhook } from "standardwebhooks";
+import { now } from "./clock.js";
 
 /** Decision: 100 webhooks listed per sweep; any not reached stay due, the longest-waiting first. */
 const SWEEP_LIMIT = 100;
@@ -57,11 +58,11 @@ export async function sweepUsageWebhooks(
   let delivered = 0;
   let failed = 0;
   let broken: unknown;
-  const deadline = Date.now() + SWEEP_MS;
+  const deadline = now() + SWEEP_MS;
   const pageSize = Math.min(options.pageSize ?? MAX_USAGE_PAGE, MAX_USAGE_PAGE);
   // Round robin: a webhook whose full page was delivered goes to the back for its next page.
   const turns = await webhooks.due(SWEEP_LIMIT);
-  for (let key = turns.shift(); key !== undefined && Date.now() < deadline; key = turns.shift()) {
+  for (let key = turns.shift(); key !== undefined && now() < deadline; key = turns.shift()) {
     try {
       const claimed = await webhooks.claim(key, LEASE_MS);
       if (claimed === null) continue;
@@ -82,7 +83,7 @@ export async function sweepUsageWebhooks(
       const body = JSON.stringify({ type: "usage.events", events } satisfies UsageWebhookBody);
       const messageId = `${claimed.webhookId}:${first.sequence}:${last.sequence}`;
       // Whole seconds: the timestamp header and the signed content carry the same value.
-      const sentAt = new Date(Math.floor(Date.now() / 1000) * 1000);
+      const sentAt = new Date(Math.floor(now() / 1000) * 1000);
       const secret = await usageWebhookSecret(options.secret, claimed.webhookId);
       const status = await post(options.fetch, claimed.url, body, {
         "content-type": "application/json",

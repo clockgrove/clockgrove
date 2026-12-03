@@ -102,6 +102,7 @@ import {
   type CanonicalRuntimeStateSource,
   PostgreSqlCanonicalRuntimeStateSource,
 } from "./canonical-state.js";
+import { now, nowDate } from "./clock.js";
 import type { ActorAgentDO, SpaceDO, WorldDO } from "./cloudflare-adapters.js";
 import {
   consoleRuntimeLogger,
@@ -566,7 +567,11 @@ export function withActivations<T>(
 ): Promise<T> {
   return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
     operation(
-      new PostgreSqlActivations(client, conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT)),
+      new PostgreSqlActivations(
+        client,
+        conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
+        now,
+      ),
     ),
   );
 }
@@ -576,7 +581,7 @@ export function withGovernedDelivery<T>(
   operation: (delivery: PostgreSqlGovernedDelivery) => Promise<T>,
 ): Promise<T> {
   return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-    operation(new PostgreSqlGovernedDelivery(client)),
+    operation(new PostgreSqlGovernedDelivery(client, nowDate)),
   );
 }
 
@@ -1864,11 +1869,7 @@ export default {
         observation: {
           select: (input, context) =>
             withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-              new PostgreSqlEntitySelectionReader(client).select(
-                input,
-                context,
-                BigInt(Date.now()),
-              ),
+              new PostgreSqlEntitySelectionReader(client).select(input, context, BigInt(now())),
             ),
           observe: (scope, context) =>
             withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
@@ -2202,7 +2203,7 @@ function runtimeStatePorts(env: RuntimeEnvironment): RuntimeStatePorts {
       } catch {
         /* The provider did not answer: reported unavailable, never guessed. */
       }
-      return { instanceId, status, observedAt: Date.now() };
+      return { instanceId, status, observedAt: now() };
     },
   };
 }
@@ -2357,10 +2358,10 @@ export async function sweepPartitionSnapshots(
       deferred: 0,
     };
     const logger = runtimeLogger(env);
-    const started = Date.now();
+    const started = now();
     const due = await snapshots.duePartitions(interval, SNAPSHOT_SWEEP_LIMIT);
     for (const { authorization, scope } of due) {
-      if (Date.now() - started >= SNAPSHOT_SWEEP_START_DEADLINE_MS) {
+      if (now() - started >= SNAPSHOT_SWEEP_START_DEADLINE_MS) {
         counts.deferred += 1;
         continue;
       }
@@ -2428,11 +2429,11 @@ export function worldReactionNotifier(
     };
     const key = JSON.stringify([event.tenantId, event.worldId]);
     const running = worldHintSweeps.get(key);
-    if (running !== undefined && Date.now() - running.passStartedAt < HINT_PASS_DEADLINE_MS) {
+    if (running !== undefined && now() - running.passStartedAt < HINT_PASS_DEADLINE_MS) {
       running.rerun = true;
       return;
     }
-    const entry = { rerun: false, passStartedAt: Date.now() };
+    const entry = { rerun: false, passStartedAt: now() };
     worldHintSweeps.set(key, entry);
     const pass = () =>
       withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
@@ -2446,7 +2447,7 @@ export function worldReactionNotifier(
       try {
         do {
           entry.rerun = false;
-          entry.passStartedAt = Date.now();
+          entry.passStartedAt = now();
           const deadline = new Promise<never>((_, reject) => {
             timer = setTimeout(
               () => reject(Object.assign(new Error("hint sweep deadline"), { code: "ETIMEDOUT" })),
@@ -2578,11 +2579,11 @@ export function activationHintNotifier(
       const types = result.events.map((event) => event.type);
       const key = JSON.stringify([first.tenantId, first.worldId, first.timelineId]);
       const running = activationHints.get(key);
-      if (running !== undefined && Date.now() - running.passStartedAt < HINT_PASS_DEADLINE_MS) {
+      if (running !== undefined && now() - running.passStartedAt < HINT_PASS_DEADLINE_MS) {
         for (const type of types) running.types.add(type);
         return;
       }
-      const entry = { types: new Set(types), passStartedAt: Date.now() };
+      const entry = { types: new Set(types), passStartedAt: now() };
       activationHints.set(key, entry);
       const authorization: RuntimeAuthorizationContext = {
         tenantId: first.tenantId,
@@ -2617,7 +2618,7 @@ export function activationHintNotifier(
           while (entry.types.size > 0 && activationHints.get(key) === entry) {
             const eventTypes = [...entry.types];
             entry.types.clear();
-            entry.passStartedAt = Date.now();
+            entry.passStartedAt = now();
             const deadline = new Promise<never>((_, reject) => {
               timer = setTimeout(
                 () => reject(Object.assign(new Error("hint deadline"), { code: "ETIMEDOUT" })),

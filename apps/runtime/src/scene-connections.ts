@@ -9,6 +9,7 @@ import {
   SCENE_PROTOCOL,
   type SceneConnectionAudience,
 } from "@clockgrove/contracts";
+import { now as clockNow } from "./clock.js";
 
 export const SCENE_JOIN_HEADER = "x-clockgrove-scene-join";
 /** Engineering replay window for the single gateway-to-owner forwarding hop, not a session lifetime. */
@@ -35,7 +36,7 @@ async function sceneJoinKey(secret: string) {
 export async function signSceneJoin(
   secret: string,
   claims: SceneJoinClaims,
-  now = Date.now(),
+  now = clockNow(),
 ): Promise<string> {
   const payload = btoa(
     String.fromCharCode(
@@ -66,7 +67,7 @@ function decodeAuthorityEpoch(value: unknown): bigint {
 export async function verifySceneJoin(
   secret: string,
   assertion: string,
-  now = Date.now(),
+  now = clockNow(),
 ): Promise<SceneJoinClaims & { readonly expiresAt: number }> {
   const parts = assertion.split(".");
   const payload = parts[0];

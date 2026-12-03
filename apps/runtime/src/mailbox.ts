@@ -6,6 +6,7 @@
  * never persisted and never world truth.
  */
 
+import { now as clockNow } from "./clock.js";
 import type { RuntimeScope } from "./types.js";
 
 /** The bounds of one owner mailbox, read on every admission. */
@@ -157,7 +158,7 @@ export class OwnerMailbox {
     const clockWork = CLOCK_WORK.has(request.kind);
     if (!clockWork && this.depth >= bounds.maxDepth)
       return Promise.reject(new OwnerMailboxError("owner_mailbox_full", bounds.retryAfterSeconds));
-    const now = Date.now();
+    const now = clockNow();
     const slot: Slot = {
       entry: {
         ...request,
@@ -182,7 +183,7 @@ export class OwnerMailbox {
     const oldest = this.active ?? this.queued[0];
     return {
       depth: this.depth,
-      oldestEntryAgeMs: oldest === undefined ? 0 : Date.now() - oldest.entry.enqueuedAt,
+      oldestEntryAgeMs: oldest === undefined ? 0 : clockNow() - oldest.entry.enqueuedAt,
       active: this.active?.entry ?? null,
       admission: this.depth >= this.options.bounds().maxDepth ? "full" : "open",
     };
@@ -197,13 +198,13 @@ export class OwnerMailbox {
       const slot = this.queued.shift();
       if (slot === undefined) return;
       const { deadlineAt } = slot.entry;
-      if (deadlineAt !== null && Date.now() >= deadlineAt) {
+      if (deadlineAt !== null && clockNow() >= deadlineAt) {
         clearTimeout(slot.timer);
         this.refuse(slot, "owner_mailbox_expired");
         continue;
       }
       this.active = slot;
-      const entry = { ...slot.entry, startedAt: Date.now() };
+      const entry = { ...slot.entry, startedAt: clockNow() };
       slot.entry = entry;
       // A later microtask, as the former promise chain; a synchronous throw becomes a rejection.
       const work = Promise.resolve().then(() => slot.operation(entry));

@@ -50,6 +50,7 @@ import {
   type RecordedEffect,
   withClientTransaction,
 } from "@clockgrove/persistence";
+import { now, nowDate } from "./clock.js";
 import type { ApprovalCallBinding } from "./effect-controls.js";
 import { externalEffectsConsumer } from "./external-effects.js";
 
@@ -338,6 +339,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
         sessionId: c.sessionId,
         runtimeGrants: c.grants,
       },
+      now,
     );
     const definition = resolved.registry.get(proposal.capability);
     const installation = installations.rows.find(
@@ -919,7 +921,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
     const resolved = await resolve(client, c, {
       capability: payload.capabilityId,
       input: {},
-      issuedAt: new Date().toISOString(),
+      issuedAt: nowDate().toISOString(),
     });
     if (
       !protectedCall(resolved) ||
@@ -988,7 +990,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
       const proposal: StoredCommandProposal = {
         capability: original.capabilityId,
         input,
-        issuedAt: new Date().toISOString(),
+        issuedAt: nowDate().toISOString(),
       };
       const resolved = await resolve(client, c, proposal);
       const originalCall = await sealedCall(client, scope, effectId);
@@ -1242,8 +1244,8 @@ export function composeResearch(configuration: ResearchConfiguration) {
     try {
       if (participant.tenantId !== fiber.scope.tenantId) return false;
       // Reuse the existing recovery window and one-second publication-recovery cadence.
-      const deadline = Date.now() + ATTEMPT_RECONCILIATION_MS;
-      while (Date.now() < deadline) {
+      const deadline = now() + ATTEMPT_RECONCILIATION_MS;
+      while (now() < deadline) {
         const progress = await configuration.withClient(async (client) => {
           const found = await client.query(
             `SELECT i.disposition,a.attempt_id FROM clockgrove.effect_intents i
@@ -1404,7 +1406,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
         const resolved = await resolve(client, c, {
           capability: intent.capabilityId,
           input: args,
-          issuedAt: new Date().toISOString(),
+          issuedAt: nowDate().toISOString(),
         });
         return resolved.definition?.effect === "network"
           ? { ...read, admittedReadOnly: false as const }

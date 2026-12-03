@@ -57,6 +57,7 @@ import {
   type RuntimeStateRecord,
   type WorldReactionBacklog,
 } from "@clockgrove/persistence";
+import { now } from "./clock.js";
 import type { OwnerMailboxEntryKind, OwnerMailboxState } from "./mailbox.js";
 import { ROUTE_NAME_PREFIX, ROUTE_VERSION } from "./routing.js";
 import type { RuntimeInitializationDisposition, RuntimeLocalState, RuntimeScope } from "./types.js";
@@ -752,7 +753,7 @@ export class PostgreSqlRuntimeStateInspector {
         },
         catchUp: { evidence: "canonical", value: canonical.catchUp },
         worldReactions: { evidence: "canonical", value: canonical.worldReactions },
-        runtime: operational(Date.now(), {
+        runtime: operational(now(), {
           codeVersion: context.codeVersion,
           localSchemaVersion: 1,
           routeVersion: ROUTE_VERSION,
@@ -761,7 +762,7 @@ export class PostgreSqlRuntimeStateInspector {
         owner: operational(observedAt, owner),
         catchUpWorkflow:
           workflow === undefined
-            ? operational(Date.now(), null)
+            ? operational(now(), null)
             : operational(workflow.observedAt, {
                 instanceId: workflow.instanceId,
                 status: workflow.status,

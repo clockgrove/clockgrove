@@ -17,6 +17,7 @@ import { createAuthEndpoint } from "better-auth/api";
 import { bearer } from "better-auth/plugins/bearer";
 import { Kysely, PostgresDialect } from "kysely";
 import { Client, Pool } from "pg";
+import { now } from "./clock.js";
 
 /** Management supplies durable links; authentication never creates principals or grants. */
 export interface ReferenceAuthenticationConfiguration {
@@ -55,7 +56,7 @@ export class BetterAuthProvider implements AuthProviderPort {
         headers: new Headers({ authorization: `Bearer ${credential}` }),
         query: { disableCookieCache: true, disableRefresh: true },
       });
-      if (result === null || result.session.expiresAt.getTime() <= Date.now())
+      if (result === null || result.session.expiresAt.getTime() <= now())
         throw new Error("invalid session");
       const externalIdentityId = await this.resolveIdentity(this.environment, result.user.id);
       if (externalIdentityId === undefined) throw new Error("unmapped identity");
@@ -456,7 +457,7 @@ export function composeWorldMcpAuthentication(
                 throw new AuthenticationRefusedError("authentication refused");
               return;
             }
-            if (session.session.expiresAt.getTime() <= Date.now())
+            if (session.session.expiresAt.getTime() <= now())
               throw new AuthenticationRefusedError("authentication refused");
             await identity(session.user.id);
           });

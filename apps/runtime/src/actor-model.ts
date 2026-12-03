@@ -36,6 +36,7 @@ import {
 } from "@clockgrove/model-gateway";
 import { MCP_READ_TURN_DEFAULTS } from "@clockgrove/persistence";
 
+import { now } from "./clock.js";
 import type { BuiltCommandFields, WorldCommandInput } from "./world-commands.js";
 
 /** The actor's default alias (`packages/model-gateway/src/aliases.ts`). */
@@ -657,6 +658,7 @@ export function actorGateway(keys: ActorModelKeys): ModelGateway | undefined {
     adapters: { "vercel-ai-gateway": adapter, anthropic: adapter },
     budget: new InMemoryModelBudget(() => PILOT_BUDGET_MICROUSD),
     accounting: { record: () => undefined },
+    now,
   });
   gateway = { keys: fingerprint, value };
   return value;

@@ -79,6 +79,7 @@ export class PostgreSqlActivations {
     private readonly client: PostgreSqlClient,
     /** The session message limit wake sessions rotate at: the conversation store's own. */
     private readonly messageLimit: number = CONVERSATION_MESSAGE_LIMIT,
+    private readonly now: () => number = () => Date.now(),
   ) {}
 
   /**
@@ -138,7 +139,7 @@ export class PostgreSqlActivations {
           policy.wakeLimit ?? null,
           policy.budgetPeriodMs ?? null,
           // A new period length restarts counting at its current window, keeping this window's use.
-          Date.now(),
+          this.now(),
         ],
       );
       return this.inspectHere(a);
@@ -419,7 +420,10 @@ export class PostgreSqlActivations {
   }
 
   deliver(a: ActivationAddress, activationId: string) {
-    return new PostgreSqlGovernedDelivery(this.client).requestActivation(a, activationId);
+    return new PostgreSqlGovernedDelivery(
+      this.client,
+      () => new Date(this.now()),
+    ).requestActivation(a, activationId);
   }
 
   beforeModel(a: ActivationAddress, fiber: TurnFiber): Promise<string | undefined> {
@@ -475,7 +479,7 @@ export class PostgreSqlActivations {
                   c.intervalMs === null
                     ? null
                     : c.nextWakeAt +
-                      Math.max(1, Math.floor((Date.now() - c.nextWakeAt) / c.intervalMs) + 1) *
+                      Math.max(1, Math.floor((this.now() - c.nextWakeAt) / c.intervalMs) + 1) *
                         c.intervalMs,
               }
             : c,
@@ -623,7 +627,7 @@ export class PostgreSqlActivations {
       `UPDATE clockgrove.actor_activation_policies SET period_index=floor($5::bigint / budget_period_ms),
         period_wakes=0, model_calls_reserved=0
       WHERE ${KEY} AND period_index < floor($5::bigint / budget_period_ms) RETURNING *`,
-      [...values(a), Date.now()],
+      [...values(a), this.now()],
     );
     return result.rows[0] as Row | undefined;
   }
@@ -682,7 +686,7 @@ export class PostgreSqlActivations {
         wakes: Number(row?.period_wakes ?? 0),
         endsAt: row
           ? (Number(row.period_index) + 1) * periodMs
-          : (Math.floor(Date.now() / periodMs) + 1) * periodMs,
+          : (Math.floor(this.now() / periodMs) + 1) * periodMs,
       },
       nextWakeAt: times.length ? Math.min(...times) : null,
     };
