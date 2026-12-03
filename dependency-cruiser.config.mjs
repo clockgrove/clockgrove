@@ -61,21 +61,17 @@ export const forbidden = [
     severity: "error",
     from: {
       path: "^(?:packages/|apps/runtime/src/)",
-      pathNot:
-        "^apps/runtime/src/(?:hyperdrive-postgres|cloudflare-entry|better-auth-adapter)\\.ts$",
+      pathNot: "^apps/runtime/src/(?:hyperdrive-postgres|cloudflare-entry)\\.ts$",
     },
     to: { path: "(?:^|node_modules/)(?:postgres|pg)(?:/|$)|(?:^|/)hyperdrive-postgres\\.ts$" },
   },
   {
-    name: "authentication-sdk-confined-to-runtime-adapter",
+    name: "no-authentication-sdk",
     severity: "error",
-    from: {
-      path: "^(?:packages/|apps/runtime/src/)",
-      pathNot: "^apps/runtime/src/better-auth-adapter\\.ts$",
-    },
-    to: {
-      path: "(?:^|node_modules/)(?:better-auth|@better-auth|kysely|kysely-postgres-js)(?:/|$)",
-    },
+    comment:
+      "The engine verifies tokens from trusted issuers and runs no account system (issue 669): nothing imports Better Auth.",
+    from: {},
+    to: { path: "(?:^|node_modules/)(?:better-auth|@better-auth)(?:/|$)" },
   },
   {
     name: "no-renderer-libraries",

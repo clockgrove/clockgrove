@@ -342,15 +342,6 @@ describe("Hyperdrive PostgreSQL adapter", () => {
           ).rejects.toThrow();
         },
       );
-      await withHyperdrivePostgreSqlClient(
-        connection("clockgrove_auth_verifier"),
-        async (client) => {
-          await expect(client.query("DELETE FROM clockgrove_auth.session")).rejects.toThrow();
-          await expect(
-            client.query("SELECT * FROM clockgrove_management.identity_links"),
-          ).rejects.toThrow();
-        },
-      );
       // A failed operation still releases its connection.
       await expect(
         withHyperdrivePostgreSqlClient(connection("clockgrove_runtime"), async (client) => {
@@ -363,7 +354,7 @@ describe("Hyperdrive PostgreSQL adapter", () => {
           await psqlQuery(
             tools,
             environment,
-            "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('clockgrove_runtime', 'clockgrove_auth_verifier', 'clockgrove_management_reader', 'clockgrove_world_reader')",
+            "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('clockgrove_runtime', 'clockgrove_management_reader', 'clockgrove_world_reader')",
           )
         ).trim(),
       ).toBe("0");

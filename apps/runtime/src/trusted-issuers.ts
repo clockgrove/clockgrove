@@ -390,6 +390,28 @@ function buildTrustedIssuers(
   });
 }
 
+/**
+ * The OpenID Connect issuers the world trusts, from the same validated settings as the runtime's
+ * provider: none when any entry is invalid, since the world then trusts no issuer at all.
+ */
+export function oidcIssuers(env: {
+  readonly TRUSTED_ISSUERS?: string | undefined;
+  readonly TRUSTED_ISSUER_KEYS?: string | undefined;
+  readonly PROVIDER_ENVIRONMENT?: string | undefined;
+}): readonly string[] {
+  try {
+    trustedIssuersFromSettings(
+      env.TRUSTED_ISSUERS,
+      env.TRUSTED_ISSUER_KEYS,
+      env.PROVIDER_ENVIRONMENT,
+    );
+    const list = JSON.parse(env.TRUSTED_ISSUERS ?? "[]") as readonly TrustedIssuerSetting[];
+    return list.flatMap((entry) => (entry.kind === "oidc" ? [entry.issuer] : []));
+  } catch {
+    return [];
+  }
+}
+
 /** A shared key's secret value: unpadded base64url only, decoded by jose. */
 function sharedKey(value: string): Uint8Array {
   if (!/^[\w-]+$/u.test(value)) throw new TypeError("shared issuer key must be base64url");

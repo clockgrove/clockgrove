@@ -135,7 +135,7 @@ function syntaxObservation(source, location, match, rule) {
       right.operatorToken.kind === ts.SyntaxKind.BarBarToken &&
       reference(right.left) &&
       ts.isStringLiteralLike(right.right) &&
-      right.right.text === "better-auth-secret-12345678901234567890"
+      right.right.text === "runtime-signing-secret-12345678901234567890"
     );
   }
   if (rule === 7 && ts.isPropertyAssignment(containing)) {

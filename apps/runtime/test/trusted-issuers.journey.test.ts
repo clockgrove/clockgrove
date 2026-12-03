@@ -1,6 +1,8 @@
 // Issue 669: every request and scene connection is authenticated by a token from one of the world's
 // trusted issuers. One test per claim, through the runtime's HTTP surface, with tokens signed by the
 // built-in test issuer (or a game backend's shared key, or an OIDC issuer served by a local fetch).
+
+import { type PrincipalMappingPort, WorldMcpAdmission } from "@clockgrove/application";
 import {
   CONNECTION_TICKET_ROUTE,
   decodeConnectionTicket,
@@ -14,7 +16,7 @@ import { LOCAL_TEST_PRINCIPALS } from "../local/test-auth.js";
 import { createTestIssuer, type TestIssuer } from "../local/test-issuer.js";
 import entry from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
-import { composeTrustedIssuers, oidcIssuer } from "../src/trusted-issuers.js";
+import { composeTrustedIssuers, oidcIssuer, oidcIssuers } from "../src/trusted-issuers.js";
 import { RuntimeWorker } from "../src/worker.js";
 import { handleWorldMcpEndpoint, type WorldMcpEndpoint } from "../src/world-mcp-endpoint.js";
 import { authenticationFixture, authenticationRequest } from "./auth-fixture.js";
@@ -42,17 +44,11 @@ function runtime(issuer: TestIssuer) {
     },
     async (iss, subject) => links.get(JSON.stringify([iss, subject])),
   );
+  const mapping: PrincipalMappingPort = {
+    resolvePrincipal: async (id) => (id.externalIdentityId === identity ? principal : undefined),
+  };
   // An observer of the world: it may watch the scene stream.
-  const fixture = authenticationFixture(
-    {
-      provider,
-      mapping: {
-        resolvePrincipal: async (id) =>
-          id.externalIdentityId === identity ? principal : undefined,
-      },
-    },
-    "observer",
-  );
+  const fixture = authenticationFixture({ provider, mapping }, "observer");
   fixture.setWorldGrants(
     ["runtime:no-op", "runtime:world-observe"].map((grant) => decodeOpaqueId(grant, "GrantRef")),
   );
@@ -65,7 +61,7 @@ function runtime(issuer: TestIssuer) {
     sceneConnection,
     connectionTickets: { secret: TICKET_SIGNING_KEY },
   });
-  return { fixture, worker, sceneConnection };
+  return { fixture, worker, sceneConnection, provider, mapping };
 }
 
 const SCOPE = {
@@ -197,34 +193,108 @@ describe("trusted issuers", () => {
     }
   });
 
-  it("the world MCP endpoint admits a configured browser origin only on the MCP resource, never on its cookie-reading OAuth routes", async () => {
+  it("the world MCP server takes a trusted issuer's token, challenges any other and publishes its OIDC issuers", async () => {
     const GAME_PAGE = "https://play.game.example";
-    const handled = vi.fn(async () => new Response(null, { status: 204 }));
-    const endpoint = {
+    const IDP = "https://idp.example.test";
+    const issuer = await createTestIssuer();
+    const { provider, mapping } = runtime(issuer);
+    const clients: string[] = [];
+    let verifications = 0;
+    const endpoint: WorldMcpEndpoint = {
       resourceURL: "https://runtime.test/mcp",
       authentication: {
-        handle: handled,
-        authenticate: async () => {
-          throw new Error("refused");
+        authenticate: (token) => {
+          verifications += 1;
+          return provider.authenticate(token);
         },
       },
+      authorizationServers: oidcIssuers({
+        TRUSTED_ISSUERS: JSON.stringify([
+          issuer.setting,
+          { kind: "oidc", issuer: IDP, audience: "world" },
+        ]),
+        PROVIDER_ENVIRONMENT: "ci",
+      }),
+      admission: (verified) =>
+        new WorldMcpAdmission({
+          provider: verified,
+          mapping,
+          store: { reserve: async () => true },
+        }),
+      application: (clientId) => {
+        clients.push(clientId);
+        // The world directory the server reads to confirm the caller; the runtime's own is PostgreSQL.
+        return { fetch: async () => Response.json({ version: 1, entries: [] }) };
+      },
       clientOrigins: new Set([GAME_PAGE]),
-    } as unknown as WorldMcpEndpoint;
-    const status = async (path: string, origin: string) =>
-      (
-        await handleWorldMcpEndpoint(
-          new Request(`https://runtime.test${path}`, { method: "POST", headers: { origin } }),
-          endpoint,
-        )
-      ).status;
-    // On `/mcp` the configured origin reaches the bearer check (401 without a token).
-    expect(await status("/mcp", GAME_PAGE)).toBe(401);
-    expect(await status("/mcp", "https://elsewhere.example")).toBe(403);
-    for (const path of ["/api/auth/oauth2/token", "/api/auth/api-key/create"]) {
-      expect([path, await status(path, GAME_PAGE)]).toEqual([path, 403]);
-      expect([path, await status(path, "https://runtime.test")]).toEqual([path, 204]);
+    };
+    // As a native client sends it: no Origin.
+    const mcp = async (token: string, origin?: string) => {
+      const response = await handleWorldMcpEndpoint(
+        new Request("https://runtime.test/mcp", {
+          method: "POST",
+          headers: {
+            ...(origin === undefined ? {} : { origin }),
+            authorization: `Bearer ${token}`,
+            accept: "application/json, text/event-stream",
+            "content-type": "application/json",
+            "mcp-protocol-version": "2025-11-25",
+          },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+        }),
+        endpoint,
+      );
+      return [response.status, response.headers.get("www-authenticate")];
+    };
+    expect(await mcp(await issuer.mint("player"))).toEqual([200, null]);
+    expect(await mcp(await issuer.mint("player"), GAME_PAGE)).toEqual([200, null]);
+    expect(await mcp(await issuer.mint("player"), "https://runtime.test")).toEqual([200, null]);
+    // One verification per exchange: the admission reuses the endpoint's.
+    expect(verifications).toBe(3);
+    // A token naming its OAuth client keeps that client distinct within the issuer.
+    expect(await mcp(await issuer.mint("player", { claims: { azp: "console" } }))).toEqual([
+      200,
+      null,
+    ]);
+    expect(await mcp(await issuer.mint("player", { claims: { client_id: "agent" } }))).toEqual([
+      200,
+      null,
+    ]);
+    expect(clients).toEqual([
+      issuer.issuer,
+      issuer.issuer,
+      issuer.issuer,
+      `${issuer.issuer}#console`,
+      `${issuer.issuer}#agent`,
+    ]);
+    const stranger = await createTestIssuer("https://stranger.example.test");
+    const challenge =
+      'Bearer resource_metadata="https://runtime.test/.well-known/oauth-protected-resource/mcp"';
+    expect(await mcp(await stranger.mint("player"))).toEqual([401, challenge]);
+    expect(await mcp(await issuer.mint("player"), "https://elsewhere.example")).toEqual([
+      403,
+      null,
+    ]);
+    const metadata = await handleWorldMcpEndpoint(
+      new Request("https://runtime.test/.well-known/oauth-protected-resource/mcp", {
+        headers: { origin: GAME_PAGE },
+      }),
+      endpoint,
+    );
+    expect([metadata.status, await metadata.json()]).toEqual([
+      200,
+      {
+        resource: "https://runtime.test/mcp",
+        authorization_servers: [IDP],
+        bearer_methods_supported: ["header"],
+        resource_name: "Clockgrove world MCP",
+      },
+    ]);
+    // The engine signs no one in: no authorization server or sign-in routes of its own.
+    for (const path of ["/api/auth/ok", "/.well-known/oauth-authorization-server"]) {
+      const response = await entry.fetch(new Request(`https://runtime.test${path}`), {} as never);
+      expect([path, response.status]).toEqual([path, 404]);
     }
-    expect(handled).toHaveBeenCalledTimes(2);
   });
 
   it("a game backend's shared-key token is accepted", async () => {

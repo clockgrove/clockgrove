@@ -201,7 +201,7 @@ BEGIN
    WHERE class.relkind IN ('r', 'p')
      AND class.relrowsecurity
      AND namespace.nspname IN (
-       'clockgrove', 'clockgrove_auth', 'clockgrove_management', 'clockgrove_birth', 'clockgrove_mcp'
+       'clockgrove', 'clockgrove_management', 'clockgrove_birth', 'clockgrove_mcp'
      )
      AND NOT EXISTS (
        SELECT 1 FROM pg_temp.attack_surface AS surface
@@ -1204,7 +1204,7 @@ BEGIN
     RAISE EXCEPTION 'autonomous principal escaped exact ready scope';
   END IF;
   FOREACH role_name IN ARRAY ARRAY['clockgrove_support', 'clockgrove_backup',
-      'clockgrove_auth_verifier', 'clockgrove_management_reader', 'clockgrove_world_reader'] LOOP
+      'clockgrove_management_reader', 'clockgrove_world_reader'] LOOP
     IF has_function_privilege(role_name,
       'clockgrove.resolve_ready_clock_principal(text,text,text,text)', 'EXECUTE') THEN
       RAISE EXCEPTION 'external role can resolve autonomous authority: %', role_name;
@@ -1243,7 +1243,7 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   FOREACH role_name IN ARRAY ARRAY['clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup',
-      'clockgrove_auth_verifier', 'clockgrove_management_reader'] LOOP
+      'clockgrove_management_reader'] LOOP
     IF has_function_privilege(role_name, 'clockgrove.observable_world_scopes()', 'EXECUTE') THEN
       RAISE EXCEPTION 'non-reader role can list world memberships: %', role_name;
     END IF;

@@ -434,10 +434,10 @@ export async function runLocalWorld(
                 TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
                 CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
                 RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),
-                // Per-run secrets: nothing they protect outlives the run. BETTER_AUTH_SECRET signs
-                // scene joins.
+                // Per-run secrets: nothing they protect outlives the run. RUNTIME_SIGNING_SECRET
+                // signs scene joins and connection tickets.
                 MCP_CREDENTIAL_KEY: randomBytes(32).toString("base64url"),
-                BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
+                RUNTIME_SIGNING_SECRET: randomBytes(32).toString("hex"),
                 USAGE_WEBHOOK_SECRET: randomBytes(32).toString("hex"),
                 ARTIFACT_KEYRING: JSON.stringify({
                   version: 1,

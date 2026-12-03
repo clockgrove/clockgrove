@@ -2,9 +2,9 @@
 
 W0-008 defines configuration only. Start with the [documentation index](../clockgrove-documentation-index.md), [development reference](development.md), [Wave 0 environment and release contracts](../waves/clockgrove-wave-0-project-foundation-implementation-plan.md#16-environment-and-infrastructure-contract), and [architecture §22](../clockgrove-cloudflare-implementation-plan.md#22-infrastructure-architecture).
 
-Use Node 24.21.0, pnpm 12.9.1, OpenTofu **1.13.1** on PATH and the lockfile-pinned Wrangler **4.158.0**. All five canonical Wrangler configurations enable `nodejs_compat`, required by the runtime's `pg` 8.23.1 driver, and the infrastructure check enforces it. Hyperdrive owns one connection per operation with rollback/close cleanup; Better Auth uses Kysely's built-in `PostgresDialect` and a separate request-owned pg pool limited to one connection and destroyed in `finally`. Both adapters own asynchronous driver errors and retain failures through cleanup before returning a result. Local PostgreSQL 18.6/pgvector 0.8.7 verification retains the isolated abstract socket using pg's declared stream configuration and a real Node socket; ordinary Hyperdrive URLs keep default transport. Infrastructure is outside the workspace; it adds no runtime dependencies. `pnpm run infra:validate` type-checks the strict Zod schema, runs the infrastructure tests, installs pinned Cloudflare 5.27.0 and Neon 0.1.15 providers into a new temporary directory, runs backend-free OpenTofu formatting/validation, and bundles all five Wrangler configurations with `--dry-run`. Providers come from the mirror that `scripts/ci/toolchain.sh opentofu-providers` fills beside the `tofu` on PATH when it holds every locked version, offline; otherwise directly from the public OpenTofu registry and its public release/signature URLs. Either way `tofu init -lockfile=readonly` refuses any package whose hash the committed lock file lacks, so the mirror cannot substitute a provider. It uses no other mirror, provider cache, user CLI configuration or credentials, and removes its temporary storage. Validation after installation needs no cloud API access. No plan, refresh, apply or deployment is part of validation. `pnpm check` also checks all manifests and scans HEAD, every indexed and non-ignored working repository path for secret-shaped values; it has no fixture or binary-path exemptions.
+Use Node 24.21.0, pnpm 12.9.1, OpenTofu **1.13.1** on PATH and the lockfile-pinned Wrangler **4.158.0**. All five canonical Wrangler configurations enable `nodejs_compat`, required by the runtime's `pg` 8.23.1 driver, and the infrastructure check enforces it. Hyperdrive owns one connection per operation with rollback/close cleanup. The adapter owns asynchronous driver errors and retain failures through cleanup before returning a result. Local PostgreSQL 18.6/pgvector 0.8.7 verification retains the isolated abstract socket using pg's declared stream configuration and a real Node socket; ordinary Hyperdrive URLs keep default transport. Infrastructure is outside the workspace; it adds no runtime dependencies. `pnpm run infra:validate` type-checks the strict Zod schema, runs the infrastructure tests, installs pinned Cloudflare 5.27.0 and Neon 0.1.15 providers into a new temporary directory, runs backend-free OpenTofu formatting/validation, and bundles all five Wrangler configurations with `--dry-run`. Providers come from the mirror that `scripts/ci/toolchain.sh opentofu-providers` fills beside the `tofu` on PATH when it holds every locked version, offline; otherwise directly from the public OpenTofu registry and its public release/signature URLs. Either way `tofu init -lockfile=readonly` refuses any package whose hash the committed lock file lacks, so the mirror cannot substitute a provider. It uses no other mirror, provider cache, user CLI configuration or credentials, and removes its temporary storage. Validation after installation needs no cloud API access. No plan, refresh, apply or deployment is part of validation. `pnpm check` also checks all manifests and scans HEAD, every indexed and non-ignored working repository path for secret-shaped values; it has no fixture or binary-path exemptions.
 
-The exact deployment authority is [`runtimeBindingManifest`](../../apps/runtime/src/cloudflare-entry.ts): three SQLite Durable Objects, seven Workflows, three queue producers/consumers and their distinct physical queue-name variables, plus three dead-letter queue producers (`WORLD_REACTIONS_DLQ`, `COGNITIVE_INDEXING_DLQ`, `EXTERNAL_EFFECTS_DLQ`) through which a consumer sends a refused message to its dead-letter queue on the first attempt; every runtime consumer keeps `max_retries: 30`. Wrangler owns these, the `ARTIFACTS_BUCKET` and `ASSETS_BUCKET` R2 bindings, the `METRICS` Workers Analytics Engine dataset binding (created on first write; the Cloudflare OpenTofu provider has no dataset resource) and cron/Worker observability. OpenTofu owns three queues plus three dead-letter queues, three R2 buckets, Hyperdrive, authenticated AI Gateway with spend/rate limits, Turnstile, an operations service token, DNS/Worker route, public WAF/rate-limit policies, the Neon project/branch/database and the Neon migration role, and generates the passwords of the other database roles. R2 expiration applies only to `ephemeral/`; canonical artifacts and backups are never expired by this rule. PostgreSQL grants, pgvector and the schema baseline stay with the [database workstream](database.md#schema-ownership-and-roles). Database-local roles preserve the existing SQL names `clockgrove_migrator` and `clockgrove_runtime`, plus `clockgrove_support`, `clockgrove_backup`, `clockgrove_auth_verifier`, `clockgrove_management_reader` and `clockgrove_world_reader`; project/branch/database isolation separates environments. Only `clockgrove_migrator` is a Neon API role: Neon makes every role created through its Console, CLI or API a member of `neon_superuser`, which reads and writes all data and which a non-superuser cannot revoke ([Neon roles](https://neon.com/docs/manage/roles)). The deploy's migration connection creates the other six, and the NOLOGIN `clockgrove_mcp_secrets`, with SQL, as [Database roles](#database-roles) describes, then verifies runtime/support/backup isolation before activating Hyperdrive or exposing a Worker. Fresh isolates now compose real verification and durable readers without an initializer. Missing/invalid authentication configuration fails closed; composition does not establish enrollment or activation readiness.
+The exact deployment authority is [`runtimeBindingManifest`](../../apps/runtime/src/cloudflare-entry.ts): three SQLite Durable Objects, seven Workflows, three queue producers/consumers and their distinct physical queue-name variables, plus three dead-letter queue producers (`WORLD_REACTIONS_DLQ`, `COGNITIVE_INDEXING_DLQ`, `EXTERNAL_EFFECTS_DLQ`) through which a consumer sends a refused message to its dead-letter queue on the first attempt; every runtime consumer keeps `max_retries: 30`. Wrangler owns these, the `ARTIFACTS_BUCKET` and `ASSETS_BUCKET` R2 bindings, the `METRICS` Workers Analytics Engine dataset binding (created on first write; the Cloudflare OpenTofu provider has no dataset resource) and cron/Worker observability. OpenTofu owns three queues plus three dead-letter queues, three R2 buckets, Hyperdrive, authenticated AI Gateway with spend/rate limits, Turnstile, an operations service token, DNS/Worker route, public WAF/rate-limit policies, the Neon project/branch/database and the Neon migration role, and generates the passwords of the other database roles. R2 expiration applies only to `ephemeral/`; canonical artifacts and backups are never expired by this rule. PostgreSQL grants, pgvector and the schema baseline stay with the [database workstream](database.md#schema-ownership-and-roles). Database-local roles preserve the existing SQL names `clockgrove_migrator` and `clockgrove_runtime`, plus `clockgrove_support`, `clockgrove_backup`, `clockgrove_management_reader` and `clockgrove_world_reader`; project/branch/database isolation separates environments. Only `clockgrove_migrator` is a Neon API role: Neon makes every role created through its Console, CLI or API a member of `neon_superuser`, which reads and writes all data and which a non-superuser cannot revoke ([Neon roles](https://neon.com/docs/manage/roles)). The deploy's migration connection creates the other five, and the NOLOGIN `clockgrove_mcp_secrets`, with SQL, as [Database roles](#database-roles) describes, then verifies runtime/support/backup isolation before activating Hyperdrive or exposing a Worker. Fresh isolates now compose real verification and durable readers without an initializer. Missing/invalid authentication configuration fails closed; composition does not establish enrollment or activation readiness.
 
 | Environment | Infrastructure operation |
 | --- | --- |
@@ -41,8 +41,7 @@ Secret names and consumers are declared in `infra/environments/<environment>.sec
 | `MIGRATION_DATABASE_URL` | Controlled direct database migration connection. |
 | `SUPPORT_DATABASE_URL` | Read-only support connection. |
 | `BACKUP_DATABASE_URL` | Backup verification connection. |
-| `BETTER_AUTH_SECRET` | Runtime stored-session verification. |
-| `AUTH_DATABASE_URL` | Generated direct PostgreSQL `clockgrove_auth_verifier` connection. |
+| `RUNTIME_SIGNING_SECRET` | Signs the runtime's connection tickets and internal scene join assertions; at least 32 characters. |
 | `MANAGEMENT_DATABASE_URL` | Generated direct PostgreSQL `clockgrove_management_reader` connection. |
 | `WORLD_AUTHORIZATION_DATABASE_URL` | Generated direct PostgreSQL `clockgrove_world_reader` connection. |
 | `MODEL_PROVIDER_API_KEY` | AI Gateway stored provider key; never an ordinary Worker variable. |
@@ -110,7 +109,7 @@ names what the first deploy checks, so a skipped step fails by name instead of h
    for the plan's default, 5 minutes): Free refuses any explicit value, account-wide.
 7. **GitHub environment.** Create the environment (`staging`) with a required reviewer
    ([Staging sign-off](#staging-sign-off)). Add the environment secrets `CLOUDFLARE_API_TOKEN`,
-   `NEON_API_KEY`, `BETTER_AUTH_SECRET` (at least 32 characters, no surrounding white space),
+   `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space),
    `INFRA_STATE_ACCESS_KEY_ID` and `INFRA_STATE_SECRET_ACCESS_KEY`, and the environment variables
    `INFRA_STATE_BUCKET`, `OWNER_SETUP_READY=true` and `ACTIVATION_PREREQUISITES_READY=true`. Set
    the repository variable `REPOSITORY_DEPLOYMENT_ENABLED=true` last: it is the switch that lets
@@ -226,6 +225,32 @@ holders and ages, never state:
 Lock holders are named by user name only: OpenTofu records `user@hostname`, and deploy logs are
 public.
 
+#### A removed database role
+
+A deploy refuses a plan that deletes an owned resource. Removing a restricted database role (issue 669
+removed `clockgrove_auth_verifier`, key `authentication`) leaves its generated password in state, so
+the next deploy's plan would delete it. Before that deploy, the owner forgets the entry once, holding
+the state settings above in the shell, from a copy of `infra/opentofu` with the generated backend:
+`tofu state rm 'random_password.database["authentication"]'`. OpenTofu's `removed` block cannot name
+one instance of a resource, so the repository carries no such block.
+
+PostgreSQL roles belong to the cluster, not the database, so recreating the deployed database leaves
+`clockgrove_auth_verifier` (a LOGIN role with its old password) and the NOLOGIN
+`clockgrove_mcp_auth_writer` in place, and no deploy names them again. The Worker also keeps its
+`AUTH_DATABASE_URL` and `BETTER_AUTH_SECRET` secrets, since `wrangler secret bulk` only adds. The
+owner removes all four once per hosted environment. In the Neon SQL editor, as the project owner,
+on the environment's database:
+
+```sql
+DROP OWNED BY clockgrove_auth_verifier, clockgrove_mcp_auth_writer;
+DROP ROLE IF EXISTS clockgrove_auth_verifier;
+DROP ROLE IF EXISTS clockgrove_mcp_auth_writer;
+```
+
+Then, with the environment's Cloudflare credentials:
+`pnpm exec wrangler secret delete AUTH_DATABASE_URL --config infra/wrangler/<environment>.json` and
+the same for `BETTER_AUTH_SECRET`.
+
 #### Lost state
 
 Most owned resources have unique names, so a create with lost state fails on the existing name.
@@ -328,7 +353,7 @@ one transaction (phase "reviewed database-role grants"). The SQL:
 1. refuses, by name, a restricted role that already exists but is a member of any role (a Neon API
    role is a member of `neon_superuser`) or that `clockgrove_migrator` does not administer;
 2. creates each missing role among `clockgrove_runtime`, `clockgrove_support`, `clockgrove_backup`,
-   `clockgrove_auth_verifier`, `clockgrove_management_reader`, `clockgrove_world_reader` and
+   `clockgrove_management_reader`, `clockgrove_world_reader` and
    `clockgrove_mcp_secrets`, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT, NOREPLICATION and
    NOBYPASSRLS. On PostgreSQL 16 and later the creating role administers the roles it creates, so
    every later deploy can alter them;
@@ -385,9 +410,9 @@ refused at plan review anyway.
 ### Deploy phases
 
 Before provisioning, the deploy requires `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`,
-`BETTER_AUTH_SECRET` and the two `INFRA_STATE_*` secrets, each declared in the environment's
+`RUNTIME_SIGNING_SECRET` and the two `INFRA_STATE_*` secrets, each declared in the environment's
 `*.secrets.json`, the reviewed routing metadata and the two readiness variables. It checks
-`BETTER_AUTH_SECRET` (at least 32 characters, no surrounding whitespace) and that the Cloudflare
+`RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding whitespace) and that the Cloudflare
 account has a workers.dev subdomain: Wrangler publishes a Worker that defines Workflows only on an
 account with one, even with workers.dev routing off, and in CI refuses rather than register it.
 The owner registers it once at `https://dash.cloudflare.com/<account ID>/workers/onboarding`. The
@@ -396,17 +421,17 @@ first-level names only, so a deeper host such as `staging.runtime.<zone>` needs 
 Certificate Manager (Total TLS or an advanced certificate) or a first-level name. It then refuses a
 held state lock and state that lost a duplicable resource, as [OpenTofu state](#opentofu-state)
 describes. The catalog
-above remains canonical. `DATABASE_URL`, `MIGRATION_DATABASE_URL`, `AUTH_DATABASE_URL`,
+above remains canonical. `DATABASE_URL`, `MIGRATION_DATABASE_URL`,
 `MANAGEMENT_DATABASE_URL` and `WORLD_AUTHORIZATION_DATABASE_URL` are generated after OpenTofu
 provisions the owned Neon project/branch/database and migration role; they are never prerequisites
 for first provisioning. Their host, database and role come from the sensitive owned output
 `database_credentials`, with the migration role's Neon-generated password and the OpenTofu-generated
 (`random_password`) passwords of the others; they
 remain in memory and state, and go only to Hyperdrive, the controlled migration connection and the
-named runtime verification/reader secret bindings. Authentication uses verified TLS
+named runtime reader secret bindings. Authentication reads use verified TLS
 (`sslmode=verify-full`) direct PostgreSQL transport on the existing owned Neon database; no
-additional Hyperdrive, provider, destination or compute budget is introduced. `AUTH_ORIGIN` is the
-explicit HTTPS runtime origin and `PROVIDER_ENVIRONMENT` is the canonical manifest environment in
+additional Hyperdrive, provider, destination or compute budget is introduced. `RUNTIME_ORIGIN` is the
+explicit HTTPS runtime origin (`https://` + `domains.runtime`) and `PROVIDER_ENVIRONMENT` is the canonical manifest environment in
 all five Wrangler configurations. Local/CI declare no required secrets and remain refusing until
 explicitly composed. Support, backup, model, Turnstile, Access and observability consumers remain
 pending unless explicitly composed; declarations alone do not release them.

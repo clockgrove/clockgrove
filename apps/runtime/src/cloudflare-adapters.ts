@@ -580,7 +580,7 @@ export class SpaceDO extends OwnerAdapter {
     let known: { tenantId: string; worldId: string } | undefined;
     try {
       const claims = await verifySceneJoin(
-        this.environment.BETTER_AUTH_SECRET ?? "",
+        this.environment.RUNTIME_SIGNING_SECRET ?? "",
         request.headers.get(SCENE_JOIN_HEADER) ?? "",
       );
       const { privacyClass: _privacyClass, interest: _interest, ...scope } = claims.audience;

@@ -35,7 +35,6 @@
         "runtime": "clockgrove_runtime",
         "support": "clockgrove_support",
         "backup": "clockgrove_backup",
-        "authentication": "clockgrove_auth_verifier",
         "management": "clockgrove_management_reader",
         "worldAuthorization": "clockgrove_world_reader"
       },
@@ -68,9 +67,7 @@
     "background": "background-standard"
   },
   "authentication": {
-    "origin": "https://staging.clockgrove.dev",
     "providerEnvironment": "staging",
-    "transport": "direct-postgresql",
     "trustedIssuers": [],
     "clientOrigins": []
   }

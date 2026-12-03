@@ -31,10 +31,10 @@ export async function canonicalSnapshot(tools, environment) {
   return JSON.stringify(rows);
 }
 
-// Native recovery compares authentication and Management authority as well as world history.
+// Native recovery compares Management authority as well as world history.
 // Keep the delivered portable/restore receipt's comparison format unchanged.
 export async function completeAuthoritySnapshot(tools, environment) {
-  const schemas = ["clockgrove", "clockgrove_auth", "clockgrove_management"];
+  const schemas = ["clockgrove", "clockgrove_management"];
   const rows = [];
   for (const schema of schemas) {
     const tables = (

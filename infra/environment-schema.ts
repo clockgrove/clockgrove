@@ -42,7 +42,6 @@ export const environmentSchema = z
           runtime: z.literal("clockgrove_runtime"),
           support: z.literal("clockgrove_support"),
           backup: z.literal("clockgrove_backup"),
-          authentication: z.literal("clockgrove_auth_verifier"),
           management: z.literal("clockgrove_management_reader"),
           worldAuthorization: z.literal("clockgrove_world_reader"),
         }),
@@ -50,9 +49,7 @@ export const environmentSchema = z
       }),
     }),
     authentication: z.strictObject({
-      origin: safe.pipe(z.url({ protocol: /^https$/ })),
       providerEnvironment: z.enum(environments),
-      transport: z.literal("direct-postgresql"),
       /** The token issuers the world trusts (issue 669); a shared key's value is a secret. */
       trustedIssuers: z.array(
         z.strictObject({
@@ -106,11 +103,8 @@ export const environmentSchema = z
     }),
   })
   .superRefine((manifest, context) => {
-    if (
-      manifest.authentication.providerEnvironment !== manifest.environment ||
-      manifest.authentication.origin !== `https://${manifest.domains.runtime}`
-    )
-      context.addIssue({ code: "custom", message: "authentication origin/environment mismatch" });
+    if (manifest.authentication.providerEnvironment !== manifest.environment)
+      context.addIssue({ code: "custom", message: "authentication environment mismatch" });
     const names = Object.values(manifest.resources.queues).flatMap((queue) => [
       queue.name,
       queue.deadLetter,
@@ -151,8 +145,7 @@ export const secretSchema = z.strictObject({
           "MIGRATION_DATABASE_URL",
           "SUPPORT_DATABASE_URL",
           "BACKUP_DATABASE_URL",
-          "BETTER_AUTH_SECRET",
-          "AUTH_DATABASE_URL",
+          "RUNTIME_SIGNING_SECRET",
           "MANAGEMENT_DATABASE_URL",
           "WORLD_AUTHORIZATION_DATABASE_URL",
           "MODEL_PROVIDER_API_KEY",
@@ -169,8 +162,7 @@ export const secretSchema = z.strictObject({
           "database/migrations",
           "database/support",
           "database/backup-verification",
-          "runtime/authentication",
-          "runtime/session-verification",
+          "runtime/signing",
           "runtime/management-readers",
           "runtime/world-authorization",
           "ai-gateway/provider",

@@ -82,7 +82,7 @@ With no issuer configured, or any entry invalid, the world trusts nobody and ref
 
 **Pass a token.** HTTP requests send `Authorization: Bearer <token>`. Browsers cannot set headers on a WebSocket, so for the scene stream (`GET /v1/projection`) a client first sends its token to `POST /v1/connection-tickets` with the scope (`tenantId`, `worldId`, `timelineId`, `spaceId`) as the body. Under `runtime:world-observe` in that scope it answers 200 `{ "ticket", "expiresAt", "expiresInMs" }` (`cache-control: no-store`): a ticket for that scope alone, lasting 30 s and never past the token's expiry. The client opens the stream with the subprotocols `clockgrove.scene.v1` and `clockgrove.ticket.<ticket>`. Native clients use the same path. Tickets are signed, not stored.
 
-**Client origins.** A browser client may be served from any origin the deployment names in `CLIENT_ORIGINS`, a JSON list of exact origins (`https://play.game.example`); hosted environments declare it as `authentication.clientOrigins` (each an https origin, or http on localhost), which deploy writes to the Worker; a local world started by `pnpm dev:world` takes them as `--client-origin <origin>`, once per origin. The runtime answers those origins' CORS preflights (methods `GET, POST, OPTIONS`; headers `authorization, content-type, x-correlation-id` and MCP's `mcp-protocol-version`, `mcp-session-id` and `last-event-id`; cached 600 s) and lets their pages read its answers. It never allows credentials: tokens travel in headers, and no route a configured origin may call reads a cookie. A request with no Origin (a native client such as a Godot game) or from another origin is answered on its token alone, without CORS headers. The world MCP endpoint admits a browser at `/mcp` only from its own origin or a configured one, as MCP's Origin check requires; its OAuth routes under `/api/auth` still read Better Auth's cookie session until Better Auth is removed, so they admit only the runtime's own origin.
+**Client origins.** A browser client may be served from any origin the deployment names in `CLIENT_ORIGINS`, a JSON list of exact origins (`https://play.game.example`); hosted environments declare it as `authentication.clientOrigins` (each an https origin, or http on localhost), which deploy writes to the Worker; a local world started by `pnpm dev:world` takes them as `--client-origin <origin>`, once per origin. The runtime answers those origins' CORS preflights (methods `GET, POST, OPTIONS`; headers `authorization, content-type, x-correlation-id` and MCP's `mcp-protocol-version`, `mcp-session-id` and `last-event-id`; cached 600 s) and lets their pages read its answers. It never allows credentials: tokens travel in headers, and no route a configured origin may call reads a cookie. A request with no Origin (a native client such as a Godot game) or from another origin is answered on its token alone, without CORS headers. The world MCP endpoint admits a browser only from its own origin or a configured one, as MCP's Origin check requires.
 
 **Refusals.** A refused token answers 401 `{ "error": "authentication_refused", "reason": ... }` with one of `malformed-token`, `unsigned-token`, `unknown-issuer`, `invalid-signature`, `wrong-audience`, `token-expired`, `token-not-yet-valid`, `unmapped-identity` or `issuer-unavailable`; the scene stream refuses a missing, foreign-scope or invalid ticket as `invalid-ticket`, a lapsed one as `ticket-expired`, and one whose identity link was revoked after it was issued as `unmapped-identity`. The token and the ticket are never logged, stored or echoed.
 
@@ -1419,7 +1419,7 @@ exclude PostgreSQL journeys. The root-pinned Wrangler bundles the production ent
 the Miniflare and workerd it resolves from the lockfile, with `nodejs_compat`.
 The host Vitest alias is never passed to Wrangler. The test-only inspection entry delegates
 ordinary no-op requests directly to the production Worker; inspection authenticates through the
-same default stored-session and least-privilege authority readers before initializing the three
+same default trusted-issuer and least-privilege authority readers before initializing the three
 production owner classes. Controlled disposable rows prove reader behavior, not enrollment.
 
 The journey initializes all three native owners, commits one ordinary no-op, closes workerd,
@@ -1429,13 +1429,13 @@ before creating a replacement runtime. Read-only initialization rehydrates all t
 A separate stopped-runtime fault edits only those native KV values to stale placement, epochs,
 fidelity and projection metadata, then proves reconciliation. Runtime incarnation UUIDs change;
 canonical opaque route identities, partition placement and the Wave 0 shared epoch fence remain.
-Stale routing/authority requests and invalid stored sessions refuse without canonical mutation. A
+Stale routing/authority requests and invalid tokens refuse without canonical mutation. A
 request for a non-ready world of the tenant is an authorization refusal: it records exactly one
 rejected receipt and deny decision and changes no other row, and its exact retry returns the stored
 403 after the world is ready again. Exact command retries retain the original response, correlation identity and
 one receipt/event/dispatch intent. A dispatch intent does not prove a successful Queue effect.
 
-Complete comparisons include every row in `clockgrove`, `clockgrove_auth` and
+Complete comparisons include every row in `clockgrove` and
 `clockgrove_management`, ordered by table and exact PostgreSQL JSONB row representation. Only
 comparison hashes enter retained evidence. The parent owns PostgreSQL, bridge and storage;
 a separate bounded Vitest child owns Miniflare/workerd. After seventy seconds, or cancellation,
@@ -2298,123 +2298,76 @@ Do not reset an uncertain attempt, replace its identity manually or redeliver it
 ## First-party world MCP connection
 
 The first-party `/mcp` endpoint uses the member's existing world authority. It is
-separate from the outbound remote installation procedure above. Both OAuth PKCE
-and member API tokens are supported; Talk stays on the ordinary session path.
+separate from the outbound remote installation procedure above. It authenticates by a
+token from one of the world's trusted issuers, like every other request (see
+[Trusted issuers](#trusted-token-issuers) above); the engine issues no MCP credential and
+shows no consent screen. Talk stays on the ordinary session path.
 
 ### Configure the service
 
-1. Retain the existing read-only `AUTH_DATABASE_URL`, Management/world readers,
-   `HYPERDRIVE`, `AUTH_ORIGIN` and `BETTER_AUTH_SECRET` configuration. Apply all
-   migrations, including 0063. `AUTH_ORIGIN` is the HTTPS origin serving the browser
-   and runtime API. Route `/mcp`, `/api/auth/oauth2/*`, `/api/auth/api-key/*` and OAuth
-   discovery paths to the runtime; route `/sign-in`, `/mcp/consent` and `/mcp/tokens`
-   to the web application. Do not forward the MCP URL to an outbound installation.
-2. Explicitly activate the existing least-privilege `clockgrove_mcp_auth_writer`
-   role through an authorized PostgreSQL administrator. It starts as `NOLOGIN`.
-   In an interactive `psql` session, run `ALTER ROLE clockgrove_mcp_auth_writer LOGIN;`
-   and then `\password clockgrove_mcp_auth_writer` to set its password through the
-   secure prompt. Do not place a password in command arguments, a SQL file or logs.
-   Ordinary provisioning deliberately normalizes this optional role back to
-   `NOLOGIN`; reactivate it explicitly when enabling the service after provisioning.
-3. Set the optional secret binding `MCP_AUTH_DATABASE_URL` to that writer's
-   connection on the **same PostgreSQL database** as the existing auth verifier and
-   canonical readers. Non-local direct connections require `sslmode=verify-full`.
-   Never substitute the runtime, migrator or existing read-only verifier connection.
-   No configuration adds a member, identity link, world persona or grant.
-   Missing/invalid MCP configuration leaves its routes unavailable and does not
-   change ordinary web authentication.
+1. Configure the world's trusted issuers (`TRUSTED_ISSUERS`) and identity links as for
+   any client. An MCP client's token must carry an audience the issuer is trusted for.
+2. Deploy sets `RUNTIME_ORIGIN` to `https://<domains.runtime>`; the MCP resource is
+   `RUNTIME_ORIGIN` + `/mcp`. Without it, `/mcp` answers 503 `mcp_unavailable`. A local
+   world binds none, so its `/mcp` answers 503; `pnpm dev:world` relays no MCP. Route `/mcp` and `/.well-known/oauth-protected-resource[/mcp]`
+   to the runtime. Do not forward the MCP URL to an outbound installation.
 
-The optional binding is supplied explicitly by the local/deployment operator;
-this change does not create or deploy a credential. The existing linked member
+No configuration adds a member, identity link, world persona or grant. The linked member
 must already hold each observe, inspect, command, clock or operator grant needed.
 
-### Connect with OAuth
+### Connect
 
 Point a current stateless MCP client at `https://YOUR_ORIGIN/mcp`. An unauthenticated
 request returns a Bearer challenge naming
-`https://YOUR_ORIGIN/.well-known/oauth-protected-resource/mcp`. That document
-advertises `https://YOUR_ORIGIN/api/auth` as authorization server; RFC 8414 metadata
-is available at `/.well-known/oauth-authorization-server/api/auth` and the root alias.
-
-The client registers its public redirect URI through the advertised registration
-endpoint, requests `clockgrove:mcp`, uses authorization code with PKCE S256 and
-sets `resource` to the exact MCP URL. HTTPS redirect URIs and exact HTTP loopback
-callbacks are supported. Registration is bounded and creates no world authority.
-Sign in using an existing member browser session, or enter an existing member
-session credential at the local sign-in handoff. This is the repository's existing
-session flow; it does not enroll an account or create a password login. On consent,
-check the displayed client identifier and requested scope, then choose Allow or Deny.
-The client exchanges the code and sends the resulting opaque bearer on every MCP
-request. OAuth access expires after one hour. Consent can be revoked on `/mcp/tokens`;
-revoking the token or its authorizing web session also stops it on the next request.
-
-### Connect with a member token
-
-Open `https://YOUR_ORIGIN/mcp/tokens`, authorize with the existing member session,
-enter a token name and select Create token. Copy the newly displayed value directly
-into the MCP client's secret/header configuration and then hide it. It is shown once,
-stored hashed by the server, and never put in browser persistent storage. Tokens
-expire after thirty days. The same screen lists tokens and revokes them immediately.
-Do not put a token into a URL, tool argument, connection transcript or committed file.
-
-A client supporting explicit bearer authentication sends
-`Authorization: Bearer <member-token>` on every exchange to `/mcp`. For a programmatic
-client using the repository's current SDK, the equivalent setup is:
+`https://YOUR_ORIGIN/.well-known/oauth-protected-resource/mcp`. That document lists the
+world's trusted OIDC issuers as `authorization_servers`; a client that runs OAuth signs in
+there (the issuer's own sign-in and consent, outside the engine) and sends the resulting
+access token. A client supporting explicit bearer authentication sends
+`Authorization: Bearer <token>` on every exchange, where the token comes from the game's
+or the world's identity provider. Tokens are short-lived; the client fetches a fresh one
+when it expires. Do not put a token into a URL, tool argument, connection transcript or
+committed file. For a programmatic client using the repository's current SDK:
 
 ```ts
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 const client = new Client({ name: "owner-client", version: "1.0.0" });
 await client.connect(new StreamableHTTPClientTransport(new URL(resourceURL), {
-  authProvider: { token: async () => memberToken },
+  authProvider: { token: async () => game.token() },
 }));
 const tools = await client.listTools();
 await client.callTool({ name: "world_directory", arguments: { version: 1 } });
 await client.close();
 ```
 
-`resourceURL` and `memberToken` above come from the operator's configuration and
-secret store; the example deliberately prints neither credential nor private results.
 A current client negotiates the SDK's stateless protocol (`2026-07-28`); a 2025-era
 client (`2025-11-25`) is served statelessly too, with no session id, so it must not rely
 on a retained session, the GET stream or server-to-client requests. Tool calls need strict application envelopes, and `command_submit`
 uses the canonical typed command envelope documented in
-[world commands](../protocols/runtime-world-commands.md). Why shows the credential-derived
-MCP channel; inspector grants still govern command and run receipts.
+[world commands](../protocols/runtime-world-commands.md). Why shows the MCP channel,
+named by the verifying issuer; inspector grants still govern command and run receipts.
 
-### Limits and credential administration
+### Limits and revocation
 
 Principal-wide limits are 60 MCP exchanges and 240 input-work units per database UTC
-minute, across credentials/connections/worlds. A request reserves one unit plus one
+minute, across tokens/connections/worlds. A request reserves one unit plus one
 per started 4 KiB; raw requests cap at 128 KiB, arguments at 64 KiB. These engineering
 bounds cover request work. The exposed physical/control commands invoke no model;
 there is no Talk or newly billable remote operation. Future billable tools require
 separate worst-case monetary reservation before dispatch.
 
-Credential issuance additionally serializes successful inserts and caps them at
-240 rows per database minute. Live storage caps are 16 member keys and 64 OAuth
-access tokens/consents per auth subject, with installation ceilings and a 1,024-client
-registration cap. See the [credential retention inventory](../protocols/mcp.md#credential-record-retention)
-for every table and its lifecycle. Expired/revoked rows and registrations/consents
-older than thirty days become eligible for retirement on the next successful issuance.
-No cleanup runs on the authentication read path; native expiry/revocation checks
-remain authoritative even without cleanup traffic.
-
-For immediate housekeeping, run
-`SELECT clockgrove_auth.retire_mcp_credentials();` through an authorized admin or
-MCP auth writer connection. Members revoke their keys or consents through the web
-controls; administrators may delete a compromised OAuth client in provider storage
-which cascades its credentials. To disable new MCP exchanges entirely, remove the
-optional writer binding and disable the writer login. Already accepted commands
-retain their ordinary committed receipts; revocation does not undo history.
+The engine stores no MCP credential. To stop a member's access, revoke the principal,
+membership or identity link, which refuses the next exchange, or stop the issuer from
+issuing tokens; a token already issued stops at its expiry. To disable `/mcp` entirely,
+remove `RUNTIME_ORIGIN`. Already accepted commands retain their ordinary committed
+receipts; revocation does not undo history.
 
 ### Local proof
 
-The focused `world-mcp-public.postgres.test.ts` drives issued OAuth/member credentials
-through the production Worker and native owners with PostgreSQL and a real SDK
-client. It includes foreign-scope/private-data attacks, current grants, trusted
-persona/channel/root attribution, Why and revocation. The existing browser MCP
-journey covers the token controls against that runtime storage. These are fixture-only
-local proofs; hosted deployment and published-head quality remain separate evidence.
+The focused `world-mcp-public.postgres.test.ts` drives test-issuer tokens through the
+production Worker and native owners with PostgreSQL and a real SDK client. It includes
+foreign-scope/private-data attacks, current grants, trusted persona/channel/root
+attribution, Why and revocation. These are fixture-only local proofs; hosted deployment
+and published-head quality remain separate evidence.
 
 ### Human effect controls (issue 166, part 5)
 

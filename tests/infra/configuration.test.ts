@@ -60,9 +60,9 @@ describe("infrastructure validator", () => {
     expect(() =>
       environmentSchema.parse({
         ...base,
-        authentication: { ...base.authentication, origin: "http://runtime.example.org" },
+        authentication: { ...base.authentication, providerEnvironment: "production" },
       }),
-    ).toThrow();
+    ).toThrow(/authentication environment mismatch/u);
     const issuer = { kind: "oidc", issuer: "https://idp.example.test", audience: "world" };
     expect(() =>
       environmentSchema.parse({
@@ -102,6 +102,9 @@ describe("infrastructure validator", () => {
     for (const change of [
       (config: typeof original) => {
         config.vars.PROVIDER_ENVIRONMENT = "production";
+      },
+      (config: typeof original) => {
+        config.vars.RUNTIME_ORIGIN = "https://production.runtime.example.org";
       },
       (config: typeof original) => {
         config.durable_objects.bindings[0].class_name = "Wrong";
@@ -336,7 +339,7 @@ describe("restricted database roles", () => {
     const passwords = restrictedRolePasswords(credentials(config), config);
     expect(Object.keys(passwords)).toEqual(restrictedRoleKeys);
     const input = await deploymentRolesInput(passwords);
-    expect(input.split("\n").slice(0, 6)).toEqual(
+    expect(input.split("\n").slice(0, restrictedRoleKeys.length)).toEqual(
       restrictedRoleKeys.map((key) => `\\set password_${key} '${passwords[key]}'`),
     );
     expect(input).toContain("\\bind 'clockgrove_world_reader' :password_worldAuthorization \\g");

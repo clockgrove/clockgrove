@@ -132,7 +132,7 @@
     "WORLD_REACTIONS_QUEUE_NAME": "rw-local-world-reactions",
     "COGNITIVE_INDEXING_QUEUE_NAME": "rw-local-cognitive-indexing",
     "EXTERNAL_EFFECTS_QUEUE_NAME": "rw-local-external-effects",
-    "AUTH_ORIGIN": "https://local.runtime.example.org",
+    "RUNTIME_ORIGIN": "https://local.runtime.example.org",
     "PROVIDER_ENVIRONMENT": "local",
     "TRUSTED_ISSUERS": "[]",
     "CLIENT_ORIGINS": "[]"

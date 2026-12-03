@@ -482,7 +482,7 @@ it("native recovery expects the runtime tools the lockfile installs, not an earl
     surface: "native-local",
     lockfileDigest: hash,
     bundleDigest: hash,
-    schemas: ["clockgrove", "clockgrove_auth", "clockgrove_management"],
+    schemas: ["clockgrove", "clockgrove_management"],
     tools: { ...tools, postgres: "postgres (PostgreSQL) 18.6", pgvector: "0.8.7" },
     storageLoss: {
       persistedOwners: ["world", "space", "actor-agent"],
@@ -490,7 +490,7 @@ it("native recovery expects the runtime tools the lockfile installs, not an earl
       removedFiles: 3,
       absentBeforeRestart: true,
     },
-    comparison: "exact-all-world-auth-management-rows",
+    comparison: "exact-all-world-management-rows",
     beforeDigest: hash,
     afterDigest: hash,
     canonicalPreserved: true,

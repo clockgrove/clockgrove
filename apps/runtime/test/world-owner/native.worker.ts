@@ -1325,7 +1325,7 @@ export default {
         return Response.json(await space.sceneAttachmentsTest());
       const fault = url.searchParams.get("fault");
       const assertion = await signSceneJoin(
-        env.BETTER_AUTH_SECRET ?? "",
+        env.RUNTIME_SIGNING_SECRET ?? "",
         {
           principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
           audience: { ...scope, privacyClass: "public_scene", interest: NO_SCENE_INTEREST },

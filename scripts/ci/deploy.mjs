@@ -43,7 +43,7 @@ const { Client } = require("pg");
 const consumedSecrets = [
   "CLOUDFLARE_API_TOKEN",
   "NEON_API_KEY",
-  "BETTER_AUTH_SECRET",
+  "RUNTIME_SIGNING_SECRET",
   ...stateSecrets,
 ];
 const required = (name) => {
@@ -512,9 +512,9 @@ async function runDeployment() {
     // Facts that would otherwise stop the deploy only after provisioning and migrations, checked
     // while nothing has changed.
     assert(
-      env.BETTER_AUTH_SECRET.length >= 32 &&
-        env.BETTER_AUTH_SECRET.trim() === env.BETTER_AUTH_SECRET,
-      "invalid BETTER_AUTH_SECRET",
+      env.RUNTIME_SIGNING_SECRET.length >= 32 &&
+        env.RUNTIME_SIGNING_SECRET.trim() === env.RUNTIME_SIGNING_SECRET,
+      "invalid RUNTIME_SIGNING_SECRET",
     );
     const wrangler = JSON.parse(
       await readFile(path.join(root, `infra/wrangler/${target}.json`), "utf8"),
@@ -644,7 +644,6 @@ async function runDeployment() {
       }
       // Authenticate each generated connection independently before protected publication.
       for (const [name, role] of [
-        ["AUTH_DATABASE_URL", "clockgrove_auth_verifier"],
         ["MANAGEMENT_DATABASE_URL", "clockgrove_management_reader"],
         ["WORLD_AUTHORIZATION_DATABASE_URL", "clockgrove_world_reader"],
       ]) {
@@ -675,23 +674,13 @@ async function runDeployment() {
       );
       wrangler.main = path.join(evidenceDirectory, "build/worker/cloudflare-entry.js");
       wrangler.hyperdrive = [{ binding: "HYPERDRIVE", id: hyperdrive }];
-      wrangler.vars.AUTH_ORIGIN = config.authentication.origin;
+      wrangler.vars.RUNTIME_ORIGIN = `https://${config.domains.runtime}`;
       wrangler.vars.PROVIDER_ENVIRONMENT = config.authentication.providerEnvironment;
       wrangler.vars.TRUSTED_ISSUERS = JSON.stringify(config.authentication.trustedIssuers);
       wrangler.vars.CLIENT_ORIGINS = JSON.stringify(config.authentication.clientOrigins);
       const issuerKeys = trustedIssuerKeys(
         config.authentication.trustedIssuers,
         env.TRUSTED_ISSUER_KEYS,
-      );
-      assert.equal(
-        config.authentication.transport,
-        "direct-postgresql",
-        "unsupported authentication transport",
-      );
-      assert.equal(
-        config.authentication.origin,
-        `https://${config.domains.runtime}`,
-        "authentication origin mismatch",
       );
       assert.equal(
         config.authentication.providerEnvironment,
@@ -713,8 +702,7 @@ async function runDeployment() {
         ["secret", "bulk", "--config", wranglerFile],
         {
           input: JSON.stringify({
-            BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
-            AUTH_DATABASE_URL: connections.AUTH_DATABASE_URL,
+            RUNTIME_SIGNING_SECRET: env.RUNTIME_SIGNING_SECRET,
             MANAGEMENT_DATABASE_URL: connections.MANAGEMENT_DATABASE_URL,
             WORLD_AUTHORIZATION_DATABASE_URL: connections.WORLD_AUTHORIZATION_DATABASE_URL,
             // Only a world trusting a game backend's shared key has one.

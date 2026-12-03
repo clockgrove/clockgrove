@@ -124,7 +124,7 @@
     "WORLD_REACTIONS_QUEUE_NAME": "rw-ci-world-reactions",
     "COGNITIVE_INDEXING_QUEUE_NAME": "rw-ci-cognitive-indexing",
     "EXTERNAL_EFFECTS_QUEUE_NAME": "rw-ci-external-effects",
-    "AUTH_ORIGIN": "https://ci.runtime.example.org",
+    "RUNTIME_ORIGIN": "https://ci.runtime.example.org",
     "PROVIDER_ENVIRONMENT": "ci",
     "TRUSTED_ISSUERS": "[]",
     "CLIENT_ORIGINS": "[]"
