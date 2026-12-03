@@ -554,6 +554,8 @@ function authorize(context: TrustedExecutionContext, request: ForkRequest): Fork
     tenantId: context.tenantId,
     principalId: context.principalId,
     privacyCeiling: context.privacyCeiling,
+    callerKind: context.callerKind,
+    authentication: context.authentication,
   };
   return {
     request,

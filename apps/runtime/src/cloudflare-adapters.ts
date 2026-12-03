@@ -457,7 +457,11 @@ export class SpaceDO extends OwnerAdapter {
       !authority.privacyCeiling.allowedCategories.includes("public_scene")
     )
       throw new AuthorizationRefusedError("scene audience refused");
-    const facts = sceneAuthorityFacts(authority.grants, authority.privacyCeiling);
+    const facts = sceneAuthorityFacts(
+      authority.grants,
+      authority.privacyCeiling,
+      attachment.talkRefused === true,
+    );
     const context = constructTrustedExecutionContext({
       version: 1,
       ...scope,
@@ -469,9 +473,10 @@ export class SpaceDO extends OwnerAdapter {
       privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
       correlationId: crypto.randomUUID(),
       requestId: crypto.randomUUID(),
-      callerKind: "system",
+      // The joining Caller's, signed into the join; a connection from before has none to carry.
+      callerKind: attachment.callerKind ?? "system",
       facts: {},
-      authentication: { method: "system" },
+      authentication: attachment.authentication ?? { method: "system" },
       codeVersion: authentication.codeVersion,
       protocolVersion: 1,
     });
@@ -604,9 +609,9 @@ export class SpaceDO extends OwnerAdapter {
             privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
             correlationId: crypto.randomUUID(),
             requestId: crypto.randomUUID(),
-            callerKind: "system",
+            callerKind: claims.callerKind,
             facts: {},
-            authentication: { method: "system" },
+            authentication: claims.authentication,
             codeVersion: "scene-join",
             protocolVersion: 1,
           });
@@ -651,6 +656,9 @@ export class SpaceDO extends OwnerAdapter {
             audience: claims.audience,
             acknowledgedRevision: null,
             connectionVersion: 1,
+            callerKind: claims.callerKind,
+            authentication: claims.authentication,
+            ...(claims.talkRefused === undefined ? {} : { talkRefused: true }),
           });
           this.state.acceptWebSocket(pair[1]);
           this.sceneDelivery.admitted(pair[1], claims.authorityEpoch);

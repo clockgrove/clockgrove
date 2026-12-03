@@ -14,7 +14,10 @@ import { SignJWT } from "jose";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LOCAL_TEST_PRINCIPALS } from "../local/test-auth.js";
 import { createTestIssuer, type TestIssuer } from "../local/test-issuer.js";
-import entry from "../src/cloudflare-entry.js";
+import entry, {
+  injectRuntimeComposition,
+  type RuntimeCompositionFunction,
+} from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
 import { composeTrustedIssuers, oidcIssuer, oidcIssuers } from "../src/trusted-issuers.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "../src/worker.js";
@@ -343,12 +346,26 @@ describe("trusted issuers", () => {
       rule: "adults-only-free-text-chat",
       claim: "ageVerified",
     };
+    const talk = { sessionId: "session-1", messageId: "talk-1", text: "Hello again." };
     for (const token of [
       await issuer.mint("player"),
       await issuer.mint("player", { claims: { age_verified: "yes" } }),
     ]) {
-      expect(await send("/v1/runtime/conversations/list", token)).toEqual([403, missing]);
       expect(await send("/v1/runtime/say", token, say)).toEqual([403, missing]);
+      expect(await send("/v1/runtime/talk", token, talk)).toEqual([403, missing]);
+      expect(
+        await send("/v1/runtime/conversations/create", token, { actorId: "fixture.keeper" }),
+      ).toEqual([403, missing]);
+      // A player's own sessions stay theirs to read, cancel and delete: those send no free text.
+      for (const [path, fields] of [
+        ["/v1/runtime/conversations/list", {}],
+        ["/v1/runtime/conversations/delete", { sessionId: "session-1" }],
+        ["/v1/runtime/turns/cancel", { sessionId: "session-1", messageId: "talk-1" }],
+      ] as const)
+        expect(await send(path, token, fields)).toEqual([
+          503,
+          { error: "conversation_unavailable" },
+        ]);
     }
     // A world asking for a rule it cannot apply refuses what a rule could cover.
     const unknownRule = runtime(issuer, { safetyRules: "invalid" }).worker;
@@ -361,6 +378,64 @@ describe("trusted issuers", () => {
       status: 401,
       body: { error: "authentication_refused", reason: "unknown-issuer" },
     });
+  });
+
+  it("the deployment's SAFETY_RULES setting decides the free-text gate", async () => {
+    const issuer = await createTestIssuer();
+    const links = new Map([[JSON.stringify([issuer.issuer, "player"]), identity]]);
+    // The fixture's membership readers; the entry composes its own issuers from TRUSTED_ISSUERS
+    // (the fixture's provider is replaced) and its rules from SAFETY_RULES.
+    const { authenticator } = runtime(issuer).fixture;
+    const dependencies = (authenticator as unknown as { dependencies: object }).dependencies;
+    injectRuntimeComposition(
+      () =>
+        ({
+          authentication: dependencies,
+          identityLinks: async (iss: string, subject: string) =>
+            links.get(JSON.stringify([iss, subject])),
+          journal: {},
+          canonical: {},
+        }) as unknown as ReturnType<RuntimeCompositionFunction>,
+    );
+    try {
+      const say = async (setting: string | undefined, token: string) => {
+        const response = await entry.fetch(
+          new Request("http://runtime.test/v1/runtime/say", {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+            body: JSON.stringify({
+              version: 1,
+              ...SCOPE,
+              actorId: "fixture.keeper",
+              messageId: "say-1",
+              text: "Hello, Keeper.",
+            }),
+          }),
+          {
+            TRUSTED_ISSUERS: JSON.stringify([
+              { ...issuer.setting, claims: { ageVerified: "age_verified" } },
+            ]),
+            PROVIDER_ENVIRONMENT: "ci",
+            ...(setting === undefined ? {} : { SAFETY_RULES: setting }),
+          } as never,
+        );
+        return [response.status, await response.json()];
+      };
+      const player = await issuer.mint("player");
+      expect(await say('["adults-only-free-text-chat"]', player)).toEqual([
+        403,
+        { error: "safety_claim_missing", rule: "adults-only-free-text-chat", claim: "ageVerified" },
+      ]);
+      // An unknown or repeated rule, or a setting that is no list, is no rule the world can apply.
+      for (const setting of [
+        '["adults-only-chat"]',
+        '["adults-only-free-text-chat","adults-only-free-text-chat"]',
+        "adults-only-free-text-chat",
+      ])
+        expect(await say(setting, player)).toEqual([503, { error: "safety_rules_invalid" }]);
+    } finally {
+      injectRuntimeComposition(undefined);
+    }
   });
 
   it("a game backend's shared-key token is accepted", async () => {

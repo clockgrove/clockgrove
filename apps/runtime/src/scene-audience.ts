@@ -25,6 +25,8 @@ export interface SceneAuthorityFacts {
   readonly inspect: boolean;
   /** `runtime:world-command`, which enables the Influence actions of interaction cards. */
   readonly command: boolean;
+  /** An enabled free-text safety rule refuses this caller's Talk; the card then offers none. */
+  readonly talkRefused?: true;
 }
 
 /** Categories a scene audience can carry; credentials and operator evidence never enter one. */
@@ -38,8 +40,10 @@ const SCENE_AUDIENCE_CATEGORIES: ReadonlySet<PrivacyCategory> = new Set([
 export function sceneAuthorityFacts(
   grants: readonly string[],
   ceiling: PrivacyCeiling,
+  talkRefused = false,
 ): SceneAuthorityFacts {
   return {
+    ...(talkRefused ? { talkRefused: true as const } : {}),
     categories: PRIVACY_CATEGORIES.filter(
       (category) =>
         SCENE_AUDIENCE_CATEGORIES.has(category) && ceiling.allowedCategories.includes(category),
@@ -192,7 +196,7 @@ export function decideSceneAudience(
     },
     reasons,
     {
-      talk: facts.categories.includes("conversation"),
+      talk: facts.categories.includes("conversation") && facts.talkRefused !== true,
       influence: facts.command,
     },
   );

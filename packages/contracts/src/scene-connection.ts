@@ -5,6 +5,12 @@ import {
   decodeObservationRequest,
   type InspectorEvidenceClass,
 } from "./browser-protocol.js";
+import {
+  type CallerAuthentication,
+  type CallerKind,
+  decodeCallerAuthentication,
+  decodeCallerKind,
+} from "./caller.js";
 import { decodeOpaqueId, type ObjectId } from "./ids.js";
 import { PRIVACY_CATEGORIES, type PrivacyCategory } from "./privacy.js";
 import {
@@ -117,6 +123,11 @@ export interface SceneConnectionAttachment extends SceneConnectionMetadata {
    * without an acknowledgement since. Kept here so a stall outlives the owner's memory loss.
    */
   readonly stalledSince?: number;
+  /** The joining Caller's kind and how it was authenticated; absent on connections from before. */
+  readonly callerKind?: CallerKind;
+  readonly authentication?: CallerAuthentication;
+  /** A free-text safety rule refused the joining Caller's Talk: its cards offer no Talk. */
+  readonly talkRefused?: true;
 }
 
 export function decodeSceneConnectionAudience(
@@ -150,10 +161,20 @@ export function decodeSceneConnectionAttachment(
   exactKeys(
     v,
     ["principalId", "audience", "acknowledgedRevision", "connectionVersion"],
-    ["acknowledgedAudienceHash", "stalledSince"],
+    ["acknowledgedAudienceHash", "stalledSince", "callerKind", "authentication", "talkRefused"],
     path,
   );
-  const { audience, acknowledgedAudienceHash, stalledSince, ...metadata } = v;
+  const {
+    audience,
+    acknowledgedAudienceHash,
+    stalledSince,
+    callerKind,
+    authentication,
+    talkRefused,
+    ...metadata
+  } = v;
+  if (talkRefused !== undefined && talkRefused !== true)
+    throw new ContractDecodeError(`${path}.talkRefused`, "expected true when present");
   if (
     stalledSince !== undefined &&
     (typeof stalledSince !== "number" || !Number.isSafeInteger(stalledSince) || stalledSince < 0)
@@ -171,6 +192,15 @@ export function decodeSceneConnectionAttachment(
           ),
         }),
     ...(stalledSince === undefined ? {} : { stalledSince }),
+    ...(callerKind === undefined
+      ? {}
+      : { callerKind: decodeCallerKind(callerKind, `${path}.callerKind`) }),
+    ...(authentication === undefined
+      ? {}
+      : {
+          authentication: decodeCallerAuthentication(authentication, `${path}.authentication`),
+        }),
+    ...(talkRefused === undefined ? {} : { talkRefused: true as const }),
   };
 }
 

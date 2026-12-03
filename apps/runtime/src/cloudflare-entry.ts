@@ -17,6 +17,7 @@ import {
   DispatchHintNotifier,
   decodeCatchUpWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
+  freeTextRefusal,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   type LifecycleWorkflowEnvelope,
@@ -1787,6 +1788,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     });
   }
   const connection = env.HYPERDRIVE?.connectionString ?? "";
+  const rules = safetyRules(env.SAFETY_RULES);
   const conversations = composeConversations(env);
   const runs = composeRunInspector(env);
   const usage = composeUsageInspector(env);
@@ -1823,7 +1825,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     {
       mcp: env.PROVIDER_ENVIRONMENT === "local" ? dependencies.mcp : undefined,
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
-      safetyRules: safetyRules(env.SAFETY_RULES),
+      safetyRules: rules,
       sceneConnection: async (scope, context, interest) => {
         const canonical = await dependencies.canonical.loadReadyRuntimeState(context, scope);
         const assertion = await signSceneJoin(env.RUNTIME_SIGNING_SECRET ?? "", {
@@ -1831,6 +1833,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           audience: { ...scope, privacyClass: "public_scene", interest },
           protocol: "clockgrove.scene.v1",
           authorityEpoch: canonical.authorityEpoch,
+          callerKind: context.callerKind,
+          authentication: context.authentication,
+          // The card's Talk reports what Talk will answer; the facts themselves stay at the edge.
+          ...(freeTextRefusal(context, rules) === undefined ? {} : { talkRefused: true }),
         });
         const route = await runtimeRouteName("space", scope);
         const stub = env.SPACE_DO.get(env.SPACE_DO.idFromName(route));
@@ -2437,6 +2443,8 @@ export function worldReactionNotifier(
       tenantId: event.tenantId,
       principalId: decodeOpaqueId(`system:world:${event.worldId}`, "PrincipalId"),
       privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+      callerKind: "system",
+      authentication: { method: "system" },
     };
     const key = JSON.stringify([event.tenantId, event.worldId]);
     const running = worldHintSweeps.get(key);

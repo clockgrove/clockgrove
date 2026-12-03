@@ -1,6 +1,10 @@
 import { AuthenticationRefusedError } from "@clockgrove/application";
 import {
+  type CallerAuthentication,
+  type CallerKind,
   ContractDecodeError,
+  decodeCallerAuthentication,
+  decodeCallerKind,
   decodeSceneConnectionAttachment,
   exactKeys,
   nonNegativeInteger,
@@ -19,6 +23,11 @@ export interface SceneJoinClaims {
   readonly audience: SceneConnectionAudience;
   readonly protocol: typeof SCENE_PROTOCOL;
   readonly authorityEpoch: bigint;
+  /** The joining Caller's kind and authentication: the scene stream acts for that Caller. */
+  readonly callerKind: CallerKind;
+  readonly authentication: CallerAuthentication;
+  /** An enabled free-text safety rule refuses this Caller's Talk (see `freeTextRefusal`). */
+  readonly talkRefused?: true;
 }
 
 async function sceneJoinKey(secret: string) {
@@ -55,6 +64,12 @@ export async function signSceneJoin(
     new TextEncoder().encode(`clockgrove.scene.join.v1:${payload}`),
   );
   return `${payload}.${Array.from(new Uint8Array(signature), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function decodeTalkRefused(value: unknown): true {
+  if (value !== true)
+    throw new ContractDecodeError("join.talkRefused", "expected true when present");
+  return true;
 }
 
 /** `signSceneJoin` writes the epoch as a canonical unsigned decimal string. */
@@ -100,8 +115,16 @@ export async function verifySceneJoin(
     const input = record(value, "join");
     exactKeys(
       input,
-      ["principalId", "audience", "protocol", "authorityEpoch", "expiresAt"],
-      [],
+      [
+        "principalId",
+        "audience",
+        "protocol",
+        "authorityEpoch",
+        "callerKind",
+        "authentication",
+        "expiresAt",
+      ],
+      ["talkRefused"],
       "join",
     );
     const expiresAt = nonNegativeInteger(input.expiresAt, "join.expiresAt");
@@ -123,6 +146,11 @@ export async function verifySceneJoin(
       audience: attachment.audience,
       protocol: SCENE_PROTOCOL,
       authorityEpoch: decodeAuthorityEpoch(input.authorityEpoch),
+      callerKind: decodeCallerKind(input.callerKind, "join.callerKind"),
+      authentication: decodeCallerAuthentication(input.authentication, "join.authentication"),
+      ...(input.talkRefused === undefined
+        ? {}
+        : { talkRefused: decodeTalkRefused(input.talkRefused) }),
     };
   } catch (error) {
     if (

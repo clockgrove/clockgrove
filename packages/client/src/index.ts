@@ -45,6 +45,7 @@ export {
   CLIENT_RESULT_CODES,
   type Refused,
   type RuntimeAnswer,
+  type SafetyRefusal,
   type WorldAccess,
   WorldClient,
 } from "./world-client.js";

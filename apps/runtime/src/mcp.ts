@@ -246,6 +246,8 @@ export class McpRuntimeOperator implements McpRuntimePort {
       tenantId: context.tenantId,
       principalId: context.principalId,
       privacyCeiling: context.privacyCeiling,
+      callerKind: context.callerKind,
+      authentication: context.authentication,
     };
     return this.configuration.withClient(async (client) => {
       const governance = new PostgreSqlMcpInstallations(client);

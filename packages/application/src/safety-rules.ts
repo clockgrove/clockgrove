@@ -42,6 +42,30 @@ export function parseSafetyRules(setting: string | undefined): readonly SafetyRu
   return Object.freeze(list as SafetyRuleName[]);
 }
 
+/** The rules that cover free text a player sends: Say, Talk, and opening a chat session. */
+export const FREE_TEXT_SAFETY_RULES: readonly SafetyRuleName[] = ["adults-only-free-text-chat"];
+
+/**
+ * The refusal free text from this caller meets under the enabled rules, or none. `"invalid"` rules
+ * (a deployment setting that does not parse) refuse every caller, so the gate fails closed.
+ */
+export function freeTextRefusal(
+  caller: Pick<Caller, "facts">,
+  rules: readonly SafetyRuleName[] | "invalid",
+): SafetyClaimMissingError | "invalid" | undefined {
+  if (rules === "invalid") return "invalid";
+  try {
+    requireSafetyFacts(
+      caller,
+      rules.filter((rule) => FREE_TEXT_SAFETY_RULES.includes(rule)),
+    );
+    return undefined;
+  } catch (error) {
+    if (error instanceof SafetyClaimMissingError) return error;
+    throw error;
+  }
+}
+
 /** Throws for the first fact an enabled rule needs and the caller does not carry. */
 export function requireSafetyFacts(
   caller: Pick<Caller, "facts">,

@@ -260,6 +260,8 @@ export function worldAuthorization(context: TrustedExecutionContext): RuntimeAut
     tenantId: context.tenantId,
     principalId: context.principalId,
     privacyCeiling: context.privacyCeiling,
+    callerKind: context.callerKind,
+    authentication: context.authentication,
   };
 }
 

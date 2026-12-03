@@ -4,6 +4,7 @@ import {
   CanonicalNodeError,
   DeliveryRefusedError,
   encodeCanonicalNode,
+  freeTextRefusal,
   GraphNodeNotFoundError,
   GraphTraversalRefusedError,
   IngestionRequestConflictError,
@@ -30,10 +31,8 @@ import {
   type RuntimeLogIds,
   type RuntimeLogOutcome,
   type RuntimeResponseCode,
-  requireSafetyFacts,
   resolveInboundSourceIdentity,
   runtimeLogRecord,
-  SafetyClaimMissingError,
   type SafetyRuleName,
   safeMcpNetworkRefusal,
   TokenRefusedError,
@@ -158,6 +157,7 @@ import {
   type ConversationRoute,
   type ConversationStores,
   conversationCall,
+  FREE_TEXT_CONVERSATION_ROUTES,
   lastTalkFrame,
   type TurnOwners,
 } from "./conversations.js";
@@ -1533,8 +1533,11 @@ export class RuntimeWorker {
       )
         throw new AuthorizationRefusedError("conversation refused");
       note.authorization = "authorized";
-      const unsafe = this.freeTextSafety(context, note);
-      if (unsafe !== undefined) return unsafe;
+      // Only the routes that send or open free text; a player's own reads, cancel and delete stay.
+      if (FREE_TEXT_CONVERSATION_ROUTES.has(route)) {
+        const unsafe = this.freeTextSafety(context, note);
+        if (unsafe !== undefined) return unsafe;
+      }
       const stores = this.bindings.conversations;
       if (stores === undefined) {
         note.outcome = "unavailable";
@@ -1688,29 +1691,22 @@ export class RuntimeWorker {
   }
 
   /**
-   * The enabled safety rules covering free text a player sends (Say and Talk): the refusal naming
-   * the rule and the missing claim, or none when the caller carries every fact they need.
+   * The enabled safety rules covering free text a player sends (Say, Talk, and opening a chat): the
+   * refusal naming the rule and the missing claim, or none when the caller carries every fact they
+   * need. The interaction card's Talk reports the same answer (`talkRefused` on the scene join).
    */
   private freeTextSafety(context: TrustedContext, note: RequestNote): Response | undefined {
-    const rules = this.bindings.safetyRules ?? [];
-    if (rules === "invalid") {
+    const refusal = freeTextRefusal(context, this.bindings.safetyRules ?? []);
+    if (refusal === undefined) return undefined;
+    if (refusal === "invalid") {
       note.outcome = "unavailable";
       return jsonResponse({ error: "safety_rules_invalid" }, 503);
     }
-    try {
-      requireSafetyFacts(
-        context,
-        rules.filter((rule) => rule === "adults-only-free-text-chat"),
-      );
-      return undefined;
-    } catch (error) {
-      if (!(error instanceof SafetyClaimMissingError)) throw error;
-      note.outcome = "refused";
-      return jsonResponse(
-        { error: "safety_claim_missing", rule: error.rule, claim: error.claim },
-        403,
-      );
-    }
+    note.outcome = "refused";
+    return jsonResponse(
+      { error: "safety_claim_missing", rule: refusal.rule, claim: refusal.claim },
+      403,
+    );
   }
 
   /**
