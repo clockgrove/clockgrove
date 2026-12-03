@@ -41,6 +41,7 @@ import {
   type WorldReadiness,
   type WorldStatus,
 } from "@clockgrove/contracts/client";
+import type { CredentialProvider } from "./credentials.js";
 import { sameSceneScope } from "./scene-patch.js";
 import { type ClientTelemetry, record } from "./telemetry.js";
 
@@ -52,7 +53,8 @@ export class ApiRefusal extends Error {
 
 /** The credential and scope of one observation, with the hooks its answers report through. */
 export interface WorldAccess {
-  readonly credential: string;
+  /** Called once per request, each resend included. */
+  readonly credential: CredentialProvider;
   readonly scope: BrowserScope;
   /** The runtime refused the credential (401) on an interaction. */
   readonly unauthorized?: () => void;
@@ -151,6 +153,15 @@ export class WorldClient {
     return (this.options.fetch ?? globalThis.fetch)(new URL(endpoint, this.origin), init);
   }
 
+  /** A read whose provider gives no token is refused as unauthenticated, before any request. */
+  private async token(credential: CredentialProvider): Promise<string> {
+    try {
+      return await credential();
+    } catch {
+      throw new ApiRefusal(401);
+    }
+  }
+
   /** Records one interaction's outcome: accepted, refused by the server, or failed. */
   measureOutcome(status: number, accepted: boolean): void {
     record(this.options.telemetry, "interaction_outcome", outcomeOf(status, accepted));
@@ -158,17 +169,18 @@ export class WorldClient {
 
   private async read<T>(
     endpoint: ObservationEndpoint | "/v1/runtime/world-directory",
-    credential: string,
+    credential: CredentialProvider,
     body: object,
     signal: AbortSignal,
     decode: (value: unknown) => T,
   ): Promise<T> {
+    const token = await this.token(credential);
     try {
       const response = await this.send(endpoint, {
         method: "POST",
         signal,
         cache: "no-store",
-        headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify(body),
       });
       if (!response.ok) throw new ApiRefusal(response.status);
@@ -182,7 +194,7 @@ export class WorldClient {
 
   private async readObservation<T extends BrowserScope>(
     endpoint: ObservationEndpoint,
-    credential: string,
+    credential: CredentialProvider,
     request: BrowserScope,
     signal: AbortSignal,
     decode: (value: unknown) => T,
@@ -192,7 +204,7 @@ export class WorldClient {
     return value;
   }
 
-  readDirectory(credential: string, signal: AbortSignal): Promise<WorldDirectory> {
+  readDirectory(credential: CredentialProvider, signal: AbortSignal): Promise<WorldDirectory> {
     return this.read(
       "/v1/runtime/world-directory",
       credential,
@@ -203,7 +215,7 @@ export class WorldClient {
   }
 
   readWorldStatus(
-    credential: string,
+    credential: CredentialProvider,
     scope: BrowserScope,
     signal: AbortSignal,
   ): Promise<WorldStatus> {
@@ -221,17 +233,18 @@ export class WorldClient {
    * `world_not_ready` and its provisioning state; any other refusal is kept.
    */
   async readWorldReadiness(
-    credential: string,
+    credential: CredentialProvider,
     scope: BrowserScope,
     signal: AbortSignal,
   ): Promise<WorldReadiness> {
+    const token = await this.token(credential);
     let response: Response;
     try {
       response = await this.send("/v1/runtime/world-readiness", {
         method: "POST",
         signal,
         cache: "no-store",
-        headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({ version: 1, ...scope }),
       });
     } catch {
@@ -250,7 +263,7 @@ export class WorldClient {
   }
 
   async readEntity(
-    credential: string,
+    credential: CredentialProvider,
     request: EntityRequest,
     signal: AbortSignal,
   ): Promise<EntitySelection> {
@@ -266,7 +279,7 @@ export class WorldClient {
   }
 
   async readWhy(
-    credential: string,
+    credential: CredentialProvider,
     request: RecordedWhyRequest,
     signal: AbortSignal,
   ): Promise<RecordedWhy> {
@@ -282,7 +295,7 @@ export class WorldClient {
   }
 
   async readFlashback(
-    credential: string,
+    credential: CredentialProvider,
     request: FlashbackRequest,
     signal: AbortSignal,
   ): Promise<Flashback> {
@@ -299,7 +312,7 @@ export class WorldClient {
 
   /** Marks of an entity, a region or a zone; an answer about another target is refused. */
   async readMarks(
-    credential: string,
+    credential: CredentialProvider,
     request: FlashbackMarksRequest,
     signal: AbortSignal,
   ): Promise<FlashbackMarks> {
@@ -322,7 +335,7 @@ export class WorldClient {
   }
 
   readViewTrace(
-    credential: string,
+    credential: CredentialProvider,
     request: ClientViewTraceRequest,
     signal: AbortSignal,
   ): Promise<ClientViewTrace> {
@@ -337,16 +350,17 @@ export class WorldClient {
 
   /** A command's receipt status from its causal chain; "denied" without inspection authority. */
   async inspectCommand(
-    credential: string,
+    credential: CredentialProvider,
     scope: BrowserScope,
     commandId: string,
     signal: AbortSignal,
   ): Promise<"denied" | "unavailable" | { readonly commandId: string; readonly status: string }> {
+    const token = await this.token(credential);
     const response = await this.send("/v1/runtime/causal-chain", {
       method: "POST",
       signal,
       cache: "no-store",
-      headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ schemaVersion: 1, ...scope, commandId }),
     });
     if (response.status === 403) return "denied";
@@ -383,11 +397,17 @@ export class WorldClient {
   ): Promise<RuntimeAnswer> {
     if (!access) return { status: 0, body: undefined, refused: CLIENT_RESULT_CODES.notSignedIn };
     const { scope, credential } = access;
+    let token: string;
+    try {
+      token = await credential();
+    } catch {
+      return { status: 0, body: undefined, refused: CLIENT_RESULT_CODES.notSignedIn };
+    }
     try {
       const response = await this.send(endpoint, {
         method: "POST",
         cache: "no-store",
-        headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify(
           nestedScope ? { version: 1, scope, ...body } : { version: 1, ...scope, ...body },
         ),
@@ -426,13 +446,19 @@ export class WorldClient {
     targetSpaceId: SpaceId,
     selectedEntityId?: ObjectId,
   ): Promise<FollowDisposition | "changed" | "failed" | "denied"> {
+    let token: string;
+    try {
+      token = await access.credential();
+    } catch {
+      return "denied";
+    }
     let response: Response;
     try {
       response = await this.send("/v1/runtime/viewed-space", {
         method: "POST",
         cache: "no-store",
         headers: {
-          authorization: `Bearer ${access.credential}`,
+          authorization: `Bearer ${token}`,
           "content-type": "application/json",
         },
         body: JSON.stringify({
@@ -506,12 +532,18 @@ export class WorldClient {
     onPhase: (phase: string, callId?: string) => void,
   ): Promise<TalkOutcome> {
     if (!access) return { kind: "refused", status: 0, error: CLIENT_RESULT_CODES.notSignedIn };
+    let token: string;
+    try {
+      token = await access.credential();
+    } catch {
+      return { kind: "refused", status: 0, error: CLIENT_RESULT_CODES.notSignedIn };
+    }
     try {
       const response = await this.send("/v1/runtime/talk", {
         method: "POST",
         cache: "no-store",
         headers: {
-          authorization: `Bearer ${access.credential}`,
+          authorization: `Bearer ${token}`,
           "content-type": "application/json",
           accept: "application/x-ndjson",
         },

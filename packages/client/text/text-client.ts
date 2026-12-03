@@ -1,5 +1,6 @@
 import {
   type BrowserScope,
+  type CredentialProvider,
   decodeOpaqueId,
   type FollowDisposition,
   type InfluenceReceipt,
@@ -147,7 +148,7 @@ function influenceLine(receipt: InfluenceReceipt | Refused): string {
 
 export interface TextClientOptions {
   readonly origin: string;
-  readonly credential: string;
+  readonly credential: CredentialProvider;
   readonly scope: BrowserScope;
   readonly input: AsyncIterable<string>;
   readonly output: { write(text: string): unknown };

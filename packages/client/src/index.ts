@@ -10,6 +10,11 @@ export {
   type RecoveryRequest,
   reduceProjection,
 } from "./convergence.js";
+export {
+  type CredentialProvider,
+  connectionTicket,
+  TICKET_RENEW_MARGIN_MS,
+} from "./credentials.js";
 export { applyScenePatch, livingSceneOf, sameSceneScope } from "./scene-patch.js";
 export {
   emptyScene,

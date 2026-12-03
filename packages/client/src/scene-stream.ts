@@ -21,6 +21,7 @@ import {
 } from "./convergence.js";
 import { livingSceneOf, sameSceneScope } from "./scene-patch.js";
 import { type ClientTelemetry, record, timed } from "./telemetry.js";
+import { ApiRefusal } from "./world-client.js";
 
 export interface ProjectionSocket {
   readonly closed?: Promise<void>;
@@ -99,7 +100,8 @@ export class SceneProjectionClient {
   private olderServer = false;
   constructor(
     private readonly scope: BrowserScope,
-    private readonly open: () => ProjectionSocket,
+    // A promise is a ticket exchange; a 401 or 403 `ApiRefusal` from it is `authorization_lost`.
+    private readonly open: () => ProjectionSocket | Promise<ProjectionSocket>,
     private readonly changed: (
       status: SceneStreamStatus,
       scene: LivingScene | undefined,
@@ -119,12 +121,31 @@ export class SceneProjectionClient {
     if (generation !== this.generation) return;
     this.changed("connecting", undefined);
     if (generation !== this.generation) return;
-    let socket: ProjectionSocket;
+    let opening: ProjectionSocket | Promise<ProjectionSocket>;
     try {
-      socket = this.open();
+      opening = this.open();
     } catch {
       record(this.telemetry, "client_errors", "socket");
       if (generation === this.generation) this.fail("unavailable");
+      return;
+    }
+    let socket: ProjectionSocket;
+    try {
+      // A synchronous socket is attached in this turn, as before; only an exchange is awaited.
+      socket = "then" in opening ? await opening : opening;
+    } catch (error) {
+      if (generation !== this.generation) return;
+      record(this.telemetry, "client_errors", "socket");
+      if (error instanceof ApiRefusal && (error.status === 401 || error.status === 403))
+        this.fail("authorization_lost");
+      else this.recover();
+      return;
+    }
+    // A disconnect or a newer connect during the exchange wins; the late socket is closed.
+    if (generation !== this.generation) {
+      try {
+        socket.close();
+      } catch {}
       return;
     }
     this.socket = socket;

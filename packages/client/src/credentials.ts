@@ -1,0 +1,80 @@
+import {
+  type BrowserScope,
+  CONNECTION_TICKET_ROUTE,
+  type ConnectionTicket,
+  decodeConnectionTicket,
+} from "@clockgrove/contracts/client";
+import { SCENE_RECONNECT } from "./scene-stream.js";
+import { ApiRefusal } from "./world-client.js";
+
+/**
+ * Returns a fresh token from one of the world's trusted issuers. The SDK calls it for every HTTP
+ * request, for every connection-ticket exchange (each scene connect and reconnect) and again when a
+ * ticket would expire too soon to open a socket; it never keeps the token.
+ */
+export type CredentialProvider = () => Promise<string>;
+
+/**
+ * Engineering decision: a ticket with 5 s or less left is not used, since the socket upgrade that
+ * follows the exchange may not reach the server before it expires; the exchange runs again.
+ */
+export const TICKET_RENEW_MARGIN_MS = 5_000;
+// Engineering decision: two retries of a failed exchange, after `SCENE_RECONNECT`'s 1 s first delay
+// and then double it, the reconnect schedule's first two steps.
+const TICKET_RETRY_DELAYS_MS = [SCENE_RECONNECT.firstDelayMs, SCENE_RECONNECT.firstDelayMs * 2];
+
+/**
+ * Exchanges a fresh token for a scene connection ticket of one scope. A transport failure, 429 or
+ * 5xx and a ticket about to expire are retried (`TICKET_RETRY_DELAYS_MS`); a 401 is retried once
+ * with a fresh token. Anything else throws `ApiRefusal` with the status, 503 for a transport or
+ * decoding failure, or 401 when the provider gives no token.
+ */
+export async function connectionTicket(
+  origin: string,
+  scope: BrowserScope,
+  credential: CredentialProvider,
+  options: { readonly fetch?: typeof fetch; readonly now?: () => number } = {},
+): Promise<ConnectionTicket> {
+  const now = options.now ?? Date.now;
+  const { tenantId, worldId, timelineId, spaceId } = scope;
+  let refreshed = false;
+  for (let retry = 0; ; retry++) {
+    let token: string;
+    try {
+      token = await credential();
+    } catch {
+      throw new ApiRefusal(401);
+    }
+    let status: number;
+    let wait = true;
+    try {
+      const response = await (options.fetch ?? globalThis.fetch)(
+        new URL(CONNECTION_TICKET_ROUTE, origin),
+        {
+          method: "POST",
+          cache: "no-store",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ tenantId, worldId, timelineId, spaceId }),
+        },
+      );
+      status = response.status;
+      if (response.ok) {
+        const ticket = decodeConnectionTicket(await response.json());
+        if (ticket.expiresAt - now() > TICKET_RENEW_MARGIN_MS) return ticket;
+        // A fresh token yields a fresh ticket at once; there is nothing to wait out.
+        status = 503;
+        wait = false;
+      }
+    } catch {
+      status = 503;
+    }
+    if (status === 401 && !refreshed) {
+      refreshed = true;
+      retry--;
+      continue;
+    }
+    const delay = TICKET_RETRY_DELAYS_MS[retry];
+    if ((status !== 429 && status < 500) || delay === undefined) throw new ApiRefusal(status);
+    if (wait) await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+}

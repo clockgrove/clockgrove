@@ -22,7 +22,11 @@ import {
 } from "@clockgrove/client";
 
 const origin = "https://world.example";
-const credential = "<an owner or player session token>";
+declare const game: { token(): Promise<string> }; // your sign-in
+// A function that returns a fresh token from your sign-in. The SDK calls it at each connect and
+// reconnect, for each request, and for a fresh connection ticket whenever the one it holds is
+// within 5 s of expiry; the ticket exchange and its retries are the SDK's.
+const credential = () => game.token();
 // IDs are branded types: decode the scope rather than casting strings.
 const scope = decodeBrowserScope({
   tenantId: "t1",

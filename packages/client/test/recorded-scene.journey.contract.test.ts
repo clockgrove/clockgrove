@@ -1,7 +1,6 @@
 import {
   type BrowserScope,
   decodeObserverSceneMessage,
-  SCENE_CREDENTIAL_PREFIX,
   SCENE_PROTOCOL,
   type SceneProjection,
 } from "@clockgrove/contracts";
@@ -74,19 +73,63 @@ it("converges on recorded runtime frames and recovers its state after a reconnec
   await client.disconnect();
 });
 
-it("opens the browser socket with the scope in the URL and the credential only as a protocol", () => {
+it("exchanges a fresh token for a ticket at each connect and reconnect, and opens the socket with the ticket alone", async () => {
+  vi.useFakeTimers({ now: 1_000_000 });
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
   const opened: [string, string[] | undefined][] = [];
+  const closers: (() => void)[] = [];
   vi.stubGlobal(
     "WebSocket",
     class {
       protocol = SCENE_PROTOCOL;
+      private readonly listeners: (() => void)[] = [];
       constructor(url: URL, protocols?: string[]) {
         opened.push([url.href, protocols]);
+        closers.push(() => this.close());
       }
-      addEventListener() {}
+      addEventListener(type: string, listener: () => void) {
+        if (type === "close") this.listeners.push(listener);
+      }
+      close() {
+        for (const listener of this.listeners) listener();
+      }
     },
   );
-  openSceneSocket(scope, "reader-secret", "http://local.test:5173");
+  let issued = 0;
+  const credential = vi.fn(async () => `token-${++issued}`);
+  const ticket = (name: string, life: number) => ({ ticket: name, expiresAt: Date.now() + life });
+  // A refused (expired) token, then a ticket; on reconnect a ticket about to expire, then a fresh one.
+  const answers = [
+    [401, { error: "authentication_refused", reason: "expired" }],
+    [200, ticket("t.a", 30_000)],
+    [200, ticket("t.b", 4_000)],
+    [200, ticket("t.c", 30_000)],
+  ] as const;
+  const exchanges: unknown[] = [];
+  const fetch = vi.fn(async (url: URL | string | Request, init: RequestInit = {}) => {
+    exchanges.push([
+      String(url),
+      (init.headers as Record<string, string>).authorization,
+      init.body,
+    ]);
+    const [status, body] = answers[exchanges.length - 1] ?? [500, {}];
+    return { ok: status === 200, status, json: async () => body } as Response;
+  });
+  const client = new SceneProjectionClient(
+    scope,
+    () => openSceneSocket(scope, credential, "http://local.test:5173", { fetch }),
+    () => undefined,
+  );
+  await client.connect();
+  closers[0]?.();
+  await vi.advanceTimersByTimeAsync(750);
+  for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+  const exchange = (token: string) => [
+    "http://local.test:5173/v1/connection-tickets",
+    `Bearer ${token}`,
+    JSON.stringify(scope),
+  ];
+  expect(exchanges).toEqual(["token-1", "token-2", "token-3", "token-4"].map(exchange));
   const url = new URL(opened[0]?.[0] ?? "");
   expect([url.protocol, url.host, url.pathname, url.username, url.password]).toEqual([
     "ws:",
@@ -97,6 +140,10 @@ it("opens the browser socket with the scope in the URL and the credential only a
   ]);
   expect(Object.fromEntries(url.searchParams)).toEqual(scope);
   expect([...url.searchParams.keys()].length).toBe(4);
-  expect(opened).toEqual([[url.href, [SCENE_PROTOCOL, `${SCENE_CREDENTIAL_PREFIX}reader-secret`]]]);
-  expect(url.href).not.toContain("reader-secret");
+  expect(opened).toEqual([
+    [url.href, [SCENE_PROTOCOL, "clockgrove.ticket.t.a"]],
+    [url.href, [SCENE_PROTOCOL, "clockgrove.ticket.t.c"]],
+  ]);
+  expect(JSON.stringify(opened)).not.toContain("token-");
+  await client.disconnect();
 });
