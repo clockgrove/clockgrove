@@ -21,8 +21,8 @@ it("binds durable approvals exactly, preserves human attribution, expires after 
       `INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('tenant-j-a','approver');`,
     );
     const clients = [
-      connect(fixture.environment, "clockgrove", "clockgrove_admin"),
-      connect(fixture.environment, "clockgrove", "clockgrove_admin"),
+      connect(fixture.environment, fixture.database, "clockgrove_admin"),
+      connect(fixture.environment, fixture.database, "clockgrove_admin"),
     ];
     const ports = clients.map((client) => new PostgreSqlEffectApprovals(client));
     const port = ports[0]!;
@@ -130,7 +130,7 @@ it("binds durable approvals exactly, preserves human attribution, expires after 
         consumedBy: "principal-j-a",
       });
       await clients[1]!.close();
-      const restarted = connect(fixture.environment, "clockgrove", "clockgrove_admin");
+      const restarted = connect(fixture.environment, fixture.database, "clockgrove_admin");
       try {
         const recovered = new PostgreSqlEffectApprovals(restarted);
         expect(await recovered.read(request)).toEqual(record);
@@ -178,7 +178,7 @@ it("binds durable approvals exactly, preserves human attribution, expires after 
       await clients[0]!.query(
         "SELECT 1 FROM clockgrove.effect_approvals WHERE approval_id='expired' FOR UPDATE",
       );
-      const waiting = connect(fixture.environment, "clockgrove", "clockgrove_admin");
+      const waiting = connect(fixture.environment, fixture.database, "clockgrove_admin");
       try {
         const afterWait = new PostgreSqlEffectApprovals(waiting).consume({
           ...expiring,

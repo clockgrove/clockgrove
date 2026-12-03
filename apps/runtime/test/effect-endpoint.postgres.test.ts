@@ -56,7 +56,7 @@ async function withEndpoint(grants: string[], run: (endpoint: Endpoint) => Promi
       privacyCeiling: { version: 1, allowedCategories: ["conversation"] },
     };
     const withClient = async <T>(operation: (client: ReturnType<typeof connect>) => Promise<T>) => {
-      const client = connect(fixture.environment, "clockgrove", "clockgrove_admin");
+      const client = connect(fixture.environment, fixture.database, "clockgrove_admin");
       try {
         return await operation(client);
       } finally {

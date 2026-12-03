@@ -34,8 +34,8 @@ it("verifies canonical Queue identity, executes once, records uncertainty and re
         'sha256:'||encode(sha256(decode(repeat('01',32),'hex')),'hex'),'application/json',
         decode(repeat('01',32),'hex'),32,'conversation','durable','aes-256-gcm-v1',1);`);
     const clients = [
-      connect(fixture.environment, "clockgrove", "clockgrove_admin"),
-      connect(fixture.environment, "clockgrove", "clockgrove_admin"),
+      connect(fixture.environment, fixture.database, "clockgrove_admin"),
+      connect(fixture.environment, fixture.database, "clockgrove_admin"),
     ];
     const stores = clients.map((client) => new PostgreSqlEffects(client));
     const scope = { tenantId: "tenant-a", worldId: "world-a", timelineId: "timeline-a" };

@@ -104,7 +104,7 @@ describe("readiness gating of runtime entry and world authority reads", () => {
           new PostgreSqlCanonicalRuntimeStateSource(client).loadReadyRuntimeState(context, scope),
         );
       const asWorldReader = <T>(operation: Parameters<typeof withClient<T>>[1]) =>
-        withClient(environment, operation, "clockgrove", "clockgrove_world_reader");
+        withClient(environment, operation, environment.PGDATABASE, "clockgrove_world_reader");
       const resolve = () =>
         asWorldReader((client) =>
           new PostgreSqlWorldAuthorizationReader(client).resolveWorld(

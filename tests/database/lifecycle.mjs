@@ -106,8 +106,8 @@ export async function testDisposableDatabaseLifecycle() {
 }
 
 /**
- * The shared server of a test run (issue 586): each borrower gets its own copy, named `clockgrove`
- * at its endpoint; the migrated baseline is claimed once; a template is built once and then
+ * The shared server of a test run (issue 586): each borrower gets its own copy, which its
+ * environment names; the migrated baseline is claimed once; a template is built once and then
  * copied; a released copy is dropped.
  */
 export async function testSharedDatabaseServer() {
@@ -133,7 +133,7 @@ export async function testSharedDatabaseServer() {
             environment,
             "SELECT current_database() || '|' || string_agg(tenant_id, ',') FROM clockgrove.tenants",
           );
-          assertStrict.equal(environment.PGDATABASE, "clockgrove");
+          assertStrict.equal(environment.PGDATABASE, database);
           assertStrict.equal(seen.trim(), `${database}|${tenant}`);
           return database;
         }),

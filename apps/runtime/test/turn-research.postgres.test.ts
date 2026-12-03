@@ -423,7 +423,7 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
       // A feed reader resumes after the last sequence it took, so a timeline's sequences follow
       // commit order: a step that ends first but commits last still comes after what it awaited.
       const [early, late] = [0, 1].map(() =>
-        connect(fixture.environment, "clockgrove", "clockgrove_admin"),
+        connect(fixture.environment, fixture.database, "clockgrove_admin"),
       );
       for (const runId of ["run-ends-first", "run-commits-first"])
         await sql(

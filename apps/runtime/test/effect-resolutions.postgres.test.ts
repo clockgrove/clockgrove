@@ -22,8 +22,8 @@ it("records one immutable attributed uncertainty resolution without rewriting or
       SELECT 'tenant-j-a','world-j-a','timeline-j-a','space-j-a',id,id,'fixture-actor','principal-j-a',id,'fixture-write','grant','policy',repeat('a',64),0
       FROM unnest(ARRAY['done','failed','started','pending','known-failure']) id;`);
     const clients = [
-      connect(fixture.environment, "clockgrove", "clockgrove_admin"),
-      connect(fixture.environment, "clockgrove", "clockgrove_admin"),
+      connect(fixture.environment, fixture.database, "clockgrove_admin"),
+      connect(fixture.environment, fixture.database, "clockgrove_admin"),
     ];
     const ports = clients.map((client) => new PostgreSqlEffectResolutions(client));
     const port = ports[0]!;
@@ -105,7 +105,7 @@ it("records one immutable attributed uncertainty resolution without rewriting or
           "Effect resolution persistence unavailable",
         );
       }
-      const restarted = connect(fixture.environment, "clockgrove", "clockgrove_admin");
+      const restarted = connect(fixture.environment, fixture.database, "clockgrove_admin");
       try {
         const recovered = new PostgreSqlEffectResolutions(restarted);
         expect(await recovered.resolve(request)).toEqual(record);

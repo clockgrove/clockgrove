@@ -42,7 +42,7 @@ it("isolates encrypted MCP credentials and preserves revocation across provider 
     ).toBe(true);
     let fault: "none" | "fence" | "commit" = "none";
     const open = async (context = scope, inject = false) => {
-      const client = connect(fixture.environment, "clockgrove", "clockgrove_admin");
+      const client = connect(fixture.environment, fixture.database, "clockgrove_admin");
       await client.query("SET ROLE clockgrove_mcp_secrets");
       if (!inject) return PostgreSqlMcpSecretStorage.open(client, context);
       return PostgreSqlMcpSecretStorage.open(
@@ -75,7 +75,7 @@ it("isolates encrypted MCP credentials and preserves revocation across provider 
       ["encrypt", "decrypt"],
     );
     const keys = new Map([["credential-key-v1", key]]);
-    const initialClient = connect(fixture.environment, "clockgrove", "clockgrove_admin");
+    const initialClient = connect(fixture.environment, fixture.database, "clockgrove_admin");
     await initialClient.query("SET ROLE clockgrove_mcp_secrets");
     const provider = await PostgreSqlMcpSecretStorage.open(initialClient, scope);
     await expect(PostgreSqlMcpSecretStorage.open(initialClient, scope)).rejects.toThrow(
@@ -141,7 +141,7 @@ it("isolates encrypted MCP credentials and preserves revocation across provider 
         }),
       ).toBe(false);
       expect((await provider.fence(reference))?.revocationRequested).toBe(true);
-      const direct = connect(fixture.environment, "clockgrove", "clockgrove_admin");
+      const direct = connect(fixture.environment, fixture.database, "clockgrove_admin");
       try {
         await direct.query("SET ROLE clockgrove_mcp_secrets");
         await direct.query(

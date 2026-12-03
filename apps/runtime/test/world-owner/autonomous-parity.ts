@@ -625,7 +625,7 @@ function heldSql(native: NativeWorldOwner): NativeWorldOwner & { closeSql(): Pro
     ...native,
     // As psql's unaligned tuples: a row per line, columns joined by `|`, NULL empty.
     sql: async (text) => {
-      client ??= connect(native.fixture.environment, "clockgrove", "clockgrove_admin");
+      client ??= connect(native.fixture.environment, native.fixture.database, "clockgrove_admin");
       const { rows } = await client.query(text);
       return (rows as Record<string, unknown>[])
         .map((row) =>

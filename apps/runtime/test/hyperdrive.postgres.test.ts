@@ -42,7 +42,8 @@ describe("Hyperdrive PostgreSQL adapter", () => {
   it("composes trusted-issuer authentication and durable authority over isolated PostgreSQL", async () => {
     await withDisposableDatabase(async ({ tools, environment }: DatabaseFixture) => {
       await applyMigrations(tools, environment);
-      const connection = (role: string) => connectionString(environment, "clockgrove", role);
+      const connection = (role: string) =>
+        connectionString(environment, environment.PGDATABASE, role);
       const isolation = () =>
         withHyperdrivePostgreSqlClient(connection("clockgrove_admin"), async (client) => {
           await client.query("SET ROLE clockgrove_migrator");
@@ -319,7 +320,7 @@ describe("Hyperdrive PostgreSQL adapter", () => {
         { MANAGEMENT_DATABASE_URL: "" },
         {
           MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader").replace(
-            "/clockgrove?",
+            `/${environment.PGDATABASE}?`,
             "/other?",
           ),
         },

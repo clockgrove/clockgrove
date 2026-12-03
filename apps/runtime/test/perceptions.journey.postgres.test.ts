@@ -1109,7 +1109,7 @@ fixtureIt(
       const cursor = () => owner.sql("SELECT covered_sequence FROM clockgrove.perception_cursors");
       const held = await cursor();
       // A second connection holds the cursor row, as a hung connection would: the pass waits on it.
-      const holder = connect(owner.fixture.environment, "clockgrove", "clockgrove_admin");
+      const holder = connect(owner.fixture.environment, owner.fixture.database, "clockgrove_admin");
       let released = false;
       try {
         await holder.query("BEGIN");

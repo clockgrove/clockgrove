@@ -43,7 +43,7 @@ it("journals scoped operator MCP review, schema and protocol drift, and irrevers
       partitionId: "partition-j-a",
       streamId: "stream-j-a",
     };
-    const client = connect(fixture.environment, "clockgrove", "clockgrove_runtime");
+    const client = connect(fixture.environment, fixture.database, "clockgrove_runtime");
     const store = new PostgreSqlMcpInstallations(client);
     let n = 0;
     const change = (op: McpInstallationChange, auth = authorization, route = scope) =>

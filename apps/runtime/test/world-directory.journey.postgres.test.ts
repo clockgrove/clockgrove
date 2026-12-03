@@ -63,14 +63,14 @@ it("lists exactly the authenticated principal's observable scopes in byte order,
         withClient(
           fixture.environment,
           (client) => readWorldDirectory(client, principalId),
-          "clockgrove",
+          fixture.database,
           "clockgrove_world_reader",
         ),
       worldReadiness: (principalId: typeof observer, scope: BrowserScope) =>
         withClient(
           fixture.environment,
           (client) => readWorldReadiness(client, principalId, scope),
-          "clockgrove",
+          fixture.database,
           "clockgrove_world_reader",
         ),
       getSpace: () => {

@@ -148,7 +148,7 @@ it("owns PostgreSQL credentials across authorized static and OAuth discovery, re
       "encrypt",
       "decrypt",
     ]);
-    const client = connect(fixture.environment, "clockgrove", "clockgrove_runtime");
+    const client = connect(fixture.environment, fixture.database, "clockgrove_runtime");
     const governance = new PostgreSqlMcpInstallations(client);
     const handles: McpCredentialInstallation[] = [];
     let providers = 0;
@@ -161,7 +161,7 @@ it("owns PostgreSQL credentials across authorized static and OAuth discovery, re
         { installationId: id, url: `https://fixture.example/${id}` },
         async (credentialScope: McpCredentialScope) => {
           providers++;
-          const secretClient = connect(fixture.environment, "clockgrove", "clockgrove_admin");
+          const secretClient = connect(fixture.environment, fixture.database, "clockgrove_admin");
           await secretClient.query("SET ROLE clockgrove_mcp_secrets");
           const storage = await PostgreSqlMcpSecretStorage.open(secretClient, credentialScope);
           return {

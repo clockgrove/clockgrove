@@ -23,7 +23,7 @@ it("atomically binds one approval to one exact outbox effect and recovers withou
     await applySqlFile(fixture.tools, fixture.environment, "tests/database/seed.sql");
     const sql = (query: string) => psqlQuery(fixture.tools, fixture.environment, query);
     const clients = [0, 1].map(() =>
-      connect(fixture.environment, "clockgrove", "clockgrove_admin"),
+      connect(fixture.environment, fixture.database, "clockgrove_admin"),
     );
     const ports = clients.map((client) => new PostgreSqlApprovedEffects(client));
     const approvals = new PostgreSqlEffectApprovals(clients[0]!);
@@ -139,7 +139,7 @@ it("atomically binds one approval to one exact outbox effect and recovers withou
       expect((await approvals.read(duplicate))?.state).toBe("approved");
       await approvals.consume({ ...duplicate });
       await rejected({ ...request, approval: duplicate });
-      const restarted = connect(fixture.environment, "clockgrove", "clockgrove_admin");
+      const restarted = connect(fixture.environment, fixture.database, "clockgrove_admin");
       try {
         expect(await new PostgreSqlApprovedEffects(restarted).reserve(request)).toEqual(uncertain);
       } finally {

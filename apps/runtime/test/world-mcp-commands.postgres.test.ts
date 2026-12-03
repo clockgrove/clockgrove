@@ -43,7 +43,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
               environment,
               (client) =>
                 new PostgreSqlWorldAuthorizationReader(client).resolveWorld(principal, scope),
-              "clockgrove",
+              environment.PGDATABASE,
               "clockgrove_world_reader",
             ),
         },

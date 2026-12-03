@@ -92,9 +92,10 @@ export function needsOwnDatabaseServer(reason) {
 /**
  * Runs `operation` on a database of its own (see `applyMigrations` for its schema). Inside a Vitest
  * run whose global setup serves the shared database server (`@clockgrove/testkit/postgres`), the
- * database is a fresh copy of that server's template, reached through an endpoint of its own under
- * the name `clockgrove`; everywhere else, and in a file that `needsOwnDatabaseServer` or for server
- * `settings`, it is the `clockgrove` database of a cluster started for this call and stopped after.
+ * database is a fresh copy of that server's template, named by the fixture's `database` and
+ * `environment.PGDATABASE`; everywhere else, and in a file that `needsOwnDatabaseServer` or for
+ * server `settings`, it is the `clockgrove` database of a cluster started for this call and stopped
+ * after.
  * `deadlineMs` bounds the operation's commands; long runs pass a wider bound than the default.
  * `maxConnections` replaces PostgreSQL's default of 100 on an own server (the shared one allows 500).
  * `settings` adds server settings as `name=value` strings, such as preloaded libraries.
@@ -295,24 +296,15 @@ function clientEnvironment(host, port, password) {
 
 /**
  * The fixture a database caller receives: `host` is `127.0.0.1` (loopback transport, `password`
- * set) or an abstract socket name `@clockgrove-…`; `database` is the name it answers to there,
- * and `serverName` its name on the server when an endpoint renames it.
+ * set) or an abstract socket name `@clockgrove-…`; `database` is the database's own name, which
+ * `environment` connects to as `PGDATABASE`.
  */
-export function databaseFixture({
-  tools,
-  host,
-  port,
-  password,
-  database,
-  serverName = database,
-  temporaryRoot,
-  active,
-}) {
+export function databaseFixture({ tools, host, port, password, database, temporaryRoot, active }) {
   const socketDirectory = password === undefined ? host : undefined;
   return {
     tools,
     /** The database's own name on its server, as `current_database()` reports it. */
-    database: serverName,
+    database,
     environment: { ...clientEnvironment(host, port, password), PGDATABASE: database },
     temporaryRoot,
     transport: socketDirectory === undefined ? "loopback" : "socket",

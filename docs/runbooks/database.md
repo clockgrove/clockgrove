@@ -63,11 +63,8 @@ database `clockgrove_baseline`, and serves copies of it to the run's workers thr
   every `clockgrove_<n>_…` database beside it when the call ends. `applyMigrations` on that fresh
   copy claims the baseline already in it (the server marks the copy with a database comment) and
   returns; a second call is refused, as on any database that holds the schema.
-- **its own endpoint**, an abstract Unix socket (`socket`) or a loopback TCP port (`loopback`) in
-  the run's main process. The endpoint reads only the startup packet and renames its database
-  `clockgrove` to the copy, so a test that names `clockgrove` reaches its copy; every other name, and
-  every byte after the startup packet, passes unchanged. `fixture.database` is the copy's name on
-  the server.
+  The fixture's `database` and `environment.PGDATABASE` name the copy, and a test connects to the
+  cluster by that name; no test names a fixed database on the shared server.
 - **a template of its own state**, when it passes `template: { name, build }`: the first caller in
   the run builds it from a fresh copy and the server keeps it as `clockgrove_template_<n>`; later
   callers wait for it and copy it. The native harness keeps one per pack, holding the provisioned
@@ -77,13 +74,12 @@ Server-wide state is shared: roles, `pg_stat_activity`, `pg_locks`, the server's
 database names, and transaction ids with the snapshot horizon. A write transaction another file
 holds open keeps `pg_snapshot_xmin` back in every copy, so an activation event it overlaps reads as
 unsettled until it ends; the owner checks again a second later and tests wait with `expect.poll`.
-Copies are kept apart by name, not by the endpoint: it passes every name but `clockgrove` through,
-so test support names each database it makes after its copy (`<copy>_…`). A developer command a
-test spawns (`pnpm dev:world`, `pnpm playground`) drops `CLOCKGROVE_TEST_DATABASE_SERVER` from its
-session's environment and builds and removes its own cluster. A test file that stops or restarts the server, changes or counts roles' sessions,
-reads `pg_locks` by relation or creates databases by fixed names calls
-`needsOwnDatabaseServer("<why>")` once at its top level; every database it asks for then comes from
-a cluster started for that call, as does every call that passes server `settings` and every call
+Copies are kept apart by name, so test support names each database it makes after its copy
+(`<copy>_…`). A developer command a test spawns (`pnpm dev:world`, `pnpm playground`) drops
+`CLOCKGROVE_TEST_DATABASE_SERVER` from its session's environment and builds and removes its own
+cluster. A test file that stops or restarts the server, changes or counts roles' sessions, reads
+`pg_locks` by relation or creates databases by fixed names calls `needsOwnDatabaseServer("<why>")`
+once at its top level; every database it asks for then comes from a cluster started for that call, as does every call that passes server `settings` and every call
 outside such a run (plain Node scripts, the long-run and load-curve configs). The shared cluster
 allows 500 connections and runs with `fsync`, `synchronous_commit` and `full_page_writes` off,
 since nothing in it outlives the run.

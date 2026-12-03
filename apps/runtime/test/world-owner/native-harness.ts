@@ -43,7 +43,7 @@ const fixtureVariable = "CLOCKGROVE_WORLD_OWNER_FIXTURE";
 const freshConnections = new Agent({ pipelining: 0 });
 
 interface NativeFixture extends DatabaseFixture {
-  /** The database's name on its server; clients reach it as `clockgrove`. */
+  /** The database's name on its server, which `environment.PGDATABASE` also names. */
   readonly database: string;
   readonly owner: string;
   readonly output: string;
@@ -433,7 +433,7 @@ export async function withNativeWorldOwner(
   // The test SpaceDO restores its perception fault only within this session (issue 616).
   const ownerSession = randomUUID();
   const connection = (role: string) => {
-    const url = new URL(`postgres://${role}@127.0.0.1:${fixture.port}/clockgrove`);
+    const url = new URL(`postgres://${role}@127.0.0.1:${fixture.port}/${fixture.database}`);
     url.password = fixture.environment.PGPASSWORD ?? ["local", "fixture"].join("-");
     return url.toString();
   };
@@ -699,7 +699,7 @@ export async function withNativeWorldOwner(
         return (await runtime.getWorker()).scheduled({ cron });
       },
       withSqlClient: (operation) =>
-        withClient(fixture.environment, operation, "clockgrove", "clockgrove_admin"),
+        withClient(fixture.environment, operation, fixture.database, "clockgrove_admin"),
       submit: (command, overrides = {}, credential) =>
         request(
           "/v1/runtime/commands",

@@ -430,7 +430,7 @@ export class ParityCluster {
 
   /** The migrated database's name on its server; every database made here is named after it. */
   private get name(): string {
-    return this.fixture.database ?? "clockgrove";
+    return this.fixture.environment.PGDATABASE!;
   }
 
   /** A new database cloned from `template` (no connection to it may be open). */

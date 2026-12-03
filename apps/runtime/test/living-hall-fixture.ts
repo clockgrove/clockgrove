@@ -76,7 +76,7 @@ export function issuerAuthentication(environment: Readonly<Record<string, string
     withClient(
       environment,
       (client) => operation(new PostgreSqlManagementReaders(client)),
-      "clockgrove",
+      environment.PGDATABASE,
       "clockgrove_management_reader",
     );
   const trusted = fixtureIssuer().then((issuer) =>

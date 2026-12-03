@@ -41,7 +41,7 @@ it("composes exact human approvals with real actor waits, single dispatch, revoc
       }),
     );
     const withClient = async <T>(operation: (client: ReturnType<typeof connect>) => Promise<T>) => {
-      const client = connect(fixture.environment, "clockgrove", "clockgrove_admin");
+      const client = connect(fixture.environment, fixture.database, "clockgrove_admin");
       try {
         return await operation(client);
       } finally {
