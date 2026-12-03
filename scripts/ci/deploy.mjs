@@ -74,6 +74,39 @@ export async function verifyDatabaseIsolation(connectionString) {
 // of a detail can echo attribute values, so it never prints.
 // The provider's own words from a diagnostic detail, for release logs: the API's error message,
 // with anything shaped like a credential redacted and the text capped.
+/**
+ * The `TRUSTED_ISSUER_KEYS` secret a deployment publishes: present, and naming a key for every
+ * `shared-key` issuer the environment trusts. A missing key would deploy a world that refuses every
+ * player as `unknown-issuer`, so the deploy stops instead. Names the issuer, never the key.
+ * @param {readonly { kind: string, issuer: string }[]} trustedIssuers
+ * @param {string | undefined} keys
+ * @returns {string | undefined} the secret to publish, or none when no shared key is trusted
+ */
+export function trustedIssuerKeys(trustedIssuers, keys) {
+  const shared = trustedIssuers.filter(({ kind }) => kind === "shared-key").map((t) => t.issuer);
+  if (shared.length === 0) return keys === undefined || keys.trim() === "" ? undefined : keys;
+  assert(
+    keys !== undefined && keys.trim() !== "",
+    "TRUSTED_ISSUER_KEYS is required for a shared-key issuer",
+  );
+  let parsed;
+  try {
+    parsed = JSON.parse(keys);
+  } catch {
+    throw new assert.AssertionError({ message: "TRUSTED_ISSUER_KEYS is not a JSON object" });
+  }
+  assert(
+    parsed !== null && typeof parsed === "object" && !Array.isArray(parsed),
+    "TRUSTED_ISSUER_KEYS is not a JSON object",
+  );
+  for (const issuer of shared)
+    assert(
+      typeof parsed[issuer] === "string" && parsed[issuer] !== "",
+      `TRUSTED_ISSUER_KEYS has no key for the shared-key issuer ${issuer}`,
+    );
+  return keys;
+}
+
 export function providerMessage(detail) {
   const text = String(detail ?? "");
   const json = [...text.matchAll(/"message"\s*:\s*"((?:[^"\\]|\\.)*)"/gu)].map((match) => match[1]);
@@ -637,6 +670,10 @@ async function runDeployment() {
       wrangler.vars.AUTH_ORIGIN = config.authentication.origin;
       wrangler.vars.PROVIDER_ENVIRONMENT = config.authentication.providerEnvironment;
       wrangler.vars.TRUSTED_ISSUERS = JSON.stringify(config.authentication.trustedIssuers);
+      const issuerKeys = trustedIssuerKeys(
+        config.authentication.trustedIssuers,
+        env.TRUSTED_ISSUER_KEYS,
+      );
       assert.equal(
         config.authentication.transport,
         "direct-postgresql",
@@ -672,9 +709,7 @@ async function runDeployment() {
             MANAGEMENT_DATABASE_URL: connections.MANAGEMENT_DATABASE_URL,
             WORLD_AUTHORIZATION_DATABASE_URL: connections.WORLD_AUTHORIZATION_DATABASE_URL,
             // Only a world trusting a game backend's shared key has one.
-            ...(env.TRUSTED_ISSUER_KEYS === undefined
-              ? {}
-              : { TRUSTED_ISSUER_KEYS: env.TRUSTED_ISSUER_KEYS }),
+            ...(issuerKeys === undefined ? {} : { TRUSTED_ISSUER_KEYS: issuerKeys }),
           }),
         },
       );

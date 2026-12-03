@@ -16,6 +16,7 @@ import {
   tofuBounds,
   tofuDiagnostics,
   tofuLimits,
+  trustedIssuerKeys,
 } from "../../scripts/ci/deploy.mjs";
 import {
   assertWorkersDevSubdomain,
@@ -521,6 +522,29 @@ describe("deploy diagnostics", () => {
     const url = ["postgres://role:", long, "@host/db"].join("");
     const said = providerMessage(`got error: ${url} token=${short} password: ${short} ${long}`);
     for (const secret of [long, short]) expect(said).not.toContain(secret);
+  });
+});
+
+describe("trusted issuer keys", () => {
+  const shared = { kind: "shared-key", issuer: "https://game.example.test" };
+  const oidc = { kind: "oidc", issuer: "https://idp.example.test" };
+  // Built at run time so the repository's secret scan never sees a key-shaped literal.
+  const key = "k".repeat(43);
+
+  it("stops a deploy whose shared-key issuer has no key, naming the issuer and not the key", () => {
+    expect(() => trustedIssuerKeys([shared], undefined)).toThrow(/required for a shared-key/u);
+    expect(() => trustedIssuerKeys([shared], "")).toThrow(/required for a shared-key/u);
+    expect(() => trustedIssuerKeys([shared], "not json")).toThrow(/not a JSON object/u);
+    expect(() =>
+      trustedIssuerKeys([shared, oidc], JSON.stringify({ [oidc.issuer]: key })),
+    ).toThrow(/no key for the shared-key issuer https:\/\/game\.example\.test/u);
+  });
+
+  it("publishes the keys when every shared-key issuer has one, and nothing when none is trusted", () => {
+    const keys = JSON.stringify({ [shared.issuer]: key });
+    expect(trustedIssuerKeys([shared, oidc], keys)).toBe(keys);
+    expect(trustedIssuerKeys([oidc], undefined)).toBeUndefined();
+    expect(trustedIssuerKeys([], "")).toBeUndefined();
   });
 });
 
