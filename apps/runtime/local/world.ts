@@ -410,6 +410,9 @@ export async function runLocalWorld(
                   current: "local-kek-1",
                   keys: { "local-kek-1": randomBytes(32).toString("base64url") },
                 }),
+                // The origin of the MCP OAuth callback (./world-entry.ts); the runtime accepts only
+                // an https origin, and nothing local is served there.
+                AUTH_ORIGIN: "https://localhost",
                 PROVIDER_ENVIRONMENT: "local",
                 WORLD_REACTIONS_QUEUE_NAME: "local-world-reactions",
                 COGNITIVE_INDEXING_QUEUE_NAME: "local-cognitive-indexing",
