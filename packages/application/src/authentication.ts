@@ -30,6 +30,11 @@ export interface VerifiedExternalIdentity {
   readonly externalIdentityId: ExternalIdentityId;
   readonly authentication: TokenAuthentication;
   readonly facts: EngineFacts;
+  /**
+   * `service` for a game backend calling with its own credential; absent means a person. Set only
+   * when the deployment marks the issuer a service issuer, never by a token's claim.
+   */
+  readonly callerKind?: "service";
 }
 
 /** How and when an identity was authenticated: the issuer, the token's issue and expiry times. */
@@ -243,6 +248,7 @@ export async function authorizeRuntimePrincipal(
     method: "issuer-token",
     ...identity.authentication,
   };
+  const callerKind = identity.callerKind ?? "person";
   const workspace = await ports.workspace.resolveWorkspace(principalId, scope.tenantId);
   const world = await ports.world.resolveWorld(principalId, scope);
   if (
@@ -265,7 +271,7 @@ export async function authorizeRuntimePrincipal(
         roles: [],
         grants: [],
         privacyCeiling: NO_PRIVACY_CEILING,
-        callerKind: "person",
+        callerKind,
         authentication,
       },
     });
@@ -280,7 +286,7 @@ export async function authorizeRuntimePrincipal(
         roles,
         grants: world.grants,
         privacyCeiling: world.privacyCeiling,
-        callerKind: "person",
+        callerKind,
         authentication,
       },
     });
@@ -294,7 +300,7 @@ export async function authorizeRuntimePrincipal(
     roles,
     grants: world.grants,
     privacyCeiling: world.privacyCeiling,
-    callerKind: "person",
+    callerKind,
     facts: identity.facts,
     authentication,
   };

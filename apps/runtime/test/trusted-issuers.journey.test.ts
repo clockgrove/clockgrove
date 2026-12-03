@@ -2,7 +2,11 @@
 // trusted issuers. One test per claim, through the runtime's HTTP surface, with tokens signed by the
 // built-in test issuer (or a game backend's shared key, or an OIDC issuer served by a local fetch).
 
-import { type PrincipalMappingPort, WorldMcpAdmission } from "@clockgrove/application";
+import {
+  AuthorizationRefusedError,
+  type PrincipalMappingPort,
+  WorldMcpAdmission,
+} from "@clockgrove/application";
 import {
   CONNECTION_TICKET_ROUTE,
   decodeConnectionTicket,
@@ -20,7 +24,12 @@ import entry, {
   type RuntimeCompositionFunction,
 } from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
-import { composeTrustedIssuers, oidcIssuer, oidcIssuers } from "../src/trusted-issuers.js";
+import {
+  composeTrustedIssuers,
+  oidcIssuer,
+  oidcIssuers,
+  refusingAuthenticationProvider,
+} from "../src/trusted-issuers.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "../src/worker.js";
 import { WorldOwnerUnavailableError } from "../src/world-commands.js";
 import { handleWorldMcpEndpoint, type WorldMcpEndpoint } from "../src/world-mcp-endpoint.js";
@@ -34,21 +43,25 @@ const GAME_KEY = new TextEncoder().encode("a-game-backend-key-of-32-bytes!!");
 
 /**
  * A runtime whose deployment settings trust `issuer`, mapping its `age_verified` claim to the
- * `ageVerified` fact unless `claims` says otherwise, and a game backend's shared key.
+ * `ageVerified` fact unless `claims` says otherwise, a game backend's shared key, and `service`, a
+ * service issuer whose `backend` subject is linked to the same identity.
  */
 function runtime(
   issuer: TestIssuer,
   {
     claims = { ageVerified: "age_verified", role: "role" },
     safetyRules,
+    service,
   }: {
     claims?: Record<string, string>;
     safetyRules?: RuntimeOwnerBindings["safetyRules"];
+    service?: TestIssuer;
   } = {},
 ) {
   const links = new Map([
     [JSON.stringify([issuer.issuer, "player"]), identity],
     [JSON.stringify([GAME, "game-player"]), identity],
+    [JSON.stringify([service?.issuer, "backend"]), identity],
   ]);
   const linkers = new Map<string, { issuer: string; subject: string }>();
   const provider = composeTrustedIssuers(
@@ -56,6 +69,7 @@ function runtime(
       TRUSTED_ISSUERS: JSON.stringify([
         { ...issuer.setting, claims },
         { kind: "shared-key", issuer: GAME, audience: issuer.audience },
+        ...(service === undefined ? [] : [{ ...service.setting, callerKind: "service" }]),
       ]),
       TRUSTED_ISSUER_KEYS: JSON.stringify({ [GAME]: Buffer.from(GAME_KEY).toString("base64url") }),
       PROVIDER_ENVIRONMENT: "ci",
@@ -466,6 +480,42 @@ describe("trusted issuers", () => {
     expect(context.principalId).toBe(principal);
   });
 
+  it("a service issuer's token authenticates a service Caller; a player's a person", async () => {
+    const issuer = await createTestIssuer();
+    const service = await createTestIssuer("https://backend.example.test");
+    const { fixture, worker, sceneConnection } = runtime(issuer, { service });
+    const backend = await service.mint("backend");
+    const caller = await fixture.authenticator.authenticate(authenticationRequest({}, backend));
+    expect([caller.callerKind, caller.authentication]).toMatchObject([
+      "service",
+      { issuer: service.issuer },
+    ]);
+    const player = await issuer.mint("player");
+    expect(
+      (await fixture.authenticator.authenticate(authenticationRequest({}, player))).callerKind,
+    ).toBe("person");
+    // A ticket keeps the kind to the join.
+    await sceneJoin(worker, await ticketCarrier(worker, backend));
+    expect((sceneConnection.mock.calls[0] as unknown[])[1]).toMatchObject({
+      callerKind: "service",
+    });
+    // A refusal records the service as the caller it refused.
+    fixture.setWorldGrants([decodeOpaqueId("runtime:world-observe", "GrantRef")]);
+    const refused = await fixture.authenticator
+      .authenticate(authenticationRequest({}, backend))
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(AuthorizationRefusedError);
+    expect((refused as AuthorizationRefusedError).denial?.inputs.callerKind).toBe("service");
+    // Any other kind makes the world trust no issuer.
+    const invalid = { ...service.setting, callerKind: "system" };
+    expect(
+      composeTrustedIssuers(
+        { TRUSTED_ISSUERS: JSON.stringify([invalid]), PROVIDER_ENVIRONMENT: "ci" },
+        async () => identity,
+      ),
+    ).toBe(refusingAuthenticationProvider);
+  });
+
   it("refuses an expired token", async () => {
     const issuer = await createTestIssuer();
     const { worker } = runtime(issuer);
@@ -586,6 +636,33 @@ describe("trusted issuers", () => {
         status: 401,
         body: { error: "link_token_refused", reason },
       });
+  });
+
+  it("the identity link route is a person's: no service bearer, no service token linked", async () => {
+    const issuer = await createTestIssuer();
+    const service = await createTestIssuer("https://backend.example.test");
+    const { fixture, worker, linkers } = runtime(issuer, { service });
+    fixture.setWorldGrants([decodeOpaqueId("runtime:identity-link", "GrantRef")]);
+    const link = async (bearer: string, token: string) => {
+      const response = await worker.fetch(
+        new Request(`http://runtime.test${IDENTITY_LINK_ROUTE}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+          body: JSON.stringify({ ...SCOPE, token }),
+        }),
+      );
+      return { status: response.status, body: await response.json() };
+    };
+    const second = await issuer.mint("player-two");
+    expect(await link(await service.mint("backend"), second)).toEqual({
+      status: 403,
+      body: { error: "authorization_refused" },
+    });
+    expect(await link(await issuer.mint("player"), await service.mint("backend-two"))).toEqual({
+      status: 403,
+      body: { error: "identity_link_service_token" },
+    });
+    expect(linkers.size).toBe(0);
   });
 
   it("a reader outage on the identity link route answers a closed 503, not an unhandled throw", async () => {

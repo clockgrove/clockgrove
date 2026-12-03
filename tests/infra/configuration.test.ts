@@ -70,6 +70,12 @@ describe("infrastructure validator", () => {
         authentication: { ...base.authentication, trustedIssuers: [issuer, issuer] },
       }),
     ).toThrow(/each trusted issuer is named once/u);
+    const kind = (callerKind: unknown) =>
+      environmentSchema.safeParse({
+        ...base,
+        authentication: { ...base.authentication, trustedIssuers: [{ ...issuer, callerKind }] },
+      }).success;
+    expect([kind("service"), kind("system")]).toEqual([true, false]);
     const origins = (clientOrigins: unknown[]) =>
       environmentSchema.safeParse({
         ...base,

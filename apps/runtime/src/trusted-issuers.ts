@@ -54,16 +54,27 @@ export type TrustedIssuerSetting = (
       readonly audience: string;
       readonly jwks: JSONWebKeySet;
     }
-) & { readonly claims?: ClaimMapping };
+) & {
+  readonly claims?: ClaimMapping;
+  /** Whose tokens the issuer mints: people's (the default) or a game backend's own credential. */
+  readonly callerKind?: "person" | "service";
+};
 
 /** An issuer's check with the claim mapping that turns its verified claims into engine facts. */
-export type TrustedIssuerPort = IssuerPort & { readonly claims?: ClaimMapping };
+export type TrustedIssuerPort = IssuerPort & {
+  readonly claims?: ClaimMapping;
+  readonly callerKind?: "service";
+};
 
 interface IssuerIdentity {
   readonly issuer: string;
   readonly audience: string;
   readonly claims?: ClaimMapping | undefined;
+  readonly callerKind?: "person" | "service" | undefined;
 }
+
+/** A verified token, marked when it came from a service issuer. */
+export type IssuedToken = VerifiedToken & { readonly callerKind?: "service" };
 
 /** Engineering bound: far above any real JWT, refused unread above it. */
 export const MAX_TOKEN_BYTES = 8 * 1024;
@@ -133,6 +144,7 @@ function issuerPort(
   return {
     issuer: setting.issuer,
     ...(setting.claims === undefined ? {} : { claims: setting.claims }),
+    ...(setting.callerKind === "service" ? { callerKind: "service" as const } : {}),
     async verify(token: string): Promise<VerifiedToken> {
       try {
         if (claimedIssuer(token) !== setting.issuer) throw new TokenRefusedError("unknown-issuer");
@@ -376,7 +388,14 @@ function buildTrustedIssuers(
   return list.map((entry: unknown) => {
     if (entry === null || typeof entry !== "object" || Array.isArray(entry))
       throw new TypeError("invalid trusted issuer");
-    const { kind, issuer, audience, jwks, claims: mapping } = entry as Record<string, unknown>;
+    const {
+      kind,
+      issuer,
+      audience,
+      jwks,
+      claims: mapping,
+      callerKind,
+    } = entry as Record<string, unknown>;
     if (
       typeof issuer !== "string" ||
       issuer.trim() !== issuer ||
@@ -389,21 +408,26 @@ function buildTrustedIssuers(
       throw new TypeError("invalid trusted issuer");
     seen.add(issuer);
     const claims = claimMapping(mapping);
+    if (callerKind !== undefined && callerKind !== "person" && callerKind !== "service")
+      throw new TypeError("invalid caller kind");
     if (kind === "oidc") {
       if (new URL(issuer).protocol !== "https:") throw new TypeError("OIDC issuer must be https");
-      return oidcIssuer({ issuer, audience, claims }, options);
+      return oidcIssuer({ issuer, audience, claims, callerKind }, options);
     }
     if (kind === "shared-key") {
       const key = (secrets as Record<string, unknown>)[issuer];
       if (typeof key !== "string") throw new TypeError("shared issuer key missing");
-      return sharedKeyIssuer({ issuer, audience, claims }, sharedKey(key), options);
+      return sharedKeyIssuer({ issuer, audience, claims, callerKind }, sharedKey(key), options);
     }
     if (kind === "test") {
       if (!TEST_ENVIRONMENTS.has(environment ?? ""))
         throw new TypeError("the test issuer is trusted only in local and ci");
       if (jwks === null || typeof jwks !== "object" || !Array.isArray((jwks as JSONWebKeySet).keys))
         throw new TypeError("invalid test issuer keys");
-      return testIssuer({ issuer, audience, claims, jwks: jwks as JSONWebKeySet }, options);
+      return testIssuer(
+        { issuer, audience, claims, callerKind, jwks: jwks as JSONWebKeySet },
+        options,
+      );
     }
     throw new TypeError("unknown trusted issuer kind");
   });
@@ -489,8 +513,11 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
     this.byIssuer = new Map(issuers.map((issuer) => [issuer.issuer, issuer]));
   }
 
-  async verifyToken(credential: string): Promise<VerifiedToken> {
-    return (await this.verified(credential)).token;
+  async verifyToken(credential: string): Promise<IssuedToken> {
+    const { issuer, token } = await this.verified(credential);
+    return issuer.callerKind === "service"
+      ? Object.freeze({ ...token, callerKind: "service" })
+      : token;
   }
 
   private async verified(credential: string) {
@@ -516,6 +543,7 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
         expiresAt: token.expiresAt,
       }),
       facts: engineFacts(token.claims, issuer.claims),
+      ...(issuer.callerKind === "service" ? { callerKind: "service" as const } : {}),
     });
   }
 }
@@ -531,7 +559,7 @@ export type IdentityLinkResolver = (
  * identity link required: the second token of an identity link names an identity not yet linked.
  */
 export interface TokenVerifierPort {
-  verifyToken(credential: string): Promise<VerifiedToken>;
+  verifyToken(credential: string): Promise<IssuedToken>;
 }
 
 export const refusingAuthenticationProvider: AuthProviderPort & TokenVerifierPort = {
