@@ -6,10 +6,13 @@
 // credential. SIGINT, SIGTERM and SIGHUP (a closed terminal) stop the world and remove the cluster
 // and every temporary directory; it then exits 0.
 //
-// The world runs in a child process of its own process group. Its tools (initdb, psql) write to
-// its stdout, which this launcher passes to stderr, so stdout carries the ready line alone; and a
-// signal reaches only this launcher, which asks the child to stop over IPC, so the child tears down
-// in order instead of being interrupted mid-step. A launcher that dies stops the child too.
+// The world runs in a child process of its own process group. Its stdout and stderr are this
+// launcher's stderr itself, not pipes through it, so its tools (initdb, psql, pg_ctl) never write
+// to stdout, which carries the ready line alone, and never lose their output when the launcher
+// dies. A signal reaches only this launcher, which asks the child to stop over IPC, so the child
+// tears down in order instead of being interrupted mid-step. A launcher killed outright (SIGKILL)
+// closes the IPC channel, and the child stops the world and removes everything it made all the
+// same; only a SIGKILL of the child itself leaves its database directory behind.
 import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
@@ -73,12 +76,10 @@ async function launch() {
   const world = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
     cwd: root,
     detached: true,
-    stdio: ["ignore", "pipe", "pipe", "ipc"],
+    stdio: ["ignore", 2, 2, "ipc"],
     env: { ...process.env, [CHILD]: JSON.stringify(options) },
   });
   const relay = (chunk) => process.stderr.writable && process.stderr.write(chunk);
-  world.stdout.on("data", relay);
-  world.stderr.on("data", relay);
   let stopping = false;
   world.on("message", (message) => {
     if (!stopping && process.stdout.writable) process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -96,6 +97,8 @@ async function launch() {
 }
 
 async function child(options) {
+  // A closed terminal fails writes; teardown goes on.
+  for (const stream of [process.stdout, process.stderr]) stream.on("error", () => undefined);
   // The launcher owns the signals; this process stops when asked over IPC or when it goes away.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => undefined);
   let stopping = false;

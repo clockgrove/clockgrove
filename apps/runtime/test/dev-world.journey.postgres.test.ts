@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { localWorldSource } from "../local/world.js";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -27,6 +26,21 @@ function waitFor(
     child.on("exit", exited);
     check();
   });
+}
+
+/** The status of the runtime-state inspection, which needs the owner's grant. */
+async function runtimeState(
+  origin: string,
+  scope: Record<"tenantId" | "worldId" | "timelineId" | "spaceId", string>,
+  credential: string,
+): Promise<number> {
+  const response = await fetch(new URL("/v1/runtime/runtime-state", origin), {
+    method: "POST",
+    headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+    body: JSON.stringify({ schemaVersion: 1, ...scope }),
+  });
+  await response.body?.cancel();
+  return response.status;
 }
 
 /** The processes whose command line names `directory`. */
@@ -72,12 +86,21 @@ it("runs pnpm dev:world for the plain-text client and leaves nothing behind", as
         spaceId: "fixture.neighborhood",
       },
       spaces: ["fixture.neighborhood", "fixture.zz-household-store"],
-      pack: { id: "clockgrove.fixture-hall", version: "1.6.0" },
+      pack: {
+        id: "clockgrove.fixture-hall",
+        version: "1.6.0",
+        contentHash: expect.stringMatching(/^[0-9a-f]{64}$/u),
+      },
       seed: null,
       owner: { principalId: "principal-runtime", credential: expect.any(String) },
       player: { principalId: "principal-player", credential: expect.any(String) },
     });
     expect(owner.credential).not.toBe(player.credential);
+    // The owner holds the inspection grant; the player is refused it.
+    expect([
+      await runtimeState(origin, scope, owner.credential),
+      await runtimeState(origin, scope, player.credential),
+    ]).toEqual([200, 403]);
 
     const client = spawn(
       process.execPath,
@@ -120,20 +143,54 @@ it("runs pnpm dev:world for the plain-text client and leaves nothing behind", as
   await rm(temporary, { recursive: true });
 }, 60_000);
 
-// The same pack and seed seed the same world; another seed another; no seed the pack's own.
-it("seeds the same world for the same seed", async () => {
-  const pack = path.join(root, "worlds/fixture/reference");
-  const projections = [];
-  for (const seed of [undefined, "client-test", "client-test", "another"])
-    projections.push(
-      ((await localWorldSource(pack, seed)).manifest as { expectedSeedProjectionHash: string })
-        .expectedSeedProjectionHash,
+// `--seed` through the command: the same seed provisions the same artifact, another seed another.
+// The last world's launcher is killed outright; the world still removes everything it made.
+it("starts the same world for the same --seed", async () => {
+  const hashes = [];
+  for (const seed of ["client-test", "client-test", "another"]) {
+    const temporary = await mkdtemp(path.join(tmpdir(), "dev-world-seed-"));
+    const world = spawn(
+      process.execPath,
+      ["scripts/dev-world.mjs", "--port", "0", "--seed", seed],
+      {
+        cwd: root,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, TMPDIR: temporary },
+      },
     );
-  const [declared, first, again, other] = projections;
-  expect(declared).toBe("fc11ef5c3afe9c240c8f488515e966bb9e65c4140fba855705cb621d6e5e7158");
+    let stdout = "";
+    let stderr = "";
+    world.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    world.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+    const exited = new Promise<number | null>((resolve) => world.on("exit", resolve));
+    try {
+      await waitFor(() => stdout, world, /\n/u).catch((error) => {
+        throw new Error(`${error.message}\n${stderr}`);
+      });
+      const ready = JSON.parse(stdout);
+      expect(ready.seed).toBe(seed);
+      // The provisioned world answers its owner.
+      expect(await runtimeState(ready.origin, ready.scope, ready.owner.credential)).toBe(200);
+      hashes.push(ready.pack.contentHash);
+    } finally {
+      if (world.exitCode === null) world.kill(seed === "another" ? "SIGKILL" : "SIGTERM");
+    }
+    if (seed === "another") {
+      await exited;
+      const deadline = Date.now() + 30_000;
+      while ((await readdir(temporary)).length > 0 && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      expect([await readdir(temporary), await processesNaming(temporary)], stderr).toEqual([
+        [],
+        [],
+      ]);
+    } else expect(await exited, stderr).toBe(0);
+    await rm(temporary, { recursive: true });
+  }
+  const [first, again, other] = hashes;
   expect(again).toBe(first);
-  expect(new Set([declared, first, other]).size).toBe(3);
-}, 30_000);
+  expect(other).not.toBe(first);
+}, 60_000);
 
 // `node scripts/capture-world.mjs --help` prints its usage and exits 0.
 it("prints capture-world's usage", () => {

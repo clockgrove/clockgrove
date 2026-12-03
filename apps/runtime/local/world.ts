@@ -71,7 +71,7 @@ export interface LocalWorldReady {
     readonly spaceId: string;
   };
   readonly spaces: readonly string[];
-  readonly pack: { readonly id: string; readonly version: string };
+  readonly pack: { readonly id: string; readonly version: string; readonly contentHash: string };
   readonly seed: string | null;
   readonly owner: { readonly principalId: string; readonly credential: string };
   readonly player: { readonly principalId: string; readonly credential: string };
@@ -404,7 +404,11 @@ export async function runLocalWorld(
                 spaceId: firstSpace,
               },
               spaces,
-              pack: { id: artifact.packId, version: artifact.version },
+              pack: {
+                id: artifact.packId,
+                version: artifact.version,
+                contentHash: artifact.contentHash,
+              },
               seed: options.seed ?? null,
               owner: { principalId: "principal-runtime", credential: credentials.owner },
               player: { principalId: "principal-player", credential: credentials.player },
