@@ -525,6 +525,11 @@ sanitized fixed refusal codes, discovery data and canonical policy state, never 
 reference or provider exception text. Listing returns tool/resource/prompt candidates; review
 and binding changes use exact pins and the attributed Journal path.
 
+`pnpm dev:world` composes it in `apps/runtime/local/world-entry.ts` with a per-run keyring, the
+`clockgrove_mcp_secrets` connection and a network port that answers only its in-process
+deterministic server (`apps/runtime/local/mcp-fixture.ts`, a reserved `.test` origin); that port is
+local test composition, not a production loopback setting.
+
 `composeMcpOperator` requires a separate direct secret database connection, a dedicated versioned
 keyring and trusted network/OAuth configuration. Local Workers forward authenticated operator
 requests over the internal `MCP_OPERATOR_DO` binding to `McpOperatorDO`. This Durable Object owns
