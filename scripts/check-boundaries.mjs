@@ -448,6 +448,47 @@ async function assertAdapterDirectionNegativeFixturesAreRejected() {
   }
 }
 
+async function assertNoRendererLibrariesInEngine() {
+  // The root depcruise run reads only packages and drops type-only imports and resolved package
+  // edges; this one adds apps/runtime and type-only imports, so the rule holds for the runtime too.
+  const rule = forbidden.find((candidate) => candidate.name === "no-renderer-libraries");
+  assert(rule, "the no-renderer-libraries rule must exist");
+  // Negative control: the rule's own patterns cover the runtime and every renderer library.
+  const from = new RegExp(rule.from.path, "u");
+  const to = new RegExp(rule.to.path, "u");
+  assert(
+    ["apps/runtime/src/probe.ts", "packages/kernel/src/probe.ts"].every((file) => from.test(file)),
+    "no-renderer-libraries must cover apps/runtime and packages",
+  );
+  assert(
+    ["react", "react-dom", "phaser", "three", "@types/three", "node_modules/@types/react/"].every(
+      (target) => to.test(target),
+    ),
+    "no-renderer-libraries must refuse React and the renderer SDKs, types included",
+  );
+  const result = await cruise(
+    ["apps/runtime", "packages"],
+    {
+      validate: true,
+      ruleSet: { forbidden: [rule] },
+      exclude: { path: "(?:^|/)node_modules/" },
+      doNotFollow: { path: "node_modules" },
+      tsPreCompilationDeps: true,
+      tsConfig: { fileName: "tsconfig.base.json" },
+    },
+    undefined,
+    undefined,
+  );
+  const violations = result.output.summary.violations.map(
+    (violation) => `${violation.from} -> ${violation.to}`,
+  );
+  assert.deepEqual(
+    violations,
+    [],
+    `renderer libraries imported by the engine:\n${violations.join("\n")}`,
+  );
+}
+
 async function sourceFiles(directory) {
   const files = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -1069,6 +1110,7 @@ await assertCompilerResolution();
 await checkDependencyPolicy(repositoryRoot);
 await checkContractDrift(repositoryRoot);
 await checkContractVocabulary(repositoryRoot);
+await assertNoRendererLibrariesInEngine();
 await checkSceneSpec(repositoryRoot);
 await checkInfrastructure(repositoryRoot);
 await checkTestBudget(repositoryRoot);
