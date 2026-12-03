@@ -14,7 +14,7 @@ import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ENGINE_CONTRACTS, importSpecifiers, PACKAGE_NAME } from "./rules.mjs";
+import { ENGINE_CONTRACTS, importSpecifiers, npm, PACKAGE_NAME, tsc } from "./rules.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../..");
@@ -106,11 +106,10 @@ async function consume() {
     join(project, "package.json"),
     `${JSON.stringify({ name: "consumer", private: true, type: "module" })}\n`,
   );
-  execFileSync(
-    "npm",
-    ["install", "--offline", "--no-audit", "--no-fund", "--ignore-scripts", tarball],
-    { cwd: project, stdio: ["ignore", "ignore", "inherit"] },
-  );
+  npm(["install", "--offline", "--no-audit", "--no-fund", "--ignore-scripts", tarball], {
+    scratch: work,
+    cwd: project,
+  });
   const installed = JSON.parse(
     await readFile(join(project, "node_modules", PACKAGE_NAME, "package.json"), "utf8"),
   );
@@ -124,7 +123,7 @@ async function consume() {
     join(project, "src", "scene-messages.json"),
   );
   try {
-    execFileSync(join(root, "node_modules", ".bin", "tsc"), ["--project", project], {
+    tsc(["--project", project], {
       cwd: project,
       encoding: "utf8",
     });

@@ -6,13 +6,12 @@
 // staged copy, and the repository's TypeScript compiles it to JavaScript and declarations. The
 // tarball carries that build, the npm README, the licence and a manifest with no dependencies.
 // Prints the tarball path; `<tarball>.sha256` beside it holds its checksum.
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { importSpecifiers } from "./rules.mjs";
+import { importSpecifiers, npm, tsc } from "./rules.mjs";
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(packageDir, "../..");
@@ -84,13 +83,7 @@ async function pack(work) {
     }),
   );
   // The repository's own compiler, the one `pnpm check` runs.
-  execFileSync(
-    join(root, "node_modules", ".bin", "tsc"),
-    ["--project", join(work, "stage", "tsconfig.json")],
-    {
-      stdio: "inherit",
-    },
-  );
+  tsc(["--project", join(work, "stage", "tsconfig.json")]);
   await refuseBareImports(join(target, "dist"));
 
   const manifest = Object.fromEntries(
@@ -111,10 +104,7 @@ async function pack(work) {
 
   await mkdir(outDir, { recursive: true });
   const [packed] = JSON.parse(
-    execFileSync("npm", ["pack", target, "--json", "--pack-destination", outDir], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "inherit"],
-    }),
+    npm(["pack", target, "--json", "--pack-destination", outDir], { scratch: work, cwd: work }),
   );
   const tarball = join(outDir, packed.filename);
   const digest = createHash("sha256")

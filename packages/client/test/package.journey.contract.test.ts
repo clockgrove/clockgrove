@@ -33,7 +33,9 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   registry = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
-  tarball = (await node("pack.mjs", [join(work, "out")])).stdout.trim().split("\n").at(-1) ?? "";
+  const packed = await node("pack.mjs", [join(work, "out")]);
+  if (packed.code !== 0) throw new Error(`pack.mjs failed:\n${packed.stdout}${packed.stderr}`);
+  tarball = packed.stdout.trim().split("\n").at(-1) ?? "";
 });
 afterAll(async () => {
   server?.close();
