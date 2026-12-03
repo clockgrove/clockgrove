@@ -537,7 +537,10 @@ compares it exactly. "Delivered" below means that, since the socket's latest `re
 | `authorization_lost` | Final. `disconnect/unauthorized` arrived. The scene is discarded. |
 | A compatibility code | Final, for a newer server or any code without the older-server direction ([Versions](#versions-and-compatibility)). The scene is discarded. |
 
-A status is reported each time it changes, and again with each newly committed projection. Each
+A snapshot with a new audience is reported as the old scene discarded (`recovering`, or
+`connecting` before the first `ready`, with no scene) and then as its own committed projection, so
+nothing a client derived from the old audience, such as a selection, survives. A status is
+reported each time it changes, and again with each newly committed projection. Each
 `recovering` is reported, even when the status was already `recovering`.
 
 ## HTTP commands
@@ -794,5 +797,5 @@ does not. Update the document for the change, then regenerate the table with
 | `packages/contracts/src/browser-protocol.ts` | `5310e27098ca36bd09aa9c3d62b77e028f734429dc0ce86308cb501f762c767c` |
 | `packages/contracts/src/material.ts` | `2840d7a6d9b4f5b09fd55d6ca7f06f6a06fdbf78260e9cc825b69dd3dab3cab6` |
 | `packages/contracts/src/spatial-units.ts` | `09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248` |
-| `packages/client/src/scene-stream.ts` | `c655b7f3a4f02bffb0b9ab03f32faa9b39bf047cca9f8d9a093cb4fe23a940de` |
+| `packages/client/src/scene-stream.ts` | `8d0337753b4a48a17094ea9401a80e69ebd0d70165a7753bfd5e60349ff221bd` |
 | `packages/client/src/world-client.ts` | `db2868ebd6f0008f6fd39e9643731e3d985f0100ba6a55a8e08175e496e80744` |

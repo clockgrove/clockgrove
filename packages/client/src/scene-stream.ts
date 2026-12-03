@@ -217,6 +217,12 @@ export class SceneProjectionClient {
       this.convergence = reduction.state;
       clearTimeout(this.gapTimer);
       const next = this.convergence.projection;
+      // A new audience's snapshot replaces the scene directly, but the old scene is reported
+      // discarded first, so nothing a consumer derived from the old audience survives.
+      if (previous && next && previous.audienceHash !== next.audienceHash) {
+        this.changed(reachedReady ? "recovering" : "connecting", undefined);
+        if (generation !== this.generation) return;
+      }
       // Ignored snapshots, duplicate patches and elapsed actions cannot satisfy delivery.
       // A compatible snapshot at the retained revision does deliver that committed state.
       if (next && (next !== previous || snapshotRevision === next.revision))
