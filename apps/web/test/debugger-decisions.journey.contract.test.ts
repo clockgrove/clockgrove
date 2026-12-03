@@ -1,6 +1,6 @@
+import { ApiRefusal } from "@clockgrove/client";
 import { decodeEntitySelection, type EntitySelection } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
-import { ApiRefusal } from "../src/api.js";
 import { recentDecisions } from "../src/world-debugger.js";
 
 // The selection's history is one window of the space's journal filtered to this actor, so the

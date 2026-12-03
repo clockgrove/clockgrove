@@ -1,9 +1,16 @@
 import * as scene from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
-import { SceneProjectionClient } from "../src/projection.js";
-import { emptyScene, sceneStatusText } from "../src/scene-projection.js";
-import { later, scope, snapshot } from "./convergence-fixture.js";
-import { sceneSocket } from "./scene-socket-fixture.js";
+import { SceneProjectionClient } from "../src/scene-stream.js";
+import {
+  ackMessage,
+  later,
+  patch,
+  resumeMessage,
+  scope,
+  snapshot,
+  snapshotAt,
+} from "./convergence-fixture.js";
+import { sceneSocket } from "./socket-fixture.js";
 
 afterEach(() => vi.useRealTimers());
 
@@ -82,9 +89,6 @@ it("commits before notification and fences retired transport work", async () => 
   expect(losses.length).toBe(6);
   random.mockRestore();
   await bounded.disconnect();
-  expect(sceneStatusText({ ...emptyScene, status: "Authorization lost" })).toBe(
-    "unavailable. Authorization lost",
-  );
 });
 
 it("waits out an older server with delay-capped reconnects and fails a newer one at once", async () => {
@@ -125,5 +129,61 @@ it("waits out an older server with delay-capped reconnects and fails a newer one
   expect(statuses.at(-1)).toBe("unsupported_projection_version");
   await vi.advanceTimersByTimeAsync(32000);
   expect(sockets.length).toBe(9);
+  await client.disconnect();
+});
+
+it("acknowledges each committed endpoint on its connection version and escalates unanswered requests", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  const sockets: ReturnType<typeof sceneSocket>[] = [];
+  const statuses: string[] = [];
+  const client = new SceneProjectionClient(
+    scope,
+    () => {
+      sockets.push(sceneSocket());
+      return sockets.at(-1)!.socket;
+    },
+    (status, _scene, projection) => statuses.push(`${status}|${projection?.revision}`),
+  );
+  const wire = (message: unknown) =>
+    scene.encodeObserverSceneMessage(scene.decodeObserverSceneMessage(message));
+  await client.connect();
+  const first = sockets[0]!;
+  first.socket.onopen?.();
+  first.deliver(wire(snapshot));
+  first.deliver(wire(patch));
+  expect(first.messages).toEqual([
+    resumeMessage(null),
+    ackMessage("9007199254740993", 1),
+    ackMessage("9007199254740994", 1),
+  ]);
+  // A gap waits one reconnect interval for its predecessor, then asks for a backfill on a new
+  // connection version, and the repaired endpoint is acknowledged on that version.
+  first.deliver(wire(later(2n)));
+  await vi.advanceTimersByTimeAsync(999);
+  expect(first.messages.length).toBe(3);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(first.messages.slice(3)).toEqual([resumeMessage("9007199254740994")]);
+  first.deliver(wire(later(1n)));
+  first.deliver(wire(later(2n)));
+  expect(first.messages.slice(4)).toEqual([ackMessage("9007199254740996", 2)]);
+  expect(statuses.at(-1)).toBe("ready|9007199254740996");
+  // An unanswered request lives 30 s: the backfill escalates to a snapshot request, and that to a
+  // reconnect that resumes from no revision and acknowledges the delivered snapshot.
+  first.deliver(wire(later(4n)));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(first.messages.slice(5)).toEqual([resumeMessage("9007199254740996")]);
+  await vi.advanceTimersByTimeAsync(29_999);
+  expect(first.messages.length).toBe(6);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(first.messages.slice(6)).toEqual([resumeMessage(null)]);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect([sockets.length, statuses.at(-1)]).toEqual([1, "recovering|9007199254740996"]);
+  await vi.advanceTimersByTimeAsync(1000);
+  const second = sockets[1]!;
+  second.socket.onopen?.();
+  second.deliver(wire(snapshotAt(9007199254740998n)));
+  expect(second.messages).toEqual([resumeMessage(null), ackMessage("9007199254740998", 1)]);
+  expect(statuses.at(-1)).toBe("ready|9007199254740998");
   await client.disconnect();
 });

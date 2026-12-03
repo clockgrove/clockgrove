@@ -1,3 +1,11 @@
+import {
+  applyScenePatch,
+  emptyScene,
+  livingSceneOf,
+  reduceSceneState,
+  type SceneStateProjection,
+  sameSceneScope,
+} from "@clockgrove/client";
 import type {
   LivingScene,
   LivingSpatialFrame,
@@ -8,17 +16,8 @@ import type {
   SceneTransientCue,
   SurfaceTier,
 } from "@clockgrove/contracts";
+import { type SceneMaterial, scenePresentations } from "../src/scene-projection.js";
 import {
-  emptyScene,
-  livingSceneOf,
-  reduceSceneState,
-  type SceneMaterial,
-  type SceneStateProjection,
-  sameSceneScope,
-  scenePresentations,
-} from "../src/scene-projection.js";
-import {
-  applyScenePatch,
   framePosition,
   type SceneEmphasis,
   type SceneIntent,

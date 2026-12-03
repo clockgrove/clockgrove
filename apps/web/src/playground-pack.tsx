@@ -1,5 +1,5 @@
+import { ApiRefusal } from "@clockgrove/client";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { ApiRefusal } from "./api.js";
 import { PlaygroundRefusal, type SceneSession } from "./scene-api.js";
 
 declare const __PLAYGROUND__: unknown;

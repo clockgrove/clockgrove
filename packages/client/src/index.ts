@@ -1,0 +1,40 @@
+export {
+  type ConvergenceState,
+  initialConvergence,
+  type ProjectionAction,
+  type ProjectionReduction,
+  type RecoveryBudget,
+  type RecoveryRequest,
+  reduceProjection,
+} from "./convergence.js";
+export { applyScenePatch, livingSceneOf, sameSceneScope } from "./scene-patch.js";
+export {
+  emptyScene,
+  reduceSceneState,
+  type SceneStateProjection,
+  type SceneStateProjectionEvent,
+} from "./scene-state.js";
+export {
+  type ProjectionSocket,
+  SCENE_OLDER_SERVER_MAX_DELAY_MS,
+  SCENE_RECONNECT,
+  SCENE_RECOVERY,
+  SceneProjectionClient,
+  type SceneStreamStatus,
+} from "./scene-stream.js";
+export type { ClientTelemetry, ClientTelemetryCategories } from "./telemetry.js";
+export { type SceneSocketFactory, sceneSocket, webSocketTransport } from "./transport.js";
+export {
+  ConversationTurns,
+  memoryTurnStore,
+  type PendingTurnStore,
+  type TurnHooks,
+  type TurnSettled,
+} from "./turns.js";
+export {
+  ApiRefusal,
+  type Refused,
+  type RuntimeAnswer,
+  type WorldAccess,
+  WorldClient,
+} from "./world-client.js";

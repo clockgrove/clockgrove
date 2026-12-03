@@ -1,13 +1,9 @@
 import {
   type BrowserScope,
   ContractDecodeError,
-  type CorrelationId,
-  type DiagnosticSceneProjection,
-  decodeProjectionMessage,
   decodeSceneServerControl,
   encodeSceneConnectionControl,
   type LivingScene,
-  type ProjectionConnect,
   SCENE_ASSET_MANIFEST_VERSION,
   SCENE_PRIOR_PROJECTION_VERSION,
   SCENE_PROTOCOL,
@@ -22,10 +18,9 @@ import {
   type RecoveryBudget,
   reduceProjection,
 } from "./convergence.js";
-import { measure, timed } from "./measurements.js";
-import { livingSceneOf, sameSceneScope } from "./scene-projection.js";
+import { livingSceneOf, sameSceneScope } from "./scene-patch.js";
+import { type ClientTelemetry, record, timed } from "./telemetry.js";
 
-export { applyScenePatch } from "./world-scene-adapter.js";
 export interface ProjectionSocket {
   readonly closed?: Promise<void>;
   readonly protocol?: string;
@@ -35,92 +30,6 @@ export interface ProjectionSocket {
   onerror: (() => void) | null;
   send(data: string): void;
   close(): void;
-}
-export type ProjectionStatus = "connecting" | "ready" | "degraded" | "unavailable";
-export class ProjectionClient {
-  private socket: ProjectionSocket | undefined;
-  private scene: DiagnosticSceneProjection | undefined;
-  private generation = 0;
-  constructor(
-    private readonly scope: BrowserScope,
-    private readonly correlationId: CorrelationId,
-    private readonly open: () => ProjectionSocket,
-    private readonly changed: (
-      status: ProjectionStatus,
-      scene: DiagnosticSceneProjection | undefined,
-    ) => void,
-  ) {}
-  connect(): void {
-    this.disconnect();
-    const generation = ++this.generation;
-    this.changed("connecting", this.scene);
-    const socket = this.open();
-    this.socket = socket;
-    socket.onopen = () => {
-      if (generation !== this.generation) return;
-      const envelope: ProjectionConnect = {
-        tenantId: this.scope.tenantId,
-        worldId: this.scope.worldId,
-        timelineId: this.scope.timelineId,
-        spaceId: this.scope.spaceId,
-        version: 1,
-        type: "connect",
-        correlationId: this.correlationId,
-        resumeRevision: this.scene?.revision ?? null,
-      };
-      socket.send(JSON.stringify(envelope));
-    };
-    socket.onmessage = ({ data }) => {
-      if (generation !== this.generation) return;
-      try {
-        const message = decodeProjectionMessage(JSON.parse(data));
-        if (message.correlationId !== this.correlationId)
-          throw new Error("projection correlation mismatch");
-        if (message.type === "unavailable") {
-          this.disconnect();
-          this.changed("unavailable", this.scene);
-          return;
-        }
-        const scope = message.type === "snapshot" ? message.scene : message.scope;
-        if (!sameSceneScope(this.scope, scope)) throw new Error("projection scope mismatch");
-        if (message.type === "snapshot") {
-          if (this.scene && message.scene.revision < this.scene.revision) return;
-          this.scene = message.scene;
-        } else {
-          if (this.scene && message.revision <= this.scene.revision) return;
-          if (!this.scene || message.fromRevision !== this.scene.revision) {
-            this.scene = undefined;
-            this.changed("degraded", undefined);
-            this.connect();
-            return;
-          }
-          this.scene = { ...this.scene, revision: message.revision, entities: message.entities };
-        }
-        this.changed("ready", this.scene);
-      } catch {
-        this.disconnect();
-        this.changed("unavailable", this.scene);
-      }
-    };
-    socket.onclose = () => {
-      if (generation === this.generation) {
-        this.disconnect();
-        this.changed("degraded", this.scene);
-      }
-    };
-    socket.onerror = () => {
-      measure("client_errors", "socket");
-      if (generation === this.generation) {
-        this.disconnect();
-        this.changed("degraded", this.scene);
-      }
-    };
-  }
-  disconnect(): void {
-    this.generation++;
-    this.socket?.close();
-    this.socket = undefined;
-  }
 }
 export type SceneStreamStatus =
   | "connecting"
@@ -184,6 +93,8 @@ export class SceneProjectionClient {
       scene: LivingScene | undefined,
       projection?: SceneProjection,
     ) => void,
+    // Absent, nothing is recorded.
+    private readonly telemetry?: ClientTelemetry,
   ) {
     this.convergence = initialConvergence(scope);
   }
@@ -198,12 +109,13 @@ export class SceneProjectionClient {
     try {
       socket = this.open();
     } catch {
-      measure("client_errors", "socket");
+      record(this.telemetry, "client_errors", "socket");
       if (generation === this.generation) this.fail("unavailable");
       return;
     }
     this.socket = socket;
     this.convergence = timed(
+      this.telemetry,
       "reducer_latency_ms",
       "control",
       () =>
@@ -261,7 +173,7 @@ export class SceneProjectionClient {
             const elapsedMs = now - this.reducedAt;
             this.reducedAt = now;
             commit(
-              timed("reducer_latency_ms", "control", () =>
+              timed(this.telemetry, "reducer_latency_ms", "control", () =>
                 reduceProjection(this.convergence, {
                   type: "elapsed",
                   intent: this.convergence.intent,
@@ -327,7 +239,11 @@ export class SceneProjectionClient {
           this.recover();
           return;
         }
-        measure("scene_recovery", request.type === "backfill" ? "gap" : "snapshot_fallback");
+        record(
+          this.telemetry,
+          "scene_recovery",
+          request.type === "backfill" ? "gap" : "snapshot_fallback",
+        );
         delivered = false;
         resume(request.type === "backfill" ? request.fromRevision : null);
       }
@@ -407,6 +323,7 @@ export class SceneProjectionClient {
         const frame =
           typeof value === "object" && value !== null && "type" in value ? value.type : undefined;
         const reduction = timed(
+          this.telemetry,
           "reducer_latency_ms",
           frame === "snapshot" || frame === "patch" ? frame : "control",
           () =>
@@ -446,7 +363,7 @@ export class SceneProjectionClient {
       if (generation === this.generation) this.recover();
     };
     socket.onerror = () => {
-      measure("client_errors", "socket");
+      record(this.telemetry, "client_errors", "socket");
       if (generation === this.generation) this.recover();
     };
   }
@@ -456,7 +373,7 @@ export class SceneProjectionClient {
       this.fail("unavailable");
       return;
     }
-    measure("scene_recovery", "reconnect");
+    record(this.telemetry, "scene_recovery", "reconnect");
     const delay =
       Math.min(SCENE_RECONNECT.firstDelayMs * 2 ** this.attempts, SCENE_OLDER_SERVER_MAX_DELAY_MS) *
       (1 - Math.random() / 2);

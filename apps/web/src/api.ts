@@ -9,8 +9,3 @@ export interface BrowserAuthenticationPort {
 export const localSessionAuthentication: BrowserAuthenticationPort = {
   signIn: async (credential) => ({ credential }),
 };
-export class ApiRefusal extends Error {
-  constructor(readonly status: number) {
-    super(`Runtime request refused (${status})`);
-  }
-}

@@ -10,6 +10,7 @@ export default defineConfig({
     expect: { poll: { timeout: 30_000 } },
     projects: [
       "packages/*",
+      "apps/web",
       {
         test: {
           name: "infra",

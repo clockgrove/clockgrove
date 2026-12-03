@@ -22,9 +22,12 @@ const FILE = "apps/runtime/test/autonomous-parity.postgres.test.ts";
 // The child runs only its own test: each spawner names it (Vitest's `-t`).
 const REPRESENTATIVE_TEST = "compares actual alarm delivery";
 const EVICTION_TEST = "keeps the learning fault across an evicted owner";
+// fixture/reference runs food-decay-and-conservation through its first consume and that consume's
+// retry: 26 of the scenario's 331 revisions (issue 633). The whole scenario runs in every mode in
+// autonomous-parity.long-run.test.ts.
 const REPRESENTATIVES = [
-  ["fixture", "neutral-conformance"],
-  ["fixture/reference", "food-decay-and-conservation"],
+  ["fixture", "neutral-conformance", undefined],
+  ["fixture/reference", "food-decay-and-conservation", "eat-one-again"],
 ] as const;
 
 it.skipIf(isNativeWorldOwnerChild())(
@@ -105,12 +108,19 @@ it.skipIf(isNativeWorldOwnerChild())(
   },
 );
 
-describe("autonomous native parity representative", () => {
+// The two packs' children run side by side, each with its own cluster and runtime (issue 633).
+describe.concurrent("autonomous native parity representative", () => {
   for (const [pack] of REPRESENTATIVES) {
     it.skipIf(isNativeWorldOwnerChild())(
       `owns bounded ${pack} native runtime and disposable PostgreSQL`,
       async () => {
-        await runNativeWorldOwnerProcess(FILE, pack, { testNamePattern: REPRESENTATIVE_TEST });
+        // fixture/reference's child also runs the eviction test below: one cluster and bundle.
+        await runNativeWorldOwnerProcess(FILE, pack, {
+          testNamePattern:
+            pack === "fixture/reference"
+              ? `${REPRESENTATIVE_TEST}|${EVICTION_TEST}`
+              : REPRESENTATIVE_TEST,
+        });
       },
       210_000,
     );
@@ -121,10 +131,13 @@ describe("autonomous native parity representative", () => {
       await withNativeWorldOwner(async (owner) => {
         const representative = REPRESENTATIVES.find(([pack]) => pack === owner.packName);
         if (representative === undefined) throw new Error("native representative pack missing");
-        const [, scenario] = representative;
+        const [, scenario, throughStep] = representative;
         const observations: AutonomousCommandObservation[] = [];
-        const runs = await autonomousScenarioParity(owner, scenario, (observation) =>
-          observations.push(observation),
+        const runs = await autonomousScenarioParity(
+          owner,
+          scenario,
+          (observation) => observations.push(observation),
+          throughStep === undefined ? {} : { throughStep },
         );
         expect(runs.map((run) => run.mode)).toEqual([
           "headless",
@@ -204,18 +217,9 @@ describe("autonomous native parity representative", () => {
 // run, and its new incarnation, which had forgotten the perception fault, learned and diverged. Here
 // the eviction is forced at that point, after the fault is set and before any due work, on
 // favorite-snack-house, which learns the same way in a fifth of the time; the run still matches the
-// pure reference. Its own child, so it runs alone:
-// `-t evicted`.
+// pure reference. It runs in the fixture/reference representative's child, after the representative,
+// on a runtime of its own.
 describe("autonomous native parity across an evicted owner", () => {
-  it.skipIf(isNativeWorldOwnerChild())(
-    "owns a fixture/reference owner evicted mid-run and disposable PostgreSQL",
-    async () => {
-      await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
-        testNamePattern: EVICTION_TEST,
-      });
-    },
-    120_000,
-  );
   it.skipIf(!isNativeWorldOwnerChild())(
     "keeps the learning fault across an evicted owner in frequent-alarms mode",
     async () => {

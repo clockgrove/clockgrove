@@ -26,7 +26,7 @@ import { expect } from "vitest";
 import { REPO_ROOT } from "../../../../packages/simulator/cli/repo.js";
 import { PostgreSqlCommandOwner } from "../../src/world-commands.js";
 import { scenarioDocument } from "../journal-parity.js";
-import { advanceCommand } from "../world-fixture.js";
+import { advanceCommand, connect } from "../world-fixture.js";
 import { canonicalResponse, type NativeWorldOwner } from "./native-harness.js";
 
 export const AUTONOMOUS_MODES = [
@@ -598,61 +598,133 @@ async function storedTerminal(owner: NativeWorldOwner): Promise<Terminal> {
   });
 }
 
+export interface AutonomousParityOptions {
+  readonly modes?: readonly AutonomousMode[];
+  readonly evictAfterStart?: boolean;
+  /**
+   * Runs the scenario only through the step with this key, without its assertions, which may name
+   * later steps; the whole scenario by default.
+   */
+  readonly throughStep?: string;
+}
+
+/**
+ * The owner with its admin SQL on one held connection instead of a psql process per query: a
+ * drain polls the database every 10 ms, and a process per poll was a third of the file's time
+ * (issue 633). `reset` drops the database, so the connection closes first and reopens on the next
+ * query.
+ */
+function heldSql(native: NativeWorldOwner): NativeWorldOwner & { closeSql(): Promise<void> } {
+  let client: ReturnType<typeof connect> | undefined;
+  const closeSql = async () => {
+    const held = client;
+    client = undefined;
+    await held?.close();
+  };
+  return {
+    ...native,
+    // As psql's unaligned tuples: a row per line, columns joined by `|`, NULL empty.
+    sql: async (text) => {
+      client ??= connect(native.fixture.environment, "clockgrove", "clockgrove_admin");
+      const { rows } = await client.query(text);
+      return (rows as Record<string, unknown>[])
+        .map((row) =>
+          Object.values(row)
+            .map((value) => (value === null ? "" : String(value)))
+            .join("|"),
+        )
+        .join("\n")
+        .trim();
+    },
+    reset: async () => {
+      await closeSql();
+      await native.reset();
+    },
+    closeSql,
+  };
+}
+
 /**
  * Every mode's terminal against headless application execution on the full state hash, and every
  * mode (headless included) against the independent pure-kernel reference on the semantic hash.
  */
 export async function autonomousScenarioParity(
-  owner: NativeWorldOwner,
+  native: NativeWorldOwner,
   scenario: string,
   observe?: (observation: AutonomousCommandObservation) => void,
-  {
-    modes = AUTONOMOUS_MODES,
-    evictAfterStart = false,
-  }: { readonly modes?: readonly AutonomousMode[]; readonly evictAfterStart?: boolean } = {},
+  options: AutonomousParityOptions = {},
+): Promise<AutonomousParity[]> {
+  const owner = heldSql(native);
+  try {
+    return await scenarioParity(owner, scenario, observe, options);
+  } finally {
+    await owner.closeSql();
+  }
+}
+
+async function scenarioParity(
+  owner: NativeWorldOwner,
+  scenario: string,
+  observe: ((observation: AutonomousCommandObservation) => void) | undefined,
+  { modes = AUTONOMOUS_MODES, evictAfterStart = false, throughStep }: AutonomousParityOptions,
 ): Promise<AutonomousParity[]> {
   const { document: committed } = await scenarioDocument(
     join(REPO_ROOT, "worlds", owner.packName, "scenarios", `${scenario}.json`),
   );
+  const steps = (committed as { readonly steps: readonly { readonly key: string }[] }).steps;
+  const through =
+    throughStep === undefined
+      ? steps.length
+      : steps.findIndex(({ key }) => key === throughStep) + 1;
+  if (through === 0) throw new Error(`${scenario} has no step ${throughStep}`);
   // The native owner executes no pack rules until the native-owner Objective (issue 525), so both
   // the reference and the native runs record rule intents without running them
   // (docs/w7-rule-golden-review.md).
-  const document = { ...(committed as Record<string, unknown>), rules: "off" };
+  const document = {
+    ...(committed as Record<string, unknown>),
+    rules: "off",
+    ...(throughStep === undefined ? {} : { steps: steps.slice(0, through), assertions: [] }),
+  };
   // Each run's terminal reference is its last committed outcome; a call changing nothing keeps it.
   const reference = new Map<string, string>();
   const headless = new Map<string, string>();
-  const pure = await runScenario(
-    { artifact: owner.world.artifact, source: owner.world.source, scenario: document },
-    {
-      sha256: async (bytes) => sha256Hex(bytes),
-      driver: (run) => {
-        const referenceCall = continuousReference();
-        return {
-          // The native owner records no belief here (`suspendLearning`), so its reference is the
-          // same call without the runner's learned input.
-          call: async ({ learnedCognition: _learned, ...input }) => {
-            const outcome = await referenceCall(input);
-            if (outcome?.ok) {
-              const { state, updatedRandomState, schedules } = outcome.result;
-              reference.set(
-                run,
-                semanticHash({
-                  state,
-                  randomState: serializeNamedRandomState(updatedRandomState),
-                  schedulesHash: scheduleQueueHash(schedules),
-                }),
-              );
-            }
-            return outcome;
-          },
-        };
+  // The first mode's reset (a runtime boot and a database restore, both out of process) runs while
+  // the pure reference computes.
+  const [pure] = await Promise.all([
+    runScenario(
+      { artifact: owner.world.artifact, source: owner.world.source, scenario: document },
+      {
+        sha256: async (bytes) => sha256Hex(bytes),
+        driver: (run) => {
+          const referenceCall = continuousReference();
+          return {
+            // The native owner records no belief here (`suspendLearning`), so its reference is the
+            // same call without the runner's learned input.
+            call: async ({ learnedCognition: _learned, ...input }) => {
+              const outcome = await referenceCall(input);
+              if (outcome?.ok) {
+                const { state, updatedRandomState, schedules } = outcome.result;
+                reference.set(
+                  run,
+                  semanticHash({
+                    state,
+                    randomState: serializeNamedRandomState(updatedRandomState),
+                    schedulesHash: scheduleQueueHash(schedules),
+                  }),
+                );
+              }
+              return outcome;
+            },
+          };
+        },
       },
-    },
-  );
+    ),
+    owner.reset(),
+  ]);
   if (!pure.ok) throw new Error(`pure scenario refused: ${pure.error.code} ${pure.error.path}`);
   const expectedResponses = new Map<string, Awaited<ReturnType<NativeWorldOwner["submit"]>>>();
   const results: AutonomousParity[] = [];
-  for (const mode of modes) {
+  for (const [index, mode] of modes.entries()) {
     let chain = Promise.resolve();
     let last: string | undefined;
     const capture = async (run: string) => {
@@ -688,7 +760,7 @@ export async function autonomousScenarioParity(
         continuation,
       });
     };
-    await owner.reset();
+    if (index > 0) await owner.reset();
     const ran = await runScenario(
       { artifact: owner.world.artifact, source: owner.world.source, scenario: document },
       {

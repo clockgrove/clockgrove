@@ -705,7 +705,7 @@ journey checks the gesture start, the decoded Opus loop points and mute survivin
 | Frame time, 95th percentile | 33.4 ms | Renderer content journey |
 | Entity count | 256 | Renderer content journey |
 | Patch application | 8 ms | Renderer content journey |
-| Reconnect, from observed drop to ready | 3 000 ms | Reconnect schedule, `apps/web/test/stream-convergence.journey.contract.test.ts` |
+| Reconnect, from observed drop to ready | 3 000 ms | Reconnect schedule, `packages/client/test/stream-convergence.journey.contract.test.ts` |
 
 The renderer content journey (`tests/ci/renderer-content.journey.browser.test.mjs`) measures the
 runtime budgets on both backends from the adapter's `metrics`, on its fixture page: the first render,
