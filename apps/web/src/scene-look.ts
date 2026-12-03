@@ -4,9 +4,17 @@ import {
   decodeSceneMaterialDelivery,
   type LivingPose,
   type PackPresentation,
+  type PackSurfacePresentation,
   type SceneMaterialDelivery,
   type ScenePresentationBinding,
   type SceneProjection,
+  type SceneSurfaceHost,
+  type SceneSurfaceMark,
+  type SceneSurfaces,
+  type SceneSurfaceZone,
+  type SurfaceDecalBudgets,
+  type SurfaceTierTreatments,
+  surfaceDecalRefusal,
 } from "@clockgrove/contracts";
 
 /**
@@ -195,8 +203,87 @@ export function defaultSceneLighting(
   };
 }
 
+/** One labelled zone's look (issue 267): its feed facts with its band treatments and sentence. */
+export interface LookedSurfaceZone {
+  readonly zoneId: string;
+  readonly label: string;
+  readonly host: SceneSurfaceHost;
+  readonly channels: SceneSurfaceZone["channels"];
+  readonly treatments: readonly {
+    readonly channel: string;
+    readonly band: string;
+    readonly tiers: SurfaceTierTreatments;
+  }[];
+  /** The zone's ring of recent marks, oldest first. */
+  readonly marks: readonly SceneSurfaceMark[];
+  /** The text path's sentence; null when no current band has a treatment. */
+  readonly sentence: string | null;
+}
+/** The look of a scene's surfaces under its pack's presentation: only the zones it labels. */
+export interface LookedSurfaces {
+  readonly decals: SurfaceDecalBudgets;
+  readonly zones: readonly LookedSurfaceZone[];
+}
+
+/**
+ * The look of the feed's surfaces under the pack's surface presentation, refusing (naming the
+ * tier's budget) a presentation whose decal budget cannot hold the labelled zones' marks.
+ */
+function lookSurfaces(
+  surfaces: SceneSurfaces,
+  presented: PackSurfacePresentation,
+  labelOf: (objectId: string) => string,
+): LookedSurfaces {
+  const labels = new Map(presented.zones.map((zone) => [zone.zoneId, zone.label]));
+  const labelled = surfaces.zones.filter((zone) => labels.has(zone.zoneId));
+  const refusal = surfaceDecalRefusal(
+    presented,
+    labelled.map(({ zoneId, channels, markCapacity }) => ({
+      zoneId,
+      channels: channels.map((entry) => entry.channel),
+      markCapacity,
+    })),
+  );
+  if (refusal !== undefined)
+    throw new ContractDecodeError(
+      `surfaces.decals.${refusal.tier}`,
+      `SURFACE_DECAL_BUDGET_EXCEEDED: holds ${refusal.budget} of ${refusal.required} marks`,
+    );
+  const zones = labelled.map((zone): LookedSurfaceZone => {
+    const label = labels.get(zone.zoneId) as string;
+    // Treatments in channel order, then in the channel's band order.
+    const treatments = zone.channels.flatMap(({ channel, bands }) =>
+      bands.flatMap((band) => {
+        const treatment = presented.treatments.find(
+          (item) => item.channel === channel && item.band === band,
+        );
+        return treatment === undefined ? [] : [treatment];
+      }),
+    );
+    const marker = zone.marks.at(-1)?.actorId ?? null;
+    const phrases = treatments.map((treatment) => treatment.phrase).join(", ");
+    const sentence =
+      treatments.length === 0
+        ? null
+        : marker === null
+          ? `${label} ${phrases}.`
+          : `${label} ${phrases}; most recently by ${labelOf(marker)}.`;
+    return {
+      zoneId: zone.zoneId,
+      label,
+      host: zone.host,
+      channels: zone.channels,
+      treatments: treatments.map(({ channel, band, tiers }) => ({ channel, band, tiers })),
+      marks: zone.marks,
+      sentence,
+    };
+  });
+  return { decals: presented.decals, zones };
+}
+
 /** The feed's facts with the look the web client derives from them and the world's presentation. */
-export type LookedScene = Omit<SceneProjection, "presentationBindings"> & {
+export type LookedScene = Omit<SceneProjection, "presentationBindings" | "surfaces"> & {
+  readonly surfaces?: LookedSurfaces;
   readonly effects?: readonly SceneEffect[];
   readonly lighting?: SceneLighting;
   readonly presentationBindings: readonly (ScenePresentationBinding & {
@@ -207,7 +294,8 @@ export type LookedScene = Omit<SceneProjection, "presentationBindings"> & {
 /**
  * The look of `projection` under the record of its installed pack: a puddle at the floored midpoint
  * of every route, a lantern or window at its projected object's pose, each binding's material for
- * its family, and lighting when the record carries materials. No record, no look.
+ * its family, lighting when the record carries materials and the surfaces' look when it presents
+ * surfaces. No record, no look.
  */
 export function lookScene(
   projection: SceneProjection,
@@ -216,6 +304,7 @@ export function lookScene(
   const {
     effects: _effects,
     lighting: _lighting,
+    surfaces,
     ...facts
   } = projection as SceneProjection & Partial<Pick<LookedScene, "effects" | "lighting">>;
   const bare = projection.presentationBindings.map(
@@ -264,12 +353,22 @@ export function lookScene(
         : undefined);
     return material === undefined ? binding : { ...binding, material };
   });
+  const presented = record.presentation.surfaces;
+  const labels = new Map<string, string>([
+    ...projection.entities.map((entity) => [entity.objectId, entity.presentation.label] as const),
+    ...bare.map((binding) => [binding.objectId, binding.accessibilityLabel] as const),
+  ]);
+  const looked =
+    surfaces === undefined || presented === undefined
+      ? undefined
+      : lookSurfaces(surfaces, presented, (id) => labels.get(id) ?? id);
   const lit =
     record.materials !== undefined ||
     record.presentation.bindings.some((item) => item.material !== undefined);
   return {
     ...facts,
     presentationBindings,
+    ...(looked === undefined ? {} : { surfaces: looked }),
     ...(effects.length === 0 ? {} : { effects }),
     ...(lit
       ? { lighting: defaultSceneLighting(projection.simulationTime, projection.weather, effects) }

@@ -94,7 +94,7 @@ export function assertBrowserSource(source, file) {
 // included), class body, export, signature or new scene file does. Each file is
 // digested by the contract-drift parse, so formatting and comments never count. After reviewing a
 // deliberate vocabulary change, set the digest to the value the failure reports.
-const SUCCESSOR_VOCABULARY_DIGEST = "a651debddd57ff5d191cf800321c094d4ddecb3448d9d6c78b683f17e5bc3c55";
+const SUCCESSOR_VOCABULARY_DIGEST = "d0373847651a57912d495a3a84edbd4f8cf6a8f77a6769bdaa4608ae7bc69fbc";
 export function successorVocabularyDigest(sources) {
   const files = Object.keys(sources)
     .filter((name) => /^scene-[\w-]+\.ts$/u.test(name))

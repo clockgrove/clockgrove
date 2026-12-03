@@ -464,10 +464,16 @@ export function WorldApp({
       ?.label ?? shown?.spaceLabel;
   // The look is derived once per committed projection, not on every render of the shell.
   const projection = state.projection;
-  const effects = useMemo(
-    () => projection && effectsText(lookScene(projection, worldPresentations), dayLengthMs),
-    [projection, dayLengthMs],
-  );
+  const looked = useMemo(() => {
+    if (!projection) return undefined;
+    // A refused presentation has no look here; the renderer reports it as assets unavailable.
+    try {
+      return lookScene(projection, worldPresentations);
+    } catch {
+      return undefined;
+    }
+  }, [projection]);
+  const effects = useMemo(() => looked && effectsText(looked, dayLengthMs), [looked, dayLengthMs]);
   return (
     <div
       ref={shell}
@@ -637,7 +643,7 @@ export function WorldApp({
               select={select}
               focus={focus}
             />
-            <TextSceneSurfaces surfaces={state.projection?.surfaces} session={session} />
+            <TextSceneSurfaces surfaces={looked?.surfaces} session={session} />
             {(state.projection?.privateCognition?.length ?? 0) > 0 && (
               <>
                 <h3>Private memories</h3>
@@ -672,7 +678,7 @@ export function WorldApp({
           <LiveChanges
             scene={scene}
             feed={typeof status === "object" ? status.feed : undefined}
-            surfaces={state.projection?.surfaces}
+            surfaces={looked?.surfaces}
           />
         )}
         {scene && shown && <Timeline session={session} scene={scene} status={status} />}

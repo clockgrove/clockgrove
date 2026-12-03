@@ -70,9 +70,9 @@ export class Headless3DAdapter implements WorldSceneAdapter {
   get scene(): LivingScene | undefined {
     return this.projection.scene;
   }
-  /** The committed projection's surface look at `tier`, seeded by its world and timeline (issue 267). */
+  /** The looked projection's surface look at `tier`, seeded by its world and timeline (issue 267). */
   get surfaceLook(): SurfaceLook | undefined {
-    const { surfaces, worldId, timelineId } = this.committed ?? {};
+    const { surfaces, worldId, timelineId } = this.looked ?? {};
     return surfaces && surfaceLook(surfaces, this.tier, `${worldId}/${timelineId}`);
   }
   loadSnapshot(snapshot: SceneProjection): void {
