@@ -57,7 +57,11 @@ async function launch() {
     if (values.port === "" || !Number.isInteger(port) || port < 0 || port > 65_535)
       throw new Error(`--port must be a port number, not "${values.port}"`);
     const hours = Number(values.hours ?? 4);
-    if (!(hours > 0)) throw new Error(`--hours must be a positive number, not "${values.hours}"`);
+    // 596 h keeps the bound and its 5 minute teardown margin under Node's longest timer (2^31-1 ms).
+    if (!(hours > 0 && hours <= 596))
+      throw new Error(
+        `--hours must be a number of hours above 0 and at most 596, not "${values.hours}"`,
+      );
     if (values.seed === "") throw new Error("--seed must not be empty");
     options = { pack, seed: values.seed, port, sessionMs: hours * 60 * 60_000 };
   } catch (error) {
