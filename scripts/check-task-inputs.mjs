@@ -239,7 +239,10 @@ export async function taskInputProblems(root) {
         for (const { directory, task } of owners.get(file) ?? []) {
           if (definition(directory, task)?.cache === false) continue;
           if (reached(directory, task).has(target)) continue;
-          const globs = inputs(directory, task);
+          const globs = [
+            ...inputs(directory, task),
+            ...(task === "test" ? inputs(directory, "check") : []),
+          ];
           if (matches(candidate, globs) || matches(`${candidate}/x`, globs)) continue;
           const { name } = packages.get(directory);
           problems.push(

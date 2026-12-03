@@ -61,7 +61,8 @@
       ]
     },
     "@clockgrove/assets#check": {
-      "dependsOn": ["transit", "@clockgrove/web#transit"],
+      "dependsOn": ["transit"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/scene-budgets.json"],
       "outputs": []
     },
     "@clockgrove/runtime#check": {
