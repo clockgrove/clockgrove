@@ -4,6 +4,7 @@
 // expressions, npm's legacy licenses array and exact-version verified records.
 import { execFileSync, spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,7 +34,12 @@ import {
   hostWallTimeBound,
 } from "../../scripts/ci/qualify-wave3-load-curves.mjs";
 import { checkContractDrift, generateContractInventory } from "../../scripts/contract-drift.mjs";
-import { checkLicense, componentLicenses, openAdvisories } from "../../scripts/supply-chain.mjs";
+import {
+  checkLicense,
+  componentLicenses,
+  lockedComponents,
+  openAdvisories,
+} from "../../scripts/supply-chain.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const run = (command, args, cwd = root) =>
@@ -369,6 +375,51 @@ it("vulnerability scan accepts an advisory only for its exact version, GHSA id a
   ]).toEqual([[], ["pkg"], ["pkg"], ["pkg"], ["pkg"], ["pkg"]]);
   expect(Object.keys(openAdvisories({}, {}, { accepted, today: "2026-12-17" }))).toEqual([]);
 });
+// #691: a failed, refused or truncated registry read is retried with a fresh body, then named as
+// the registry's failure, not the package's.
+it("registry reads retry transport failures and truncated bodies, then report the registry", () =>
+  inTemporary("clockgrove-registry-", async (directory) => {
+    await writeFile(
+      path.join(directory, "pnpm-lock.yaml"),
+      "lockfileVersion: '9.0'\n\npackages:\n\n  left-pad@1.3.0:\n    resolution: {integrity: sha512-x}\n\nsnapshots:\n\n  left-pad@1.3.0: {}\n",
+    );
+    let answers = [];
+    const hits = [];
+    const server = createServer((request, response) => {
+      hits.push(request.url);
+      const body = answers.shift() ?? 503;
+      if (body === 503) response.writeHead(503).end();
+      else response.writeHead(200, { "content-type": "application/json" }).end(body);
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const registryUrl = `http://127.0.0.1:${server.address().port}`;
+    try {
+      answers = [
+        503,
+        '{"name":"left-pad","vers',
+        '{"name":"left-pad","version":"1.3.0","license":"WTFPL"}',
+      ];
+      const components = await lockedComponents(directory, { registryUrl, delayMs: 1 });
+      expect(components.map((component) => [component["bom-ref"], component.licenses])).toEqual([
+        ["left-pad@1.3.0", [{ expression: "WTFPL" }]],
+      ]);
+      expect(hits).toEqual(Array(3).fill("/left-pad/1.3.0"));
+      hits.length = 0;
+      answers = [];
+      const failure = await lockedComponents(directory, { registryUrl, delayMs: 1 }).catch(
+        (error) => error,
+      );
+      expect(failure.message).toMatch(
+        new RegExp(
+          `^registry unavailable: left-pad@1\\.3\\.0 at ${registryUrl}/left-pad/1\\.3\\.0: [^\\n]+$`,
+          "u",
+        ),
+      );
+      expect(hits).toHaveLength(5);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }));
 // #367: a legacy list names every licence the package is under, so each must be allowed.
 it("license check reads npm's legacy licenses array and verified records for the exact version only", () => {
   const verified = new Map([["verified@0.4.0", { license: "Apache-2.0", evidence: "x" }]]);
