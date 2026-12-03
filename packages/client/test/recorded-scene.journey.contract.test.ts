@@ -5,8 +5,10 @@ import {
   type SceneProjection,
 } from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
+import { connectionTicket } from "../src/credentials.js";
 import { SCENE_OPEN_TIMEOUT_MS, SceneProjectionClient } from "../src/scene-stream.js";
 import { sceneSocket as openSceneSocket } from "../src/transport.js";
+import { ApiRefusal } from "../src/world-client.js";
 import recorded from "./fixtures/scene-messages.json" with { type: "json" };
 import { sceneSocket } from "./socket-fixture.js";
 
@@ -236,4 +238,123 @@ it("bounds a stalled ticket exchange by the open timeout, and a disconnect abort
   await vi.advanceTimersByTimeAsync(SCENE_OPEN_TIMEOUT_MS * 2);
   // The disconnect aborted the second exchange at once: no retries, no socket opened.
   expect([aborted.length, fetch.mock.calls.length, opened]).toEqual([2, 2, []]);
+});
+
+// An exchange answering each status in turn, then 500.
+function answering(...answers: (readonly [number, object])[]) {
+  return vi.fn(async () => {
+    const [status, body] = answers.shift() ?? [500, {}];
+    return { ok: status === 200, status, json: async () => body } as Response;
+  });
+}
+
+it.each([
+  [
+    "a 401 after the fresh-token retry",
+    [
+      [401, { error: "authentication_refused", reason: "token-expired" }],
+      [401, { error: "authentication_refused", reason: "membership-banned" }],
+    ] as const,
+  ],
+  ["a 403", [[403, { error: "forbidden" }]] as const],
+])(
+  "ends the scene as authorization_lost on %s from the exchange, with no reconnect and no socket",
+  async (_name, answers) => {
+    vi.useFakeTimers();
+    const opened = stubWebSocket();
+    const fetch = answering(...answers);
+    const states: string[] = [];
+    const client = new SceneProjectionClient(
+      scope,
+      (signal) =>
+        openSceneSocket(scope, async () => "token", "http://local.test:5173", { fetch, signal }),
+      (status) => states.push(status),
+    );
+    await client.connect();
+    await vi.advanceTimersByTimeAsync(SCENE_OPEN_TIMEOUT_MS * 4);
+    expect([states, fetch.mock.calls.length, opened]).toEqual([
+      ["connecting", "authorization_lost"],
+      answers.length,
+      [],
+    ]);
+    await client.disconnect();
+  },
+);
+
+it("carries the exchange's refusal reason, so a ban is told from an expired token", async () => {
+  const refused = (reason: string) =>
+    connectionTicket("http://local.test:5173", scope, async () => "token", {
+      fetch: answering(
+        [401, { error: "authentication_refused", reason: "token-expired" }],
+        [401, { error: "authentication_refused", reason }],
+      ),
+    }).catch((error: unknown) => error);
+  const banned = await refused("membership-banned");
+  const expired = await refused("token-expired");
+  expect(banned).toBeInstanceOf(ApiRefusal);
+  expect([(banned as ApiRefusal).status, (banned as ApiRefusal).reason]).toEqual([
+    401,
+    "membership-banned",
+  ]);
+  expect((expired as ApiRefusal).reason).toBe("token-expired");
+});
+
+it("retries a 401 issuer-unavailable like a 503 and recovers, never authorization_lost", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
+  const opened = stubWebSocket();
+  const unavailable = [
+    401,
+    { error: "authentication_refused", reason: "issuer-unavailable" },
+  ] as const;
+  const fetch = answering(unavailable, unavailable, unavailable, [
+    200,
+    { ticket: "t.a", expiresAt: Date.now() + 30_000, expiresInMs: 30_000 },
+  ]);
+  const states: string[] = [];
+  const client = new SceneProjectionClient(
+    scope,
+    (signal) =>
+      openSceneSocket(scope, async () => "token", "http://local.test:5173", { fetch, signal }),
+    (status) => states.push(status),
+  );
+  const connecting = client.connect();
+  // The exchange waits out its retries, then the scene recovers and reconnects.
+  await vi.advanceTimersByTimeAsync(3_000);
+  await connecting;
+  expect(states).toEqual(["connecting", "recovering"]);
+  await vi.advanceTimersByTimeAsync(SCENE_OPEN_TIMEOUT_MS);
+  expect([states.includes("authorization_lost"), fetch.mock.calls.length, opened]).toEqual([
+    false,
+    4,
+    [[SCENE_PROTOCOL, "clockgrove.ticket.t.a"]],
+  ]);
+  await client.disconnect();
+});
+
+it("settles connect when the credential provider stalls, at the open timeout and on disconnect", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
+  const opened = stubWebSocket();
+  const fetch = vi.fn();
+  // The provider never answers, as while an identity provider's session refresh hangs.
+  const credential = vi.fn(() => new Promise<string>(() => undefined));
+  const states: string[] = [];
+  const client = new SceneProjectionClient(
+    scope,
+    (signal) => openSceneSocket(scope, credential, "http://local.test:5173", { fetch, signal }),
+    (status) => states.push(status),
+  );
+  let settled = false;
+  const connecting = client.connect().then(() => {
+    settled = true;
+  });
+  await vi.advanceTimersByTimeAsync(SCENE_OPEN_TIMEOUT_MS);
+  await connecting;
+  expect([settled, states]).toEqual([true, ["connecting", "recovering"]]);
+  await vi.advanceTimersByTimeAsync(750);
+  expect(credential).toHaveBeenCalledTimes(2);
+  await client.disconnect();
+  await vi.advanceTimersByTimeAsync(SCENE_OPEN_TIMEOUT_MS * 2);
+  expect([credential.mock.calls.length, fetch.mock.calls.length, opened]).toEqual([2, 0, []]);
 });

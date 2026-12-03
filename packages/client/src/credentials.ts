@@ -5,7 +5,7 @@ import {
   decodeConnectionTicket,
 } from "@clockgrove/contracts/client";
 import { SCENE_RECONNECT } from "./scene-stream.js";
-import { ApiRefusal } from "./world-client.js";
+import { ApiRefusal, refusalFrom, tokenFrom } from "./world-client.js";
 
 /**
  * Returns a fresh token from one of the world's trusted issuers. The SDK calls it for every HTTP
@@ -27,10 +27,12 @@ const TICKET_RETRY_DELAYS_MS = [SCENE_RECONNECT.firstDelayMs, SCENE_RECONNECT.fi
 
 /**
  * Exchanges a fresh token for a scene connection ticket of one scope. A transport failure, 429 or
- * 5xx and a ticket about to expire are retried (`TICKET_RETRY_DELAYS_MS`); a 401 is retried once
- * with a fresh token. Anything else throws `ApiRefusal` with the status, 503 for a transport or
- * decoding failure, or 401 when the provider gives no token. An aborted `signal` stops it at once,
- * throwing the signal's reason, and is passed to each `fetch`.
+ * 5xx (a 401 `issuer-unavailable` counts as 503) and a ticket about to expire are retried
+ * (`TICKET_RETRY_DELAYS_MS`); any other 401 is retried once with a fresh token. Anything else
+ * throws `ApiRefusal` with the status and the answer's reason, 503 for a transport or decoding
+ * failure, or 401 when the provider gives no token. An aborted `signal` stops it at once, even while
+ * the provider is still producing a token, throwing the signal's reason, and is passed to each
+ * `fetch`.
  */
 export async function connectionTicket(
   origin: string,
@@ -48,14 +50,9 @@ export async function connectionTicket(
   const { tenantId, worldId, timelineId, spaceId } = scope;
   let refreshed = false;
   for (let retry = 0; ; retry++) {
-    signal?.throwIfAborted();
-    let token: string;
-    try {
-      token = await credential();
-    } catch {
-      throw new ApiRefusal(401);
-    }
+    const token = await tokenFrom(credential, signal);
     let status: number;
+    let reason: string | undefined;
     let wait = true;
     signal?.throwIfAborted();
     const sentAt = now();
@@ -77,6 +74,8 @@ export async function connectionTicket(
         // A fresh token yields a fresh ticket at once; there is nothing to wait out.
         status = 503;
         wait = false;
+      } else {
+        ({ status, reason } = await refusalFrom(response));
       }
     } catch (error) {
       if (signal?.aborted) throw signal.reason ?? error;
@@ -88,7 +87,8 @@ export async function connectionTicket(
       continue;
     }
     const delay = TICKET_RETRY_DELAYS_MS[retry];
-    if ((status !== 429 && status < 500) || delay === undefined) throw new ApiRefusal(status);
+    if ((status !== 429 && status < 500) || delay === undefined)
+      throw new ApiRefusal(status, reason);
     if (wait) await pause(delay, signal);
   }
 }
