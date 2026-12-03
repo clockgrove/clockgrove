@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "dependent",
   "animationFamily": "shelter",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "6102f4663c49a0749acfeb5b66b24fd0d4c6e92a89f4640eb0871024a03b88ac",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 256,
-    "y": 48
-  },
   "accessibilityLabel": "The kit sheltering"
 }

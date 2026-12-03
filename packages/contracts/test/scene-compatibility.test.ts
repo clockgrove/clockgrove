@@ -67,9 +67,12 @@ it("rejects incompatible serialized protocol, projection, asset and client versi
       } catch (error) {
         expect(error).toBeInstanceOf(SceneCompatibilityError);
         if (!(error instanceof SceneCompatibilityError)) throw error;
-        const expected = ["projectionVersion", "assetManifestVersion"].includes(mismatch.field)
-          ? 2
-          : 1;
+        const expected =
+          mismatch.field === "assetManifestVersion"
+            ? 3
+            : mismatch.field === "projectionVersion"
+              ? 2
+              : 1;
         expect({ code: error.code, actual: error.actual, expected: error.expected }).toEqual({
           code: mismatch.code,
           actual: 9,
@@ -101,7 +104,7 @@ it("refuses a patch declaring a newer projection version with its stable code, w
   );
   const newer = {
     op: "set_compatibility",
-    compatibility: { projectionVersion: 9, assetManifestVersion: 2, clientVersion: 1 },
+    compatibility: { projectionVersion: 9, assetManifestVersion: 3, clientVersion: 1 },
   };
   for (const payload of [
     { ...patch.payload, operations: [newer] },
@@ -125,7 +128,7 @@ it("accepts the prior projection version 1 only without version 2's pack, routes
       ),
     ),
   );
-  const v1 = { projectionVersion: 1, assetManifestVersion: 2, clientVersion: 1 };
+  const v1 = { projectionVersion: 1, assetManifestVersion: 3, clientVersion: 1 };
   const { pack: _pack, routes: _routes, activities: _activities, ...prior } = snapshot.payload;
   const decoded = decodeObserverSceneMessage({
     ...snapshot,
@@ -174,7 +177,7 @@ it("freezes strict audience and complete reviewed asset metadata", async () => {
     ),
   );
   expect(decodeSceneAssetManifest(manifest)).toEqual({
-    version: 2,
+    version: 3,
     contentHash: "sha256-manifest-content",
     assets: [
       {
@@ -195,7 +198,6 @@ it("freezes strict audience and complete reviewed asset metadata", async () => {
         bounds: ["0", "0", "1", "1"],
         palette: ["brown", "gray"],
         contentHash: "sha256-keeper-content",
-        atlasLocation: "atlas/keeper",
         accessibilityLabel: "Keeper resting",
       },
     ],
@@ -205,7 +207,7 @@ it("freezes strict audience and complete reviewed asset metadata", async () => {
       decodeSceneAssetManifest(
         JSON.parse(JSON.stringify({ ...manifest, ...reshaped, version: 9 })),
       ),
-    ).toThrow("unsupported_asset_manifest_version; actual=9; expected=2");
+    ).toThrow("unsupported_asset_manifest_version; actual=9; expected=3");
   expect(() => decodeSceneAssetManifest({ contentHash: "x", assets: [] })).toThrow(
     "manifest.version: missing field",
   );

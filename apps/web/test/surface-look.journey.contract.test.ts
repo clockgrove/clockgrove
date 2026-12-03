@@ -32,7 +32,7 @@ it("derives the surface look from the feed's facts and the pack's presentation, 
         {
           presentation: {
             presentationVersion: 1,
-            assetManifestVersion: 2,
+            assetManifestVersion: 3,
             pack: { id: "clockgrove.fixture-hall", version: "1.0.0" },
             bindings: [
               {

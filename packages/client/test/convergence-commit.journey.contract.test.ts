@@ -56,14 +56,14 @@ it("commits complete validated projections atomically and distinguishes input re
       ...snapshot,
       payload: {
         ...snapshot.payload,
-        compatibility: { ...snapshot.payload.compatibility, [field]: 3 },
+        compatibility: { ...snapshot.payload.compatibility, [field]: 4 },
       },
     }).toThrowError(
       expect.objectContaining({
         constructor: SceneCompatibilityError,
         code,
-        actual: 3,
-        expected: ["projectionVersion", "assetManifestVersion"].includes(field) ? 2 : 1,
+        actual: 4,
+        expected: { projectionVersion: 2, assetManifestVersion: 3, clientVersion: 1 }[field],
       }),
     );
   const defect = new Error("internal sentinel");

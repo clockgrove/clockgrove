@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "keeper",
   "animationFamily": "play",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "3f4fd56a9c1d55801c2333b8d4fa4cd7ca82eb72e8b90f7b45fe70a0b2a29f20",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 0,
-    "y": 80
-  },
   "accessibilityLabel": "Keeper playing"
 }

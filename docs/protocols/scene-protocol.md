@@ -697,7 +697,7 @@ data ends at `presentation_refused`, and `refusal` names the refused field and w
 A recorded session (`connected` in the fixture), shortened. The client sends:
 
 ```json
-{"protocolVersion":1,"type":"resume","lastAppliedRevision":null,"assetManifestVersion":2}
+{"protocolVersion":1,"type":"resume","lastAppliedRevision":null,"assetManifestVersion":3}
 ```
 
 The server answers with a recovery notice and a snapshot at revision 0 (payload shortened):

@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "lantern",
   "animationFamily": "loop",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "e318f71d702c09d5fdd86868944baed2a76651f62a53a236fb587232b9911966",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 512,
-    "y": 80
-  },
   "accessibilityLabel": "The porch lantern"
 }

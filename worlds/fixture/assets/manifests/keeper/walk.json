@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "keeper",
   "animationFamily": "walk",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "efe86f121d4d99c54770abbdb1374e79b64a8e4a3ce9efca2d900bc563f5cb17",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 384,
-    "y": 80
-  },
   "accessibilityLabel": "Keeper walking"
 }

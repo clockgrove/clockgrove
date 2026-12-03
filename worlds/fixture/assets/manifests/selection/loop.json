@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "selection",
   "animationFamily": "loop",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "799bb855708e2e50f76ea3c2b01b8b8a42a1c56cfb2ebb103519320af4ddc032",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 744,
-    "y": 80
-  },
   "accessibilityLabel": "Selection ring"
 }

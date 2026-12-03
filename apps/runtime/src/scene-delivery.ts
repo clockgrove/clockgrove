@@ -472,7 +472,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
         protocolVersion: 1,
         type: "resume",
         lastAppliedRevision: stored.acknowledgedRevision,
-        assetManifestVersion: 2,
+        assetManifestVersion: 3,
       });
       return;
     }

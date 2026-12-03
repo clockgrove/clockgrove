@@ -100,7 +100,7 @@ it("observes socket revisions, recovers gaps and supplies renderer-neutral 3D se
       {
         presentation: {
           presentationVersion: 1,
-          assetManifestVersion: 2,
+          assetManifestVersion: 3,
           pack: { id: "resident-pack", version: "1.0.0" },
           bindings: [
             {

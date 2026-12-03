@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "trash-can",
   "animationFamily": "static",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "b9418bf6246ee6e44b64afc59e8f79503e28f259369a26eefd2a100154631e3e",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 808,
-    "y": 80
-  },
   "accessibilityLabel": "The trash can"
 }

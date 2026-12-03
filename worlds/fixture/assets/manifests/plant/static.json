@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "plant",
   "animationFamily": "static",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "b1274366d8f2a12a221cce251c9d6a3cf184c4f2bf8cebb443f7d25c1dc55807",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 576,
-    "y": 80
-  },
   "accessibilityLabel": "The herb patch"
 }

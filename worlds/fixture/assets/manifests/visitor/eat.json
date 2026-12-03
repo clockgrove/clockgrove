@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "visitor",
   "animationFamily": "eat",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "072482a41a89d3f17d81f06e6a32db10e96f217df2eda5b1de22eefe721073b1",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 896,
-    "y": 80
-  },
   "accessibilityLabel": "Visitor eating"
 }

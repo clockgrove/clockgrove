@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "contentHash": "sha256-manifest-content",
   "assets": [
     {
@@ -39,7 +39,6 @@
         "gray"
       ],
       "contentHash": "sha256-keeper-content",
-      "atlasLocation": "atlas/keeper",
       "accessibilityLabel": "Keeper resting"
     }
   ]

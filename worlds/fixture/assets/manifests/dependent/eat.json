@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "dependent",
   "animationFamily": "eat",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "0a501fbe614941d6c1e0baabcef89f333805326b788801c5edc0dfac5f5d7508",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 832,
-    "y": 0
-  },
   "accessibilityLabel": "The kit eating"
 }

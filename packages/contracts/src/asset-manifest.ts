@@ -6,7 +6,6 @@ import {
   integer,
   literal,
   literalVersion,
-  nonNegativeInteger,
   optional,
   record,
   string,
@@ -14,7 +13,7 @@ import {
 } from "./validation.js";
 
 /** The asset-manifest version a scene snapshot's `compatibility.assetManifestVersion` names. */
-export const ASSET_MANIFEST_VERSION = 2;
+export const ASSET_MANIFEST_VERSION = 3;
 /**
  * Licenses an asset may deploy under (issue 813 decision): the repository's own MIT license for original
  * Clockgrove work, and the two Creative Commons licenses that allow redistribution in a product.
@@ -64,7 +63,7 @@ export interface AssetProvenance {
 export interface AssetManifest {
   /** Material channels inherit this asset role, frame grid, bounds and animation timing. */
   readonly material?: AssetMaterial;
-  readonly assetManifestVersion: 2;
+  readonly assetManifestVersion: typeof ASSET_MANIFEST_VERSION;
   /** Kebab-case; with `animationFamily` the manifest's identity. */
   readonly assetId: string;
   readonly animationFamily: AssetAnimationFamily;
@@ -108,12 +107,13 @@ export interface AssetManifest {
     readonly width: number;
     readonly height: number;
   };
-  /** Every opaque colour the source uses, `#rrggbb`, sorted. */
-  readonly palette: readonly string[];
+  /**
+   * Every opaque colour the source uses, `#rrggbb`, unique, in the order the asset's writer lists
+   * them; absent when the world's style profile does not constrain colour.
+   */
+  readonly palette?: readonly string[];
   /** SHA-256 of the exact source bytes. */
   readonly contentHash: string;
-  /** Frame 0's top-left in the atlas; later frames follow to its right. */
-  readonly atlas: { readonly atlasId: string; readonly x: number; readonly y: number };
   readonly accessibilityLabel: string;
 }
 
@@ -153,12 +153,10 @@ export function decodeAssetManifest(value: unknown, path = "manifest"): AssetMan
       "anchor",
       "footprint",
       "bounds",
-      "palette",
       "contentHash",
-      "atlas",
       "accessibilityLabel",
     ],
-    ["material"],
+    ["material", "palette"],
     path,
   );
   const material = optional(v, "material", decodeAssetMaterial, path);
@@ -277,16 +275,14 @@ export function decodeAssetManifest(value: unknown, path = "manifest"): AssetMan
   exactKeys(bounds, ["x", "y", "width", "height"], [], `${path}.bounds`);
   const bx = bounded(bounds.x, 0, width - 1, `${path}.bounds.x`);
   const by = bounded(bounds.y, 0, height - 1, `${path}.bounds.y`);
-  const atlas = record(v.atlas, `${path}.atlas`);
-  exactKeys(atlas, ["atlasId", "x", "y"], [], `${path}.atlas`);
-  const palette = array(v.palette, `${path}.palette`, (c, p) =>
-    pattern(c, colour, p, "a #rrggbb colour"),
-  );
-  if (palette.length === 0 || palette.some((c, i) => i > 0 && (palette[i - 1] as string) >= c))
-    throw new ContractDecodeError(`${path}.palette`, "expected sorted, unique colours");
+  const palette = optional(v, "palette", (value, p) =>
+    array(value, p, (c, at) => pattern(c, colour, at, "a #rrggbb colour")),
+  path);
+  if (palette !== undefined && new Set(palette).size !== palette.length)
+    throw new ContractDecodeError(`${path}.palette`, "expected unique colours");
 
   return Object.freeze({
-    assetManifestVersion: 2,
+    assetManifestVersion: ASSET_MANIFEST_VERSION,
     ...(material === undefined ? {} : { material }),
     assetId,
     animationFamily,
@@ -334,13 +330,8 @@ export function decodeAssetManifest(value: unknown, path = "manifest"): AssetMan
       width: bounded(bounds.width, 1, width - bx, `${path}.bounds.width`),
       height: bounded(bounds.height, 1, height - by, `${path}.bounds.height`),
     }),
-    palette,
+    ...(palette === undefined ? {} : { palette }),
     contentHash: pattern(v.contentHash, sha256, `${path}.contentHash`, "a lowercase SHA-256"),
-    atlas: Object.freeze({
-      atlasId: pattern(atlas.atlasId, kebab, `${path}.atlas.atlasId`, "a kebab-case id"),
-      x: nonNegativeInteger(atlas.x, `${path}.atlas.x`),
-      y: nonNegativeInteger(atlas.y, `${path}.atlas.y`),
-    }),
     accessibilityLabel: string(v.accessibilityLabel, `${path}.accessibilityLabel`),
   });
 }

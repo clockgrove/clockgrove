@@ -15,7 +15,7 @@ const reports: unknown[] = [];
 // snapshot naming the `-lantern` pack also places a lantern at the marker.
 const record = (id: string, effects: unknown[]) => ({
   presentation: {
-    presentationVersion: 1, assetManifestVersion: 2, pack: { id, version: "1.0.0" }, bindings: [], effects,
+    presentationVersion: 1, assetManifestVersion: 3, pack: { id, version: "1.0.0" }, bindings: [], effects,
   },
   drawable: [], materials: {},
   activity: { families: [], moving: "walk", shelter: "shelter", arrived: "eat", seeking: "sniff" },

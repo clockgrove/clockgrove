@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "keeper",
   "animationFamily": "idle",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "ef93e340a65316f554303644e708af6f934b12ecf32b031c0af09ac36881ab46",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 792,
-    "y": 48
-  },
   "accessibilityLabel": "Keeper standing"
 }

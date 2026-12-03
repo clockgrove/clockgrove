@@ -1,5 +1,5 @@
 {
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "visitor",
   "animationFamily": "idle",
   "source": {
@@ -49,10 +49,5 @@
     "#808080"
   ],
   "contentHash": "dbaf224afd9282e565be6fd601d6c9f322f975bedeea06307edf82dd64c89c57",
-  "atlas": {
-    "atlasId": "fixture-world",
-    "x": 0,
-    "y": 176
-  },
   "accessibilityLabel": "Visitor standing"
 }

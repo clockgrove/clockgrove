@@ -1,6 +1,6 @@
 {
   "kind": "audio",
-  "assetManifestVersion": 2,
+  "assetManifestVersion": 3,
   "assetId": "fixture-footstep-3",
   "source": {
     "kind": "authored",
