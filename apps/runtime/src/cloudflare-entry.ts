@@ -1783,7 +1783,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         const canonicalScope = { ...scope, spaceId: canonical.spaceId };
         const route = await runtimeRouteName("space", canonicalScope);
         const stub = env.SPACE_DO.get(env.SPACE_DO.idFromName(route));
-        if (stub.advanceLocalClock === undefined) throw new Error("local clock advance unavailable");
+        if (stub.advanceLocalClock === undefined)
+          throw new Error("local clock advance unavailable");
         // Called on the stub itself: an RPC method taken off its stub is not callable.
         return unwrapWorldCommandRpc(
           await callWorldOwner(() => stub.advanceLocalClock!(canonicalScope, context, target)),
