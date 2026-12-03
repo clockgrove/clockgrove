@@ -6,7 +6,7 @@ import { SignJWT } from "jose";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LOCAL_TEST_PRINCIPALS } from "../local/test-auth.js";
 import { createTestIssuer, type TestIssuer } from "../local/test-issuer.js";
-import { composeTrustedIssuers, oidcIssuer, TrustedIssuers } from "../src/trusted-issuers.js";
+import { composeTrustedIssuers, oidcIssuer } from "../src/trusted-issuers.js";
 import { RuntimeWorker } from "../src/worker.js";
 import { authenticationFixture, authenticationRequest } from "./auth-fixture.js";
 
