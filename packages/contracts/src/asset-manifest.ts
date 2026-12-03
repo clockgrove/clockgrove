@@ -1,13 +1,4 @@
-import { decodePackAudioPresentation, type PackAudioPresentation } from "./audio-asset.js";
-import { decodeOpaqueId, type ObjectId } from "./ids.js";
 import { type AssetMaterial, decodeAssetMaterial } from "./material.js";
-import {
-  decodeSceneMaterialDelivery,
-  decodeScenePresentationBinding,
-  type SceneMaterialDelivery,
-  type ScenePresentationBinding,
-} from "./scene-protocol.js";
-import { decodePackSurfacePresentation, type PackSurfacePresentation } from "./scene-surfaces.js";
 import {
   array,
   ContractDecodeError,
@@ -24,8 +15,6 @@ import {
 
 /** The asset-manifest version a scene snapshot's `compatibility.assetManifestVersion` names. */
 export const ASSET_MANIFEST_VERSION = 2;
-/** The pack presentation-metadata version. */
-export const PACK_PRESENTATION_VERSION = 1;
 /**
  * Licenses an asset may deploy under (issue 813 decision): the repository's own MIT license for original
  * Clockgrove work, and the two Creative Commons licenses that allow redistribution in a product.
@@ -461,107 +450,3 @@ export function assetDeployRefusals(
   return Object.freeze(refusals);
 }
 
-export type PackPresentationEffectRole =
-  | "path"
-  | "rain"
-  | "puddle"
-  | "lantern"
-  | "window"
-  | "selection";
-export interface PackPresentationEffect {
-  readonly role: PackPresentationEffectRole;
-  readonly assetId: string;
-  readonly animationFamily: AssetAnimationFamily;
-  /** Where a placed effect sits (lantern, window); null for scene-wide effects. */
-  readonly objectId: ObjectId | null;
-}
-/** A pack presentation's binding: the feed binding's shape with the default family's material. */
-export interface PackPresentationBinding extends ScenePresentationBinding {
-  readonly material?: SceneMaterialDelivery;
-}
-/** A world pack's versioned presentation metadata: its stable IDs bound to asset manifests. */
-export interface PackPresentation {
-  readonly presentationVersion: 1;
-  readonly assetManifestVersion: 2;
-  readonly pack: { readonly id: string; readonly version: string };
-  /** Each binding has the wire `ScenePresentationBinding` shape; `animationFamily` is the default. */
-  readonly bindings: readonly PackPresentationBinding[];
-  readonly effects: readonly PackPresentationEffect[];
-  /** How the pack's graded surfaces look (issue 267); absent when the pack binds none. */
-  readonly surfaces?: PackSurfacePresentation;
-  /** The pack's soundtrack and actor-event sounds (issue 474); absent when the pack plays none. */
-  readonly audio?: PackAudioPresentation;
-}
-
-export function decodePackPresentation(value: unknown, path = "presentation"): PackPresentation {
-  const v = record(value, path);
-  exactKeys(
-    v,
-    ["presentationVersion", "assetManifestVersion", "pack", "bindings", "effects"],
-    ["surfaces", "audio"],
-    path,
-  );
-  literalVersion(v.presentationVersion, PACK_PRESENTATION_VERSION, `${path}.presentationVersion`);
-  literalVersion(v.assetManifestVersion, ASSET_MANIFEST_VERSION, `${path}.assetManifestVersion`);
-  const pack = record(v.pack, `${path}.pack`);
-  exactKeys(pack, ["id", "version"], [], `${path}.pack`);
-  const seen = new Set<string>();
-  const bindings = array(v.bindings, `${path}.bindings`, (item, p) => {
-    const { material, ...wire } = record(item, p);
-    const binding: PackPresentationBinding = {
-      ...decodeScenePresentationBinding(wire, p),
-      ...(material === undefined
-        ? {}
-        : { material: decodeSceneMaterialDelivery(material, `${p}.material`) }),
-    };
-    if (seen.has(binding.objectId)) throw new ContractDecodeError(p, "duplicate object");
-    seen.add(binding.objectId);
-    pattern(binding.assetId, kebab, `${p}.assetId`, "a kebab-case id");
-    literal(binding.animationFamily, ASSET_ANIMATION_FAMILIES, `${p}.animationFamily`);
-    return Object.freeze(binding);
-  });
-  const effects = array(v.effects, `${path}.effects`, (item, p) => {
-    const effect = record(item, p);
-    exactKeys(effect, ["role", "assetId", "animationFamily", "objectId"], [], p);
-    return Object.freeze({
-      role: literal(
-        effect.role,
-        ["path", "rain", "puddle", "lantern", "window", "selection"],
-        `${p}.role`,
-      ),
-      assetId: pattern(effect.assetId, kebab, `${p}.assetId`, "a kebab-case id"),
-      animationFamily: literal(
-        effect.animationFamily,
-        ASSET_ANIMATION_FAMILIES,
-        `${p}.animationFamily`,
-      ),
-      objectId: nullable(effect.objectId, `${p}.objectId`, (o, q) =>
-        decodeOpaqueId(o, "ObjectId", q),
-      ),
-    });
-  });
-  return Object.freeze({
-    presentationVersion: 1,
-    assetManifestVersion: 2,
-    pack: Object.freeze({
-      id: string(pack.id, `${path}.pack.id`),
-      version: string(pack.version, `${path}.pack.version`),
-    }),
-    bindings,
-    effects,
-    ...(v.surfaces === undefined
-      ? {}
-      : { surfaces: deepFreeze(decodePackSurfacePresentation(v.surfaces, `${path}.surfaces`)) }),
-    ...(v.audio === undefined
-      ? {}
-      : { audio: decodePackAudioPresentation(v.audio, `${path}.audio`) }),
-  });
-}
-
-function deepFreeze<T>(value: T): T {
-  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const item of Object.values(value)) deepFreeze(item);
-  }
-  return value;
-}

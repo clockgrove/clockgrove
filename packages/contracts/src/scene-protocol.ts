@@ -15,7 +15,6 @@ import {
 } from "./browser-protocol.js";
 import type { EventId, ObjectId, PrincipalId, SpaceId } from "./ids.js";
 import { decodeOpaqueId } from "./ids.js";
-import { decodeMaterialChannels } from "./material.js";
 import type { InteractionSummary } from "./scene-interactions.js";
 import { decodeInteractionSummary } from "./scene-interactions.js";
 import { decodeSceneSurfaces, type SceneSurfaces } from "./scene-surfaces.js";
@@ -45,11 +44,6 @@ export const SCENE_PROJECTION_VERSION = 2;
 export const SCENE_PRIOR_PROJECTION_VERSION = 1;
 export const SCENE_ASSET_MANIFEST_VERSION = 2;
 export const SCENE_CLIENT_VERSION = 1;
-/**
- * Material delivery version. Version 2 delivers compressed pages as KTX2 (`ktx2-uastc`); version 1
- * delivered BC3 DDS and is refused with `unsupported_material_version`.
- */
-export const SCENE_MATERIAL_VERSION = 2;
 export type SceneLane = "projection" | "transient" | "operator";
 export interface SceneEnvelope<T> extends BrowserScope {
   readonly protocolVersion: number;
@@ -149,206 +143,6 @@ export interface VisibleSpace {
   readonly label: string;
   readonly parentSpaceId?: SpaceId;
 }
-export interface SceneMaterialTexture {
-  readonly encoding?: "srgb" | "linear";
-  readonly pages?: readonly {
-    readonly atlasId: string;
-    readonly image: SceneMaterialTexture["image"];
-    readonly compressed: SceneMaterialTexture["compressed"];
-  }[];
-  readonly image: {
-    readonly sha256: string;
-    readonly width: number;
-    readonly height: number;
-    readonly bytes: number;
-  };
-  readonly compressed: {
-    readonly sha256: string;
-    readonly format: "ktx2-uastc";
-    readonly bytes: number;
-  };
-  readonly frames: readonly {
-    readonly atlasId?: string;
-    readonly x: number;
-    readonly y: number;
-    readonly width: number;
-    readonly height: number;
-  }[];
-}
-export interface SceneMaterialDelivery {
-  readonly materialVersion: typeof SCENE_MATERIAL_VERSION;
-  readonly renditions: readonly {
-    readonly density: 1 | 2 | 4;
-    readonly channels: import("./material.js").MaterialChannels<SceneMaterialTexture>;
-  }[];
-}
-export function decodeSceneMaterialDelivery(
-  value: unknown,
-  path = "material",
-): SceneMaterialDelivery {
-  const atlasId = (value: unknown, p: string): string => {
-    const id = string(value, p);
-    if (!/^[a-z0-9-]+$/u.test(id)) throw new ContractDecodeError(p, "expected atlas basename");
-    return id;
-  };
-  const v = record(value, path);
-  // Checked before shape, as projection versions are, so another version gets its stable code.
-  if ("materialVersion" in v && v.materialVersion !== SCENE_MATERIAL_VERSION)
-    throw new SceneCompatibilityError(
-      "unsupported_material_version",
-      v.materialVersion,
-      SCENE_MATERIAL_VERSION,
-      `${path}.materialVersion`,
-    );
-  exactKeys(v, ["materialVersion", "renditions"], [], path);
-  const renditions = array(v.renditions, `${path}.renditions`, (value, p) => {
-    const r = record(value, p);
-    exactKeys(r, ["density", "channels"], [], p);
-    const density = integer(r.density, `${p}.density`);
-    if (density !== 1 && density !== 2 && density !== 4)
-      throw new ContractDecodeError(`${p}.density`, "expected density 1, 2 or 4");
-    const channels = decodeMaterialChannels(
-      r.channels,
-      `${p}.channels`,
-      (value, p): SceneMaterialTexture => {
-        const t = record(value, p);
-        exactKeys(t, ["image", "compressed", "frames"], ["pages", "encoding"], p);
-        const image = record(t.image, `${p}.image`),
-          compressed = record(t.compressed, `${p}.compressed`);
-        exactKeys(image, ["sha256", "width", "height", "bytes"], [], `${p}.image`);
-        exactKeys(compressed, ["sha256", "format", "bytes"], [], `${p}.compressed`);
-        const hash = (value: unknown, p: string): string => {
-          const h = string(value, p);
-          if (!/^[0-9a-f]{64}$/u.test(h)) throw new ContractDecodeError(p, "expected SHA-256");
-          return h;
-        };
-        const positive = (value: unknown, p: string): number => {
-          const n = nonNegativeInteger(value, p);
-          if (n === 0) throw new ContractDecodeError(p, "expected positive integer");
-          return n;
-        };
-        const width = positive(image.width, `${p}.image.width`),
-          height = positive(image.height, `${p}.image.height`);
-        const pages =
-          t.pages === undefined
-            ? undefined
-            : array(t.pages, `${p}.pages`, (value, p) => {
-                const page = record(value, p);
-                exactKeys(page, ["atlasId", "image", "compressed"], [], p);
-                const image = record(page.image, `${p}.image`),
-                  compressed = record(page.compressed, `${p}.compressed`);
-                exactKeys(image, ["sha256", "width", "height", "bytes"], [], `${p}.image`);
-                exactKeys(compressed, ["sha256", "format", "bytes"], [], `${p}.compressed`);
-                return {
-                  atlasId: atlasId(page.atlasId, `${p}.atlasId`),
-                  image: {
-                    sha256: hash(image.sha256, `${p}.image.sha256`),
-                    width: positive(image.width, `${p}.image.width`),
-                    height: positive(image.height, `${p}.image.height`),
-                    bytes: positive(image.bytes, `${p}.image.bytes`),
-                  },
-                  compressed: {
-                    sha256: hash(compressed.sha256, `${p}.compressed.sha256`),
-                    format: literal(compressed.format, ["ktx2-uastc"], `${p}.compressed.format`),
-                    bytes: positive(compressed.bytes, `${p}.compressed.bytes`),
-                  },
-                };
-              });
-        if (pages && new Set(pages.map((page) => page.atlasId)).size !== pages.length)
-          throw new ContractDecodeError(p, "duplicate texture page");
-        return {
-          ...(pages === undefined ? {} : { pages }),
-          ...(t.encoding === undefined
-            ? {}
-            : { encoding: literal(t.encoding, ["srgb", "linear"], `${p}.encoding`) }),
-          image: {
-            sha256: hash(image.sha256, `${p}.image.sha256`),
-            width,
-            height,
-            bytes: positive(image.bytes, `${p}.image.bytes`),
-          },
-          compressed: {
-            sha256: hash(compressed.sha256, `${p}.compressed.sha256`),
-            format: literal(compressed.format, ["ktx2-uastc"], `${p}.compressed.format`),
-            bytes: positive(compressed.bytes, `${p}.compressed.bytes`),
-          },
-          frames: array(t.frames, `${p}.frames`, (value, p) => {
-            const f = record(value, p);
-            exactKeys(f, ["x", "y", "width", "height"], ["atlasId"], p);
-            const x = nonNegativeInteger(f.x, `${p}.x`),
-              y = nonNegativeInteger(f.y, `${p}.y`);
-            const fw = positive(f.width, `${p}.width`),
-              fh = positive(f.height, `${p}.height`);
-            if (t.pages === undefined && (x + fw > width || y + fh > height))
-              throw new ContractDecodeError(p, "frame exceeds texture bounds");
-            return {
-              x,
-              y,
-              width: fw,
-              height: fh,
-              ...(f.atlasId === undefined ? {} : { atlasId: atlasId(f.atlasId, `${p}.atlasId`) }),
-            };
-          }),
-        };
-      },
-    );
-    return { density: density as 1 | 2 | 4, channels };
-  });
-  if (
-    renditions[0]?.density !== 1 ||
-    renditions[1]?.density !== 2 ||
-    renditions.some((r, i) => i > 0 && r.density <= renditions[i - 1]!.density)
-  )
-    throw new ContractDecodeError(path, "expected sorted unique densities 1, 2 and optional 4");
-  for (const rendition of renditions)
-    for (const texture of Object.values(rendition.channels)) {
-      if (!texture.pages) continue;
-      for (const frame of texture.frames) {
-        const page = texture.pages.find((page) => page.atlasId === frame.atlasId);
-        if (
-          !page ||
-          frame.x + frame.width > page.image.width ||
-          frame.y + frame.height > page.image.height
-        )
-          throw new ContractDecodeError(path, "frame exceeds texture page bounds");
-      }
-    }
-  const keys = Object.keys(renditions[0]!.channels).join(",");
-  const count = renditions[0]!.channels.albedo.frames.length;
-  if (
-    !count ||
-    renditions.some(
-      (r) =>
-        Object.keys(r.channels).join(",") !== keys ||
-        Object.values(r.channels).some((t) => t.frames.length !== count),
-    )
-  )
-    throw new ContractDecodeError(path, "expected matching channels and frame counts");
-  for (const rendition of renditions) {
-    const albedo = rendition.channels.albedo;
-    for (const texture of Object.values(rendition.channels))
-      texture.frames.forEach((frame, index) => {
-        const reference = albedo.frames[index]!;
-        if (frame.width !== reference.width || frame.height !== reference.height)
-          throw new ContractDecodeError(path, "channels must share frame dimensions");
-        const base = renditions[0]!.channels.albedo.frames[index]!;
-        if (
-          frame.width !== base.width * rendition.density ||
-          frame.height !== base.height * rendition.density
-        )
-          throw new ContractDecodeError(path, "rendition frame dimensions must scale by density");
-      });
-  }
-  return { materialVersion: SCENE_MATERIAL_VERSION, renditions };
-}
-export interface ScenePresentationBinding {
-  readonly objectId: ObjectId;
-  readonly assetId: string;
-  readonly animationFamily: string;
-  readonly accessibilityLabel: string;
-  /** The pack declares that this object sways in the wind; absent, it stands still. */
-  readonly sway?: true;
-}
 export type SceneProjectedEntity = LivingEntity;
 /** The installed pack, which a client uses to pick the presentation data it loads itself. */
 export interface ScenePack {
@@ -391,98 +185,49 @@ export function decodeSceneRoute(value: unknown, path = "route"): SceneRoute {
   };
 }
 /**
- * A projected entity's committed movement record: when its current route segment started and,
- * once the movement completed or was interrupted, when it ended. A pose change the entity's
- * movement carried is drawn walking; any other pose change is a cut.
+ * A projected entity's committed movement record: when its current route segment started, its
+ * status and, once the movement completed or was interrupted, when it ended. A pose change the
+ * entity's movement carried is drawn walking; any other pose change is a cut.
  */
 export interface SceneMovement {
   readonly objectId: ObjectId;
+  readonly status: "active" | "completed" | "interrupted";
   readonly startedAt: bigint;
+  /** Present exactly when the movement is not active. */
   readonly endedAt?: bigint;
 }
 export function decodeSceneMovement(value: unknown, path = "movement"): SceneMovement {
   const v = record(value, path);
-  exactKeys(v, ["objectId", "startedAt"], ["endedAt"], path);
+  exactKeys(v, ["objectId", "status", "startedAt"], ["endedAt"], path);
+  const status = literal(v.status, ["active", "completed", "interrupted"], `${path}.status`);
+  if ((status === "active") !== (v.endedAt === undefined))
+    throw new ContractDecodeError(`${path}.endedAt`, "expected exactly when not active");
   return {
     objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`),
+    status,
     startedAt: unsignedDecimal(v.startedAt, `${path}.startedAt`),
     ...(v.endedAt === undefined ? {} : { endedAt: unsignedDecimal(v.endedAt, `${path}.endedAt`) }),
   };
 }
 /**
- * One pack-declared actor event's sound for a projected actor (issue 474), resolved by the runtime
- * from the actor's committed state and the installed presentation's `audio` binding: presentation
- * only, never state and never journaled. It fires at `since` and, with `everyMs`, again every
- * `everyMs` simulated milliseconds from `since` while it lasts: before `until` when present.
+ * A projected actor's committed activity: the kind of the action it selected and whether it
+ * stands on its action's target's pose. The target itself is not named, since it may be hidden.
  */
-export interface SceneSoundCue {
+export interface SceneActivity {
   readonly objectId: ObjectId;
-  /** The pack's event name, unique in its presentation. */
-  readonly event: string;
-  /** Exactly one of `assetId` and `variantSet`, as the pack binds the event. */
-  readonly assetId?: string;
-  readonly variantSet?: string;
-  /** Higher survives: over a budget, the lowest-priority sound is dropped. */
-  readonly priority: number;
-  /** The simulated moment the trigger began: a movement's start, or its end on arrival. */
-  readonly since: bigint;
-  readonly everyMs?: number;
-  /** The simulated moment a repeating trigger ended; absent while it lasts. */
-  readonly until?: bigint;
+  readonly action: string;
+  readonly atTarget?: true;
 }
-/** The installed presentation's audio for the projected scene: its soundtrack and live cues. */
-export interface SceneAudio {
-  readonly soundtrack?: { readonly assetId: string };
-  readonly cues: readonly SceneSoundCue[];
-}
-export function decodeSceneSoundCue(value: unknown, path = "cue"): SceneSoundCue {
+export function decodeSceneActivity(value: unknown, path = "activity"): SceneActivity {
   const v = record(value, path);
-  exactKeys(
-    v,
-    ["objectId", "event", "priority", "since"],
-    ["assetId", "variantSet", "everyMs", "until"],
-    path,
-  );
-  if ((v.assetId === undefined) === (v.variantSet === undefined))
-    throw new ContractDecodeError(path, "expected exactly one of assetId and variantSet");
-  const since = unsignedDecimal(v.since, `${path}.since`);
-  const until = v.until === undefined ? undefined : unsignedDecimal(v.until, `${path}.until`);
-  if (until !== undefined && until < since)
-    throw new ContractDecodeError(`${path}.until`, "expected no earlier than since");
-  const everyMs = v.everyMs === undefined ? undefined : integer(v.everyMs, `${path}.everyMs`);
-  if (everyMs !== undefined && everyMs < 1)
-    throw new ContractDecodeError(`${path}.everyMs`, "expected a positive integer");
+  exactKeys(v, ["objectId", "action"], ["atTarget"], path);
+  if (v.atTarget !== undefined && v.atTarget !== true)
+    throw new ContractDecodeError(`${path}.atTarget`, "expected true when present");
   return {
     objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`),
-    event: string(v.event, `${path}.event`),
-    ...(v.assetId === undefined ? {} : { assetId: string(v.assetId, `${path}.assetId`) }),
-    ...(v.variantSet === undefined
-      ? {}
-      : { variantSet: string(v.variantSet, `${path}.variantSet`) }),
-    priority: nonNegativeInteger(v.priority, `${path}.priority`),
-    since,
-    ...(everyMs === undefined ? {} : { everyMs }),
-    ...(until === undefined ? {} : { until }),
+    action: string(v.action, `${path}.action`),
+    ...(v.atTarget === true ? { atTarget: true as const } : {}),
   };
-}
-export function decodeSceneAudio(value: unknown, path = "audio"): SceneAudio {
-  const v = record(value, path);
-  exactKeys(v, ["cues"], ["soundtrack"], path);
-  let soundtrack: SceneAudio["soundtrack"];
-  if (v.soundtrack !== undefined) {
-    const track = record(v.soundtrack, `${path}.soundtrack`);
-    exactKeys(track, ["assetId"], [], `${path}.soundtrack`);
-    soundtrack = { assetId: string(track.assetId, `${path}.soundtrack.assetId`) };
-  }
-  const seen = new Set<string>();
-  const cues = array(v.cues, `${path}.cues`, (item, p) => {
-    const cue = decodeSceneSoundCue(item, p);
-    const key = `${cue.objectId}\0${cue.event}`;
-    if (seen.has(key)) throw new ContractDecodeError(p, "duplicate actor event");
-    seen.add(key);
-    return cue;
-  });
-  return { ...(soundtrack === undefined ? {} : { soundtrack }), cues };
 }
 /**
  * A projected actor's scripted belief or memory about another object: relationship-private, so it is
@@ -535,7 +280,6 @@ export interface SceneProjection extends BrowserScope {
   readonly hierarchy: readonly VisibleSpace[];
   readonly frames: readonly LivingSpatialFrame[];
   readonly entities: readonly SceneProjectedEntity[];
-  readonly presentationBindings: readonly ScenePresentationBinding[];
   readonly interactions: readonly InteractionSummary[];
   readonly feedCursor: string;
   readonly audienceHash: string;
@@ -547,10 +291,10 @@ export interface SceneProjection extends BrowserScope {
   readonly routes?: readonly SceneRoute[];
   /** Absent when no projected entity has a movement record. */
   readonly movements?: readonly SceneMovement[];
-  /** Absent when the installed presentation binds no surface (issue 267). */
+  /** Absent when no projected actor has selected an action. */
+  readonly activities?: readonly SceneActivity[];
+  /** Absent when the world holds no surfaces (issue 267). */
   readonly surfaces?: SceneSurfaces;
-  /** Absent when the installed presentation declares no audio (issue 474). */
-  readonly audio?: SceneAudio;
 }
 export function decodeVisibleSpace(value: unknown, path = "space"): VisibleSpace {
   const v = record(value, path);
@@ -604,22 +348,6 @@ function projectedOnce<T>(
   });
   return items;
 }
-export function decodeScenePresentationBinding(
-  value: unknown,
-  path = "binding",
-): ScenePresentationBinding {
-  const v = record(value, path);
-  exactKeys(v, ["objectId", "assetId", "animationFamily", "accessibilityLabel"], ["sway"], path);
-  if (v.sway !== undefined && v.sway !== true)
-    throw new ContractDecodeError(`${path}.sway`, "expected true when present");
-  return {
-    objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`),
-    assetId: string(v.assetId, `${path}.assetId`),
-    animationFamily: string(v.animationFamily, `${path}.animationFamily`),
-    accessibilityLabel: string(v.accessibilityLabel, `${path}.accessibilityLabel`),
-    ...(v.sway === true ? { sway: true as const } : {}),
-  };
-}
 export function decodeSceneProjection(value: unknown, path = "projection"): SceneProjection {
   const v = record(value, path);
   const compatibility = decodeSceneCompatibility(v.compatibility, `${path}.compatibility`);
@@ -638,12 +366,11 @@ export function decodeSceneProjection(value: unknown, path = "projection"): Scen
       "hierarchy",
       "frames",
       "entities",
-      "presentationBindings",
       "interactions",
       "feedCursor",
       "audienceHash",
     ],
-    ["privateCognition", "pack", "routes", "movements", "surfaces", "audio"],
+    ["privateCognition", "pack", "routes", "movements", "activities", "surfaces"],
     path,
   );
   if (compatibility.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION && v.pack !== undefined)
@@ -660,8 +387,11 @@ export function decodeSceneProjection(value: unknown, path = "projection"): Scen
     v.surfaces !== undefined
   )
     throw new ContractDecodeError(`${path}.surfaces`, "absent from projection version 1");
-  if (compatibility.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION && v.audio !== undefined)
-    throw new ContractDecodeError(`${path}.audio`, "absent from projection version 1");
+  if (
+    compatibility.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION &&
+    v.activities !== undefined
+  )
+    throw new ContractDecodeError(`${path}.activities`, "absent from projection version 1");
   const revision = unsignedDecimal(v.revision, `${path}.revision`);
   const simulationTime = unsignedDecimal(v.simulationTime, `${path}.simulationTime`);
   const living = decodeLivingScene({
@@ -690,12 +420,6 @@ export function decodeSceneProjection(value: unknown, path = "projection"): Scen
     hierarchy: decodeHierarchy(v.hierarchy, living.spaceId, `${path}.hierarchy`),
     frames: living.frames,
     entities: living.entities,
-    presentationBindings: projectedOnce(
-      array(v.presentationBindings, `${path}.presentationBindings`, decodeScenePresentationBinding),
-      (binding) => binding.objectId,
-      living.entities,
-      `${path}.presentationBindings`,
-    ),
     interactions: projectedOnce(
       array(v.interactions, `${path}.interactions`, decodeInteractionSummary),
       (interaction) => interaction.entityId,
@@ -727,6 +451,16 @@ export function decodeSceneProjection(value: unknown, path = "projection"): Scen
             `${path}.movements`,
           ),
         }),
+    ...(v.activities === undefined
+      ? {}
+      : {
+          activities: projectedOnce(
+            array(v.activities, `${path}.activities`, decodeSceneActivity),
+            (activity) => activity.objectId,
+            living.entities,
+            `${path}.activities`,
+          ),
+        }),
     ...(v.surfaces === undefined
       ? {}
       : {
@@ -736,24 +470,7 @@ export function decodeSceneProjection(value: unknown, path = "projection"): Scen
             new Set(living.entities.map((entity) => entity.objectId)),
           ),
         }),
-    ...(v.audio === undefined
-      ? {}
-      : { audio: decodeProjectedAudio(v.audio, living.entities, path) }),
   };
-}
-/** A projection's audio: every cue's actor is projected, never a hidden one. */
-function decodeProjectedAudio(
-  value: unknown,
-  entities: readonly SceneProjectedEntity[],
-  path: string,
-): SceneAudio {
-  const audio = decodeSceneAudio(value, `${path}.audio`);
-  const projected = new Set(entities.map((entity) => entity.objectId));
-  audio.cues.forEach((cue, index) => {
-    if (!projected.has(cue.objectId))
-      throw new ContractDecodeError(`${path}.audio.cues[${index}]`, "entity is not projected");
-  });
-  return audio;
 }
 export type ScenePatchOperation =
   | { readonly op: "upsert_entity"; readonly entity: SceneProjectedEntity }
@@ -764,8 +481,6 @@ export type ScenePatchOperation =
   | { readonly op: "set_weather"; readonly weather: LivingWeather }
   | { readonly op: "upsert_space"; readonly space: VisibleSpace }
   | { readonly op: "remove_space"; readonly spaceId: SpaceId }
-  | { readonly op: "upsert_presentation"; readonly binding: ScenePresentationBinding }
-  | { readonly op: "remove_presentation"; readonly objectId: ObjectId }
   | { readonly op: "upsert_interaction"; readonly interaction: InteractionSummary }
   | { readonly op: "remove_interaction"; readonly objectId: ObjectId }
   | { readonly op: "set_feed_cursor"; readonly feedCursor: string }
@@ -777,8 +492,8 @@ export type ScenePatchOperation =
   | { readonly op: "set_pack"; readonly pack: ScenePack }
   | { readonly op: "set_routes"; readonly routes: readonly SceneRoute[] }
   | { readonly op: "set_movements"; readonly movements: readonly SceneMovement[] }
-  | { readonly op: "set_surfaces"; readonly surfaces: SceneSurfaces | null }
-  | { readonly op: "set_audio"; readonly audio: SceneAudio | null };
+  | { readonly op: "set_activities"; readonly activities: readonly SceneActivity[] }
+  | { readonly op: "set_surfaces"; readonly surfaces: SceneSurfaces | null };
 export interface ScenePatch {
   readonly fromRevision: bigint;
   readonly toRevision: bigint;
@@ -793,7 +508,6 @@ export function decodeScenePatchOperation(value: unknown, path = "operation"): S
       exactKeys(v, ["op", "entity"], [], path);
       return { op: v.op, entity: decodeLivingEntity(v.entity, `${path}.entity`) };
     case "remove_entity":
-    case "remove_presentation":
     case "remove_interaction":
       exactKeys(v, ["op", "objectId"], [], path);
       return { op: v.op, objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`) };
@@ -819,9 +533,6 @@ export function decodeScenePatchOperation(value: unknown, path = "operation"): S
     case "remove_space":
       exactKeys(v, ["op", "spaceId"], [], path);
       return { op: v.op, spaceId: decodeOpaqueId(v.spaceId, "SpaceId", `${path}.spaceId`) };
-    case "upsert_presentation":
-      exactKeys(v, ["op", "binding"], [], path);
-      return { op: v.op, binding: decodeScenePresentationBinding(v.binding, `${path}.binding`) };
     case "upsert_interaction":
       exactKeys(v, ["op", "interaction"], [], path);
       return {
@@ -854,17 +565,17 @@ export function decodeScenePatchOperation(value: unknown, path = "operation"): S
         op: v.op,
         movements: array(v.movements, `${path}.movements`, decodeSceneMovement),
       };
+    case "set_activities":
+      exactKeys(v, ["op", "activities"], [], path);
+      return {
+        op: v.op,
+        activities: array(v.activities, `${path}.activities`, decodeSceneActivity),
+      };
     case "set_surfaces":
       exactKeys(v, ["op", "surfaces"], [], path);
       return {
         op: v.op,
         surfaces: v.surfaces === null ? null : decodeSceneSurfaces(v.surfaces, `${path}.surfaces`),
-      };
-    case "set_audio":
-      exactKeys(v, ["op", "audio"], [], path);
-      return {
-        op: v.op,
-        audio: v.audio === null ? null : decodeSceneAudio(v.audio, `${path}.audio`),
       };
     default:
       throw new ContractDecodeError(`${path}.op`, "unknown operation");
@@ -912,8 +623,8 @@ export function decodeScenePatch(value: unknown, path = "patch"): ScenePatch {
         operation.op === "set_pack" ||
         operation.op === "set_routes" ||
         operation.op === "set_movements" ||
-        operation.op === "set_surfaces" ||
-        operation.op === "set_audio"
+        operation.op === "set_activities" ||
+        operation.op === "set_surfaces"
       )
         throw new ContractDecodeError(
           `${path}.operations[${index}].op`,

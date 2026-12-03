@@ -40,5 +40,16 @@ export * from "./usage.js";
 export * from "./usage-admission.js";
 export * from "./usage-forwarding.js";
 export * from "./usage-webhooks.js";
-export { ContractDecodeError, exactKeys, nonNegativeInteger, record } from "./validation.js";
+export {
+  array,
+  ContractDecodeError,
+  exactKeys,
+  integer,
+  literal,
+  literalVersion,
+  nonNegativeInteger,
+  optional,
+  record,
+  string,
+} from "./validation.js";
 export * from "./world-modes.js";
