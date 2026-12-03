@@ -43,6 +43,22 @@ async function runtimeState(
   return response.status;
 }
 
+/** One remote MCP installation request, as an owner tool sends it. */
+async function mcp(
+  origin: string,
+  scope: Record<"tenantId" | "worldId" | "timelineId" | "spaceId", string>,
+  credential: string,
+  action: string,
+  fields: object = {},
+): Promise<{ status: number; body: any }> {
+  const response = await fetch(new URL(`/v1/runtime/mcp/${action}`, origin), {
+    method: "POST",
+    headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+    body: JSON.stringify({ ...scope, commandId: crypto.randomUUID(), ...fields }),
+  });
+  return { status: response.status, body: await response.json() };
+}
+
 /** The processes whose command line names `directory`. */
 async function processesNaming(directory: string): Promise<string[]> {
   const named: string[] = [];
@@ -55,8 +71,9 @@ async function processesNaming(directory: string): Promise<string[]> {
 
 // `pnpm dev:world` serves the fixture world over the protocol alone: its one stdout line names the
 // endpoint and credentials, the plain-text client connects with the player's and says something,
-// and SIGTERM exits 0 with nothing left in its temporary directory and no process of its own.
-it("runs pnpm dev:world for the plain-text client and leaves nothing behind", async () => {
+// and SIGTERM exits 0 with nothing left in its temporary directory and no process of its own. The
+// owner installs, reviews and revokes the world's local MCP server through the protocol alone.
+it("runs pnpm dev:world for the plain-text client and an MCP installation, and leaves nothing behind", async () => {
   const temporary = await mkdtemp(path.join(tmpdir(), "dev-world-run-"));
   const world = spawn(process.execPath, ["scripts/dev-world.mjs", "--port", "0"], {
     cwd: root,
@@ -94,6 +111,17 @@ it("runs pnpm dev:world for the plain-text client and leaves nothing behind", as
       seed: null,
       owner: { principalId: "principal-runtime", credential: expect.any(String) },
       player: { principalId: "principal-player", credential: expect.any(String) },
+      mcp: {
+        anonymous: "https://mcp.fixture.clockgrove.test/anonymous",
+        static: {
+          url: "https://mcp.fixture.clockgrove.test/static",
+          token: "local-mcp-fixture-token",
+        },
+        oauth: {
+          url: "https://mcp.fixture.clockgrove.test/oauth",
+          issuer: "https://mcp.fixture.clockgrove.test/issuer",
+        },
+      },
     });
     expect(owner.credential).not.toBe(player.credential);
     // The owner holds the inspection grant; the player is refused it.
@@ -101,6 +129,51 @@ it("runs pnpm dev:world for the plain-text client and leaves nothing behind", as
       await runtimeState(origin, scope, owner.credential),
       await runtimeState(origin, scope, player.credential),
     ]).toEqual([200, 403]);
+
+    // Remote MCP installation: list, install, consent to (review) and remove (revoke).
+    const install = (action: string, fields?: object) =>
+      mcp(origin, scope, owner.credential, action, fields);
+    expect((await mcp(origin, scope, player.credential, "list")).status).toBe(403);
+    expect(await install("list")).toEqual({ status: 200, body: { installations: [] } });
+    expect(
+      await install("connect", { installationId: "outside", url: "https://example.com/mcp" }),
+    ).toEqual({ status: 400, body: { error: "private_or_unresolved_target" } });
+    expect(
+      await install("connect-static", {
+        installationId: "fixture",
+        url: ready.mcp.static.url,
+        token: ready.mcp.static.token,
+      }),
+    ).toEqual({ status: 200, body: { ok: true } });
+    const [installed] = (await install("list")).body.installations;
+    expect(installed).toMatchObject({
+      installation_id: "fixture",
+      url: "https://mcp.fixture.clockgrove.test/static",
+      status: "active",
+      reviews: {},
+    });
+    const [lookup] = installed.snapshot.candidates;
+    expect([installed.snapshot.candidates.length, lookup.kind, lookup.metadata.name]).toEqual([
+      1,
+      "tool",
+      "lookup",
+    ]);
+    expect(
+      await install("review", {
+        installationId: "fixture",
+        candidateId: lookup.id,
+        schemaHash: lookup.schemaHash,
+        protocolVersion: "2025-11-25",
+        effectClass: "read",
+        enabled: true,
+      }),
+    ).toEqual({ status: 200, body: { ok: true } });
+    expect(Object.keys((await install("list")).body.installations[0].reviews)).toEqual([lookup.id]);
+    expect((await install("revoke", { installationId: "fixture" })).status).toBe(200);
+    expect((await install("list")).body.installations[0].status).toBe("revoked");
+    expect(
+      await install("connect", { installationId: "anonymous", url: ready.mcp.anonymous }),
+    ).toEqual({ status: 200, body: { ok: true } });
 
     const client = spawn(
       process.execPath,

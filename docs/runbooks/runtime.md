@@ -2039,6 +2039,8 @@ the installation grant by default; ordinary operating grants do not imply it.
    canonical state before a proposal even if a revision notification was missed. Remote
    execution requires the separate governed research composition; this screen alone does not activate provider calls.
 
+**On a local world.** A world started by `pnpm dev:world` composes this operator (`apps/runtime/local/world-entry.ts`) and gives its owner credential `runtime:mcp-install`. Its network reaches only the world's deterministic MCP server, `https://mcp.fixture.clockgrove.test` (`apps/runtime/local/mcp-fixture.ts`): one `lookup` tool at `/anonymous`, `/static` (bearer `local-mcp-fixture-token`) and `/oauth`, named in the ready line's `mcp`. A client drives steps 1 to 5 through `POST /v1/runtime/mcp/<action>` with the owner credential; an OAuth installation finishes with `oauth-callback` carrying the `authorizationUrl`'s `state`, the fixture issuer as `iss` and any `code`. Any other host is refused `private_or_unresolved_target`. The [development runbook](development.md#local-world) lists the ready line.
+
 Trusted local composition uses `composeMcpOperator` with separate runtime and direct secret
 PostgreSQL URLs, a dedicated versioned credential keyring, the test-only network port, registered
 OAuth clients and an explicit provider capacity. The local Wrangler configuration binds

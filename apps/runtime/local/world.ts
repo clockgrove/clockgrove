@@ -1,5 +1,6 @@
 // The local world behind `pnpm dev:world` (issue 666): one world from a pack, provisioned in a
-// disposable PostgreSQL cluster and served by the production Worker in workerd (Miniflare) on
+// disposable PostgreSQL cluster and served by the production Worker, with the remote MCP installation
+// operator and its local MCP server composed (issue 670, ./world-entry.ts), in workerd (Miniflare) on
 // loopback. It imports no test code, so a client needs only the command, `@clockgrove/client` and
 // the protocol. scripts/dev-world.mjs is the launcher: it parses the options, prints the ready line
 // and turns a signal into `stop`.
@@ -22,17 +23,22 @@ import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../../scr
 import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { seedProvisioningBirth } from "../src/workflows.js";
+import { mcpFixtureEndpoints } from "./mcp-fixture.js";
 
 const require = createRequire(import.meta.url);
 const wranglerPackage = require.resolve("wrangler/package.json");
 const { Miniflare, convertV4MiniflareOptions } = createRequire(wranglerPackage)("miniflare");
-const ENTRY = path.resolve(import.meta.dirname, "../src/cloudflare-entry.ts");
+/** The production entry with the MCP installation operator composed (./world-entry.ts). */
+const ENTRY = path.resolve(import.meta.dirname, "world-entry.ts");
 /** The compatibility date and flags of the deployed Worker (infra/wrangler/*.json). */
 const COMPATIBILITY_DATE = "2026-10-01";
 const COMPATIBILITY_FLAGS = ["nodejs_compat"];
 const hashPorts = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
 
-/** The owner holds the grants the local owner always had: everything but authoring (forks). */
+/**
+ * The owner holds every grant but authoring (forks), with MCP installation, which world owners hold
+ * by default (docs/protocols/mcp.md).
+ */
 const OWNER_GRANTS = [
   "runtime:world-observe",
   "runtime:world-inspect",
@@ -41,6 +47,7 @@ const OWNER_GRANTS = [
   "runtime:world-operate",
   "runtime:world-repair",
   "runtime:world-purchase",
+  "runtime:mcp-install",
 ];
 const OWNER_CEILING = ["public_scene", "operator_evidence", "conversation"];
 /** A player watches and acts in the world: observe and command, no operator evidence. */
@@ -75,6 +82,8 @@ export interface LocalWorldReady {
   readonly seed: string | null;
   readonly owner: { readonly principalId: string; readonly credential: string };
   readonly player: { readonly principalId: string; readonly credential: string };
+  /** The deterministic MCP server the world can install (./mcp-fixture.ts). */
+  readonly mcp: ReturnType<typeof mcpFixtureEndpoints>;
 }
 
 interface PackSource {
@@ -159,6 +168,16 @@ function principalRows(
 function connection(environment: Readonly<Record<string, string>>, port: number, role: string) {
   const url = new URL(`postgres://${role}@127.0.0.1:${port}/clockgrove`);
   url.password = environment.PGPASSWORD ?? ["local", "fixture"].join("-");
+  return url.toString();
+}
+
+/**
+ * The MCP credential provider's direct connection: the admin login under the isolated
+ * `clockgrove_mcp_secrets` role, as the engine's MCP installation contract test composes it.
+ */
+function mcpSecretConnection(environment: Readonly<Record<string, string>>, port: number) {
+  const url = new URL(connection(environment, port, "clockgrove_admin"));
+  url.searchParams.set("options", "-c role=clockgrove_mcp_secrets");
   return url.toString();
 }
 
@@ -326,6 +345,7 @@ export async function runLocalWorld(
               resourcePersistencePath: path.join(owner, "storage"),
               cf: false,
               durableObjects: {
+                MCP_OPERATOR_DO: { className: "McpOperatorDO", useSQLite: true },
                 WORLD_DO: { className: "WorldDO", useSQLite: true },
                 SPACE_DO: { className: "SpaceDO", useSQLite: true },
                 ACTOR_AGENT_DO: { className: "ActorAgentDO", useSQLite: true },
@@ -371,7 +391,9 @@ export async function runLocalWorld(
                   port,
                   "clockgrove_world_reader",
                 ),
+                MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
                 // Per-run secrets: nothing they protect outlives the run.
+                MCP_CREDENTIAL_KEY: randomBytes(32).toString("base64url"),
                 BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
                 USAGE_WEBHOOK_SECRET: randomBytes(32).toString("hex"),
                 ARTIFACT_KEYRING: JSON.stringify({
@@ -412,6 +434,7 @@ export async function runLocalWorld(
               seed: options.seed ?? null,
               owner: { principalId: "principal-runtime", credential: credentials.owner },
               player: { principalId: "principal-player", credential: credentials.player },
+              mcp: mcpFixtureEndpoints(),
             });
             let bound: NodeJS.Timeout | undefined;
             await Promise.race([
