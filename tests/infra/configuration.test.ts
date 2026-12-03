@@ -535,9 +535,9 @@ describe("trusted issuer keys", () => {
     expect(() => trustedIssuerKeys([shared], undefined)).toThrow(/required for a shared-key/u);
     expect(() => trustedIssuerKeys([shared], "")).toThrow(/required for a shared-key/u);
     expect(() => trustedIssuerKeys([shared], "not json")).toThrow(/not a JSON object/u);
-    expect(() =>
-      trustedIssuerKeys([shared, oidc], JSON.stringify({ [oidc.issuer]: key })),
-    ).toThrow(/no key for the shared-key issuer https:\/\/game\.example\.test/u);
+    expect(() => trustedIssuerKeys([shared, oidc], JSON.stringify({ [oidc.issuer]: key }))).toThrow(
+      /no key for the shared-key issuer https:\/\/game\.example\.test/u,
+    );
   });
 
   it("publishes the keys when every shared-key issuer has one, and nothing when none is trusted", () => {
