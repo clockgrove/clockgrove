@@ -1,39 +1,19 @@
 // The browser-protocol vocabulary pin (issue 665: moved here from the web client's boundary check).
 // The shared contract shapes, closed vocabularies and scene-vocabulary digest are the engine's own
 // public surface, so `pnpm check` holds them whatever client reads them.
-import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
-import path from "node:path";
 import ts from "typescript";
-import { contractDigest } from "./contract-drift.mjs";
+import {
+  committedVocabularyDigest,
+  contractSources,
+  INVENTORY,
+  successorVocabularyDigest,
+} from "./contract-drift.mjs";
 
-// The successor scene vocabulary is pinned by one digest of every scene-*.ts contract file: its name
-// and each top-level statement except imports, with function declaration bodies left out. Fixes
-// inside a decoder function do not move it; a field, type, alias, constant (arrow functions
-// included), class body, export, signature or new scene file does. Each file is
-// digested by the contract-drift parse, so formatting and comments never count. After reviewing a
-// deliberate vocabulary change, set the digest to the value the failure reports.
-const SUCCESSOR_VOCABULARY_DIGEST =
-  "61ad099908d37c4533783d476e19a02c8fcde1e354247df3e5dea820d051ee18";
-export function successorVocabularyDigest(sources) {
-  const files = Object.keys(sources)
-    .filter((name) => /^scene-[\w-]+\.ts$/u.test(name))
-    .sort();
-  const digests = files.map((name) => {
-    const ast = ts.createSourceFile(name, sources[name], ts.ScriptTarget.Latest, true);
-    const declarations = ast.statements
-      .filter((node) => !ts.isImportDeclaration(node))
-      .map((node) =>
-        ts.isFunctionDeclaration(node) && node.body
-          ? `${node.getText(ast).slice(0, node.body.getStart(ast) - node.getStart(ast))};`
-          : node.getText(ast),
-      );
-    return [name, contractDigest(name, declarations.join("\n"))];
-  });
-  return createHash("sha256").update(JSON.stringify(digests)).digest("hex");
-}
+// The successor scene vocabulary digest (`successorVocabularyDigest`) is recorded in the generated
+// inventory, scripts/contracts.generated.json, and never in this file (issue 686): a deliberate
+// vocabulary change is reviewed in that file's diff after `node scripts/contract-drift.mjs . --generate`.
 /** Closed field AND type allowlist: adding an alias, index signature or inheritance fails. */
-export function assertProjectionContracts(sources) {
+export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
   for (const [name, source] of Object.entries(sources)) {
     // No augmentation or namespace merges fields into a contract from outside its declaration.
     const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true);
@@ -41,8 +21,10 @@ export function assertProjectionContracts(sources) {
       throw new Error(`${name}: contract module augmentation or namespace forbidden`);
   }
   const digest = successorVocabularyDigest(sources);
-  if (digest !== SUCCESSOR_VOCABULARY_DIGEST)
-    throw new Error(`successor scene vocabulary changed: digest ${digest}`);
+  if (digest !== pinnedVocabularyDigest)
+    throw new Error(
+      `successor scene vocabulary changed: digest ${digest}; review the change, then regenerate ${INVENTORY}`,
+    );
   const ast = ts.createSourceFile(
     "browser-protocol.ts",
     sources["browser-protocol.ts"] ?? "",
@@ -446,7 +428,7 @@ export function assertProjectionContracts(sources) {
  * Negative control: each mutation of the real contract sources must be refused with its own error,
  * so a regression that accepts everything fails `pnpm check` instead of passing it.
  */
-export function vocabularyPinRefusals(sources) {
+export function vocabularyPinRefusals(sources, pinnedVocabularyDigest) {
   /** The sources with `file` changed; throws when the pattern is no longer there. */
   const replaced = (file, pattern, replacement) => {
     const source = sources[file] ?? "";
@@ -535,7 +517,7 @@ export function vocabularyPinRefusals(sources) {
   const accepted = [];
   for (const [label, mutated, expected] of cases) {
     try {
-      assertProjectionContracts(mutated);
+      assertProjectionContracts(mutated, pinnedVocabularyDigest);
       accepted.push(`${label}: accepted`);
     } catch (error) {
       if (!String(error?.message).includes(expected))
@@ -546,15 +528,10 @@ export function vocabularyPinRefusals(sources) {
 }
 
 export async function checkContractVocabulary(root) {
-  const contracts = path.join(root, "packages/contracts/src");
-  const names = (await readdir(contracts)).filter((name) => name.endsWith(".ts"));
-  const sources = Object.fromEntries(
-    await Promise.all(
-      names.map(async (name) => [name, await readFile(path.join(contracts, name), "utf8")]),
-    ),
-  );
-  assertProjectionContracts(sources);
-  const control = vocabularyPinRefusals(sources);
+  const sources = await contractSources(root);
+  const pinned = await committedVocabularyDigest(root);
+  assertProjectionContracts(sources, pinned);
+  const control = vocabularyPinRefusals(sources, pinned);
   if (control.accepted.length > 0)
     throw new Error(`vocabulary pin negative control failed:\n${control.accepted.join("\n")}`);
   console.log(`shared projection contract vocabulary verified; ${control.cases} mutations refused`);

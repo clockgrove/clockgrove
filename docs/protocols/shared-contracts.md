@@ -26,7 +26,10 @@ All Clockgrove IDs are opaque branded strings. Callers may compare or transport 
 its parsed syntax so formatting and comments never count. `pnpm check` refuses an inventory that
 differs from the sources; `node scripts/contract-drift.mjs . --generate` rewrites it. The contract
 version is the `sha256:` digest of that inventory: it is derived, never hand-assigned, so any change
-to a contract's meaning is a new version and concurrent pull requests never race for a number. CI
+to a contract's meaning is a new version and concurrent pull requests never race for a number. The
+same file also holds the scene protocol specification's source and text digests
+(`sceneSpecification`) and the successor scene vocabulary digest (`successorVocabulary`); it is the
+only place a contract digest is written, and `.gitattributes` marks it `pendulum-generated`. CI
 evidence manifests record it as `versions.contracts.version`. It is a build identity only; wire
 compatibility is still decided by the protocol and schema versions above.
 

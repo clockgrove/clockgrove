@@ -284,7 +284,12 @@ from those digests (one `sha256:` digest of the set), never hand-assigned, so pu
 change different contracts merge in either order without predicting each other's version; the
 evidence manifest records it. Drift is measured on the parsed syntax, so formatting, comments and
 import order never count; `node scripts/contract-drift.mjs . --generate` rewrites the inventory and
-prints the version. No fixture is exempted.
+prints the version. The inventory also records the scene protocol specification's pinned sources and
+text (`sceneSpecification`) and the successor scene vocabulary (`successorVocabulary`), so no digest
+lives in a hand-edited file and a merge conflict there is settled by regenerating; generation refuses
+a changed pinned source while `docs/protocols/scene-protocol.md` is unchanged. That rule is held at
+generation time, against the committed inventory, so generation also refuses an inventory that does
+not parse or lacks `sceneSpecification`; take the default branch's inventory, then regenerate. No fixture is exempted.
 
 Offline root tests discover those controls through testkit. No engine job installs or launches
 a browser (issue 665).
