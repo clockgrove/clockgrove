@@ -89,11 +89,17 @@ Authorization: Bearer <token>
 ```
 
 The body has exactly those four keys. The answer is 200 `{ "ticket": "<ticket>", "expiresAt":
-<epoch ms> }` with `cache-control: no-store`. The exchange needs the `runtime:world-observe` grant
+<epoch ms>, "expiresInMs": <ms> }` with `cache-control: no-store`; `expiresInMs` is the life the
+ticket had when issued, so a client measures what is left from when it sent the exchange on its own
+monotonic clock, never by comparing `expiresAt` with a device clock that may be skewed. The exchange needs the `runtime:world-observe` grant
 in that scope: a refused token is 401 `authentication_refused` with its `reason`, a missing grant
 403 `authorization_refused`, another body 400 `invalid_scene_scope`. A ticket lasts 30 s, never
 past the token's own expiry, opens only its own scope and is not stored by the server; exchange
-again for each connection.
+again for each connection. The TypeScript SDK (`@clockgrove/client`) does this itself: it takes a
+credential provider (`() => Promise<string>`), calls it for each exchange (every connect and
+reconnect, and again for a ticket with 5 s or less left), retries a transport failure, 429 or 5xx
+twice (after 1 s and 2 s) and a 401 once with a fresh token, and reports another refusal as
+`authorization_lost`.
 
 Then open a WebSocket (use `wss` for an `https` origin):
 
@@ -467,7 +473,7 @@ outstanding request (backfill or snapshot). The numbers below are `SCENE_RECOVER
 | Largest revision gap | 64 | The runtime reads at most 64 revisions of history to recover. |
 | Gap wait | 1000 ms | The first reconnect delay, to let reordered patches arrive. |
 | Request lifetime | 30000 ms | The runtime owner mailbox's request deadline. |
-| Socket open timeout (`SCENE_OPEN_TIMEOUT_MS`) | 30000 ms | The same deadline, from the socket's creation to its opening. |
+| Socket open timeout (`SCENE_OPEN_TIMEOUT_MS`) | 30000 ms | The same deadline, from the start of the connect (the ticket exchange included) to the socket's opening. |
 
 For each projection message:
 
@@ -567,9 +573,12 @@ reported each time it changes, and again with each newly committed projection. E
 Every HTTP call is a `POST` to the world's origin with these headers, and is never cached:
 
 ```
-authorization: Bearer <credential>
+authorization: Bearer <token>
 content-type: application/json
 ```
+
+The SDK asks its credential provider for the token on every call, so a resent call carries a fresh
+one.
 
 An error answer is a JSON object `{"error": "<code>", ...}`. A transport failure, a 5xx or an
 answer that does not decode means the server decided nothing.
@@ -742,7 +751,7 @@ shapes are in [living-yard observation](living-yard-observation.md).
 | Navigation | `permission_denied`, `target_hidden`, `unavailable` | Refused follow dispositions (status 200). | Clear the selection; keep the view. |
 | Command | `400 invalid_world_command` | An Influence body that does not decode. | Client bug. |
 | Command | `400 invalid_inspection_request` | A Say, navigation or read body that does not decode. | Client bug. |
-| Command | `401 authentication_refused` | The credential is invalid or expired. | Sign in again. |
+| Command | `401 authentication_refused` | The token is invalid or expired. | Get a fresh token from the game's sign-in. |
 | Command | `403 authorization_refused` | No grant for this command (Say also needs a world persona). | Show the refusal. |
 | Command | `403 channel_identity_unverified` | A Say through an unverified channel identity. | Show the refusal. |
 | Command | `403` or `409` rejected receipt | The world rejected the Influence intent (`reason` says why). | Show the receipt. |
@@ -810,11 +819,11 @@ does not. Update the document for the change, then regenerate the table with
 | Source | Digest |
 | --- | --- |
 | `packages/contracts/src/scene-protocol.ts` | `396797e3f55163fcab3431cb6820484bb4d74559fc205e99a399191fbeff3b77` |
-| `packages/contracts/src/scene-connection.ts` | `9484a88a68a4262e1e4587cd6ffd949c934e80bd1418e7f0a029975f68f1c365` |
+| `packages/contracts/src/scene-connection.ts` | `2d76304244a8de1d70b3346e2fe193c78c196930f9ad325e69d9a4520da4bdb8` |
 | `packages/contracts/src/scene-interactions.ts` | `1eaac54c8cec6f8401a207cc76d672e447547979f0d17c1cfd676adc3bcfa84b` |
 | `packages/contracts/src/scene-arrival.ts` | `a765f17649a551b8a9ae7903272ce0ae9f2739445486fecda8f91b0c09594926` |
 | `packages/contracts/src/scene-surfaces.ts` | `2ee3526f0b23f9b9bcb7bfb58a2a26810a04e56fe8798cd2eb594b7dd5d022f6` |
 | `packages/contracts/src/browser-protocol.ts` | `5310e27098ca36bd09aa9c3d62b77e028f734429dc0ce86308cb501f762c767c` |
 | `packages/contracts/src/spatial-units.ts` | `09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248` |
-| `packages/client/src/scene-stream.ts` | `dd14f143728dbb25676c0dc878423f026c38482b208b551508d6a6694bbbc549` |
-| `packages/client/src/world-client.ts` | `ca6ce213facd88fdf1f99ef7561c7e4da7926a7486bff074b92ff820721edc13` |
+| `packages/client/src/scene-stream.ts` | `c98375dc68439cdcac4578b36edb3ac931b54e6fab9c09fda518cdf6ebd38f28` |
+| `packages/client/src/world-client.ts` | `c0942aa0bc12f19d455b43248400229624e6c997cedd3e3c637e17bb548ca158` |

@@ -21,6 +21,7 @@ import { authenticationFixture, authenticationRequest } from "./auth-fixture.js"
 const identity = decodeOpaqueId("identity-runtime", "ExternalIdentityId");
 const principal = LOCAL_TEST_PRINCIPALS.observer.principalId;
 const GAME = "https://game.example.test";
+const TICKET_SIGNING_KEY = "a-test-connection-ticket-key";
 const GAME_KEY = new TextEncoder().encode("a-game-backend-key-of-32-bytes!!");
 
 /** A runtime whose deployment settings trust `issuer` and a game backend's shared key. */
@@ -61,7 +62,7 @@ function runtime(issuer: TestIssuer) {
   const worker = new RuntimeWorker(fixture.authenticator, {
     getSpace,
     sceneConnection,
-    connectionTickets: { secret: "a-test-connection-ticket-secret" },
+    connectionTickets: { secret: TICKET_SIGNING_KEY },
   });
   return { fixture, worker, sceneConnection };
 }
