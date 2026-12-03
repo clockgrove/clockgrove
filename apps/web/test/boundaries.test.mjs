@@ -44,6 +44,9 @@ it("confines Three.js to its renderer and permits only the required server and t
     assertBrowserSource('import * as THREE from "three/webgpu";', rendererFile),
   ).not.toThrow();
   expect(() =>
+    assertBrowserSource('import { applyScenePatch } from "@clockgrove/client";', rendererFile),
+  ).not.toThrow();
+  expect(() =>
     assertBrowserSource(
       'import { bloom } from "three/addons/tsl/display/BloomNode.js";',
       rendererFile,

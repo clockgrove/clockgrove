@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { applyScenePatch } from "@clockgrove/client";
 import {
   decodeScenePatch,
   decodeSceneProjection,
@@ -14,7 +15,6 @@ import {
   soundsBetween,
   WorldAudio,
 } from "../src/world-audio.js";
-import { applyScenePatch } from "../src/world-scene-adapter.js";
 
 const read = (url: string) => readFileSync(new URL(url, import.meta.url), "utf8");
 const reviewed = "../../../worlds/fixture/assets/reviewed/";

@@ -1,4 +1,14 @@
 import {
+  emptyScene,
+  reduceSceneState,
+  SceneProjectionClient,
+  type SceneSocketFactory,
+  type SceneStateProjection,
+  type SceneStateProjectionEvent,
+  sameSceneScope,
+  sceneSocket,
+} from "@clockgrove/client";
+import {
   type BrowserScope,
   type ClientViewTrace,
   type ClientViewTraceRequest,
@@ -57,14 +67,6 @@ import {
   localSessionAuthentication,
 } from "./api.js";
 import { clientMeasurements, measure } from "./measurements.js";
-import { SceneProjectionClient } from "./projection.js";
-import {
-  emptyScene,
-  reduceSceneState,
-  type SceneStateProjection,
-  type SceneStateProjectionEvent,
-  sameSceneScope,
-} from "./scene-projection.js";
 import {
   type DirectoryQueryKey,
   type EntityQueryKey,
@@ -82,7 +84,6 @@ import {
   worldStatusKeyPrefix,
   type ZoneMarksQueryKey,
 } from "./scene-queries.js";
-import { browserSceneSocket, type SceneSocketFactory } from "./socket.js";
 
 export type {
   FlashbackProjection,
@@ -406,7 +407,7 @@ export class SceneSession {
     private readonly origin: string,
     private readonly resetView: () => void,
     private readonly openScene: SceneSocketFactory = (scope, credential) =>
-      browserSceneSocket(scope, credential, origin),
+      sceneSocket(scope, credential, origin),
     private readonly authentication: BrowserAuthenticationPort = localSessionAuthentication,
     private readonly reselectView: (objectId: ObjectId) => void = () => undefined,
     private readonly resetViewed: () => void = () => undefined,
@@ -1916,6 +1917,8 @@ export class SceneSession {
             );
           }
         },
+        // The stream's points are recorded as the web client's own measurements.
+        { measure: (name, category, value) => measure(name, category, value) },
       );
       this.observation = observation;
       await observation.connect();

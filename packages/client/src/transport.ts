@@ -1,7 +1,7 @@
 import { type BrowserScope, SCENE_CREDENTIAL_PREFIX, SCENE_PROTOCOL } from "@clockgrove/contracts";
-import type { ProjectionSocket } from "./projection.js";
-/** Browser transport adapter; protocol client and fakes remain renderer/environment neutral. */
-export function browserProjectionSocket(url: URL, protocols?: string[]): ProjectionSocket {
+import type { ProjectionSocket } from "./scene-stream.js";
+/** Platform WebSocket transport adapter; protocol client and fakes remain renderer/environment neutral. */
+export function webSocketTransport(url: URL, protocols?: string[]): ProjectionSocket {
   const socket = new WebSocket(url, protocols);
   const closed = new Promise<void>((resolve) =>
     socket.addEventListener("close", () => resolve(), { once: true }),
@@ -30,7 +30,7 @@ export function browserProjectionSocket(url: URL, protocols?: string[]): Project
 
 export type SceneSocketFactory = (scope: BrowserScope, credential: string) => ProjectionSocket;
 
-export function browserSceneSocket(
+export function sceneSocket(
   scope: BrowserScope,
   credential: string,
   origin: string,
@@ -38,5 +38,5 @@ export function browserSceneSocket(
   const url = new URL("/v1/projection", origin.replace(/^http/u, "ws"));
   for (const key of ["tenantId", "worldId", "timelineId", "spaceId"] as const)
     url.searchParams.set(key, scope[key]);
-  return browserProjectionSocket(url, [SCENE_PROTOCOL, `${SCENE_CREDENTIAL_PREFIX}${credential}`]);
+  return webSocketTransport(url, [SCENE_PROTOCOL, `${SCENE_CREDENTIAL_PREFIX}${credential}`]);
 }

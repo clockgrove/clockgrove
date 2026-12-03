@@ -288,6 +288,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@clockgrove/client':
+        specifier: workspace:*
+        version: link:../../packages/client
       '@clockgrove/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -366,6 +369,16 @@ importers:
       sharp:
         specifier: 0.35.6
         version: 0.35.6(@types/node@26.6.11)
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(yaml@2.9.1))
+
+  packages/client:
+    dependencies:
+      '@clockgrove/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+    devDependencies:
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(yaml@2.9.1))

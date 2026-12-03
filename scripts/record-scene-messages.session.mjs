@@ -1,9 +1,9 @@
 // `pnpm record:scene-messages` (issue 595): records the text frames a scene client receives from
-// the native runtime, for the web client tests that replay them with no server
-// (apps/web/test/recorded-scene.journey.contract.test.ts). It reuses the runtime harness
+// the native runtime, for the scene client tests that replay them with no server
+// (packages/client/test/recorded-scene.journey.contract.test.ts). It reuses the runtime harness
 // (apps/runtime/test/world-owner/native-harness.ts) on the `fixture` pack, as
 // apps/runtime/test/scene-delivery.postgres.test.ts does, and writes
-// apps/web/test/fixtures/scene-messages.json.
+// packages/client/test/fixtures/scene-messages.json.
 import { writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { advanceCommand, truthOf } from "../apps/runtime/test/world-fixture.ts";
@@ -20,7 +20,7 @@ import {
 
 const SESSION = "scripts/record-scene-messages.session.mjs";
 const PACK = "fixture";
-const OUTPUT = new URL("../apps/web/test/fixtures/scene-messages.json", import.meta.url);
+const OUTPUT = new URL("../packages/client/test/fixtures/scene-messages.json", import.meta.url);
 
 /** The frames one socket receives, taken in order up to and including the first that matches. */
 function recorder(socket) {
