@@ -470,6 +470,10 @@ Agents SDK schedule is set at `toPlatform(at)` and read back through `fromPlatfo
 alarm marks stay in runtime time. In a deployed world the clock is the platform's and both
 conversions are the identity; `pnpm check` (`scripts/check-runtime-clock.mjs`) refuses a direct
 `Date.now` or `new Date()` anywhere else under `apps/runtime/src`.
+In the native test owner (`apps/runtime/test/world-owner/native.worker.ts`), a `setTimeout` of a
+second or more follows the test's clock as well: it is due on that clock and checked every 100 ms of
+real time, so `owner.clock.advance` passes a deadline such as the 30 s perception pass deadline
+without a real wait, and with no advance it fires when it always did.
 
 ### Durable sleeping-world catch-up
 

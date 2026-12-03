@@ -53,7 +53,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { TurnResearchHost } from "../../src/actor-agent.js";
 import { ACTOR_ALIAS, actorModelConfiguration, actorResponder } from "../../src/actor-model.js";
-import { installRuntimeClock, offsetClock } from "../../src/clock.js";
+import { installRuntimeClock, now, offsetClock } from "../../src/clock.js";
 import {
   type ActivationArming,
   type ActivationArmingStep,
@@ -110,6 +110,40 @@ function bootClock(environment: unknown): void {
     (environment as { NATIVE_CLOCK_OFFSET_MS?: string }).NATIVE_CLOCK_OFFSET_MS ?? 0,
   );
 }
+/**
+ * A timer of a second or more follows the test's clock too (issue 632): it is due `ms` after it was
+ * set on that clock, and checks it at most every `CLOCK_TIMER_STEP_MS` of real time in its own
+ * context, so a deadline (`HINT_PASS_DEADLINE_MS`) the clock passes fires without a real wait. With no
+ * advance it fires when it always did. Shorter timers keep the platform's.
+ */
+const CLOCK_TIMER_FLOOR_MS = 1_000;
+const CLOCK_TIMER_STEP_MS = 100;
+const platformSetTimeout = globalThis.setTimeout;
+const platformClearTimeout = globalThis.clearTimeout;
+const clockTimers = new Map<object, ReturnType<typeof setTimeout>>();
+globalThis.setTimeout = ((callback: (...args: unknown[]) => void, ms = 0, ...args: unknown[]) => {
+  if (!(ms >= CLOCK_TIMER_FLOOR_MS)) return platformSetTimeout(callback, ms, ...args);
+  // Node-style handle methods, for a caller that unrefs its timer under `nodejs_compat`.
+  const timer = { ref: () => timer, unref: () => timer, hasRef: () => true };
+  const due = now() + ms;
+  const check = () => {
+    const left = due - now();
+    if (left > 0) {
+      clockTimers.set(timer, platformSetTimeout(check, Math.min(left, CLOCK_TIMER_STEP_MS)));
+      return;
+    }
+    clockTimers.delete(timer);
+    callback(...args);
+  };
+  clockTimers.set(timer, platformSetTimeout(check, CLOCK_TIMER_STEP_MS));
+  return timer;
+}) as typeof setTimeout;
+globalThis.clearTimeout = ((timer: Parameters<typeof clearTimeout>[0]) => {
+  const pending = typeof timer === "object" && timer !== null ? clockTimers.get(timer) : undefined;
+  if (pending === undefined) return platformClearTimeout(timer);
+  clockTimers.delete(timer as object);
+  platformClearTimeout(pending);
+}) as typeof clearTimeout;
 /** Moves a raw Durable Object alarm `shiftMs` earlier; workerd delivers one now due at once. */
 async function shiftAlarm(storage: DurableObjectState["storage"], shiftMs: number) {
   const at = await storage.getAlarm();
