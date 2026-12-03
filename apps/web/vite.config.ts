@@ -33,6 +33,9 @@ const publicDir =
     : resolve(assets);
 if (assets !== undefined && (!assets.trim() || !statSync(publicDir).isDirectory()))
   throw new Error(`CLOCKGROVE_WORLD_ASSETS must name a directory: ${assets}`);
+// A running world's origin (the `origin` of `pnpm dev:world`'s ready line): the dev server forwards
+// the runtime's routes and scene socket to it, so the shell and the world share one origin.
+const world = process.env.CLOCKGROVE_WORLD_ORIGIN;
 
 export default defineConfig({
   esbuild: { jsx: "automatic" },
@@ -41,6 +44,7 @@ export default defineConfig({
     __WORLD_PRESENTATION__: JSON.stringify(presentation),
   },
   publicDir,
+  ...(world === undefined ? {} : { server: { proxy: { "/v1": { target: world, ws: true } } } }),
   plugins: [
     {
       name: "explicit-content-decoders",
