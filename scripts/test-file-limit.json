@@ -1,6 +1,4 @@
 {
   "limitSeconds": 60,
-  "exceptions": [
-    "apps/runtime/test/research.journey.postgres.test.ts"
-  ]
+  "exceptions": ["apps/runtime/test/research.journey.postgres.test.ts"]
 }
