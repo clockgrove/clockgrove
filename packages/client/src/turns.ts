@@ -191,7 +191,10 @@ export class ConversationTurns {
       if (outcome.kind !== "interrupted") {
         this.forgetPendingTurn(turn.sessionId, turn.messageId);
         this.world.measureOutcome(outcome.status, outcome.kind === "receipt");
-        if (outcome.kind === "refused") return { refused: outcome.error };
+        if (outcome.kind === "refused")
+          return outcome.safety === undefined
+            ? { refused: outcome.error }
+            : { refused: outcome.error, safety: outcome.safety };
         return resumed ? { reloaded: true } : outcome.receipt;
       }
       resumed = true;

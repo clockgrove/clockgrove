@@ -678,6 +678,7 @@ async function runDeployment() {
       wrangler.vars.PROVIDER_ENVIRONMENT = config.authentication.providerEnvironment;
       wrangler.vars.TRUSTED_ISSUERS = JSON.stringify(config.authentication.trustedIssuers);
       wrangler.vars.CLIENT_ORIGINS = JSON.stringify(config.authentication.clientOrigins);
+      wrangler.vars.SAFETY_RULES = JSON.stringify(config.authentication.safetyRules);
       const issuerKeys = trustedIssuerKeys(
         config.authentication.trustedIssuers,
         env.TRUSTED_ISSUER_KEYS,

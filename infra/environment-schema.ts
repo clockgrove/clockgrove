@@ -56,6 +56,10 @@ export const environmentSchema = z
           kind: z.enum(["oidc", "shared-key"]),
           issuer: safe.pipe(z.url({ protocol: /^https$/ })),
           audience: safe,
+          /** Engine fact → the claim's name in this issuer's tokens. */
+          claims: z
+            .strictObject({ role: safe.optional(), ageVerified: safe.optional(), region: safe.optional() })
+            .optional(),
         }),
       )
         // The runtime refuses a list naming one issuer twice, and then trusts no issuer at all.
@@ -75,6 +79,15 @@ export const environmentSchema = z
           { message: "an exact https origin, or http on localhost" },
         ),
       ),
+      /**
+       * The safety rules the world enables (`SAFETY_RULES`); the names are `SAFETY_RULES` in
+       * `packages/application/src/safety-rules.ts`. An unknown name refuses what a rule covers.
+       */
+      safetyRules: z
+        .array(z.enum(["adults-only-free-text-chat"]))
+        .refine((list) => new Set(list).size === list.length, {
+          message: "each safety rule is named once",
+        }),
     }),
     domains: z.strictObject({ runtime: domain, dnsTarget: domain }),
     // The Cloudflare plan of the zone serving `domains`: it decides which rate-limiting rule the

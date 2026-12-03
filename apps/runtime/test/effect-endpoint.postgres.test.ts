@@ -132,7 +132,11 @@ async function withEndpoint(grants: string[], run: (endpoint: Endpoint) => Promi
       provider: {
         authenticate: async (credential) => {
           if (credential !== "human") throw new Error();
-          return { externalIdentityId: decodeOpaqueId("external-a", "ExternalIdentityId") };
+          return {
+            externalIdentityId: decodeOpaqueId("external-a", "ExternalIdentityId"),
+            authentication: { issuer: "test", authenticatedAt: 0, expiresAt: Date.now() + 60_000 },
+            facts: {},
+          };
         },
       },
       mapping: { resolvePrincipal: async () => person.principalId },

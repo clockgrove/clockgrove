@@ -17,6 +17,7 @@ import {
   DispatchHintNotifier,
   decodeCatchUpWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
+  freeTextRefusal,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   type LifecycleWorkflowEnvelope,
@@ -27,8 +28,10 @@ import {
   NO_METRICS,
   NO_PRIVACY_CEILING,
   type ProvisionWorldRequest,
+  parseSafetyRules,
   type RuntimeLogger,
   releaseRuntimeLogger,
+  type SafetyRuleName,
   SELF_CAPABILITIES,
   safeMcpNetworkRefusal,
   sweepDispatches,
@@ -1105,6 +1108,8 @@ export interface RuntimeEnvironment {
   readonly TRUSTED_ISSUERS?: string;
   /** A JSON list of the browser origins whose pages may read answers (CORS); `cors.ts`. */
   readonly CLIENT_ORIGINS?: string;
+  /** The safety rules this world enables (issue 669): a JSON list of rule names. */
+  readonly SAFETY_RULES?: string;
   /** Optional secret: a JSON object mapping each shared-key issuer to its base64url key. */
   readonly TRUSTED_ISSUER_KEYS?: string;
   readonly HYPERDRIVE?: HyperdriveBinding;
@@ -1189,6 +1194,15 @@ export interface RuntimeEnvironment {
   readonly EXTERNAL_EFFECTS_QUEUE_NAME: string;
 }
 
+/** The world's `SAFETY_RULES`: an invalid setting is never read as no rules. */
+function safetyRules(setting: string | undefined): readonly SafetyRuleName[] | "invalid" {
+  try {
+    return parseSafetyRules(setting);
+  } catch {
+    return "invalid";
+  }
+}
+
 /** Exact deployment surface for the later infrastructure objective. */
 export const runtimeBindingManifest = {
   hyperdrive: ["HYPERDRIVE"],
@@ -1225,6 +1239,7 @@ export const runtimeBindingManifest = {
     "PROVIDER_ENVIRONMENT",
     "TRUSTED_ISSUERS",
     "CLIENT_ORIGINS",
+    "SAFETY_RULES",
     "WORLD_REACTIONS_QUEUE_NAME",
     "COGNITIVE_INDEXING_QUEUE_NAME",
     "EXTERNAL_EFFECTS_QUEUE_NAME",
@@ -1387,6 +1402,9 @@ export function composeResearchInternalRead(
       privacyCeiling: authority.privacyCeiling,
       correlationId: target.messageId,
       requestId: target.messageId,
+      callerKind: "system",
+      facts: {},
+      authentication: { method: "system" },
       codeVersion: authentication.codeVersion,
       protocolVersion: 1,
     });
@@ -1770,6 +1788,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     });
   }
   const connection = env.HYPERDRIVE?.connectionString ?? "";
+  const rules = safetyRules(env.SAFETY_RULES);
   const conversations = composeConversations(env);
   const runs = composeRunInspector(env);
   const usage = composeUsageInspector(env);
@@ -1806,6 +1825,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     {
       mcp: env.PROVIDER_ENVIRONMENT === "local" ? dependencies.mcp : undefined,
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
+      safetyRules: rules,
       sceneConnection: async (scope, context, interest) => {
         const canonical = await dependencies.canonical.loadReadyRuntimeState(context, scope);
         const assertion = await signSceneJoin(env.RUNTIME_SIGNING_SECRET ?? "", {
@@ -1813,6 +1833,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           audience: { ...scope, privacyClass: "public_scene", interest },
           protocol: "clockgrove.scene.v1",
           authorityEpoch: canonical.authorityEpoch,
+          callerKind: context.callerKind,
+          authentication: context.authentication,
+          // The card's Talk reports what Talk will answer; the facts themselves stay at the edge.
+          ...(freeTextRefusal(context, rules) === undefined ? {} : { talkRefused: true }),
         });
         const route = await runtimeRouteName("space", scope);
         const stub = env.SPACE_DO.get(env.SPACE_DO.idFromName(route));
@@ -2419,6 +2443,8 @@ export function worldReactionNotifier(
       tenantId: event.tenantId,
       principalId: decodeOpaqueId(`system:world:${event.worldId}`, "PrincipalId"),
       privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+      callerKind: "system",
+      authentication: { method: "system" },
     };
     const key = JSON.stringify([event.tenantId, event.worldId]);
     const running = worldHintSweeps.get(key);

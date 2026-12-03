@@ -7,6 +7,7 @@ import {
   PostgreSqlTimelineForks,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
+import { testPlayerCaller } from "./trusted-context.js";
 import { advanceCommand, connect } from "./world-fixture.js";
 import {
   inspectNativeWorldOwner,
@@ -109,6 +110,7 @@ async function fork(
     requestId: forkRequestId,
     codeVersion: "test",
     protocolVersion: 1,
+    ...testPlayerCaller,
   });
   const client = connect(owner.fixture.environment);
   try {

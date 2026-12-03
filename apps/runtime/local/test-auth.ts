@@ -123,7 +123,15 @@ export class DeterministicTestAuthProvider implements AuthProviderPort, Principa
     }
     const externalIdentityId = this.identities.get(subjectKey(session.identity));
     if (externalIdentityId === undefined) throw new AuthenticationRefusedError("unmapped identity");
-    return Object.freeze({ externalIdentityId });
+    return Object.freeze({
+      externalIdentityId,
+      authentication: Object.freeze({
+        issuer: session.identity.provider,
+        authenticatedAt: this.now(),
+        expiresAt: session.expiresAt,
+      }),
+      facts: Object.freeze({}),
+    });
   }
 
   async resolvePrincipal(identity: VerifiedExternalIdentity): Promise<PrincipalId | undefined> {

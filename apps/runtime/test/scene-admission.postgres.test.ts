@@ -311,6 +311,14 @@ describe("native authenticated hibernatable scene admission", () => {
               },
               acknowledgedRevision: null,
               connectionVersion: 1,
+              // The join carries the ticket's Caller: a person, authenticated by an issuer's token.
+              callerKind: "person",
+              authentication: {
+                method: "issuer-token",
+                issuer: expect.any(String),
+                authenticatedAt: expect.any(Number),
+                expiresAt: expect.any(Number),
+              },
             },
           ]);
           // The member's token earns no ticket once it expires, nor any token once its link is revoked.

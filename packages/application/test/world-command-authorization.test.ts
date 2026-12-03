@@ -10,6 +10,18 @@ import {
 const principalId = decodeOpaqueId("world-owner-principal", "PrincipalId");
 const identity = {
   externalIdentityId: decodeOpaqueId("world-owner-identity", "ExternalIdentityId"),
+  authentication: {
+    issuer: "https://issuer.test",
+    authenticatedAt: 1_700_000_000_000,
+    expiresAt: 1_700_000_600_000,
+  },
+  facts: { ageVerified: true, region: "NZ" },
+};
+const authentication = {
+  method: "issuer-token",
+  issuer: "https://issuer.test",
+  authenticatedAt: 1_700_000_000_000,
+  expiresAt: 1_700_000_600_000,
 };
 const scope = {
   tenantId: decodeOpaqueId("world-owner-tenant", "TenantId"),
@@ -78,6 +90,8 @@ describe("physical world-command authorization", () => {
           roles: [],
           grants: membership?.grants ?? [],
           privacyCeiling: NO_PRIVACY_CEILING,
+          callerKind: "person",
+          authentication,
         },
       },
     });
@@ -105,6 +119,9 @@ describe("physical world-command authorization", () => {
       roles: [],
       grants: ["runtime:world-command"],
       privacyCeiling: NO_PRIVACY_CEILING,
+      callerKind: "person",
+      facts: { ageVerified: true, region: "NZ" },
+      authentication,
     });
     await expect(
       authorizeRuntimePrincipal(identity, principalId, scope, { workspace, world }),
@@ -119,6 +136,8 @@ describe("physical world-command authorization", () => {
           roles: [],
           grants: ["runtime:world-command"],
           privacyCeiling: NO_PRIVACY_CEILING,
+          callerKind: "person",
+          authentication,
         },
       },
     });

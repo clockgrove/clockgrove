@@ -79,6 +79,15 @@ describe("infrastructure validator", () => {
     expect(origins(["https://play.game.example", "http://localhost:5173"])).toBe(true);
     for (const refused of ["http://game.example", "https://play.game.example/", "*", 1])
       expect([refused, origins([refused])]).toEqual([refused, false]);
+    const rules = (safetyRules: unknown[]) =>
+      environmentSchema.safeParse({
+        ...base,
+        authentication: { ...base.authentication, safetyRules },
+      }).success;
+    expect([rules(["adults-only-free-text-chat"]), rules(["adults-only-voice-chat"])]).toEqual([
+      true,
+      false,
+    ]);
   });
   it("rejects Wrangler deployment drift from the manifest and runtime entry", async () => {
     const surface = deploymentSurface(

@@ -355,6 +355,14 @@ describe("native recoverable bounded scene delivery", () => {
           },
           acknowledgedRevision: null,
           connectionVersion: 1,
+          // The join carries the ticket's Caller: a person, authenticated by an issuer's token.
+          callerKind: "person",
+          authentication: {
+            method: "issuer-token",
+            issuer: "https://issuer.clockgrove.test",
+            authenticatedAt: expect.any(Number),
+            expiresAt: expect.any(Number),
+          },
         };
         expect(await attachments()).toEqual([
           initialAttachment,
@@ -614,12 +622,12 @@ describe("native recoverable bounded scene delivery", () => {
         }
 
         // Replace the entire local workerd runtime, then model the platform restoring its attachment.
-        const savedAttachment = {
-          ...acknowledged,
-          acknowledgedRevision: head.toString(),
-          connectionVersion: 2,
-        };
-        await expect.poll(attachments).toEqual([savedAttachment]);
+        await expect
+          .poll(attachments)
+          .toEqual([
+            { ...acknowledged, acknowledgedRevision: head.toString(), connectionVersion: 2 },
+          ]);
+        const [savedAttachment] = await attachments();
         first.socket.close(1000, "local redeploy");
         await expect.poll(attachments).toEqual([]);
         await commit("scene-before-redeploy");

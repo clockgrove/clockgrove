@@ -2,6 +2,7 @@ import type {
   AttributionIntent,
   AuthorityDecisionId,
   AuthorityDecisionInputs,
+  Caller,
   CommandId,
   PrivacyCeiling,
   TenantId,
@@ -41,6 +42,16 @@ export const NO_PRIVACY_CEILING: PrivacyCeiling = Object.freeze({
   version: 1,
   allowedCategories: Object.freeze([]),
 }) as PrivacyCeiling;
+
+/** The caller's kind and authentication for a decision's inputs, when its source carries them. */
+export function callerDecisionInputs(
+  source: Partial<Pick<Caller, "callerKind" | "authentication">>,
+): Pick<AuthorityDecisionInputs, "callerKind" | "authentication"> {
+  return {
+    ...(source.callerKind === undefined ? {} : { callerKind: source.callerKind }),
+    ...(source.authentication === undefined ? {} : { authentication: source.authentication }),
+  };
+}
 
 export interface AuthorityDecisionScope {
   readonly tenantId: TenantId;

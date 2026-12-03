@@ -124,7 +124,15 @@ export interface WorldAccess {
   readonly live?: () => boolean;
 }
 
-export type Refused = { readonly refused: string };
+/**
+ * A refusal: the server's code, and for `safety_claim_missing` the world's safety rule and the
+ * engine fact (claim) the caller's token lacked, so a game can tell the player what to verify.
+ */
+export type Refused = { readonly refused: string; readonly safety?: SafetyRefusal };
+export interface SafetyRefusal {
+  readonly rule: string;
+  readonly claim: string;
+}
 
 /** The codes a client reports for a command the server did not answer with its own code. */
 export const CLIENT_RESULT_CODES = {
@@ -140,6 +148,17 @@ export const CLIENT_RESULT_CODES = {
 function refusalOf(status: number, json: unknown): string {
   const error = (json as { error?: unknown } | undefined)?.error;
   return status >= 300 && typeof error === "string" ? error : CLIENT_RESULT_CODES.invalidAnswer;
+}
+/** The rule and claim a `safety_claim_missing` answer names; none on any other answer. */
+function safetyOf(json: unknown): SafetyRefusal | undefined {
+  const { error, rule, claim } = (json ?? {}) as Record<string, unknown>;
+  return error === "safety_claim_missing" && typeof rule === "string" && typeof claim === "string"
+    ? { rule, claim }
+    : undefined;
+}
+function refusedOf(answer: RuntimeAnswer): Refused {
+  const safety = safetyOf(answer.body);
+  return safety === undefined ? { refused: answer.refused } : { refused: answer.refused, safety };
 }
 export interface RuntimeAnswer {
   readonly status: number;
@@ -162,7 +181,7 @@ type EntityRequest = BrowserScope & {
 
 type TalkOutcome =
   | { kind: "receipt"; status: number; receipt: TalkReceipt }
-  | { kind: "refused"; status: number; error: string }
+  | { kind: "refused"; status: number; error: string; safety?: SafetyRefusal }
   | { kind: "interrupted" };
 
 function answers(request: RecordedWhyRequest, value: RecordedWhy): boolean {
@@ -489,7 +508,7 @@ export class WorldClient {
       answer.status === 200 && answer.body !== undefined
         ? tryDecode(decode, answer.body)
         : undefined;
-    return value ?? { refused: answer.refused };
+    return value ?? refusedOf(answer);
   }
 
   /**
@@ -580,7 +599,7 @@ export class WorldClient {
         ? tryDecode(decodeSayReceipt, answer.body)
         : undefined;
     this.measureOutcome(answer.status, receipt !== undefined);
-    return receipt ?? { refused: answer.refused };
+    return receipt ?? refusedOf(answer);
   }
 
   /** Sends one Talk turn; streamed deltas and phases are reported, never kept. */
@@ -617,10 +636,12 @@ export class WorldClient {
         const error = (json as { error?: unknown } | undefined)?.error;
         if (error === "turn_interrupted") return { kind: "interrupted" };
         if (error === "world_mode_refused") access.worldModeRefused?.();
+        const safety = safetyOf(json);
         return {
           kind: "refused",
           status: response.status,
           error: refusalOf(response.status, json),
+          ...(safety === undefined ? {} : { safety }),
         };
       }
       const reader = response.body?.getReader();

@@ -256,7 +256,9 @@ Each action is `{kind, availability: "enabled"}` or `{kind, availability: "disab
 `kind` is one of `talk`, `observe`, `inspect`, `remember`, `history`, `influence` and `why`, each at
 most once. A capability the entity lacks is absent, not disabled. `reason` is
 `command_grant_required` ("Your world membership does not allow influencing the world.") or
-`conversation_not_permitted` ("Your privacy ceiling does not allow conversation.").
+`conversation_not_permitted` ("Your privacy ceiling does not allow conversation."). Talk is also
+disabled with `conversation_not_permitted` when a world safety rule refuses the viewer's free text
+(its token lacks the claim the rule needs; Talk itself answers `403 safety_claim_missing`).
 
 ### Private cognition
 
@@ -762,6 +764,7 @@ shapes are in [living-yard observation](living-yard-observation.md).
 | Command | `401 authentication_refused`, reason `issuer-unavailable` | The token's issuer's published keys could not be fetched. | Retry the same body later, like a 503; the credential is not lost. |
 | Command | `403 authorization_refused` | No grant for this command (Say also needs a world persona). | Show the refusal. |
 | Command | `403 channel_identity_unverified` | A Say through an unverified channel identity. | Show the refusal. |
+| Command | `403 safety_claim_missing` | A Say or Talk the world's safety rule refuses; carries `rule` and `claim`, the engine fact the token lacks; `WorldClient` returns `{ refused, safety: { rule, claim } }`. | Tell the player which verification the game needs; do not resend. |
 | Command | `403` or `409` rejected receipt | The world rejected the Influence intent (`reason` says why). | Show the receipt. |
 | Command | `404 space_not_found` | The space has no route. | Show the refusal. |
 | Command | `409 world_not_ready` | The world is provisioning or failed. | Wait and read readiness. |
@@ -773,6 +776,7 @@ shapes are in [living-yard observation](living-yard-observation.md).
 | Command | `503 world_catching_up` | The world is catching up. Has `retry-after: 1`. | Retry the same body. |
 | Command | `503 owner_mailbox_full`, `owner_mailbox_expired`, `owner_mailbox_timeout` | The owner is busy; carries `retryAfterSeconds`. | Retry the same body after the hint. |
 | Command | `503 owner_unavailable`, `503 inspector_unavailable` | The server could not reach its owner or database. | Retry the same body later. |
+| Command | `503 safety_rules_invalid` | The world's `SAFETY_RULES` setting names no rule it can apply; Say and Talk fail closed. | Show the refusal; the deployment must fix its setting. |
 | Command | `500 world_command_failed`, `500 durable_state_corrupt`, `500 inspection_failed` | The server failed; the outcome may be unknown. | Retry the same body later. |
 | Talk | Codes of [private conversations](conversations.md) | For example `409 conversation_busy`. | As specified there. |
 
@@ -827,11 +831,11 @@ does not. Update the document for the change, then regenerate the table with
 | Source | Digest |
 | --- | --- |
 | `packages/contracts/src/scene-protocol.ts` | `396797e3f55163fcab3431cb6820484bb4d74559fc205e99a399191fbeff3b77` |
-| `packages/contracts/src/scene-connection.ts` | `2d76304244a8de1d70b3346e2fe193c78c196930f9ad325e69d9a4520da4bdb8` |
+| `packages/contracts/src/scene-connection.ts` | `76fcef9b629cb47b78154a80e785afc89c58bf205e3b52941f56ad4b60ffd956` |
 | `packages/contracts/src/scene-interactions.ts` | `1eaac54c8cec6f8401a207cc76d672e447547979f0d17c1cfd676adc3bcfa84b` |
 | `packages/contracts/src/scene-arrival.ts` | `a765f17649a551b8a9ae7903272ce0ae9f2739445486fecda8f91b0c09594926` |
 | `packages/contracts/src/scene-surfaces.ts` | `2ee3526f0b23f9b9bcb7bfb58a2a26810a04e56fe8798cd2eb594b7dd5d022f6` |
 | `packages/contracts/src/browser-protocol.ts` | `5310e27098ca36bd09aa9c3d62b77e028f734429dc0ce86308cb501f762c767c` |
 | `packages/contracts/src/spatial-units.ts` | `09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248` |
 | `packages/client/src/scene-stream.ts` | `c98375dc68439cdcac4578b36edb3ac931b54e6fab9c09fda518cdf6ebd38f28` |
-| `packages/client/src/world-client.ts` | `16aadef27b446c677f9ee742b15e3fe170298f2636562676d037a802b8e56fdc` |
+| `packages/client/src/world-client.ts` | `091eb48888c5f515e797b15e99c72196ae6be26514081abbd4332c13ecf3b1d3` |

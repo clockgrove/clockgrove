@@ -8,7 +8,11 @@ import {
 } from "@clockgrove/contracts";
 import { canonicalBytes, simulationTimeMs } from "@clockgrove/kernel";
 
-import { allowDecision, worldProvisioningCommandId } from "./authority-decision.js";
+import {
+  allowDecision,
+  callerDecisionInputs,
+  worldProvisioningCommandId,
+} from "./authority-decision.js";
 import { encodeCanonicalNode } from "./canonical-node.js";
 import {
   JOURNAL_EVENT_REGISTRY,
@@ -87,6 +91,7 @@ function lifecycleRequest(
       roles: [],
       grants: [],
       privacyCeiling: authorization.privacyCeiling,
+      ...callerDecisionInputs(authorization),
     },
   });
   const request: JournalExecuteRequest = {

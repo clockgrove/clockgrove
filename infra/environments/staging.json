@@ -69,6 +69,7 @@
   "authentication": {
     "providerEnvironment": "staging",
     "trustedIssuers": [],
-    "clientOrigins": []
+    "clientOrigins": [],
+    "safetyRules": []
   }
 }

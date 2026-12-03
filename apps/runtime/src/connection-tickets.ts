@@ -12,6 +12,7 @@ import {
   type ConnectionTicket,
   ContractDecodeError,
   decodeBrowserScope,
+  decodeEngineFacts,
   decodeOpaqueId,
   exactKeys,
   nonNegativeInteger,
@@ -39,14 +40,12 @@ export async function signConnectionTicket(
   now = clockNow(),
 ): Promise<ConnectionTicket> {
   const { identity, scope } = claims;
-  const until = Math.min(
-    now + CONNECTION_TICKET_LIFETIME_MS,
-    identity.authentication?.expiresAt ?? Number.POSITIVE_INFINITY,
-  );
+  const until = Math.min(now + CONNECTION_TICKET_LIFETIME_MS, identity.authentication.expiresAt);
   const exp = Math.floor(until / 1000);
   const ticket = await new SignJWT({
     scope: { ...scope },
-    ...(identity.authentication === undefined ? {} : { auth: { ...identity.authentication } }),
+    auth: { ...identity.authentication },
+    facts: { ...identity.facts },
   })
     .setProtectedHeader({ alg: "HS256", typ: TYPE })
     .setIssuer(ISSUER)
@@ -70,7 +69,12 @@ function decodeAuthentication(value: unknown): TokenAuthentication {
 }
 
 function decodeClaims(payload: JWTPayload, scope: BrowserScope): VerifiedExternalIdentity {
-  exactKeys(payload, ["iss", "aud", "sub", "scope", "iat", "jti", "exp"], ["auth"], "ticket");
+  exactKeys(
+    payload,
+    ["iss", "aud", "sub", "scope", "iat", "jti", "exp", "auth", "facts"],
+    [],
+    "ticket",
+  );
   const claimed = decodeBrowserScope(payload.scope);
   if (
     claimed.tenantId !== scope.tenantId ||
@@ -81,7 +85,8 @@ function decodeClaims(payload: JWTPayload, scope: BrowserScope): VerifiedExterna
     throw new ContractDecodeError("ticket.scope", "another scope");
   return {
     externalIdentityId: decodeOpaqueId(payload.sub, "ExternalIdentityId"),
-    ...(payload.auth === undefined ? {} : { authentication: decodeAuthentication(payload.auth) }),
+    authentication: decodeAuthentication(payload.auth),
+    facts: decodeEngineFacts(payload.facts, "ticket.facts"),
   };
 }
 

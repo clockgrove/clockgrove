@@ -1,6 +1,8 @@
 import type {
   AuthorityDecisionInputs,
-  ExecutionContext,
+  Caller,
+  CallerAuthentication,
+  EngineFacts,
   ExternalIdentityId,
   GrantRef,
   PrincipalId,
@@ -18,13 +20,14 @@ import type {
 import { NO_PRIVACY_CEILING } from "./authority-decision.js";
 
 /**
- * An identity the edge verified, translated to its opaque Management link. When it came from a
- * trusted issuer's token, `authentication` says which issuer vouched for it and for how long; the
- * token itself never travels past the edge.
+ * An identity the edge verified, translated to its opaque Management link: which issuer vouched
+ * for it and for how long, and the engine facts its token verified. The token itself never travels
+ * past the edge.
  */
 export interface VerifiedExternalIdentity {
   readonly externalIdentityId: ExternalIdentityId;
-  readonly authentication?: TokenAuthentication;
+  readonly authentication: TokenAuthentication;
+  readonly facts: EngineFacts;
 }
 
 /** How and when an identity was authenticated: the issuer, the token's issue and expiry times. */
@@ -154,18 +157,6 @@ export class AuthorizationRefusedError extends Error {
   }
 }
 
-export type RuntimeAuthority = Pick<
-  ExecutionContext,
-  | "principalId"
-  | "externalIdentityId"
-  | "workspaceMembershipId"
-  | "worldMembershipId"
-  | "personaId"
-  | "roles"
-  | "grants"
-  | "privacyCeiling"
->;
-
 /**
  * Authentication: maps a verified provider identity to its principal, or refuses as
  * `unmapped-identity`, as a token whose link is revoked is refused, so a connection ticket issued
@@ -190,7 +181,11 @@ export async function authorizeRuntimePrincipal(
     readonly world: WorldAuthorizationPort;
   },
   requiredGrant = "runtime:no-op",
-): Promise<RuntimeAuthority> {
+): Promise<Caller> {
+  const authentication: CallerAuthentication = {
+    method: "issuer-token",
+    ...identity.authentication,
+  };
   const workspace = await ports.workspace.resolveWorkspace(principalId, scope.tenantId);
   const world = await ports.world.resolveWorld(principalId, scope);
   if (
@@ -207,7 +202,14 @@ export async function authorizeRuntimePrincipal(
   if (world === undefined)
     throw new AuthorizationRefusedError("runtime scope or grant refused", {
       reasonCode: "world-participation-absent",
-      inputs: { principalId, roles: [], grants: [], privacyCeiling: NO_PRIVACY_CEILING },
+      inputs: {
+        principalId,
+        roles: [],
+        grants: [],
+        privacyCeiling: NO_PRIVACY_CEILING,
+        callerKind: "person",
+        authentication,
+      },
     });
   if (!world.grants.some((grant) => grant === requiredGrant))
     throw new AuthorizationRefusedError("runtime scope or grant refused", {
@@ -219,6 +221,8 @@ export async function authorizeRuntimePrincipal(
         roles: world.roles,
         grants: world.grants,
         privacyCeiling: world.privacyCeiling,
+        callerKind: "person",
+        authentication,
       },
     });
   return {
@@ -231,6 +235,9 @@ export async function authorizeRuntimePrincipal(
     roles: world.roles,
     grants: world.grants,
     privacyCeiling: world.privacyCeiling,
+    callerKind: "person",
+    facts: identity.facts,
+    authentication,
   };
 }
 
@@ -242,7 +249,7 @@ export async function resolveRuntimeAuthorization(
     readonly workspace: WorkspaceAuthorizationPort;
     readonly world: WorldAuthorizationPort;
   },
-): Promise<RuntimeAuthority> {
+): Promise<Caller> {
   const principalId = await resolveRuntimePrincipal(identity, ports.mapping);
   return authorizeRuntimePrincipal(identity, principalId, scope, ports);
 }

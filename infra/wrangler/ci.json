@@ -127,7 +127,8 @@
     "RUNTIME_ORIGIN": "https://ci.runtime.example.org",
     "PROVIDER_ENVIRONMENT": "ci",
     "TRUSTED_ISSUERS": "[]",
-    "CLIENT_ORIGINS": "[]"
+    "CLIENT_ORIGINS": "[]",
+    "SAFETY_RULES": "[]"
   },
   "analytics_engine_datasets": [
     {

@@ -69,6 +69,7 @@
   "authentication": {
     "providerEnvironment": "development",
     "trustedIssuers": [],
-    "clientOrigins": []
+    "clientOrigins": [],
+    "safetyRules": []
   }
 }

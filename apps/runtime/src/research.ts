@@ -460,6 +460,9 @@ export function composeResearch(configuration: ResearchConfiguration) {
         roles: c.roles.map((v) => decodeOpaqueId(v, "RoleId")),
         grants: c.grants.map((v) => decodeOpaqueId(v, "GrantRef")),
         privacyCeiling: c.privacyCeiling,
+        // The engine resumes a recorded effect; no caller is present at this decision.
+        callerKind: "system",
+        authentication: { method: "system" },
       },
     });
     const route = {

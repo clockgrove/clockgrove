@@ -89,7 +89,7 @@ Stable repository facts for contributors, human or agent. Each rule has its reas
 It serves the runtime's HTTP routes and the scene socket and nothing else: no user interface, no static assets, no MCP relay.
 
 ```text
-pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--scenario <name>] [--client-origin <origin>]...
+pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
 ```
 
 - `--seed <text>` reseeds every random stream the pack declares from that text (the kernel's installation seeding, [random streams](../../packages/kernel/docs/random-streams.md)) and records the seed projection it gives. The same pack and seed start the same world every run, so a client's tests are repeatable; without `--seed` the pack's own declared seeds are used. A pack with no random streams starts the same world whatever the seed.
@@ -97,6 +97,7 @@ pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hour
 - `--hours <hours>` bounds the run and its credentials' lifetime, 4 by default (a decision: it covers one session; restart for more).
 - `--scenario <name>` starts the world in one of the pack's named states, `<pack>/local-scenarios/<name>.json`, reached through ordinary protocol requests and the world's scripted model route before the ready line is printed. An unknown name exits 2 and lists the pack's scenarios. The fixture world's scenarios and the file format are in the [runtime runbook](runtime.md#local-world-scenarios).
 - `--client-origin <origin>` names a browser page's exact origin, such as `http://localhost:5173`, whose scripts may read the world's answers through CORS (the world's `CLIENT_ORIGINS`); repeat it for more. Without it no other origin may read them. A native client needs none. Anything but an exact origin exits 2.
+- `--safety-rule <name>` enables a safety rule (the world's `SAFETY_RULES`), such as `adults-only-free-text-chat`; repeat it for more. A request the rule covers is then refused unless its token carries the claim the rule needs ([runtime runbook](runtime.md#trusted-token-issuers)). The local test issuer maps `ageVerified` to its `age_verified` claim: the owner token carries it as true and the player token does not, so the owner may Say and Talk under `adults-only-free-text-chat` and the player is refused naming `ageVerified`. An unknown name exits 2.
 
 **The ready line.** When the world accepts connections the command prints one line of JSON on stdout, the only thing it prints there; its progress and the runtime's logs go to stderr:
 

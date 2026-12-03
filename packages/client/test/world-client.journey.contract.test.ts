@@ -108,6 +108,32 @@ it("accepts a region marks answer about the region asked for and refuses another
   ).rejects.toEqual(new ApiRefusal(403));
 });
 
+it("a safety rule's refusal carries the rule and the missing claim to the game", async () => {
+  const refusal = {
+    error: "safety_claim_missing",
+    rule: "adults-only-free-text-chat",
+    claim: "ageVerified",
+  };
+  const { client } = world(
+    Response.json(refusal, { status: 403 }),
+    Response.json(refusal, { status: 403 }),
+    Response.json({ error: "authorization_refused" }, { status: 403 }),
+  );
+  const access: WorldAccess = { credential: observer, scope };
+  const safety = { rule: "adults-only-free-text-chat", claim: "ageVerified" };
+  expect(await client.say(access, "a" as ObjectId, "Hello")).toEqual({
+    refused: "safety_claim_missing",
+    safety,
+  });
+  expect(await client.createConversation(access, "a" as ObjectId)).toEqual({
+    refused: "safety_claim_missing",
+    safety,
+  });
+  expect(await client.say(access, "a" as ObjectId, "Hello")).toEqual({
+    refused: "authorization_refused",
+  });
+});
+
 it("sends Influence and Say as typed intents, reports 401 and world_mode_refused, and measures each outcome", async () => {
   vi.spyOn(crypto, "randomUUID").mockReturnValue("00000000-0000-4000-8000-000000000001");
   const { client, sent, points } = world(

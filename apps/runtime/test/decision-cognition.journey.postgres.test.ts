@@ -2,6 +2,7 @@ import { branchTimelineId, decodeForkRequest } from "@clockgrove/application";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { PostgreSqlArtifactStore, PostgreSqlTimelineForks } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
+import { testPlayerCaller } from "./trusted-context.js";
 import { advanceCommand, connect } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -383,6 +384,7 @@ async function fork(owner: NativeWorldOwner, forkRequestId: string) {
     requestId: forkRequestId,
     codeVersion: "test",
     protocolVersion: 1,
+    ...testPlayerCaller,
   });
   const client = connect(owner.fixture.environment);
   try {

@@ -127,7 +127,8 @@
     "RUNTIME_ORIGIN": "https://staging.clockgrove.dev",
     "PROVIDER_ENVIRONMENT": "staging",
     "TRUSTED_ISSUERS": "[]",
-    "CLIENT_ORIGINS": "[]"
+    "CLIENT_ORIGINS": "[]",
+    "SAFETY_RULES": "[]"
   },
   "analytics_engine_datasets": [
     {

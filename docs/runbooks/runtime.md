@@ -80,6 +80,29 @@ With no issuer configured, or any entry invalid, the world trusts nobody and ref
 
 **Who the token is.** The pair (issuer, subject) is looked up in Management's identity links (`clockgrove_management.identity_links`). An unlinked pair is refused; a linked one resolves to the principal, whose world membership, persona, roles and grants come from the engine's own records, never from the token. Linking a second (issuer, subject) to an existing principal keeps one person across providers.
 
+**The Caller.** Past the edge nothing sees the token. Authorization, commands and the attribution envelope receive an engine-owned Caller (`Caller` in `@clockgrove/contracts`, which `ExecutionContext` extends): the principal, external identity, workspace and world membership, persona, roles, grants and privacy ceiling; the verified engine facts; how and when it was authenticated (`{ "method": "issuer-token", "issuer", "authenticatedAt", "expiresAt" }`, or `{ "method": "system" }` for work the engine starts itself); and its kind, `person`, `service` or `system`. Each authority decision made for a Caller records its kind and authentication, never its facts or its token: the persistence authority built from a request's context carries them (world commands, owner no-ops, MCP installations and bindings, ingestion, timeline forks). Work the engine starts itself records kind `system` with `{ "method": "system" }` (a world's reaction sweep), and a decision made where no Caller is reachable (provisioning, a research resume) records neither. A scene connection carries the joining Caller's kind and authentication, signed into the join and kept with the socket, so its reads act for that Caller, not as engine work; a tool completion arriving from the queue after the request ended acts as `system` for the same principal.
+
+**Claim mapping.** A trusted issuer's entry may map provider claims to engine facts with `claims`, from the engine fact to the claim's name in that issuer's tokens:
+
+```json
+{
+  "kind": "oidc",
+  "issuer": "https://login.example-game.com",
+  "audience": "my-world",
+  "claims": { "ageVerified": "age_verified", "region": "country", "role": "game_role" }
+}
+```
+
+The engine facts are `ageVerified` (a boolean claim), `region` and `role` (non-empty string claims). A fact is verified only when the mapped claim is present with that type; otherwise the Caller lacks it. Safety rules and every other engine rule read only these facts, never a provider's claim names, so changing provider changes only the mapping.
+
+**Safety rules require claims.** A world enables safety rules in `SAFETY_RULES`, a JSON list of rule names; hosted environments declare it as `authentication.safetyRules`, which deploy writes to the Worker, and `pnpm dev:world` takes `--safety-rule <name>`, once per rule. A request a rule covers is refused unless its Caller carries every fact the rule needs, with 403 `{ "error": "safety_claim_missing", "rule": <rule>, "claim": <fact> }`. An unknown or repeated rule name, or a setting that is not a JSON list, refuses every request a rule could cover with 503 `{ "error": "safety_rules_invalid" }`, since the world asked for a rule it cannot apply. The rules and the claims each needs:
+
+| Rule | Covers | Needs |
+| --- | --- | --- |
+| `adults-only-free-text-chat` | free text a player sends: Say (`/v1/runtime/say`), Talk (`/v1/runtime/talk`) and opening a chat (`/v1/runtime/conversations/create`). A player without the claim keeps their own sessions: list, read, title, archive, delete, turn status and cancel, and offers send no free text and stay open. The interaction card's Talk is disabled (`conversation_not_permitted`) for that player. | `ageVerified` true |
+
+Later safety work (#268, #269, #272) adds its rules to this table with the facts they need; a rule never reads a provider claim directly.
+
 **Pass a token.** HTTP requests send `Authorization: Bearer <token>`. Browsers cannot set headers on a WebSocket, so for the scene stream (`GET /v1/projection`) a client first sends its token to `POST /v1/connection-tickets` with the scope (`tenantId`, `worldId`, `timelineId`, `spaceId`) as the body. Under `runtime:world-observe` in that scope it answers 200 `{ "ticket", "expiresAt", "expiresInMs" }` (`cache-control: no-store`): a ticket for that scope alone, lasting 30 s and never past the token's expiry. The client opens the stream with the subprotocols `clockgrove.scene.v1` and `clockgrove.ticket.<ticket>`. Native clients use the same path. Tickets are signed, not stored.
 
 **Client origins.** A browser client may be served from any origin the deployment names in `CLIENT_ORIGINS`, a JSON list of exact origins (`https://play.game.example`); hosted environments declare it as `authentication.clientOrigins` (each an https origin, or http on localhost), which deploy writes to the Worker; a local world started by `pnpm dev:world` takes them as `--client-origin <origin>`, once per origin. The runtime answers those origins' CORS preflights (methods `GET, POST, OPTIONS`; headers `authorization, content-type, x-correlation-id` and MCP's `mcp-protocol-version`, `mcp-session-id` and `last-event-id`; cached 600 s) and lets their pages read its answers. It never allows credentials: tokens travel in headers, and no route a configured origin may call reads a cookie. A request with no Origin (a native client such as a Godot game) or from another origin is answered on its token alone, without CORS headers. The world MCP endpoint admits a browser only from its own origin or a configured one, as MCP's Origin check requires.

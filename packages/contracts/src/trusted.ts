@@ -26,6 +26,9 @@ export function narrowTrustedExecutionContext(
   assertSame(target.requestId, source.requestId, "requestId");
   assertSame(target.codeVersion, source.codeVersion, "codeVersion");
   assertSame(target.protocolVersion, source.protocolVersion, "protocolVersion");
+  assertSame(target.callerKind, source.callerKind, "callerKind");
+  assertSame(target.facts, source.facts, "facts");
+  assertSame(target.authentication, source.authentication, "authentication");
 
   for (const field of [
     "worldMembershipId",

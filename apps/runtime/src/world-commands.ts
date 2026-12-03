@@ -260,6 +260,8 @@ export function worldAuthorization(context: TrustedExecutionContext): RuntimeAut
     tenantId: context.tenantId,
     principalId: context.principalId,
     privacyCeiling: context.privacyCeiling,
+    callerKind: context.callerKind,
+    authentication: context.authentication,
   };
 }
 
@@ -542,6 +544,8 @@ export class PostgreSqlCommandOwner {
               ? {}
               : { worldMembershipId: context.worldMembershipId }),
             ...(context.personaId === undefined ? {} : { personaId: context.personaId }),
+            callerKind: context.callerKind,
+            authentication: context.authentication,
           },
         }),
       },

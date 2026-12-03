@@ -69,6 +69,7 @@
   "authentication": {
     "providerEnvironment": "local",
     "trustedIssuers": [],
-    "clientOrigins": []
+    "clientOrigins": [],
+    "safetyRules": []
   }
 }
