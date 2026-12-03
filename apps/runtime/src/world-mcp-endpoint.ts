@@ -24,6 +24,8 @@ export interface WorldMcpEndpoint {
   readonly admission: WorldMcpAdmission;
   /** A new application facade for this exchange; client identity comes only from verification. */
   readonly application: (clientId: string) => WorldMcpApplication;
+  /** The browser origins the deployment names (`CLIENT_ORIGINS`), admitted besides its own. */
+  readonly clientOrigins?: ReadonlySet<string>;
 }
 
 /** Public, stateless composition over ordinary application use cases and live credentials. */
@@ -47,9 +49,10 @@ export async function handleWorldMcpEndpoint(
     );
   if (url.origin !== resource.origin || !isWorldMcpRoute(url.pathname))
     return Response.json({ error: "not_found" }, { status: 404 });
-  // Browser origins cannot select a different authenticated principal through ambient state.
+  // MCP's HTTP transport requires an Origin check against DNS rebinding: a browser page is admitted
+  // only from the resource's own origin or a configured client origin; a native client sends none.
   const origin = request.headers.get("origin");
-  if (origin !== null && origin !== resource.origin)
+  if (origin !== null && origin !== resource.origin && !endpoint.clientOrigins?.has(origin))
     return Response.json({ error: "origin_refused" }, { status: 403 });
   if (
     url.pathname === RESOURCE_METADATA ||

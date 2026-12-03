@@ -134,7 +134,8 @@
     "EXTERNAL_EFFECTS_QUEUE_NAME": "rw-local-external-effects",
     "AUTH_ORIGIN": "https://local.runtime.example.org",
     "PROVIDER_ENVIRONMENT": "local",
-    "TRUSTED_ISSUERS": "[]"
+    "TRUSTED_ISSUERS": "[]",
+    "CLIENT_ORIGINS": "[]"
   },
   "analytics_engine_datasets": [
     {

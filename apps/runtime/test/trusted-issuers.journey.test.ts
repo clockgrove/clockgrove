@@ -1,11 +1,19 @@
 // Issue 669: every request and scene connection is authenticated by a token from one of the world's
 // trusted issuers. One test per claim, through the runtime's HTTP surface, with tokens signed by the
 // built-in test issuer (or a game backend's shared key, or an OIDC issuer served by a local fetch).
-import { decodeOpaqueId, SCENE_CREDENTIAL_PREFIX, SCENE_PROTOCOL } from "@clockgrove/contracts";
+import {
+  CONNECTION_TICKET_ROUTE,
+  decodeConnectionTicket,
+  decodeOpaqueId,
+  SCENE_PROTOCOL,
+  SCENE_TICKET_PREFIX,
+} from "@clockgrove/contracts";
 import { SignJWT } from "jose";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LOCAL_TEST_PRINCIPALS } from "../local/test-auth.js";
 import { createTestIssuer, type TestIssuer } from "../local/test-issuer.js";
+import entry from "../src/cloudflare-entry.js";
+import { clientOrigins, withCors } from "../src/cors.js";
 import { composeTrustedIssuers, oidcIssuer } from "../src/trusted-issuers.js";
 import { RuntimeWorker } from "../src/worker.js";
 import { authenticationFixture, authenticationRequest } from "./auth-fixture.js";
@@ -50,27 +58,55 @@ function runtime(issuer: TestIssuer) {
   const getSpace = vi.fn(() => {
     throw new Error("must not route");
   });
-  const worker = new RuntimeWorker(fixture.authenticator, { getSpace, sceneConnection });
+  const worker = new RuntimeWorker(fixture.authenticator, {
+    getSpace,
+    sceneConnection,
+    connectionTickets: { secret: "a-test-connection-ticket-secret" },
+  });
   return { fixture, worker, sceneConnection };
 }
 
-/** A scene stream join as a native client sends it: no Origin, the token in the subprotocol. */
-function sceneJoin(token: string): Request {
-  const url = new URL("http://runtime.test/v1/projection");
-  for (const [key, value] of Object.entries({
-    tenantId: "tenant-runtime",
-    worldId: "world-runtime",
-    timelineId: "timeline-runtime",
-    spaceId: "space-runtime",
-  }))
-    url.searchParams.set(key, value);
-  return new Request(url, {
-    headers: {
-      upgrade: "websocket",
-      "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_CREDENTIAL_PREFIX}${token}`,
-    },
-  });
+const SCOPE = {
+  tenantId: "tenant-runtime",
+  worldId: "world-runtime",
+  timelineId: "timeline-runtime",
+  spaceId: "space-runtime",
+};
+
+/** The token exchanged for a connection ticket as a native client sends it: no Origin header. */
+function exchange(worker: RuntimeWorker, token: string): Promise<Response> {
+  return worker.fetch(
+    new Request(`http://runtime.test${CONNECTION_TICKET_ROUTE}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(SCOPE),
+    }),
+  );
 }
+
+/** A scene stream join with `carrier` next to the scene protocol. */
+async function sceneJoin(worker: RuntimeWorker, carrier: string, spaceId = SCOPE.spaceId) {
+  const url = new URL("http://runtime.test/v1/projection");
+  for (const [key, value] of Object.entries({ ...SCOPE, spaceId }))
+    url.searchParams.set(key, value);
+  const response = await worker.fetch(
+    new Request(url, {
+      headers: { upgrade: "websocket", "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${carrier}` },
+    }),
+  );
+  return { status: response.status, body: response.status === 204 ? null : await response.json() };
+}
+
+async function ticketCarrier(worker: RuntimeWorker, token: string): Promise<string> {
+  const response = await exchange(worker, token);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  return `${SCENE_TICKET_PREFIX}${decodeConnectionTicket(await response.json()).ticket}`;
+}
+
+const refusedTicket = (reason: string) => ({
+  status: 401,
+  body: { error: "authentication_refused", reason },
+});
 
 async function refusal(worker: RuntimeWorker, token: string) {
   const response = await worker.fetch(authenticationRequest({}, token));
@@ -83,15 +119,56 @@ describe("trusted issuers", () => {
     vi.restoreAllMocks();
   });
 
-  it("a valid token from a trusted issuer connects to the scene stream and authenticates requests", async () => {
+  it("a valid token from a trusted issuer connects a native client with no Origin to the scene stream and authenticates requests", async () => {
     const issuer = await createTestIssuer();
     const { fixture, worker, sceneConnection } = runtime(issuer);
     const token = await issuer.mint("player");
-    expect((await worker.fetch(sceneJoin(token))).status).toBe(204);
+    expect(await sceneJoin(worker, await ticketCarrier(worker, token))).toEqual({
+      status: 204,
+      body: null,
+    });
     expect(sceneConnection).toHaveBeenCalledOnce();
     const context = await fixture.authenticator.authenticate(authenticationRequest({}, token));
     expect(context.principalId).toBe(principal);
     expect(context.externalIdentityId).toBe("identity-runtime");
+  });
+
+  it("a configured browser origin may read answers through CORS; another origin only sends", async () => {
+    const GAME_PAGE = "https://play.game.example";
+    const preflight = await entry.fetch(
+      new Request(`http://runtime.test${CONNECTION_TICKET_ROUTE}`, {
+        method: "OPTIONS",
+        headers: { origin: GAME_PAGE, "access-control-request-method": "POST" },
+      }),
+      { CLIENT_ORIGINS: JSON.stringify([GAME_PAGE]) } as never,
+    );
+    expect([preflight.status, Object.fromEntries(preflight.headers)]).toEqual([
+      204,
+      {
+        "access-control-allow-headers": "authorization, content-type, x-correlation-id",
+        "access-control-allow-methods": "GET, POST, OPTIONS",
+        "access-control-allow-origin": GAME_PAGE,
+        "access-control-max-age": "600",
+        "cache-control": "no-store",
+        vary: "Origin",
+      },
+    ]);
+    const issuer = await createTestIssuer();
+    const { worker } = runtime(issuer);
+    const token = await issuer.mint("player");
+    const answer = async (origin: string) => {
+      const request = new Request(`http://runtime.test${CONNECTION_TICKET_ROUTE}`, {
+        method: "POST",
+        headers: { origin, authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(SCOPE),
+      });
+      const response = await withCors(request, clientOrigins(JSON.stringify([GAME_PAGE])), () =>
+        worker.fetch(request),
+      );
+      return [response.status, response.headers.get("access-control-allow-origin")];
+    };
+    expect(await answer(GAME_PAGE)).toEqual([200, GAME_PAGE]);
+    expect(await answer("https://elsewhere.example")).toEqual([200, null]);
   });
 
   it("a game backend's shared-key token is accepted", async () => {
@@ -118,7 +195,28 @@ describe("trusted issuers", () => {
       status: 401,
       body: { error: "authentication_refused", reason: "token-expired" },
     });
-    expect((await worker.fetch(sceneJoin(token))).status).toBe(401);
+    const exchanged = await exchange(worker, token);
+    expect({ status: exchanged.status, body: await exchanged.json() }).toEqual(
+      refusedTicket("token-expired"),
+    );
+  });
+
+  it("a connection ticket opens only its own scope's stream, only before it expires", async () => {
+    const issuer = await createTestIssuer();
+    const { worker, sceneConnection } = runtime(issuer);
+    const token = await issuer.mint("player");
+    const carrier = await ticketCarrier(worker, token);
+    expect(await sceneJoin(worker, carrier, "space-elsewhere")).toEqual(
+      refusedTicket("invalid-ticket"),
+    );
+    // The token itself, in the bearer carrier the stream once took, opens nothing.
+    expect(await sceneJoin(worker, `clockgrove.bearer.${token}`)).toEqual(
+      refusedTicket("invalid-ticket"),
+    );
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 31_000);
+    expect(await sceneJoin(worker, carrier)).toEqual(refusedTicket("ticket-expired"));
+    expect(sceneConnection).not.toHaveBeenCalled();
   });
 
   it("refuses a token for another audience", async () => {

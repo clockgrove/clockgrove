@@ -65,6 +65,19 @@ export const environmentSchema = z
         .refine((list) => new Set(list.map(({ issuer }) => issuer)).size === list.length, {
           message: "each trusted issuer is named once",
         }),
+      /**
+       * The browser origins whose pages may read the runtime's answers (CORS); a native client needs
+       * none. Each is an exact origin, as the runtime compares it, or the runtime trusts none.
+       */
+      clientOrigins: z.array(
+        safe.refine(
+          (value) =>
+            URL.canParse(value) &&
+            new URL(value).origin === value &&
+            (value.startsWith("https://") || /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(value)),
+          { message: "an exact https origin, or http on localhost" },
+        ),
+      ),
     }),
     domains: z.strictObject({ runtime: domain, dnsTarget: domain }),
     // The Cloudflare plan of the zone serving `domains`: it decides which rate-limiting rule the

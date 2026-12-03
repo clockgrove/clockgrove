@@ -100,6 +100,7 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
   assert.equal(config.vars.AUTH_ORIGIN, manifest.authentication.origin);
   assert.equal(config.vars.PROVIDER_ENVIRONMENT, manifest.authentication.providerEnvironment);
   assert.equal(config.vars.TRUSTED_ISSUERS, JSON.stringify(manifest.authentication.trustedIssuers));
+  assert.equal(config.vars.CLIENT_ORIGINS, JSON.stringify(manifest.authentication.clientOrigins));
   const queues = Object.values(manifest.resources.queues);
   assert.equal(new Set(config.queues.producers.map(({ queue }) => queue)).size, queues.length * 2);
   assert.equal(config.queues.consumers.length, queues.length);

@@ -71,6 +71,7 @@
     "origin": "https://development.runtime.example.org",
     "providerEnvironment": "development",
     "transport": "direct-postgresql",
-    "trustedIssuers": []
+    "trustedIssuers": [],
+    "clientOrigins": []
   }
 }

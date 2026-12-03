@@ -126,7 +126,8 @@
     "EXTERNAL_EFFECTS_QUEUE_NAME": "rw-staging-external-effects",
     "AUTH_ORIGIN": "https://staging.clockgrove.dev",
     "PROVIDER_ENVIRONMENT": "staging",
-    "TRUSTED_ISSUERS": "[]"
+    "TRUSTED_ISSUERS": "[]",
+    "CLIENT_ORIGINS": "[]"
   },
   "analytics_engine_datasets": [
     {

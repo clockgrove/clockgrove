@@ -126,7 +126,8 @@
     "EXTERNAL_EFFECTS_QUEUE_NAME": "rw-development-external-effects",
     "AUTH_ORIGIN": "https://development.runtime.example.org",
     "PROVIDER_ENVIRONMENT": "development",
-    "TRUSTED_ISSUERS": "[]"
+    "TRUSTED_ISSUERS": "[]",
+    "CLIENT_ORIGINS": "[]"
   },
   "analytics_engine_datasets": [
     {
