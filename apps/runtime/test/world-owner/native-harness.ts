@@ -67,6 +67,9 @@ interface NativeRuntime {
   ): Promise<NativeUpgradeResponse>;
   getWorker(): Promise<{ scheduled(options: { readonly cron: string }): Promise<unknown> }>;
 }
+/** The canonical PostgreSQL state `durable()` compares: one text value, unchanged by a refused effect. */
+export const DURABLE_SNAPSHOT =
+  "SELECT jsonb_build_object('states',(SELECT jsonb_agg(to_jsonb(s) ORDER BY partition_id) FROM clockgrove.partition_states s),'schedules',(SELECT jsonb_agg(to_jsonb(s) ORDER BY schedule_id,idempotency_key) FROM clockgrove.partition_schedules s),'receipts',(SELECT jsonb_agg(to_jsonb(r) ORDER BY command_id) FROM clockgrove.command_receipts r),'decisions',(SELECT jsonb_agg(to_jsonb(d) ORDER BY authority_decision_id) FROM clockgrove.authority_decisions d),'events',(SELECT jsonb_agg(to_jsonb(e) ORDER BY partition_sequence) FROM clockgrove.events e),'dispatches',(SELECT jsonb_agg(to_jsonb(d) ORDER BY dispatch_id) FROM clockgrove.event_dispatches d),'partitionHeads',(SELECT jsonb_agg(jsonb_build_array(tenant_id,timeline_id,partition_id,head_sequence) ORDER BY tenant_id,timeline_id,partition_id) FROM clockgrove.timeline_partitions),'streamHeads',(SELECT jsonb_agg(jsonb_build_array(tenant_id,stream_id,current_sequence) ORDER BY tenant_id,stream_id) FROM clockgrove.streams))::text";
 /** The deployment secret the native worker keys usage webhook signing secrets with. */
 export const NATIVE_USAGE_WEBHOOK_SECRET = "native-usage-webhook-secret";
 
@@ -702,10 +705,7 @@ export async function withNativeWorldOwner(
         await cluster("DROP DATABASE clockgrove WITH (FORCE)");
         await cluster("CREATE DATABASE clockgrove TEMPLATE clockgrove_pristine");
       },
-      durable: () =>
-        sql(
-          "SELECT jsonb_build_object('states',(SELECT jsonb_agg(to_jsonb(s) ORDER BY partition_id) FROM clockgrove.partition_states s),'schedules',(SELECT jsonb_agg(to_jsonb(s) ORDER BY schedule_id,idempotency_key) FROM clockgrove.partition_schedules s),'receipts',(SELECT jsonb_agg(to_jsonb(r) ORDER BY command_id) FROM clockgrove.command_receipts r),'decisions',(SELECT jsonb_agg(to_jsonb(d) ORDER BY authority_decision_id) FROM clockgrove.authority_decisions d),'events',(SELECT jsonb_agg(to_jsonb(e) ORDER BY partition_sequence) FROM clockgrove.events e),'dispatches',(SELECT jsonb_agg(to_jsonb(d) ORDER BY dispatch_id) FROM clockgrove.event_dispatches d),'partitionHeads',(SELECT jsonb_agg(jsonb_build_array(tenant_id,timeline_id,partition_id,head_sequence) ORDER BY tenant_id,timeline_id,partition_id) FROM clockgrove.timeline_partitions),'streamHeads',(SELECT jsonb_agg(jsonb_build_array(tenant_id,stream_id,current_sequence) ORDER BY tenant_id,stream_id) FROM clockgrove.streams))::text",
-        ),
+      durable: () => sql(DURABLE_SNAPSHOT),
     });
   } finally {
     await recordWave5Observability(sql).finally(stop);

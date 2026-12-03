@@ -40,7 +40,9 @@ const SUITES = [
   {
     name: "test:web",
     browser: false,
-    files: [/^apps\/web\/test\/.*(convergence|query-state|recorded-scene)/u],
+    files: [
+      /^packages\/client\/test\/.*(convergence|recorded-scene)|^apps\/web\/test\/(query-state|world-boot)/u,
+    ],
   },
   { name: "test:scene", browser: false, files: [/^apps\/web\/test\/(scene-adapter|boundaries)/u] },
   {

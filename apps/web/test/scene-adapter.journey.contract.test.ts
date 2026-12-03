@@ -5,8 +5,12 @@ import {
   encodeObserverSceneMessage,
 } from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
+import {
+  ackMessage,
+  patch,
+  resumeMessage,
+} from "../../../packages/client/test/convergence-fixture.js";
 import { followEmphasis, useEntityFocus, useSceneView } from "../src/scene-state.js";
-import { ackMessage, patch, resumeMessage } from "./convergence-fixture.js";
 import { Headless3DAdapter } from "./headless-3d-adapter.js";
 import { sceneSession } from "./scene-socket-fixture.js";
 

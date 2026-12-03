@@ -44,7 +44,7 @@
     "reconnectMs": {
       "limit": 3000,
       "measured": "none",
-      "reason": "Decision: the first reconnect delay (SCENE_RECONNECT.firstDelayMs, 1 s, apps/web/src/projection.ts) plus 2 s for the join and snapshot, from the client observing its scene socket drop to the next ready scene. Not measured as wall-clock time since issue 595 deleted the living-hall journey: apps/web/test/stream-convergence.journey.contract.test.ts holds the reconnect delay schedule and apps/runtime/test/scene-delivery.postgres.test.ts the runtime's resume."
+      "reason": "Decision: the first reconnect delay (SCENE_RECONNECT.firstDelayMs, 1 s, packages/client/src/scene-stream.ts) plus 2 s for the join and snapshot, from the client observing its scene socket drop to the next ready scene. Not measured as wall-clock time since issue 595 deleted the living-hall journey: packages/client/test/stream-convergence.journey.contract.test.ts holds the reconnect delay schedule and apps/runtime/test/scene-delivery.postgres.test.ts the runtime's resume."
     }
   },
   "referenceMeasurements": {

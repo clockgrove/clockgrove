@@ -8,11 +8,11 @@
       "coverage": "full",
       "evidence": [
         {
-          "file": "apps/web/test/stream-convergence.journey.contract.test.ts",
+          "file": "packages/client/test/stream-convergence.journey.contract.test.ts",
           "test": "commits before notification and fences retired transport work"
         },
         {
-          "file": "apps/web/test/recorded-scene.journey.contract.test.ts",
+          "file": "packages/client/test/recorded-scene.journey.contract.test.ts",
           "test": "converges on recorded runtime frames and recovers its state after a reconnect"
         },
         {
@@ -40,11 +40,11 @@
       "coverage": "full",
       "evidence": [
         {
-          "file": "apps/web/test/convergence-properties.journey.contract.test.ts",
+          "file": "packages/client/test/convergence-properties.journey.contract.test.ts",
           "test": "permutations, duplicates, delays and drops converge or request the exact missing interval"
         },
         {
-          "file": "apps/web/test/convergence-recovery.journey.contract.test.ts",
+          "file": "packages/client/test/convergence-recovery.journey.contract.test.ts",
           "test": "bounds gaps, retires recovery and preserves discarded revision obligations"
         },
         {
@@ -72,7 +72,7 @@
           "test": "native authenticated hibernatable scene admission gates every upgrade and exposes only safe operational metadata"
         },
         {
-          "file": "apps/web/test/recorded-scene.journey.contract.test.ts",
+          "file": "packages/client/test/recorded-scene.journey.contract.test.ts",
           "test": "converges on recorded runtime frames and recovers its state after a reconnect"
         }
       ],
@@ -170,7 +170,7 @@
       "coverage": "partial",
       "evidence": [
         {
-          "file": "apps/web/test/stream-convergence.journey.contract.test.ts",
+          "file": "packages/client/test/stream-convergence.journey.contract.test.ts",
           "test": "waits out an older server with delay-capped reconnects and fails a newer one at once"
         }
       ],
@@ -183,7 +183,7 @@
       "coverage": "full",
       "evidence": [
         {
-          "file": "apps/web/test/recorded-scene.journey.contract.test.ts",
+          "file": "apps/web/test/world-boot.journey.contract.test.ts",
           "test": "arrives through every milestone, never scene_ready before assets, and reports the text path"
         },
         {
@@ -245,11 +245,11 @@
       "coverage": "full",
       "evidence": [
         {
-          "file": "apps/web/test/stream-convergence.journey.contract.test.ts",
+          "file": "packages/client/test/stream-convergence.journey.contract.test.ts",
           "test": "commits before notification and fences retired transport work"
         },
         {
-          "file": "apps/web/test/recorded-scene.journey.contract.test.ts",
+          "file": "packages/client/test/recorded-scene.journey.contract.test.ts",
           "test": "converges on recorded runtime frames and recovers its state after a reconnect"
         }
       ]
@@ -265,7 +265,7 @@
           "test": "native recoverable bounded scene delivery recovers from Journal and fences acknowledgement, pressure and audience changes"
         },
         {
-          "file": "apps/web/test/convergence-recovery.journey.contract.test.ts",
+          "file": "packages/client/test/convergence-recovery.journey.contract.test.ts",
           "test": "bounds gaps, retires recovery and preserves discarded revision obligations"
         }
       ]
@@ -403,7 +403,7 @@
           "test": "world content shares the product look, content lights and shadows, and contains failures (webgl2)"
         },
         {
-          "file": "apps/web/test/recorded-scene.journey.contract.test.ts",
+          "file": "apps/web/test/world-boot.journey.contract.test.ts",
           "test": "arrives through every milestone, never scene_ready before assets, and reports the text path"
         }
       ]
@@ -463,7 +463,7 @@
           "test": "captures the Wave 4 golden states at each visual matrix viewport (webgl2)"
         },
         {
-          "file": "apps/web/test/recorded-scene.journey.contract.test.ts",
+          "file": "packages/client/test/recorded-scene.journey.contract.test.ts",
           "test": "converges on recorded runtime frames and recovers its state after a reconnect"
         }
       ]
@@ -487,7 +487,7 @@
           "test": "world content shares the product look, content lights and shadows, and contains failures (webgl2)"
         },
         {
-          "file": "apps/web/test/recorded-scene.journey.contract.test.ts",
+          "file": "apps/web/test/world-boot.journey.contract.test.ts",
           "test": "arrives through every milestone, never scene_ready before assets, and reports the text path"
         }
       ],
