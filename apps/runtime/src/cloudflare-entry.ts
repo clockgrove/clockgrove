@@ -2013,16 +2013,17 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       authentication,
       authorizationServers: oidcIssuers(env),
       clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
-      admission: new WorldMcpAdmission({
-        provider: authentication,
-        mapping: dependencies.authentication.mapping,
-        store: {
-          reserve: (principalId, phase, work) =>
-            withHyperdrivePostgreSqlClient(connection, (client) =>
-              new PostgreSqlWorldMcpAdmission(client).reserve(principalId, phase, work),
-            ),
-        },
-      }),
+      admission: (verified) =>
+        new WorldMcpAdmission({
+          provider: verified,
+          mapping: dependencies.authentication.mapping,
+          store: {
+            reserve: (principalId, phase, work) =>
+              withHyperdrivePostgreSqlClient(connection, (client) =>
+                new PostgreSqlWorldMcpAdmission(client).reserve(principalId, phase, work),
+              ),
+          },
+        }),
       application: (clientId) => ({
         fetch: (input: Request) => worker.fetch(input),
         submitCommand: (input: Request) => worker.fetchMcpCommand(input, clientId),

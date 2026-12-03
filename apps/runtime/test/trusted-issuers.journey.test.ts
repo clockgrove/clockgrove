@@ -199,9 +199,15 @@ describe("trusted issuers", () => {
     const issuer = await createTestIssuer();
     const { provider, mapping } = runtime(issuer);
     const clients: string[] = [];
+    let verifications = 0;
     const endpoint: WorldMcpEndpoint = {
       resourceURL: "https://runtime.test/mcp",
-      authentication: provider,
+      authentication: {
+        authenticate: (token) => {
+          verifications += 1;
+          return provider.authenticate(token);
+        },
+      },
       authorizationServers: oidcIssuers({
         TRUSTED_ISSUERS: JSON.stringify([
           issuer.setting,
@@ -209,11 +215,12 @@ describe("trusted issuers", () => {
         ]),
         PROVIDER_ENVIRONMENT: "ci",
       }),
-      admission: new WorldMcpAdmission({
-        provider,
-        mapping,
-        store: { reserve: async () => true },
-      }),
+      admission: (verified) =>
+        new WorldMcpAdmission({
+          provider: verified,
+          mapping,
+          store: { reserve: async () => true },
+        }),
       application: (clientId) => {
         clients.push(clientId);
         // The world directory the server reads to confirm the caller; the runtime's own is PostgreSQL.
@@ -242,7 +249,24 @@ describe("trusted issuers", () => {
     expect(await mcp(await issuer.mint("player"))).toEqual([200, null]);
     expect(await mcp(await issuer.mint("player"), GAME_PAGE)).toEqual([200, null]);
     expect(await mcp(await issuer.mint("player"), "https://runtime.test")).toEqual([200, null]);
-    expect(clients).toEqual([issuer.issuer, issuer.issuer, issuer.issuer]);
+    // One verification per exchange: the admission reuses the endpoint's.
+    expect(verifications).toBe(3);
+    // A token naming its OAuth client keeps that client distinct within the issuer.
+    expect(await mcp(await issuer.mint("player", { claims: { azp: "console" } }))).toEqual([
+      200,
+      null,
+    ]);
+    expect(await mcp(await issuer.mint("player", { claims: { client_id: "agent" } }))).toEqual([
+      200,
+      null,
+    ]);
+    expect(clients).toEqual([
+      issuer.issuer,
+      issuer.issuer,
+      issuer.issuer,
+      `${issuer.issuer}#console`,
+      `${issuer.issuer}#agent`,
+    ]);
     const stranger = await createTestIssuer("https://stranger.example.test");
     const challenge =
       'Bearer resource_metadata="https://runtime.test/.well-known/oauth-protected-resource/mcp"';

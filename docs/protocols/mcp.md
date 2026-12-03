@@ -56,10 +56,12 @@ including canonical-node typed command bytes and routing/authority epochs. It re
 the ordinary canonical receipt for a committed, kernel-refused or authorized-denied
 command. Boundary failures use fixed public error categories. A retry preserves
 accepted bytes; command identity includes the verified MCP client identity, so a
-second credential cannot silently adopt an earlier credential's receipt identity.
+token from another client cannot silently adopt an earlier client's receipt identity.
 
 The endpoint obtains client identity from token verification: the issuer that verified
-the token. An internal worker method carries that
+the token, joined as `<issuer>#<client>` by the token's OAuth client (`azp`, else
+`client_id`) when it names a printable one of at most 128 characters. Two tokens of one
+person from one client share it, as they share the principal. An internal worker method carries that
 identity to the ordinary command owner, which seals `channel: mcp:<clientIdentity>`
 and the authorized member's world persona as initiator and effective actor. Caller
 attribution, headers and MCP initialization metadata cannot select these fields.

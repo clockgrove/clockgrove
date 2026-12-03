@@ -1419,7 +1419,7 @@ exclude PostgreSQL journeys. The root-pinned Wrangler bundles the production ent
 the Miniflare and workerd it resolves from the lockfile, with `nodejs_compat`.
 The host Vitest alias is never passed to Wrangler. The test-only inspection entry delegates
 ordinary no-op requests directly to the production Worker; inspection authenticates through the
-same default stored-session and least-privilege authority readers before initializing the three
+same default trusted-issuer and least-privilege authority readers before initializing the three
 production owner classes. Controlled disposable rows prove reader behavior, not enrollment.
 
 The journey initializes all three native owners, commits one ordinary no-op, closes workerd,
@@ -1429,7 +1429,7 @@ before creating a replacement runtime. Read-only initialization rehydrates all t
 A separate stopped-runtime fault edits only those native KV values to stale placement, epochs,
 fidelity and projection metadata, then proves reconciliation. Runtime incarnation UUIDs change;
 canonical opaque route identities, partition placement and the Wave 0 shared epoch fence remain.
-Stale routing/authority requests and invalid stored sessions refuse without canonical mutation. A
+Stale routing/authority requests and invalid tokens refuse without canonical mutation. A
 request for a non-ready world of the tenant is an authorization refusal: it records exactly one
 rejected receipt and deny decision and changes no other row, and its exact retry returns the stored
 403 after the world is ready again. Exact command retries retain the original response, correlation identity and
@@ -2309,7 +2309,7 @@ shows no consent screen. Talk stays on the ordinary session path.
    any client. An MCP client's token must carry an audience the issuer is trusted for.
 2. Deploy sets `RUNTIME_ORIGIN` to `https://<domains.runtime>`; the MCP resource is
    `RUNTIME_ORIGIN` + `/mcp`. Without it, `/mcp` answers 503 `mcp_unavailable`. A local
-   world sets it itself. Route `/mcp` and `/.well-known/oauth-protected-resource[/mcp]`
+   world binds none, so its `/mcp` answers 503; `pnpm dev:world` relays no MCP. Route `/mcp` and `/.well-known/oauth-protected-resource[/mcp]`
    to the runtime. Do not forward the MCP URL to an outbound installation.
 
 No configuration adds a member, identity link, world persona or grant. The linked member

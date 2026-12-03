@@ -1,4 +1,5 @@
 import type { VerifiedExternalIdentity, WorldMcpAdmission } from "@clockgrove/application";
+import { decodeJwt } from "jose";
 import { handleAdmittedWorldMcpRequest } from "./world-mcp-admission.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
 
@@ -17,12 +18,35 @@ export interface WorldMcpAuthentication {
   authenticate(token: string): Promise<VerifiedExternalIdentity>;
 }
 
+/** One exchange's verifier: the endpoint and its admission share a single verification. */
+function verifyOnce(authentication: WorldMcpAuthentication): WorldMcpAuthentication {
+  const verified = new Map<string, Promise<VerifiedExternalIdentity>>();
+  return {
+    authenticate(token) {
+      let result = verified.get(token);
+      if (result === undefined) {
+        result = authentication.authenticate(token);
+        verified.set(token, result);
+      }
+      return result;
+    },
+  };
+}
+
+/** A verified token's OAuth client (`azp`, else `client_id`), when it names a printable one. */
+function tokenClient(token: string): string | undefined {
+  const claims = decodeJwt(token);
+  const client = typeof claims.azp === "string" ? claims.azp : claims.client_id;
+  return typeof client === "string" && /^[\x21-\x7e]{1,128}$/u.test(client) ? client : undefined;
+}
+
 export interface WorldMcpEndpoint {
   readonly resourceURL: string;
   readonly authentication: WorldMcpAuthentication;
   /** The OpenID Connect issuers the world trusts, published as the resource's authorization servers. */
   readonly authorizationServers: readonly string[];
-  readonly admission: WorldMcpAdmission;
+  /** This exchange's admission, given the endpoint's verifier so the token is verified once. */
+  readonly admission: (authentication: WorldMcpAuthentication) => WorldMcpAdmission;
   /** A new application facade for this exchange; client identity comes only from verification. */
   readonly application: (clientId: string) => WorldMcpApplication;
   /** The browser origins the deployment names (`CLIENT_ORIGINS`), admitted besides its own. */
@@ -66,16 +90,21 @@ export async function handleWorldMcpEndpoint(
   }
   const credential = /^Bearer (\S+)$/u.exec(request.headers.get("authorization") ?? "")?.[1];
   if (credential === undefined) return challenge();
+  const authentication = verifyOnce(endpoint.authentication);
+  // The client identity: the verifying issuer, joined by the token's OAuth client when it names one,
+  // so two clients of one person keep distinct channels and command identities.
   let clientId: string | undefined;
   try {
-    clientId = (await endpoint.authentication.authenticate(credential)).authentication?.issuer;
+    const issuer = (await authentication.authenticate(credential)).authentication?.issuer;
+    const client = issuer === undefined ? undefined : tokenClient(credential);
+    clientId = client === undefined ? issuer : `${issuer}#${client}`;
   } catch {
     return challenge();
   }
   if (clientId === undefined) return challenge();
   const response = await handleAdmittedWorldMcpRequest(
     endpoint.application(clientId),
-    endpoint.admission,
+    endpoint.admission(authentication),
     request,
   );
   if (response.status === 401) return challenge();

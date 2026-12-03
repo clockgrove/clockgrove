@@ -36,7 +36,7 @@ separate entry avoids collisions with the portable class exports and keeps the
 native `cloudflare:workers` dependency out of portable consumers.
 
 Fresh Worker and owner isolates compose PostgreSQL services from scalar bindings, including
-`HYPERDRIVE.connectionString`, and stored-session authentication from its least-privilege database
+`HYPERDRIVE.connectionString`, and trusted-issuer token authentication (`TRUSTED_ISSUERS`) with its least-privilege database
 bindings. `injectRuntimeComposition(factory)` is an explicit local/test override. No fallback
 identity or canonical store is installed; missing required composition fails closed.
 
@@ -59,7 +59,7 @@ Both fixtures are scoped to `tenant-runtime` / `world-runtime` / `timeline-runti
 The provider maps identities and verifies sessions; `authenticationFixture` supplies separate
 `WorldAuthorization` records. Its clock is 100 and session expiry is 200, matching the existing
 local session convention. These fixtures do not enroll users of a hosted deployment and are not
-production authentication or fallback identities; hosted enrollment and production stored-session
+production authentication or fallback identities; hosted enrollment and production trusted-issuer
 composition remain separate.
 
 `runtimeBindingManifest` lists the namespace/class pairs, Workflow/class pairs,
