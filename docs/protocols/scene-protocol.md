@@ -54,7 +54,7 @@ the same way, because an unknown field may carry meaning the client cannot honou
 | --- | --- | --- |
 | Protocol version | `1` | Every envelope and every control, as `protocolVersion`. |
 | Projection version | `2` (current), `1` (prior) | A snapshot's `compatibility.projectionVersion`; a patch's `set_compatibility` operation. |
-| Asset manifest version | `2` | `compatibility.assetManifestVersion`; the client's `resume`. |
+| Asset manifest version | `3` | `compatibility.assetManifestVersion`; the client's `resume`. |
 | Client version | `1` | `compatibility.clientVersion`. |
 
 A decoder accepts projection version 2 and the one prior version 1. A version-1 projection carries
@@ -71,7 +71,7 @@ missing-field error. The compatibility codes are:
 | --- | --- |
 | `unsupported_protocol_version` | An envelope or control has a `protocolVersion` other than 1. |
 | `unsupported_projection_version` | A `projectionVersion` is neither 1 nor 2. |
-| `unsupported_asset_manifest_version` | An `assetManifestVersion` (or an asset manifest's `version`) is not 2. |
+| `unsupported_asset_manifest_version` | An `assetManifestVersion` (or an asset manifest's `version`) is not 3. |
 | `unsupported_client_version` | A `clientVersion` is not 1. |
 
 What a client does with each code is in [Reconnect and recovery](#reconnect-and-recovery).
@@ -385,7 +385,7 @@ The client sends two controls on the socket. Each has `protocolVersion: 1`.
 | --- | --- | --- |
 | `type` | string | `resume`. |
 | `lastAppliedRevision` | revision or `null` | The last revision the client applied, or `null` to ask for a snapshot. A hint: the server may answer with patches from its stored cursor, or with a snapshot. |
-| `assetManifestVersion` | integer | `2`. Another value is answered with `recovery/asset_manifest_changed`. |
+| `assetManifestVersion` | integer | `3`. Another value is answered with `recovery/asset_manifest_changed`. |
 
 `ack` reports an applied revision:
 
@@ -721,7 +721,7 @@ does not. Update the document for the change, then regenerate the table with
 
 | Source | Digest |
 | --- | --- |
-| `packages/contracts/src/scene-protocol.ts` | `0f1fb3ab9baa8318891c6d6de5994941832098849dbd5c29628b0140772cfc77` |
+| `packages/contracts/src/scene-protocol.ts` | `023a1c4f2b7c72186caa5704c5a2770365b655d82921a6b0665941cbfcbb5616` |
 | `packages/contracts/src/scene-connection.ts` | `8cc378383f635b614dcb31c4eaff8638abc937578ecac7808d9fa79df4a30b49` |
 | `packages/contracts/src/scene-interactions.ts` | `15d4bb58c8347916087293a2e868decdbab34ce4335893067679df5aedf08603` |
 | `packages/contracts/src/scene-arrival.ts` | `a765f17649a551b8a9ae7903272ce0ae9f2739445486fecda8f91b0c09594926` |
