@@ -392,11 +392,14 @@ Any other parameter, value or repetition is 400 `invalid_scene_scope`. Requestin
 without `runtime:world-inspect` is 403 `operator_interest_refused`. Requesting `conversation`
 without a `conversation` ceiling allowance is 403 `conversation_interest_refused`. Changing
 interest means joining again. Its `Sec-WebSocket-Protocol` request lists `clockgrove.scene.v1` and exactly
-one `clockgrove.bearer.<session-credential>` carrier. The carrier suffix is the existing
-bearer credential, supplied as a WebSocket subprotocol token. The response selects only
-`clockgrove.scene.v1`. Credentials in query parameters, Authorization-only upgrades and
-cookie-only sessions do not authenticate this route. Each upgrade verifies the configured
-provider's current session, resolves the opaque internal principal, and requires the
+one `clockgrove.ticket.<ticket>` carrier. The ticket comes from `POST /v1/connection-tickets`
+with `Authorization: Bearer <token>` and the four scope IDs as the body; it answers 200
+`{ ticket, expiresAt }` (`cache-control: no-store`) under the same observe grant, and the ticket
+lasts 30 s, never past the token's expiry. The response selects only `clockgrove.scene.v1`.
+Tokens and tickets in query parameters, a token in the subprotocol, Authorization-only upgrades
+and cookie-only sessions do not authenticate this route: they are 401 with reason
+`invalid-ticket`, a lapsed ticket `ticket-expired`. Each upgrade verifies the ticket's signature,
+expiry and exact scope, resolves the opaque internal principal, and requires the
 `runtime:world-observe` grant in the exact requested world, timeline and space plus a
 `public_scene` privacy allowance. Requested scope confers no authority.
 An inspect-only principal receives 403 `authorization_refused`; operators need both grants to

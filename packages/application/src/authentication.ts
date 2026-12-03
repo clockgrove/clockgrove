@@ -48,7 +48,10 @@ export type TokenRefusalReason =
   | "token-expired"
   | "token-not-yet-valid"
   | "unmapped-identity"
-  | "issuer-unavailable";
+  | "issuer-unavailable"
+  /** A scene stream join without a valid connection ticket for its scope. */
+  | "invalid-ticket"
+  | "ticket-expired";
 
 /** What an issuer vouches for once it has checked the token's signature, issuer, audience and expiry. */
 export interface VerifiedToken {

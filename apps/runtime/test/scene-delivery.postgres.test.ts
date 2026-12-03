@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import {
+  CONNECTION_TICKET_ROUTE,
+  decodeConnectionTicket,
   decodeObserverSceneMessage,
   decodeOpaqueId,
   decodeOperatorSceneMessage,
   decodeSceneConnectionAttachment,
   encodeSceneConnectionControl,
-  SCENE_CREDENTIAL_PREFIX,
   SCENE_PROTOCOL,
+  SCENE_TICKET_PREFIX,
   type ScenePatchOperation,
   type SceneRecoveryReason,
 } from "@clockgrove/contracts";
@@ -248,8 +250,11 @@ describe("native recoverable bounded scene delivery", () => {
       await withNativeWorldOwner(async (owner) => {
         const query = new URLSearchParams(owner.scope);
         const route = `/v1/projection?${query}`;
-        const carrier = {
-          "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_CREDENTIAL_PREFIX}local-reader-session`,
+        // The credential's token exchanged for a ticket to the scope, as every client opens the stream.
+        const carrier = async (credential?: string) => {
+          const exchanged = await owner.request(CONNECTION_TICKET_ROUTE, owner.scope, credential);
+          const { ticket } = decodeConnectionTicket(exchanged.body);
+          return { "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_TICKET_PREFIX}${ticket}` };
         };
         const attachments = async () => {
           const rows: unknown = await (await owner.upgrade(`/scene/attachments?${query}`)).json();
@@ -275,7 +280,7 @@ describe("native recoverable bounded scene delivery", () => {
           ).toBe(200);
         };
         const connect = async () => {
-          const upgraded = await owner.upgrade(route, carrier);
+          const upgraded = await owner.upgrade(route, await carrier());
           expect(upgraded.status).toBe(101);
           const socket = upgraded.webSocket;
           if (socket === null) throw new Error("native scene socket missing");
@@ -837,7 +842,7 @@ describe("native recoverable bounded scene delivery", () => {
         }
         expect(await reads()).toBe(before + 1);
         await connect();
-        const full = await owner.upgrade(route, carrier);
+        const full = await owner.upgrade(route, await carrier());
         expect([full.status, full.webSocket, await full.json()]).toEqual([
           503,
           null,
@@ -876,12 +881,8 @@ describe("native recoverable bounded scene delivery", () => {
               }),
             )
             .digest("hex");
-        const join = async (credential: string, interest = "") => {
-          const upgraded = await owner.upgrade(`${route}${interest}`, {
-            "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_CREDENTIAL_PREFIX}${credential}`,
-          });
-          return upgraded;
-        };
+        const join = async (credential: string, interest = "") =>
+          owner.upgrade(`${route}${interest}`, await carrier(credential));
         // An observer-only principal is refused the operator lane with a stable error.
         const refused = await join("outsider-session-token", "&operator=true");
         expect([refused.status, await refused.json()]).toEqual([

@@ -78,11 +78,28 @@ What a client does with each code is in [Reconnect and recovery](#reconnect-and-
 
 ## Connecting
 
-Open a WebSocket (use `wss` for an `https` origin):
+A browser cannot set headers on a WebSocket, so a client first exchanges its token for a
+connection ticket to one scope. Native clients use the same path.
+
+```
+POST /v1/connection-tickets
+Authorization: Bearer <token>
+
+{ "tenantId": "<id>", "worldId": "<id>", "timelineId": "<id>", "spaceId": "<id>" }
+```
+
+The body has exactly those four keys. The answer is 200 `{ "ticket": "<ticket>", "expiresAt":
+<epoch ms> }` with `cache-control: no-store`. The exchange needs the `runtime:world-observe` grant
+in that scope: a refused token is 401 `authentication_refused` with its `reason`, a missing grant
+403 `authorization_refused`, another body 400 `invalid_scene_scope`. A ticket lasts 30 s, never
+past the token's own expiry, opens only its own scope and is not stored by the server; exchange
+again for each connection.
+
+Then open a WebSocket (use `wss` for an `https` origin):
 
 ```
 GET /v1/projection?tenantId=<id>&worldId=<id>&timelineId=<id>&spaceId=<id>
-Sec-WebSocket-Protocol: clockgrove.scene.v1, clockgrove.bearer.<credential>
+Sec-WebSocket-Protocol: clockgrove.scene.v1, clockgrove.ticket.<ticket>
 ```
 
 | Query parameter | Meaning |
@@ -96,8 +113,8 @@ Any other parameter, any other value or a repeated parameter is refused. To chan
 new socket.
 
 The `Sec-WebSocket-Protocol` header lists exactly two entries: `clockgrove.scene.v1` and one
-`clockgrove.bearer.<credential>`, where `<credential>` is the session's bearer token. The
-credential never goes in the URL, an `Authorization` header or a cookie on this route. The server
+`clockgrove.ticket.<ticket>`. The ticket never goes in the URL, and the token itself, an
+`Authorization` header or a cookie does not open this route. The server
 selects `clockgrove.scene.v1`. If the selected subprotocol is anything else, close the socket and
 treat the world as unavailable.
 
@@ -701,7 +718,8 @@ shapes are in [living-yard observation](living-yard-observation.md).
 | Where | Code or reason | Meaning | Client action |
 | --- | --- | --- | --- |
 | Upgrade | `400 invalid_scene_scope` | Bad or repeated query parameter. | Fix the URL. Do not retry. |
-| Upgrade | `401 authentication_refused` | Missing, empty or invalid bearer subprotocol. | Sign in again. |
+| Upgrade | `401 authentication_refused`, reason `invalid-ticket` | Missing, empty or invalid ticket, or one for another scope. | Exchange a new ticket. |
+| Upgrade | `401 authentication_refused`, reason `ticket-expired` | The ticket's 30 s have passed. | Exchange a new ticket. |
 | Upgrade | `403 authorization_refused` | No observe grant or no `public_scene`. | Report authorization lost. |
 | Upgrade | `403 conversation_interest_refused` | `conversation=true` without the conversation category. | Reconnect without it. |
 | Upgrade | `403 operator_interest_refused` | `operator=true` without `runtime:world-inspect`. | Reconnect without it. |

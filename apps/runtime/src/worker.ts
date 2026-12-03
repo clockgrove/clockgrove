@@ -44,6 +44,7 @@ import {
   type BrowserScope,
   type ChangeViewedSpace,
   type ClientViewTrace,
+  CONNECTION_TICKET_ROUTE,
   CommandIdempotencyInvariantError,
   type ContextInspection,
   type ContextInspectRequest,
@@ -106,8 +107,8 @@ import {
   type RunSearch,
   type RunSearchRequest,
   type RunWalk,
-  SCENE_CREDENTIAL_PREFIX,
   SCENE_PROTOCOL,
+  SCENE_TICKET_PREFIX,
   type SceneInterest,
   type UsageAdmissionHookRegistration,
   type UsageAdmissionHookRequest,
@@ -145,6 +146,7 @@ import {
   GOVERN_GRANT,
   ManifestNotFoundError,
 } from "./cognition.js";
+import { signConnectionTicket, verifyConnectionTicket } from "./connection-tickets.js";
 import {
   CONVERSATION_REFUSAL_STATUS,
   CONVERSATION_ROUTES,
@@ -251,6 +253,8 @@ export interface RuntimeOwnerBindings {
     context: TrustedContext,
     interest: SceneInterest,
   ) => Promise<Response>;
+  /** Signs and checks scene stream connection tickets; absent, the exchange and the join answer 503. */
+  readonly connectionTickets?: { readonly secret: string };
   readonly observation?: {
     observe(scope: BrowserScope, context: TrustedContext): Promise<LivingScene>;
     select?(input: EntitySelectionRequest, context: TrustedContext): Promise<EntitySelection>;
@@ -629,6 +633,10 @@ export class RuntimeWorker {
         );
       }
     }
+    if (request.method === "POST" && url.pathname === CONNECTION_TICKET_ROUTE)
+      return this.answer("scene_observation_answered", (note) =>
+        this.connectionTicket(request, note),
+      );
     if (request.method === "GET" && url.pathname === "/v1/projection")
       return this.joinScene(request);
     if (request.method === "POST" && url.pathname === "/v1/runtime/why")
@@ -815,23 +823,20 @@ export class RuntimeWorker {
       const protocols = (request.headers.get("sec-websocket-protocol") ?? "")
         .split(",")
         .map((value) => value.trim());
-      const credentials = protocols.filter((value) => value.startsWith(SCENE_CREDENTIAL_PREFIX));
-      if (credentials.length !== 1 || credentials[0] === SCENE_CREDENTIAL_PREFIX)
-        throw new AuthenticationRefusedError("scene credential required");
+      const carriers = protocols.filter((value) => value.startsWith(SCENE_TICKET_PREFIX));
+      const carrier = carriers.length === 1 ? carriers[0] : undefined;
+      if (carrier === undefined || carrier === SCENE_TICKET_PREFIX)
+        throw new TokenRefusedError("invalid-ticket");
       if (protocols.length !== 2 || !protocols.includes(SCENE_PROTOCOL))
         return jsonResponse({ error: "unsupported_protocol" }, 426);
-      const carrier = credentials[0];
-      if (carrier === undefined) throw new AuthenticationRefusedError("scene credential required");
-      const identified = await this.authenticator.identify(
-        new Request(request.url, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${carrier.slice(SCENE_CREDENTIAL_PREFIX.length)}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify(scope),
-        }),
+      const tickets = this.bindings.connectionTickets;
+      if (tickets === undefined) return jsonResponse({ error: "scene_unavailable" }, 503);
+      const identity = await verifyConnectionTicket(
+        tickets.secret,
+        carrier.slice(SCENE_TICKET_PREFIX.length),
+        scope,
       );
+      const identified = await this.authenticator.identifyVerified(request, identity, scope);
       const context = await this.authenticator.authorize(
         identified,
         {
@@ -873,6 +878,39 @@ export class RuntimeWorker {
       if (error instanceof RuntimeRouteNotFoundError)
         return jsonResponse({ error: "space_not_found" }, 404);
       return jsonResponse({ error: "scene_admission_failed" }, 500);
+    }
+  }
+
+  /**
+   * Exchanges a bearer token for a connection ticket to one scope's scene stream, under the observe
+   * grant. Only the scope and closed codes reach the log; never the token or the ticket.
+   */
+  private async connectionTicket(request: Request, note: RequestNote): Promise<Response> {
+    try {
+      const identified = await this.authenticator.identifyWith(request, async () =>
+        decodeBrowserScope(await request.json()),
+      );
+      const metadata = readMetadata(identified.correlationHeader);
+      note.ids = { ...identified.scope, ...metadata };
+      await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+      note.authorization = "authorized";
+      const tickets = this.bindings.connectionTickets;
+      if (tickets === undefined) {
+        note.outcome = "unavailable";
+        return jsonResponse({ error: "scene_unavailable" }, 503);
+      }
+      const ticket = await signConnectionTicket(tickets.secret, {
+        identity: identified.identity,
+        scope: identified.scope,
+      });
+      note.outcome = "read";
+      return jsonResponse(ticket, 200, { "cache-control": "no-store" });
+    } catch (error) {
+      if (error instanceof ContractDecodeError || error instanceof SyntaxError) {
+        note.outcome = "refused";
+        return jsonResponse({ error: "invalid_scene_scope" }, 400);
+      }
+      return this.observationRefusal(note, error);
     }
   }
 

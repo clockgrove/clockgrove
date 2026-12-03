@@ -1,13 +1,15 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
 import {
+  CONNECTION_TICKET_ROUTE,
   ContractDecodeError,
+  decodeConnectionTicket,
   decodeObserverSceneMessage,
   decodeSceneConnectionControl,
   encodeSceneConnectionControl,
   NO_SCENE_INTEREST,
   parseSceneClientControl,
-  SCENE_CREDENTIAL_PREFIX,
   SCENE_PROTOCOL,
+  SCENE_TICKET_PREFIX,
   SceneCompatibilityError,
 } from "@clockgrove/contracts";
 import { describe, expect, it, vi } from "vitest";
@@ -110,29 +112,44 @@ describe("native authenticated hibernatable scene admission", () => {
         }
         const query = new URLSearchParams(owner.scope).toString();
         const route = `/v1/projection?${query}`;
-        const carrier = {
-          "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_CREDENTIAL_PREFIX}local-reader-session`,
+        // The member's token exchanged for a ticket to `scope`, as every client opens the stream.
+        const exchange = (scope: Readonly<Record<string, string>>, credential?: string) =>
+          owner.request(CONNECTION_TICKET_ROUTE, scope, credential);
+        const ticket = async () => {
+          const exchanged = await exchange(owner.scope);
+          expect(exchanged.status).toBe(200);
+          return `${SCENE_TICKET_PREFIX}${decodeConnectionTicket(exchanged.body).ticket}`;
         };
+        const carrier = async () => ({
+          "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${await ticket()}`,
+        });
         const attachments = async () => (await owner.upgrade(`/scene/attachments?${query}`)).json();
         const refuse = async (
           url: string,
           headers: Readonly<Record<string, string>>,
           status: number,
           error: string,
+          reason?: string,
         ) => {
           const response = await owner.upgrade(url, headers);
           expect([response.status, response.webSocket, await response.json()]).toEqual([
             status,
             null,
-            { error },
+            reason === undefined ? { error } : { error, reason },
           ]);
           expect(await attachments()).toEqual([]);
         };
-        await refuse(route, {}, 401, "authentication_refused");
+        await refuse(route, {}, 401, "authentication_refused", "invalid-ticket");
+        const heldTicket = await carrier();
         await owner.sql(
           "UPDATE clockgrove.world_memberships SET grants=array_remove(array_append(grants,'runtime:world-inspect'),'runtime:world-observe')",
         );
-        await refuse(route, carrier, 403, "authorization_refused");
+        // Without the observe grant no ticket is issued, and one issued before is refused at the join.
+        expect(await exchange(owner.scope)).toEqual({
+          status: 403,
+          body: { error: "authorization_refused" },
+        });
+        await refuse(route, heldTicket, 403, "authorization_refused");
         await owner.sql(
           "UPDATE clockgrove.world_memberships SET grants=array_remove(array_append(grants,'runtime:world-observe'),'runtime:world-inspect')",
         );
@@ -144,6 +161,7 @@ describe("native authenticated hibernatable scene admission", () => {
           },
           401,
           "authentication_refused",
+          "invalid-ticket",
         );
         await refuse(
           `${route}&token=local-reader-session`,
@@ -154,32 +172,29 @@ describe("native authenticated hibernatable scene admission", () => {
         await refuse(
           route,
           {
-            "sec-websocket-protocol": `clockgrove.scene.v0, ${SCENE_CREDENTIAL_PREFIX}local-reader-session`,
+            "sec-websocket-protocol": `clockgrove.scene.v0, ${await ticket()}`,
           },
           426,
           "unsupported_protocol",
         );
-        await refuse(
-          route,
-          {
-            "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_CREDENTIAL_PREFIX}outsider-session-token`,
-          },
-          403,
-          "authorization_refused",
-        );
+        expect(await exchange(owner.scope, "outsider-session-token")).toEqual({
+          status: 403,
+          body: { error: "authorization_refused" },
+        });
         for (const [field, value] of [
           ["worldId", "world-unapproved"],
           ["timelineId", "timeline-unapproved"],
           ["spaceId", "space-unapproved"],
-        ] as const) {
-          const unapproved = new URLSearchParams(owner.scope);
-          unapproved.set(field, value);
-          await refuse(`/v1/projection?${unapproved}`, carrier, 403, "authorization_refused");
-        }
+        ] as const)
+          expect(await exchange({ ...owner.scope, [field]: value })).toEqual({
+            status: 403,
+            body: { error: "authorization_refused" },
+          });
+        const ceilingTicket = await carrier();
         await owner.sql(
           `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["operator_evidence"]}'`,
         );
-        await refuse(route, carrier, 403, "authorization_refused");
+        await refuse(route, ceilingTicket, 403, "authorization_refused");
         await owner.sql(
           `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence"]}'`,
         );
@@ -218,7 +233,7 @@ describe("native authenticated hibernatable scene admission", () => {
             expect(
               await owner.submit(advanceCommand(owner.world, "scene-mailbox-full", 120_000n, null)),
             ).toEqual({ status: 503, body: { error: "owner_mailbox_full", retryAfterSeconds: 1 } });
-            await refuse(route, carrier, 503, "owner_mailbox_full");
+            await refuse(route, await carrier(), 503, "owner_mailbox_full");
           } finally {
             await client.query("COMMIT");
             expect((await pending).status).toBe(200);
@@ -235,7 +250,7 @@ describe("native authenticated hibernatable scene admission", () => {
         // §16 stale join assertion: one signed under the stale epoch 1 is refused and admits
         // nothing; the next join is signed under the current epoch 7 and admitted.
         await refuse(`/scene/internal?${query}`, {}, 409, "stale_authority_epoch");
-        const admitted = await owner.upgrade(route, carrier);
+        const admitted = await owner.upgrade(route, await carrier());
         expect([admitted.status, admitted.headers.get("sec-websocket-protocol")]).toEqual([
           101,
           SCENE_PROTOCOL,
@@ -298,29 +313,23 @@ describe("native authenticated hibernatable scene admission", () => {
               connectionVersion: 1,
             },
           ]);
-          // The member's token is refused once it expires, and any token once its link is revoked.
+          // The member's token earns no ticket once it expires, nor any token once its link is revoked.
           const expiredToken = await (await fixtureIssuer()).mint("local-subject", {
             issuedAt: Math.floor(owner.clock.now() / 1000) - 3600,
             expiresIn: 3599,
           });
-          const expired = await owner.upgrade(route, {
-            "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_CREDENTIAL_PREFIX}${expiredToken}`,
+          expect(await exchange(owner.scope, expiredToken)).toEqual({
+            status: 401,
+            body: { error: "authentication_refused", reason: "token-expired" },
           });
-          expect([expired.status, expired.webSocket, await expired.json()]).toEqual([
-            401,
-            null,
-            { error: "authentication_refused", reason: "token-expired" },
-          ]);
           const link = `issuer='${TEST_ISSUER}' AND subject='local-subject'`;
           await owner.sql(
             `UPDATE clockgrove_management.identity_links SET revoked_at=now() WHERE ${link}`,
           );
-          const revoked = await owner.upgrade(route, carrier);
-          expect([revoked.status, revoked.webSocket, await revoked.json()]).toEqual([
-            401,
-            null,
-            { error: "authentication_refused", reason: "unmapped-identity" },
-          ]);
+          expect(await exchange(owner.scope)).toEqual({
+            status: 401,
+            body: { error: "authentication_refused", reason: "unmapped-identity" },
+          });
           await owner.sql(
             `UPDATE clockgrove_management.identity_links SET revoked_at=NULL WHERE ${link}`,
           );
@@ -369,7 +378,7 @@ describe("native authenticated hibernatable scene admission", () => {
             "unsupported_protocol",
           ],
         ] as const) {
-          const response = await owner.upgrade(route, carrier);
+          const response = await owner.upgrade(route, await carrier());
           expect(response.status).toBe(101);
           const invalid = response.webSocket;
           if (invalid === null) throw new Error("native scene upgrade returned no socket");
