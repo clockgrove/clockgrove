@@ -28,7 +28,7 @@ import {
 } from "../src/mcp-actor-capabilities.js";
 import { TrustedRuntimeRequestAuthenticator } from "../src/trusted-composition.js";
 import { RuntimeWorker } from "../src/worker.js";
-import { sessionStoreAuthentication } from "./living-hall-fixture.js";
+import { issuerAuthentication } from "./living-hall-fixture.js";
 import { connect } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -384,7 +384,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         },
       });
       const auth = new TrustedRuntimeRequestAuthenticator({
-        ...sessionStoreAuthentication(owner.fixture.environment),
+        ...issuerAuthentication(owner.fixture.environment),
         workspace: { resolveWorkspace: async () => undefined },
         world: {
           resolveWorld: (principal, scope) =>
@@ -418,7 +418,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             new Request(`https://operator.example/v1/runtime/mcp/${action}`, {
               method: "POST",
               headers: {
-                authorization: `Bearer ${"local-reader-session"}`,
+                authorization: `Bearer ${await owner.token()}`,
                 "content-type": "application/json",
               },
               body: JSON.stringify({

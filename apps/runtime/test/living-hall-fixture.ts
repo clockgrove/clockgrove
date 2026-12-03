@@ -7,9 +7,10 @@ import type {
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import { PostgreSqlManagementReaders } from "@clockgrove/persistence";
 import { DeterministicTestAuthProvider } from "../local/test-auth.js";
-import { composeReferenceAuthentication } from "../src/better-auth-adapter.js";
+import { createTestIssuer, type MintOptions, type TestIssuer } from "../local/test-issuer.js";
 import { TrustedRuntimeRequestAuthenticator } from "../src/trusted-composition.js";
-import { connectionString, type ProvisionedPartition, withClient } from "./world-fixture.js";
+import { composeTrustedIssuers } from "../src/trusted-issuers.js";
+import { type ProvisionedPartition, withClient } from "./world-fixture.js";
 
 /** The observation journeys' trusted authenticator over a provider's sessions. */
 export function observationAuthenticator(
@@ -39,26 +40,55 @@ export function observationAuthenticator(
   });
 }
 
+let sharedIssuer: Promise<TestIssuer> | undefined;
 /**
- * The product's session store: Better Auth verifies a credential against `clockgrove_auth.session`
- * and Management's identity links map it to a principal, as the runtime composes them.
+ * The test process's one test issuer: a native world owner trusts it, and in-process authenticators
+ * verify the same tokens.
  */
-export function sessionStoreAuthentication(environment: Readonly<Record<string, string>>) {
+export function fixtureIssuer(): Promise<TestIssuer> {
+  sharedIssuer ??= createTestIssuer();
+  return sharedIssuer;
+}
+
+/**
+ * The subjects `db/fixtures/authentication-readers.sql` links, by the names tests give their
+ * credentials: the world member and the outsider the native owner adds beside it.
+ */
+export const FIXTURE_SUBJECTS: Readonly<Record<string, string>> = {
+  "local-reader-session": "local-subject",
+  "outsider-session-token": "outsider-subject",
+};
+
+/** A fresh test-issuer token for a named fixture credential; any other credential unchanged. */
+export async function fixtureToken(credential: string, options: MintOptions = {}) {
+  const subject = FIXTURE_SUBJECTS[credential];
+  return subject === undefined
+    ? credential
+    : (await fixtureIssuer()).mint(subject, { expiresIn: 3600, ...options });
+}
+
+/**
+ * The runtime's authentication: the fixture issuer's tokens, verified and mapped through
+ * Management's identity links to a principal, as the runtime composes them.
+ */
+export function issuerAuthentication(environment: Readonly<Record<string, string>>) {
   const management = <T>(operation: (reader: PostgreSqlManagementReaders) => Promise<T>) =>
     withClient(
       environment,
-      (client) => operation(new PostgreSqlManagementReaders(client, "local")),
+      (client) => operation(new PostgreSqlManagementReaders(client)),
       "clockgrove",
       "clockgrove_management_reader",
     );
+  const trusted = fixtureIssuer().then((issuer) =>
+    composeTrustedIssuers(
+      { TRUSTED_ISSUERS: JSON.stringify([issuer.setting]), PROVIDER_ENVIRONMENT: "local" },
+      (issuerName, subject) => management((reader) => reader.resolveIdentity(issuerName, subject)),
+    ),
+  );
   return {
-    provider: composeReferenceAuthentication("local-reader-verification".repeat(2), {
-      baseURL: "https://auth.example.test",
-      environment: "local",
-      connectionString: connectionString(environment, "clockgrove", "clockgrove_auth_verifier"),
-      resolveIdentity: (provider, subject) =>
-        management((reader) => reader.resolveIdentity(provider, subject)),
-    }),
+    provider: {
+      authenticate: async (credential) => (await trusted).authenticate(credential),
+    } satisfies AuthProviderPort,
     mapping: {
       resolvePrincipal: (identity) => management((reader) => reader.resolvePrincipal(identity)),
     } satisfies PrincipalMappingPort,
@@ -152,9 +182,9 @@ export function livingHallAuthentication(
       };
     },
     authenticator: observationAuthenticator(provider, worlds),
-    /** The same world authority over credentials the product's session store verifies. */
-    sessionStoreAuthenticator: (environment: Readonly<Record<string, string>>) => {
-      const store = sessionStoreAuthentication(environment);
+    /** The same world authority over the fixture issuer's tokens. */
+    issuerAuthenticator: (environment: Readonly<Record<string, string>>) => {
+      const store = issuerAuthentication(environment);
       return observationAuthenticator(store.provider, worlds, store.mapping);
     },
   };

@@ -11,8 +11,10 @@ import {
   SceneCompatibilityError,
 } from "@clockgrove/contracts";
 import { describe, expect, it, vi } from "vitest";
+import { TEST_ISSUER } from "../local/test-issuer.js";
 import type { RuntimeStateView } from "../src/inspector.js";
 import { SPACE_MAILBOX_BOUNDS } from "../src/mailbox.js";
+import { fixtureIssuer } from "./living-hall-fixture.js";
 import { advanceCommand, truthOf } from "./world-fixture.js";
 import {
   canonicalResponse,
@@ -297,28 +299,31 @@ describe("native authenticated hibernatable scene admission", () => {
               connectionVersion: 1,
             },
           ]);
-          // The same credential ceases to work immediately after revocation or provider expiry.
-          await owner.sql(
-            `UPDATE clockgrove_auth.session SET "expiresAt"=now()-interval '1 second' WHERE id='local-session'`,
-          );
-          const expired = await owner.upgrade(route, carrier);
+          // The member's token is refused once it expires, and any token once its link is revoked.
+          const expiredToken = await (await fixtureIssuer()).mint("local-subject", {
+            issuedAt: Math.floor(owner.clock.now() / 1000) - 3600,
+            expiresIn: 3599,
+          });
+          const expired = await owner.upgrade(route, {
+            "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_CREDENTIAL_PREFIX}${expiredToken}`,
+          });
           expect([expired.status, expired.webSocket, await expired.json()]).toEqual([
             401,
             null,
-            { error: "authentication_refused" },
+            { error: "authentication_refused", reason: "token-expired" },
           ]);
+          const link = `issuer='${TEST_ISSUER}' AND subject='local-subject'`;
           await owner.sql(
-            `UPDATE clockgrove_auth.session SET "expiresAt"=now()+interval '1 hour' WHERE id='local-session'`,
+            `UPDATE clockgrove_management.identity_links SET revoked_at=now() WHERE ${link}`,
           );
-          await owner.sql("DELETE FROM clockgrove_auth.session WHERE id='local-session'");
           const revoked = await owner.upgrade(route, carrier);
           expect([revoked.status, revoked.webSocket, await revoked.json()]).toEqual([
             401,
             null,
-            { error: "authentication_refused" },
+            { error: "authentication_refused", reason: "unmapped-identity" },
           ]);
           await owner.sql(
-            `INSERT INTO clockgrove_auth.session (id,token,"userId","expiresAt","createdAt","updatedAt") VALUES ('local-session','local-reader-session','local-subject',now()+interval '1 hour',now(),now())`,
+            `UPDATE clockgrove_management.identity_links SET revoked_at=NULL WHERE ${link}`,
           );
 
           const input = { schemaVersion: 1, ...owner.scope };

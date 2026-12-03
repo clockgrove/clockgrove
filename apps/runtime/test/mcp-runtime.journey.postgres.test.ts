@@ -18,6 +18,7 @@ import {
   withDisposableDatabase,
   // @ts-expect-error -- repository-local helper.
 } from "../../../scripts/database/lib.mjs";
+import { createTestIssuer } from "../local/test-issuer.js";
 import { composeMcpOperator } from "../src/mcp-composition.js";
 import type { DatabaseFixture } from "./world-fixture.js";
 
@@ -160,10 +161,10 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
             changed: async () => undefined,
           }),
         ).toThrow("MCP hosted activation pending issue 3");
-        await sql(`INSERT INTO clockgrove_auth."user" (id,name,email,"emailVerified","createdAt","updatedAt") VALUES ('owner','Owner','owner@example.test',true,now(),now());
-      INSERT INTO clockgrove_auth.session (id,token,"userId","expiresAt","createdAt","updatedAt") VALUES ('session','session','owner',now()+interval '1 hour',now(),now());
-      INSERT INTO clockgrove_management.principals VALUES ('principal-j-a',NULL);
-      INSERT INTO clockgrove_management.identity_links VALUES ('local','owner','fixture-identity','principal-j-a',NULL);`);
+        const issuer = await createTestIssuer();
+        const ownerToken = await issuer.mint("owner", { expiresIn: 3600 });
+        await sql(`INSERT INTO clockgrove_management.principals VALUES ('principal-j-a',NULL);
+      INSERT INTO clockgrove_management.identity_links VALUES ('${issuer.issuer}','owner','fixture-identity','principal-j-a',NULL);`);
         await fixture.withLoopbackTransport(async (port) => {
           const connection = (role: string) => {
             const url = new URL(`postgres://${role}@127.0.0.1:${port}/clockgrove`);
@@ -178,7 +179,6 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
               logs.push(message);
             }
           }
-          const authenticationKey = "fixture".repeat(8);
           const worker = new Miniflare(
             convertV4MiniflareOptions({
               name: "mcp-native",
@@ -193,11 +193,9 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
               hyperdrives: { HYPERDRIVE: connection("clockgrove_runtime") },
               bindings: {
                 PROVIDER_ENVIRONMENT: "local",
-                AUTH_DATABASE_URL: connection("clockgrove_auth_verifier"),
                 MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
-                AUTH_ORIGIN: "https://operator.example",
                 WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_world_reader"),
-                BETTER_AUTH_SECRET: authenticationKey,
+                TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
                 SECRET_DATABASE_URL: secret.toString(),
                 FIXTURE_ORIGIN: origin,
               },
@@ -214,7 +212,7 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
                 method: "POST",
                 headers: {
                   "content-type": "application/json",
-                  ...(authenticated ? { authorization: "Bearer session" } : {}),
+                  ...(authenticated ? { authorization: `Bearer ${ownerToken}` } : {}),
                 },
                 body: JSON.stringify({
                   tenantId: "tenant-j-a",

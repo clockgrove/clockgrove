@@ -19,8 +19,10 @@ import { REPO_ROOT } from "../../../../packages/simulator/cli/repo.js";
 import { applyMigrations, psql, withDisposableDatabase } from "../../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { ownedSubprocess, withSubprocessDeadline } from "../../../../scripts/lib/subprocess.mjs";
+import { TEST_ISSUER } from "../../local/test-issuer.js";
 import type { LifecycleWorkflowInstance } from "../../src/cloudflare-entry.js";
 import type { RuntimeInitializationResult } from "../../src/types.js";
+import { FIXTURE_SUBJECTS, fixtureIssuer, fixtureToken } from "../living-hall-fixture.js";
 import {
   type DatabaseFixture,
   packDirectory,
@@ -97,6 +99,13 @@ export interface NativeWorldOwner {
     readonly spaceId: string;
   };
   readonly sql: (sql: string) => Promise<string>;
+  /**
+   * A fresh token from the owner's trusted test issuer, issued at the owner's clock, for a named
+   * fixture credential (`local-reader-session`, `outsider-session-token`); any other credential is
+   * returned unchanged. `request`, `submit` and `upgrade` resolve these names themselves; `fetch`
+   * sends its request as it is (the world MCP server's Better Auth routes take the seeded sessions).
+   */
+  token(credential?: string): Promise<string>;
   withSqlClient<T>(operation: (client: PostgreSqlClient) => Promise<T>): Promise<T>;
   submit(
     command: CommandEnvelope<string, unknown>,
@@ -257,6 +266,14 @@ export async function runNativeWorldOwnerProcess(
               .replaceAll("principal-runtime", "principal-outsider")
               .replaceAll("identity-runtime", "identity-outsider"),
           );
+          // Runtime requests carry the test issuer's tokens; the world MCP server's Better Auth
+          // users stay linked under the provider environment, with identities of their own.
+          await truthOf(fixture)(
+            `UPDATE clockgrove_management.identity_links SET issuer='${TEST_ISSUER}' WHERE issuer='local';
+             INSERT INTO clockgrove_management.identity_links
+               SELECT 'local', subject, external_identity_id || '-mcp', principal_id, NULL
+               FROM clockgrove_management.identity_links WHERE issuer='${TEST_ISSUER}'`,
+          );
           await prepare(fixture);
           // The provisioned database, for reset between scenario runs (no connection is open here).
           await truthOf(
@@ -407,6 +424,7 @@ export async function withNativeWorldOwner(
   const cluster = truthOf(fixture, "postgres");
   const persistence = path.join(fixture.owner, "storage");
   const fixtureSecret = "local-reader-verification".repeat(2);
+  const issuer = await fixtureIssuer();
   let runtime: NativeRuntime | undefined;
   let provisioningFaultsDisabled = false;
   let provisioningLaunchDisabled = false;
@@ -544,11 +562,11 @@ export async function withNativeWorldOwner(
           NATIVE_PROVISIONING_FAULTS_DISABLED: provisioningFaultsDisabled,
           NATIVE_OWNER_SESSION: ownerSession,
           NATIVE_CLOCK_OFFSET_MS: String(clockOffsetMs),
-          AUTH_DATABASE_URL: connection("clockgrove_auth_verifier"),
           ...(mcp ? { MCP_AUTH_DATABASE_URL: connection("clockgrove_mcp_auth_writer") } : {}),
           MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
           WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_world_reader"),
           BETTER_AUTH_SECRET: fixtureSecret,
+          TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
           USAGE_WEBHOOK_SECRET: NATIVE_USAGE_WEBHOOK_SECRET,
           ARTIFACT_KEYRING: JSON.stringify({
             version: 1,
@@ -569,6 +587,19 @@ export async function withNativeWorldOwner(
     runtime = undefined;
     await previous?.dispose();
   };
+  const token = (credential = "local-reader-session") =>
+    fixtureToken(credential, { issuedAt: Math.floor((Date.now() + clockOffsetMs) / 1000) });
+  /** Header values with each named fixture credential replaced by a fresh token. */
+  const withTokens = async (headers: Readonly<Record<string, string>>) => {
+    const resolved: Record<string, string> = {};
+    for (const [name, value] of Object.entries(headers)) {
+      let next = value;
+      for (const named of Object.keys(FIXTURE_SUBJECTS))
+        if (next.includes(named)) next = next.replaceAll(named, await token(named));
+      resolved[name] = next;
+    }
+    return resolved;
+  };
   const request: NativeWorldOwner["request"] = async (
     pathname,
     body,
@@ -581,7 +612,7 @@ export async function withNativeWorldOwner(
       method: "POST",
       headers: {
         "content-type": "application/json",
-        authorization: `Bearer ${credential}`,
+        authorization: `Bearer ${await token(credential)}`,
         "x-correlation-id": "native-world-owner",
       },
       body: JSON.stringify(body),
@@ -649,11 +680,12 @@ export async function withNativeWorldOwner(
       packName: fixture.packName,
       scope,
       sql,
+      token,
       request,
       upgrade: async (pathname, headers = {}) => {
         if (runtime === undefined) throw new Error("native runtime stopped");
         return runtime.dispatchFetch(new URL(pathname, await runtime.ready).toString(), {
-          headers: { upgrade: "websocket", ...headers },
+          headers: { upgrade: "websocket", ...(await withTokens(headers)) },
         });
       },
       logs: () => logs,
