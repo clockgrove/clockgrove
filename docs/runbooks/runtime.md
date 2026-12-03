@@ -470,6 +470,10 @@ Agents SDK schedule is set at `toPlatform(at)` and read back through `fromPlatfo
 alarm marks stay in runtime time. In a deployed world the clock is the platform's and both
 conversions are the identity; `pnpm check` (`scripts/check-runtime-clock.mjs`) refuses a direct
 `Date.now` or `new Date()` anywhere else under `apps/runtime/src`.
+In the native test owner (`apps/runtime/test/world-owner/native.worker.ts`), a `setTimeout` of a
+second or more follows the test's clock as well: it is due on that clock and checked every 100 ms of
+real time, so `owner.clock.advance` passes a deadline such as the 30 s perception pass deadline
+without a real wait, and with no advance it fires when it always did.
 
 ### Durable sleeping-world catch-up
 
@@ -1509,6 +1513,14 @@ its wake session's history; its proactive delivery carries the reply from that s
 configured session's channel and thread, the person's own: every delivery of a wake session is
 addressed through its configured session's binding. A configured session that is archived or
 deleted gets no wake session: its wakes are refused as before.
+
+The activation journal page is a runtime setting: bind `ACTIVATION_EVENT_PAGE` to an integer from
+1 to 64; unset, it is 64, the decided page (`activationEventPage`,
+`packages/persistence/src/postgres-activations.ts`). A smaller page only makes a check read fewer
+journal events at once. The setting is read each time the runtime opens the activation store, so a
+value outside the range, an empty string included, fails every activation store operation:
+configure, inspect, wake, each check and a turn's activation reads alike. Tests bind a small page so
+a check's cursor crosses pages on tens of events.
 
 Receipts are never deleted, so `actor_activations` grows for each actor's life by up to
 `wakeLimit` rows per period (about 1,440 rows a day for one once-a-minute heartbeat). The per-turn

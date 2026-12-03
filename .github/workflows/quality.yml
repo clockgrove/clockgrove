@@ -102,11 +102,35 @@ jobs:
           printf 'SHARE_COMMANDS=%s\n' "$commands" >> "$GITHUB_ENV"
           printf 'checks share runs: %s\n' "$commands"
 
+      # Turbo's task cache (docs/runbooks/testing.md, "Reused results"). A pull request restores the
+      # cache main's latest run of this share saved and only reads it, so its tasks replay main's
+      # results for whatever its change cannot affect and nothing it runs is ever stored. A main push
+      # restores nothing, runs every task and saves the cache under its commit.
+      - name: Restore main's Turbo cache
+        if: ${{ github.event_name == 'pull_request' && (matrix.share == 'checks' || matrix.share == 'tests') }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ matrix.share }}-${{ runner.os }}-${{ github.sha }}
+          restore-keys: turbo-${{ matrix.share }}-${{ runner.os }}-
+
+      - name: Read the Turbo cache only
+        if: ${{ github.event_name == 'pull_request' }}
+        run: printf 'TURBO_CACHE=local:r\n' >> "$GITHUB_ENV"
+
       - name: Bootstrap canonical local capability (${{ matrix.share }})
         if: ${{ matrix.commands != '' }}
         env:
           ALL_COMMANDS: ${{ matrix.commands }}
         run: node scripts/bootstrap.mjs "$CI_EVIDENCE_DIR" --only "${SHARE_COMMANDS:-$ALL_COMMANDS}"
+
+      # Turbo stores only tasks that passed, so a failed share still saves its passing results.
+      - name: Save the Turbo cache for pull requests
+        if: ${{ !cancelled() && github.event_name == 'push' && (matrix.share == 'checks' || matrix.share == 'tests') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ matrix.share }}-${{ runner.os }}-${{ github.sha }}
 
       # Read-only and credential-free: the ci environment owns no cloud resources.
       - name: Zero-resource infrastructure plan and cloud suite

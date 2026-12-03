@@ -37,7 +37,12 @@ import {
 } from "@clockgrove/kernel";
 import { PostgreSqlWorldProvisioningStore } from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
-import { buildWorldPack, decodeResource, validateWorldPack } from "@clockgrove/world-pack-sdk";
+import {
+  buildWorldPack,
+  decodeResource,
+  encodeResource,
+  validateWorldPack,
+} from "@clockgrove/world-pack-sdk";
 import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
 import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
 import { behaviorPackOf } from "../../../packages/simulator/src/genesis.js";
@@ -212,12 +217,92 @@ export function lampSource(
   });
 }
 
-/** A shipped pack name or absolute external pack directory with its behavior. */
+/** A test-only pack: a shipped pack with some resources rewritten in memory. */
+interface PackVariant {
+  /** The directory under `worlds/` it reads. */
+  readonly base: string;
+  /** Rewrites of decoded resources, by manifest path. */
+  readonly rewrites: Readonly<Record<string, (resource: unknown) => unknown>>;
+  /** Committed like lamp-hall's, so a change to what the variant seeds fails loudly. */
+  readonly expectedSeedProjectionHash: string;
+}
+
+const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
+  /**
+   * Issue 630: the activations journey's needs-crossing claim on tens of events rather than a
+   * 70-day world. One simulated day past the epoch carries the companion's hunger crossing (it
+   * starts 500 under `urgentHunger`) and the companion's, dependent's and keeper's thirst
+   * crossings (`urgentThirst` is one daily interval), and no dependent hunger crossing.
+   */
+  "fixture/reference+near-needs": {
+    base: "fixture/reference",
+    rewrites: {
+      "actors/companion.json": (actor) => ({
+        ...(actor as Record<string, unknown>),
+        overrides: [
+          {
+            type: "clockgrove.needs",
+            version: 1,
+            state: {
+              hunger: 6500,
+              hungerRemainder: 0n,
+              integratedAt: 8_640_000_000n,
+              wetness: 0,
+              wetnessRemainder: 0n,
+            },
+          },
+        ],
+      }),
+      "policies/behavior.json": (resource) => {
+        const { policy, ...rest } = resource as { policy: Record<string, unknown> };
+        const wellbeing = policy.wellbeing as Record<string, unknown>;
+        return { ...rest, policy: { ...policy, wellbeing: { ...wellbeing, urgentThirst: 100 } } };
+      },
+    },
+    expectedSeedProjectionHash: "88ac73d22b6d5e77a6fb90e10fa2e2bfac13d499894efbb7a79e859a81c4f726",
+  },
+};
+
+/** The directory under `worlds/` that pack `name` reads: a variant's base, otherwise the name itself. */
+export function packDirectory(name: string): string {
+  return PACK_VARIANTS[name]?.base ?? name;
+}
+
+async function variantSource(variant: PackVariant): Promise<PackSource> {
+  const source = sdkSource(await readPackDirectory(resolve(REPO_ROOT, "worlds", variant.base)));
+  const resources: Record<string, Uint8Array> = { ...source.resources };
+  const digests = new Map<string, string>();
+  for (const [path, rewrite] of Object.entries(variant.rewrites)) {
+    const bytes = resources[path];
+    if (bytes === undefined) throw new Error(`worlds/${variant.base} has no resource ${path}`);
+    resources[path] = encodeResource(rewrite(decodeResource(bytes, path)));
+    digests.set(path, await sha256Hex(resources[path]));
+  }
+  const manifest = Object.fromEntries(
+    Object.entries(source.manifest as Record<string, unknown>).map(([key, value]) => [
+      key,
+      Array.isArray(value)
+        ? value.map((entry) => {
+            const path = (entry as { path?: unknown }).path;
+            const sha256 = typeof path === "string" ? digests.get(path) : undefined;
+            return sha256 === undefined ? entry : { ...(entry as object), sha256 };
+          })
+        : value,
+    ]),
+  );
+  manifest.expectedSeedProjectionHash = variant.expectedSeedProjectionHash;
+  return { manifest, resources, dependencyArtifacts: [] };
+}
+
+/** A shipped pack name, test variant or absolute external pack directory with its behavior. */
 export async function testWorld(name = "fixture") {
+  const variant = PACK_VARIANTS[name];
   const world = await packWorld(
     name === "lamp-hall"
       ? await lampSource()
-      : (sdkSource(await readPackDirectory(resolve(REPO_ROOT, "worlds", name))) as PackSource),
+      : variant !== undefined
+        ? await variantSource(variant)
+        : (sdkSource(await readPackDirectory(resolve(REPO_ROOT, "worlds", name))) as PackSource),
   );
   if (world.behavior === null) throw new Error(`worlds/${name} has no behavior policy`);
   return { ...world, behavior: world.behavior };

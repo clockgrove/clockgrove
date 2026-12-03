@@ -1,61 +1,56 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "globalDependencies": [
+    "AGENTS.md",
+    ".agents/**",
+    "approvers.json",
+    "assets/**",
+    "biome.jsonc",
+    ".claude/**",
+    "db/**",
+    "dependency-cruiser.config.mjs",
+    "DESIGN.md",
+    ".dev.vars.example",
+    "docs/protocols/conversations.openapi.json",
+    "docs/protocols/realtime-projection.md",
+    "docs/protocols/shared-contracts.md",
+    "docs/runbooks/infrastructure.md",
+    "docs/runbooks/runtime.md",
+    "docs/waves/**",
+    ".env.example",
+    "examples/**",
+    ".gitattributes",
+    ".github/**",
+    ".gitignore",
+    "infra/**",
+    "LICENSE",
+    "LICENSES/**",
+    "mise.toml",
+    "pnpm-workspace.yaml",
+    "provenance.json",
+    "README.md",
+    "REUSE.toml",
+    "schemas/**",
+    "scripts/**",
+    "tests/**",
+    "tools/**",
+    "tsconfig.base.json",
+    "vitest.config.ts",
+    "vitest.workspace.ts",
+    "worlds/**",
+    "!worlds/**/goldens/*.actual.json"
+  ],
   "globalPassThroughEnv": ["TMPDIR"],
   "tasks": {
+    "transit": {
+      "dependsOn": ["^transit"]
+    },
     "check": {
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "../../tsconfig.base.json",
-        "$TURBO_ROOT$/examples/world-packs/**",
-        "$TURBO_ROOT$/assets/**"
-      ],
-      "outputs": [],
-      "env": ["CONTRACT_BASE_COMMIT"]
-    },
-    "@clockgrove/assets#check": {
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "../../tsconfig.base.json",
-        "$TURBO_ROOT$/examples/world-packs/**",
-        "$TURBO_ROOT$/assets/**",
-        "$TURBO_ROOT$/worlds/**",
-        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json"
-      ],
-      "outputs": [],
-      "env": ["CONTRACT_BASE_COMMIT"]
-    },
-    "@clockgrove/web#check": {
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "../../tsconfig.base.json",
-        "$TURBO_ROOT$/examples/world-packs/**",
-        "$TURBO_ROOT$/assets/**",
-        "$TURBO_ROOT$/worlds/*/assets/reviewed/**",
-        "$TURBO_ROOT$/tools/web-boundaries.mjs",
-        "$TURBO_ROOT$/tools/scene-budget.mjs"
-      ],
-      "outputs": [],
-      "env": ["CONTRACT_BASE_COMMIT"]
+      "dependsOn": ["transit"],
+      "outputs": []
     },
     "test": {
       "dependsOn": ["check"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "../../vitest.workspace.ts",
-        "../../scripts/ci/**",
-        "../../scripts/contracts.generated.json",
-        "../../scripts/provider-ipc.mjs",
-        "../../schemas/evidence-manifest.schema.json",
-        "../../db/schema/**",
-        "../../db/fixtures/**",
-        "../../scripts/database/**",
-        "../../infra/**",
-        "../../apps/runtime/src/**",
-        "$TURBO_ROOT$/examples/world-packs/**",
-        "$TURBO_ROOT$/worlds/**",
-        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
-        "$TURBO_ROOT$/assets/**"
-      ],
       "outputs": [],
       "passThroughEnv": [
         "CI_EVIDENCE_DIR",
@@ -64,6 +59,51 @@
         "GITHUB_RUN_ID",
         "GITHUB_RUN_ATTEMPT"
       ]
+    },
+    "@clockgrove/assets#check": {
+      "dependsOn": ["transit"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/scene-budgets.json"],
+      "outputs": []
+    },
+    "@clockgrove/domain#check": {
+      "dependsOn": ["transit", "@clockgrove/application#transit", "@clockgrove/kernel#transit"],
+      "outputs": []
+    },
+    "@clockgrove/kernel#check": {
+      "dependsOn": ["transit", "@clockgrove/application#transit"],
+      "outputs": []
+    },
+    "@clockgrove/runtime#check": {
+      "dependsOn": ["transit", "@clockgrove/assets#transit", "@clockgrove/web#transit"],
+      "outputs": []
+    },
+    "@clockgrove/simulator#check": {
+      "dependsOn": [
+        "transit",
+        "@clockgrove/application#transit",
+        "@clockgrove/model-gateway#transit",
+        "@clockgrove/runtime#transit"
+      ],
+      "outputs": []
+    },
+    "@clockgrove/testkit#check": {
+      "dependsOn": [
+        "transit",
+        "@clockgrove/application#transit",
+        "@clockgrove/assets#transit",
+        "@clockgrove/contracts#transit",
+        "@clockgrove/runtime#transit",
+        "@clockgrove/web#transit"
+      ],
+      "outputs": []
+    },
+    "@clockgrove/web#check": {
+      "dependsOn": ["transit", "@clockgrove/assets#transit", "@clockgrove/runtime#transit"],
+      "outputs": []
+    },
+    "@clockgrove/world-pack-sdk#check": {
+      "dependsOn": ["transit", "@clockgrove/application#transit", "@clockgrove/kernel#transit"],
+      "outputs": []
     },
     "@clockgrove/testkit#test": {
       "dependsOn": ["check"],
@@ -106,33 +146,6 @@
         "pnpm-lock.yaml"
       ],
       "outputs": []
-    },
-    "@clockgrove/kernel#test": {
-      "dependsOn": ["check"],
-      "cache": false,
-      "outputs": [],
-      "passThroughEnv": [
-        "CI_EVIDENCE_DIR",
-        "GITHUB_SHA",
-        "GITHUB_ACTIONS",
-        "GITHUB_RUN_ID",
-        "GITHUB_RUN_ATTEMPT",
-        "TMPDIR"
-      ],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "../../vitest.workspace.ts",
-        "../../scripts/ci/**",
-        "../../scripts/contracts.generated.json",
-        "../../scripts/provider-ipc.mjs",
-        "../../schemas/evidence-manifest.schema.json",
-        "../../db/schema/**",
-        "../../db/fixtures/**",
-        "../../scripts/database/**",
-        "../../infra/**",
-        "../../apps/runtime/src/**",
-        "$TURBO_ROOT$/examples/world-packs/**"
-      ]
     }
   }
 }
