@@ -1,6 +1,6 @@
 # @clockgrove/client
 
-Every Clockgrove client talks to a world through this package: the web client today, and later the owner console and other engines' clients. It holds the scene protocol: opening the scene socket, converging snapshots and patches into a committed projection, and recovering after a lost connection. It also holds the runtime's HTTP reads and commands, and the Talk turn protocol. It depends only on `@clockgrove/contracts` and the platform `WebSocket` and `fetch`. It has no React, Three.js, zustand or DOM types, so it runs unchanged in a browser and in Node. The wire contract is the [realtime projection protocol](../../docs/protocols/realtime-projection.md).
+Every Clockgrove client talks to a world through this package: the web client today, and later the owner console and other engines' clients. It holds the scene protocol: opening the scene socket, converging snapshots and patches into a committed projection, and recovering after a lost connection. It also holds the runtime's HTTP reads and commands, and the Talk turn protocol. It depends only on `@clockgrove/contracts` and the platform `WebSocket` and `fetch`. It has no React, Three.js, zustand or DOM types, so it runs unchanged in a browser and in Node. The wire contract is the [scene protocol specification](../../docs/protocols/scene-protocol.md); the runtime's design record is the [realtime projection protocol](../../docs/protocols/realtime-projection.md).
 
 ## Connect
 
@@ -68,6 +68,14 @@ if ("refused" in receipt) console.log(receipt.refused); // e.g. "world_mode_refu
 - **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`) take an `AbortSignal` and throw `ApiRefusal` with the HTTP status, or 503 for a transport or decoding failure. An answer about another scope, entity, zone or journal entry than the one asked for is refused as 403.
 - **Talk** (`ConversationTurns`, `src/turns.ts`) streams a turn as NDJSON. Deltas are passed to `onProvisional` for display only and never kept. A stream that ends without a receipt or refusal is resent under the same message ID, at most 3 times, after reading the turn's durable status. A tool or approval wait is followed by reading that status once a second, for up to 180 s. The turn in flight is remembered in a `PendingTurnStore` (the web passes `sessionStorage`; the default store keeps it in memory), so `resumeTurn` settles it after a reload.
 
+## Conformance suite
+
+[`conformance/`](conformance/README.md) checks any client, in any language, against fixture-world scenarios through a small adapter. It runs one adapter in-process or any adapter program over NDJSON on stdio: `node packages/client/conformance/cli.mjs -- <adapter command>`. This SDK passes all of it per PR.
+
+## Plain-text client
+
+`pnpm text-client --tenant <id> --world <id> --timeline <id> --space <id> [--origin <url>]` (`text/`, launched by `bin/clockgrove-text.mjs`) connects to a world running locally, such as `pnpm dev:world`. It prints each committed scene: the clock, the spaces and who is in each, what is happening, and what each actor is doing. It reads `say`, `influence`, `go`, `help` and `quit` from stdin. The credential comes from `--credential` or `CLOCKGROVE_CREDENTIAL` and is never printed. It imports only this package's public entry, which dependency-cruiser enforces.
+
 ## Tests
 
-The tests run in Node with no browser or server: `pnpm --filter @clockgrove/client test`. `test/recorded-scene.journey.contract.test.ts` replays scene socket frames recorded from the runtime (`test/fixtures/scene-messages.json`, written by `pnpm record:scene-messages`); the `convergence-*` and `stream-convergence` contracts cover the reducer and the reconnect schedule. `test/world-client.journey.contract.test.ts` covers the request bodies, refusal mapping and Talk resend against a stub `fetch`.
+The tests run in Node with no browser or server: `pnpm --filter @clockgrove/client test`. `test/recorded-scene.journey.contract.test.ts` replays scene socket frames recorded from the runtime (`test/fixtures/scene-messages.json`, written by `pnpm record:scene-messages`); the `convergence-*` and `stream-convergence` contracts cover the reducer and the reconnect schedule. `test/world-client.journey.contract.test.ts` covers the request bodies, refusal mapping and Talk resend against a stub `fetch`. `test/conformance.journey.contract.test.ts` runs the conformance suite, and `test/text-client.journey.contract.test.ts` prints the recorded fixture-world scene and round-trips one Say.

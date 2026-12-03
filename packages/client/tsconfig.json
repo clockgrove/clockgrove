@@ -5,5 +5,11 @@
     "noEmit": true,
     "types": ["node", "vitest/globals"]
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config.ts"]
+  "include": [
+    "src/**/*.ts",
+    "test/**/*.ts",
+    "conformance/**/*.ts",
+    "text/**/*.ts",
+    "vitest.config.ts"
+  ]
 }

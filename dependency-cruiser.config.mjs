@@ -182,6 +182,17 @@ export const forbidden = [
     },
   },
   {
+    name: "text-client-uses-only-client-sdk",
+    severity: "error",
+    comment:
+      "The plain-text client proves the client SDK is enough to play a world: it may import only the SDK's public entry, its own modules and Node built-ins, never contracts or SDK internals.",
+    from: { path: "^packages/client/text(?:/|$)" },
+    to: {
+      dependencyTypesNot: ["core"],
+      pathNot: ["^packages/client/src/index\\.ts$", "^packages/client/text(?:/|$)"],
+    },
+  },
+  {
     name: "application-defines-persistence-ports",
     severity: "error",
     comment: "Application owns inward ports and cannot import persistence adapters.",
