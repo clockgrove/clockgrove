@@ -263,10 +263,28 @@ const registryCurlOptions = [
   "--max-time",
   "60",
 ];
-// Reads and parses one registry answer. A transport failure, a timeout or a body that does not parse
-// is retried after 2, 4, 8 and 16 s: the same five attempts as the curl retries this replaced, within
-// their 300 s ceiling, with about 30 s of backoff for a blip to clear. Then it reports the registry,
-// not the package, as the failure.
+// curl exit statuses that mean the registry or the network did not answer in time: 5, 6 and 7
+// (proxy, host or connection), 16 and 92 (HTTP/2), 18 (partial transfer), 28 (timeout), 35 (TLS
+// handshake), 52 (empty reply), 55 and 56 (send or receive failure). With --fail, 22 is an HTTP
+// error status; of those only 408, 429 and 5xx are transient.
+const transientCurlStatuses = new Set([5, 6, 7, 16, 18, 28, 35, 52, 55, 56, 92]);
+const transientHttpStatus = /returned error: (?:408|429|5\d\d)\b/u;
+// curl's own reason is on stderr; the child-process message only repeats the command line.
+const curlReason = (error) =>
+  (String(error?.stderr ?? "").trim() || String(error?.message ?? error).trim())
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .at(-1);
+const isTransient = (error) =>
+  error instanceof SyntaxError ||
+  transientCurlStatuses.has(error?.code) ||
+  (error?.code === 22 && transientHttpStatus.test(String(error.stderr)));
+// Reads and parses one registry answer. A transport failure, a timeout, a 408, 429 or 5xx, or a
+// body that does not parse is retried after 2, 4, 8 and 16 s: the same five attempts as the curl
+// retries this replaced, within their 300 s ceiling, with about 30 s of backoff for a blip to
+// clear. Then it reports the registry, not the package, as the failure. Any other failure (a 404 or
+// other 4xx, curl missing or misused, an answer too large) is permanent and fails at once.
 export async function readRegistry(
   url,
   { subject, input, curlOptions = registryCurlOptions, attempts = 5, delayMs = 2000 } = {},
@@ -283,14 +301,16 @@ export async function readRegistry(
       const { stdout } = await pending;
       return JSON.parse(stdout);
     } catch (error) {
+      if (!isTransient(error))
+        throw new Error(`registry read failed: ${subject} at ${url}: ${curlReason(error)}`, {
+          cause: error,
+        });
       lastError = error;
     }
   }
-  const reason = String(lastError?.message ?? lastError)
-    .trim()
-    .split("\n")[0]
-    .trim();
-  throw new Error(`registry unavailable: ${subject} at ${url}: ${reason}`);
+  throw new Error(`registry unavailable: ${subject} at ${url}: ${curlReason(lastError)}`, {
+    cause: lastError,
+  });
 }
 export async function lockedComponents(
   directory,

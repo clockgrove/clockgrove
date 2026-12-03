@@ -388,7 +388,7 @@ it("registry reads retry transport failures and truncated bodies, then report th
     const server = createServer((request, response) => {
       hits.push(request.url);
       const body = answers.shift() ?? 503;
-      if (body === 503) response.writeHead(503).end();
+      if (typeof body === "number") response.writeHead(body).end();
       else response.writeHead(200, { "content-type": "application/json" }).end(body);
     });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -411,11 +411,21 @@ it("registry reads retry transport failures and truncated bodies, then report th
       );
       expect(failure.message).toMatch(
         new RegExp(
-          `^registry unavailable: left-pad@1\\.3\\.0 at ${registryUrl}/left-pad/1\\.3\\.0: [^\\n]+$`,
+          `^registry unavailable: left-pad@1\\.3\\.0 at ${registryUrl}/left-pad/1\\.3\\.0: curl: \\(22\\) [^\\n]*returned error: 503$`,
           "u",
         ),
       );
       expect(hits).toHaveLength(5);
+      // A package the registry does not know is no blip: one request, and not "unavailable".
+      hits.length = 0;
+      answers = [404];
+      const missing = await lockedComponents(directory, { registryUrl, delayMs: 1 }).catch(
+        (error) => error,
+      );
+      expect(missing.message).toMatch(
+        /^registry read failed: left-pad@1\.3\.0 at \S+: curl: \(22\) [^\n]*returned error: 404$/u,
+      );
+      expect(hits).toHaveLength(1);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
