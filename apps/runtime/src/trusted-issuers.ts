@@ -149,27 +149,92 @@ function issuerPort(
   };
 }
 
+/**
+ * jose's own bounds for a remote key set (`createRemoteJWKSet` defaults): a fetch is aborted after
+ * 5 s and a key set is refetched for an unseen key at most once per 30 s. Discovery, our own fetch,
+ * keeps the same two: a slow issuer cannot hold a request longer, and a failed discovery is retried
+ * at most once per cooldown however many tokens name the issuer.
+ */
+const DISCOVERY_TIMEOUT_MS = 5_000;
+const DISCOVERY_COOLDOWN_MS = 30_000;
+/** Engineering bound: published discovery documents are a few KiB; refused unread above it. */
+const MAX_DISCOVERY_BYTES = 64 * 1024;
+
+/** The response body as text, refused once it passes `limit` bytes. */
+async function boundedText(response: Response, limit: number): Promise<string> {
+  const declared = Number(response.headers.get("content-length") ?? "0");
+  if (declared > limit) throw new TokenRefusedError("issuer-unavailable");
+  if (response.body === null) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel();
+      throw new TokenRefusedError("issuer-unavailable");
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+/** Errors about the token's own key choice; anything else from the key set is the issuer failing. */
+function isKeySelectionError(error: unknown): boolean {
+  return (
+    error instanceof errors.JWKSNoMatchingKey ||
+    error instanceof errors.JWKSMultipleMatchingKeys ||
+    error instanceof errors.JOSEAlgNotAllowed ||
+    error instanceof errors.JOSENotSupported
+  );
+}
+
 /** An OpenID Connect issuer: keys from its discovery document's `jwks_uri`; rotation is refetched. */
 export function oidcIssuer(
   setting: { readonly issuer: string; readonly audience: string },
   options: IssuerOptions = {},
 ): IssuerPort {
   const fetcher = options.fetch ?? fetch;
+  const now = options.now ?? runtimeNow;
   let keys: Promise<JWTVerifyGetKey> | undefined;
+  let failedAt: number | undefined;
   const discover = async (): Promise<JWTVerifyGetKey> => {
     const discovery = new URL(
       `${setting.issuer.replace(/\/$/u, "")}/.well-known/openid-configuration`,
     );
-    const response = await fetcher(discovery, { headers: { accept: "application/json" } });
-    if (!response.ok) throw new TokenRefusedError("issuer-unavailable");
-    const document = (await response.json()) as { issuer?: unknown; jwks_uri?: unknown };
-    if (document.issuer !== setting.issuer || typeof document.jwks_uri !== "string")
+    let document: { issuer?: unknown; jwks_uri?: unknown };
+    try {
+      const response = await fetcher(discovery, {
+        headers: { accept: "application/json" },
+        redirect: "manual",
+        signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
+      });
+      if (response.status !== 200) throw new TokenRefusedError("issuer-unavailable");
+      document = JSON.parse(await boundedText(response, MAX_DISCOVERY_BYTES)) as typeof document;
+    } catch {
+      throw new TokenRefusedError("issuer-unavailable");
+    }
+    if (
+      document === null ||
+      typeof document !== "object" ||
+      document.issuer !== setting.issuer ||
+      typeof document.jwks_uri !== "string" ||
+      !URL.canParse(document.jwks_uri)
+    )
       throw new TokenRefusedError("issuer-unavailable");
     const jwksUri = new URL(document.jwks_uri);
     if (jwksUri.protocol !== "https:") throw new TokenRefusedError("issuer-unavailable");
     // jose refetches the key set when a token names a key it has not seen (rotation), at most once
     // per 30 s cooldown, and treats a cached set as stale after 10 min (its defaults).
-    return createRemoteJWKSet(jwksUri, {
+    const remote = createRemoteJWKSet(jwksUri, {
       ...(options.fetch === undefined
         ? {}
         : {
@@ -177,18 +242,37 @@ export function oidcIssuer(
               (options.fetch as typeof fetch)(url, init),
           }),
     });
+    // jose reports a key-set endpoint that is down (non-200, not JSON, timeout, network) as a plain
+    // JOSEError; the client must read that as "retry later", not "mint a new token".
+    return async (header, token) => {
+      try {
+        return await remote(header, token);
+      } catch (error) {
+        if (isKeySelectionError(error)) throw error;
+        throw new TokenRefusedError("issuer-unavailable");
+      }
+    };
   };
   return issuerPort(
     setting,
     () => {
-      keys ??= discover().catch((error: unknown) => {
-        keys = undefined;
-        throw error;
-      });
+      if (keys === undefined && failedAt !== undefined && now() - failedAt < DISCOVERY_COOLDOWN_MS)
+        return Promise.reject(new TokenRefusedError("issuer-unavailable"));
+      keys ??= discover().then(
+        (verifier) => {
+          failedAt = undefined;
+          return verifier;
+        },
+        (error: unknown) => {
+          keys = undefined;
+          failedAt = now();
+          throw error;
+        },
+      );
       return keys;
     },
     ASYMMETRIC_ALGORITHMS,
-    options.now ?? runtimeNow,
+    now,
   );
 }
 
@@ -222,6 +306,43 @@ export function trustedIssuersFromSettings(
   environment: string | undefined,
   options: IssuerOptions = {},
 ): readonly IssuerPort[] {
+  const cached = composedIssuers;
+  if (
+    cached !== undefined &&
+    cached.settings === settings &&
+    cached.keys === keys &&
+    cached.environment === environment &&
+    cached.fetch === options.fetch &&
+    cached.now === options.now
+  )
+    return cached.issuers;
+  const issuers = Object.freeze(buildTrustedIssuers(settings, keys, environment, options));
+  composedIssuers = { settings, keys, environment, ...options, issuers };
+  return issuers;
+}
+
+/**
+ * The isolate's composed issuers. The runtime composes on every request, but the issuer ports hold
+ * the discovery result and jose's key-set cache and cooldown: rebuilt per request, every request
+ * would refetch discovery and keys. One slot: an isolate serves one deployment's settings.
+ */
+let composedIssuers:
+  | {
+      readonly settings: string | undefined;
+      readonly keys: string | undefined;
+      readonly environment: string | undefined;
+      readonly fetch?: typeof fetch | undefined;
+      readonly now?: (() => number) | undefined;
+      readonly issuers: readonly IssuerPort[];
+    }
+  | undefined;
+
+function buildTrustedIssuers(
+  settings: string | undefined,
+  keys: string | undefined,
+  environment: string | undefined,
+  options: IssuerOptions,
+): IssuerPort[] {
   if (settings === undefined || settings.trim() === "") return [];
   const list: unknown = JSON.parse(settings);
   const secrets: unknown = keys === undefined || keys.trim() === "" ? {} : JSON.parse(keys);

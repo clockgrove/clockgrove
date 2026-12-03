@@ -153,32 +153,54 @@ describe("trusted issuers", () => {
     });
   });
 
+  /** An OIDC issuer served by a local fetch, composed as the runtime composes it per request. */
+  function oidcWorld(IDP: string, serve: (url: string) => Response | Promise<Response>) {
+    const fetches: string[] = [];
+    const fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input instanceof Request ? input.url : input);
+      fetches.push(url);
+      return serve(url);
+    }) as unknown as typeof globalThis.fetch;
+    const env = {
+      TRUSTED_ISSUERS: JSON.stringify([{ kind: "oidc", issuer: IDP, audience: "world" }]),
+      PROVIDER_ENVIRONMENT: "production",
+    };
+    // Each request composes its provider afresh, as `composeRuntime` does.
+    const request = () =>
+      composeTrustedIssuers(
+        env,
+        async (iss, subject) => (iss === IDP && subject === "player" ? identity : undefined),
+        { fetch },
+      );
+    return { fetches, request };
+  }
+
   it("an OIDC issuer is checked through its published keys and key rotation is followed", async () => {
     const IDP = "https://idp.example.test";
     const before = await createTestIssuer(IDP, "world");
     const after = await createTestIssuer(IDP, "world");
     let published = before.setting.jwks;
-    const fetches: string[] = [];
-    const fetch = vi.fn(async (input: string | URL | Request) => {
-      const url = String(input instanceof Request ? input.url : input);
-      fetches.push(url);
+    const { fetches, request } = oidcWorld(IDP, (url) => {
       if (url === `${IDP}/.well-known/openid-configuration`)
         return Response.json({ issuer: IDP, jwks_uri: `${IDP}/keys` });
       if (url === `${IDP}/keys`) return Response.json(published);
       return new Response(null, { status: 404 });
-    }) as unknown as typeof globalThis.fetch;
-    const provider = new TrustedIssuers(
-      [oidcIssuer({ issuer: IDP, audience: "world" }, { fetch })],
-      async (iss, subject) => (iss === IDP && subject === "player" ? identity : undefined),
-    );
-    expect((await provider.authenticate(await before.mint("player"))).externalIdentityId).toBe(
-      identity,
-    );
+    });
+    const token = await before.mint("player");
+    // Three requests with one token: discovery and keys are fetched once per isolate, not per request.
+    for (let i = 0; i < 3; i += 1)
+      expect((await request().authenticate(token)).externalIdentityId).toBe(identity);
+    // A forged token naming the issuer and a known key fetches nothing more.
+    const [header, payload] = token.split(".");
+    await expect(request().authenticate(`${header}.${payload}.AAAA`)).rejects.toMatchObject({
+      reason: "invalid-signature",
+    });
+    expect(fetches).toEqual([`${IDP}/.well-known/openid-configuration`, `${IDP}/keys`]);
     // The issuer rotates its signing key; a token under the new key makes the runtime refetch.
     published = after.setting.jwks;
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.now() + 31_000);
-    expect((await provider.authenticate(await after.mint("player"))).externalIdentityId).toBe(
+    expect((await request().authenticate(await after.mint("player"))).externalIdentityId).toBe(
       identity,
     );
     expect(fetches).toEqual([
@@ -186,5 +208,46 @@ describe("trusted issuers", () => {
       `${IDP}/keys`,
       `${IDP}/keys`,
     ]);
+  });
+
+  it("an issuer whose key set is down refuses as issuer-unavailable, not as a bad token", async () => {
+    const IDP = "https://idp-down.example.test";
+    const issuer = await createTestIssuer(IDP, "world");
+    const { request } = oidcWorld(IDP, (url) =>
+      url === `${IDP}/.well-known/openid-configuration`
+        ? Response.json({ issuer: IDP, jwks_uri: `${IDP}/keys` })
+        : new Response("unavailable", { status: 503 }),
+    );
+    await expect(request().authenticate(await issuer.mint("player"))).rejects.toMatchObject({
+      reason: "issuer-unavailable",
+    });
+  });
+
+  it("discovery is bounded in time and size and retried at most once per cooldown", async () => {
+    const IDP = "https://idp-slow.example.test";
+    const issuer = await createTestIssuer(IDP, "world");
+    const token = await issuer.mint("player");
+    const signals: (AbortSignal | undefined)[] = [];
+    let serve: () => Response = () => new Response("x".repeat(65 * 1024), { status: 200 });
+    const fetches: string[] = [];
+    const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      fetches.push(String(input));
+      signals.push(init?.signal ?? undefined);
+      return serve();
+    }) as unknown as typeof globalThis.fetch;
+    let clock = 1_000_000_000_000;
+    const port = oidcIssuer({ issuer: IDP, audience: "world" }, { fetch, now: () => clock });
+    // An oversized discovery document is refused unread past the bound.
+    await expect(port.verify(token)).rejects.toMatchObject({ reason: "issuer-unavailable" });
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+    // Within the cooldown, tokens naming the issuer cause no further discovery.
+    clock += 29_000;
+    await expect(port.verify(token)).rejects.toMatchObject({ reason: "issuer-unavailable" });
+    expect(fetches).toHaveLength(1);
+    // After it, discovery is retried.
+    clock += 2_000;
+    serve = () => new Response(null, { status: 503 });
+    await expect(port.verify(token)).rejects.toMatchObject({ reason: "issuer-unavailable" });
+    expect(fetches).toHaveLength(2);
   });
 });
