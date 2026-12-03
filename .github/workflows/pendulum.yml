@@ -46,7 +46,8 @@ env:
   PENDULUM_NOTIFY: kirkmarple-clockgrove#318831919 # login#id: the id pins the account (setup writes it)
   PENDULUM_SETUP: corepack enable && scripts/ci/toolchain.sh postgresql pgvector browser-deps
   # No browser here: only the browser suite needs one, and it fetches it itself (owner, 2026-12-02). Local mode never runs
-  # that suite; an Objective whose own work needs a browser gets the label pendulum:host:cdn.playwright.dev.
+  # that suite; an Objective whose own work needs a browser gets the labels pendulum:host:cdn.playwright.dev and
+  # pendulum:host:*.prss.microsoft.com (the CDN redirects downloads to that mirror).
   PENDULUM_INSTALL: pnpm install --frozen-lockfile --ignore-scripts # auto (from the lockfile), none, or your own command
   # pnpm check runs alone first (pnpm test reruns its turbo check tasks); the rest are independent and run together in local mode.
   PENDULUM_VALIDATION: "pnpm check, parallel: pnpm test, parallel: pnpm run test:db, parallel: pnpm run test:runtime, parallel: pnpm run db:verify, parallel: pnpm run verify:docs, parallel: scripts/ci/toolchain.sh browser && env CI=true node node_modules/vitest/vitest.mjs run --config tests/ci/vitest.browser.config.ts"
