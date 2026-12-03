@@ -2763,7 +2763,7 @@ The repository does not need runtime selectors such as `typescript | rust-wasm` 
 | Concern | Choice | Boundary/notes |
 | --- | --- | --- |
 | Browser UI | React + Vite | Application chrome; the Three.js adapter owns scene and renderer-specific state |
-| World renderer | Three.js WebGPURenderer with WebGL2 fallback | Lit 2.5D/isometric presentation, input, animation, camera, effects; accepted [renderer ADR](adr/clockgrove-adr-renderer-bake-off.md) |
+| World renderer | Three.js WebGPURenderer with WebGL2 fallback | Lit 2.5D/isometric presentation, input, animation, camera, effects; accepted renderer ADR |
 | Public gateway | Cloudflare Workers | One deployable may expose logically separate Management and World Runtime APIs initially |
 | Durable actors | Cloudflare Durable Objects | World/space coordination, active cognition, recoverable runtime state, and hibernating WebSockets behind project-owned actor-runtime contracts |
 | Durable background work | Cloudflare Workflows + Queues | Long jobs, asynchronous reactions, indexing, and external effects |
@@ -2819,7 +2819,7 @@ Responsibility boundaries are explicit:
 
 The following choices require short architecture decision records before dependency lock-in:
 
-- **Browser renderer:** the accepted [renderer bake-off ADR](adr/clockgrove-adr-renderer-bake-off.md) selects Three.js WebGPURenderer with WebGL2 fallback for lit 2.5D now, superseding the initial Phaser choice. Materials and post-processing use TSL node APIs shared by WebGPU and WebGL2. The renderer-neutral adapter preserves the semantic projection and intent contract.
+- **Browser renderer:** the accepted renderer bake-off ADR selects Three.js WebGPURenderer with WebGL2 fallback for lit 2.5D now, superseding the initial Phaser choice. Materials and post-processing use TSL node APIs shared by WebGPU and WebGL2. The renderer-neutral adapter preserves the semantic projection and intent contract.
 - **Agent-harness contract:** pin run, context, model-route, tool, proposal, checkpoint, and telemetry contracts; keep SDK and provider types inside adapters; define the deterministic test, recorded-run, direct-provider, gateway, and local-model profiles.
 - **Replaceable-engine contract:** define serialized fixtures, deterministic state hashes, benchmark scenarios, and conformance requirements before introducing any non-TypeScript implementation.
 - **Canonical append transaction:** record locking, expected-head concurrency, idempotency, timeline ordering, private streams, synchronous projections, schema evolution, and transactional-outbox invariants.

@@ -56,25 +56,31 @@ export type ConversationStores = <T>(
  * The fixture is scripted by its input: a first line `fixture:propose <path>` makes it propose the
  * rest of the text as that document's content, the way a model returns a path it chose. The
  * proposal is validated as any model proposal is (`docs/protocols/context-assembly.md`).
+ *
+ * `fixture:offer <objectId> <kind>` proposes a `resource.offer` world command; `fixture:stale-offer
+ * <objectId> <kind>` proposes the same command marked `stale`, so the responder expects the world as
+ * it was before its last change and the world owner refuses it (`revision_conflict`).
+ * `fixture:call <capability> <type>` proposes an arbitrary capability, which the registry's grants
+ * then decide (the injection journey); `fixture:use <capability> <json>` proposes any capability
+ * with that input.
  */
 export function scriptedConversationReply(
   _session: ConversationSession,
   caretakerMessages: number,
   input: string,
-): ConversationResponse {
+): ConversationResponse & { readonly stale?: true } {
   const text = `Scripted fixture reply: you have said ${caretakerMessages} ${
     caretakerMessages === 1 ? "thing" : "things"
   } to me in this conversation.`;
-  // `fixture:offer <objectId> <kind>` proposes a world command; `fixture:call <capability>` proposes
-  // an arbitrary capability, which the registry's grants then decide (the injection journey).
-  const offer = /^fixture:offer (\S+) (\S+)$/.exec(input);
+  const offer = /^fixture:(offer|stale-offer) (\S+) (\S+)$/.exec(input);
   if (offer !== null)
     return {
       text,
       command: {
         capability: "world.command",
-        input: { type: "resource.offer", objectId: offer[1], kind: offer[2] },
+        input: { type: "resource.offer", objectId: offer[2], kind: offer[3] },
       },
+      ...(offer[1] === "stale-offer" ? { stale: true as const } : {}),
     };
   const call = /^fixture:call (\S+) (\S+)$/.exec(input);
   if (call !== null)

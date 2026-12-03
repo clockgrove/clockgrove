@@ -1,5 +1,12 @@
 import { type ConversationParticipant, mcpReadArgumentsHash } from "@clockgrove/application";
-import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  decodeBrowserScope,
+  decodeEffectApproval,
+  decodeEffectApprovalPreview,
+  decodeEffectResolution,
+  decodeOpaqueId,
+  decodeUncertainEffectsAnswer,
+} from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
@@ -20,7 +27,18 @@ import { handleEffectEndpoint } from "../src/effect-endpoint.js";
 import type { RuntimeAuthenticationDependencies } from "../src/trusted-composition.js";
 import { connect, type DatabaseFixture } from "./world-fixture.js";
 
-it("authenticates human HTTP controls and records exact decisions and operator resolutions in PostgreSQL", async () => {
+type Endpoint = {
+  scope: ReturnType<typeof decodeBrowserScope>;
+  ports: Parameters<typeof handleEffectEndpoint>[1];
+  sql: (q: string) => Promise<string>;
+  call: (action: string, body?: object, credential?: string) => Promise<Response>;
+  session: { sessionId: string };
+  otherSession: { sessionId: string };
+};
+
+/** A seeded database with one pending approval of principal-a's own call and the effect endpoint
+ * authenticating principal-a under `grants`. */
+async function withEndpoint(grants: string[], run: (endpoint: Endpoint) => Promise<void>) {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
     await applySqlFile(fixture.tools, fixture.environment, "tests/database/seed.sql");
@@ -126,10 +144,7 @@ it("authenticates human HTTP controls and records exact decisions and operator r
           membershipId: decodeOpaqueId("membership-a", "WorldMembershipId"),
           personaId: person.personaId,
           roles: [],
-          grants: [
-            decodeOpaqueId("runtime:world-observe", "GrantRef"),
-            decodeOpaqueId("runtime:world-operate", "GrantRef"),
-          ],
+          grants: grants.map((grant) => decodeOpaqueId(grant, "GrantRef")),
           privacyCeiling: person.privacyCeiling,
         }),
       },
@@ -160,6 +175,13 @@ it("authenticates human HTTP controls and records exact decisions and operator r
         }),
         ports,
       );
+    await run({ scope, ports, sql, call, session, otherSession });
+  });
+}
+
+it("authenticates human HTTP controls and records exact decisions and operator resolutions in PostgreSQL", async () => {
+  await withEndpoint(["runtime:world-observe", "runtime:world-operate"], async (endpoint) => {
+    const { scope, ports, sql, call, session, otherSession } = endpoint;
     expect(
       (await call("decide", { approvalId: "http-approval", decision: "approved" }, "model-output"))
         .status,
@@ -189,23 +211,34 @@ it("authenticates human HTTP controls and records exact decisions and operator r
       ).status,
     ).toBe(403);
 
-    expect(await (await call("approval", { approvalId: "http-approval" })).json()).toMatchObject({
+    // Each answer decodes through the client contract `@clockgrove/client` publishes.
+    expect(
+      decodeEffectApprovalPreview(
+        await (await call("approval", { approvalId: "http-approval" })).json(),
+      ),
+    ).toMatchObject({
       arguments: { message: "exact" },
       approval: { state: "pending" },
     });
-    const approved = await (
-      await call("decide", {
-        approvalId: "http-approval",
-        decision: "approved",
-        principalId: "forged",
-      })
-    ).json();
+    const approved = decodeEffectApproval(
+      await (
+        await call("decide", {
+          approvalId: "http-approval",
+          decision: "approved",
+          principalId: "forged",
+        })
+      ).json(),
+    );
     expect(approved).toMatchObject({ state: "approved", decidedBy: "principal-a" });
     expect(
       await (await call("decide", { approvalId: "http-approval", decision: "approved" })).json(),
     ).toEqual(approved);
     // Canonical uncertainty is visible without any answer-model continuation or operator grant.
-    expect(await (await call("uncertain", { sessionId: session.sessionId })).json()).toEqual({
+    expect(
+      decodeUncertainEffectsAnswer(
+        await (await call("uncertain", { sessionId: session.sessionId })).json(),
+      ),
+    ).toEqual({
       uncertain: [
         {
           effectId: "uncertain",
@@ -241,15 +274,40 @@ it("authenticates human HTTP controls and records exact decisions and operator r
       "UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-operate'] WHERE tenant_id='tenant-a'",
     );
     expect(
-      await (
-        await call("resolve", {
-          effectId: "uncertain",
-          attemptId: "attempt",
-          disposition: "done",
-          resolvedBy: "model",
-        })
-      ).json(),
+      decodeEffectResolution(
+        await (
+          await call("resolve", {
+            effectId: "uncertain",
+            attemptId: "attempt",
+            disposition: "done",
+            resolvedBy: "model",
+          })
+        ).json(),
+      ),
     ).toMatchObject({ resolvedBy: "principal-a", disposition: "done" });
     expect((await sql("SELECT count(*) FROM clockgrove.effect_resolutions")).trim()).toBe("1");
+  });
+});
+
+it("lets a member without the operator grant approve their own call over HTTP", async () => {
+  await withEndpoint(["runtime:world-observe"], async ({ sql, call }) => {
+    await sql(
+      "UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe'] WHERE tenant_id='tenant-a'",
+    );
+    const decided = await call("decide", { approvalId: "http-approval", decision: "approved" });
+    expect(decided.status).toBe(200);
+    expect(await decided.json()).toMatchObject({ state: "approved", decidedBy: "principal-a" });
+    expect(
+      (
+        await sql(
+          "SELECT state||'/'||decided_by FROM clockgrove.effect_approvals WHERE approval_id='http-approval'",
+        )
+      ).trim(),
+    ).toBe("approved/principal-a");
+    // The same member is still refused an operator action.
+    expect(
+      (await call("resolve", { effectId: "uncertain", attemptId: "attempt", disposition: "done" }))
+        .status,
+    ).toBe(403);
   });
 });

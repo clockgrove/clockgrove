@@ -1,7 +1,6 @@
 packages:
   - packages/*
   - apps/runtime
-  - apps/web
 
 allowBuilds:
   esbuild: true

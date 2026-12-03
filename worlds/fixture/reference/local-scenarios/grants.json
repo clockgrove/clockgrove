@@ -1,0 +1,22 @@
+{
+  "scenarioVersion": 1,
+  "description": "The owner holds the keeper's capability policy and the keeper has used perception.list, so the grant is listed unrevoked and the owner can revoke it.",
+  "steps": [
+    {
+      "as": "owner",
+      "post": "/v1/runtime/conversations/create",
+      "body": { "version": 1, "tenantId": "${tenantId}", "worldId": "${worldId}", "timelineId": "${timelineId}", "spaceId": "${spaceId}", "actorId": "fixture.keeper" },
+      "save": { "session": "sessionId" }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/activations/configure",
+      "body": { "version": 1, "scope": "${scope}", "actorId": "fixture.keeper", "policy": { "allowModel": true, "modelBudget": 10, "revokedCapabilities": [] } }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/talk",
+      "body": { "version": 1, "tenantId": "${tenantId}", "worldId": "${worldId}", "timelineId": "${timelineId}", "spaceId": "${spaceId}", "sessionId": "${session}", "messageId": "grants-1", "text": "fixture:use perception.list {}" }
+    }
+  ]
+}

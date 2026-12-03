@@ -523,8 +523,8 @@ every level, and `encodeFlashback` writes its JSON form. It contains the scope, 
   `frame:<partitionSequence>`. With no recorded decision or resource cause of the moment's entity,
   the summary says the cause is unknown. It never infers one.
 
-The web shell's Flashback panel and picture-in-picture replay show this answer as it is ([web
-README](../../apps/web/README.md), [scene contract](../../apps/web/docs/scene.md#flashback-picture-in-picture)).
+The web shell's Flashback panel and picture-in-picture replay show this answer as it is (web
+README, scene contract).
 
 `apps/runtime/test/flashback.journey.postgres.test.ts` checks the read through the Worker route and
 PostgreSQL:

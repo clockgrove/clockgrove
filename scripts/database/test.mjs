@@ -684,45 +684,56 @@ const writeReport =
     () => false,
   ));
 if (writeReport) await mkdir(path.dirname(wave2Report), { recursive: true });
-await new Promise((resolve, reject) => {
-  const child = spawn(
-    "pnpm",
-    [
-      "exec",
-      "vitest",
-      "run",
-      "--config",
-      "apps/runtime/vitest.runtime.config.ts",
-      "apps/runtime/test/hyperdrive.postgres.test.ts",
-      "apps/runtime/test/activation-periods.postgres.test.ts",
-      "apps/runtime/test/journal-isolation.postgres.test.ts",
-      "apps/runtime/test/journal-range.postgres.test.ts",
-      "apps/runtime/test/runtime.postgres.test.ts",
-      "apps/runtime/test/world-provisioning.postgres.test.ts",
-      "apps/runtime/test/world-readiness.postgres.test.ts",
-      "apps/runtime/test/world-command.postgres.test.ts",
-      "apps/runtime/test/due-work.postgres.test.ts",
-      "apps/runtime/test/dispatch-claims.postgres.test.ts",
-      "apps/runtime/test/dispatch-delivery.postgres.test.ts",
-      "apps/runtime/test/journal-parity.postgres.test.ts",
-      "apps/runtime/test/native-parity.postgres.test.ts",
-      "apps/runtime/test/artifact-store.postgres.test.ts",
-      "apps/runtime/test/partition-snapshot.postgres.test.ts",
-      "apps/runtime/test/causal-inspector.postgres.test.ts",
-      "apps/runtime/test/mcp-installations.postgres.test.ts",
-      "apps/runtime/test/dev-world.journey.postgres.test.ts",
-      ...(writeReport
-        ? ["--reporter=default", "--reporter=json", `--outputFile.json=${wave2Report}`]
-        : []),
-    ],
-    { stdio: "inherit" },
-  );
-  child.on("error", reject);
-  child.on("exit", (code, signal) =>
-    code === 0
-      ? resolve()
-      : reject(new Error(`Hyperdrive database test exited with ${code ?? signal}`)),
-  );
-});
+// Runs the named runtime files in one vitest process, which runs them side by side.
+function runVitest(files, report) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      "pnpm",
+      [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        ...files,
+        ...(report ? ["--reporter=default", "--reporter=json", `--outputFile.json=${report}`] : []),
+      ],
+      { stdio: "inherit" },
+    );
+    child.on("error", reject);
+    child.on("exit", (code, signal) =>
+      code === 0
+        ? resolve()
+        : reject(new Error(`Hyperdrive database test exited with ${code ?? signal}`)),
+    );
+  });
+}
+
+await runVitest(
+  [
+    "apps/runtime/test/hyperdrive.postgres.test.ts",
+    "apps/runtime/test/activation-periods.postgres.test.ts",
+    "apps/runtime/test/journal-isolation.postgres.test.ts",
+    "apps/runtime/test/journal-range.postgres.test.ts",
+    "apps/runtime/test/runtime.postgres.test.ts",
+    "apps/runtime/test/world-provisioning.postgres.test.ts",
+    "apps/runtime/test/world-readiness.postgres.test.ts",
+    "apps/runtime/test/world-command.postgres.test.ts",
+    "apps/runtime/test/due-work.postgres.test.ts",
+    "apps/runtime/test/dispatch-claims.postgres.test.ts",
+    "apps/runtime/test/dispatch-delivery.postgres.test.ts",
+    "apps/runtime/test/journal-parity.postgres.test.ts",
+    "apps/runtime/test/native-parity.postgres.test.ts",
+    "apps/runtime/test/artifact-store.postgres.test.ts",
+    "apps/runtime/test/partition-snapshot.postgres.test.ts",
+    "apps/runtime/test/causal-inspector.postgres.test.ts",
+    "apps/runtime/test/mcp-installations.postgres.test.ts",
+    "apps/runtime/test/dev-world.journey.postgres.test.ts",
+  ],
+  writeReport ? wave2Report : null,
+);
+// The scenario journeys start four local worlds at once, each a process with its own cluster. They
+// run after the wave above, so they never slow its own dev:world journey past the per-file limit.
+await runVitest(["apps/runtime/test/dev-world-scenarios.journey.postgres.test.ts"], null);
 
 console.log("real PostgreSQL database tests passed");

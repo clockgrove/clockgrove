@@ -3,13 +3,11 @@
   "globalDependencies": [
     "AGENTS.md",
     ".agents/**",
-    "approvers.json",
     "assets/**",
     "biome.jsonc",
     ".claude/**",
     "db/**",
     "dependency-cruiser.config.mjs",
-    "DESIGN.md",
     ".dev.vars.example",
     "docs/protocols/conversations.openapi.json",
     "docs/protocols/realtime-projection.md",
@@ -61,11 +59,6 @@
         "GITHUB_RUN_ATTEMPT"
       ]
     },
-    "@clockgrove/assets#check": {
-      "dependsOn": ["transit"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/scene-budgets.json"],
-      "outputs": []
-    },
     "@clockgrove/domain#check": {
       "dependsOn": ["transit", "@clockgrove/application#transit", "@clockgrove/kernel#transit"],
       "outputs": []
@@ -75,7 +68,7 @@
       "outputs": []
     },
     "@clockgrove/runtime#check": {
-      "dependsOn": ["transit", "@clockgrove/assets#transit", "@clockgrove/web#transit"],
+      "dependsOn": ["transit", "@clockgrove/client#transit"],
       "outputs": []
     },
     "@clockgrove/simulator#check": {
@@ -91,15 +84,10 @@
       "dependsOn": [
         "transit",
         "@clockgrove/application#transit",
-        "@clockgrove/assets#transit",
+        "@clockgrove/client#transit",
         "@clockgrove/contracts#transit",
-        "@clockgrove/runtime#transit",
-        "@clockgrove/web#transit"
+        "@clockgrove/runtime#transit"
       ],
-      "outputs": []
-    },
-    "@clockgrove/web#check": {
-      "dependsOn": ["transit", "@clockgrove/assets#transit", "@clockgrove/runtime#transit"],
       "outputs": []
     },
     "@clockgrove/world-pack-sdk#check": {

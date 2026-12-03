@@ -58,7 +58,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const inspect = async (entry: object) => {
         const answer = await post("/v1/runtime/runs/inspect", entry, INSPECTOR);
         expect(answer.status).toBe(200);
-        // Read as the browser inspector reads it (apps/web/src/scene-api.ts).
+        // Read as a client reads it, through decodeRunWalk.
         return decodeRunWalk(answer.body);
       };
       const session = decodeConversationSession(

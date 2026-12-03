@@ -31,7 +31,7 @@ const CONTROL = {
   read: "docs/protocols/realtime-projection.md",
   dependent: "@clockgrove/kernel#test",
   dependency: "packages/contracts/src/index.ts",
-  unrelated: "apps/web/src/main.tsx",
+  unrelated: "packages/client/text/main.ts",
 };
 
 // The check's own controls (assertReadsAreFollowed): decision-shadow.journey.test.ts imports a root

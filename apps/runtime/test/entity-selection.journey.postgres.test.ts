@@ -1,5 +1,5 @@
 import { executeWorldCommand } from "@clockgrove/application";
-import { decodeEntitySelection, decodeLivingScene, decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeEntitySelection, decodeOpaqueId } from "@clockgrove/contracts";
 import { PostgreSqlWorldCommandJournal, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
 import { expect, it, vi } from "vitest";
 import {
@@ -7,8 +7,6 @@ import {
   withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
-import { Headless3DAdapter } from "../../web/test/headless-3d-adapter.js";
-import { sceneSession } from "../../web/test/scene-socket-fixture.js";
 import {
   PostgreSqlEntitySelectionReader,
   PostgreSqlLivingSceneReader,
@@ -26,7 +24,7 @@ import {
   withClient,
 } from "./world-fixture.js";
 
-it("observes canonical entity state and earned values without writes, pages recorded public actions and isolates superseded selection lifetimes", async () => {
+it("observes canonical entity state and earned values without writes and pages recorded public actions", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
     const world = await testWorld("fixture/reference");
@@ -386,204 +384,6 @@ it("observes canonical entity state and earned values without writes, pages reco
         403,
         { error: "authorization_refused" },
       ]);
-      const sceneAuth = livingHallAuthentication(provisioned);
-      const sceneWorker = new RuntimeWorker(sceneAuth.authenticator, {
-        getSpace: () => {
-          throw new Error("read only");
-        },
-        observation: reader,
-      });
-      const scene = decodeLivingScene(
-        await (
-          await sceneWorker.fetch(
-            new Request("http://local.test/v1/runtime/scene", {
-              method: "POST",
-              headers: {
-                authorization: "Bearer hall-inspect",
-                "content-type": "application/json",
-              },
-              body: JSON.stringify({ version: 1, ...auth.scope }),
-            }),
-          )
-        ).json(),
-      );
-      vi.useFakeTimers();
-      const pending: {
-        resolve: (response: Response) => void;
-        reject: (error: Error) => void;
-      }[] = [];
-      const transport = vi.fn(
-        (_url: URL, _options: RequestInit) =>
-          new Promise<Response>((resolve, reject) => {
-            pending.push({ resolve, reject });
-          }),
-      );
-      vi.stubGlobal("fetch", transport);
-      const fixture = sceneSession();
-      const { session, sockets } = fixture;
-      const companion = decodeOpaqueId("fixture.companion", "ObjectId");
-      const snack = decodeOpaqueId("fixture.snack-dish", "ObjectId");
-      try {
-        session.replace("hall-inspect", auth.scope);
-        await fixture.deliver(scene);
-        const adapter = new Headless3DAdapter();
-        const committed = session.getSnapshot().projection;
-        if (!committed) throw new Error("missing committed projection");
-        adapter.onIntent(({ objectId }) => session.select(objectId));
-        adapter.loadSnapshot(committed);
-        // The real planar observation becomes one 3D node per canonical object, at z = 0.
-        expect(
-          [...adapter.nodes.values()].map(({ objectId, presentation }) => ({
-            objectId,
-            presentation,
-          })),
-        ).toEqual(scene.entities.map(({ objectId, presentation }) => ({ objectId, presentation })));
-        expect(adapter.nodes.get(companion)).toEqual({
-          objectId: "fixture.companion",
-          group: "frame-grove@1",
-          position: [8, 22, 0],
-          presentation: { kind: "placeholder", label: "fixture.companion" },
-        });
-        adapter.pick(companion);
-        expect(session.getSelectionSnapshot()).toEqual({
-          objectId: companion,
-          status: "loading",
-          value: undefined,
-        });
-        session.select(snack);
-        pending[1]?.resolve(Response.json(recent));
-        await vi.advanceTimersByTimeAsync(0);
-        const selected = { objectId: snack, status: "ready", value: recent };
-        expect(session.getSelectionSnapshot()).toEqual(selected);
-        pending[0]?.reject(new Error("obsolete selection failure"));
-        await vi.advanceTimersByTimeAsync(0);
-        expect(session.getSelectionSnapshot()).toEqual(selected);
-        session.select(companion);
-        pending[2]?.resolve(Response.json(earned));
-        await vi.advanceTimersByTimeAsync(0);
-        expect(session.getSelectionSnapshot()).toEqual({
-          objectId: companion,
-          status: "ready",
-          value: earned,
-        });
-        session.refreshSelection();
-        session.select(snack);
-        pending[3]?.resolve(Response.json(earned));
-        await vi.advanceTimersByTimeAsync(0);
-        expect(session.getSelectionSnapshot()).toEqual({
-          objectId: snack,
-          status: "loading",
-          value: undefined,
-        });
-        pending[4]?.resolve(Response.json(recent));
-        await vi.advanceTimersByTimeAsync(0);
-        expect(session.getSelectionSnapshot()).toEqual(selected);
-        session.select(companion);
-        sockets[0]?.receive({
-          ...scene,
-          revision: (BigInt(scene.revision) + 1n).toString(),
-          entities: scene.entities.filter((entity) => entity.objectId !== companion),
-        });
-        await vi.advanceTimersByTimeAsync(0);
-        expect(session.getSelectionSnapshot()).toEqual({
-          objectId: undefined,
-          status: "none",
-          value: undefined,
-        });
-        pending[5]?.resolve(Response.json({ error: "authorization_refused" }, { status: 403 }));
-        await vi.advanceTimersByTimeAsync(0);
-        expect(session.getSnapshot().status).toBe("ready");
-        expect(session.getSelectionSnapshot()).toEqual({
-          objectId: undefined,
-          status: "none",
-          value: undefined,
-        });
-        session.select(snack);
-        const replacementScope = {
-          ...auth.scope,
-          spaceId: decodeOpaqueId("space-replacement", "SpaceId"),
-        };
-        session.replace("new-session", replacementScope);
-        pending[6]?.resolve(Response.json({ error: "authentication_refused" }, { status: 401 }));
-        await vi.advanceTimersByTimeAsync(0);
-        expect(session.getSnapshot().scope).toEqual(replacementScope);
-        expect(session.getSelectionSnapshot()).toEqual({
-          objectId: undefined,
-          status: "none",
-          value: undefined,
-        });
-        await fixture.deliver({ ...scene, ...replacementScope });
-        session.select(snack);
-        session.replace(undefined, undefined);
-        pending[7]?.resolve(Response.json(recent));
-        await vi.advanceTimersByTimeAsync(0);
-        expect(session.getSnapshot().scope).toBe(undefined);
-        expect(session.getSelectionSnapshot()).toEqual({
-          objectId: undefined,
-          status: "none",
-          value: undefined,
-        });
-        session.replace("hall-inspect", auth.scope);
-        await fixture.deliver(scene);
-        session.select(snack);
-        pending[8]?.reject(new Error("current selection failed"));
-        await vi.advanceTimersByTimeAsync(0);
-        expect(session.getSelectionSnapshot()).toEqual({
-          objectId: snack,
-          status: "unavailable",
-          value: undefined,
-        });
-        session.select(snack);
-        pending[9]?.resolve(Response.json(recent));
-        await vi.advanceTimersByTimeAsync(0);
-        session.earlierActions();
-        expect(session.getSelectionSnapshot()).toEqual({
-          objectId: snack,
-          status: "loading",
-          value: undefined,
-        });
-        const earlierCall = transport.mock.calls[10];
-        expect(earlierCall?.[0].href).toBe("http://local.test/v1/runtime/entity");
-        expect(JSON.parse(String(earlierCall?.[1].body))).toEqual({
-          version: 1,
-          ...auth.scope,
-          objectId: snack,
-          cursor: {
-            observedRevision: recent.revision,
-            beforeSequence: recent.history.beforeSequence,
-          },
-        });
-        pending[10]?.resolve(Response.json(earlier));
-        await vi.advanceTimersByTimeAsync(0);
-        expect(session.getSelectionSnapshot()).toEqual({
-          objectId: snack,
-          status: "ready",
-          value: earlier,
-        });
-        session.earlierActions();
-        expect(transport.mock.calls.length).toBe(11);
-        session.select(companion);
-        pending[11]?.resolve(Response.json(earned));
-        await vi.advanceTimersByTimeAsync(0);
-        expect(session.getSelectionSnapshot()).toEqual({
-          objectId: companion,
-          status: "ready",
-          value: earned,
-        });
-        expect(session.getSelectionSnapshot().value?.history).toEqual({
-          observedRevision: "0",
-          actions: [],
-          beforeSequence: null,
-        });
-        expect(transport.mock.calls.map(([url]) => url.pathname)).toEqual(
-          Array.from({ length: 12 }, () => "/v1/runtime/entity"),
-        );
-        adapter.destroy();
-      } finally {
-        session.replace(undefined, undefined);
-        vi.unstubAllGlobals();
-        vi.useRealTimers();
-      }
     });
   });
 }, 120_000);

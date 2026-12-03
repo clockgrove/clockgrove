@@ -3,7 +3,8 @@
 // over the protocol alone with the production Worker in workerd; apps/runtime/local/world.ts does
 // the work. When the world accepts connections it prints one JSON line on stdout, the only thing it
 // prints there, with the origin, the scene endpoint, the scope and an owner's and a player's
-// credential. SIGINT, SIGTERM and SIGHUP (a closed terminal) stop the world and remove the cluster
+// credential. With --scenario it first brings the world into one of the pack's named states
+// (apps/runtime/local/scenario.ts). SIGINT, SIGTERM and SIGHUP (a closed terminal) stop the world and remove the cluster
 // and every temporary directory; it then exits 0.
 //
 // The world runs in a child process of its own process group. Its stdout and stderr are this
@@ -14,7 +15,7 @@
 // closes the IPC channel, and the child stops the world and removes everything it made all the
 // same; only a SIGKILL of the child itself leaves its database directory behind.
 import { spawn } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -22,11 +23,14 @@ import { parseArgs } from "node:util";
 const CHILD = "CLOCKGROVE_DEV_WORLD_CHILD";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const usage = `Usage: pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>]
+                     [--scenario <name>]
 
-  --pack   a world pack directory (default: worlds/fixture/reference, the fixture world)
-  --seed   reseeds the pack's random streams; the same pack and seed start the same world
-  --port   the loopback port the world listens on (default 8787; 0 picks a free one)
-  --hours  how long the world and its credentials last (default 4)
+  --pack      a world pack directory (default: worlds/fixture/reference, the fixture world)
+  --seed      reseeds the pack's random streams; the same pack and seed start the same world
+  --port      the loopback port the world listens on (default 8787; 0 picks a free one)
+  --hours     how long the world and its credentials last (default 4)
+  --scenario  brings the world into the pack's named state (<pack>/local-scenarios/<name>.json)
+              through ordinary protocol requests before it is ready
 
 Prints one JSON line on stdout once the world accepts connections. Ctrl-C, SIGTERM or closing the
 terminal stops it and removes its database and temporary directories.
@@ -44,6 +48,7 @@ async function launch() {
         seed: { type: "string" },
         port: { type: "string" },
         hours: { type: "string" },
+        scenario: { type: "string" },
         help: { type: "boolean", short: "h" },
       },
       strict: true,
@@ -66,7 +71,30 @@ async function launch() {
         `--hours must be a number of hours above 0 and at most 596, not "${values.hours}"`,
       );
     if (values.seed === "") throw new Error("--seed must not be empty");
-    options = { pack, seed: values.seed, port, sessionMs: hours * 60 * 60_000 };
+    if (values.scenario !== undefined) {
+      const scenarios = path.join(pack, "local-scenarios");
+      if (
+        !/^[a-z0-9][a-z0-9-]*$/.test(values.scenario) ||
+        !existsSync(path.join(scenarios, `${values.scenario}.json`))
+      ) {
+        const available = existsSync(scenarios)
+          ? readdirSync(scenarios)
+              .filter((name) => name.endsWith(".json"))
+              .map((name) => name.slice(0, -".json".length))
+              .sort()
+          : [];
+        throw new Error(
+          `No scenario "${values.scenario}" in ${pack}; available: ${available.join(", ") || "none"}`,
+        );
+      }
+    }
+    options = {
+      pack,
+      seed: values.seed,
+      scenario: values.scenario,
+      port,
+      sessionMs: hours * 60 * 60_000,
+    };
   } catch (error) {
     process.stderr.write(`${error.message}\n${usage}`);
     process.exit(2);

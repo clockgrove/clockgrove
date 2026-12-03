@@ -2053,6 +2053,35 @@ Do not substitute `ARTIFACT_KEYRING`, runtime database privileges, transaction p
 per-request provider. Closing the owner disables its credential installations; after owner loss,
 refresh fails closed. Revoke the old installation and connect under a new identifier.
 
+## Local world scenarios
+
+`pnpm dev:world --scenario <name>` (issue 674) starts the local world in a state its pack names, so a client's tests reach approvals, runs, grants and conversation states through the protocol alone. A scenario is pack data, `<pack>/local-scenarios/<name>.json`, outside the pack's hashed content, so adding one never changes the pack's `contentHash`. `apps/runtime/local/scenario.ts` runs it once the Worker accepts connections and before the ready line, which then names it (`"scenario": "<name>"`); a failed step stops the world, prints the step, its status and answer on stderr and exits 1 without a ready line. The runner only sends requests any client could send: it never writes to the database. The model route is the world's own deterministic one: the local world binds no model key, so every actor answers from the scripted fixture (`scriptedConversationReply`, `apps/runtime/src/conversations.ts`), which a Talk text such as `fixture:offer <objectId> <kind>`, `fixture:stale-offer <objectId> <kind>` or `fixture:use <capability> <json>` scripts. The same pack, scenario and `--seed` give the same state; only the identifiers the runtime makes (sessions, runs, activations, timestamps) and the credentials differ.
+
+**The fixture world's scenarios** (`worlds/fixture/reference/local-scenarios/`), each with the owner's conversation with `fixture.keeper`, read with the owner credential:
+
+| Scenario | State | Read it with |
+| --- | --- | --- |
+| `runs` | A completed run for message `runs-1` with recorded steps: `context_retrieval`, `model_attempt`, a `world_command_proposal` the closed world refused `precondition_failed`, and `commit`. | `/v1/runtime/runs/search` with the `sessionId`, then `/v1/runtime/runs/inspect` with a `runId`. |
+| `grants` | The owner holds the keeper's capability policy and the keeper has used `perception.list` (message `grants-1`); the internal grant is listed unrevoked. Revoke it with a policy-only `/v1/runtime/activations/configure` whose `revokedCapabilities` names it. | `/v1/runtime/activations/inspect` (`grants`). |
+| `conversations` | A deferred activation turn (configuration `conversations-threshold`, causal root `conversations-wake-1`, `deferred`/`policy_denied`) and an offer gone stale: message `conversations-1` proposed an offer against the world before its last change (a purchase), so it was refused `revision_conflict` and the turn completed with nothing changed; the client can retry it against the current world. | `/v1/runtime/activations/inspect` (`activations`); `/v1/runtime/conversations/read` and the run's `world_command_proposal` step. |
+
+Approvals (a pending external write) and queued research need the governed research composition in the local world and come in the next part of issue 674.
+
+**A pack's own scenario.** One JSON object, `scenarioVersion` 1, a one-sentence `description` and 1 to 64 `steps`, run in order. Each step is `{ "as": "owner" | "player", "post": "/v1/runtime/<route>", "body": { … }, "save"?: { "<variable>": "<dot.path>" }, "status"?: 200, "ends"?: "receipt" | "waiting" }`: the request is sent with that principal's credential and must answer `status` (200 by default). A Talk answer (NDJSON) counts by its last frame, which must be the `receipt`; a step with `"ends": "waiting"` expects instead a turn left waiting for an approval or a tool, whose stream closes with no `receipt` or `refused` frame (the client keeps the message ID to resume it). Each step must answer within 30 s (`STEP_TIMEOUT_MS`), else it fails; a stop (Ctrl-C, SIGTERM) during the scenario ends it at once with no ready line. `save` keeps a value of the answer (for example `{ "session": "sessionId" }`) for later steps. In `body` strings, `${tenantId}`, `${worldId}`, `${timelineId}`, `${spaceId}` and saved variables are replaced, and a string that is exactly `${scope}` becomes the scope object (the activation routes take it nested). Choose fixed message, command, purchase and causal IDs so every run is the same. A file with unknown keys is refused before the world starts; an unknown variable fails its step.
+
+```json
+{
+  "scenarioVersion": 1,
+  "description": "The keeper has answered one message.",
+  "steps": [
+    { "as": "owner", "post": "/v1/runtime/conversations/create", "body": { "version": 1, "tenantId": "${tenantId}", "worldId": "${worldId}", "timelineId": "${timelineId}", "spaceId": "${spaceId}", "actorId": "fixture.keeper" }, "save": { "session": "sessionId" } },
+    { "as": "owner", "post": "/v1/runtime/talk", "body": { "version": 1, "tenantId": "${tenantId}", "worldId": "${worldId}", "timelineId": "${timelineId}", "spaceId": "${spaceId}", "sessionId": "${session}", "messageId": "hello-1", "text": "hello" } }
+  ]
+}
+```
+
+`apps/runtime/test/dev-world-scenarios.journey.postgres.test.ts` (per PR, in `test:db`) starts each fixture scenario through the command, reads its state through `@clockgrove/client`, revokes the `grants` scenario's grant, and starts `conversations` twice with one seed to compare the state.
+
 
 ## Proactive delivery configuration
 

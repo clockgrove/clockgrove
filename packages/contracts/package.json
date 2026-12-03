@@ -9,6 +9,10 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./client": {
+      "types": "./src/client.ts",
+      "import": "./src/client.ts"
+    },
     "./trusted": {
       "types": "./src/trusted.ts",
       "import": "./src/trusted.ts"

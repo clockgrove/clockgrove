@@ -48,5 +48,9 @@ are test data, not approval of artwork for a deployed external world. Normal lic
 atlas, golden and upload refusal checks still apply.
 
 See [conformance](../../../packages/simulator/docs/conformance.md),
-[asset pipeline](../../../packages/assets/docs/pipeline.md) and
+asset pipeline and
 [world presentation](../../../docs/protocols/world-presentation.md).
+
+`local-scenarios/` holds the local world's named states (`pnpm dev:world --scenario runs|grants|conversations`),
+described in the [runtime runbook](../../../docs/runbooks/runtime.md#local-world-scenarios). They are not
+part of the pack's hashed content.

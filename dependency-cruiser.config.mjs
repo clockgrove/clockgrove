@@ -78,13 +78,11 @@ export const forbidden = [
     },
   },
   {
-    name: "renderer-libraries-confined-to-web",
+    name: "no-renderer-libraries",
     severity: "error",
     comment:
-      "Runtime and shared packages never import React or renderer SDKs (Wave 4 plan §5); they belong to apps/web.",
-    from: {
-      path: "^(?:apps/runtime|packages)/|^tests/dependency-boundaries/forbidden-renderer-libraries\\.ts$",
-    },
+      "The engine is an SDK: runtime and shared packages never import React or renderer SDKs; renderers belong to downstream clients.",
+    from: { path: "^(?:apps/runtime|packages)/" },
     to: { path: "(?:^|node_modules/)(?:@types/)?(?:react|react-dom|phaser|three)(?:/|$)" },
   },
   {
@@ -175,10 +173,10 @@ export const forbidden = [
     name: "client-depends-only-on-contracts",
     severity: "error",
     comment:
-      "The scene protocol client SDK may import only itself and shared contracts: no React, renderer, state-library or web app source, so any browser or Node host can embed it.",
+      "The scene protocol client SDK may import only itself and the client-facing contracts entry (packages/contracts/src/client.ts, compiled into the published package): no React, renderer, state-library or web app source, so any browser or Node host can embed it.",
     from: { path: clientSource },
     to: {
-      pathNot: `^(?:${contractsSource.slice(1)}|${clientSource.slice(1)})`,
+      pathNot: `^(?:packages/contracts/src/client\\.ts$|${clientSource.slice(1)})`,
     },
   },
   {

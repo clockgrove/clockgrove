@@ -83,14 +83,14 @@ presentation choice for issue #184’s overview-to-close-up experience, not simu
 The same input applies to the local shell and explicitly composed renderer content.
 Viewport raster density is renderer policy: the output requests host dimensions times DPR,
 with bounded effective scale per quality tier. Camera limits remain logical zoom factors
-independent of backing resolution; the logical camera contains its original 640×400 view while expanding width or height to match viewport aspect; see the [scene tier policy](../../apps/web/docs/scene.md).
+independent of backing resolution; the logical camera contains its original 640×400 view while expanding width or height to match viewport aspect; see the scene tier policy.
 
 The shell does not interpret HTML in names or copy. Presentation data is trusted deployment
 configuration, rather than player-authored content. Static asset publication remains the
 composition root's responsibility. The asset upload stores the reviewed output by content hash with
 a directory that maps each file name the shell requests to its key
-([upload](../../packages/assets/docs/pipeline.md#upload)). The renderer verifies each atlas page's image digest
-before using it, as described in the [scene contract](../../apps/web/docs/scene.md).
+(upload). The renderer verifies each atlas page's image digest
+before using it, as described in the scene contract.
 
 ## External local session
 
@@ -154,8 +154,8 @@ including each dusk/rain quality tier, entity rails, recorded Why, recovery and 
 The world's output directory holds the PNGs, digest reports and `approved-captures.json`.
 Approval requires a person or an agent acting on the owner's explicit delegation; capture runs
 and CI never approve. Changing an image invalidates its prior digest approval. See the
-[pinned capture instructions](../../packages/simulator/docs/conformance.md#external-visual-goldens)
-and [visual review workflow](../../tests/visual/README.md) for command results and review details.
+pinned capture instructions
+and visual review workflow for command results and review details.
 
 ## External renderer composition
 
@@ -163,11 +163,11 @@ A world can compose the product renderer directly in its own page, without a run
 database or sign-in. This is renderer content **version 1**, separate from shell/presentation v1:
 worlds accept coupling to the Three.js version (currently **0.187.0**) of the exact Clockgrove commit
 they pin. Packs declare no models and Clockgrove does not load model URLs from pack data. See the
-[scene contract](../../apps/web/docs/scene.md#world-scene-content-v1) for supported materials,
+scene contract for supported materials,
 coordinates, adaptation inputs, failure categories and resource ownership.
 
 Install the pinned checkout's frozen dependencies first. Use its rendering library through
-[`renderer-content.ts`](../../apps/web/src/renderer-content.ts), including its curated context or
+`renderer-content.ts`, including its curated context or
 static `THREE`/`TSL` exports; do not install another Three copy in the world. A composition root can
 also pass `content` to the live `WorldApp` as an optional prop alongside its authentication port.
 The shell JSON, grants and renderer-neutral presentation records remain unchanged. Omitted content
@@ -175,7 +175,7 @@ preserves the existing rendering path. Optional content-light descriptors and sh
 are visual composition data owned by that separate content seam; they grant no world authority.
 The renderer validates and bounds them by quality tier, shares their illumination with content
 and ground, and owns GPU lights and shadow resources. See the
-[content lighting policy](../../apps/web/docs/scene.md#content-lights-and-shadows) for units,
+content lighting policy for units,
 limits, retirement and phone-tier behavior.
 
 The in-repository offline example runs from the pinned checkout:
@@ -186,8 +186,8 @@ CLOCKGROVE_WORLD_SHELL="$PWD/worlds/fixture/renderer/shell.json" \
   --config vite.config.ts
 ```
 
-Open the printed URL. The [fixture page](../../worlds/fixture/renderer/index.html) reads its committed
-[snapshot](../../worlds/fixture/renderer/snapshot.json), generates a looping skinned mesh and normal/depth
+Open the printed URL. The fixture page reads its committed
+snapshot, generates a looping skinned mesh and normal/depth
 mapped sprite in code, and offers time, weather, reduced-motion, quality and zoom controls. Its explicit shell
 input sets a 0.1–96 zoom range (portrait close-ups need about 74× for a 0.5 m subject) without changing the platform default. No binaries,
 credentials or canonical commands are involved. Its diagnostic capture helpers are fixture code,
@@ -306,21 +306,21 @@ on every quality tier. Rim light is presentation data with a per-tier budget, wh
 tier today. No screen-space filter applies to the set and not the cast: painterly worlds carry
 painterliness in their textures. The rule is world-agnostic and names no cast or species. The
 renderer's grounding, shadow and budget rules are in
-[Grounding and one picture](../../apps/web/docs/scene.md#grounding-and-one-picture-266).
+Grounding and one picture.
 
 Lamps belong to the same picture. The brightest of a world's content lamps (its content `lights`) is
 the key lamp, the key at dusk. At the tiers whose lamp budget holds a map, it casts shadows for cast
 and set alike; below, every contact shape, the cast's and the set's, takes the same cheap stand-in,
 a soft shadow on the floor pointing away from the lamp. No tier's budget holds the map until the
 owner's quality lab measures its frame cost at the top tier, so today every tier draws the stand-in. The rules are in
-[Lamp shadows](../../apps/web/docs/scene.md#lamp-shadows-266).
+Lamp shadows.
 
 Occlusion is part of the same picture: it is depth-true by default, so a character behind a trunk
 is hidden like anything else behind it. Only the selected (or followed) character is revealed, after
 a short dwell. World content says what may fade (canopies, roofs: `kind: "fade"`) and what never
 does (trunks, posts, walls: `kind: "solid"`) through its `occluders`, each with the plain-text label
 the text path uses ("Ada is behind the cedar."). The rules are in
-[Occlusion and reveal](../../apps/web/docs/scene.md#occlusion-and-reveal-266).
+Occlusion and reveal.
 
 ## Surface treatments (#267)
 
@@ -351,7 +351,7 @@ No budget is met by dropping a mark.
 
 The web client draws the derived look as floor-lying tint layers and, at close camera zoom, mark
 decals within the tier's budget, and lists each zone's sentence in the text path
-([web scene, surfaces](../../apps/web/docs/scene.md#surfaces-267)).
+(web scene, surfaces).
 
 The runtime projects the facts into the scene's optional `surfaces` field
 ([realtime projection](realtime-projection.md)), the same way for the live scene and a flashback
@@ -379,7 +379,7 @@ and garden bed in `presentation.json` and `runtime.json`.
 
 A world's audio is presentation data, like its art: a looped soundtrack and character sounds tied to
 what its actors do. Each clip is an audio asset manifest validated by the asset pipeline
-([audio](../../packages/assets/docs/pipeline.md#audio)), which ships only Ogg Opus and AAC-LC
+(audio), which ships only Ogg Opus and AAC-LC
 renditions. The pack's presentation binds them through its optional `audio` field
 ([pack presentation](shared-contracts.md#asset-manifests-and-pack-presentation)): a `soundtrack` and
 pack-declared actor `events`, each fired by the actor's committed state rather than by its art:
@@ -402,7 +402,7 @@ and its activity (`action`, and `atTarget` once it stands at the action's target
 resolves the installed pack's binding against those facts into the soundtrack and one cue per actor
 and event whose trigger holds, carrying the simulated moment it began and, for a repeating `move`
 event, its interval and end ([presentation records](#presentation-records)). The browser
-([web scene, world audio](../../apps/web/docs/scene.md#world-audio-474)) plays every cue moment that
+(web scene, world audio) plays every cue moment that
 falls between two committed projections it applied, so a replay of the same projections plays the
 same sounds at the same simulated moments, whatever patches carried them. A world whose reviewed
 output has no `audio.json` plays nothing and shows no mute control. The text path is unchanged.
@@ -482,4 +482,4 @@ Content shares the scene's continuous ambient and directional lights through its
 without a per-world renderer branch. It also shares the scene's real depth (#266): `place` anchors
 content at the floor's real world-space depth and scales its local axes 12.5 on all three, so a
 pinned world whose models were authored against the earlier 0.01 local depth scale rechecks them
-on updating its pin ([scene: real depth](../../apps/web/docs/scene.md#isometric-rules-92)). Its `update` frame retains the existing time/weather fields.
+on updating its pin (scene: real depth). Its `update` frame retains the existing time/weather fields.

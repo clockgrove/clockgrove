@@ -725,7 +725,7 @@ Ports exist because they protect domain semantics or testing, not to imply suppo
 | Human auth | Better Auth reference adapter; optional Clerk adapter |
 | Agent runtime | Cloudflare `agents` 0.20.0+ baseline, exact version pinned |
 | Models | Vercel `ai` plus `ai-gateway-provider` |
-| Rendering | React and Three.js WebGPURenderer; see the accepted [renderer ADR](adr/clockgrove-adr-renderer-bake-off.md) |
+| Rendering | React and Three.js WebGPURenderer; see the accepted renderer ADR |
 | Web state | React Router, TanStack Query and Zustand |
 | Testing | Vitest, fast-check, Cloudflare test pool, Playwright and k6 |
 | Infrastructure | OpenTofu, Wrangler and GitHub Actions |
@@ -2797,7 +2797,7 @@ interface WorldSceneAdapter {
 }
 ```
 
-The renderer never imports runtime, persistence or cognition code. Three.js WebGPURenderer replaces the initial Phaser implementation under the accepted [renderer ADR](adr/clockgrove-adr-renderer-bake-off.md). Future VR or other full-3D adapters consume the same semantic projection and submit the same typed intents.
+The renderer never imports runtime, persistence or cognition code. Three.js WebGPURenderer replaces the initial Phaser implementation under the accepted renderer ADR. Future VR or other full-3D adapters consume the same semantic projection and submit the same typed intents.
 
 ### 20.2 Information architecture and visible loop
 
@@ -2849,7 +2849,7 @@ Snapshot/asset compatibility is pinned by world-pack installation and asset-mani
 - navigation anchors/polygons shared as presentation metadata;
 - no free rotation or general 3D physics.
 
-Three.js is pinned through the lockfile and uses `WebGPURenderer` (`three/webgpu`), selecting WebGPU where available and automatically falling back to WebGL2. Materials and post-processing use TSL (`three/tsl`) and node materials; raw GLSL `ShaderMaterial` and `onBeforeCompile` patches are excluded so both backends share the shader graph. Lit quads live in an orthographic 3D scene, preserving the fixed 2:1 view while keeping materials, lights and geometry ready for 3D. Materials and dynamic lights come only from the presentation contract and committed projection; existing bindings use flat albedo until the material model (issue 66) lands. Quality tiers bound local effects; reduced motion freezes animation. Bloom and grading preserve warm source color, with per-tier golden comparison through qualify-wave4. The [scene contract](../apps/web/docs/scene.md) records policy and budgets. CI checks WebGPU and forced WebGL2 under SwiftShader and records the backend and adapter with each check. Real-GPU WebGPU, ANGLE D3D11 and ANGLE GL over D3D12 validation, plus product GPU-complete timing on the owner's box, remain explicit maintainer steps; software rendering supplies correctness evidence only.
+Three.js is pinned through the lockfile and uses `WebGPURenderer` (`three/webgpu`), selecting WebGPU where available and automatically falling back to WebGL2. Materials and post-processing use TSL (`three/tsl`) and node materials; raw GLSL `ShaderMaterial` and `onBeforeCompile` patches are excluded so both backends share the shader graph. Lit quads live in an orthographic 3D scene, preserving the fixed 2:1 view while keeping materials, lights and geometry ready for 3D. Materials and dynamic lights come only from the presentation contract and committed projection; existing bindings use flat albedo until the material model (issue 66) lands. Quality tiers bound local effects; reduced motion freezes animation. Bloom and grading preserve warm source color, with per-tier golden comparison through qualify-wave4. The scene contract records policy and budgets. CI checks WebGPU and forced WebGL2 under SwiftShader and records the backend and adapter with each check. Real-GPU WebGPU, ANGLE D3D11 and ANGLE GL over D3D12 validation, plus product GPU-complete timing on the owner's box, remain explicit maintainer steps; software rendering supplies correctness evidence only.
 
 #### Observer navigation
 
@@ -3795,7 +3795,7 @@ Amended (2026-10-19): the cross-space transfer protocol with two fixture spaces 
 Deliver:
 
 - React shell and provider-neutral authentication UI;
-- Three.js lit isometric scene and typed adapter, under the accepted [renderer ADR](adr/clockgrove-adr-renderer-bake-off.md);
+- Three.js lit isometric scene and typed adapter, under the accepted renderer ADR;
 - scene WebSocket upgrade through SpaceDO;
 - authorized snapshot, patch and transient lanes;
 - interest/audience resolution;

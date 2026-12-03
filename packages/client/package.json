@@ -1,8 +1,26 @@
 {
   "name": "@clockgrove/client",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Connect to a Clockgrove world: the scene feed, commands, conversations and the owner APIs, with their protocol types and decoders.",
+  "keywords": [
+    "clockgrove",
+    "sdk",
+    "websocket",
+    "simulation"
+  ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/clockgrove/clockgrove.git",
+    "directory": "packages/client"
+  },
+  "homepage": "https://github.com/clockgrove/clockgrove/tree/main/packages/client#readme",
+  "bugs": {
+    "url": "https://github.com/clockgrove/clockgrove/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "exports": {
     ".": {
@@ -12,12 +30,14 @@
   },
   "scripts": {
     "check": "tsc --noEmit --project tsconfig.json",
-    "test": "vitest run --config vitest.config.ts"
-  },
-  "dependencies": {
-    "@clockgrove/contracts": "workspace:*"
+    "test": "vitest run --config vitest.config.ts",
+    "release:pack": "node release/pack.mjs",
+    "release:verify": "node release/verify.mjs",
+    "release:check": "node release/check.mjs",
+    "prepublishOnly": "node release/check.mjs --refuse-source-publish"
   },
   "devDependencies": {
+    "@clockgrove/contracts": "workspace:*",
     "vitest": "5.1.2"
   }
 }

@@ -19,3 +19,4 @@ __pycache__/
 !/.dev.vars.example
 /.qualification/
 .wrangler/
+/packages/client/.release/

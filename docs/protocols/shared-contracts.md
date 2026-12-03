@@ -12,6 +12,10 @@
 
 All Clockgrove IDs are opaque branded strings. Callers may compare or transport them but must not infer scope or provider placement from their bytes. Externally initiated IDs are UUIDv7 and are validated with `decodeExternallyInitiatedId`. IDs created within deterministic execution come from an injected `DeterministicIdSource` whose declared seed is the command ID, event index, and named random stream. The contracts package defines that seam and does not choose randomness, read a clock, or generate an ID itself. A rule firing ID has the form `rule-firing:` and a lowercase SHA-256 hex digest, derived by the kernel's `ruleFiringId`; `decodeRuleFiringId` checks that form, while the event-envelope decoders still accept any opaque `ruleFiringId`.
 
+### The client entry
+
+`@clockgrove/contracts/client` (`src/client.ts`) is the client-facing part of this vocabulary: the browser and owner HTTP API, the scene protocol and its interactions, surfaces, arrival and connection, conversations, channels, turn fibers, deliveries, offers, flashback, runs and the run walk, usage, world modes, IDs, spatial units and the decoding vocabulary (`ContractDecodeError` and the field decoders the root also exports). `@clockgrove/client` imports only this entry and its published package carries it compiled in, together with each module it imports, so nothing else in this package may be imported from it: the journal envelope and records, execution context, cognition, cognitive events, changesets, graph, ingestion, the trusted context and the asset manifests stay private. `COMMAND_RECEIPT_STATUSES` and `CommandReceiptStatus` live in `browser-protocol.ts` for that reason; the journal records import them. Dependency-cruiser keeps the client on this entry, and `packages/client/release/verify.mjs` refuses a tarball that holds an engine contract.
+
 ## Spatial units
 
 `SPATIAL_UNITS` (`packages/contracts/src/spatial-units.ts`) lists the units the engine knows with metres per unit: `metre`, `meter`, `centimetre`, `centimeter`, `millimetre`, `millimeter`. `metresPerUnit(name)` returns undefined for any other name. The browser frame decoder, domain frame validation and so pack decoding refuse an unknown unit name; the web adapter reads metres from this table.
@@ -230,7 +234,7 @@ state, never journaled. The web client derives the cues from the feed's movement
 and plays them ([world audio](world-presentation.md#world-audio-474)). The web client validates the
 presentation when it loads a world and refuses a malformed one naming the field
 ([presentation records](world-presentation.md#presentation-records)); the asset pipeline
-([pipeline](../../packages/assets/docs/pipeline.md)) builds, renders and uploads through it. Pack
+(pipeline) builds, renders and uploads through it. Pack
 conformance does not read it.
 
 ### 3D model assets
@@ -292,7 +296,7 @@ path has one `sha256` wherever it is declared, and no side image is the model it
 `modelSideImages(output)` lists every declared image with its field path (`groom.winter`,
 `tiers.low.textures.baseColor`) and tier. The `.glb` refers to each image by a `uri` relative to
 its own directory; validation is described in the asset pipeline's
-[glTF models](../../packages/assets/docs/pipeline.md#gltf-models) section.
+glTF models section.
 
 ### Audio assets
 
@@ -336,7 +340,7 @@ names its code, `<assetId>/audio` and the manifest field:
 | `AUDIO_BINDING_UNKNOWN` | A presentation's audio binding names no deployable sound or variant set |
 
 Loudness is checked as declared; the pipeline does not re-measure it. The pipeline's use of these is
-described in its [audio](../../packages/assets/docs/pipeline.md#audio) section.
+described in its audio section.
 
 ### World asset style profile
 
@@ -372,7 +376,7 @@ world's mandatory values. These are per-frame limits; a source strip is
 and continues one whose rows pass 2048 px onto further pages, each frame keeping its own rectangle
 and page, so every strip within these limits and the 32-frame manifest limit builds. It uses a 1024 px baseline shelf width, widening a logical group for larger
 strips and splitting it into pages no taller than 2048 px; see the
-[packing contract](../../packages/assets/docs/pipeline.md#packing). The fixture profile declares
+packing contract. The fixture profile declares
 256 by 256 for every role (the issue 813 pixel-art decision), binary
 alpha, transparent-pixel edges and its existing exact two-colour palette. All 36 fixture
 manifests currently declare that same palette.
@@ -384,7 +388,7 @@ malformed ones with `STYLE_PROFILE_INVALID`; rule failures use `STYLE_ALPHA`, `S
 `STYLE_EDGE` and `STYLE_SIZE`. Manifest version 3 admits frames up to the 2048 px platform
 envelope; the fixture's pixel-art profile supplies its 256 px limits. Bounded multi-atlas packing
 is implemented. Worlds outside this repository run the same checks through the
-[external-world commands](../../packages/assets/docs/pipeline.md#external-world-commands).
+external-world commands.
 
 
 ### Lit material source declarations

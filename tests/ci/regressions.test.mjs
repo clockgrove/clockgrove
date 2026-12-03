@@ -17,7 +17,6 @@ import {
 } from "../../scripts/check-scene-spec.mjs";
 import {
   collectEvidence,
-  commandLimitsMs,
   fileInventory,
   readPassingReceipt,
   recordCommand,
@@ -34,7 +33,6 @@ import {
   hostWallTimeBound,
 } from "../../scripts/ci/qualify-wave3-load-curves.mjs";
 import { checkContractDrift, generateContractInventory } from "../../scripts/contract-drift.mjs";
-import { journeyPaths, journeyReasons } from "../../scripts/journey-scope.mjs";
 import { checkLicense, componentLicenses, openAdvisories } from "../../scripts/supply-chain.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -302,13 +300,6 @@ it("Quality measures a pull request against the main its merge commit was built 
       `CONTRACT_BASE_COMMIT=${main}\nCONTRACT_BASE_COMMIT=before\n`.repeat(2),
     );
   }));
-// #381: the browser journeys outgrew 30 minutes; their limit and kill grace stay inside Quality's job.
-it("the browser journey's command limit exceeds the default and fits Quality's job", async () => {
-  const workflow = await readFile(path.join(root, ".github/workflows/quality.yml"), "utf8");
-  const jobMinutes = Number(/timeout-minutes: (\d+)/u.exec(workflow)[1]);
-  expect(commandLimitsMs.browser).toBeGreaterThan(30 * 60_000);
-  expect(commandLimitsMs.browser + 30_000 + 2 * 60_000).toBeLessThan(jobMinutes * 60_000);
-});
 // A command that ignores SIGTERM and never exits: the deadline still settles it (recordCommand
 // returns only once the process is gone) and its receipt says unknown, never passed. That a whole
 // descendant tree is killed after the grace is proven by tests/infra/configuration.test.ts,
@@ -380,9 +371,10 @@ it("vulnerability scan accepts an advisory only for its exact version, GHSA id a
 });
 // #367: a legacy list names every licence the package is under, so each must be allowed.
 it("license check reads npm's legacy licenses array and verified records for the exact version only", () => {
+  const verified = new Map([["verified@0.4.0", { license: "Apache-2.0", evidence: "x" }]]);
   const verdict = (key, metadata) => {
     try {
-      checkLicense(componentLicenses(key, metadata)[0]?.expression, key);
+      checkLicense(componentLicenses(key, metadata, verified)[0]?.expression, key);
       return "allowed";
     } catch (error) {
       return error.message.endsWith("missing dependency license") ? "missing" : "refused";
@@ -400,9 +392,9 @@ it("license check reads npm's legacy licenses array and verified records for the
     verdict("operator@1.0.0", legacy("MIT", "OR")),
     verdict("untyped@1.0.0", { licenses: [{ url: "x" }] }),
     verdict("object@1.0.0", { licenses: { type: "MIT" } }),
-    verdict("@google/design.md@0.4.0", {}),
-    verdict("@google/design.md@0.4.1", {}),
-    verdict("@google/design.md@0.4.0", { license: "GPL-2.0" }),
+    verdict("verified@0.4.0", {}),
+    verdict("verified@0.4.1", {}),
+    verdict("verified@0.4.0", { license: "GPL-2.0" }),
   ]).toEqual([
     "allowed",
     "refused",
@@ -453,34 +445,8 @@ it(
   30_000,
 );
 
-// #367: the browser journey ran only for apps/ changes, and a fixed load-curve bound failed a
-// slower runner that finished every point.
-it("journey scope follows what the journey tests and apps load; the load-curve bound scales with the host", () => {
-  const scope = journeyReasons(
-    [
-      "packages/contracts/src/scene.ts",
-      "apps/web/src/x.ts",
-      // Loaded by an app since #648: the web client validates a world's presentation with the asset
-      // package's reader, so the package is in scope. Loaded by the journey tests, not by an app: the
-      // schema baseline and database helpers the native harness applies. Since #619 no journey spawns
-      // the dev-world launcher.
-      "packages/assets/src/cli.ts",
-      "db/schema/99_x.sql",
-      "scripts/database/lib.mjs",
-      "scripts/dev-world.mjs",
-      "docs/x.md",
-      "scripts/ci/evidence.mjs",
-      "tests/ci/regressions.test.mjs",
-    ],
-    journeyPaths(root),
-  );
-  expect(scope.map((reason) => reason.file)).toEqual([
-    "packages/contracts/src/scene.ts",
-    "apps/web/src/x.ts",
-    "packages/assets/src/cli.ts",
-    "db/schema/99_x.sql",
-    "scripts/database/lib.mjs",
-  ]);
+// #367: a fixed load-curve bound failed a slower runner that finished every point.
+it("the load-curve bound scales with the host", () => {
   expect(
     [CALIBRATION_REFERENCE_MS / 2, CALIBRATION_REFERENCE_MS * 2].map(hostWallTimeBound),
   ).toEqual([600_000, 1_200_000]);

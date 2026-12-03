@@ -1,4 +1,4 @@
-import { decodeBrowserScope, type ObjectId } from "@clockgrove/contracts";
+import { decodeBrowserScope, type ObjectId } from "@clockgrove/contracts/client";
 import {
   type ProjectionSocket,
   type Refused,

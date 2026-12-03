@@ -9,7 +9,6 @@ import {
 import {
   ContractDecodeError,
   decodeEntitySelection,
-  decodeEntitySelectionRequest,
   decodeLivingScene,
   decodeOpaqueId,
   decodePrivacyCeiling,
@@ -22,7 +21,6 @@ import {
   withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
-import { sceneSession, selectionOf } from "../../web/test/scene-socket-fixture.js";
 import { PostgreSqlCausalInspector, publicRecordedWhy } from "../src/inspector.js";
 import {
   PostgreSqlEntitySelectionReader,
@@ -42,7 +40,7 @@ import {
   withClient,
 } from "./world-fixture.js";
 
-it("reads original routine receipts through the audited inspector, never mutates canonical state and isolates every superseded Why lifetime", async () => {
+it("reads original routine receipts through the audited inspector and never mutates canonical state", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
     const world = await testWorld("fixture/reference");
@@ -310,9 +308,6 @@ it("reads original routine receipts through the audited inspector, never mutates
       const entity = decodeEntitySelection(
         await (await worker.fetch(request("entity", { objectId: "fixture.companion" }))).json(),
       );
-      const otherEntity = decodeEntitySelection(
-        await (await worker.fetch(request("entity", { objectId: "fixture.keeper" }))).json(),
-      );
       const historyCommands = new Set<string>(
         entity.history.actions.map((action) => action.commandId),
       );
@@ -341,129 +336,6 @@ it("reads original routine receipts through the audited inspector, never mutates
         entity.derived.canonical,
       ]).toEqual(["8812800000", "8812800000", false]);
       expect(await truth(canonical)).toBe(after);
-      // Open the retained receipts across history pages; obsolete transports ignore cancellation.
-      vi.useFakeTimers();
-      try {
-        for (const transition of [
-          "action",
-          "entity",
-          "scope",
-          "reconnect",
-          "sign-out",
-          "denied",
-          "socket-denied",
-        ] as const) {
-          for (const completion of ["result", "error", "denial"] as const) {
-            const pending: {
-              resolve: (response: Response) => void;
-              reject: (error: Error) => void;
-              signal: AbortSignal | null | undefined;
-            }[] = [];
-            vi.stubGlobal(
-              "fetch",
-              vi.fn((url: URL, options: RequestInit) => {
-                if (url.pathname.endsWith("/entity"))
-                  return Promise.resolve(
-                    Response.json(
-                      decodeEntitySelectionRequest(JSON.parse(String(options.body))).objectId ===
-                        entity.objectId
-                        ? entity
-                        : otherEntity,
-                    ),
-                  );
-                return new Promise<Response>((resolve, reject) => {
-                  pending.push({ resolve, reject, signal: options.signal });
-                });
-              }),
-            );
-            const fixture = sceneSession();
-            const { session, sockets } = fixture;
-            try {
-              session.replace("hall-inspect", auth.scope);
-              await fixture.deliver(scene);
-              session.select(entity.objectId);
-              await vi.advanceTimersByTimeAsync(0);
-              session.explainReceipt(command.commandId);
-              expect(session.getWhySnapshot()).toEqual({
-                commandId: command.commandId,
-                status: "loading",
-                value: undefined,
-              });
-              const obsolete = sockets[0];
-              if (transition === "reconnect") {
-                obsolete?.socket.onerror?.();
-                session.replace("replacement", auth.scope);
-                await fixture.deliver(scene);
-                session.select(entity.objectId);
-                await vi.advanceTimersByTimeAsync(0);
-                session.explainReceipt(newerCommand.commandId);
-                pending[1]?.resolve(Response.json(newer));
-              } else if (transition === "socket-denied") {
-                sockets[0]?.deny();
-              } else if (transition === "action" || transition === "denied") {
-                session.explainReceipt(newerCommand.commandId);
-                pending[1]?.resolve(
-                  transition === "denied"
-                    ? Response.json({ error: "authorization_refused" }, { status: 403 })
-                    : Response.json(newer),
-                );
-              } else if (transition === "entity")
-                session.select(decodeOpaqueId("fixture.keeper", "ObjectId"));
-              else if (transition === "scope")
-                session.replace("replacement", {
-                  ...auth.scope,
-                  spaceId: decodeOpaqueId("replacement-space", "SpaceId"),
-                });
-              else session.replace(undefined, undefined);
-              await vi.advanceTimersByTimeAsync(0);
-              expect(pending[0]?.signal?.aborted).toBe(true);
-              const expectedWhy =
-                transition === "action" || transition === "reconnect"
-                  ? { commandId: newerCommand.commandId, status: "ready", value: newer }
-                  : { commandId: undefined, status: "none", value: undefined };
-              const expectedScope =
-                transition === "sign-out" ||
-                transition === "denied" ||
-                transition === "socket-denied"
-                  ? undefined
-                  : transition === "scope"
-                    ? { ...auth.scope, spaceId: decodeOpaqueId("replacement-space", "SpaceId") }
-                    : auth.scope;
-              if (completion === "result") pending[0]?.resolve(Response.json(why));
-              else if (completion === "error")
-                pending[0]?.reject(new Error("obsolete private sentinel"));
-              else
-                pending[0]?.resolve(
-                  Response.json({ error: "authentication_refused" }, { status: 401 }),
-                );
-              await vi.advanceTimersByTimeAsync(0);
-              if (transition === "reconnect") {
-                obsolete?.receive({ ...scene, revision: "999999" });
-                obsolete?.deny();
-                obsolete?.socket.onerror?.();
-                obsolete?.socket.onclose?.();
-                await vi.advanceTimersByTimeAsync(0);
-                expect(session.getSelectionSnapshot()).toEqual(selectionOf(entity));
-                expect(session.getSnapshot().scene).toEqual(scene);
-                expect(sockets.map(({ close }) => close.mock.calls.length)).toEqual([1, 0]);
-              }
-              if (transition === "denied" || transition === "socket-denied") {
-                expect(session.getSnapshot().scene).toBe(undefined);
-                expect(session.getSnapshot().status).toBe("Authorization lost");
-                expect(session.getSelectionSnapshot()).toEqual(selectionOf());
-                expect(sockets[0]?.close.mock.calls.length).toBe(1);
-              }
-              expect(session.getWhySnapshot()).toEqual(expectedWhy);
-              expect(session.getSnapshot().scope).toEqual(expectedScope);
-            } finally {
-              session.replace(undefined, undefined);
-            }
-          }
-        }
-      } finally {
-        vi.unstubAllGlobals();
-        vi.useRealTimers();
-      }
       auth.revoke();
       const denied = await worker.fetch(request("why", { commandId: command.commandId }));
       expect([denied.status, await denied.json()]).toEqual([

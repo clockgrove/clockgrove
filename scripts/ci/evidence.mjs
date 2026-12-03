@@ -9,7 +9,6 @@ import { assertNoSecretValues, maskSecretValues } from "../check-secrets.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import {
   assertPassingReceiptFacts,
-  browserCommand,
   canonicalCommands,
   commandRoles,
   localRecoveryCommand,
@@ -245,7 +244,6 @@ export async function validateEvidence(manifest) {
     }
   }
   for (const [name, command, evidence] of [
-    ["browser", browserCommand, "browser.result.json"],
     ["recovery", localRecoveryCommand, "local-recovery.json"],
   ]) {
     const summary = manifest[name];
@@ -352,7 +350,6 @@ export async function collectEvidence(directory, execution, buildDirectory) {
   const namedResults = new Map();
   const expectedCommands = new Map([
     ...canonicalCommands,
-    ["browser", browserCommand],
     ["local-recovery", localRecoveryCommand],
     ["native-recovery", nativeRecoveryCommand],
     ["build", ["node", "scripts/ci/build.mjs", buildDirectory ?? path.join(directory, "build")]],
@@ -411,10 +408,6 @@ export async function collectEvidence(directory, execution, buildDirectory) {
       policies: null,
     },
     commands: results,
-    browser: {
-      status: observed("browser")?.status ?? "missing",
-      evidence: observed("browser") ? ["browser.result.json"] : [],
-    },
     tests: canonicalResults(commandRoles.tests),
     fixtureHashes: await fileInventory(path.join(root, "packages/contracts/test/fixtures")),
     stateHashes: [],
@@ -450,11 +443,7 @@ export async function collectEvidence(directory, execution, buildDirectory) {
   for (const name of (await readdir(directory, { withFileTypes: true }))
     .filter((entry) => entry.isFile())
     .map((entry) => entry.name)
-    .filter(
-      (name) =>
-        (!name.endsWith(".result.json") || name === "browser.result.json") &&
-        name !== "evidence-manifest.json",
-    )
+    .filter((name) => !name.endsWith(".result.json") && name !== "evidence-manifest.json")
     .sort()) {
     assert(
       /^[a-z0-9-]+\.log$/u.test(name) ||
@@ -463,8 +452,6 @@ export async function collectEvidence(directory, execution, buildDirectory) {
           "local-recovery.json",
           "native-recovery.json",
           "reproduction.json",
-          "browser.json",
-          "browser.result.json",
           "sbom.json",
           "licenses.json",
           "vulnerabilities.json",
@@ -513,9 +500,8 @@ export async function collectEvidence(directory, execution, buildDirectory) {
       assert(
         Array.isArray(proof.inventory) &&
           proof.inventory.length &&
-          proof.inventory.some((file) => file.path.startsWith("worker/")) &&
-          proof.inventory.some((file) => file.path.startsWith("web/")),
-        "complete reproduction Worker/web inventory required",
+          proof.inventory.some((file) => file.path.startsWith("worker/")),
+        "complete reproduction Worker inventory required",
       );
       assert.deepEqual(
         proof.inventory,
@@ -628,11 +614,6 @@ export async function collectEvidence(directory, execution, buildDirectory) {
   );
   return manifest;
 }
-// Wall-clock limits by command name; every other command gets 30 minutes. The browser journeys run
-// one file at a time and outgrew 30 minutes once #356's tier proof and #381's drawn-high bake-off
-// step down joined them. 40 minutes plus the kill grace still leaves the upload inside Quality's
-// 45-minute job.
-export const commandLimitsMs = Object.freeze({ browser: 40 * 60_000 });
 export async function recordCommand(directory, name, command, options = {}) {
   assert(/^[a-z0-9-]+$/u.test(name), "invalid CI evidence name");
   await mkdir(directory, { recursive: true });
@@ -654,7 +635,7 @@ export async function recordCommand(directory, name, command, options = {}) {
   const start = new Date().toISOString();
   const result = await ownedSubprocess(command[0], command.slice(1), {
     cwd: root,
-    timeoutMs: options.timeoutMs ?? commandLimitsMs[name] ?? 30 * 60_000,
+    timeoutMs: options.timeoutMs ?? 30 * 60_000,
     killGraceMs: options.killGraceMs ?? 30_000,
     maxBuffer: 128 * 1024 * 1024,
     env: { ...process.env, CI_EVIDENCE_DIR: directory },

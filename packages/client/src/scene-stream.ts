@@ -11,7 +11,7 @@ import {
   type SceneCompatibilityCode,
   SceneCompatibilityError,
   type SceneProjection,
-} from "@clockgrove/contracts";
+} from "@clockgrove/contracts/client";
 import {
   initialConvergence,
   type ProjectionReduction,
