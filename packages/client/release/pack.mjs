@@ -84,9 +84,13 @@ async function pack(work) {
     }),
   );
   // The repository's own compiler, the one `pnpm check` runs.
-  execFileSync(join(root, "node_modules", ".bin", "tsc"), ["--project", join(work, "stage", "tsconfig.json")], {
-    stdio: "inherit",
-  });
+  execFileSync(
+    join(root, "node_modules", ".bin", "tsc"),
+    ["--project", join(work, "stage", "tsconfig.json")],
+    {
+      stdio: "inherit",
+    },
+  );
   await refuseBareImports(join(target, "dist"));
 
   const manifest = Object.fromEntries(
@@ -143,6 +147,8 @@ async function refuseBareImports(directory) {
     const file = join(entry.parentPath, entry.name);
     for (const specifier of importSpecifiers(await readFile(file, "utf8")))
       if (!specifier.startsWith("./") && !specifier.startsWith("../"))
-        throw new Error(`${relative(directory, file)} imports "${specifier}"; only relative imports are packed`);
+        throw new Error(
+          `${relative(directory, file)} imports "${specifier}"; only relative imports are packed`,
+        );
   }
 }

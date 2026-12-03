@@ -52,7 +52,12 @@ export type ConsoleTypes = [
   UsagePage,
   WorldDirectory,
 ];
-const consoleValues = [ContractDecodeError, decodeBrowserScope, decodeEntitySelection, decodeRunWalk];
+const consoleValues = [
+  ContractDecodeError,
+  decodeBrowserScope,
+  decodeEntitySelection,
+  decodeRunWalk,
+];
 
 function expectEqual(label: string, actual: unknown, expected: unknown): void {
   const [a, e] = [JSON.stringify(actual), JSON.stringify(expected)];

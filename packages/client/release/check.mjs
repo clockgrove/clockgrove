@@ -40,7 +40,9 @@ if (manifest.private !== undefined) refusals.push("the tarball's manifest sets p
 for (const directory of await workspacePackages()) {
   const workspace = JSON.parse(await readFile(join(root, directory, "package.json"), "utf8"));
   if (workspace.name !== PACKAGE_NAME && workspace.private !== true)
-    refusals.push(`${workspace.name} (${directory}) is not private; only ${PACKAGE_NAME} is public`);
+    refusals.push(
+      `${workspace.name} (${directory}) is not private; only ${PACKAGE_NAME} is public`,
+    );
 }
 
 const registry = (process.env.CLOCKGROVE_NPM_REGISTRY ?? "https://registry.npmjs.org").replace(
@@ -55,7 +57,9 @@ if (response.status === 200) {
   if (Object.hasOwn(versions, manifest.version))
     refusals.push(`${manifest.name}@${manifest.version} is already on ${registry}`);
 } else if (response.status !== 404) {
-  refusals.push(`${registry} answered ${response.status} for ${manifest.name}; cannot tell whether ${manifest.version} is published`);
+  refusals.push(
+    `${registry} answered ${response.status} for ${manifest.name}; cannot tell whether ${manifest.version} is published`,
+  );
 }
 
 if (refusals.length > 0) {

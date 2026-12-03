@@ -1,4 +1,4 @@
-import * as scene from "@clockgrove/contracts";
+import * as scene from "@clockgrove/contracts/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { SceneProjectionClient } from "../src/scene-stream.js";
 import {

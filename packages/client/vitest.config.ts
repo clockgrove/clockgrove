@@ -1,6 +1,7 @@
 import { defineConfig } from "vitest/config";
 
-const contracts = (entry: string) => new URL(`../contracts/src/${entry}.ts`, import.meta.url).pathname;
+const contracts = (entry: string) =>
+  new URL(`../contracts/src/${entry}.ts`, import.meta.url).pathname;
 
 export default defineConfig({
   resolve: {

@@ -1,4 +1,8 @@
-import { type BrowserScope, SCENE_CREDENTIAL_PREFIX, SCENE_PROTOCOL } from "@clockgrove/contracts/client";
+import {
+  type BrowserScope,
+  SCENE_CREDENTIAL_PREFIX,
+  SCENE_PROTOCOL,
+} from "@clockgrove/contracts/client";
 import type { ProjectionSocket } from "./scene-stream.js";
 /** Platform WebSocket transport adapter; protocol client and fakes remain renderer/environment neutral. */
 export function webSocketTransport(url: URL, protocols?: string[]): ProjectionSocket {

@@ -1,5 +1,5 @@
-import { COMMAND_RECEIPT_STATUSES, type CommandReceiptStatus } from "./browser-protocol.js";
 import { type ActorAddress, type ActorTargetBinding, decodeActorAddress } from "./actor-address.js";
+import { COMMAND_RECEIPT_STATUSES, type CommandReceiptStatus } from "./browser-protocol.js";
 import { uniqueIds } from "./execution-context.js";
 import type {
   ActionId,

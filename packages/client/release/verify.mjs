@@ -56,7 +56,10 @@ async function verify() {
   for (const file of fixed) if (!files.includes(file)) fail(`${file} is missing`);
   for (const file of ["package/dist/index.js", "package/dist/index.d.ts"])
     if (!files.includes(file)) fail(`${file} is missing`);
-  const engine = new RegExp(`^package/dist/protocol/(?:${ENGINE_CONTRACTS.join("|")})(?:/|\\.)`, "u");
+  const engine = new RegExp(
+    `^package/dist/protocol/(?:${ENGINE_CONTRACTS.join("|")})(?:/|\\.)`,
+    "u",
+  );
   const leaks = [root, tmpdir(), "workspace:", "packages/contracts", "packages/client"];
   for (const file of files) {
     if (fixed.includes(file)) continue;
