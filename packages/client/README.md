@@ -95,6 +95,14 @@ world.kill("SIGTERM"); // wait for its exit (code 0) before starting the next wo
 
 An owner tool installs remote MCP servers on that world with the owner credential through `POST {origin}/v1/runtime/mcp/<action>` (`list`, `connect`, `connect-static`, `oauth-begin`, `oauth-callback`, `review`, `bind`, `refresh`, `revoke`), each body the `scope`, a fresh `commandId` and the action's fields, as `apps/runtime/test/dev-world.journey.postgres.test.ts` does. The request and answer shapes of these routes and of the effect approvals (`POST {origin}/v1/runtime/effects/<action>`: `approvals`, `approval`, `decide`, `revoke`, `uncertain`, `retry`, `resolve`) come from this package's root with their decoders (`McpBindRequest`, `decodeMcpInstallationsAnswer`, `EffectDecisionRequest`, `decodeEffectApprovalsAnswer` and the rest), from `packages/contracts/src/owner-controls.ts`. The world reaches only its own deterministic MCP server, whose endpoints are the ready line's `mcp` (`anonymous`, `static.url` with `static.token`, `oauth`), so these tests need no network and no outside account. The [development runbook](../../docs/runbooks/development.md#local-world) describes it.
 
+**Start in a scenario.** `--scenario <name>` starts the world in a state the pack names, reached through ordinary protocol requests and the world's scripted model route, and prints the ready line, with `scenario` set to the name, only once that state is reached. The fixture world's scenarios, each the owner's conversation with `fixture.keeper`:
+
+- `runs`: a run with recorded steps, for a run drawer (`/v1/runtime/runs/search`, `/v1/runtime/runs/inspect`).
+- `grants`: the internal grant `perception.list`, used once, which the owner can revoke (`/v1/runtime/activations/inspect` and `/configure`).
+- `conversations`: a deferred activation turn and an offer refused as stale (`revision_conflict`), which a client offers to retry (`/v1/runtime/activations/inspect`, `readConversation`).
+
+A pack defines its own in `<pack>/local-scenarios/<name>.json`: a list of requests made as the owner or the player. The [runtime runbook](../../docs/runbooks/runtime.md#local-world-scenarios) gives the format and each scenario's state; `apps/runtime/test/dev-world-scenarios.journey.postgres.test.ts` reads each through `WorldClient`.
+
 ## Conformance suite
 
 [`conformance/`](conformance/README.md) checks any client, in any language, against fixture-world scenarios through a small adapter. It runs one adapter in-process or any adapter program over NDJSON on stdio: `node packages/client/conformance/cli.mjs -- <adapter command>`. This SDK passes all of it per PR.
