@@ -4,6 +4,8 @@
 
     "browser-protocol.ts": "5310e27098ca36bd09aa9c3d62b77e028f734429dc0ce86308cb501f762c767c",
 
+    "caller.ts": "9c1ab4b5680beb89a70e5253db6a08c952daaab41dd6f1293ea3892dc78cb8ed",
+
     "changesets.ts": "c0f88c7d6312db7a8c417a6874d77d21ed6a31a536b67e3f5858446656288cde",
 
     "channels.ts": "8606814b06b231f896a88935b3070a0d5abf2bb4b713dacb2bfb06f630e1a9d6",
@@ -20,7 +22,7 @@
 
     "deliveries.ts": "18fa97f9c3838e02ae2d47a4c9117a20da535cdd9de9a5bc80643450b53b7752",
 
-    "execution-context.ts": "8c09a549f3f403ba0a8e14be07479ec44ba3d65f3c43acf5eb8e2bdd33c03030",
+    "execution-context.ts": "6097f7a79c0f0344dc77a552010ea0bfd03fed4d12e905e78e527652bd83c3ab",
 
     "flashback.ts": "c9e2bf75a6cec90545bb0fcaaa304ee3eee81201d6ca3ef42f175e74c587ce59",
 
@@ -28,11 +30,11 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "e7c0a2366d1dbfeb80ffa627325f981e0c0000ef6bd9bec6b070caa85f480802",
+    "index.ts": "b4f8ffcb3ce8b95cd49e00e5e0a96e9a212e45978c7b92a6c461e07272b112cc",
 
     "ingestion.ts": "7b9eed537cac0939e7982d4cb89bc28c2959c28a74fdd57fec988f7216df9ae9",
 
-    "journal-records.ts": "038d7f38d0974feb79508a16925fd84a1f931cb8fa87b320cc5d58a3c606e628",
+    "journal-records.ts": "1b3aeb91eeeb54821bcd1598cee6fb4d87d5978fd8b78997827317ca5eb72994",
 
     "offers.ts": "e5ea4b0cb165121d91ae9d7530465391b9afaefc560322668d3d2bcf74f165dd",
 
@@ -60,7 +62,7 @@
 
     "spatial-units.ts": "09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248",
 
-    "trusted.ts": "38f849d80ab17c736df5e93dddd309d0e81261a84307825c72cd928208b73eaa",
+    "trusted.ts": "12e909791135d855c9ca15b82d24c466f94a996aca97998cd93cc51de80ebb5c",
 
     "turn-fibers.ts": "a8906b511473b98c08f2e440bb5a6942ea7706897c13270dd591fafe7d95706c",
 
