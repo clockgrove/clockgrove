@@ -2,7 +2,8 @@
 // reaches it through its network port, in process: it listens on no port and nothing outside the
 // world can reach it, and no other host resolves, so a client's tests install a remote MCP server
 // with no network and no outside account. It serves the Streamable HTTP protocol through the MCP SDK
-// and offers one tool, `lookup`, at three endpoints:
+// and offers one tool, `lookup`, which answers "fixture" to every query but `unanswered`, a call it
+// receives and never answers (issue 674), at three endpoints:
 //   /anonymous  no credential
 //   /static     the bearer token MCP_FIXTURE_TOKEN
 //   /oauth      OAuth: protected-resource and authorization-server metadata, a token endpoint that
@@ -26,6 +27,8 @@ export const MCP_FIXTURE_ORIGIN = "https://mcp.fixture.clockgrove.test";
 export const MCP_FIXTURE_ISSUER = `${MCP_FIXTURE_ORIGIN}/issuer`;
 /** Deterministic, so a client's tests can use it; it protects nothing. */
 export const MCP_FIXTURE_TOKEN = "local-mcp-fixture-token";
+/** The `lookup` query the server receives and never answers. */
+export const MCP_FIXTURE_UNANSWERED = "unanswered";
 /**
  * A public unicast address the operator's address policy admits; never dialled, since the port
  * answers in process. The engine's MCP installation contract test uses the same address.
@@ -60,9 +63,30 @@ export const mcpFixtureNetwork: McpNetworkPort = {
     const request = new Request(url, init);
     if (new URL(request.url).origin !== MCP_FIXTURE_ORIGIN)
       throw new Error("not the fixture server");
+    if (await unanswered(request))
+      throw new Error("the fixture server received the call and never answered");
     return answer(request);
   },
 };
+
+/**
+ * Whether the request calls `lookup` with the query `MCP_FIXTURE_UNANSWERED`: the server receives
+ * it and never answers, so a write's outcome is uncertain (the approvals scenario's "mark done").
+ */
+async function unanswered(request: Request): Promise<boolean> {
+  if (request.method !== "POST") return false;
+  try {
+    const message = (await request.clone().json()) as {
+      method?: unknown;
+      params?: { arguments?: { query?: unknown } };
+    };
+    return (
+      message.method === "tools/call" && message.params?.arguments?.query === MCP_FIXTURE_UNANSWERED
+    );
+  } catch {
+    return false;
+  }
+}
 
 // The fixture's documents and MCP endpoints are built on @modelcontextprotocol/server, the SDK the
 // world's own MCP endpoint uses: its handler speaks the protocol, its middleware serves the OAuth

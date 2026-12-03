@@ -406,11 +406,30 @@ export class TurnFibers {
     return open.length;
   }
 
+  /** Whether the turn waits for an approval nobody has decided yet; read without claiming it. */
+  private async awaitingApproval(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+  ): Promise<boolean> {
+    const research = this.host.research;
+    if (fiber.phase !== "approval_waiting" || research?.approvalState === undefined) return false;
+    const call = (await this.store((store) => store.researchState!(participant, fiber))).calls.at(
+      -1,
+    );
+    const proposal = await this.store((store) => store.commandProposal(participant, fiber));
+    if (call === undefined || proposal === undefined) return false;
+    return (await research.approvalState(participant, fiber, proposal, call)) === "waiting";
+  }
+
   private async run(
     participant: ConversationParticipant,
     accepted: TurnFiber,
     emit: (frame: TalkStreamFrame) => void,
   ): Promise<TurnOutcome> {
+    // A turn still waiting for its approval is not claimed: a claim would open a new attempt and
+    // run only to find the same wait, and a pending activation's alarm resumes it every second
+    // (issue 674). The approval's decision wakes it.
+    if (await this.awaitingApproval(participant, accepted)) return { refused: "conversation_busy" };
     // Refresh admission before claiming so the attempt records its canonical revision.
     await this.host.grants?.(participant, accepted);
     let fiber = await this.store((store) =>

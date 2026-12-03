@@ -83,7 +83,7 @@ Stable repository facts for contributors, human or agent. Each rule has its reas
 
 - a disposable PostgreSQL cluster in a new temporary directory, created from the `db/schema` baseline;
 - the world of one pack, provisioned at its seed: `--pack <directory>`, by default `worlds/fixture/reference` (`clockgrove.fixture-hall`);
-- the production Worker (`apps/runtime/src/cloudflare-entry.ts`) in workerd (Miniflare) on `127.0.0.1:<port>`, with the pack's `runtime.json` as its model and approver bindings. The composition is `apps/runtime/local/world.ts`; its Worker entry, `apps/runtime/local/world-entry.ts`, adds the remote MCP installation operator (issue 670, below);
+- the production Worker (`apps/runtime/src/cloudflare-entry.ts`) in workerd (Miniflare) on `127.0.0.1:<port>`, with the pack's `runtime.json` as its model and approver bindings. The composition is `apps/runtime/local/world.ts`; its Worker entry, `apps/runtime/local/world-entry.ts`, adds the remote MCP installation operator (issue 670, below) and governed research over it, with the `local-external-effects` queue that runs an actor's tool calls (issue 674);
 - a deterministic MCP server for that operator to install, `apps/runtime/local/mcp-fixture.ts`.
 
 It serves the runtime's HTTP routes and the scene socket and nothing else: no user interface, no static assets, no MCP relay.
