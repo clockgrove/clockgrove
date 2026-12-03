@@ -20,12 +20,7 @@ export function successorVocabularyDigest(sources) {
     .filter((name) => /^scene-[\w-]+\.ts$/u.test(name))
     .sort();
   const digests = files.map((name) => {
-    const ast = ts.createSourceFile(
-      name,
-      sources[name],
-      ts.ScriptTarget.Latest,
-      true,
-    );
+    const ast = ts.createSourceFile(name, sources[name], ts.ScriptTarget.Latest, true);
     const declarations = ast.statements
       .filter((node) => !ts.isImportDeclaration(node))
       .map((node) =>
@@ -41,16 +36,9 @@ export function successorVocabularyDigest(sources) {
 export function assertProjectionContracts(sources) {
   for (const [name, source] of Object.entries(sources)) {
     // No augmentation or namespace merges fields into a contract from outside its declaration.
-    const file = ts.createSourceFile(
-      name,
-      source,
-      ts.ScriptTarget.Latest,
-      true,
-    );
+    const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true);
     if (file.statements.some((node) => ts.isModuleDeclaration(node)))
-      throw new Error(
-        `${name}: contract module augmentation or namespace forbidden`,
-      );
+      throw new Error(`${name}: contract module augmentation or namespace forbidden`);
   }
   const digest = successorVocabularyDigest(sources);
   if (digest !== SUCCESSOR_VOCABULARY_DIGEST)
@@ -265,8 +253,7 @@ export function assertProjectionContracts(sources) {
     PublicResourceCause: {
       eventId: "EventId",
       simulationTime: "string",
-      cause:
-        '"rain" | "growth" | "transfer" | "boundary-exchange" | "purchase" | "refund"',
+      cause: '"rain" | "growth" | "transfer" | "boundary-exchange" | "purchase" | "refund"',
       kind: '"food" | "water"',
       quantity: "number",
       objectId: "ObjectId",
@@ -357,13 +344,8 @@ export function assertProjectionContracts(sources) {
     const alias = ast.statements.find(
       (node) => ts.isTypeAliasDeclaration(node) && node.name.text === name,
     );
-    const text = alias?.type
-      .getText(ast)
-      .replace(/\s+/gu, " ")
-      .replaceAll("; }", " }")
-      .trim();
-    if (text !== expected)
-      throw new Error(`${name}: public vocabulary changed`);
+    const text = alias?.type.getText(ast).replace(/\s+/gu, " ").replaceAll("; }", " }").trim();
+    if (text !== expected) throw new Error(`${name}: public vocabulary changed`);
   }
   for (const [name, expected] of Object.entries(literals)) {
     const alias = ast.statements.find(
@@ -381,14 +363,11 @@ export function assertProjectionContracts(sources) {
   }
   const seen = new Set();
   for (const node of ast.statements) {
-    if (!ts.isInterfaceDeclaration(node) || !(node.name.text in shapes))
-      continue;
+    if (!ts.isInterfaceDeclaration(node) || !(node.name.text in shapes)) continue;
     const name = node.name.text;
     seen.add(name);
     const expected = shapes[name];
-    const heritage =
-      node.heritageClauses?.map((clause) => clause.getText(ast)).join(" ") ??
-      "";
+    const heritage = node.heritageClauses?.map((clause) => clause.getText(ast)).join(" ") ?? "";
     if (
       heritage !==
       ([
@@ -418,19 +397,15 @@ export function assertProjectionContracts(sources) {
         member.type.getText(ast);
     }
     if (JSON.stringify(actual) !== JSON.stringify(expected))
-      throw new Error(
-        `${name}: shared projection field/type exclusion violated`,
-      );
+      throw new Error(`${name}: shared projection field/type exclusion violated`);
   }
   if (seen.size !== Object.keys(shapes).length)
     throw new Error("missing closed projection contract");
   // Message envelopes may only reference the closed scene vocabulary and scope.
   const message = ast.statements.find(
-    (node) =>
-      ts.isTypeAliasDeclaration(node) && node.name.text === "ProjectionMessage",
+    (node) => ts.isTypeAliasDeclaration(node) && node.name.text === "ProjectionMessage",
   );
-  if (!message || !ts.isUnionTypeNode(message.type))
-    throw new Error("missing projection envelope");
+  if (!message || !ts.isUnionTypeNode(message.type)) throw new Error("missing projection envelope");
   const allowedTypes = new Set([
     "1",
     '"snapshot"',
@@ -443,8 +418,7 @@ export function assertProjectionContracts(sources) {
     "readonly SceneEntity[]",
   ]);
   for (const variant of message.type.types) {
-    if (!ts.isTypeLiteralNode(variant))
-      throw new Error("projection envelope must be closed");
+    if (!ts.isTypeLiteralNode(variant)) throw new Error("projection envelope must be closed");
     for (const member of variant.members) {
       if (
         !ts.isPropertySignature(member) ||
@@ -476,11 +450,7 @@ export function vocabularyPinRefusals(sources) {
   /** The sources with `file` changed; throws when the pattern is no longer there. */
   const replaced = (file, pattern, replacement) => {
     const source = sources[file] ?? "";
-    if (
-      !(typeof pattern === "string"
-        ? source.includes(pattern)
-        : pattern.test(source))
-    )
+    if (!(typeof pattern === "string" ? source.includes(pattern) : pattern.test(source)))
       throw new Error(`vocabulary negative control: ${pattern} not in ${file}`);
     return { ...sources, [file]: source.replace(pattern, replacement) };
   };
@@ -495,8 +465,7 @@ export function vocabularyPinRefusals(sources) {
       new RegExp(`(export interface ${name}(?: extends \\w+)? \\{)`, "u"),
       `$1 readonly ${field}: string;`,
     );
-  const violated = (name) =>
-    `${name}: shared projection field/type exclusion violated`;
+  const violated = (name) => `${name}: shared projection field/type exclusion violated`;
   const cases = [
     // An added field, a private type behind a permitted name, a widened union.
     [
@@ -508,26 +477,10 @@ export function vocabularyPinRefusals(sources) {
       ),
       violated("LivingWeather"),
     ],
-    [
-      "field after extends",
-      widened("SelectionPhysical"),
-      violated("SelectionPhysical"),
-    ],
-    [
-      "field on history",
-      widened("SelectionHistory"),
-      violated("SelectionHistory"),
-    ],
-    [
-      "field on a trace",
-      widened("PublicDecisionTrace"),
-      violated("PublicDecisionTrace"),
-    ],
-    [
-      "authority field",
-      widened("WorldDirectoryEntry", "grants"),
-      violated("WorldDirectoryEntry"),
-    ],
+    ["field after extends", widened("SelectionPhysical"), violated("SelectionPhysical")],
+    ["field on history", widened("SelectionHistory"), violated("SelectionHistory")],
+    ["field on a trace", widened("PublicDecisionTrace"), violated("PublicDecisionTrace")],
+    ["authority field", widened("WorldDirectoryEntry", "grants"), violated("WorldDirectoryEntry")],
     [
       "private type behind a permitted name",
       replaced(
@@ -539,11 +492,7 @@ export function vocabularyPinRefusals(sources) {
     ],
     [
       "widened union",
-      replaced(
-        "browser-protocol.ts",
-        '| "freshness";',
-        '| "freshness" | string;',
-      ),
+      replaced("browser-protocol.ts", '| "freshness";', '| "freshness" | string;'),
       "PublicRoutineFeatureName: arbitrary public vocabulary",
     ],
     // The scene files: a changed field, augmentation, namespace, new type, new file.
@@ -574,18 +523,12 @@ export function vocabularyPinRefusals(sources) {
     ],
     [
       "new scene type",
-      appended(
-        "scene-protocol.ts",
-        "export type ScenePrivate = Record<string, unknown>;",
-      ),
+      appended("scene-protocol.ts", "export type ScenePrivate = Record<string, unknown>;"),
       "successor scene vocabulary changed",
     ],
     [
       "new scene file",
-      appended(
-        "scene-private.ts",
-        "export interface ScenePrivate { readonly secret: string; }",
-      ),
+      appended("scene-private.ts", "export interface ScenePrivate { readonly secret: string; }"),
       "successor scene vocabulary changed",
     ],
   ];
@@ -596,9 +539,7 @@ export function vocabularyPinRefusals(sources) {
       accepted.push(`${label}: accepted`);
     } catch (error) {
       if (!String(error?.message).includes(expected))
-        accepted.push(
-          `${label}: refused with "${error?.message}", expected "${expected}"`,
-        );
+        accepted.push(`${label}: refused with "${error?.message}", expected "${expected}"`);
     }
   }
   return { cases: cases.length, accepted };
@@ -606,24 +547,15 @@ export function vocabularyPinRefusals(sources) {
 
 export async function checkContractVocabulary(root) {
   const contracts = path.join(root, "packages/contracts/src");
-  const names = (await readdir(contracts)).filter((name) =>
-    name.endsWith(".ts"),
-  );
+  const names = (await readdir(contracts)).filter((name) => name.endsWith(".ts"));
   const sources = Object.fromEntries(
     await Promise.all(
-      names.map(async (name) => [
-        name,
-        await readFile(path.join(contracts, name), "utf8"),
-      ]),
+      names.map(async (name) => [name, await readFile(path.join(contracts, name), "utf8")]),
     ),
   );
   assertProjectionContracts(sources);
   const control = vocabularyPinRefusals(sources);
   if (control.accepted.length > 0)
-    throw new Error(
-      `vocabulary pin negative control failed:\n${control.accepted.join("\n")}`,
-    );
-  console.log(
-    `shared projection contract vocabulary verified; ${control.cases} mutations refused`,
-  );
+    throw new Error(`vocabulary pin negative control failed:\n${control.accepted.join("\n")}`);
+  console.log(`shared projection contract vocabulary verified; ${control.cases} mutations refused`);
 }
