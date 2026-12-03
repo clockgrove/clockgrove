@@ -528,7 +528,7 @@ and binding changes use exact pins and the attributed Journal path.
 `pnpm dev:world` composes it in `apps/runtime/local/world-entry.ts` with a per-run keyring, the
 `clockgrove_mcp_secrets` connection and a network port that answers only its in-process
 deterministic server (`apps/runtime/local/mcp-fixture.ts`, a reserved `.test` origin); that port is
-local test composition, not a production loopback setting.
+local test composition, not a production loopback setting. The same entry composes governed research over that operator (`researchConfiguration`), so a local world's actors call bound tools through the external-effects queue and its approvals ([local world scenarios](../runbooks/runtime.md#local-world-scenarios)).
 
 `composeMcpOperator` requires a separate direct secret database connection, a dedicated versioned
 keyring and trusted network/OAuth configuration. Local Workers forward authenticated operator

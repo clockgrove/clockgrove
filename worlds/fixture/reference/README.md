@@ -51,6 +51,6 @@ See [conformance](../../../packages/simulator/docs/conformance.md),
 asset pipeline and
 [world presentation](../../../docs/protocols/world-presentation.md).
 
-`local-scenarios/` holds the local world's named states (`pnpm dev:world --scenario runs|grants|conversations`),
+`local-scenarios/` holds the local world's named states (`pnpm dev:world --scenario approvals|runs|grants|research|conversations`),
 described in the [runtime runbook](../../../docs/runbooks/runtime.md#local-world-scenarios). They are not
 part of the pack's hashed content.
