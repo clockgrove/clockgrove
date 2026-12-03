@@ -13,22 +13,10 @@ import type {
   UsagePage,
 } from "@clockgrove/contracts";
 import { useEffect, useState } from "react";
-import { playgroundHosted } from "./playground-pack.js";
 import type { DebuggerJournalPage, SceneSession } from "./scene-api.js";
 import { whyOpener } from "./why.js";
 
 type Refused = { readonly refused: string };
-interface PackChecks {
-  readonly metadata: { readonly name: string; readonly version: string };
-  readonly checks: {
-    readonly status: string;
-    readonly results: readonly {
-      readonly name: string;
-      readonly scenario: string | null;
-      readonly status: string;
-    }[];
-  };
-}
 
 /**
  * At most 20 entity reads per Show decisions, each with one history window (100 journal positions,
@@ -66,9 +54,9 @@ const describe = (action: {
 const featureOf = (candidate: PublicRoutineCandidate, name: string) =>
   candidate.features.find((feature) => feature.name === name)?.value;
 
-/** Whether this page asked for the debugger: the playground host, or `?debugger` on any world. */
+/** Whether this page asked for the debugger: `?debugger` on any world. */
 function requested(): boolean {
-  return playgroundHosted || new URLSearchParams(location.search).has("debugger");
+  return new URLSearchParams(location.search).has("debugger");
 }
 
 interface DebuggerLink {
@@ -103,7 +91,7 @@ interface JournalState {
 }
 
 /**
- * Owner-only, read-only evidence. Asked for only by the playground host or `?debugger`, so ordinary
+ * Owner-only, read-only evidence. Asked for only with `?debugger`, so ordinary
  * play makes no owner read; it renders nothing unless the runtime-state read answers 200, nothing
  * for a 401 or 403, and a retry for any other refusal.
  */
@@ -167,7 +155,7 @@ export function WorldDebugger({
       <DebuggerTimeline session={session} journal={journal} />
       <DebuggerRuns session={session} link={link} />
       <DebuggerUsage session={session} />
-      <DebuggerChecks session={session} />
+      <DebuggerChecks />
       <DebuggerActors session={session} scene={scene} link={link} />
     </details>
   );
@@ -516,44 +504,14 @@ function DebuggerUsage({ session }: { readonly session: SceneSession }) {
   );
 }
 
-function DebuggerChecks({ session }: { readonly session: SceneSession }) {
-  const [pack, setPack] = useState<PackChecks | "unavailable">();
+function DebuggerChecks() {
   return (
     <section aria-label="Debugger checks">
       <h3>Debugger checks</h3>
-      {playgroundHosted ? (
-        <>
-          <button
-            type="button"
-            onClick={() =>
-              void session
-                .playgroundRequest<PackChecks>("pack")
-                .then(setPack, () => setPack("unavailable"))
-            }
-          >
-            Load checks
-          </button>
-          {pack === "unavailable" && <p>Checks unavailable.</p>}
-          {typeof pack === "object" && (
-            <>
-              <p>Checks: {pack.checks.status}</p>
-              <ul>
-                {pack.checks.results.map((result) => (
-                  <li key={`${result.name}/${result.scenario ?? ""}`}>
-                    {result.name}
-                    {result.scenario !== null && ` (${result.scenario})`}: {result.status}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </>
-      ) : (
-        <p>
-          Pack checks run with the pack CLI: clockgrove pack build and clockgrove pack test
-          (packages/simulator/docs/cli.md). This host serves no pack checks.
-        </p>
-      )}
+      <p>
+        Pack checks run with the pack CLI: clockgrove pack build and clockgrove pack test
+        (packages/simulator/docs/cli.md). This host serves no pack checks.
+      </p>
     </section>
   );
 }

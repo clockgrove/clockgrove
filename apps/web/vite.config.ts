@@ -39,8 +39,6 @@ export default defineConfig({
   define: {
     __WORLD_SHELL__: JSON.stringify(shell),
     __WORLD_PRESENTATION__: JSON.stringify(presentation),
-    // Only a `pnpm playground` session names its host (issue 327); every other shell omits the panel.
-    __PLAYGROUND__: JSON.stringify(process.env.CLOCKGROVE_PLAYGROUND_HOST !== undefined),
   },
   publicDir,
   plugins: [

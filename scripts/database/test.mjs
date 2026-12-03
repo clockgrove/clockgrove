@@ -710,6 +710,7 @@ await new Promise((resolve, reject) => {
       "apps/runtime/test/partition-snapshot.postgres.test.ts",
       "apps/runtime/test/causal-inspector.postgres.test.ts",
       "apps/runtime/test/mcp-installations.postgres.test.ts",
+      "apps/runtime/test/dev-world.journey.postgres.test.ts",
       ...(writeReport
         ? ["--reporter=default", "--reporter=json", `--outputFile.json=${wave2Report}`]
         : []),

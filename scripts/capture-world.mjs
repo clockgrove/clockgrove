@@ -140,7 +140,7 @@ if (options && process.exitCode === undefined) {
     for (const stream of [process.stdout, process.stderr]) stream.on("error", () => undefined);
     child.stdout.on("data", (chunk) => process.stderr.writable && process.stderr.write(chunk));
     child.stderr.on("data", (chunk) => process.stderr.writable && process.stderr.write(chunk));
-    // Vitest exits at once on a signal, before the harness stops PostgreSQL (see dev-world.mjs), so a
+    // Vitest exits at once on a signal, before the harness stops PostgreSQL, so a
     // stop is a request the suite observes; it then tears down as it does after a failure. Only a run
     // that has not finished `STOP_GRACE_MS` after the request is terminated by force.
     let stopped;

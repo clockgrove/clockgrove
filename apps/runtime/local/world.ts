@@ -1,0 +1,442 @@
+// The local world behind `pnpm dev:world` (issue 666): one world from a pack, provisioned in a
+// disposable PostgreSQL cluster and served by the production Worker in workerd (Miniflare) on
+// loopback. It imports no test code, so a client needs only the command, `@clockgrove/client` and
+// the protocol. scripts/dev-world.mjs is the launcher: it parses the options, prints the ready line
+// and turns a signal into `stop`.
+import { randomBytes } from "node:crypto";
+import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { provisionWorld } from "@clockgrove/application";
+import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
+import { initializeNamedRandomStreams, sha256Hex } from "@clockgrove/kernel";
+import { PostgreSqlWorldProvisioningStore } from "@clockgrove/persistence";
+import { createSimulatorPackPorts, previewSeedProjection } from "@clockgrove/simulator";
+import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
+import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
+// biome-ignore format: @ts-expect-error covers only the next line.
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
+import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
+import { seedProvisioningBirth } from "../src/workflows.js";
+
+const require = createRequire(import.meta.url);
+const wranglerPackage = require.resolve("wrangler/package.json");
+const { Miniflare, convertV4MiniflareOptions } = createRequire(wranglerPackage)("miniflare");
+const ENTRY = path.resolve(import.meta.dirname, "../src/cloudflare-entry.ts");
+/** The compatibility date and flags of the deployed Worker (infra/wrangler/*.json). */
+const COMPATIBILITY_DATE = "2026-10-01";
+const COMPATIBILITY_FLAGS = ["nodejs_compat"];
+const hashPorts = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
+
+/** The owner holds the grants the local owner always had: everything but authoring (forks). */
+const OWNER_GRANTS = [
+  "runtime:world-observe",
+  "runtime:world-inspect",
+  "runtime:world-command",
+  "runtime:world-clock",
+  "runtime:world-operate",
+  "runtime:world-repair",
+  "runtime:world-purchase",
+];
+const OWNER_CEILING = ["public_scene", "operator_evidence", "conversation"];
+/** A player watches and acts in the world: observe and command, no operator evidence. */
+const PLAYER_GRANTS = ["runtime:world-observe", "runtime:world-command"];
+const PLAYER_CEILING = ["public_scene", "conversation"];
+
+export interface LocalWorldOptions {
+  /** The pack directory. */
+  readonly pack: string;
+  /** Reseeds every random stream the pack declares; the pack's own seeds when absent. */
+  readonly seed?: string | undefined;
+  /** The loopback port the world listens on; 0 picks a free one. */
+  readonly port: number;
+  /** How long the world and its credentials last. */
+  readonly sessionMs: number;
+}
+
+/** What a client needs to connect, printed as the ready line. */
+export interface LocalWorldReady {
+  readonly event: "clockgrove.world.ready";
+  readonly version: 1;
+  readonly origin: string;
+  readonly scene: string;
+  readonly scope: {
+    readonly tenantId: string;
+    readonly worldId: string;
+    readonly timelineId: string;
+    readonly spaceId: string;
+  };
+  readonly spaces: readonly string[];
+  readonly pack: { readonly id: string; readonly version: string };
+  readonly seed: string | null;
+  readonly owner: { readonly principalId: string; readonly credential: string };
+  readonly player: { readonly principalId: string; readonly credential: string };
+}
+
+interface PackSource {
+  readonly manifest: Record<string, unknown>;
+  readonly resources: Readonly<Record<string, Uint8Array>>;
+  readonly dependencyArtifacts: readonly unknown[];
+}
+
+interface RandomStreamDeclaration {
+  readonly name: string;
+  readonly seed: string;
+  readonly state: readonly number[];
+  readonly draws: number;
+}
+
+/**
+ * The pack's source, with every declared random stream reseeded from `seed` (the kernel's
+ * installation seeding) and the seed projection hash that seeding gives, when a seed is given.
+ */
+export async function localWorldSource(pack: string, seed?: string): Promise<PackSource> {
+  const source = sdkSource(await readPackDirectory(pack)) as PackSource;
+  if (seed === undefined) return source;
+  if (seed.length === 0) throw new Error("--seed must not be empty");
+  const streams = (source.manifest.randomStreams ?? []) as readonly RandomStreamDeclaration[];
+  const seeded = initializeNamedRandomStreams(
+    { version: 1, seed },
+    streams.map((stream) => stream.name),
+  );
+  const manifest = {
+    ...source.manifest,
+    randomStreams: streams.map((stream) => ({
+      ...stream,
+      seed,
+      state: (seeded[stream.name]?.state ?? []).map(Number),
+      draws: 0,
+    })),
+  };
+  const preview = await previewSeedProjection({ ...source, manifest }, hashPorts);
+  if (!preview.ok) throw new Error(`the pack cannot be seeded: ${preview.error.code}`);
+  return { ...source, manifest: { ...manifest, expectedSeedProjectionHash: preview.value.actual } };
+}
+
+/** The world a pack source seeds: its built artifact and genesis birth. */
+export async function localWorldBirth(source: PackSource) {
+  const built = await buildWorldPack(source, createSimulatorPackPorts(hashPorts));
+  if (!built.ok) throw new Error(`the pack does not build: ${built.error.code}`);
+  const { artifact } = built.value;
+  const seeded = await seedProvisioningBirth(artifact, source);
+  if (!seeded.ok) throw new Error(`the pack cannot be seeded: ${seeded.refusal.code}`);
+  return { artifact, birth: seeded.birth };
+}
+
+const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
+
+/** The identity, session and memberships of one local principal, as SQL. */
+function principalRows(
+  name: string,
+  principalId: string,
+  credential: string,
+  sessionMs: number,
+  scope: { readonly tenantId: string; readonly worldId: string; readonly timelineId: string },
+  spaces: readonly string[],
+  grants: readonly string[],
+  ceiling: readonly string[],
+): string {
+  const subject = `local-${name}`;
+  const privacy = JSON.stringify({ version: 1, allowedCategories: ceiling });
+  return [
+    `INSERT INTO clockgrove_auth."user" (id, name, email, "emailVerified", "createdAt", "updatedAt") VALUES (${literal(subject)}, ${literal(`Local ${name}`)}, ${literal(`${name}@local.invalid`)}, true, now(), now());`,
+    `INSERT INTO clockgrove_auth.session (id, token, "userId", "expiresAt", "createdAt", "updatedAt") VALUES (${literal(`${subject}-session`)}, ${literal(credential)}, ${literal(subject)}, now() + interval '${Math.ceil(sessionMs / 1000)} seconds', now(), now());`,
+    `INSERT INTO clockgrove_management.principals VALUES (${literal(principalId)}, NULL) ON CONFLICT DO NOTHING;`,
+    `INSERT INTO clockgrove_management.identity_links VALUES ('local', ${literal(subject)}, ${literal(`identity-${name}`)}, ${literal(principalId)}, NULL);`,
+    `INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES (${literal(scope.tenantId)}, ${literal(principalId)}) ON CONFLICT DO NOTHING;`,
+    ...spaces.map(
+      (spaceId, index) =>
+        `INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id, principal_id, membership_id, persona_id, roles, grants, privacy_ceiling, committed_at) VALUES (${[scope.tenantId, scope.worldId, scope.timelineId, spaceId, principalId, `membership-${name}-${index}`, `persona-${name}`].map(literal).join(", ")}, ARRAY['world-member'], ARRAY[${grants.map(literal).join(",")}], ${literal(privacy)}, now());`,
+    ),
+  ].join("\n");
+}
+
+/** A runtime role's connection to the cluster on the loopback `port`. */
+function connection(environment: Readonly<Record<string, string>>, port: number, role: string) {
+  const url = new URL(`postgres://${role}@127.0.0.1:${port}/clockgrove`);
+  url.password = environment.PGPASSWORD ?? ["local", "fixture"].join("-");
+  return url.toString();
+}
+
+/** The admin connection the provisioning store writes through (scripts/database/lib.mjs modes). */
+function adminConnection(environment: Readonly<Record<string, string>>): string {
+  if (environment.PGPASSWORD !== undefined) {
+    const url = new URL(`postgres://clockgrove_runtime@127.0.0.1:${environment.PGPORT}/clockgrove`);
+    url.password = environment.PGPASSWORD;
+    url.searchParams.set("sslmode", "disable");
+    return url.toString();
+  }
+  const url = new URL("postgres://clockgrove_runtime@localhost/clockgrove");
+  url.searchParams.set("host", `\0${environment.PGHOST?.slice(1)}/.s.PGSQL.${environment.PGPORT}`);
+  return url.toString();
+}
+
+/** Bundles the production Worker into `output` and names its one entry file. */
+async function bundleWorker(owner: string, output: string): Promise<string> {
+  const config = path.join(owner, "wrangler.json");
+  await writeFile(
+    config,
+    JSON.stringify({
+      name: "clockgrove-world",
+      main: ENTRY,
+      compatibility_date: COMPATIBILITY_DATE,
+      compatibility_flags: COMPATIBILITY_FLAGS,
+    }),
+  );
+  const bundled = await ownedSubprocess(
+    process.execPath,
+    [
+      path.join(path.dirname(wranglerPackage), "bin/wrangler.js"),
+      "deploy",
+      "--dry-run",
+      "--config",
+      config,
+      "--outdir",
+      output,
+    ],
+    {
+      env: {
+        PATH: process.env.PATH,
+        HOME: owner,
+        XDG_CONFIG_HOME: owner,
+        TMPDIR: owner,
+        WRANGLER_SEND_METRICS: "false",
+        CI: "true",
+      },
+    },
+  );
+  if (bundled.error !== undefined || bundled.status !== 0)
+    throw new Error(`the Worker did not bundle:\n${bundled.stderr}`);
+  const entries = (await readdir(output)).filter((name) => name.endsWith(".js"));
+  if (entries.length !== 1 || entries[0] === undefined)
+    throw new Error(`the Worker bundle has ${entries.length} entries`);
+  return entries[0];
+}
+
+/** The pack's `runtime.json` (model and approver), when it has one. */
+async function runtimeBindings(pack: string): Promise<Record<string, string>> {
+  const text = await readFile(path.join(pack, "runtime.json"), "utf8").catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return "{}";
+      throw error;
+    },
+  );
+  const runtime = JSON.parse(text) as { model?: unknown; approver?: unknown };
+  return {
+    ...(runtime.approver == null ? {} : { WORLD_APPROVER: JSON.stringify(runtime.approver) }),
+    ...(runtime.model === undefined ? {} : { WORLD_MODEL_CONFIG: JSON.stringify(runtime.model) }),
+  };
+}
+
+/**
+ * Runs one local world until `stop` resolves or the session bound passes, calling `ready` once it
+ * accepts connections. Every temporary directory, the cluster and workerd are gone when it returns.
+ */
+export async function runLocalWorld(
+  options: LocalWorldOptions,
+  ready: (line: LocalWorldReady) => void,
+  stop: Promise<void>,
+): Promise<void> {
+  const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
+  const output = path.join(owner, "bundle");
+  // The Worker bundles while the cluster starts; a failed bundle is reported where it is awaited.
+  const bundling = bundleWorker(owner, output);
+  bundling.catch(() => undefined);
+  try {
+    const source = await localWorldSource(options.pack, options.seed);
+    const { artifact, birth } = await localWorldBirth(source);
+    const scope = birth.world;
+    const spaces = birth.spaces.map((space) => space.spaceId);
+    const firstSpace = spaces[0];
+    if (firstSpace === undefined) throw new Error("the pack declares no space");
+    const credentials = { owner: token(), player: token() };
+    await withDisposableDatabase(
+      async (fixture: {
+        tools: { psql: string };
+        environment: Record<string, string>;
+        withLoopbackTransport<T>(operation: (port: number) => Promise<T>): Promise<T>;
+      }) => {
+        const sql = (text: string) => psqlQuery(fixture.tools, fixture.environment, text);
+        await applyMigrations(fixture.tools, fixture.environment);
+        await sql(
+          `INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES (${literal(scope.tenantId)}, 'local');
+           INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES (${literal(scope.tenantId)}, 'principal-runtime')`,
+        );
+        const authorization = {
+          tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
+          principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
+          privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["public_scene"] }),
+        };
+        const client = new HyperdrivePostgreSqlClient(adminConnection(fixture.environment));
+        try {
+          await provisionWorld(
+            { authorization, caseId: `case-${scope.worldId}`, artifact, source },
+            {
+              store: new PostgreSqlWorldProvisioningStore(client),
+              genesis: { seed: async () => ({ ok: true, birth }) },
+              decodeResource,
+            },
+          );
+        } finally {
+          await client.close();
+        }
+        await sql(
+          [
+            "UPDATE clockgrove.timeline_partitions SET routing_epoch=1;",
+            principalRows(
+              "owner",
+              "principal-runtime",
+              credentials.owner,
+              options.sessionMs,
+              scope,
+              spaces,
+              OWNER_GRANTS,
+              OWNER_CEILING,
+            ),
+            principalRows(
+              "player",
+              "principal-player",
+              credentials.player,
+              options.sessionMs,
+              scope,
+              spaces,
+              PLAYER_GRANTS,
+              PLAYER_CEILING,
+            ),
+          ].join("\n"),
+        );
+        const entry = await bundling;
+        const bindings = await runtimeBindings(options.pack);
+        await fixture.withLoopbackTransport(async (port) => {
+          const runtime = new Miniflare(
+            convertV4MiniflareOptions({
+              name: "clockgrove-world",
+              host: "127.0.0.1",
+              port: options.port,
+              rootPath: owner,
+              modulesRoot: output,
+              modules: true,
+              scriptPath: path.join(output, entry),
+              compatibilityDate: COMPATIBILITY_DATE,
+              compatibilityFlags: COMPATIBILITY_FLAGS,
+              resourcePersistencePath: path.join(owner, "storage"),
+              cf: false,
+              durableObjects: {
+                WORLD_DO: { className: "WorldDO", useSQLite: true },
+                SPACE_DO: { className: "SpaceDO", useSQLite: true },
+                ACTOR_AGENT_DO: { className: "ActorAgentDO", useSQLite: true },
+              },
+              serviceBindings: {
+                PROVISIONING_ENTRY: {
+                  name: "clockgrove-world",
+                  entrypoint: "WorldProvisioningEntrypoint",
+                },
+              },
+              workflows: {
+                WORLD_CATCH_UP_WORKFLOW: {
+                  name: "world-catch-up",
+                  className: "WorldCatchUpWorkflow",
+                },
+                WORLD_PROVISIONING_WORKFLOW: {
+                  name: "world-provisioning",
+                  className: "WorldProvisioningWorkflow",
+                },
+                WORLD_READINESS_WORKFLOW: {
+                  name: "world-readiness",
+                  className: "WorldReadinessWorkflow",
+                },
+              },
+              hyperdrives: {
+                HYPERDRIVE: connection(fixture.environment, port, "clockgrove_runtime"),
+              },
+              r2Buckets: { ARTIFACTS_BUCKET: "local-artifacts" },
+              bindings: {
+                ...bindings,
+                AUTH_DATABASE_URL: connection(
+                  fixture.environment,
+                  port,
+                  "clockgrove_auth_verifier",
+                ),
+                MANAGEMENT_DATABASE_URL: connection(
+                  fixture.environment,
+                  port,
+                  "clockgrove_management_reader",
+                ),
+                WORLD_AUTHORIZATION_DATABASE_URL: connection(
+                  fixture.environment,
+                  port,
+                  "clockgrove_world_reader",
+                ),
+                // Per-run secrets: nothing they protect outlives the run.
+                BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
+                USAGE_WEBHOOK_SECRET: randomBytes(32).toString("hex"),
+                ARTIFACT_KEYRING: JSON.stringify({
+                  version: 1,
+                  current: "local-kek-1",
+                  keys: { "local-kek-1": randomBytes(32).toString("base64url") },
+                }),
+                // The runtime accepts only an https origin; nothing local is served there.
+                AUTH_ORIGIN: "https://localhost",
+                PROVIDER_ENVIRONMENT: "local",
+                WORLD_REACTIONS_QUEUE_NAME: "local-world-reactions",
+                COGNITIVE_INDEXING_QUEUE_NAME: "local-cognitive-indexing",
+                EXTERNAL_EFFECTS_QUEUE_NAME: "local-external-effects",
+              },
+            }),
+          );
+          try {
+            const origin = new URL((await runtime.ready) as URL).origin;
+            const scene = new URL("/v1/projection", origin);
+            scene.protocol = "ws:";
+            ready({
+              event: "clockgrove.world.ready",
+              version: 1,
+              origin,
+              scene: scene.toString(),
+              scope: {
+                tenantId: scope.tenantId,
+                worldId: scope.worldId,
+                timelineId: scope.timelineId,
+                spaceId: firstSpace,
+              },
+              spaces,
+              pack: { id: artifact.packId, version: artifact.version },
+              seed: options.seed ?? null,
+              owner: { principalId: "principal-runtime", credential: credentials.owner },
+              player: { principalId: "principal-player", credential: credentials.player },
+            });
+            let bound: NodeJS.Timeout | undefined;
+            await Promise.race([
+              stop,
+              new Promise<void>((resolve) => {
+                bound = setTimeout(resolve, options.sessionMs);
+              }),
+            ]);
+            clearTimeout(bound);
+          } finally {
+            await runtime.dispose();
+          }
+        });
+      },
+      { deadlineMs: options.sessionMs + 5 * 60_000 },
+    );
+  } finally {
+    // wrangler writes into the directory until it exits.
+    await bundling.catch(() => undefined);
+    await rm(owner, { recursive: true, force: true });
+    await access(owner).then(
+      () => {
+        throw new Error(`could not remove ${owner}`);
+      },
+      () => undefined,
+    );
+  }
+}
+
+function token(): string {
+  return randomBytes(24).toString("base64url");
+}
