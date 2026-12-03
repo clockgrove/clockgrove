@@ -1,13 +1,16 @@
+import {
+  decodeSceneMaterialDelivery,
+  type SceneMaterialDelivery,
+} from "@clockgrove/assets/presentation";
 import { applyScenePatch } from "@clockgrove/client";
 import type {
   ObjectId,
-  SceneMaterialDelivery,
   ScenePatch,
   SceneProjection,
   SceneTransientCue,
   WorldObjectId,
 } from "@clockgrove/contracts";
-import { decodeSceneMaterialDelivery, metresPerUnit } from "@clockgrove/contracts";
+import { metresPerUnit } from "@clockgrove/contracts";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
 import {
   float,

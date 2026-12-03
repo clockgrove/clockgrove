@@ -166,7 +166,6 @@ import {
 } from "./routing.js";
 import { PostgreSqlRunInspector } from "./runs.js";
 import { SCENE_JOIN_HEADER, signSceneJoin } from "./scene-connections.js";
-import { decodeScenePresentations } from "./scene-presentation.js";
 import {
   type RuntimeAuthenticationDependencies,
   TrustedRuntimeRequestAuthenticator,
@@ -1078,7 +1077,6 @@ export async function cancelWorldProvisioning(env: RuntimeEnvironment, input: un
 }
 
 export interface RuntimeEnvironment {
-  readonly WORLD_PRESENTATION?: string;
   readonly WORLD_MODEL_CONFIG?: string;
   /** The world owner's approver of protected writes, `{"principal":…}` or `{"role":…}` (issue 359). */
   readonly WORLD_APPROVER?: string;
@@ -1928,7 +1926,6 @@ export default {
               new PostgreSqlFlashbackReader(client, new PostgreSqlCausalInspector(client), {
                 artifacts: composeArtifactStore(env, client),
                 decodeResource,
-                presentations: decodeScenePresentations(env.WORLD_PRESENTATION),
               }).inspect(input, context),
             ),
           deny: (input, principalId, denial) =>

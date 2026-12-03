@@ -13,15 +13,12 @@ export function sceneSession(onClear = () => {}) {
   return {
     session,
     sockets,
-    async deliver(
-      scene: contracts.LivingScene,
-      bindings: contracts.SceneProjection["presentationBindings"] = [],
-    ) {
+    async deliver(scene: contracts.LivingScene) {
       await vi.advanceTimersByTimeAsync(0);
       const current = sockets.at(-1);
       if (!current) throw new Error("scene socket not opened");
       current.socket.onopen?.();
-      current.receive(scene, bindings);
+      current.receive(scene);
       await vi.advanceTimersByTimeAsync(0);
       return current;
     },

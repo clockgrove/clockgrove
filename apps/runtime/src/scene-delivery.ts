@@ -107,9 +107,6 @@ export function scenePatchOperations(
     ...projection.frames.map((frame): ScenePatchOperation => ({ op: "upsert_frame", frame })),
     ...projection.entities.map((entity): ScenePatchOperation => ({ op: "upsert_entity", entity })),
     ...projection.hierarchy.map((space): ScenePatchOperation => ({ op: "upsert_space", space })),
-    ...projection.presentationBindings.map(
-      (binding): ScenePatchOperation => ({ op: "upsert_presentation", binding }),
-    ),
     ...projection.interactions.map(
       (interaction): ScenePatchOperation => ({ op: "upsert_interaction", interaction }),
     ),
@@ -118,7 +115,7 @@ export function scenePatchOperations(
     ...(projection.pack === undefined
       ? []
       : [{ op: "set_pack", pack: projection.pack } satisfies ScenePatchOperation]),
-    // Only a projection that has, or had, routes or movements carries the operation.
+    // Only a projection that has, or had, routes, movements or activities carries the operation.
     ...(projection.routes === undefined && previous?.routes === undefined
       ? []
       : [{ op: "set_routes", routes: projection.routes ?? [] } satisfies ScenePatchOperation]),
@@ -130,6 +127,14 @@ export function scenePatchOperations(
             movements: projection.movements ?? [],
           } satisfies ScenePatchOperation,
         ]),
+    ...(projection.activities === undefined && previous?.activities === undefined
+      ? []
+      : [
+          {
+            op: "set_activities",
+            activities: projection.activities ?? [],
+          } satisfies ScenePatchOperation,
+        ]),
     // Like movements: only a projection that has, or had, surfaces carries the operation.
     ...(projection.surfaces === undefined && previous?.surfaces === undefined
       ? []
@@ -139,10 +144,6 @@ export function scenePatchOperations(
             surfaces: projection.surfaces ?? null,
           } satisfies ScenePatchOperation,
         ]),
-    // Like surfaces: only a projection that has, or had, audio carries the operation.
-    ...(projection.audio === undefined && previous?.audio === undefined
-      ? []
-      : [{ op: "set_audio", audio: projection.audio ?? null } satisfies ScenePatchOperation]),
     { op: "set_feed_cursor", feedCursor: projection.feedCursor },
     { op: "set_compatibility", compatibility: projection.compatibility },
     ...(projection.privateCognition === undefined
@@ -158,20 +159,11 @@ export function scenePatchOperations(
   const entities = new Set(projection.entities.map((entity) => entity.objectId));
   const frames = new Set(projection.frames.map((frame) => frame.frameId));
   const spaces = new Set(projection.hierarchy.map((space) => space.spaceId));
-  const presentations = new Set(projection.presentationBindings.map((binding) => binding.objectId));
   const interactions = new Set(projection.interactions.map((interaction) => interaction.entityId));
   return [
     ...previous.entities
       .filter((entity) => !entities.has(entity.objectId))
       .map((entity): ScenePatchOperation => ({ op: "remove_entity", objectId: entity.objectId })),
-    ...previous.presentationBindings
-      .filter((binding) => !presentations.has(binding.objectId))
-      .map(
-        (binding): ScenePatchOperation => ({
-          op: "remove_presentation",
-          objectId: binding.objectId,
-        }),
-      ),
     ...previous.interactions
       .filter((interaction) => !interactions.has(interaction.entityId))
       .map(

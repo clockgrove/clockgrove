@@ -38,32 +38,20 @@ sockets and sends it only to sockets whose last decided audience includes the op
 ## Snapshots and ordered patches
 
 `SceneProjection` carries scope and revision, simulation clock and weather, visible spatial
-hierarchy, renderer-neutral 2D/3D spatial frames and poses, entities, presentation bindings,
-interaction summaries, material-feed cursor, audience hash and projection, asset-manifest and
-client compatibility versions. Frame identities, units, axes, origins, gravity and parent transforms
+hierarchy, renderer-neutral 2D/3D spatial frames and poses, entities, interaction summaries,
+material-feed cursor, audience hash and projection, asset-manifest and client compatibility
+versions. Frame identities, units, axes, origins, gravity and parent transforms
 retain the `LivingSpatialFrame` semantics; a renderer does not become spatial authority.
-A snapshot is internally consistent: frames and entities are distinct, each presentation binding
-and interaction summary names a distinct projected entity, so none is labelled for a hidden one, and
+A snapshot is internally consistent: frames and entities are distinct, each interaction summary
+names a distinct projected entity, so none is labelled for a hidden one, and
 the visible hierarchy holds distinct spaces, including the projected space, whose parents are all
 in the hierarchy and lead to a root without a cycle.
 
-The runtime fills `presentationBindings` from the installed pack's `presentation.json`
-([pack presentation](shared-contracts.md#asset-manifests-and-pack-presentation)). It matches the
-pack by the id that the world's hydrate read already joins, not by version: a world installed at
-an earlier version of a shipped pack draws that pack's shipped file, and a binding for an object the
-world does not project is dropped. It holds the committed files of the shipped packs (`apps/runtime/src/scene-presentation.ts`). Each binding decodes through
-the `clockgrove.presentation` component ([component catalog](../../packages/domain/docs/component-catalog.md)).
-Only projected entities get a binding. Presentation is not world truth, so a pack without the file
-projects none and state hashes never depend on it. A bound actor whose binding family is an actor
-family (`idle`, `walk`, `sniff`, `eat`, `shelter`) carries the family of its committed activity:
-- an `active` movement is `walk`;
-- a `seek-shelter` routine is `shelter`;
-- a `seek-food` or `seek-water` routine is `eat` once the actor stands on its target's pose (where
-  the seek's movement ends), and `sniff` before then or when a `seek-food` has no target;
-- otherwise the binding's own family applies.
-A family is chosen only when the reviewed atlas (`assets/reviewed`) holds that strip for the asset;
-if it does not, the binding's family is kept. No Wave 4 routine maps to `play`. Patches upsert a
-binding whose family changed, as they do any presentation.
+The feed carries no presentation bindings and no sound cues. A client derives each object's
+binding (asset, animation family, label) and each actor's sounds from the facts below (`pack`,
+`movements`, `activities`) and the pack's presentation data, which it loads itself
+([pack presentation](shared-contracts.md#asset-manifests-and-pack-presentation)). Presentation is
+not world truth, so state hashes never depend on it.
 
 The feed carries facts, and each client decides how they look (issue 648). The optional `pack` field
 is the installed pack's `{id, version}`, by which a client picks the presentation data it loads
@@ -72,7 +60,7 @@ lists every anchor-graph edge in a projected frame, at its version, as
 `{frameId, frameVersion, from, to}`, the coordinates of its two anchors, in graph then edge order;
 it is absent when there is none, and `set_routes` replaces the whole list in a patch whenever the
 projection has the field or had it. The web client places the pack's `puddle`, `lantern` and
-`window` effects, derives its light rig and selects each binding's material from these facts and its
+`window` effects, derives its light rig, each object's binding and that binding's material from these facts and its
 own presentation data ([web scene](../../apps/web/docs/scene.md)); the runtime computes none of them.
 
 `pack`, `routes` and their operations are projection version 2. Decoders accept the current version
@@ -83,7 +71,8 @@ refuses a version-2 snapshot or patch with that stable code and its recovery sur
 generic field error.
 
 Optional fields and patch operations may be added within a projection version, as `pack`, `routes`,
-`movements` (with `set_movements`), `surfaces` (with `set_surfaces`) and `audio` (with `set_audio`) were added within version 2; the version is bumped only for a
+`movements` (with `set_movements`), `activities` (with `set_activities`) and `surfaces` (with
+`set_surfaces`) were added within version 2; the version is bumped only for a
 change an existing field or operation can't absorb, and decoders still accept just the current and
 one prior version. A client built before such an addition refuses a projection that carries the new
 field with a generic decode error rather than `unsupported_projection_version`. This is accepted
@@ -92,14 +81,23 @@ with live players that needs older tabs to recover cleanly from additive fields 
 own change.
 
 The optional `movements` field lists each projected entity's committed movement record as
-`{objectId, startedAt, endedAt?}`: the simulation time its current route segment started and, once
-the movement completed or was interrupted, the time it ended. Movement ids and routes stay in the
+`{objectId, status, startedAt, endedAt?}`: `status` is `active`, `completed` or `interrupted`,
+`startedAt` is the simulation time its current route segment started and `endedAt`, present exactly
+when the status is not `active`, the time it ended. Movement ids and routes stay in the
 runtime. The field is absent when no projected entity has a movement record, names only projected
 entities, at most once each, and is projection version 2 like `routes`: a version-1 snapshot must
 not carry it, nor a version-1 patch `set_movements`. `set_movements` replaces the whole list; a patch
 carries it only when the projection has the field or had it. The client draws a pose change as a
 walk when the entity's movement is active or changed between the two projections, and as a cut
 otherwise ([isometric scene](../../apps/web/docs/scene.md#isometric-rules-92)).
+
+The optional `activities` field lists each projected actor's committed activity as
+`{objectId, action, atTarget?}`: `action` is the kind of the action it selected, and `atTarget:
+true` says it stands on that action's target's pose. The target itself is not named, since it may
+be hidden. The field is absent when no projected actor has selected an action, names only projected
+entities, at most once each, and is projection version 2 like `movements`. `set_activities`
+replaces the whole list; a patch carries it only when the projection has the field or had it, and a
+client applying a patch drops the activity of an entity the patch removed.
 
 The optional `surfaces` field carries the installed pack's graded surfaces as facts (issue 267,
 issue 648): the rain hold the channels settled under, when the weather departs from its schedule,
@@ -113,22 +111,6 @@ projection version 2 like `routes`. `set_surfaces` replaces it whole (`null` rem
 carries it only when the projection has the field or had it. A client applying a patch drops a zone
 whose host object the patch removed and nulls a removed mark actor, so the applied scene still
 names only projected entities until the next `set_surfaces`.
-
-The optional `audio` field carries the installed pack's sound cues (issue 474): the presentation's
-`soundtrack` (`{assetId}`, when it declares one) and `cues`, one per projected actor and pack event
-whose trigger holds, `{objectId, event, assetId | variantSet, priority, since, everyMs?, until?}`.
-The runtime resolves the pack's binding ([world audio](world-presentation.md#world-audio-474))
-against committed state alone: a `move` event cues an actor with a movement record from its
-segment's start (`since`), repeating every `everyMs` and ending at the movement's end (`until`); an
-`arrive` event cues an actor whose movement completed with it standing at its selected action's
-target, once, at the movement's end. A cue names only a projected actor, at most once per event,
-and carries only the pack's event name, never the actor's selected action. The field is absent when
-the installed presentation declares no audio and is projection version 2 like `routes`.
-`set_audio` replaces it whole (`null` removes it); a patch carries it only when the projection has
-the field or had it, and a client applying a patch drops the cues of an entity the patch removed.
-A cue is presentation only: nothing journals it, and the same committed state projects the same
-cues. The web shell plays the live projection's cues only; its flashback is silent
-([scene](../../apps/web/docs/scene.md#world-audio-474)).
 
 A successor patch carries `fromRevision`, `toRevision`, ordered closed operations, authorized
 source event IDs and audience hash. Revisions must advance. Operations name the public snapshot
@@ -205,8 +187,7 @@ neither retired entities nor buffered operations can cross an audience boundary.
 audience retirement also clear the discarded-revision obligation.
 
 The convergence golden compares complete semantic projection content and its hash. Normalization
-sorts hierarchy by `spaceId`, frames by `frameId`, entities and presentation bindings by
-`objectId`, and interactions by `entityId`; it recursively sorts object keys and represents
+sorts hierarchy by `spaceId`, frames by `frameId`, entities by `objectId`, and interactions by `entityId`; it recursively sorts object keys and represents
 bigints as decimal strings. Other arrays retain their semantic order, including coordinates,
 axes and interaction actions. Envelope delivery metadata is outside projection content. Golden
 mismatches report the actual normalized content and hash so generated values remain reviewable.
@@ -398,11 +379,11 @@ committed goldens verify exact `encodeObserverSceneMessage` bytes, including ide
 operations and values beyond JSON's safe-integer range. The patch starts at the snapshot revision.
 
 ```json
-{"tenantId":"tenant-scene","worldId":"world-hall","timelineId":"timeline-main","spaceId":"hall","protocolVersion":1,"messageId":"message-snapshot","sentAt":"2026-10-30T22:00:00Z","traceparent":"00-00000000000000000000000000000001-0000000000000001-01","projectionRevision":"9007199254740993","lane":"projection","type":"snapshot","payload":{"tenantId":"tenant-scene","worldId":"world-hall","timelineId":"timeline-main","spaceId":"hall","privacyClass":"public_scene","compatibility":{"projectionVersion":2,"assetManifestVersion":2,"clientVersion":1},"revision":"9007199254740993","simulationTime":"9007199254740995","weather":{"rainIntensity":6000},"hierarchy":[{"spaceId":"hall","label":"Hall"},{"spaceId":"den","label":"Den","parentSpaceId":"hall"}],"frames":[{"frameId":"hall-frame","version":1,"dimensions":2,"unit":{"name":"millimetre","fractionalDigits":0},"axes":{"axes":[{"name":"x","positiveDirection":"east"},{"name":"y","positiveDirection":"north"}]},"origin":["0","0"],"gravity":{"kind":"constant-vector","vector":["0","-9800"]}}],"entities":[{"objectId":"keeper","archetypeId":"resident","pose":{"frameId":"hall-frame","frameVersion":1,"coordinates":["-9007199254740993","2"]},"presentation":{"kind":"placeholder","label":"Keeper"}}],"presentationBindings":[{"objectId":"keeper","assetId":"keeper-reviewed","animationFamily":"idle","accessibilityLabel":"Keeper resting"}],"interactions":[{"entityId":"keeper","mode":"cognitive","actions":[{"kind":"inspect","availability":"enabled"},{"kind":"history","availability":"enabled"},{"kind":"why","availability":"enabled"},{"kind":"talk","availability":"enabled"}]}],"feedCursor":"feed-7","audienceHash":"audience-hall-observer","pack":{"id":"clockgrove.fixture-hall","version":"1.0.0"},"routes":[{"frameId":"hall-frame","frameVersion":1,"from":["2","4"],"to":["6","6"]}]}}
+{"tenantId":"tenant-scene","worldId":"world-hall","timelineId":"timeline-main","spaceId":"hall","protocolVersion":1,"messageId":"message-snapshot","sentAt":"2026-10-30T22:00:00Z","traceparent":"00-00000000000000000000000000000001-0000000000000001-01","projectionRevision":"9007199254740993","lane":"projection","type":"snapshot","payload":{"tenantId":"tenant-scene","worldId":"world-hall","timelineId":"timeline-main","spaceId":"hall","privacyClass":"public_scene","compatibility":{"projectionVersion":2,"assetManifestVersion":2,"clientVersion":1},"revision":"9007199254740993","simulationTime":"9007199254740995","weather":{"rainIntensity":6000},"hierarchy":[{"spaceId":"hall","label":"Hall"},{"spaceId":"den","label":"Den","parentSpaceId":"hall"}],"frames":[{"frameId":"hall-frame","version":1,"dimensions":2,"unit":{"name":"millimetre","fractionalDigits":0},"axes":{"axes":[{"name":"x","positiveDirection":"east"},{"name":"y","positiveDirection":"north"}]},"origin":["0","0"],"gravity":{"kind":"constant-vector","vector":["0","-9800"]}}],"entities":[{"objectId":"keeper","archetypeId":"resident","pose":{"frameId":"hall-frame","frameVersion":1,"coordinates":["-9007199254740993","2"]},"presentation":{"kind":"placeholder","label":"Keeper"}}],"interactions":[{"entityId":"keeper","mode":"cognitive","actions":[{"kind":"inspect","availability":"enabled"},{"kind":"history","availability":"enabled"},{"kind":"why","availability":"enabled"},{"kind":"talk","availability":"enabled"}]}],"feedCursor":"feed-7","audienceHash":"audience-hall-observer","pack":{"id":"clockgrove.fixture-hall","version":"1.0.0"},"routes":[{"frameId":"hall-frame","frameVersion":1,"from":["2","4"],"to":["6","6"]}],"activities":[{"objectId":"keeper","action":"rest","atTarget":true}]}}
 ```
 
 ```json
-{"tenantId":"tenant-scene","worldId":"world-hall","timelineId":"timeline-main","spaceId":"hall","protocolVersion":1,"messageId":"message-patch","sentAt":"2026-10-30T22:00:00Z","traceparent":"00-00000000000000000000000000000001-0000000000000001-01","projectionRevision":"9007199254740994","lane":"projection","type":"patch","payload":{"fromRevision":"9007199254740993","toRevision":"9007199254740994","operations":[{"op":"upsert_entity","entity":{"objectId":"keeper","archetypeId":"resident","pose":{"frameId":"hall-frame","frameVersion":1,"coordinates":["-9007199254740993","2"]},"presentation":{"kind":"placeholder","label":"Keeper"}}},{"op":"remove_entity","objectId":"leaf"},{"op":"upsert_frame","frame":{"frameId":"hall-frame","version":1,"dimensions":2,"unit":{"name":"millimetre","fractionalDigits":0},"axes":{"axes":[{"name":"x","positiveDirection":"east"},{"name":"y","positiveDirection":"north"}]},"origin":["0","0"],"gravity":{"kind":"constant-vector","vector":["0","-9800"]}}},{"op":"remove_frame","frameId":"old-frame"},{"op":"set_clock","simulationTime":"9007199254740997"},{"op":"set_weather","weather":{"rainIntensity":7000}},{"op":"upsert_space","space":{"spaceId":"porch","label":"Porch","parentSpaceId":"hall"}},{"op":"remove_space","spaceId":"shed"},{"op":"upsert_presentation","binding":{"objectId":"keeper","assetId":"keeper-reviewed","animationFamily":"idle","accessibilityLabel":"Keeper resting"}},{"op":"remove_presentation","objectId":"leaf"},{"op":"upsert_interaction","interaction":{"entityId":"keeper","mode":"cognitive","actions":[{"kind":"inspect","availability":"enabled"},{"kind":"history","availability":"enabled"},{"kind":"why","availability":"enabled"},{"kind":"talk","availability":"enabled"}]}},{"op":"remove_interaction","objectId":"leaf"},{"op":"set_pack","pack":{"id":"clockgrove.fixture-hall","version":"1.0.0"}},{"op":"set_routes","routes":[{"frameId":"hall-frame","frameVersion":1,"from":["2","4"],"to":["6","6"]}]},{"op":"set_feed_cursor","feedCursor":"feed-8"},{"op":"set_compatibility","compatibility":{"projectionVersion":2,"assetManifestVersion":2,"clientVersion":1}}],"sourceEventIds":["event-rain","event-rest"],"audienceHash":"audience-hall-observer"}}
+{"tenantId":"tenant-scene","worldId":"world-hall","timelineId":"timeline-main","spaceId":"hall","protocolVersion":1,"messageId":"message-patch","sentAt":"2026-10-30T22:00:00Z","traceparent":"00-00000000000000000000000000000001-0000000000000001-01","projectionRevision":"9007199254740994","lane":"projection","type":"patch","payload":{"fromRevision":"9007199254740993","toRevision":"9007199254740994","operations":[{"op":"upsert_entity","entity":{"objectId":"keeper","archetypeId":"resident","pose":{"frameId":"hall-frame","frameVersion":1,"coordinates":["-9007199254740993","2"]},"presentation":{"kind":"placeholder","label":"Keeper"}}},{"op":"remove_entity","objectId":"leaf"},{"op":"upsert_frame","frame":{"frameId":"hall-frame","version":1,"dimensions":2,"unit":{"name":"millimetre","fractionalDigits":0},"axes":{"axes":[{"name":"x","positiveDirection":"east"},{"name":"y","positiveDirection":"north"}]},"origin":["0","0"],"gravity":{"kind":"constant-vector","vector":["0","-9800"]}}},{"op":"remove_frame","frameId":"old-frame"},{"op":"set_clock","simulationTime":"9007199254740997"},{"op":"set_weather","weather":{"rainIntensity":7000}},{"op":"upsert_space","space":{"spaceId":"porch","label":"Porch","parentSpaceId":"hall"}},{"op":"remove_space","spaceId":"shed"},{"op":"upsert_interaction","interaction":{"entityId":"keeper","mode":"cognitive","actions":[{"kind":"inspect","availability":"enabled"},{"kind":"history","availability":"enabled"},{"kind":"why","availability":"enabled"},{"kind":"talk","availability":"enabled"}]}},{"op":"remove_interaction","objectId":"leaf"},{"op":"set_pack","pack":{"id":"clockgrove.fixture-hall","version":"1.0.0"}},{"op":"set_routes","routes":[{"frameId":"hall-frame","frameVersion":1,"from":["2","4"],"to":["6","6"]}]},{"op":"set_activities","activities":[{"objectId":"keeper","action":"rest","atTarget":true}]},{"op":"set_feed_cursor","feedCursor":"feed-8"},{"op":"set_compatibility","compatibility":{"projectionVersion":2,"assetManifestVersion":2,"clientVersion":1}}],"sourceEventIds":["event-rain","event-rest"],"audienceHash":"audience-hall-observer"}}
 ```
 
 ## Authorized scene connection transport

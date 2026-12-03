@@ -9,8 +9,8 @@ import {
   audioAssetRefusals,
   audioVariantSetRefusals,
   type InspectedAudio,
-  type PackPresentation,
 } from "@clockgrove/contracts";
+import type { PackPresentation } from "./presentation.js";
 
 export interface AudioManifestFile {
   /** Repository- or world-relative path of the manifest JSON. */

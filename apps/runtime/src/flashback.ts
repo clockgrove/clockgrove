@@ -54,7 +54,6 @@ import {
   sceneProjectionOf,
 } from "./observation.js";
 import { decideSceneAudience } from "./scene-audience.js";
-import type { ScenePresentationInput } from "./scene-presentation.js";
 import { PostgreSqlCommandOwner } from "./world-commands.js";
 
 /** A flashback's audited entry: an event or a command, and for a command the entity it follows. */
@@ -76,7 +75,6 @@ export interface FlashbackEvidenceSource {
 export interface FlashbackReaderOptions {
   readonly artifacts: ArtifactStore;
   readonly decodeResource: PartitionReplayPorts["decodeResource"];
-  readonly presentations?: readonly ScenePresentationInput[];
 }
 
 /** One journal command's contiguous events in the window; its frame is the state after the last. */
@@ -431,7 +429,6 @@ export class PostgreSqlFlashbackReader {
         state,
         livingSceneOf(scope, state),
         decision,
-        this.options.presentations ?? [],
         sequence,
         policy,
       ),

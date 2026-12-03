@@ -18,7 +18,6 @@ package re-exports and the WorldState adapter belong to the integration consumer
 | `clockgrove.resource` | 1 | `kind: "food" \| "water"`, `quantity: number` |
 | `clockgrove.lifecycle` | 1 | `status: "active" \| "retired" \| "dead"` |
 | `clockgrove.portal` | 1 | `status: "open" \| "closed"`, `endpoints`: a tuple of two places (see [Portal component](#portal-component-rw-0104)) |
-| `clockgrove.presentation` | 1 | `assetId`: kebab-case string, `animationFamily`: `idle`, `walk`, `sniff`, `eat`, `play`, `shelter`, `static` or `loop`, `accessibilityLabel: string` |
 | `clockgrove.conversation-mode` | 1 | `mode: "cognitive" \| "interpreted" \| "canonical"` (see [Conversation mode component](#conversation-mode-component-rw-0501)) |
 | `clockgrove.shelter` | 1 | `rainProtection: number` (basis points), optional `coverRadius: bigint` (fixed point, nonnegative): declares the object a shelter. Without `coverRadius` it covers only its own coordinates; with it, every position in its space and frame within that exact Euclidean distance (inclusive). An object is a shelter only when its pack declares this component |
 
@@ -103,9 +102,9 @@ world-pack SDK ([source and compatibility](../../world-pack-sdk/docs/source-and-
 [migrations](../../world-pack-sdk/docs/migrations.md)) and genesis in the simulator
 ([genesis](../../simulator/docs/genesis.md)). Deferred: rest, safety, social and curiosity needs and
 temperature effects (Wave 8 RW-0801, RW-0803 and RW-0804; the parent plan §7.8 Needs and Weather rows);
-cognition components (the owners the Wave 1 plan §5.2 names: Wave 6 RW-0605 to RW-0607). Presentation is registered by RW-0409; its state is one presentation binding's asset, animation family and
-accessibility label, and its first consumer is the runtime's decoding of a world pack's `presentation.json`
-bindings. It is not projected into WorldState, so pack state hashes do not depend on it. Not scheduled: SpatialTransform orientation and footprint, which the
+cognition components (the owners the Wave 1 plan §5.2 names: Wave 6 RW-0605 to RW-0607). No component
+carries presentation: the web client reads a world's `presentation.json`
+([world presentation](../../../docs/protocols/world-presentation.md)). Not scheduled: SpatialTransform orientation and footprint, which the
 parent plan §7.3 lists for this component. No wave plan assigns them to SpatialTransform (Wave 4 §9.2
 gives visual entities their own footprint).
 
@@ -185,7 +184,7 @@ graph are in the kernel's [spatial movement](../../kernel/docs/spatial-movement.
 
 ## Conversation mode component (RW-0501)
 
-`clockgrove.conversation-mode` version 1 is the eleventh descriptor, appended last; it keeps the closed
+`clockgrove.conversation-mode` version 1 is the tenth descriptor; it keeps the closed
 schema, version-one codec, frozen output, empty frozen upcasters and `public_scene` redaction
 contracts above and has no invariants. Its state is `mode`, drawn from `VOICE_MODES` in
 `@clockgrove/contracts`, the same vocabulary as a conversation session's voice mode

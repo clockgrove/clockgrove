@@ -193,12 +193,27 @@ function expectedOperations(canonical: HydratedWorldOwner): ScenePatchOperation[
           : [
               {
                 objectId,
+                status: m.status,
                 startedAt: m.segment.startTime,
                 ...(m.endedAt && { endedAt: m.endedAt }),
               },
             ],
       ),
     },
+    // Each projected actor's selected action, and whether it stands on that action's target.
+    ...(() => {
+      const activities = state.entities.flatMap(({ objectId, spaceId, pose, selectedAction }) => {
+        if (selectedAction === undefined || spaceId !== canonical.spaceId) return [];
+        const target = state.entities.find((e) => e.objectId === selectedAction.targetObjectId);
+        const atTarget =
+          target !== undefined &&
+          target.pose.frameId === pose.frameId &&
+          target.pose.frameVersion === pose.frameVersion &&
+          target.pose.coordinates.join() === pose.coordinates.join();
+        return [{ objectId, action: selectedAction.kind, ...(atTarget && { atTarget }) }];
+      });
+      return activities.length === 0 ? [] : [{ op: "set_activities" as const, activities }];
+    })(),
     { op: "set_feed_cursor", feedCursor: canonical.coveredHeadSequence.toString() },
     {
       op: "set_compatibility",

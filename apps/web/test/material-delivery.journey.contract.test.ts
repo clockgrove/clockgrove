@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import {
   decodeSceneMaterialDelivery,
-  SceneCompatibilityError,
   type SceneMaterialDelivery,
-} from "@clockgrove/contracts";
+} from "@clockgrove/assets/presentation";
+import { SceneCompatibilityError } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { snapshot } from "../../../packages/client/test/convergence-fixture.js";
-import { decodeWorldPresentations } from "../src/scene-look.js";
+import { decodeWorldPresentations, lookScene } from "../src/scene-look.js";
 import {
   MATERIAL_DELIVERY_BUDGET,
   materialPageCost,
@@ -96,7 +96,12 @@ it("derives effects, lighting and materials from the feed's facts and the world'
   ).toBe(1);
   // The pack binding's material is the default (idle) family's; the record's materials name others.
   const walk = { ...material, renditions: material.renditions.slice(0, 2) };
-  const [binding] = snapshot.payload.presentationBindings;
+  const binding = {
+    objectId: "keeper",
+    assetId: "keeper-reviewed",
+    animationFamily: "idle",
+    accessibilityLabel: "Keeper resting",
+  };
   const record = {
     presentation: {
       presentationVersion: 1,
@@ -109,7 +114,7 @@ it("derives effects, lighting and materials from the feed's facts and the world'
         { role: "window", assetId: "window", animationFamily: "static", objectId: "keeper" },
       ],
     },
-    drawable: [],
+    drawable: ["keeper-reviewed/walk"],
     materials: { "keeper-reviewed/walk": walk },
     activity: { families: ["idle"], moving: "walk", shelter: "s", arrived: "e", seeking: "f" },
   };
@@ -175,7 +180,7 @@ it("derives effects, lighting and materials from the feed's facts and the world'
     revision: projection.revision + 1n,
     simulationTime: 43_200_000n,
     weather: { rainIntensity: 0 },
-    presentationBindings: [{ ...binding!, animationFamily: "walk" }],
+    movements: [{ objectId: projection.entities[0]!.objectId, status: "active", startedAt: 0n }],
   });
   expect(adapter.bindings[0]?.material).toEqual(walk);
   const noon = adapter.looked?.lighting;
@@ -230,4 +235,131 @@ it("derives effects, lighting and materials from the feed's facts and the world'
     })),
   };
   expect(() => decodeSceneMaterialDelivery(invalid)).toThrow("frame exceeds texture bounds");
+});
+
+it("draws each actor in its activity's family when the pack draws it, and refuses a malformed record naming the field", () => {
+  const runtime = JSON.parse(
+    readFileSync(
+      new URL("../../../worlds/fixture/reference/runtime.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const [fixture] = decodeWorldPresentations(runtime);
+  if (!fixture) throw new Error("missing fixture presentation");
+  const [keeper] = snapshot.payload.entities;
+  // The feed's facts: which actors move, what each one is doing and whether it stands at its target.
+  const facts = (
+    movements: readonly [string, "active" | "completed"][],
+    activities: readonly [string, string, boolean][],
+  ) =>
+    ({
+      ...snapshot.payload,
+      entities: ["fixture.keeper", "fixture.companion", "fixture.dependent", "fixture.den"].map(
+        (objectId) => ({ ...keeper!, objectId }),
+      ),
+      movements: movements.map(([objectId, status]) =>
+        status === "active"
+          ? { objectId, status, startedAt: 1n }
+          : { objectId, status, startedAt: 1n, endedAt: 2n },
+      ),
+      activities: activities.map(([objectId, action, atTarget]) => ({
+        objectId,
+        action,
+        ...(atTarget ? { atTarget: true } : {}),
+      })),
+    }) as never;
+  const families = (scene: unknown, record = fixture) =>
+    lookScene(scene as never, [record]).presentationBindings.map((binding) => [
+      binding.objectId,
+      binding.animationFamily,
+    ]);
+  // Moving walks, a shelter routine shelters, a seek at its target eats; the den's static family is
+  // no activity family and stays; the unprojected cedar, herb, trash can and feeder are not drawn.
+  expect(
+    families(
+      facts(
+        [
+          ["fixture.keeper", "active"],
+          ["fixture.den", "active"],
+        ],
+        [
+          ["fixture.keeper", "seek-food", true],
+          ["fixture.companion", "seek-shelter", false],
+          ["fixture.dependent", "seek-water", true],
+        ],
+      ),
+    ),
+  ).toEqual([
+    ["fixture.keeper", "walk"],
+    ["fixture.companion", "shelter"],
+    ["fixture.dependent", "eat"],
+    ["fixture.den", "static"],
+  ]);
+  // A seek short of its target sniffs; staying, a completed movement or no activity keeps idle.
+  const seeking = facts(
+    [["fixture.companion", "completed"]],
+    [
+      ["fixture.keeper", "seek-food", false],
+      ["fixture.companion", "stay", true],
+    ],
+  );
+  expect(families(seeking)).toEqual([
+    ["fixture.keeper", "sniff"],
+    ["fixture.companion", "idle"],
+    ["fixture.dependent", "idle"],
+    ["fixture.den", "static"],
+  ]);
+  // A family the pack does not draw for the asset falls back to the binding's default.
+  const undrawable = { ...fixture, drawable: fixture.drawable.filter((d) => d !== "keeper/sniff") };
+  expect(families(seeking, undrawable)[0]).toEqual(["fixture.keeper", "idle"]);
+  // The golden feed's keeper, moving under a generated pack that draws its walk (from the runtime's
+  // former derivation): the binding names the walk; its material is the client's own choice.
+  const [generated] = decodeWorldPresentations({
+    presentationVersion: 1,
+    presentations: [
+      {
+        presentation: {
+          presentationVersion: 1,
+          assetManifestVersion: 2,
+          pack: { id: "generated-world", version: "1.0.0" },
+          bindings: [
+            {
+              objectId: "keeper",
+              assetId: "keeper-reviewed",
+              animationFamily: "idle",
+              accessibilityLabel: "Keeper resting",
+            },
+          ],
+          effects: [],
+        },
+        drawable: ["keeper-reviewed/walk"],
+        activity: {
+          families: ["idle"],
+          moving: "walk",
+          shelter: "shelter",
+          arrived: "eat",
+          seeking: "sniff",
+        },
+      },
+    ],
+  });
+  const moving = {
+    ...snapshot.payload,
+    pack: { id: "generated-world", version: "1.0.0" },
+    movements: [{ objectId: keeper!.objectId, status: "active" as const, startedAt: 1n }],
+  };
+  expect(lookScene(moving, generated ? [generated] : []).presentationBindings).toEqual([
+    {
+      objectId: "keeper",
+      assetId: "keeper-reviewed",
+      animationFamily: "walk",
+      accessibilityLabel: "Keeper resting",
+    },
+  ]);
+  // The client refuses a malformed presentation record when it loads the pack, naming the field.
+  const malformed = structuredClone(runtime);
+  malformed.presentations[0].presentation.bindings[0].assetId = 7;
+  expect(() => decodeWorldPresentations(malformed)).toThrow(
+    "presentations[0].presentation.bindings[0].assetId: expected a non-empty string",
+  );
 });

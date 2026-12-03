@@ -3,9 +3,8 @@ import { decodeObserverSceneMessage, decodeSceneProjection } from "@clockgrove/c
 import { expect, it } from "vitest";
 import { sceneRoutes } from "../src/observation.js";
 import { scenePatchOperations } from "../src/scene-delivery.js";
-import { decodeScenePresentations, scenePresentationBindings } from "../src/scene-presentation.js";
 
-it("projects the installed pack and its routes as facts, and bindings without a look", () => {
+it("projects the installed pack and its routes as facts", () => {
   const envelope = decodeObserverSceneMessage(
     JSON.parse(
       readFileSync(
@@ -65,40 +64,15 @@ it("projects the installed pack and its routes as facts, and bindings without a 
       (op) => op.op === "set_routes",
     ),
   ).toEqual({ op: "set_routes", routes: [] });
-  // The feed names the family an actor's activity draws; which material it draws is the client's.
-  const inputs = decodeScenePresentations(
-    JSON.stringify([
-      {
-        presentation: {
-          presentationVersion: 1,
-          assetManifestVersion: 2,
-          pack: { id: "generated-world", version: "1.0.0" },
-          bindings: [base.presentationBindings[0]],
-          effects: [],
-        },
-        drawable: ["keeper-reviewed/walk"],
-        activity: {
-          families: ["idle"],
-          moving: "walk",
-          shelter: "shelter",
-          arrived: "eat",
-          seeking: "sniff",
-        },
-      },
-    ]),
-  );
-  const keeper = base.entities[0]!;
-  const moving = {
-    ...keeper,
-    pose: { ...keeper.pose, coordinates: keeper.pose.coordinates.map(BigInt) },
-    movement: { status: "active" },
-  } as never;
-  expect(
-    scenePresentationBindings(
-      { packId: "generated-world" },
-      [moving],
-      new Set([keeper.objectId]),
-      inputs,
-    ),
-  ).toEqual([{ ...base.presentationBindings[0], animationFamily: "walk" }]);
+  // Activities are facts the feed carries whole, like movements: set while any is held or was.
+  const { activities: _activities, ...idle } = scene;
+  const activities = [{ objectId: "keeper", action: "seek-food", atTarget: true as const }];
+  const active = decodeSceneProjection({ ...idle, activities });
+  const activityOps = (next: typeof scene, previous?: typeof scene) =>
+    scenePatchOperations(next, previous).filter((op) => op.op === "set_activities");
+  expect(activityOps(idle)).toEqual([]);
+  expect(activityOps(active)).toEqual([{ op: "set_activities", activities }]);
+  expect(activityOps({ ...idle, revision: active.revision + 1n }, active)).toEqual([
+    { op: "set_activities", activities: [] },
+  ]);
 });

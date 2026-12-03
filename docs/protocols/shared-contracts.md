@@ -203,7 +203,10 @@ redistributable Creative Commons licenses). The committed negative fixtures
 `packages/contracts/test/fixtures/asset-manifest/unreviewed.json` and `unlicensed.json` each fail it.
 
 `PackPresentation` (`presentationVersion: 1`) is a world pack's presentation metadata, stored as
-`worlds/<dir>/reference/presentation.json` beside, not inside, the pack source. It declares
+`worlds/<dir>/reference/presentation.json` beside, not inside, the pack source. Its reader
+(`decodePackPresentation`, the surface and audio decoders and `surfaceDecalRefusal`) lives in the
+asset pipeline, `packages/assets/src/presentation.ts` (`@clockgrove/assets/presentation`), not in
+contracts: the engine never reads it. It declares
 `assetManifestVersion: 2` and names the pack's id and
 version. Its `bindings` have the wire `ScenePresentationBinding` shape and bind each stable object ID
 at most once. A binding with `sway: true` declares that its object sways in the wind; without it the
@@ -218,11 +221,12 @@ selected-action kinds (`stay`, `seek-food`, `seek-shelter`, `seek-water`) the ev
 `move` only an optional repeat interval of at least 50 simulated milliseconds from the movement's
 start, and a drop `priority` from 0 to 100 (higher
 survives; the soundtrack ranks above every event). Sounds are presentation only: never simulation
-state, never journaled. The runtime fires the events into the scene projection's `audio` cues
-([realtime projection](realtime-projection.md#snapshots-and-ordered-patches)) and the browser plays
-them ([world audio](world-presentation.md#world-audio-474)). Pack conformance validates it
-([presentation-bindings](../../packages/simulator/docs/conformance.md#checks)), and the asset pipeline
-([pipeline](../../packages/assets/docs/pipeline.md)) builds, renders and uploads through it.
+state, never journaled. The web client derives the cues from the feed's movement and activity facts
+and plays them ([world audio](world-presentation.md#world-audio-474)). The web client validates the
+presentation when it loads a world and refuses a malformed one naming the field
+([presentation records](world-presentation.md#presentation-records)); the asset pipeline
+([pipeline](../../packages/assets/docs/pipeline.md)) builds, renders and uploads through it. Pack
+conformance does not read it.
 
 ### 3D model assets
 

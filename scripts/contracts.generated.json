@@ -2,11 +2,11 @@
   "files": {
     "actor-address.ts": "fa2e9ba9deac63a651203c3049ca455c57370c7d3b021bca019e05839c3d0814",
 
-    "asset-manifest.ts": "f7cb7a54c93785967aeacdc5a9b1d92053dd172c7172708876c1265dec21147a",
+    "asset-manifest.ts": "4ffc798fa21aee7dbf7bae8ccfaa08a6c5306f4bd547aad0b4d06f24211d1b04",
 
     "asset-style-profile.ts": "a46acfbe662b7c21474f42e452a24f36681000746339e39c3afc4a903dc6f61e",
 
-    "audio-asset.ts": "ebbd5fb9fdb6b2b26545bde78a0f988d9cbecc8e92782c3a418597e88d76acd4",
+    "audio-asset.ts": "585f132005671aadb954d94bcf1c770295b0aa9ea14e3cc0f4fc8f78d22ff502",
 
     "browser-protocol.ts": "1b0a727b6cdc2f497e20d13f982ece62b5e6621f1643e7388449e56903fa089f",
 
@@ -32,7 +32,7 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "27bee0632a7bb66e4b11b8669a4cfd60b4665d0b0ab0ba317b42d532cb729706",
+    "index.ts": "a2b8ce81abb3ceeb5687369c6f0207fd4496d55a2ffca1346bb206083f981fe1",
 
     "ingestion.ts": "7b9eed537cac0939e7982d4cb89bc28c2959c28a74fdd57fec988f7216df9ae9",
 
@@ -60,9 +60,9 @@
 
     "scene-interactions.ts": "15d4bb58c8347916087293a2e868decdbab34ce4335893067679df5aedf08603",
 
-    "scene-protocol.ts": "38699290ffd7bfacf49309513df4520e7601281b20c380a9b4b33b7e0598284d",
+    "scene-protocol.ts": "0f1fb3ab9baa8318891c6d6de5994941832098849dbd5c29628b0140772cfc77",
 
-    "scene-surfaces.ts": "3cf96e8e5140e245450476a2167125aba1cf13693037ee60b39f316bd29c2577",
+    "scene-surfaces.ts": "2ee3526f0b23f9b9bcb7bfb58a2a26810a04e56fe8798cd2eb594b7dd5d022f6",
 
     "spatial-units.ts": "09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248",
 

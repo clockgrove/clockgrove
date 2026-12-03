@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { executeWorldCommand } from "@clockgrove/application";
 import {
   decodeFlashback,
@@ -10,7 +9,6 @@ import {
 import { PostgreSqlArtifactStore, PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
 import {
   applyMigrations,
   withDisposableDatabase,
@@ -21,7 +19,6 @@ import { PostgreSqlCausalInspector } from "../src/inspector.js";
 import { PostgreSqlSceneStreamReader } from "../src/observation.js";
 import type { SceneAuthorityFacts } from "../src/scene-audience.js";
 import { SceneDelivery, type SceneSocket } from "../src/scene-delivery.js";
-import { decodeScenePresentations } from "../src/scene-presentation.js";
 import { RuntimeWorker } from "../src/worker.js";
 import { livingHallAuthentication } from "./living-hall-fixture.js";
 import {
@@ -43,10 +40,6 @@ it("projects a scratched zone's settled channels, bands and marks from state, th
     const world = await testWorld("fixture/reference");
     const provisioned = await provisionTestWorld(fixture, world, "principal-surfaces");
     const auth = livingHallAuthentication(provisioned);
-    const runtime = JSON.parse(
-      await readFile(`${REPO_ROOT}/worlds/fixture/reference/runtime.json`, "utf8"),
-    );
-    const presentations = decodeScenePresentations(JSON.stringify(runtime.presentations));
     await withClient(fixture.environment, async (client) => {
       const context = await auth.authenticator
         .identify(
@@ -99,7 +92,7 @@ it("projects a scratched zone's settled channels, bands and marks from state, th
       const delivery = new SceneDelivery(
         async () => ({ key: "surfaces" }),
         (opened, _authority, from) =>
-          new PostgreSqlSceneStreamReader(client, presentations).read(opened, from, context, facts),
+          new PostgreSqlSceneStreamReader(client).read(opened, from, context, facts),
         (error) => {
           throw error;
         },
@@ -149,7 +142,7 @@ it("projects a scratched zone's settled channels, bands and marks from state, th
         ).outcome,
       ).toBe("committed");
 
-      const live = await new PostgreSqlSceneStreamReader(client, presentations).read(
+      const live = await new PostgreSqlSceneStreamReader(client).read(
         attachment,
         null,
         context,
@@ -203,7 +196,6 @@ it("projects a scratched zone's settled channels, bands and marks from state, th
         flashback: new PostgreSqlFlashbackReader(client, new PostgreSqlCausalInspector(client), {
           artifacts: new PostgreSqlArtifactStore(client),
           decodeResource,
-          presentations,
         }),
       });
       const response = await worker.fetch(
@@ -239,12 +231,7 @@ it("projects a scratched zone's settled channels, bands and marks from state, th
         expect(result.outcome).toBe("committed");
       };
       const readScene = () =>
-        new PostgreSqlSceneStreamReader(client, presentations).read(
-          attachment,
-          null,
-          context,
-          facts,
-        );
+        new PostgreSqlSceneStreamReader(client).read(attachment, null, context, facts);
       const head = async () => (await readScene()).projection.revision;
       await commit({
         ...advanceCommand(world, "surface-visitor", 0n, await head()),

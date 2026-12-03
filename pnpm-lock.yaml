@@ -288,6 +288,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@clockgrove/assets':
+        specifier: workspace:*
+        version: link:../../packages/assets
       '@clockgrove/client':
         specifier: workspace:*
         version: link:../../packages/client

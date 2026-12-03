@@ -373,7 +373,7 @@ export async function withNativeWorldOwner(
   if (inherited === undefined)
     throw new Error("run this journey through runNativeWorldOwnerProcess");
   const fixture = JSON.parse(inherited) as NativeFixture;
-  const presentationSource = JSON.parse(
+  const runtimeSource = JSON.parse(
     await readFile(
       path.resolve(REPO_ROOT, "worlds", packDirectory(fixture.packName), "runtime.json"),
       "utf8",
@@ -382,15 +382,14 @@ export async function withNativeWorldOwner(
       throw error;
     }),
   );
-  const worldApprover = approver === undefined ? presentationSource.approver : approver;
+  const worldApprover = approver === undefined ? runtimeSource.approver : approver;
   const worldBindings = {
-    WORLD_PRESENTATION: JSON.stringify(presentationSource.presentations ?? []),
     ...(worldApprover == null ? {} : { WORLD_APPROVER: JSON.stringify(worldApprover) }),
-    ...(presentationSource.model === undefined
+    ...(runtimeSource.model === undefined
       ? {}
       : {
           WORLD_MODEL_CONFIG: JSON.stringify({
-            ...presentationSource.model,
+            ...runtimeSource.model,
             ...(context === undefined ? {} : { context }),
           }),
         }),

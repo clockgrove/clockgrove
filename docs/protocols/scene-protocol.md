@@ -58,7 +58,7 @@ the same way, because an unknown field may carry meaning the client cannot honou
 | Client version | `1` | `compatibility.clientVersion`. |
 
 A decoder accepts projection version 2 and the one prior version 1. A version-1 projection carries
-none of `pack`, `routes`, `movements`, `surfaces` and `audio`, and a version-1 patch carries
+none of `pack`, `routes`, `movements`, `activities` and `surfaces`, and a version-1 patch carries
 none of their `set_*` operations. Optional fields and operations may be added within a projection
 version; a client built before such an addition sees an unknown field and treats it as a decode
 error.
@@ -143,7 +143,6 @@ them apart by `type`.
 | `hierarchy` | array | Visible spaces, below. |
 | `frames` | array | Spatial frames, below. |
 | `entities` | array | Projected entities, below. |
-| `presentationBindings` | array | How to draw entities, below. |
 | `interactions` | array | Each entity's interaction card, below. |
 | `feedCursor` | string | The material-feed position this projection reflects. Opaque. |
 | `audienceHash` | string | Identifies the server's audience decision. Opaque; it grants nothing. |
@@ -151,14 +150,14 @@ them apart by `type`.
 | `pack` | object | Optional, version 2. The installed pack, below. |
 | `routes` | array | Optional, version 2. Paths through the projected frames, below. |
 | `movements` | array | Optional, version 2. Movement records. |
+| `activities` | array | Optional, version 2. Each actor's selected action, below. |
 | `surfaces` | object | Optional, version 2. Graded surface zones. |
-| `audio` | object | Optional, version 2. Soundtrack and sound cues. |
 
 A snapshot is consistent. Frame IDs are distinct, entity IDs are distinct, and each entity's pose
-names a supplied frame at its version with one coordinate per dimension. Each presentation
-binding, interaction, movement, private cognition actor, sound cue, object-hosted surface zone and
-named mark actor refers to a projected entity, never a hidden one, and each binding, interaction
-and movement names a distinct entity.
+names a supplied frame at its version with one coordinate per dimension. Each interaction,
+movement, activity, private cognition actor, object-hosted surface zone and named mark actor refers
+to a projected entity, never a hidden one, and each interaction, movement and activity names a
+distinct entity.
 
 ### Hierarchy
 
@@ -196,18 +195,9 @@ An entity is `{objectId, archetypeId, pose, presentation}`. `archetypeId` is a n
 naming the entity's kind. `presentation` is `{kind: "placeholder", label}`; `label` is fallback
 display text.
 
-### Presentation bindings
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `objectId` | ID | The bound entity. |
-| `assetId` | string | The asset to draw. |
-| `animationFamily` | string | The animation strip to play, for example `idle`, `walk`, `sniff`, `eat`, `shelter`. |
-| `accessibilityLabel` | string | Text for screen readers and the text scene. |
-| `sway` | `true` | Optional. Present only as `true`: the object sways in the wind. Absent, it stands still. |
-
-A binding says what to draw, not how it is lit: the material a family draws is in the presentation
-data a client loads for the scene's `pack`.
+The feed carries no presentation bindings and no sound cues. A client derives what to draw for each
+entity (asset, animation family, label) and which sounds each actor makes from the entity, its
+movement and activity, and the presentation data it loads itself for the scene's `pack`.
 
 ### Interactions
 
@@ -250,10 +240,17 @@ web client's puddles at each route's midpoint.
 
 ### Movements
 
-Each record is `{objectId, startedAt, endedAt?}` in simulation time. `startedAt` is when the
-entity's current route segment started; `endedAt` is present once the movement completed or was
-interrupted. Draw a pose change as a walk when the entity's movement is active or changed between
+Each record is `{objectId, status, startedAt, endedAt?}`. `status` is `active`, `completed` or
+`interrupted`. `startedAt` is the simulation time the entity's current route segment started;
+`endedAt`, the simulation time it ended, is present exactly when `status` is not `active`. Draw a pose change as a walk when the entity's movement is active or changed between
 two projections; draw any other pose change as a cut.
+
+### Activities
+
+Each record is `{objectId, action, atTarget?}`: the kind of the action the projected actor selected
+(a string, for example `seek-food`) and, present only as `true`, `atTarget` when the actor stands
+on that action's target's pose. The target itself is not named. The field is absent when no
+projected actor has selected an action.
 
 ### Surfaces
 
@@ -273,21 +270,6 @@ until simulation time `until` (a decimal), under which the channels settled. Eac
 A zone's label, its band treatments, the decal budgets and the text-scene sentence are not in the
 feed: a client derives them from these facts and the pack's presentation data; see
 [surface treatments](world-presentation.md#surface-treatments-267).
-
-### Audio
-
-`audio` is `{soundtrack?, cues}`. `soundtrack` is `{assetId}`. Each cue, at most one per actor and
-event:
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `objectId` | ID | The projected actor. |
-| `event` | string | The pack's event name, for example `move` or `arrive`. |
-| `assetId` or `variantSet` | string | Exactly one: a clip, or a set of variants to pick from. |
-| `priority` | integer | Non-negative. Over a sound budget, drop the lowest first. |
-| `since` | simulation time | When the trigger began. The sound plays at `since`. |
-| `everyMs` | integer | Optional, at least 1. Repeat every `everyMs` simulated milliseconds from `since`. |
-| `until` | simulation time | Optional, not before `since`. A repeating cue stops before it. |
 
 ## Patch
 
@@ -313,8 +295,6 @@ Each operation is an object with `op` and exactly the fields listed:
 | `set_weather` | `weather` | Replace `weather`. |
 | `upsert_space` | `space` | Add or replace the hierarchy space with this `spaceId`. |
 | `remove_space` | `spaceId` | Remove the space. |
-| `upsert_presentation` | `binding` | Add or replace the binding for `binding.objectId`. |
-| `remove_presentation` | `objectId` | Remove the binding. |
 | `upsert_interaction` | `interaction` | Add or replace the interaction for `interaction.entityId`. |
 | `remove_interaction` | `objectId` | Remove the interaction for that entity. |
 | `set_feed_cursor` | `feedCursor` | Replace `feedCursor`. |
@@ -323,8 +303,8 @@ Each operation is an object with `op` and exactly the fields listed:
 | `set_pack` | `pack` | Replace `pack`. Version 2. |
 | `set_routes` | `routes` | Replace the whole `routes` list; an empty list removes it. Version 2. |
 | `set_movements` | `movements` | Replace the whole `movements` list. Version 2. |
+| `set_activities` | `activities` | Replace the whole `activities` list. Version 2. |
 | `set_surfaces` | `surfaces` (object or `null`) | Replace `surfaces`; `null` removes it. Version 2. |
-| `set_audio` | `audio` (object or `null`) | Replace `audio`; `null` removes it. Version 2. |
 
 Any other `op` is a decode error. A patch whose `set_compatibility` declares projection version 1
 must not carry a version-2 operation. The decoder checks every `set_compatibility` version before
@@ -333,8 +313,8 @@ the shape of the patch, so a newer patch gets its stable compatibility code.
 Apply a patch to a copy of the projection, never in place. After the operations, set `revision` to
 `toRevision`, then clean up references to removed entities:
 
-- drop private cognition entries, movements and sound cues of an entity no longer projected, and
-  drop `movements` entirely if it becomes empty;
+- drop private cognition entries, movements and activities of an entity no longer projected, and
+  drop `movements` or `activities` entirely if it becomes empty;
 - drop a surface zone whose host object is no longer projected;
 - set a mark's `actorId` to `null` when its actor is no longer projected.
 
@@ -741,11 +721,11 @@ does not. Update the document for the change, then regenerate the table with
 
 | Source | Digest |
 | --- | --- |
-| `packages/contracts/src/scene-protocol.ts` | `38699290ffd7bfacf49309513df4520e7601281b20c380a9b4b33b7e0598284d` |
+| `packages/contracts/src/scene-protocol.ts` | `0f1fb3ab9baa8318891c6d6de5994941832098849dbd5c29628b0140772cfc77` |
 | `packages/contracts/src/scene-connection.ts` | `8cc378383f635b614dcb31c4eaff8638abc937578ecac7808d9fa79df4a30b49` |
 | `packages/contracts/src/scene-interactions.ts` | `15d4bb58c8347916087293a2e868decdbab34ce4335893067679df5aedf08603` |
 | `packages/contracts/src/scene-arrival.ts` | `a765f17649a551b8a9ae7903272ce0ae9f2739445486fecda8f91b0c09594926` |
-| `packages/contracts/src/scene-surfaces.ts` | `3cf96e8e5140e245450476a2167125aba1cf13693037ee60b39f316bd29c2577` |
+| `packages/contracts/src/scene-surfaces.ts` | `2ee3526f0b23f9b9bcb7bfb58a2a26810a04e56fe8798cd2eb594b7dd5d022f6` |
 | `packages/contracts/src/browser-protocol.ts` | `1b0a727b6cdc2f497e20d13f982ece62b5e6621f1643e7388449e56903fa089f` |
 | `packages/contracts/src/material.ts` | `2840d7a6d9b4f5b09fd55d6ca7f06f6a06fdbf78260e9cc825b69dd3dab3cab6` |
 | `packages/contracts/src/spatial-units.ts` | `09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248` |

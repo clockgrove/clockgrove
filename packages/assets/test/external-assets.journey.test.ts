@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { runAssetsCli } from "../src/cli.js";
 import { decodePng, encodePng, repositoryRoot, sha256Hex } from "../src/index.js";
+import { decodePackPresentation } from "../src/presentation.js";
 
 it.each(["pixel", "cartoon", "painterly"])(
   "builds and reviews an external %s world through the pinned CLI",
@@ -334,3 +335,23 @@ it.each(["pixel", "cartoon", "painterly"])(
     }
   },
 );
+
+it("decodes pack presentation metadata and refuses a doubly bound object", () => {
+  const binding = {
+    objectId: "o",
+    assetId: "fixture-critter",
+    animationFamily: "idle",
+    accessibilityLabel: "A critter",
+  };
+  const presentation = {
+    presentationVersion: 1,
+    assetManifestVersion: 2,
+    pack: { id: "p", version: "1.0.0" },
+    bindings: [binding],
+    effects: [{ role: "rain", assetId: "fixture-rain", animationFamily: "loop", objectId: null }],
+  };
+  expect(decodePackPresentation(presentation)).toEqual(presentation);
+  expect(() => decodePackPresentation({ ...presentation, bindings: [binding, binding] })).toThrow(
+    "presentation.bindings[1]: duplicate object",
+  );
+});

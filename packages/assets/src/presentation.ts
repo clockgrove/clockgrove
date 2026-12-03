@@ -1,6 +1,7 @@
 import {
   ASSET_ANIMATION_FAMILIES,
   ASSET_MANIFEST_VERSION,
+  type AssetAnimationFamily,
   AUDIO_EVENT_ACTIONS,
   AUDIO_EVENT_TRIGGERS,
   type AudioEventAction,
@@ -19,6 +20,7 @@ import {
   type ObjectId,
   optional,
   record,
+  SceneCompatibilityError,
   string,
 } from "@clockgrove/contracts";
 
@@ -387,7 +389,6 @@ export function surfaceDecalRefusal(
   }
   return undefined;
 }
-
 
 /** One pack-declared actor event bound to a sound (`assetId`) or a variant set (`variantSet`). */
 export interface PackAudioEvent {

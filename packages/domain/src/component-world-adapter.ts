@@ -59,7 +59,6 @@ export function createInitialComponentRegistry(): ComponentRegistry {
     resource,
     lifecycle,
     portal,
-    presentation,
     conversationMode,
     shelter,
   ] = createInitialComponentCatalog();
@@ -72,7 +71,6 @@ export function createInitialComponentRegistry(): ComponentRegistry {
   components.register(registration(resource));
   components.register(registration(lifecycle));
   components.register(registration(portal));
-  components.register(registration(presentation));
   components.register(registration(conversationMode));
   components.register(registration(shelter));
   return components;

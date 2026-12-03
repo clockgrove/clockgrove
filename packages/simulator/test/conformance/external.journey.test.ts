@@ -17,33 +17,7 @@ it(
     const pack = join(root, "worlds", "sample");
     try {
       await cp(join(REPO_ROOT, "worlds", "fixture"), pack, { recursive: true });
-      const assets = join(root, "assets", "manifests", "fixture-critter");
-      await mkdir(assets, { recursive: true });
-      const asset = JSON.parse(
-        await readFile(
-          join(REPO_ROOT, "packages/contracts/test/fixtures/asset-manifest/approved.json"),
-          "utf8",
-        ),
-      );
-      asset.semantic.entity = "beacon.master";
-      await writeFile(join(assets, "idle.json"), JSON.stringify(asset));
-      await writeFile(
-        join(pack, "presentation.json"),
-        JSON.stringify({
-          presentationVersion: 1,
-          assetManifestVersion: 2,
-          pack: { id: "clockgrove.test-world", version: "1.2.0" },
-          bindings: [
-            {
-              objectId: "beacon.master",
-              assetId: "fixture-critter",
-              animationFamily: "idle",
-              accessibilityLabel: "Keeper",
-            },
-          ],
-          effects: [],
-        }),
-      );
+      await mkdir(join(root, "assets", "manifests"), { recursive: true });
       const args = [
         join(REPO_ROOT, "scripts", "check-world-pack.mjs"),
         "--pack",
@@ -88,11 +62,6 @@ it(
       expect(await readFile(join(pack, "goldens", "neutral-conformance.actual.json"))).toEqual(
         original,
       );
-      await rm(join(assets, "idle.json"));
-      await expect(run()).rejects.toMatchObject({
-        code: 1,
-        stderr: expect.stringContaining('check "presentation-bindings"'),
-      });
       for (const invalid of [
         [],
         [...args.slice(1), "--pack", "worlds/sample"],

@@ -123,9 +123,6 @@ export function semantic(projection: SceneProjection | null) {
     hierarchy: [...projection.hierarchy].sort((a, b) => compareText(a.spaceId, b.spaceId)),
     frames: [...projection.frames].sort((a, b) => compareText(a.frameId, b.frameId)),
     entities: [...projection.entities].sort((a, b) => compareText(a.objectId, b.objectId)),
-    presentationBindings: [...projection.presentationBindings].sort((a, b) =>
-      compareText(a.objectId, b.objectId),
-    ),
     interactions: [...projection.interactions].sort((a, b) => compareText(a.entityId, b.entityId)),
   };
   const normalized = JSON.stringify(content, (_key, value: unknown) =>

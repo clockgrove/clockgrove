@@ -74,11 +74,8 @@ it("refuses every private sentinel, private talk, operator lanes and nested exte
     },
     {
       ...projection,
-      presentationBindings: [
-        {
-          ...projection.presentationBindings[0],
-          providerIdentity: fixture.excluded.providerIdentity,
-        },
+      activities: [
+        { ...projection.activities[0], providerIdentity: fixture.excluded.providerIdentity },
       ],
     },
     {

@@ -25,17 +25,13 @@ const step = (from: SceneProjection, operations: unknown[]) =>
 /** Removes the fixture's keeper with everything that names it. */
 const removeKeeper = [
   { op: "remove_entity", objectId: "keeper" },
-  ...projection.presentationBindings.map((binding) => ({
-    op: "remove_presentation",
-    objectId: binding.objectId,
-  })),
   ...projection.interactions.map((interaction) => ({
     op: "remove_interaction",
     objectId: interaction.entityId,
   })),
 ];
 
-it("sets the pack, sets and clears routes, and removes an entity with its bindings", () => {
+it("sets the pack, sets and clears routes, and removes an entity with its interactions", () => {
   const pack = { id: "clockgrove.fixture-hall", version: "2.0.0" };
   const routes = [{ frameId: "hall-frame", frameVersion: 1, from: ["0", "0"], to: ["4", "2"] }];
   const routed = step(projection, [
@@ -49,21 +45,18 @@ it("sets the pack, sets and clears routes, and removes an entity with its bindin
   ]);
   expect(step(routed, [{ op: "set_routes", routes: [] }])).not.toHaveProperty("routes");
   const left = step(projection, removeKeeper);
-  expect([left.entities, left.presentationBindings, left.interactions]).toEqual([[], [], []]);
-  // An entity that is not projected cannot keep a binding: the whole state is validated.
+  expect([left.entities, left.interactions]).toEqual([[], []]);
+  // An entity that is not projected cannot keep an interaction: the whole state is validated.
   expect(() => step(projection, [{ op: "remove_entity", objectId: "keeper" }])).toThrow();
 });
 
-it("keeps audio cues to projected actors and sets or clears the audio whole", () => {
-  const audio = {
-    soundtrack: { assetId: "hall-theme" },
-    cues: [{ objectId: "keeper", event: "step", assetId: "step-1", priority: 2, since: 5n }],
-  };
-  const heard = step(projection, [{ op: "set_audio", audio }]);
-  expect(heard.audio).toEqual(audio);
-  // The keeper leaves: its cue goes with it, the soundtrack stays.
-  expect(step(heard, removeKeeper).audio).toEqual({ soundtrack: audio.soundtrack, cues: [] });
-  expect(step(heard, [{ op: "set_audio", audio: null }])).not.toHaveProperty("audio");
+it("sets activities whole and keeps them to projected actors", () => {
+  const activities = [{ objectId: "keeper", action: "tend", atTarget: true }];
+  const busy = step(projection, [{ op: "set_activities", activities }]);
+  expect(busy.activities).toEqual(activities);
+  // The keeper leaves: its activity goes with it, and an empty list leaves the field out.
+  expect(step(busy, removeKeeper)).not.toHaveProperty("activities");
+  expect(step(busy, [{ op: "set_activities", activities: [] }])).not.toHaveProperty("activities");
 });
 
 // Issue 267: a scratch reaches an open scene as `set_surfaces`; the client replaces the surfaces

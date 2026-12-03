@@ -1,6 +1,13 @@
 {
   "initial": {
     "content": {
+      "activities": [
+        {
+          "action": "rest",
+          "atTarget": true,
+          "objectId": "keeper"
+        }
+      ],
       "audienceHash": "audience-hall-observer",
       "compatibility": {
         "assetManifestVersion": 2,
@@ -99,14 +106,6 @@
         "id": "clockgrove.fixture-hall",
         "version": "1.0.0"
       },
-      "presentationBindings": [
-        {
-          "accessibilityLabel": "Keeper resting",
-          "animationFamily": "idle",
-          "assetId": "keeper-reviewed",
-          "objectId": "keeper"
-        }
-      ],
       "privacyClass": "public_scene",
       "revision": "9007199254740993",
       "routes": [
@@ -132,10 +131,17 @@
       },
       "worldId": "world-hall"
     },
-    "hash": "6d27b58b8510ba84f696585106a68cadb7b1f784ba80f76463aca49f071e3536"
+    "hash": "2c211faee10f96ad249a6f34c1d10c19e7eed7178ece93ac3839378efb2dadf0"
   },
   "commit": {
     "content": {
+      "activities": [
+        {
+          "action": "rest",
+          "atTarget": true,
+          "objectId": "keeper"
+        }
+      ],
       "audienceHash": "audience-hall-observer",
       "compatibility": {
         "assetManifestVersion": 2,
@@ -239,14 +245,6 @@
         "id": "clockgrove.fixture-hall",
         "version": "1.0.0"
       },
-      "presentationBindings": [
-        {
-          "accessibilityLabel": "Keeper resting",
-          "animationFamily": "idle",
-          "assetId": "keeper-reviewed",
-          "objectId": "keeper"
-        }
-      ],
       "privacyClass": "public_scene",
       "revision": "9007199254740994",
       "routes": [
@@ -272,10 +270,17 @@
       },
       "worldId": "world-hall"
     },
-    "hash": "6d17086a90037237d4b7531f8bdc5ff3738618dfc9fffb617b2c9a942aa05b06"
+    "hash": "619c49230938623e3cfefed7b2cde7eacb1ae430eeedb8919aab6ad50a40b84b"
   },
   "final": {
     "content": {
+      "activities": [
+        {
+          "action": "rest",
+          "atTarget": true,
+          "objectId": "keeper"
+        }
+      ],
       "audienceHash": "audience-hall-observer",
       "compatibility": {
         "assetManifestVersion": 2,
@@ -379,14 +384,6 @@
         "id": "clockgrove.fixture-hall",
         "version": "1.0.0"
       },
-      "presentationBindings": [
-        {
-          "accessibilityLabel": "Keeper resting",
-          "animationFamily": "idle",
-          "assetId": "keeper-reviewed",
-          "objectId": "keeper"
-        }
-      ],
       "privacyClass": "public_scene",
       "revision": "9007199254740996",
       "routes": [
@@ -412,6 +409,6 @@
       },
       "worldId": "world-hall"
     },
-    "hash": "1d380a76c8bd09141a8aa01d77829a397cd1e81f8d7dbdbe95b1eff4b426c79b"
+    "hash": "634c81c41a0dd3b8fe5d129524c88b85ce8201ff3d6f9e5b0aadb4e9d74f1b9c"
   }
 }

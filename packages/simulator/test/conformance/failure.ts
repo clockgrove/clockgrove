@@ -43,5 +43,4 @@ export const CHECKS = {
   golden: "golden-match",
   observations: "run-observations",
   neutrality: "engine-neutrality",
-  presentation: "presentation-bindings",
 } as const;

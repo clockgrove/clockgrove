@@ -11,6 +11,8 @@ const web = path.join(app, "src");
 // Wave 4 plan §3.1 and §5: Three.js stays in its renderer adapter, which reaches the React shell only
 // through the renderer-neutral bridge, which imports only contracts and the scene protocol client
 // (@clockgrove/client, itself confined to contracts); React, TanStack Query and Zustand stay in the shell.
+// #648: any web module may read a pack's presentation through the asset pipeline's browser-safe
+// reader, @clockgrove/assets/presentation (itself confined to contracts), never the pipeline itself.
 const adapter = path.join(web, "renderer.ts");
 const bridge = path.join(web, "world-scene-adapter");
 const content = path.join(web, "renderer-content.ts");
@@ -53,6 +55,7 @@ export function assertBrowserSource(source, file) {
       const allowed =
         target === "@clockgrove/contracts" ||
         target === "@clockgrove/client" ||
+        target === "@clockgrove/assets/presentation" ||
         (path.resolve(file) === adapter
           ? target === "three/webgpu" ||
             target === "three/tsl" ||
@@ -94,7 +97,7 @@ export function assertBrowserSource(source, file) {
 // included), class body, export, signature or new scene file does. Each file is
 // digested by the contract-drift parse, so formatting and comments never count. After reviewing a
 // deliberate vocabulary change, set the digest to the value the failure reports.
-const SUCCESSOR_VOCABULARY_DIGEST = "b83b974fd06823eebeb9817990bb247067791117ad637aeac2ad19b36f4af977";
+const SUCCESSOR_VOCABULARY_DIGEST = "0a3877161fd8a2c4ebf73eae389f7ec7ca5f9780f9c4b520af5cce7ee1e0c42e";
 export function successorVocabularyDigest(sources) {
   const files = Object.keys(sources)
     .filter((name) => /^scene-[\w-]+\.ts$/u.test(name))

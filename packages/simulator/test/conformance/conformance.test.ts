@@ -10,7 +10,6 @@ import {
 } from "./checks.js";
 import { checkEngineNeutrality } from "./neutrality.js";
 import { discoverPackDirectories, loadAllPacks, loadPack, SMALL_PACKS } from "./pack-source.js";
-import { checkPresentationBindings } from "./presentation.js";
 import { ResourceLedger } from "./runtime.js";
 import { checkScenarios } from "./scenarios.js";
 
@@ -67,10 +66,6 @@ describe("pack conformance", () => {
 
       it("covers the engine contracts", async () => {
         await checkContractCoverage(await loadPack(directory));
-      });
-
-      it("binds its presentation metadata to pack actors and asset manifests", async () => {
-        await checkPresentationBindings(await loadPack(directory));
       });
 
       it("pairs every scenario with exactly one golden", async () => {
