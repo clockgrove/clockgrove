@@ -38,15 +38,22 @@ Without it the shell uses its neutral default, with no atlas. Set `CLOCKGROVE_WO
 to the world's reviewed static-asset directory, the asset build's output: the `atlases.json`
 index and each page's PNG and animation JSON it lists. An explicit path must name an existing directory; relative paths resolve from
 Vite's working directory. Without this input the current compatibility default is
-the world's reviewed asset directory. Use absolute paths when invoking pnpm from another repository.
+the world's reviewed asset directory. Set `CLOCKGROVE_WORLD_PRESENTATION` to the world's
+`runtime.json` (or any JSON document `{"presentationVersion": 1, "presentations": [...]}` of the
+records described under [Runtime inputs](#runtime-inputs)); only `presentationVersion` and
+`presentations` are compiled into the browser. Vite refuses a malformed record at startup, naming
+the field (for example `presentations[0].activity.moving`). Without it the client uses the
+fixture's `worlds/fixture/reference/runtime.json`. Use absolute paths when invoking pnpm from another repository.
 For example, from an external world repository beside the pinned Clockgrove checkout:
 
 ```sh
 CLOCKGROVE_WORLD_SHELL="$PWD/worlds/sample/shell.json" \
 CLOCKGROVE_WORLD_ASSETS="$PWD/assets/reviewed" \
+CLOCKGROVE_WORLD_PRESENTATION="$PWD/worlds/sample/runtime.json" \
   pnpm --dir ../clockgrove --filter @clockgrove/web dev
 CLOCKGROVE_WORLD_SHELL="$PWD/worlds/sample/shell.json" \
 CLOCKGROVE_WORLD_ASSETS="$PWD/assets/reviewed" \
+CLOCKGROVE_WORLD_PRESENTATION="$PWD/worlds/sample/runtime.json" \
   pnpm --dir ../clockgrove --filter @clockgrove/web build
 ```
 
@@ -96,8 +103,9 @@ Supply all three options together. Paths resolve from the caller's working direc
 world remains outside the platform checkout. The command provisions the selected pack in
 disposable PostgreSQL, starts the native workerd runtime and serves the web shell with the
 selected theme and static assets. It reads optional `runtime.json` beside the pack's manifest,
-serializing `presentations` and `model` into the runtime bindings described below. An omitted
-runtime file uses neutral presentation and the generic model defaults.
+serializing `presentations` and `model` into the runtime bindings described below. The session also
+sets `CLOCKGROVE_WORLD_PRESENTATION` to that file, unless already set, so the web client derives the
+same world's look. An omitted runtime file uses neutral presentation and the generic model defaults.
 
 Open the printed URL and sign in with the printed local credential. That credential grants
 observation only. Ctrl-C stops the session and removes its database and runtime storage;
@@ -119,6 +127,7 @@ CI job after the [pinned conformance recipe](../../packages/simulator/docs/confo
 ```sh
 CLOCKGROVE_WORLD_SHELL="$PWD/worlds/raccoons/shell.json" \
 CLOCKGROVE_WORLD_ASSETS="$PWD/assets/reviewed" \
+CLOCKGROVE_WORLD_PRESENTATION="$PWD/worlds/raccoons/runtime.json" \
   pnpm --dir ../clockgrove --filter @clockgrove/web build
 ```
 
@@ -409,8 +418,15 @@ The runtime composition binds `WORLD_PRESENTATION` to a JSON array of presentati
 Each record contains `presentation` (the existing versioned `PackPresentation` wire document),
 `drawable` (available `assetId/animationFamily` pairs), and `activity` (the families whose strips
 follow actor activity and the `moving`, `shelter`, `arrived`, `seeking` replacement families).
-Only projected objects receive bindings. An omitted input produces no world-specific bindings
-or effects. Runtime inputs are decoded at composition and reused by projection readers.
+Only projected objects receive bindings. An omitted input produces no world-specific bindings.
+Runtime inputs are decoded at composition and reused by projection readers. The runtime projects
+facts only: the installed `pack` and the `routes` (anchor-graph edges of projected frames). The web
+client loads the same records (`CLOCKGROVE_WORLD_PRESENTATION`, above) and derives the look in
+`apps/web/src/scene-look.ts`: the record whose `presentation.pack.id` is the feed's `pack.id` places
+a puddle at the floored midpoint of every route and a lantern or window at its projected object's
+pose; each binding takes `materials["<assetId>/<animationFamily>"]`, else the pack binding's
+`material` when the family is the default; and the scene is lit only when the record has
+`materials` or a binding `material`. No pack or no record: no effects, lighting or materials.
 
 `WORLD_MODEL_CONFIG` binds a JSON object with `alias`, `modelName`, `identity`, `sceneLabel`, `commandPrefix`
 and `aliases`. The alias definitions retain the model gateway's provider-neutral route,
@@ -437,21 +453,21 @@ configuration, proving that a world can use neutral geometry and ordinary projec
 An atlas-free scene still draws geometry, renders frames and supports canvas picking; readiness
 does not require an atlas texture when `scene.atlases` is `false`.
 
-### Continuous time-of-day projection
+### Continuous time of day
 
-Optional `SceneLighting.environment` carries finite `daylight` in [0,1], RGB hex
+The web client's `SceneLighting.environment` carries finite `daylight` in [0,1], RGB hex
 `ambientColour`, nonnegative finite `ambientIntensity`, and RGB hex `backgroundColour`,
-`fogColour`, `gradeColour`. These are committed presentation data, independent of renderer APIs.
+`fogColour`, `gradeColour`, derived from the feed's clock and weather, independent of renderer APIs.
 Omitting the field preserves legacy consumers' binary environment. The renderer applies grade to
 scene pixels before the low-tier label composite; the optional environment also lets the text path
 report lamps through dawn/dusk consistently with their fading visible effects.
 
-`defaultSceneLighting(simulationTime, weather, effects)` is the shared pure presentation default
-for material worlds and offline compositions. It uses a canonical 86,400,000 ms period (the existing
+`defaultSceneLighting(simulationTime, weather, effects)` in `apps/web/src/scene-look.ts` is the
+web client's pure presentation default for material worlds and offline compositions. It uses a canonical 86,400,000 ms period (the existing
 scene clock convention), normalized for negative times, smooth daylight transitions centred on
 06:00 and 18:00, warm horizon colours, and inverse-daylight lamp intensity. It never reads wall time.
 The two-hour transition and colour palette are visual policy decisions for #184, not simulation
-rules or hardware performance claims. Callers may supply their own validated lighting/environment.
+rules or hardware performance claims.
 Content shares the scene's continuous ambient and directional lights through its attached root,
 without a per-world renderer branch. It also shares the scene's real depth (#266): `place` anchors
 content at the floor's real world-space depth and scales its local axes 12.5 on all three, so a

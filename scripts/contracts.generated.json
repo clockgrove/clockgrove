@@ -2,7 +2,7 @@
   "files": {
     "actor-address.ts": "fa2e9ba9deac63a651203c3049ca455c57370c7d3b021bca019e05839c3d0814",
 
-    "asset-manifest.ts": "d8518af68d095bb0b336e92240b73868abc576e2730feb93b2878ec44a42d9d8",
+    "asset-manifest.ts": "f7cb7a54c93785967aeacdc5a9b1d92053dd172c7172708876c1265dec21147a",
 
     "asset-style-profile.ts": "a46acfbe662b7c21474f42e452a24f36681000746339e39c3afc4a903dc6f61e",
 
@@ -60,7 +60,7 @@
 
     "scene-interactions.ts": "15d4bb58c8347916087293a2e868decdbab34ce4335893067679df5aedf08603",
 
-    "scene-protocol.ts": "58365389dc9cc97c1436a43c21fb322f2f57cb679fe60299e5691aaa68f2afb7",
+    "scene-protocol.ts": "38699290ffd7bfacf49309513df4520e7601281b20c380a9b4b33b7e0598284d",
 
     "scene-surfaces.ts": "08ed3dac5f816bce20c8b9ca40fb41cfac01308dcc24ebedb943b5b025d06932",
 

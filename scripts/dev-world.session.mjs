@@ -11,7 +11,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { it } from "vitest";
-import { truthOf } from "../apps/runtime/test/world-fixture.ts";
+import { packDirectory, truthOf } from "../apps/runtime/test/world-fixture.ts";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -229,6 +229,8 @@ it("serves the living hall", async () => {
       // A pack without a shell.json of its own is shown in the neutral shell.
       const packShell = path.resolve(root, "worlds", pack, "shell.json");
       if (existsSync(packShell)) process.env.CLOCKGROVE_WORLD_SHELL ??= packShell;
+      const presentation = path.resolve(root, "worlds", packDirectory(pack), "runtime.json");
+      if (existsSync(presentation)) process.env.CLOCKGROVE_WORLD_PRESENTATION ??= presentation;
       const server = await createServer({
         root: path.join(root, "apps/web"),
         configFile: path.join(root, "apps/web/vite.config.ts"),

@@ -101,9 +101,15 @@ open a world with material assets, confirm `metrics.materialTextureFormat` is `a
 the network panel shows `.ktx2` pages and no material `.png`, and the sprites draw the right way
 up.
 
-Projected `lighting` carries sun/moon directions and colours, placed light properties, weather
-intensity and a grading key. Renderer implementations consume supported parameters from this
-committed data. Legacy projections without lighting retain their existing environment policy.
+The feed carries facts, and the web client derives the look (`apps/web/src/scene-look.ts`,
+`lookScene`): from the feed's `pack`, `routes`, entities, clock and weather and the world's
+presentation records, which Vite compiles in from `CLOCKGROVE_WORLD_PRESENTATION` (a world's
+`runtime.json`; the fixture's when unset; see
+[browser shell v1](../../../docs/protocols/world-presentation.md#browser-shell-v1)), it derives the
+placed `effects`, each binding's `material` and the `lighting`: sun/moon directions and colours,
+placed light properties, weather intensity and a grading key. `ThreeWorldSceneAdapter` applies
+patches to the facts and draws their look. A world whose record has no materials is unlit and
+keeps the existing environment policy.
 
 ## Isometric rules (§9.2)
 
@@ -162,11 +168,11 @@ committed data. Legacy projections without lighting retain their existing enviro
   entity is active, or differs from the previous projection's (a new segment, or the one that just
   completed or was interrupted). Any other pose change is a cut, however short: a teleport, a
   respawn, a pose set outside movement, or a change of frame. There is no physics engine.
-- **Environment.** Lighting and weather read only the committed projection, never painted highlights
-  in the art. With no lighting environment projected, night is before 06:00 or from 18:00 on the
+- **Environment.** Lighting and weather derive only from the committed projection, never painted
+  highlights in the art. With no lighting environment derived, night is before 06:00 or from 18:00 on the
   HUD's 24-hour face: the first and last quarter of the pack's day length (`setDayLength`), or of the
   canonical 86 400 000 ms day when the pack declares none.
-  Projection `effects` bind reviewed `<assetId>/<animationFamily>` strips and poses. Puddles show
+  Derived `effects` bind reviewed `<assetId>/<animationFamily>` strips and poses. Puddles show
   while `rainIntensity` is above zero, above shadows and below standing bodies; when rain ends they
   fade over 400 ms, or vanish immediately under reduced motion. Lantern and window sources light
   at night. Hidden effects stop animating; reduced motion holds shown effects at frame 0.
@@ -199,7 +205,7 @@ geometry through the separate renderer contract below, sharing the same material
 Atlas material channels belong to the presentation contract. Until issue 66 supplies normal, height,
 emissive, roughness/wetness and wind maps, the current reviewed atlas binding is flat albedo.
 Missing channels use neutral defaults, rather than extracting a normal, height, emissive mask or
-light source from the art's brightness. Light activation and poses come from projection effects;
+light source from the art's brightness. Light activation and poses come from the derived effects;
 clock/weather patches change the light rig without changing world state or rereading art. World-supplied
 content brings its own maps through the renderer extension; it does not extend atlas bindings or decide
 issue 66's material model.
@@ -772,25 +778,24 @@ It asserts backing/scene dimensions and accounted texture allocation. Phone emul
 correctness of the lower tier; recent-phone hardware cadence and GPU-complete timing still need
 maintainer qualification. Changed visual digests require the existing capture review workflow.
 
-### Continuous projected environment
+### Continuous environment
 
 `SceneLighting.environment` optionally supplies `daylight` (0–1), ambient colour and intensity,
 background/fog colours and an RGB grade multiplier. The renderer consumes these values on every
 projection, including under reduced motion, and multiplies scene colour before compositing the
 low-tier full-resolution labels. Changing tier retains the current grade. Omission preserves the
 legacy 06:00–18:00 binary environment and white grade. Sun/moon directions and all intensities
-remain renderer-neutral projection data; `gradingKey` labels the phase rather than selecting a
+remain renderer-neutral data; `gradingKey` labels the phase rather than selecting a
 renderer-local preset.
 
-The shared `defaultSceneLighting` presentation policy uses canonical simulation milliseconds on a
+The web client's `defaultSceneLighting` presentation policy (`apps/web/src/scene-look.ts`) uses canonical simulation milliseconds on a
 24-hour periodic cycle. Decision for #184: smoothstep over solar elevation ±15° gives two-hour
 dawn/dusk transitions centred on 06:00/18:00, with warm sunlight and grading at the horizon.
 Midnight/noon retain the existing ambient and directional intensity endpoints; lamps fade with
 inverse daylight. RGB colours are rounded to 8-bit channels, while intensities vary continuously.
 Lantern/window effect opacity follows daylight; puddles retain their rain policy. This adds only
-bounded scalar work per projection, no targets, textures or wall-clock animation. Worlds can
-project a different rig/environment without changing the renderer. The offline renderer fixture
-uses the same policy and offers a continuous time slider. Final golden approval and physical
+bounded scalar work per projection, no targets, textures or wall-clock animation. The offline
+renderer fixture uses the same policy through its own presentation records and offers a continuous time slider. Final golden approval and physical
 phone performance qualification remain separate from this backend correctness proof.
 
 Issue #184 adds bounded content lights and opt-in scene shadows, accounted within tier

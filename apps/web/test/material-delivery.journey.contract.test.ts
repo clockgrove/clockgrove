@@ -6,6 +6,7 @@ import {
 } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { snapshot } from "../../../packages/client/test/convergence-fixture.js";
+import { decodeWorldPresentations } from "../src/scene-look.js";
 import {
   MATERIAL_DELIVERY_BUDGET,
   materialPageCost,
@@ -13,7 +14,7 @@ import {
 } from "../src/world-scene-adapter.js";
 import { Headless3DAdapter } from "./headless-3d-adapter.js";
 
-it("delivers every channel to an adapter while an albedo-only client selects density within budgets", () => {
+it("derives effects, lighting and materials from the feed's facts and the world's presentation, and delivers every channel while an albedo-only client selects density within budgets", () => {
   const declared = JSON.parse(
     readFileSync(new URL("../scene-budgets.json", import.meta.url), "utf8"),
   ).budgets;
@@ -93,18 +94,115 @@ it("delivers every channel to an adapter while an albedo-only client selects den
     selectMaterialRendition(material, 2, { ...budget, textureBytes: 1024 }, ["albedo", "normal"])
       ?.density,
   ).toBe(1);
+  // The pack binding's material is the default (idle) family's; the record's materials name others.
+  const walk = { ...material, renditions: material.renditions.slice(0, 2) };
+  const [binding] = snapshot.payload.presentationBindings;
+  const record = {
+    presentation: {
+      presentationVersion: 1,
+      assetManifestVersion: 2,
+      pack: { id: "clockgrove.fixture-hall", version: "1.0.0" },
+      bindings: [{ ...binding, material }],
+      effects: [
+        { role: "puddle", assetId: "puddle", animationFamily: "loop", objectId: null },
+        { role: "lantern", assetId: "lamp", animationFamily: "static", objectId: "keeper" },
+        { role: "window", assetId: "window", animationFamily: "static", objectId: "keeper" },
+      ],
+    },
+    drawable: [],
+    materials: { "keeper-reviewed/walk": walk },
+    activity: { families: ["idle"], moving: "walk", shelter: "s", arrived: "e", seeking: "f" },
+  };
+  const malformed = { ...record, activity: { ...record.activity, moving: 3 } };
+  expect(() =>
+    decodeWorldPresentations({ presentationVersion: 1, presentations: [record, malformed] }),
+  ).toThrow("presentations[1].activity.moving: expected string");
+  const [route] = snapshot.payload.routes ?? [];
   const projection = {
     ...snapshot.payload,
-    presentationBindings: snapshot.payload.presentationBindings.map((binding) => ({
-      ...binding,
-      material,
-    })),
+    simulationTime: 0n,
+    routes: [{ ...route!, from: ["-3", "4"], to: ["0", "6"] }],
   };
-  const adapter = new Headless3DAdapter();
+  const adapter = new Headless3DAdapter(
+    decodeWorldPresentations({ presentationVersion: 1, presentations: [record], model: {} }),
+  );
   adapter.loadSnapshot(projection);
   adapter.setReducedMotion(true);
   expect(adapter.bindings[0]?.material).toEqual(material);
   expect(adapter.nodes.get(projection.entities[0]!.objectId)?.material?.delivery).toEqual(material);
+  const pose = projection.entities[0]!.pose;
+  // A puddle at the route's floored midpoint, a lantern and a window at their projected object.
+  expect(adapter.looked?.effects).toEqual([
+    {
+      role: "puddle",
+      assetId: "puddle",
+      animationFamily: "loop",
+      pose: { ...pose, coordinates: ["-2", "5"] },
+    },
+    { role: "lantern", assetId: "lamp", animationFamily: "static", pose },
+    { role: "window", assetId: "window", animationFamily: "static", pose },
+  ]);
+  expect(adapter.looked?.lighting).toEqual({
+    directional: [
+      { kind: "sun", direction: [Math.cos(-Math.PI / 2), 0, 1], colour: "#fff1d6", intensity: 0 },
+      {
+        kind: "moon",
+        direction: [-Math.cos(-Math.PI / 2), -0, -1],
+        colour: "#cbdcff",
+        intensity: Math.PI * 0.25,
+      },
+    ],
+    placed: ["lantern", "window"].map((kind) => ({
+      kind,
+      pose,
+      colour: "#ffb966",
+      intensity: 1500,
+      rangeMetres: 14.4,
+    })),
+    weatherIntensity: 0.6,
+    gradingKey: "night",
+    environment: {
+      daylight: 0,
+      ambientColour: "#9caeca",
+      ambientIntensity: Math.PI * 0.4,
+      backgroundColour: "#192b20",
+      fogColour: "#25334c",
+      gradeColour: "#d6dfff",
+    },
+  });
+  adapter.loadSnapshot({
+    ...projection,
+    revision: projection.revision + 1n,
+    simulationTime: 43_200_000n,
+    weather: { rainIntensity: 0 },
+    presentationBindings: [{ ...binding!, animationFamily: "walk" }],
+  });
+  expect(adapter.bindings[0]?.material).toEqual(walk);
+  const noon = adapter.looked?.lighting;
+  expect(noon?.directional.map((light) => light.intensity)).toEqual([Math.PI, 0]);
+  expect(noon?.placed.map((light) => light.intensity)).toEqual([0, 0]);
+  expect(noon?.gradingKey).toBe("day");
+  expect(noon?.environment).toEqual({
+    daylight: 1,
+    ambientColour: "#ffffff",
+    ambientIntensity: Math.PI,
+    backgroundColour: "#3f6b3a",
+    fogColour: "#43534b",
+    gradeColour: "#ffffff",
+  });
+  // The fixture world's committed presentation has no materials, so its scene carries no lighting.
+  const fixture = new Headless3DAdapter(
+    decodeWorldPresentations(
+      JSON.parse(
+        readFileSync(
+          new URL("../../../worlds/fixture/reference/runtime.json", import.meta.url),
+          "utf8",
+        ),
+      ),
+    ),
+  );
+  fixture.loadSnapshot(snapshot.payload);
+  expect([fixture.looked?.lighting, fixture.bindings[0]?.material]).toEqual([undefined, undefined]);
   expect(adapter.scene?.entities[0]?.presentation).toEqual(
     snapshot.payload.entities[0]?.presentation,
   );

@@ -1,8 +1,9 @@
-import { decodeSceneProjection, defaultSceneLighting } from "../../../packages/contracts/src/index.js";
+import { decodeSceneProjection } from "../../../packages/contracts/src/index.js";
 import { ThreeWorldSceneAdapter, type QualityTier } from "../../../apps/web/src/renderer.js";
 import { occlusionText } from "../../../apps/web/src/world-scene-adapter.js";
 import { FLASHBACK_PIP_LIMITS } from "../../../apps/web/src/quality-tier.js";
 import { worldShell } from "../../../apps/web/src/shell.js";
+import { decodeWorldPresentations } from "../../../apps/web/src/scene-look.js";
 import { diagnostics, fixtureContent } from "./content.js";
 import committed from "./snapshot.json";
 
@@ -10,7 +11,22 @@ const parent = document.querySelector<HTMLElement>("#scene")!;
 const status = document.querySelector<HTMLElement>("#status")!;
 const params = new URLSearchParams(location.search);
 const reports: unknown[] = [];
-let snapshot = decodeSceneProjection(committed);
+// The page's world presentation: its pack carries materials, so the client lights the scene; a
+// snapshot naming the `-lantern` pack also places a lantern at the marker.
+const record = (id: string, effects: unknown[]) => ({
+  presentation: {
+    presentationVersion: 1, assetManifestVersion: 2, pack: { id, version: "1.0.0" }, bindings: [], effects,
+  },
+  drawable: [], materials: {},
+  activity: { families: [], moving: "walk", shelter: "shelter", arrived: "eat", seeking: "sniff" },
+});
+const presentations = decodeWorldPresentations({ presentationVersion: 1, presentations: [
+  record("fixture-renderer", []),
+  record("fixture-renderer-lantern", [
+    { role: "lantern", assetId: "fixture-lamp", animationFamily: "static", objectId: "object-fixture" },
+  ]),
+] });
+let snapshot = { ...decodeSceneProjection(committed), pack: { id: "fixture-renderer", version: "1.0.0" } };
 const content = params.get("content") === "none" ? undefined : fixtureContent({
   lighting: params.has("lighting"),
   occlusion: params.has("occlusion"),
@@ -21,7 +37,6 @@ const content = params.get("content") === "none" ? undefined : fixtureContent({
 const unavailable: string[] = [];
 const create = (): ThreeWorldSceneAdapter => {
   const created: ThreeWorldSceneAdapter = new ThreeWorldSceneAdapter(parent, () => {
-    snapshot = { ...snapshot, lighting: defaultSceneLighting(snapshot.simulationTime, snapshot.weather, snapshot.effects ?? []) };
     created.loadSnapshot(snapshot);
     status.textContent = "Scene ready";
     document.body.dataset.ready = "true";
@@ -35,7 +50,7 @@ const create = (): ThreeWorldSceneAdapter => {
     // Match the client measurement ring: retain only the latest 512 observations.
     if (reports.length > 512) reports.shift();
     // Issue 273: `?pip` runs the renderer as a flashback's picture-in-picture does, with its limits.
-  }, content, params.has("pip") ? FLASHBACK_PIP_LIMITS : undefined);
+  }, content, params.has("pip") ? FLASHBACK_PIP_LIMITS : undefined, presentations);
   return created;
 };
 // #266: the page offers selection and writes the text path's line naming who is hidden, as the shell does.
@@ -52,9 +67,7 @@ let adapter = wire(create());
 
 const setEnvironment = (timeMs: bigint | number, rainIntensity: number) => {
   const simulationTime = typeof timeMs === "bigint" ? timeMs : BigInt(Math.round(timeMs));
-  snapshot = { ...snapshot, simulationTime, weather: { rainIntensity },
-    lighting: defaultSceneLighting(simulationTime, { rainIntensity }, snapshot.effects ?? []),
-  };
+  snapshot = { ...snapshot, simulationTime, weather: { rainIntensity } };
   adapter.loadSnapshot(snapshot);
 };
 const setReducedMotion = (value: boolean) => adapter.setReducedMotion(value);

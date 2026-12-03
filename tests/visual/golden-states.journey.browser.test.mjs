@@ -8,6 +8,7 @@ import { chromium } from "playwright";
 import { expect, it } from "vitest";
 import {
   advanceCommand,
+  packDirectory,
   provisionTestWorld,
   truthOf,
 } from "../../apps/runtime/test/world-fixture.ts";
@@ -172,6 +173,8 @@ const captureGoldenStates = async (backend) => {
         throw new Error(
           `Capture selection is absent from the world: ${id ?? "supply --actor and --object"}`,
         );
+    const presentation = path.join(root, "worlds", packDirectory(pack), "runtime.json");
+    if (existsSync(presentation)) process.env.CLOCKGROVE_WORLD_PRESENTATION ??= presentation;
     const server = await createServer({
       root: path.join(root, "apps/web"),
       configFile: path.join(root, "apps/web/vite.config.ts"),

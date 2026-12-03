@@ -62,7 +62,10 @@ export function assertBrowserSource(source, file) {
             local === path.join(web, "renderer-content.js") ||
             // #356: the renderer's own tier policy, free of imports.
             local === path.join(web, "quality-tier.js") ||
-            local === path.join(web, "scene-occlusion.js")
+            local === path.join(web, "scene-occlusion.js") ||
+            // #648: the look the client derives from the feed's facts, free of renderer imports.
+            local === path.join(web, "scene-look.js") ||
+            local === path.join(web, "world-presentation.js")
           : path.resolve(file) === content
             ? target === "three/webgpu" || target === "three/tsl" ||
               /^three\/addons\/(?:loaders\/(?:GLTFLoader|KTX2Loader|DRACOLoader)\.js|libs\/meshopt_decoder\.module\.js|libs\/basis\/basis_transcoder\.(?:js|wasm)\?url)$/u.test(target) ||
@@ -72,7 +75,9 @@ export function assertBrowserSource(source, file) {
                 target === "three/tsl" ||
                 local === `${bridge}.js` ||
                 local === path.join(web, "renderer-content.js")
-          : path.resolve(file) !== `${bridge}.ts` &&
+          : path.resolve(file) === `${bridge}.ts`
+            ? local === path.join(web, "scene-look.js")
+            : 
             (target === "@tanstack/react-query" ||
               target === "zustand" ||
               /^(?:react|react-dom)(?:\/|$)/u.test(target) ||
@@ -89,7 +94,7 @@ export function assertBrowserSource(source, file) {
 // included), class body, export, signature or new scene file does. Each file is
 // digested by the contract-drift parse, so formatting and comments never count. After reviewing a
 // deliberate vocabulary change, set the digest to the value the failure reports.
-const SUCCESSOR_VOCABULARY_DIGEST = "3880dd3d9f4d43ec53b8fc54de82231a157fcd4a6bfa70ec11f8cd3eddb8f23e";
+const SUCCESSOR_VOCABULARY_DIGEST = "a651debddd57ff5d191cf800321c094d4ddecb3448d9d6c78b683f17e5bc3c55";
 export function successorVocabularyDigest(sources) {
   const files = Object.keys(sources)
     .filter((name) => /^scene-[\w-]+\.ts$/u.test(name))

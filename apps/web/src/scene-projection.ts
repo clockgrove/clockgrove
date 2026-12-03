@@ -3,8 +3,8 @@ import type {
   ObjectId,
   PlaceholderPresentation,
   SceneCompatibilityCode,
-  SceneProjection,
 } from "@clockgrove/contracts";
+import type { LookedScene } from "./scene-look.js";
 
 /** Renderer-neutral resource choices; object IDs remain the lookup identity. */
 export interface SceneMaterial {
@@ -20,7 +20,7 @@ export interface SceneEntityPresentation {
 
 /** Resolve presentation bindings once for the current authorized semantic objects. */
 export function scenePresentations(
-  projection: Pick<SceneProjection, "entities" | "presentationBindings">,
+  projection: Pick<LookedScene, "entities" | "presentationBindings">,
 ): ReadonlyMap<ObjectId, SceneEntityPresentation> {
   const bindings = new Map(
     projection.presentationBindings.map((binding) => [binding.objectId, binding]),
