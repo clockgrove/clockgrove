@@ -67,6 +67,60 @@ describe("native committed alarm recovery", () => {
     180_000,
   );
   it.skipIf(!isNativeWorldOwnerChild())(
+    "delivers a SpaceDO alarm the test's clock has passed without a real wait",
+    async () => {
+      await withNativeWorldOwner(async (owner) => {
+        await owner.reset();
+        await configureAutonomousOwner(owner, undefined, 1, true);
+        for (const [type, payload] of [
+          [
+            "SetClockPolicy",
+            {
+              schemaVersion: 1,
+              simulationMillisecondsPerWallMillisecond: 1,
+              catchUpCapMs: 1_000_000n,
+            },
+          ],
+          ["ResumeWorld", { schemaVersion: 1 }],
+        ] as const) {
+          const response = await owner.submit({
+            ...advanceCommand(owner.world, `test-clock-${type}`, 0n, null),
+            type,
+            payload,
+          });
+          expect(response.status).toBe(200);
+        }
+        const interval = Number(owner.world.behavior.policy.decisionIntervalMs);
+        // At one simulated millisecond per wall millisecond, the next decision is one interval of
+        // wall time away: the SpaceDO's raw platform alarm is armed for it.
+        let armed = await nativeAlarmStatus(owner);
+        for (
+          let attempt = 0;
+          attempt < 1000 && !(armed.alarm !== null && armed.alarm > Date.now() + interval / 2);
+          attempt++
+        ) {
+          await delay(10);
+          armed = await nativeAlarmStatus(owner);
+        }
+        expect(armed.alarm).toBeGreaterThan(Date.now() + interval / 2);
+        const before = BigInt(
+          await owner.sql("SELECT simulation_time::text FROM clockgrove.partition_states"),
+        );
+        const started = Date.now();
+        await owner.clock.advance(interval);
+        await waitForOwnerSql(
+          owner.sql,
+          `SELECT CASE WHEN simulation_time >= ${before + BigInt(interval)} THEN 'advanced' ELSE 'waiting' END FROM clockgrove.partition_states`,
+          "advanced",
+          1000,
+        );
+        expect((await nativeAlarmStatus(owner)).deliveries).toBeGreaterThan(armed.deliveries);
+        expect(Date.now() - started).toBeLessThan(interval / 2);
+      });
+    },
+    60_000,
+  );
+  it.skipIf(!isNativeWorldOwnerChild())(
     "retains physical commits and admissions across interruption before reconciliation",
     async () => {
       await withNativeWorldOwner(async (owner) => {
