@@ -1,3 +1,4 @@
+import { applyScenePatch } from "@clockgrove/client";
 import type {
   ObjectId,
   SceneMaterialDelivery,
@@ -50,7 +51,6 @@ import {
 import { clearsSilhouette, type OcclusionMetrics, SceneOcclusion } from "./scene-occlusion.js";
 import { worldShell } from "./shell.js";
 import {
-  applyScenePatch,
   CLOSE_RANGE_ZOOM,
   cyclePick,
   framePosition,

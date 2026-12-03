@@ -9,8 +9,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const app = path.join(root, "apps/web");
 const web = path.join(app, "src");
 // Wave 4 plan §3.1 and §5: Three.js stays in its renderer adapter, which reaches the React shell only
-// through the renderer-neutral bridge, which imports only contracts; React, TanStack Query and
-// Zustand stay in the shell.
+// through the renderer-neutral bridge, which imports only contracts and the scene protocol client
+// (@clockgrove/client, itself confined to contracts); React, TanStack Query and Zustand stay in the shell.
 const adapter = path.join(web, "renderer.ts");
 const bridge = path.join(web, "world-scene-adapter");
 const content = path.join(web, "renderer-content.ts");
@@ -52,6 +52,7 @@ export function assertBrowserSource(source, file) {
       const local = target.startsWith(".") && path.resolve(path.dirname(file), target);
       const allowed =
         target === "@clockgrove/contracts" ||
+        target === "@clockgrove/client" ||
         (path.resolve(file) === adapter
           ? target === "three/webgpu" ||
             target === "three/tsl" ||

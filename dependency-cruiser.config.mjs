@@ -2,6 +2,7 @@ const productionSource =
   "^(?:apps|packages/(?!testkit(?:/|$))[^/]+/src(?:/|$)|tests/dependency-boundaries(?:/|$)|packages/(?:domain|kernel|world-pack-sdk)/test/negative-boundaries(?:/|$)|packages/simulator/test/negative-boundaries(?:/|$))";
 const testkitSource = "^packages/testkit(?:/|$)";
 const contractsSource = "^packages/contracts/src(?:/|$)";
+const clientSource = "^packages/client/src(?:/|$)";
 const domainSource = "^packages/domain/src(?:/|$)";
 const kernelSource = "^packages/kernel/src(?:/|$)";
 const applicationSource = "^packages/application/src(?:/|$)";
@@ -168,6 +169,16 @@ export const forbidden = [
     from: { path: worldPackSdkBoundarySource },
     to: {
       pathNot: `^(?:${contractsSource.slice(1)}|${domainSource.slice(1)}|${worldPackSdkSource.slice(1)})`,
+    },
+  },
+  {
+    name: "client-depends-only-on-contracts",
+    severity: "error",
+    comment:
+      "The scene protocol client SDK may import only itself and shared contracts: no React, renderer, state-library or web app source, so any browser or Node host can embed it.",
+    from: { path: clientSource },
+    to: {
+      pathNot: `^(?:${contractsSource.slice(1)}|${clientSource.slice(1)})`,
     },
   },
   {

@@ -1,7 +1,7 @@
 import { decodeScenePatch, type SceneSurfaces } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { snapshot } from "../../../packages/client/test/convergence-fixture.js";
 import { objectSurfacePoint, surfaceSentences } from "../src/world-scene-adapter.js";
-import { snapshot } from "./convergence-fixture.js";
 import { Headless3DAdapter } from "./headless-3d-adapter.js";
 
 // Issue 267: the look is derived from the projection, tier and scope seed, never stored.

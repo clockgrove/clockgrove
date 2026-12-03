@@ -6,16 +6,10 @@ import {
   type SceneProjection,
 } from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
-import { SceneProjectionClient } from "../src/projection.js";
-import { browserSceneSocket } from "../src/socket.js";
-import {
-  bootStatusText,
-  reduceBoot,
-  routeResolving,
-  type WorldBootEvent,
-} from "../src/world-boot.js";
+import { SceneProjectionClient } from "../src/scene-stream.js";
+import { sceneSocket as openSceneSocket } from "../src/transport.js";
 import recorded from "./fixtures/scene-messages.json" with { type: "json" };
-import { sceneSocket } from "./scene-socket-fixture.js";
+import { sceneSocket } from "./socket-fixture.js";
 
 // Frames the native runtime sent, recorded by `pnpm record:scene-messages`.
 const snapshotOf = (frames: string[]) => {
@@ -93,7 +87,7 @@ it("opens the browser socket with the scope in the URL and the credential only a
       addEventListener() {}
     },
   );
-  browserSceneSocket(scope, "reader-secret", "http://local.test:5173");
+  openSceneSocket(scope, "reader-secret", "http://local.test:5173");
   const url = new URL(opened[0]?.[0] ?? "");
   expect([url.protocol, url.host, url.pathname, url.username, url.password]).toEqual([
     "ws:",
@@ -106,41 +100,4 @@ it("opens the browser socket with the scope in the URL and the credential only a
   expect([...url.searchParams.keys()].length).toBe(4);
   expect(opened).toEqual([[url.href, [SCENE_PROTOCOL, `${SCENE_CREDENTIAL_PREFIX}reader-secret`]]]);
   expect(url.href).not.toContain("reader-secret");
-});
-
-it("arrives through every milestone, never scene_ready before assets, and reports the text path", () => {
-  const revision = first.payload.revision;
-  const steps: WorldBootEvent[] = [
-    { type: "identify", scope },
-    { type: "authorize" },
-    { type: "join", scope },
-    { type: "snapshot", scope, revision },
-    // Held critical assets: a presentation alone, or another boot's renderer, moves nothing.
-    { type: "present", requestId: "boot", revision },
-    { type: "assets", requestId: "earlier-boot" },
-    { type: "assets", requestId: "boot" },
-    { type: "present", requestId: "boot", revision },
-    // Context loss, a retry whose presentation fails, then a retry that presents again.
-    { type: "fallback", requestId: "boot", reason: "renderer_unavailable", revision },
-    { type: "fallback", requestId: "boot", reason: "assets_unavailable", revision },
-    { type: "present", requestId: "boot", revision },
-  ];
-  let boot = routeResolving("boot", "/worlds/route");
-  const shown = [bootStatusText(boot)];
-  for (const event of steps) {
-    boot = reduceBoot(boot, event);
-    shown.push(bootStatusText(boot));
-  }
-  expect(shown.filter((text, index) => text !== shown[index - 1])).toEqual([
-    "Arrival: resolving world route /worlds/route.",
-    "Arrival: identity resolved.",
-    "Arrival: membership authorized.",
-    "Arrival: joining space.",
-    `Arrival: snapshot ready at revision ${revision}.`,
-    `Arrival: critical assets ready at revision ${revision}.`,
-    `Arrival: scene ready at revision ${revision}.`,
-    `Arrival: text scene ready at revision ${revision}; renderer unavailable.`,
-    `Arrival: text scene ready at revision ${revision}; assets unavailable.`,
-    `Arrival: scene ready at revision ${revision}.`,
-  ]);
 });

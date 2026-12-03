@@ -1,3 +1,4 @@
+import { emptyScene } from "@clockgrove/client";
 import {
   decodeBrowserScope,
   decodeEntitySelection,
@@ -12,6 +13,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { WorldClockHud } from "../src/hud.js";
 import type { SceneSession } from "../src/scene-api.js";
+import { sceneStatusText } from "../src/scene-projection.js";
 import { useSceneStateProjection, WORLD_STATUS_REFRESH_MS } from "../src/scene-queries.js";
 import { useSceneView, useWhyView } from "../src/scene-state.js";
 import { TextSceneSurfaces } from "../src/text-scene.js";
@@ -227,6 +229,9 @@ it("retires scope and credential lifetimes, refusal and sign-out without late in
   await late(first);
   expect(view()).toEqual([undefined, "none", "none"]);
   expect(keys()).toEqual([["living-scene", "projection"]]);
+  expect(sceneStatusText({ ...emptyScene, status: "Authorization lost" })).toBe(
+    "unavailable. Authorization lost",
+  );
 });
 
 it("sends the selected entity's marks read once, over the selection's idle query, and shows its moments", async () => {
