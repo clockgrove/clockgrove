@@ -1,22 +1,21 @@
+import {
+  type Caller,
+  decodeCallerAuthentication,
+  decodeCallerKind,
+  decodeEngineFacts,
+} from "./caller.js";
 import type {
   CausationId,
   CorrelationId,
-  ExternalIdentityId,
-  GrantRef,
-  PrincipalId,
-  RoleId,
   SessionId,
   SpaceId,
   SubjectId,
   TenantId,
   TimelineId,
-  WorkspaceMembershipId,
   WorldId,
-  WorldMembershipId,
-  WorldPersonaId,
 } from "./ids.js";
 import { decodeOpaqueId } from "./ids.js";
-import { decodePrivacyCeiling, type PrivacyCeiling } from "./privacy.js";
+import { decodePrivacyCeiling } from "./privacy.js";
 import {
   array,
   ContractDecodeError,
@@ -29,22 +28,14 @@ import {
   string,
 } from "./validation.js";
 
-export interface ExecutionContext {
+export interface ExecutionContext extends Caller {
   readonly version: 1;
   readonly tenantId: TenantId;
-  readonly principalId: PrincipalId;
-  readonly externalIdentityId?: ExternalIdentityId;
-  readonly workspaceMembershipId?: WorkspaceMembershipId;
-  readonly worldMembershipId?: WorldMembershipId;
-  readonly personaId?: WorldPersonaId;
   readonly worldId?: WorldId;
   readonly timelineId?: TimelineId;
   readonly spaceId?: SpaceId;
   readonly sessionId?: SessionId;
   readonly subjectId?: SubjectId;
-  readonly roles: readonly RoleId[];
-  readonly grants: readonly GrantRef[];
-  readonly privacyCeiling: PrivacyCeiling;
   readonly correlationId: CorrelationId;
   readonly causationId?: CausationId;
   readonly requestId: string;
@@ -70,6 +61,9 @@ const requiredKeys = [
   "roles",
   "grants",
   "privacyCeiling",
+  "callerKind",
+  "facts",
+  "authentication",
   "correlationId",
   "requestId",
   "codeVersion",
@@ -117,6 +111,9 @@ export function decodeExecutionContext(
     roles: uniqueIds(input.roles, "RoleId", `${path}.roles`),
     grants: uniqueIds(input.grants, "GrantRef", `${path}.grants`),
     privacyCeiling: decodePrivacyCeiling(input.privacyCeiling, `${path}.privacyCeiling`),
+    callerKind: decodeCallerKind(input.callerKind, `${path}.callerKind`),
+    facts: decodeEngineFacts(input.facts, `${path}.facts`),
+    authentication: decodeCallerAuthentication(input.authentication, `${path}.authentication`),
     correlationId: decodeOpaqueId(input.correlationId, "CorrelationId", `${path}.correlationId`),
     ...optionalId(input, "causationId", "CausationId", path),
     requestId: string(input.requestId, `${path}.requestId`),

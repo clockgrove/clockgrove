@@ -469,6 +469,9 @@ export class SpaceDO extends OwnerAdapter {
       privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
       correlationId: crypto.randomUUID(),
       requestId: crypto.randomUUID(),
+      callerKind: "system",
+      facts: {},
+      authentication: { method: "system" },
       codeVersion: authentication.codeVersion,
       protocolVersion: 1,
     });
@@ -601,6 +604,9 @@ export class SpaceDO extends OwnerAdapter {
             privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
             correlationId: crypto.randomUUID(),
             requestId: crypto.randomUUID(),
+            callerKind: "system",
+            facts: {},
+            authentication: { method: "system" },
             codeVersion: "scene-join",
             protocolVersion: 1,
           });
@@ -2068,6 +2074,9 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       privacyCeiling: authority.privacyCeiling,
       correlationId: crypto.randomUUID(),
       requestId: crypto.randomUUID(),
+      callerKind: "system",
+      facts: {},
+      authentication: { method: "system" },
       codeVersion: authentication.codeVersion,
       protocolVersion: 1,
     });

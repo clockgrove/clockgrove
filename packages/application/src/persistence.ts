@@ -1,6 +1,8 @@
 import type {
   AuthorityDecision,
   AuthorityDecisionId,
+  CallerAuthentication,
+  CallerKind,
   CommandId,
   CommandReceipt,
   EventId,
@@ -18,6 +20,9 @@ export interface RuntimeAuthorizationContext {
   readonly tenantId: TenantId;
   readonly principalId: PrincipalId;
   readonly privacyCeiling: PrivacyCeiling;
+  /** Present when the authority came from a Caller; recorded in the decisions it makes. */
+  readonly callerKind?: CallerKind;
+  readonly authentication?: CallerAuthentication;
 }
 
 /**

@@ -311,6 +311,8 @@ describe("Hyperdrive PostgreSQL adapter", () => {
           expect(
             await reader.resolvePrincipal({
               externalIdentityId: decodeOpaqueId("unknown", "ExternalIdentityId"),
+              authentication: { issuer: issuer.issuer, authenticatedAt: 0, expiresAt: 0 },
+              facts: {},
             }),
           ).toBeUndefined();
           const cleared = await client.query(

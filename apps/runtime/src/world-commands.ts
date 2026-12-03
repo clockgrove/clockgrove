@@ -542,6 +542,8 @@ export class PostgreSqlCommandOwner {
               ? {}
               : { worldMembershipId: context.worldMembershipId }),
             ...(context.personaId === undefined ? {} : { personaId: context.personaId }),
+            callerKind: context.callerKind,
+            authentication: context.authentication,
           },
         }),
       },

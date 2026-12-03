@@ -27,6 +27,7 @@ import {
 } from "../../../scripts/database/lib.mjs";
 import { McpRuntimeOperator, openPostgreSqlMcpProvider } from "../src/mcp.js";
 import { composeResearch } from "../src/research.js";
+import { testPlayerCaller } from "./trusted-context.js";
 import { connect, type DatabaseFixture } from "./world-fixture.js";
 
 it("governs encrypted queued research against malicious HTTP fixtures and reconciles lost attempts without resend", async () => {
@@ -206,6 +207,7 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
         requestId: "research-install",
         codeVersion: "fixture",
         protocolVersion: 1,
+        ...testPlayerCaller,
       });
       await operator.execute(
         "connect-static",

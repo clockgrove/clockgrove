@@ -453,6 +453,7 @@ export class TrustedIssuers implements AuthProviderPort {
         authenticatedAt: token.issuedAt,
         expiresAt: token.expiresAt,
       }),
+      facts: Object.freeze({}),
     });
   }
 }

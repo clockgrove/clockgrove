@@ -42,7 +42,12 @@ it("resolves explicit local roles with independent scoped observation and inspec
     const identified = await fixture.authenticator.identify(
       authenticationRequest({}, expected.credential),
     );
-    expect(identified.identity).toEqual({ externalIdentityId: expected.externalIdentityId });
+    const authentication = { issuer: "test-auth", authenticatedAt: 100, expiresAt: 200 };
+    expect(identified.identity).toEqual({
+      externalIdentityId: expected.externalIdentityId,
+      authentication,
+      facts: {},
+    });
     expect(identified.principalId).toBe(expected.principalId);
     const context = await fixture.authenticator.authorize(
       identified,
@@ -67,6 +72,9 @@ it("resolves explicit local roles with independent scoped observation and inspec
       correlationId: "correlation-runtime",
       codeVersion: "test",
       protocolVersion: 1,
+      callerKind: "person",
+      facts: {},
+      authentication: { method: "issuer-token", ...authentication },
     });
     const repeated = authenticationFixture(undefined, expected.role);
     expect(
@@ -118,7 +126,11 @@ it("resolves explicit local roles with independent scoped observation and inspec
     );
     fixture.provider.createRoleSession(expected.otherRole, { revision: 1, expiresAt: 200 });
     const other = await fixture.provider.authenticate(expected.otherCredential);
-    expect(other).toEqual({ externalIdentityId: expected.otherIdentityId });
+    expect(other).toEqual({
+      externalIdentityId: expected.otherIdentityId,
+      authentication,
+      facts: {},
+    });
     expect(await fixture.provider.resolvePrincipal(other)).toBe(expected.otherPrincipalId);
     await expect(
       fixture.authenticator.authorize(

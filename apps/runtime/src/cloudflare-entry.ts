@@ -1387,6 +1387,9 @@ export function composeResearchInternalRead(
       privacyCeiling: authority.privacyCeiling,
       correlationId: target.messageId,
       requestId: target.messageId,
+      callerKind: "system",
+      facts: {},
+      authentication: { method: "system" },
       codeVersion: authentication.codeVersion,
       protocolVersion: 1,
     });

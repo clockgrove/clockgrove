@@ -37,7 +37,12 @@ import {
   worldLearnedCognition,
 } from "@clockgrove/kernel";
 
-import { allowDecision, isTrustedId, TRUSTED_ID_PREFIX } from "./authority-decision.js";
+import {
+  allowDecision,
+  callerDecisionInputs,
+  isTrustedId,
+  TRUSTED_ID_PREFIX,
+} from "./authority-decision.js";
 import { CanonicalNodeError, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 import {
   type EncodedDecisionCognitionReads,
@@ -969,6 +974,7 @@ function trustedRequest(
         roles: [],
         grants: [],
         privacyCeiling: authorization.privacyCeiling,
+        ...callerDecisionInputs(authorization),
       },
     }),
   };

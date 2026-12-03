@@ -1,5 +1,11 @@
 import { type ActorAddress, type ActorTargetBinding, decodeActorAddress } from "./actor-address.js";
 import { COMMAND_RECEIPT_STATUSES, type CommandReceiptStatus } from "./browser-protocol.js";
+import {
+  type CallerAuthentication,
+  type CallerKind,
+  decodeCallerAuthentication,
+  decodeCallerKind,
+} from "./caller.js";
 import { uniqueIds } from "./execution-context.js";
 import type {
   ActionId,
@@ -80,6 +86,9 @@ export interface AuthorityDecisionInputs {
   readonly roles: readonly RoleId[];
   readonly grants: readonly GrantRef[];
   readonly privacyCeiling: PrivacyCeiling;
+  /** Who decided and how they were authenticated; the caller's facts are deliberately not recorded. */
+  readonly callerKind?: CallerKind;
+  readonly authentication?: CallerAuthentication;
 }
 
 export interface AuthorityDecision {
@@ -102,7 +111,7 @@ function decodeDecisionInputs(value: unknown, path: string): AuthorityDecisionIn
   exactKeys(
     input,
     ["roles", "grants", "privacyCeiling"],
-    ["principalId", "worldMembershipId", "personaId"],
+    ["principalId", "worldMembershipId", "personaId", "callerKind", "authentication"],
     path,
   );
   return freeze(
@@ -113,6 +122,8 @@ function decodeDecisionInputs(value: unknown, path: string): AuthorityDecisionIn
       roles: uniqueIds(input.roles, "RoleId", `${path}.roles`),
       grants: uniqueIds(input.grants, "GrantRef", `${path}.grants`),
       privacyCeiling: decodePrivacyCeiling(input.privacyCeiling, `${path}.privacyCeiling`),
+      callerKind: optional(input, "callerKind", decodeCallerKind, path),
+      authentication: optional(input, "authentication", decodeCallerAuthentication, path),
     }),
   );
 }
