@@ -24,3 +24,17 @@ export {
 } from "./scene-stream.js";
 export type { ClientTelemetry, ClientTelemetryCategories } from "./telemetry.js";
 export { type SceneSocketFactory, sceneSocket, webSocketTransport } from "./transport.js";
+export {
+  ConversationTurns,
+  memoryTurnStore,
+  type PendingTurnStore,
+  type TurnHooks,
+  type TurnSettled,
+} from "./turns.js";
+export {
+  ApiRefusal,
+  type Refused,
+  type RuntimeAnswer,
+  type WorldAccess,
+  WorldClient,
+} from "./world-client.js";

@@ -1,6 +1,6 @@
 # @clockgrove/client
 
-Every Clockgrove client talks to a world through this package: the web client today, and later the owner console and other engines' clients. It holds the scene protocol: opening the scene socket, converging snapshots and patches into a committed projection, and recovering after a lost connection. It depends only on `@clockgrove/contracts` and the platform `WebSocket` and `fetch`. It has no React, Three.js, zustand or DOM types, so it runs unchanged in a browser and in Node. The wire contract is the [realtime projection protocol](../../docs/protocols/realtime-projection.md).
+Every Clockgrove client talks to a world through this package: the web client today, and later the owner console and other engines' clients. It holds the scene protocol: opening the scene socket, converging snapshots and patches into a committed projection, and recovering after a lost connection. It also holds the runtime's HTTP reads and commands, and the Talk turn protocol. It depends only on `@clockgrove/contracts` and the platform `WebSocket` and `fetch`. It has no React, Three.js, zustand or DOM types, so it runs unchanged in a browser and in Node. The wire contract is the [realtime projection protocol](../../docs/protocols/realtime-projection.md).
 
 ## Connect
 
@@ -52,8 +52,22 @@ The optional `ClientTelemetry` hook (`src/telemetry.ts`), `{ measure(name, categ
 
 ## Send a command
 
-Sending commands and the HTTP reads arrive in this package with the next part of issue 646; until then they stay in `apps/web/src/scene-api.ts`.
+`WorldClient(origin, { fetch?, telemetry? })` (`src/world-client.ts`) holds the runtime's HTTP reads and commands. Every request is a `POST` with the credential as a bearer token, never cached. A command takes a `WorldAccess`: the credential, the observed scope, and optional hooks. `unauthorized` is called on a 401. `worldModeRefused` is called when the world's mode (paused, read-only) refused the request, so the shown world status is stale. `live` says whether the access is still current.
+
+```ts
+import { WorldClient } from "@clockgrove/client";
+
+const world = new WorldClient("https://world.example");
+const access = { credential, scope, unauthorized: () => signOut() };
+const receipt = await world.say(access, actorId, "Good morning");
+if ("refused" in receipt) console.log(receipt.refused); // e.g. "world_mode_refused"
+```
+
+- **Change the viewed space** (`changeViewedSpace`) answers the server's `FollowDisposition`, `"changed"` when the server accepted it with no body, `"denied"` on a 401 or 403, or `"failed"` on a transport failure or any other answer. It never answers `{ refused }` and never calls `unauthorized`, so a client handles `"denied"` itself.
+- **Commands** (`influence`, `say`, the conversation calls) answer a typed receipt or `{ refused }`. That is the server's error code, `not signed in`, or `runtime unavailable` when the request never got an answer. A refused Influence or Say is still the server's answer. Only a transport failure or a 5xx counts as `failed` in the `interaction_outcome` measurement.
+- **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`) take an `AbortSignal` and throw `ApiRefusal` with the HTTP status, or 503 for a transport or decoding failure. An answer about another scope, entity, zone or journal entry than the one asked for is refused as 403.
+- **Talk** (`ConversationTurns`, `src/turns.ts`) streams a turn as NDJSON. Deltas are passed to `onProvisional` for display only and never kept. A stream that ends without a receipt or refusal is resent under the same message ID, at most 3 times, after reading the turn's durable status. A tool or approval wait is followed by reading that status once a second, for up to 180 s. The turn in flight is remembered in a `PendingTurnStore` (the web passes `sessionStorage`; the default store keeps it in memory), so `resumeTurn` settles it after a reload.
 
 ## Tests
 
-The tests run in Node with no browser or server: `pnpm --filter @clockgrove/client test`. `test/recorded-scene.journey.contract.test.ts` replays scene socket frames recorded from the runtime (`test/fixtures/scene-messages.json`, written by `pnpm record:scene-messages`); the `convergence-*` and `stream-convergence` contracts cover the reducer and the reconnect schedule.
+The tests run in Node with no browser or server: `pnpm --filter @clockgrove/client test`. `test/recorded-scene.journey.contract.test.ts` replays scene socket frames recorded from the runtime (`test/fixtures/scene-messages.json`, written by `pnpm record:scene-messages`); the `convergence-*` and `stream-convergence` contracts cover the reducer and the reconnect schedule. `test/world-client.journey.contract.test.ts` covers the request bodies, refusal mapping and Talk resend against a stub `fetch`.

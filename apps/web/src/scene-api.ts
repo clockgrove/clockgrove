@@ -1,5 +1,10 @@
 import {
+  ApiRefusal,
+  type ClientTelemetry,
+  ConversationTurns,
   emptyScene,
+  type PendingTurnStore,
+  type Refused,
   reduceSceneState,
   SceneProjectionClient,
   type SceneSocketFactory,
@@ -7,33 +12,17 @@ import {
   type SceneStateProjectionEvent,
   sameSceneScope,
   sceneSocket,
+  type TurnHooks,
+  type TurnSettled,
+  type WorldAccess,
+  WorldClient,
 } from "@clockgrove/client";
 import {
   type BrowserScope,
   type ClientViewTrace,
   type ClientViewTraceRequest,
-  COMMAND_RECEIPT_STATUSES,
   type CommandId,
-  decodeClientViewTrace,
-  decodeConversationList,
-  decodeConversationSession,
-  decodeConversationTranscript,
-  decodeEntitySelection,
-  decodeFlashback,
-  decodeFlashbackMarks,
-  decodeFollowDisposition,
-  decodeInfluenceReceipt,
-  decodeOfferChoice,
-  decodeOfferList,
-  decodeRecordedWhy,
   decodeRunWalk,
-  decodeSayReceipt,
-  decodeTalkReceipt,
-  decodeTalkStreamFrame,
-  decodeTurnStatus,
-  decodeWorldDirectory,
-  decodeWorldReadiness,
-  decodeWorldStatus,
   type EntitySelection,
   type EntitySelectionRequest,
   type EventId,
@@ -52,7 +41,6 @@ import {
   type SayReceipt,
   type SpaceId,
   type TalkReceipt,
-  TERMINAL_TURN_PHASES,
   type UsagePage,
   type WorldDirectory,
   type WorldDirectoryEntry,
@@ -61,7 +49,6 @@ import {
 } from "@clockgrove/contracts";
 import { QueryClient, QueryObserver, skipToken } from "@tanstack/react-query";
 import {
-  ApiRefusal,
   type BrowserAuthenticationPort,
   type BrowserSession,
   localSessionAuthentication,
@@ -91,48 +78,6 @@ export type {
   ViewTraceProjection,
   WhyProjection,
 } from "./scene-queries.js";
-
-function answers(request: RecordedWhyRequest, value: RecordedWhy): boolean {
-  const { entry } = value;
-  if ("eventId" in request) return entry.kind === "event" && entry.eventId === request.eventId;
-  if ("scheduleId" in request)
-    return (
-      entry.kind === "scheduled-action" &&
-      entry.scheduleId === request.scheduleId &&
-      entry.idempotencyKey === request.idempotencyKey
-    );
-  return entry.kind === "command" && value.commandId === request.commandId;
-}
-
-/** A flashback answers the entry it was asked for, never another. */
-function answersFlashback(request: FlashbackEntry, value: Flashback): boolean {
-  return "eventId" in request
-    ? "eventId" in value.entry && value.entry.eventId === request.eventId
-    : "commandId" in value.entry && value.entry.commandId === request.commandId;
-}
-
-/** A transport or server failure decided nothing; a refusal is the server's answer. */
-function outcomeOf(status: number, accepted: boolean): "accepted" | "refused" | "failed" {
-  if (accepted) return "accepted";
-  return status === 0 || status >= 500 ? "failed" : "refused";
-}
-
-type ConversationEndpoint =
-  | "/v1/runtime/conversations/archive"
-  | "/v1/runtime/conversations/create"
-  | "/v1/runtime/conversations/delete"
-  | "/v1/runtime/conversations/list"
-  | "/v1/runtime/conversations/read"
-  | "/v1/runtime/conversations/title"
-  | "/v1/runtime/turns/status"
-  | "/v1/runtime/runs/inspect"
-  | "/v1/runtime/runs/search"
-  | "/v1/runtime/turns/cancel"
-  | "/v1/runtime/activations/inspect"
-  | "/v1/runtime/activations/configure"
-  | "/v1/runtime/conversations/offers"
-  | "/v1/runtime/conversations/offers/choose"
-  | "/v1/runtime/usage/query";
 
 export interface InternalGrant {
   readonly capability: string;
@@ -212,33 +157,6 @@ function decodeActorGrants(body: unknown): ActorGrants | undefined {
   };
 }
 
-/**
- * Decision: up to 3 resends (4 attempts) of an interrupted Talk. An interruption means the owner was
- * lost, and a Durable Object's next incarnation takes the turn over at once, so the first resend
- * normally settles it; each attempt moves the turn past at least one checkpoint, so 3 covers losses
- * at successive phases. Only `503 turn_interrupted` or a stream without a final frame is resent;
- * after the last, the turn is left to the reopen path, which settles it from its durable status.
- */
-const MAX_TALK_RESENDS = 3;
-// Local presentation wait: three 45 s tool windows plus Queue delivery/recovery slack.
-// Expiry preserves the pending turn for reopening; it never cancels or resends a tool.
-const TOOL_PRESENTATION_WAIT_MS = 180_000;
-
-interface PendingTurn {
-  readonly sessionId: string;
-  readonly messageId: string;
-  readonly text: string;
-}
-export type TurnSettled = { readonly reloaded: true };
-/** Presentation callbacks of a turn; provisional text is never kept as truth. */
-export interface TurnHooks {
-  readonly onProvisional?: (text: string) => void;
-  readonly onPhase?: (phase: string) => void;
-  /** The turn's input message ID, once it is known (a new send or a resumed turn). */
-  readonly onTurn?: (messageId: string) => void;
-  /** The turn is being settled again after a reload or an interrupted stream. */
-  readonly onRecovered?: () => void;
-}
 export interface ActivationSummary {
   readonly activationId: string;
   readonly sessionId: string;
@@ -246,43 +164,12 @@ export interface ActivationSummary {
   readonly outcome: string;
 }
 
-const pendingKey = (sessionId: string) => `clockgrove.pending-turn.${sessionId}`;
-function rememberPendingTurn(sessionId: string, turn: PendingTurn): void {
-  try {
-    sessionStorage.setItem(pendingKey(sessionId), JSON.stringify(turn));
-  } catch {
-    // Storage is a convenience for reconnecting; the durable turn does not depend on it.
-  }
-}
-function forgetPendingTurn(sessionId: string, messageId: string): void {
-  try {
-    // A completed request can settle after this tab has already saved its next message.
-    if (readPendingTurn(sessionId)?.messageId === messageId)
-      sessionStorage.removeItem(pendingKey(sessionId));
-  } catch {
-    // See rememberPendingTurn.
-  }
-}
-function readPendingTurn(sessionId: string): PendingTurn | undefined {
-  try {
-    const value = JSON.parse(
-      sessionStorage.getItem(pendingKey(sessionId)) ?? "null",
-    ) as Partial<PendingTurn> | null;
-    return typeof value?.messageId === "string" && typeof value.text === "string"
-      ? { sessionId, messageId: value.messageId, text: value.text }
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function tryDecode<T>(decode: (value: unknown) => T, value: unknown): T | undefined {
-  try {
-    return decode(value);
-  } catch {
-    return undefined;
-  }
-}
+/** Session storage, reached lazily: a context without it throws, which the turns tolerate. */
+const sessionTurnStore: PendingTurnStore = {
+  getItem: (key) => sessionStorage.getItem(key),
+  setItem: (key, value) => sessionStorage.setItem(key, value),
+  removeItem: (key) => sessionStorage.removeItem(key),
+};
 
 /** A refused playground request carrying the API's own message and refusal code. */
 export class PlaygroundRefusal extends ApiRefusal {
@@ -338,8 +225,6 @@ export interface DebuggerJournalPage {
 
 export class SceneSession {
   private intent = 0;
-  // The input message IDs of the turns this tab is running now.
-  private readonly runningTurns = new Set<string>();
   private selectionIntent = 0;
   private whyIntent = 0;
   private signInIntent = 0;
@@ -412,7 +297,31 @@ export class SceneSession {
     private readonly reselectView: (objectId: ObjectId) => void = () => undefined,
     private readonly resetViewed: () => void = () => undefined,
   ) {
+    this.world = new WorldClient(origin, { telemetry: this.telemetry });
+    this.turns = new ConversationTurns(this.world, () => this.access(), sessionTurnStore);
     this.projectionObserver.subscribe(() => this.notify());
+  }
+  // The SDK's points are recorded as the web client's own measurements.
+  private readonly telemetry: ClientTelemetry = {
+    measure: (name, category, value) => measure(name, category, value),
+  };
+  private readonly world: WorldClient;
+  private readonly turns: ConversationTurns;
+  /** The observation's access; its hooks act only while this observation is current. */
+  private access(): WorldAccess | undefined {
+    const scope = this.getSnapshot().scope;
+    const credential = this.credential;
+    if (!scope || !credential) return undefined;
+    const intent = this.intent;
+    return {
+      credential,
+      scope,
+      unauthorized: () => {
+        if (intent === this.intent) this.refuseAuthorization(new ApiRefusal(401));
+      },
+      worldModeRefused: () => this.refreshWorldStatus(),
+      live: () => intent === this.intent,
+    };
   }
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -501,13 +410,7 @@ export class SceneSession {
   ): Promise<WorldStatus> {
     const credential = this.credential;
     if (intent !== this.intent || !credential) throw new ApiRefusal(409);
-    return this.readObservation(
-      "/v1/runtime/world-status",
-      credential,
-      scope,
-      signal,
-      decodeWorldStatus,
-    );
+    return this.world.readWorldStatus(credential, scope, signal);
   }
   /**
    * A routed world's readiness under the signed-in session. The runtime answers a world that is
@@ -516,28 +419,7 @@ export class SceneSession {
   async readWorldReadiness(scope: BrowserScope, signal: AbortSignal): Promise<WorldReadiness> {
     const credential = this.account?.credential;
     if (!credential) throw new ApiRefusal(401);
-    let response: Response;
-    try {
-      response = await fetch(new URL("/v1/runtime/world-readiness", this.origin), {
-        method: "POST",
-        signal,
-        cache: "no-store",
-        headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
-        body: JSON.stringify({ version: 1, ...scope }),
-      });
-    } catch {
-      measure("client_errors", "query");
-      throw new ApiRefusal(503);
-    }
-    // A refusal (a world the principal may not observe, an expired session) is the arrival's
-    // answer, not a client error: it is returned unmeasured, as the directory's refusal is.
-    if (response.status !== 200 && response.status !== 409) throw new ApiRefusal(response.status);
-    try {
-      return decodeWorldReadiness(await response.json());
-    } catch {
-      measure("client_errors", "query");
-      throw new ApiRefusal(503);
-    }
+    return this.world.readWorldReadiness(credential, scope, signal);
   }
   /** Reads the directory again with the signed-in session, once a routed world became ready. */
   refreshDirectory(): void {
@@ -546,14 +428,7 @@ export class SceneSession {
     void this.queries
       .fetchQuery({
         queryKey: this.directoryKey,
-        queryFn: ({ signal }) =>
-          this.readRuntime(
-            "/v1/runtime/world-directory",
-            credential,
-            { version: 1 },
-            signal,
-            decodeWorldDirectory,
-          ),
+        queryFn: ({ signal }) => this.world.readDirectory(credential, signal),
       })
       // A refusal is the directory query's displayed outcome.
       .catch(() => undefined);
@@ -586,38 +461,13 @@ export class SceneSession {
     const intent = this.intent;
     const whyIntent = this.whyIntent;
     if (!scope || !credential || !commandId) return "Inspector unavailable.";
-    const response = await fetch(new URL("/v1/runtime/causal-chain", this.origin), {
-      method: "POST",
-      signal,
-      cache: "no-store",
-      headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
-      body: JSON.stringify({ schemaVersion: 1, ...scope, commandId }),
-    });
+    const answer = await this.world.inspectCommand(credential, scope, commandId, signal);
     if (intent !== this.intent || whyIntent !== this.whyIntent) throw new ApiRefusal(409);
-    if (response.status === 403)
-      return "Inspector denied. This session lacks inspection authority.";
-    if (!response.ok) return "Inspector unavailable.";
-    const field = (node: unknown, key: string): unknown =>
-      Array.isArray(node) && node.length === 2 && node[0] === "record" && Array.isArray(node[1])
-        ? node[1].find(
-            (pair: unknown) => Array.isArray(pair) && pair.length === 2 && pair[0] === key,
-          )?.[1]
-        : undefined;
-    const text = (node: unknown): string | undefined =>
-      Array.isArray(node) &&
-      node.length === 2 &&
-      node[0] === "string" &&
-      typeof node[1] === "string"
-        ? node[1]
-        : undefined;
-    const receipt = field(await response.json(), "receipt");
-    const id = text(field(receipt, "commandId"));
-    const status = text(field(receipt, "status"));
-    if (signal.aborted || intent !== this.intent || whyIntent !== this.whyIntent)
-      throw new ApiRefusal(409);
-    return id === commandId && COMMAND_RECEIPT_STATUSES.some((known) => known === status)
-      ? `Inspector command ${id}: ${status}.`
-      : "Inspector unavailable.";
+    if (answer === "denied") return "Inspector denied. This session lacks inspection authority.";
+    if (signal.aborted) throw new ApiRefusal(409);
+    return answer === "unavailable"
+      ? "Inspector unavailable."
+      : `Inspector command ${answer.commandId}: ${answer.status}.`;
   }
 
   explain(commandId: CommandId | undefined): void {
@@ -716,7 +566,6 @@ export class SceneSession {
               commandId: this.flashbackEntry.commandId,
               ...(objectId === undefined ? {} : { objectId }),
             };
-      const asked = this.flashbackEntry;
       this.flashbackObserver = new QueryObserver<Flashback>(this.queries, {
         queryKey: flashbackKey,
         queryFn: skipToken,
@@ -726,17 +575,7 @@ export class SceneSession {
         .fetchQuery({
           queryKey: flashbackKey,
           staleTime: 0,
-          queryFn: async ({ signal }) => {
-            const value = await this.readObservation(
-              "/v1/runtime/flashback",
-              credential,
-              request,
-              signal,
-              decodeFlashback,
-            );
-            if (!answersFlashback(asked, value)) throw new ApiRefusal(403);
-            return value;
-          },
+          queryFn: ({ signal }) => this.world.readFlashback(credential, request, signal),
         })
         .catch((error) => {
           if (flashbackIntent === this.flashbackIntent && intent === this.intent)
@@ -780,14 +619,7 @@ export class SceneSession {
         .fetchQuery({
           queryKey: viewKey,
           staleTime: 0,
-          queryFn: ({ signal }) =>
-            this.readObservation(
-              "/v1/runtime/view-trace",
-              credential,
-              request,
-              signal,
-              decodeClientViewTrace,
-            ),
+          queryFn: ({ signal }) => this.world.readViewTrace(credential, request, signal),
         })
         .catch((error) => {
           if (viewIntent === this.viewIntent && intent === this.intent)
@@ -795,59 +627,6 @@ export class SceneSession {
         });
     }
     this.notify();
-  }
-  private async readRuntime<T>(
-    endpoint:
-      | "/v1/runtime/entity"
-      | "/v1/runtime/flashback"
-      | "/v1/runtime/flashback/marks"
-      | "/v1/runtime/view-trace"
-      | "/v1/runtime/why"
-      | "/v1/runtime/world-directory"
-      | "/v1/runtime/world-status",
-    credential: string,
-    body: object,
-    signal: AbortSignal,
-    decode: (value: unknown) => T,
-  ): Promise<T> {
-    try {
-      const response = await fetch(new URL(endpoint, this.origin), {
-        method: "POST",
-        signal,
-        cache: "no-store",
-        headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!response.ok) throw new ApiRefusal(response.status);
-      return decode(await response.json());
-    } catch (error) {
-      measure("client_errors", "query");
-      // Query retains only public status, never transport or decoder diagnostics.
-      throw new ApiRefusal(error instanceof ApiRefusal ? error.status : 503);
-    }
-  }
-  private async readObservation<T extends BrowserScope>(
-    endpoint:
-      | "/v1/runtime/entity"
-      | "/v1/runtime/flashback"
-      | "/v1/runtime/flashback/marks"
-      | "/v1/runtime/view-trace"
-      | "/v1/runtime/why"
-      | "/v1/runtime/world-status",
-    credential: string,
-    request: BrowserScope,
-    signal: AbortSignal,
-    decode: (value: unknown) => T,
-  ): Promise<T> {
-    const value = await this.readRuntime(
-      endpoint,
-      credential,
-      { version: 1, ...request },
-      signal,
-      decode,
-    );
-    if (!sameSceneScope(request, value)) throw new ApiRefusal(403);
-    return value;
   }
   /** Verifies the credential only through the runtime's directory read, once per sign-in. */
   async signIn(credential: string): Promise<void> {
@@ -865,13 +644,7 @@ export class SceneSession {
         staleTime: Number.POSITIVE_INFINITY,
         queryFn: async ({ signal }) => {
           const session = await this.authentication.signIn(credential);
-          const directory = await this.readRuntime(
-            "/v1/runtime/world-directory",
-            session.credential,
-            { version: 1 },
-            signal,
-            decodeWorldDirectory,
-          );
+          const directory = await this.world.readDirectory(session.credential, signal);
           // Published with the directory, so an authorized entry always has its session.
           if (intent === this.signInIntent) this.account = session;
           return directory;
@@ -916,18 +689,8 @@ export class SceneSession {
       await this.queries.fetchQuery({
         queryKey: this.whyKey,
         staleTime: 0,
-        queryFn: async ({ signal }) => {
-          const expandedRequest: RecordedWhyRequest = { ...request, includeResourceCauses: true };
-          const value = await this.readObservation(
-            "/v1/runtime/why",
-            credential,
-            expandedRequest,
-            signal,
-            decodeRecordedWhy,
-          );
-          if (!answers(request, value)) throw new ApiRefusal(403);
-          return value;
-        },
+        queryFn: ({ signal }) =>
+          this.world.readWhy(credential, { ...request, includeResourceCauses: true }, signal),
       });
     } catch (error) {
       if (whyIntent !== this.whyIntent || intent !== this.intent) return;
@@ -942,44 +705,19 @@ export class SceneSession {
   async changeViewedSpace(
     targetSpaceId: SpaceId,
   ): Promise<FollowDisposition | "changed" | "failed" | undefined> {
-    const scope = this.getSnapshot().scope;
-    const credential = this.credential;
-    if (!scope || !credential) return undefined;
+    const access = this.access();
+    if (!access) return undefined;
+    const { scope, credential } = access;
     const intent = this.intent;
     const navigation = ++this.navigationIntent;
-    const selected = this.selected;
     const stale = () => intent !== this.intent || navigation !== this.navigationIntent;
-    let response: Response;
-    try {
-      response = await fetch(new URL("/v1/runtime/viewed-space", this.origin), {
-        method: "POST",
-        cache: "no-store",
-        headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          type: "change_viewed_space",
-          requestId: crypto.randomUUID(),
-          scope,
-          targetSpaceId,
-          ...(selected ? { selectedEntityId: selected } : {}),
-        }),
-      });
-    } catch {
-      return stale() ? undefined : "failed";
-    }
+    const disposition = await this.world.changeViewedSpace(access, targetSpaceId, this.selected);
     if (stale()) return undefined;
-    if (response.status === 401 || response.status === 403) {
-      this.refuseAuthorization(new ApiRefusal(response.status));
+    if (disposition === "denied") {
+      this.refuseAuthorization(new ApiRefusal(401));
       return undefined;
     }
-    if (response.status === 204) return "changed";
-    let disposition: FollowDisposition;
-    try {
-      if (response.status !== 200) throw new ApiRefusal(response.status);
-      disposition = decodeFollowDisposition(await response.json());
-    } catch {
-      return stale() ? undefined : "failed";
-    }
-    if (stale()) return undefined;
+    if (disposition === "changed" || disposition === "failed") return disposition;
     if (
       disposition.disposition === "followed" ||
       disposition.disposition === "stayed_within_space"
@@ -997,37 +735,19 @@ export class SceneSession {
    * Offers one unit of a resource as a typed Influence intent. The server resolves attribution; a
    * rejected receipt is still a receipt, while a body that is not one means refusal before intent.
    */
-  async influence(
-    objectId: ObjectId,
-    resourceKind: string,
-  ): Promise<InfluenceReceipt | { readonly refused: string }> {
-    const answer = await this.postInteraction("/v1/runtime/influence", {
-      intentId: crypto.randomUUID(),
+  async influence(objectId: ObjectId, resourceKind: string): Promise<InfluenceReceipt | Refused> {
+    const receipt = await this.world.influence(
+      this.access(),
       objectId,
-      // The intent is proposed against the revision this observer saw.
-      expectedRevision: this.getSnapshot().projection?.revision.toString(),
       resourceKind,
-    });
-    const receipt =
-      answer.body === undefined ? undefined : tryDecode(decodeInfluenceReceipt, answer.body);
-    measure("interaction_outcome", outcomeOf(answer.status, receipt?.status === "committed"));
-    if (!receipt) return { refused: answer.refused };
-    if (receipt.status === "committed") this.refreshSelection();
+      this.getSnapshot().projection?.revision.toString(),
+    );
+    if (!("refused" in receipt) && receipt.status === "committed") this.refreshSelection();
     return receipt;
   }
   /** An explicit public line: the only way an actor speaks aloud. */
-  async say(actorId: ObjectId, text: string): Promise<SayReceipt | { readonly refused: string }> {
-    const answer = await this.postInteraction("/v1/runtime/say", {
-      messageId: crypto.randomUUID(),
-      actorId,
-      text,
-    });
-    const receipt =
-      answer.status === 200 && answer.body !== undefined
-        ? tryDecode(decodeSayReceipt, answer.body)
-        : undefined;
-    measure("interaction_outcome", outcomeOf(answer.status, receipt !== undefined));
-    return receipt ?? { refused: answer.refused };
+  say(actorId: ObjectId, text: string): Promise<SayReceipt | Refused> {
+    return this.world.say(this.access(), actorId, text);
   }
   /**
    * A private message in a stored session; the answer is part of its durable transcript. Streamed
@@ -1038,65 +758,29 @@ export class SceneSession {
     sessionId: string,
     text: string,
     hooks: TurnHooks = {},
-  ): Promise<TalkReceipt | TurnSettled | { readonly refused: string }> {
-    return this.runTurn({ sessionId, messageId: crypto.randomUUID(), text }, hooks, false);
+  ): Promise<TalkReceipt | TurnSettled | Refused> {
+    return this.turns.talk(sessionId, text, hooks);
   }
   /** Settles the turn this browser remembers for a session, if any (a reload mid-turn). */
-  async resumeTurn(
-    sessionId: string,
-    hooks: TurnHooks = {},
-  ): Promise<TurnSettled | { readonly refused: string } | undefined> {
-    const pending = readPendingTurn(sessionId);
-    // A turn this tab is still running (a send racing its conversation's load) is not recovered.
-    if (!pending || this.runningTurns.has(pending.messageId)) return undefined;
-    hooks.onTurn?.(pending.messageId);
-    const status = await this.turnStatus(sessionId, pending.messageId);
-    if ("refused" in status) {
-      if (status.refused !== "turn_not_found") return status;
-      // Status can overtake the initial send before its durable turn is accepted.
-      const result = await this.runTurn(pending, hooks, true);
-      return "refused" in result ? result : { reloaded: true };
-    }
-    if (status.phase === "completed") {
-      forgetPendingTurn(sessionId, pending.messageId);
-      return { reloaded: true };
-    }
-    if (status.phase === "cancelled") {
-      forgetPendingTurn(sessionId, pending.messageId);
-      return { refused: "turn_cancelled" };
-    }
-    if (TERMINAL_TURN_PHASES.includes(status.phase)) {
-      forgetPendingTurn(sessionId, pending.messageId);
-      return {
-        refused: `Reply ${status.phase}${status.outcomeCode ? `: ${status.outcomeCode}` : ""}`,
-      };
-    }
-    hooks.onRecovered?.();
-    hooks.onPhase?.(status.phase);
-    const result = await this.runTurn(pending, hooks, true);
-    return "refused" in result ? result : { reloaded: true };
+  resumeTurn(sessionId: string, hooks: TurnHooks = {}): Promise<TurnSettled | Refused | undefined> {
+    return this.turns.resumeTurn(sessionId, hooks);
   }
   /** Whether this tab left a turn of the session in flight (a reload mid-turn). */
   hasPendingTurn(sessionId: string): boolean {
-    return readPendingTurn(sessionId) !== undefined;
+    return this.turns.hasPendingTurn(sessionId);
   }
   turnStatus(sessionId: string, messageId: string) {
-    return this.conversationCall(
-      "/v1/runtime/turns/status",
-      { sessionId, messageId },
-      decodeTurnStatus,
-    );
+    return this.world.turnStatus(this.access(), sessionId, messageId);
   }
   cancelTurn(sessionId: string, messageId: string) {
-    return this.conversationCall(
-      "/v1/runtime/turns/cancel",
-      { sessionId, messageId },
-      decodeTurnStatus,
-    );
+    return this.world.cancelTurn(this.access(), sessionId, messageId);
   }
   /** Whether this session's role may read run evidence; the server's role check decides. */
   async runAccess(sessionId: string): Promise<boolean> {
-    const answer = await this.postInteraction("/v1/runtime/runs/search", { sessionId, limit: 1 });
+    const answer = await this.world.interact(this.access(), "/v1/runtime/runs/search", {
+      sessionId,
+      limit: 1,
+    });
     return answer.status === 200;
   }
   /**
@@ -1151,15 +835,7 @@ export class SceneSession {
     const credential = this.credential;
     if (!scope || !credential) throw new ApiRefusal(401);
     const request: RecordedWhyRequest = { version: 1, ...scope, eventId };
-    const value = await this.readObservation(
-      "/v1/runtime/why",
-      credential,
-      request,
-      new AbortController().signal,
-      decodeRecordedWhy,
-    );
-    if (!answers(request, value)) throw new ApiRefusal(403);
-    return value;
+    return this.world.readWhy(credential, request, new AbortController().signal);
   }
   /** Reads an entity's selection without selecting it; `cursor` pages its history back. */
   async readEntity(
@@ -1169,19 +845,15 @@ export class SceneSession {
     const scope = this.getSnapshot().scope;
     const credential = this.credential;
     if (!scope || !credential) throw new ApiRefusal(401);
-    const value = await this.readObservation(
-      "/v1/runtime/entity",
+    return this.world.readEntity(
       credential,
-      { ...scope, objectId, ...(cursor ? { cursor } : {}) } as EntitySelectionRequest,
+      { ...scope, objectId, ...(cursor ? { cursor } : {}) },
       new AbortController().signal,
-      decodeEntitySelection,
     );
-    if (value.objectId !== objectId) throw new ApiRefusal(403);
-    return value;
   }
   /** The scene's recent runs, newest page first; the server's role check decides access. */
   async searchRuns(limit: number): Promise<readonly RunSummary[] | { readonly refused: string }> {
-    const answer = await this.postInteraction("/v1/runtime/runs/search", { limit });
+    const answer = await this.world.interact(this.access(), "/v1/runtime/runs/search", { limit });
     const runs = (answer.body as { runs?: unknown } | undefined)?.runs;
     if (answer.status !== 200 || !Array.isArray(runs)) return { refused: answer.refused };
     return runs.filter(
@@ -1192,13 +864,18 @@ export class SceneSession {
     );
   }
   inspectRun(runId: string) {
-    return this.conversationCall("/v1/runtime/runs/inspect", { runId }, decodeRunWalk);
+    return this.world.call(this.access(), "/v1/runtime/runs/inspect", { runId }, decodeRunWalk);
   }
   async inspectActivations(
     actorId: ObjectId,
   ): Promise<readonly ActivationSummary[] | { readonly refused: string }> {
     // Activation routes take the scope as one nested field.
-    const answer = await this.postInteraction("/v1/runtime/activations/inspect", { actorId }, true);
+    const answer = await this.world.interact(
+      this.access(),
+      "/v1/runtime/activations/inspect",
+      { actorId },
+      true,
+    );
     const list = (answer.body as { activations?: unknown } | undefined)?.activations;
     if (answer.status !== 200 || !Array.isArray(list)) return { refused: answer.refused };
     return list.flatMap((item: Record<string, unknown>) =>
@@ -1221,7 +898,12 @@ export class SceneSession {
   async actorGrants(
     actorId: ObjectId,
   ): Promise<ActorGrants | undefined | { readonly refused: string }> {
-    const answer = await this.postInteraction("/v1/runtime/activations/inspect", { actorId }, true);
+    const answer = await this.world.interact(
+      this.access(),
+      "/v1/runtime/activations/inspect",
+      { actorId },
+      true,
+    );
     if (answer.status !== 200)
       return answer.status === 403 ? undefined : { refused: answer.refused };
     return decodeActorGrants(answer.body);
@@ -1235,7 +917,8 @@ export class SceneSession {
     if ("refused" in current) return current;
     if (!current.policyOwned) return { refused: "activation_not_found" };
     const { allowModel, modelBudget, revokedCapabilities } = current.policy;
-    const answer = await this.postInteraction(
+    const answer = await this.world.interact(
+      this.access(),
       "/v1/runtime/activations/configure",
       {
         actorId,
@@ -1251,331 +934,43 @@ export class SceneSession {
     // Configure answers the policy; the grants and their revocations come from inspect.
     return (await this.actorGrants(actorId)) ?? { refused: "not permitted" };
   }
-  private async runTurn(
-    turn: PendingTurn,
-    hooks: TurnHooks,
-    recovered: boolean,
-  ): Promise<TalkReceipt | TurnSettled | { readonly refused: string }> {
-    this.runningTurns.add(turn.messageId);
-    try {
-      return await this.settleTurn(turn, hooks, recovered);
-    } finally {
-      this.runningTurns.delete(turn.messageId);
-    }
-  }
-  private async settleTurn(
-    turn: PendingTurn,
-    hooks: TurnHooks,
-    recovered: boolean,
-  ): Promise<TalkReceipt | TurnSettled | { readonly refused: string }> {
-    rememberPendingTurn(turn.sessionId, turn);
-    hooks.onTurn?.(turn.messageId);
-    if (recovered) hooks.onRecovered?.();
-    let resumed = recovered;
-    for (let resend = 0; resend <= MAX_TALK_RESENDS; ++resend) {
-      let provisional = "";
-      let usedTool = false;
-      let startedCallId: string | undefined;
-      const outcome = await this.streamTalk(
-        turn,
-        (delta) => {
-          provisional += delta;
-          hooks.onProvisional?.(provisional);
-        },
-        (phase, callId) => {
-          if (phase === "tool_waiting" || phase === "tool_using" || phase === "approval_waiting") {
-            usedTool = true;
-            startedCallId = phase === "tool_using" ? callId : undefined;
-          }
-          hooks.onPhase?.(phase);
-        },
-      );
-      hooks.onProvisional?.("");
-      if (outcome.kind !== "interrupted") {
-        forgetPendingTurn(turn.sessionId, turn.messageId);
-        measure("interaction_outcome", outcomeOf(outcome.status, outcome.kind === "receipt"));
-        if (outcome.kind === "refused") return { refused: outcome.error };
-        return resumed ? { reloaded: true } : outcome.receipt;
-      }
-      resumed = true;
-      // A tool turn's stream ends by design once the tool takes over; that is not a recovery.
-      if (usedTool) return this.waitForToolTurn(turn, hooks, startedCallId);
-      const status = await this.turnStatus(turn.sessionId, turn.messageId);
-      // A durable approval wait is where the stream hands off too; only another phase recovers.
-      if (!("refused" in status) && status.phase === "approval_waiting") {
-        hooks.onPhase?.(status.phase);
-        return this.waitForToolTurn(turn, hooks, undefined);
-      }
-      hooks.onRecovered?.();
-      if (!("refused" in status)) {
-        hooks.onPhase?.(status.phase);
-        if (status.phase === "completed") {
-          forgetPendingTurn(turn.sessionId, turn.messageId);
-          return { reloaded: true };
-        }
-        if (TERMINAL_TURN_PHASES.includes(status.phase)) {
-          forgetPendingTurn(turn.sessionId, turn.messageId);
-          return {
-            refused:
-              status.phase === "cancelled"
-                ? "turn_cancelled"
-                : (status.outcomeCode ?? status.phase),
-          };
-        }
-      }
-    }
-    return { refused: "reply interrupted; it will resume when the conversation is reopened" };
-  }
-  private async waitForToolTurn(
-    turn: PendingTurn,
-    hooks: TurnHooks,
-    startedCallId: string | undefined,
-  ): Promise<TurnSettled | { readonly refused: string }> {
-    const deadline = Date.now() + TOOL_PRESENTATION_WAIT_MS;
-    const intent = this.intent;
-    while (Date.now() < deadline && intent === this.intent) {
-      const status = await this.turnStatus(turn.sessionId, turn.messageId);
-      if (!("refused" in status)) {
-        if (status.phase !== "tool_waiting" || status.toolCallId !== startedCallId)
-          startedCallId = undefined;
-        hooks.onPhase?.(
-          status.phase === "tool_waiting" && startedCallId !== undefined
-            ? "tool_using"
-            : status.phase,
-        );
-        if (status.phase === "completed") {
-          forgetPendingTurn(turn.sessionId, turn.messageId);
-          return { reloaded: true };
-        }
-        if (TERMINAL_TURN_PHASES.includes(status.phase)) {
-          forgetPendingTurn(turn.sessionId, turn.messageId);
-          return {
-            refused:
-              status.phase === "cancelled"
-                ? "turn_cancelled"
-                : (status.outcomeCode ?? status.phase),
-          };
-        }
-      } else if (status.refused !== "runtime unavailable") return status;
-      // Same one-second cadence as native turn recovery; all reads remain canonical.
-      await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
-    }
-    return { refused: "Tool research is still pending; reopen the conversation to resume." };
-  }
-  private async streamTalk(
-    turn: PendingTurn,
-    onDelta: (text: string) => void,
-    onPhase: (phase: string, callId?: string) => void,
-  ): Promise<
-    | { kind: "receipt"; status: number; receipt: TalkReceipt }
-    | { kind: "refused"; status: number; error: string }
-    | { kind: "interrupted" }
-  > {
-    const scope = this.getSnapshot().scope;
-    const credential = this.credential;
-    if (!scope || !credential) return { kind: "refused", status: 0, error: "not signed in" };
-    const intent = this.intent;
-    try {
-      const response = await fetch(new URL("/v1/runtime/talk", this.origin), {
-        method: "POST",
-        cache: "no-store",
-        headers: {
-          authorization: `Bearer ${credential}`,
-          "content-type": "application/json",
-          accept: "application/x-ndjson",
-        },
-        body: JSON.stringify({ version: 1, ...scope, ...turn }),
-      });
-      if (intent === this.intent && response.status === 401)
-        this.refuseAuthorization(new ApiRefusal(401));
-      if (!response.headers.get("content-type")?.includes("application/x-ndjson")) {
-        const json: unknown = await response.json().catch(() => undefined);
-        const receipt = response.status === 200 ? tryDecode(decodeTalkReceipt, json) : undefined;
-        if (receipt) return { kind: "receipt", status: 200, receipt };
-        const error = (json as { error?: unknown } | undefined)?.error;
-        if (error === "turn_interrupted") return { kind: "interrupted" };
-        if (error === "world_mode_refused") this.refreshWorldStatus();
-        return {
-          kind: "refused",
-          status: response.status,
-          error: typeof error === "string" ? error : `status ${response.status}`,
-        };
-      }
-      const reader = response.body?.getReader();
-      if (!reader) return { kind: "interrupted" };
-      const decoder = new TextDecoder();
-      let buffered = "";
-      const read = (line: string) => {
-        const frame = tryDecode(
-          (value) => decodeTalkStreamFrame(value),
-          (() => {
-            try {
-              return JSON.parse(line) as unknown;
-            } catch {
-              return undefined;
-            }
-          })(),
-        );
-        if (frame?.type === "delta") onDelta(frame.text);
-        if (frame?.type === "tool")
-          onPhase(
-            frame.status === "queued"
-              ? "tool_waiting"
-              : frame.status === "using"
-                ? "tool_using"
-                : "tool_completed",
-            frame.callId,
-          );
-        return frame;
-      };
-      for (;;) {
-        const { done, value } = await reader.read();
-        buffered += decoder.decode(value, { stream: !done });
-        const lines = buffered.split("\n");
-        buffered = lines.pop() ?? "";
-        for (const line of lines) {
-          const frame = line.trim() ? read(line) : undefined;
-          if (frame?.type === "receipt")
-            return { kind: "receipt", status: 200, receipt: frame.receipt };
-          if (frame?.type === "refused")
-            return { kind: "refused", status: frame.status, error: frame.error };
-        }
-        if (done) return { kind: "interrupted" };
-      }
-    } catch {
-      return { kind: "interrupted" };
-    }
-  }
-  private async conversationCall<T>(
-    endpoint: ConversationEndpoint,
-    body: object,
-    decode: (value: unknown) => T,
-  ): Promise<T | { readonly refused: string }> {
-    const answer = await this.postInteraction(endpoint, body);
-    const value =
-      answer.status === 200 && answer.body !== undefined
-        ? tryDecode(decode, answer.body)
-        : undefined;
-    return value ?? { refused: answer.refused };
-  }
   listConversations(actorId: ObjectId) {
-    return this.conversationCall(
-      "/v1/runtime/conversations/list",
-      { actorId },
-      decodeConversationList,
-    );
+    return this.world.listConversations(this.access(), actorId);
   }
   createConversation(actorId: ObjectId, title?: string) {
-    return this.conversationCall(
-      "/v1/runtime/conversations/create",
-      { actorId, ...(title ? { title } : {}) },
-      decodeConversationSession,
-    );
+    return this.world.createConversation(this.access(), actorId, title);
   }
   readConversation(sessionId: string, afterSequence?: number) {
-    return this.conversationCall(
-      "/v1/runtime/conversations/read",
-      { sessionId, ...(afterSequence ? { afterSequence } : {}) },
-      decodeConversationTranscript,
-    );
+    return this.world.readConversation(this.access(), sessionId, afterSequence);
   }
   /** The session actor's offers; asking records each as shown (issue 329). */
   showOffers(sessionId: string) {
-    return this.conversationCall(
-      "/v1/runtime/conversations/offers",
-      { sessionId },
-      decodeOfferList,
-    );
+    return this.world.showOffers(this.access(), sessionId);
   }
   /** Records the choice of an offer shown in the session; checkout stays the developer's. */
   chooseOffer(sessionId: string, offerId: string) {
-    return this.conversationCall(
-      "/v1/runtime/conversations/offers/choose",
-      { sessionId, offerId },
-      decodeOfferChoice,
-    );
+    return this.world.chooseOffer(this.access(), sessionId, offerId);
   }
-  /**
-   * One page of the space's usage feed, oldest first after `after` (issue 329): the owner's
-   * `runtime:world-inspect` and `operator_evidence`, which the server checks.
-   */
-  async readUsage(after?: string): Promise<UsagePage | { readonly refused: string }> {
-    const answer = await this.postInteraction("/v1/runtime/usage/query", {
-      limit: 100,
-      ...(after === undefined ? {} : { after }),
-    });
-    const page = answer.body as UsagePage | undefined;
-    if (answer.status !== 200 || !Array.isArray(page?.events)) return { refused: answer.refused };
-    return page;
+  /** One page of the space's usage feed, oldest first after `after` (issue 329). */
+  readUsage(after?: string): Promise<UsagePage | Refused> {
+    return this.world.readUsage(this.access(), after);
   }
   inspectConversationRun(sessionId: string, messageId: string) {
-    return this.conversationCall(
+    return this.world.call(
+      this.access(),
       "/v1/runtime/runs/inspect",
       { sessionId, messageId },
       decodeRunWalk,
     );
   }
   titleConversation(sessionId: string, title: string) {
-    return this.conversationCall(
-      "/v1/runtime/conversations/title",
-      { sessionId, title },
-      decodeConversationSession,
-    );
+    return this.world.titleConversation(this.access(), sessionId, title);
   }
   archiveConversation(sessionId: string, archived: boolean) {
-    return this.conversationCall(
-      "/v1/runtime/conversations/archive",
-      { sessionId, archived },
-      decodeConversationSession,
-    );
+    return this.world.archiveConversation(this.access(), sessionId, archived);
   }
-  async deleteConversation(sessionId: string): Promise<true | { readonly refused: string }> {
-    const result = await this.conversationCall(
-      "/v1/runtime/conversations/delete",
-      { sessionId },
-      (value) => {
-        if ((value as { deleted?: unknown } | null)?.deleted !== true)
-          throw new Error("not deleted");
-        return true as const;
-      },
-    );
-    return result;
-  }
-  private async postInteraction(
-    endpoint:
-      | "/v1/runtime/influence"
-      | "/v1/runtime/say"
-      | "/v1/runtime/talk"
-      | ConversationEndpoint,
-    body: object,
-    nestedScope = false,
-  ): Promise<{ status: number; body: unknown; refused: string }> {
-    const scope = this.getSnapshot().scope;
-    const credential = this.credential;
-    if (!scope || !credential) return { status: 0, body: undefined, refused: "not signed in" };
-    const intent = this.intent;
-    try {
-      const response = await fetch(new URL(endpoint, this.origin), {
-        method: "POST",
-        cache: "no-store",
-        headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
-        body: JSON.stringify(
-          nestedScope ? { version: 1, scope, ...body } : { version: 1, ...scope, ...body },
-        ),
-      });
-      const json: unknown = await response.json().catch(() => undefined);
-      if (intent === this.intent && response.status === 401)
-        this.refuseAuthorization(new ApiRefusal(401));
-      const error = (json as { error?: unknown } | undefined)?.error;
-      if (error === "world_mode_refused") this.refreshWorldStatus();
-      return {
-        status: response.status,
-        body: json,
-        refused: typeof error === "string" ? error : `status ${response.status}`,
-      };
-    } catch {
-      return { status: 0, body: undefined, refused: "runtime unavailable" };
-    }
+  deleteConversation(sessionId: string): Promise<true | Refused> {
+    return this.world.deleteConversation(this.access(), sessionId);
   }
   /**
    * A `world_mode_refused` answer means the world's mode changed, which writes no revision: the
@@ -1689,8 +1084,7 @@ export class SceneSession {
         return true;
       }
       if (page.history.beforeSequence === null || !scope || !credential) return false;
-      page = await this.readObservation(
-        "/v1/runtime/entity",
+      page = await this.world.readEntity(
         credential,
         {
           ...scope,
@@ -1699,9 +1093,8 @@ export class SceneSession {
             observedRevision: page.history.observedRevision,
             beforeSequence: page.history.beforeSequence,
           },
-        } as EntitySelectionRequest,
+        },
         new AbortController().signal,
-        decodeEntitySelection,
       );
     }
   }
@@ -1763,18 +1156,7 @@ export class SceneSession {
         .fetchQuery({
           queryKey: key,
           staleTime: 0,
-          queryFn: async ({ signal }) => {
-            const value = await this.readObservation(
-              "/v1/runtime/flashback/marks",
-              credential,
-              request,
-              signal,
-              decodeFlashbackMarks,
-            );
-            if (!("zoneId" in value.target) || value.target.zoneId !== zoneId)
-              throw new ApiRefusal(403);
-            return value;
-          },
+          queryFn: ({ signal }) => this.world.readMarks(credential, request, signal),
         })
         .catch((error: unknown) => {
           if (intent !== this.zoneMarksIntent || observation !== this.intent) return;
@@ -1793,18 +1175,7 @@ export class SceneSession {
       await this.queries.fetchQuery({
         queryKey: this.marksKey,
         staleTime: 0,
-        queryFn: async ({ signal }) => {
-          const value = await this.readObservation(
-            "/v1/runtime/flashback/marks",
-            credential,
-            request,
-            signal,
-            decodeFlashbackMarks,
-          );
-          if (!("objectId" in value.target) || value.target.objectId !== request.objectId)
-            throw new ApiRefusal(403);
-          return value;
-        },
+        queryFn: ({ signal }) => this.world.readMarks(credential, request, signal),
       });
     } catch (error) {
       if (selectionIntent !== this.selectionIntent || intent !== this.intent) return;
@@ -1821,17 +1192,7 @@ export class SceneSession {
       await this.queries.fetchQuery({
         queryKey: this.selectionKey,
         staleTime: 0,
-        queryFn: async ({ signal }) => {
-          const value = await this.readObservation(
-            "/v1/runtime/entity",
-            credential,
-            request,
-            signal,
-            decodeEntitySelection,
-          );
-          if (value.objectId !== request.objectId) throw new ApiRefusal(403);
-          return value;
-        },
+        queryFn: ({ signal }) => this.world.readEntity(credential, request, signal),
       });
     } catch (error) {
       if (selectionIntent !== this.selectionIntent || intent !== this.intent) return;
@@ -1917,8 +1278,7 @@ export class SceneSession {
             );
           }
         },
-        // The stream's points are recorded as the web client's own measurements.
-        { measure: (name, category, value) => measure(name, category, value) },
+        this.telemetry,
       );
       this.observation = observation;
       await observation.connect();

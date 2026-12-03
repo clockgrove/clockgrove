@@ -1,4 +1,9 @@
-import { emptyScene, type SceneStateProjection, sameSceneScope } from "@clockgrove/client";
+import {
+  ApiRefusal,
+  emptyScene,
+  type SceneStateProjection,
+  sameSceneScope,
+} from "@clockgrove/client";
 import type {
   BrowserScope,
   ClientViewTrace,
@@ -18,7 +23,6 @@ import type {
 } from "@clockgrove/contracts";
 import { type QueryKey, type QueryState, skipToken, useQuery } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
-import { ApiRefusal } from "./api.js";
 import type { SceneSession } from "./scene-api.js";
 
 export const sceneProjectionKey = ["living-scene", "projection"] as const;

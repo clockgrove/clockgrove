@@ -1,11 +1,12 @@
-/** The measurements the scene stream records, each with the categories it records under. */
+/** The measurements the client records, each with the categories it records under. */
 export interface ClientTelemetryCategories {
   readonly reducer_latency_ms: "snapshot" | "patch" | "control";
   readonly scene_recovery: "gap" | "reconnect" | "snapshot_fallback";
-  readonly client_errors: "socket";
+  readonly client_errors: "socket" | "query";
+  readonly interaction_outcome: "accepted" | "refused" | "failed";
 }
 
-/** Where the scene stream reports its measurements; telemetry is not canonical. */
+/** Where the client reports its measurements; telemetry is not canonical. */
 export interface ClientTelemetry {
   measure<N extends keyof ClientTelemetryCategories>(
     name: N,

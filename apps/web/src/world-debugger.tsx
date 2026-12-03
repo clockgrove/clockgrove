@@ -1,3 +1,4 @@
+import { ApiRefusal } from "@clockgrove/client";
 import type {
   EntitySelection,
   EventId,
@@ -12,7 +13,6 @@ import type {
   UsagePage,
 } from "@clockgrove/contracts";
 import { useEffect, useState } from "react";
-import { ApiRefusal } from "./api.js";
 import { playgroundHosted } from "./playground-pack.js";
 import type { DebuggerJournalPage, SceneSession } from "./scene-api.js";
 import { whyOpener } from "./why.js";
