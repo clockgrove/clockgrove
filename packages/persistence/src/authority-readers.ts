@@ -19,52 +19,37 @@ import { withClientTransaction } from "./postgres-transaction.js";
 export class PostgreSqlManagementReaders
   implements PrincipalMappingPort, WorkspaceAuthorizationPort
 {
-  constructor(
-    private readonly client: PostgreSqlClient,
-    private readonly environment: string,
-  ) {}
+  constructor(private readonly client: PostgreSqlClient) {}
 
-  async resolveIdentity(environment: string, subject: string) {
-    if (
-      environment !== this.environment ||
-      environment.trim() !== environment ||
-      !environment ||
-      !subject
-    )
+  /** Identity is the pair (issuer, subject); a padded or empty half refuses. */
+  async resolveIdentity(issuer: string, subject: string) {
+    if (!issuer || !subject || issuer.trim() !== issuer || subject.trim() !== subject)
       return undefined;
-    return read(
-      this.client,
-      { "lookup.environment": environment, "lookup.subject": subject },
-      async () => {
-        const row = await one(
-          this.client,
-          `SELECT link.external_identity_id FROM clockgrove_management.identity_links link
+    return read(this.client, { "lookup.issuer": issuer, "lookup.subject": subject }, async () => {
+      const row = await one(
+        this.client,
+        `SELECT link.external_identity_id FROM clockgrove_management.identity_links link
         JOIN clockgrove_management.principals principal USING(principal_id)
-        WHERE link.environment = $1 AND link.subject = $2 AND link.revoked_at IS NULL AND principal.revoked_at IS NULL`,
-          [environment, subject],
-        );
-        return row === undefined
-          ? undefined
-          : decodeOpaqueId(row.external_identity_id, "ExternalIdentityId");
-      },
-    );
+        WHERE link.issuer = $1 AND link.subject = $2 AND link.revoked_at IS NULL AND principal.revoked_at IS NULL`,
+        [issuer, subject],
+      );
+      return row === undefined
+        ? undefined
+        : decodeOpaqueId(row.external_identity_id, "ExternalIdentityId");
+    });
   }
 
   async resolvePrincipal(identity: VerifiedExternalIdentity) {
-    return read(
-      this.client,
-      { "lookup.environment": this.environment, "lookup.identity": identity.externalIdentityId },
-      async () => {
-        const row = await one(
-          this.client,
-          `SELECT link.principal_id FROM clockgrove_management.identity_links link
+    return read(this.client, { "lookup.identity": identity.externalIdentityId }, async () => {
+      const row = await one(
+        this.client,
+        `SELECT link.principal_id FROM clockgrove_management.identity_links link
         JOIN clockgrove_management.principals principal USING(principal_id)
-        WHERE link.environment = $1 AND link.external_identity_id = $2 AND link.revoked_at IS NULL AND principal.revoked_at IS NULL`,
-          [this.environment, identity.externalIdentityId],
-        );
-        return row === undefined ? undefined : decodeOpaqueId(row.principal_id, "PrincipalId");
-      },
-    );
+        WHERE link.external_identity_id = $1 AND link.revoked_at IS NULL AND principal.revoked_at IS NULL`,
+        [identity.externalIdentityId],
+      );
+      return row === undefined ? undefined : decodeOpaqueId(row.principal_id, "PrincipalId");
+    });
   }
 
   async resolveWorkspace(

@@ -1,0 +1,355 @@
+// The engine's edge for identity (issue 669): it signs no one in. A world's deployment settings name
+// the token issuers it trusts; every request and scene connection carries a token from one of them,
+// checked here with jose (signature, issuer, audience, expiry) and mapped from (issuer, subject) to
+// the Management identity link. Nothing past this file sees the token.
+import {
+  type AuthProviderPort,
+  type IssuerPort,
+  type TokenRefusalReason,
+  TokenRefusedError,
+  type VerifiedExternalIdentity,
+  type VerifiedToken,
+} from "@clockgrove/application";
+import type { ExternalIdentityId } from "@clockgrove/contracts";
+import {
+  createLocalJWKSet,
+  createRemoteJWKSet,
+  customFetch,
+  decodeJwt,
+  decodeProtectedHeader,
+  errors,
+  type JSONWebKeySet,
+  type JWTPayload,
+  type JWTVerifyGetKey,
+  jwtVerify,
+} from "jose";
+import { now as runtimeNow } from "./clock.js";
+
+/** One trusted issuer as a deployment names it in `TRUSTED_ISSUERS`. */
+export type TrustedIssuerSetting =
+  | {
+      /** An OpenID Connect issuer, checked through the keys its discovery document publishes. */
+      readonly kind: "oidc";
+      readonly issuer: string;
+      readonly audience: string;
+    }
+  | {
+      /** A game's own backend minting short-lived world tokens with a key in `TRUSTED_ISSUER_KEYS`. */
+      readonly kind: "shared-key";
+      readonly issuer: string;
+      readonly audience: string;
+    }
+  | {
+      /** The built-in test issuer: its public keys inline. Honoured only in `local` and `ci`. */
+      readonly kind: "test";
+      readonly issuer: string;
+      readonly audience: string;
+      readonly jwks: JSONWebKeySet;
+    };
+
+/** Engineering bound: far above any real JWT, refused unread above it. */
+export const MAX_TOKEN_BYTES = 8 * 1024;
+/** RFC 7518 §3.2: an HS256 key is at least as long as the hash output. */
+const MIN_SHARED_KEY_BYTES = 32;
+const ASYMMETRIC_ALGORITHMS = ["RS256", "PS256", "ES256", "EdDSA"];
+const SHARED_KEY_ALGORITHMS = ["HS256"];
+const TEST_ENVIRONMENTS = new Set(["local", "ci"]);
+
+export interface IssuerOptions {
+  /** The runtime's clock by default; tests pin it. */
+  readonly now?: () => number;
+  /** Discovery and key fetches; the platform's fetch by default. */
+  readonly fetch?: typeof fetch;
+}
+
+/** The token's claimed issuer, read before verification only to choose who verifies it. */
+function claimedIssuer(token: string): string {
+  if (
+    new TextEncoder().encode(token).byteLength > MAX_TOKEN_BYTES ||
+    !/^[\w-]+(\.[\w-]*){2}$/u.test(token)
+  )
+    throw new TokenRefusedError("malformed-token");
+  let header: ReturnType<typeof decodeProtectedHeader>;
+  let payload: JWTPayload;
+  try {
+    header = decodeProtectedHeader(token);
+    payload = decodeJwt(token);
+  } catch {
+    throw new TokenRefusedError("malformed-token");
+  }
+  if (typeof header.alg !== "string" || header.alg.toLowerCase() === "none")
+    throw new TokenRefusedError("unsigned-token");
+  if (typeof payload.iss !== "string" || payload.iss === "")
+    throw new TokenRefusedError("unknown-issuer");
+  return payload.iss;
+}
+
+function refusal(error: unknown): TokenRefusalReason {
+  if (error instanceof TokenRefusedError) return error.reason;
+  if (error instanceof errors.JWTExpired) return "token-expired";
+  if (error instanceof errors.JWTClaimValidationFailed) {
+    if (error.claim === "aud") return "wrong-audience";
+    if (error.claim === "iss") return "unknown-issuer";
+    if (error.claim === "nbf" || error.claim === "iat") return "token-not-yet-valid";
+    return "malformed-token";
+  }
+  if (
+    error instanceof errors.JWSSignatureVerificationFailed ||
+    error instanceof errors.JWKSNoMatchingKey ||
+    error instanceof errors.JOSEAlgNotAllowed
+  )
+    return "invalid-signature";
+  if (error instanceof errors.JWKSTimeout || error instanceof errors.JWKSInvalid)
+    return "issuer-unavailable";
+  if (error instanceof errors.JOSEError) return "malformed-token";
+  return "issuer-unavailable";
+}
+
+/** One issuer's check: jose verifies; the result keeps only what the engine reads. */
+function issuerPort(
+  setting: Pick<TrustedIssuerSetting, "issuer" | "audience">,
+  key: () => Promise<JWTVerifyGetKey | Uint8Array>,
+  algorithms: readonly string[],
+  now: () => number,
+): IssuerPort {
+  return {
+    issuer: setting.issuer,
+    async verify(token: string): Promise<VerifiedToken> {
+      try {
+        if (claimedIssuer(token) !== setting.issuer) throw new TokenRefusedError("unknown-issuer");
+        const verifier = await key();
+        const options = {
+          issuer: setting.issuer,
+          audience: setting.audience,
+          algorithms: [...algorithms],
+          requiredClaims: ["exp", "sub"],
+          clockTolerance: 0,
+          currentDate: new Date(now()),
+        };
+        const { payload } =
+          verifier instanceof Uint8Array
+            ? await jwtVerify(token, verifier, options)
+            : await jwtVerify(token, verifier, options);
+        if (typeof payload.sub !== "string" || payload.sub === "" || payload.exp === undefined)
+          throw new TokenRefusedError("malformed-token");
+        const { iss: _iss, sub, aud, exp, iat, nbf: _nbf, jti: _jti, ...claims } = payload;
+        return Object.freeze({
+          issuer: setting.issuer,
+          subject: sub,
+          audience: Object.freeze(typeof aud === "string" ? [aud] : [...(aud ?? [])]),
+          issuedAt: (iat ?? Math.floor(now() / 1000)) * 1000,
+          expiresAt: exp * 1000,
+          claims: Object.freeze(claims),
+        });
+      } catch (error) {
+        // jose's messages may quote claims; only the closed reason leaves.
+        throw new TokenRefusedError(refusal(error));
+      }
+    },
+  };
+}
+
+/** An OpenID Connect issuer: keys from its discovery document's `jwks_uri`; rotation is refetched. */
+export function oidcIssuer(
+  setting: { readonly issuer: string; readonly audience: string },
+  options: IssuerOptions = {},
+): IssuerPort {
+  const fetcher = options.fetch ?? fetch;
+  let keys: Promise<JWTVerifyGetKey> | undefined;
+  const discover = async (): Promise<JWTVerifyGetKey> => {
+    const discovery = new URL(
+      `${setting.issuer.replace(/\/$/u, "")}/.well-known/openid-configuration`,
+    );
+    const response = await fetcher(discovery, { headers: { accept: "application/json" } });
+    if (!response.ok) throw new TokenRefusedError("issuer-unavailable");
+    const document = (await response.json()) as { issuer?: unknown; jwks_uri?: unknown };
+    if (document.issuer !== setting.issuer || typeof document.jwks_uri !== "string")
+      throw new TokenRefusedError("issuer-unavailable");
+    const jwksUri = new URL(document.jwks_uri);
+    if (jwksUri.protocol !== "https:") throw new TokenRefusedError("issuer-unavailable");
+    // jose refetches the key set when a token names a key it has not seen (rotation), at most once
+    // per 30 s cooldown, and treats a cached set as stale after 10 min (its defaults).
+    return createRemoteJWKSet(jwksUri, {
+      ...(options.fetch === undefined
+        ? {}
+        : {
+            [customFetch]: (url: string, init: RequestInit) =>
+              (options.fetch as typeof fetch)(url, init),
+          }),
+    });
+  };
+  return issuerPort(
+    setting,
+    () => {
+      keys ??= discover().catch((error: unknown) => {
+        keys = undefined;
+        throw error;
+      });
+      return keys;
+    },
+    ASYMMETRIC_ALGORITHMS,
+    options.now ?? runtimeNow,
+  );
+}
+
+/** A game backend's shared key: it mints short-lived HS256 world tokens for its players. */
+export function sharedKeyIssuer(
+  setting: { readonly issuer: string; readonly audience: string },
+  key: Uint8Array,
+  options: IssuerOptions = {},
+): IssuerPort {
+  if (key.byteLength < MIN_SHARED_KEY_BYTES) throw new TypeError("shared issuer key too short");
+  return issuerPort(setting, async () => key, SHARED_KEY_ALGORITHMS, options.now ?? runtimeNow);
+}
+
+/** The built-in test issuer's verifying half: its public key set, inline, with no network. */
+export function testIssuer(
+  setting: { readonly issuer: string; readonly audience: string; readonly jwks: JSONWebKeySet },
+  options: IssuerOptions = {},
+): IssuerPort {
+  const keys = createLocalJWKSet(setting.jwks);
+  return issuerPort(setting, async () => keys, ASYMMETRIC_ALGORITHMS, options.now ?? runtimeNow);
+}
+
+/**
+ * The trusted issuers a deployment names: `TRUSTED_ISSUERS` (a JSON list of settings) and
+ * `TRUSTED_ISSUER_KEYS` (a secret JSON object, issuer → base64url shared key). Throws on any invalid
+ * entry: a deployment that names an issuer it cannot check trusts none.
+ */
+export function trustedIssuersFromSettings(
+  settings: string | undefined,
+  keys: string | undefined,
+  environment: string | undefined,
+  options: IssuerOptions = {},
+): readonly IssuerPort[] {
+  if (settings === undefined || settings.trim() === "") return [];
+  const list: unknown = JSON.parse(settings);
+  const secrets: unknown = keys === undefined || keys.trim() === "" ? {} : JSON.parse(keys);
+  if (
+    !Array.isArray(list) ||
+    secrets === null ||
+    typeof secrets !== "object" ||
+    Array.isArray(secrets)
+  )
+    throw new TypeError("invalid trusted issuer settings");
+  const seen = new Set<string>();
+  return list.map((entry: unknown) => {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry))
+      throw new TypeError("invalid trusted issuer");
+    const { kind, issuer, audience, jwks } = entry as Record<string, unknown>;
+    if (
+      typeof issuer !== "string" ||
+      issuer.trim() !== issuer ||
+      issuer === "" ||
+      typeof audience !== "string" ||
+      audience.trim() !== audience ||
+      audience === "" ||
+      seen.has(issuer)
+    )
+      throw new TypeError("invalid trusted issuer");
+    seen.add(issuer);
+    if (kind === "oidc") {
+      if (new URL(issuer).protocol !== "https:") throw new TypeError("OIDC issuer must be https");
+      return oidcIssuer({ issuer, audience }, options);
+    }
+    if (kind === "shared-key") {
+      const key = (secrets as Record<string, unknown>)[issuer];
+      if (typeof key !== "string") throw new TypeError("shared issuer key missing");
+      return sharedKeyIssuer({ issuer, audience }, base64url(key), options);
+    }
+    if (kind === "test") {
+      if (!TEST_ENVIRONMENTS.has(environment ?? ""))
+        throw new TypeError("the test issuer is trusted only in local and ci");
+      if (jwks === null || typeof jwks !== "object" || !Array.isArray((jwks as JSONWebKeySet).keys))
+        throw new TypeError("invalid test issuer keys");
+      return testIssuer({ issuer, audience, jwks: jwks as JSONWebKeySet }, options);
+    }
+    throw new TypeError("unknown trusted issuer kind");
+  });
+}
+
+function base64url(value: string): Uint8Array {
+  if (!/^[\w-]+$/u.test(value)) throw new TypeError("shared issuer key must be base64url");
+  return Uint8Array.from(atob(value.replaceAll("-", "+").replaceAll("_", "/")), (c) =>
+    c.charCodeAt(0),
+  );
+}
+
+/**
+ * The runtime's authentication provider: the token's issuer must be one the world trusts, and the
+ * verified (issuer, subject) must be linked to a Management identity. Refusals name their reason.
+ */
+export class TrustedIssuers implements AuthProviderPort {
+  private readonly byIssuer: ReadonlyMap<string, IssuerPort>;
+
+  constructor(
+    issuers: readonly IssuerPort[],
+    private readonly resolveIdentity: (
+      issuer: string,
+      subject: string,
+    ) => Promise<ExternalIdentityId | undefined>,
+  ) {
+    this.byIssuer = new Map(issuers.map((issuer) => [issuer.issuer, issuer]));
+  }
+
+  async authenticate(credential: string): Promise<VerifiedExternalIdentity> {
+    const issuer = this.byIssuer.get(claimedIssuer(credential));
+    if (issuer === undefined) throw new TokenRefusedError("unknown-issuer");
+    const token = await issuer.verify(credential);
+    let externalIdentityId: ExternalIdentityId | undefined;
+    try {
+      externalIdentityId = await this.resolveIdentity(token.issuer, token.subject);
+    } catch {
+      throw new TokenRefusedError("issuer-unavailable");
+    }
+    if (externalIdentityId === undefined) throw new TokenRefusedError("unmapped-identity");
+    return Object.freeze({
+      externalIdentityId,
+      authentication: Object.freeze({
+        issuer: token.issuer,
+        authenticatedAt: token.issuedAt,
+        expiresAt: token.expiresAt,
+      }),
+    });
+  }
+}
+
+/** Maps a verified (issuer, subject) to its Management identity link, or to none. */
+export type IdentityLinkResolver = (
+  issuer: string,
+  subject: string,
+) => Promise<ExternalIdentityId | undefined>;
+
+export const refusingAuthenticationProvider: AuthProviderPort = {
+  async authenticate() {
+    throw new TokenRefusedError("unknown-issuer");
+  },
+};
+
+/**
+ * The runtime's provider from its deployment settings. No trusted issuer, an invalid setting or no
+ * identity links selects the refusing provider: a world trusts nobody by default.
+ */
+export function composeTrustedIssuers(
+  env: {
+    readonly TRUSTED_ISSUERS?: string | undefined;
+    readonly TRUSTED_ISSUER_KEYS?: string | undefined;
+    readonly PROVIDER_ENVIRONMENT?: string | undefined;
+  },
+  identityLinks: IdentityLinkResolver | undefined,
+  options: IssuerOptions = {},
+): AuthProviderPort {
+  try {
+    const issuers = trustedIssuersFromSettings(
+      env.TRUSTED_ISSUERS,
+      env.TRUSTED_ISSUER_KEYS,
+      env.PROVIDER_ENVIRONMENT,
+      options,
+    );
+    if (issuers.length === 0 || typeof identityLinks !== "function")
+      return refusingAuthenticationProvider;
+    return new TrustedIssuers(issuers, identityLinks);
+  } catch {
+    return refusingAuthenticationProvider;
+  }
+}
