@@ -75,20 +75,58 @@ export async function discoverPostgresTools() {
   return tools;
 }
 
+let ownServerReason;
+
 /**
- * `deadlineMs` bounds the cluster's commands; long runs pass a wider bound than the default.
- * `maxConnections` replaces PostgreSQL's default of 100 (the load curves need more).
+ * Declares that the calling test file needs a PostgreSQL server of its own, and why: it stops or
+ * restarts the server, or asserts on server-wide state such as roles, `pg_stat_activity` or
+ * `pg_locks`, or creates databases by fixed names. A file calls it once at its top level; Vitest
+ * loads this module afresh for each file, so the declaration covers that file's databases only.
+ */
+export function needsOwnDatabaseServer(reason) {
+  if (typeof reason !== "string" || reason.length === 0)
+    throw new Error("needsOwnDatabaseServer names why the file needs a server of its own");
+  ownServerReason = reason;
+}
+
+/**
+ * Runs `operation` on a database of its own (see `applyMigrations` for its schema). Inside a Vitest
+ * run whose global setup serves the shared database server (`@clockgrove/testkit/postgres`), the
+ * database is a fresh copy of that server's template, reached through an endpoint of its own under
+ * the name `clockgrove`; everywhere else, and in a file that `needsOwnDatabaseServer` or for server
+ * `settings`, it is the `clockgrove` database of a cluster started for this call and stopped after.
+ * `deadlineMs` bounds the operation's commands; long runs pass a wider bound than the default.
+ * `maxConnections` replaces PostgreSQL's default of 100 on an own server (the shared one allows 500).
  * `settings` adds server settings as `name=value` strings, such as preloaded libraries.
+ * `template` names a database state `build` makes from a fresh database; the shared server builds it
+ * once per run and copies it after, an own server builds it for this call.
  */
 export async function withDisposableDatabase(
   operation,
-  { deadlineMs = 5 * 60_000, maxConnections, settings = [] } = {},
+  { deadlineMs = 5 * 60_000, maxConnections, settings = [], template } = {},
 ) {
-  return await withSubprocessDeadline(
-    () => createDisposableDatabase(operation, maxConnections, settings),
-    deadlineMs,
-  );
+  const shared =
+    ownServerReason === undefined && settings.length === 0 && process.env[sharedServerVariable];
+  return await withSubprocessDeadline(async () => {
+    if (shared) {
+      const { borrowDatabase } = await import("../../packages/testkit/src/postgres.mjs");
+      return await borrowDatabase(JSON.parse(shared), operation, template);
+    }
+    const cluster = await startPostgresCluster({ maxConnections, settings });
+    try {
+      const fixture = cluster.fixture("clockgrove");
+      await template?.build(fixture);
+      return await operation(fixture);
+    } finally {
+      await cluster.stop();
+    }
+  }, deadlineMs);
 }
+
+/** The environment variable through which a Vitest run's workers find its shared database server. */
+export const sharedServerVariable = "CLOCKGROVE_TEST_DATABASE_SERVER";
+/** The comment the shared server sets on a fresh copy of its migrated baseline; see `applyMigrations`. */
+export const unclaimedBaseline = "clockgrove baseline applied, not yet claimed";
 
 /**
  * How clients reach the disposable cluster. `socket`: a Linux abstract Unix socket with trust
@@ -107,7 +145,14 @@ export function databaseTransport(environment = process.env) {
   return environment.PENDULUM_LOCAL === "1" ? "loopback" : "socket";
 }
 
-async function createDisposableDatabase(operation, maxConnections, settings) {
+/**
+ * Starts a PostgreSQL cluster in a new owner-private temporary directory, with the Clockgrove roles
+ * and an empty `clockgrove` database. `environment` reaches its `postgres` database as
+ * `clockgrove_admin`; `fixture(database)` is the fixture callers receive for one of its databases;
+ * `stop()` stops the server and removes the directory. The shared test server and an own server both
+ * start here.
+ */
+export async function startPostgresCluster({ maxConnections, settings = [] } = {}) {
   const transport = databaseTransport();
   const tools = await discoverPostgresTools();
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "clockgrove-postgres-"));
@@ -119,6 +164,32 @@ async function createDisposableDatabase(operation, maxConnections, settings) {
   const logPath = path.join(temporaryRoot, "postgres.log");
   const port = await availablePort();
   let startAttempted = false;
+  let active = true;
+  const stop = async () => {
+    active = false;
+    // pg_ctl can time out after creating a live postmaster. Inspect our owned directory
+    // on every attempted start, including failure, before deciding it can be removed.
+    if (
+      startAttempted &&
+      (await access(path.join(dataDirectory, "postmaster.pid")).then(
+        () => true,
+        (error) => {
+          if (error.code === "ENOENT") return false;
+          throw error;
+        },
+      ))
+    ) {
+      await withoutSubprocessCancellation(() =>
+        run(
+          tools.pg_ctl,
+          ["--pgdata", dataDirectory, "--mode=immediate", "--wait", "--timeout=10", "stop"],
+          { timeoutMs: 12_000 },
+        ),
+      );
+    }
+    // A failed stop preserves the directory and its ownership evidence for diagnosis.
+    await rm(temporaryRoot, { recursive: true, force: true });
+  };
   try {
     if (password === undefined) {
       await run(tools.initdb, [
@@ -179,64 +250,84 @@ async function createDisposableDatabase(operation, maxConnections, settings) {
       const serverLog = await readFile(logPath, "utf8").catch(() => "PostgreSQL wrote no log");
       throw new Error(`${error.message}\n${serverLog}`);
     }
-    // An inherited PGPASSWORD never reaches the fixture: its presence marks loopback mode.
-    const { PGPASSWORD: _inherited, ...inheritedEnvironment } = process.env;
-    const environment = {
-      ...inheritedEnvironment,
-      PGDATABASE: "postgres",
-      PGHOST: socketDirectory ?? "127.0.0.1",
-      PGPORT: String(port),
-      PGUSER: "clockgrove_admin",
-      // Every login role shares the run's password, so role switches through PGUSER still connect.
-      ...(password === undefined ? {} : { PGPASSWORD: password }),
-    };
+    const environment = clientEnvironment(socketDirectory ?? "127.0.0.1", port, password);
     await bootstrapRolesAndDatabase(tools, environment, password);
-    let active = true;
-    try {
-      await operation({
-        tools,
-        environment: { ...environment, PGDATABASE: "clockgrove" },
-        temporaryRoot,
-        transport,
-        socketDirectory,
-        withLoopbackTransport: (callback, bridgeConnections) => {
-          if (!active) throw new Error("disposable fixture is no longer active");
-          // PostgreSQL already listens on loopback TCP itself; no bridge is needed.
-          if (socketDirectory === undefined) return callback(port);
-          return withOwnedPostgresWireBridge(
-            `\0${socketDirectory.slice(1)}/.s.PGSQL.${port}`,
-            callback,
-            bridgeConnections,
-          );
-        },
-      });
-    } finally {
-      active = false;
-    }
-  } finally {
-    // pg_ctl can time out after creating a live postmaster. Inspect our owned directory
-    // on every attempted start, including failure, before deciding it can be removed.
-    if (
-      startAttempted &&
-      (await access(path.join(dataDirectory, "postmaster.pid")).then(
-        () => true,
-        (error) => {
-          if (error.code === "ENOENT") return false;
-          throw error;
-        },
-      ))
-    ) {
-      await withoutSubprocessCancellation(() =>
-        run(
-          tools.pg_ctl,
-          ["--pgdata", dataDirectory, "--mode=immediate", "--wait", "--timeout=10", "stop"],
-          { timeoutMs: 12_000 },
-        ),
-      );
-    }
-    // A failed stop preserves the directory and its ownership evidence for diagnosis.
-    await rm(temporaryRoot, { recursive: true, force: true });
+    return {
+      tools,
+      environment,
+      port,
+      password,
+      socketDirectory,
+      transport,
+      temporaryRoot,
+      stop,
+      fixture: (database) =>
+        databaseFixture({
+          tools,
+          host: socketDirectory ?? "127.0.0.1",
+          port,
+          password,
+          database,
+          temporaryRoot,
+          active: () => active,
+        }),
+    };
+  } catch (error) {
+    await stop();
+    throw error;
   }
+}
+
+/** How `clockgrove_admin` reaches a server's `postgres` database at `host` and `port`. */
+function clientEnvironment(host, port, password) {
+  // An inherited PGPASSWORD never reaches the fixture: its presence marks loopback mode.
+  const { PGPASSWORD: _inherited, ...inheritedEnvironment } = process.env;
+  return {
+    ...inheritedEnvironment,
+    PGDATABASE: "postgres",
+    PGHOST: host,
+    PGPORT: String(port),
+    PGUSER: "clockgrove_admin",
+    // Every login role shares the run's password, so role switches through PGUSER still connect.
+    ...(password === undefined ? {} : { PGPASSWORD: password }),
+  };
+}
+
+/**
+ * The fixture a database caller receives: `host` is `127.0.0.1` (loopback transport, `password`
+ * set) or an abstract socket name `@clockgrove-…`; `database` is the name it answers to there,
+ * and `serverName` its name on the server when an endpoint renames it.
+ */
+export function databaseFixture({
+  tools,
+  host,
+  port,
+  password,
+  database,
+  serverName = database,
+  temporaryRoot,
+  active,
+}) {
+  const socketDirectory = password === undefined ? host : undefined;
+  return {
+    tools,
+    /** The database's own name on its server, as `current_database()` reports it. */
+    database: serverName,
+    environment: { ...clientEnvironment(host, port, password), PGDATABASE: database },
+    temporaryRoot,
+    transport: socketDirectory === undefined ? "loopback" : "socket",
+    socketDirectory,
+    withLoopbackTransport: (callback, bridgeConnections) => {
+      if (!active()) throw new Error("disposable fixture is no longer active");
+      // PostgreSQL already listens on loopback TCP itself; no bridge is needed.
+      if (socketDirectory === undefined) return callback(port);
+      return withOwnedPostgresWireBridge(
+        `\0${socketDirectory.slice(1)}/.s.PGSQL.${port}`,
+        callback,
+        bridgeConnections,
+      );
+    },
+  };
 }
 
 async function bootstrapRolesAndDatabase(tools, environment, password) {
@@ -280,7 +371,9 @@ async function bootstrapRolesAndDatabase(tools, environment, password) {
  * `*.sql` file there, in file-name order, in one `psql` invocation and one transaction, as
  * `clockgrove_migrator`. Before 1.0 a schema change edits the baseline in place and nothing
  * preserves an earlier schema, so a database that already holds the `clockgrove` schema is refused:
- * it is recreated from the baseline. `options` is accepted and ignored, so callers keep their call.
+ * it is recreated from the baseline. The one exception is a fresh copy of the shared test server's
+ * migrated baseline, which the server marks unclaimed: the first call claims it and returns, and a
+ * second is refused like any other. `options` is accepted and ignored, so callers keep their call.
  */
 export async function applyMigrations(tools, environment, _options = {}) {
   const schemaDirectory = path.join(repositoryRoot, "db/schema");
@@ -294,11 +387,26 @@ export async function applyMigrations(tools, environment, _options = {}) {
     )
   ).trim();
   assertSupportedPgvectorVersion(availableVersion, "available pgvector extension");
-  if (
-    (
-      await psqlQuery(tools, environment, "SELECT to_regnamespace('clockgrove') IS NOT NULL")
-    ).trim() === "t"
+  const [schema, unclaimed] = (
+    await psqlQuery(
+      tools,
+      environment,
+      `SELECT to_regnamespace('clockgrove') IS NOT NULL,
+              shobj_description(oid, 'pg_database') IS NOT DISTINCT FROM ${literal(unclaimedBaseline)}
+         FROM pg_database WHERE datname = current_database()`,
+    )
   )
+    .trim()
+    .split("|");
+  if (schema === "t" && unclaimed === "t") {
+    await psql(
+      tools,
+      environment,
+      "DO $$ BEGIN EXECUTE format('COMMENT ON DATABASE %I IS NULL', current_database()); END $$;",
+    );
+    return;
+  }
+  if (schema === "t")
     throw new Error(
       "the database already holds the clockgrove schema; before 1.0 a database is recreated from the baseline in db/schema, never changed in place",
     );

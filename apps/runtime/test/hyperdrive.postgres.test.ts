@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import { databaseIsolationQuery } from "../../../scripts/database/isolation.mjs";
 import {
   applyMigrations,
+  needsOwnDatabaseServer,
   psql,
   psqlQuery,
   withDisposableDatabase,
@@ -29,6 +30,8 @@ import { LocalRuntimeOwnerBindings, RuntimeWorker } from "../src/index.js";
 import { TrustedRuntimeRequestAuthenticator } from "../src/trusted-composition.js";
 import { authenticationRequest } from "./auth-fixture.js";
 import { connectionString } from "./world-fixture.js";
+
+needsOwnDatabaseServer("it terminates and counts the server's role sessions");
 
 interface DatabaseFixture {
   readonly tools: { readonly psql: string };

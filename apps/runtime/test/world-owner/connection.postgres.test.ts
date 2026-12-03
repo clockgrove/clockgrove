@@ -4,6 +4,7 @@ import { withClientTransaction } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import {
   applyMigrations,
+  needsOwnDatabaseServer,
   withDisposableDatabase,
   // @ts-expect-error -- repository-local database lifecycle helper has no declarations.
 } from "../../../../scripts/database/lib.mjs";
@@ -16,6 +17,8 @@ import {
   testWorld,
   truthOf,
 } from "../world-fixture.js";
+
+needsOwnDatabaseServer("it counts clockgrove_runtime sessions in pg_stat_activity");
 
 it("gives each production owner invocation one connection across canonical reads and releases it on every exit", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {

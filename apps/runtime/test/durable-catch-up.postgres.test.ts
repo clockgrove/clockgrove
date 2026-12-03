@@ -4,6 +4,8 @@ import {
   type LifecycleWorkflowEnvelope,
 } from "@clockgrove/application";
 import { describe, expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
 import { stableWorkflowInstanceId } from "../src/routing.js";
 import { advanceCommand, provisioningRequest, testWorld } from "./world-fixture.js";
 import {
@@ -19,6 +21,8 @@ import {
   waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+
+needsOwnDatabaseServer("it turns the clockgrove_runtime role's login off");
 
 const FILE = "apps/runtime/test/durable-catch-up.postgres.test.ts";
 // The sleeping world wakes at wall 1_000_400_000: simulation 500,000, seven 60,000 ms due steps past

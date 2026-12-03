@@ -31,6 +31,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { EXPECTED_SEED_PROJECTION_HASHES } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import {
   applyMigrations,
+  needsOwnDatabaseServer,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
 import type { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
@@ -51,6 +52,8 @@ import {
   truthOf,
   withClient,
 } from "./world-fixture.js";
+
+needsOwnDatabaseServer("it creates databases from the clockgrove template by name");
 
 const BIRTH_TABLES = [
   "pack_artifacts",

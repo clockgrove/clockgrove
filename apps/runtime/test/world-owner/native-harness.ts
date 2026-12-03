@@ -43,6 +43,8 @@ const fixtureVariable = "CLOCKGROVE_WORLD_OWNER_FIXTURE";
 const freshConnections = new Agent({ pipelining: 0 });
 
 interface NativeFixture extends DatabaseFixture {
+  /** The database's name on its server; clients reach it as `clockgrove`. */
+  readonly database: string;
   readonly owner: string;
   readonly output: string;
   readonly entry: string;
@@ -216,66 +218,68 @@ export async function runNativeWorldOwnerProcess(
         if (entry === undefined) throw new Error("native bundle entry missing");
         return entry;
       };
-      await withDisposableDatabase(
-        async (fixture: BridgedFixture) => {
-          await applyMigrations(fixture.tools, fixture.environment);
-          const world = await testWorld(packName);
-          if (provision) await provisionTestWorld(fixture, world, "principal-runtime");
-          else
-            await truthOf(fixture)(
-              `INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES ('${world.birth.world.tenantId}', 'test');
-             INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('${world.birth.world.tenantId}', 'principal-runtime')`,
-            );
-          await truthOf(fixture)("UPDATE clockgrove.timeline_partitions SET routing_epoch=1");
-          const scope = world.birth.world;
-          const space = world.birth.spaces[0];
-          if (space === undefined) throw new Error("native pack requires a space");
-          const authentication = (
-            await readFile(
-              new URL("../../../../db/fixtures/authentication-readers.sql", import.meta.url),
-              "utf8",
-            )
-          )
-            .replaceAll("tenant-runtime", scope.tenantId)
-            .replaceAll("world-runtime", scope.worldId)
-            .replaceAll("timeline-runtime", scope.timelineId)
-            .replaceAll("space-runtime", space.spaceId)
-            .replace(
-              "ARRAY['runtime:no-op']",
-              "ARRAY['runtime:no-op','runtime:world-command','runtime:world-clock']",
-            )
-            .replace('["operator_evidence"]', '["public_scene","operator_evidence"]');
-          await psql(
-            fixture.tools,
-            fixture.environment,
-            provision
-              ? authentication
-              : authentication.split("INSERT INTO clockgrove.world_memberships")[0],
-          );
-          const identityRows = authentication.split("INSERT INTO clockgrove.world_memberships")[0];
-          if (identityRows === undefined)
-            throw new Error("authentication identity fixture missing");
-          await psql(
-            fixture.tools,
-            fixture.environment,
-            identityRows
-              .replaceAll("local-subject", "outsider-subject")
-              .replaceAll("local-reader-session", "outsider-session-token")
-              .replaceAll("local-session", "outsider-session")
-              .replaceAll("reader@example.test", "outsider@example.test")
-              .replaceAll("principal-runtime", "principal-outsider")
-              .replaceAll("identity-runtime", "identity-outsider"),
-          );
-          // Runtime requests carry the test issuer's tokens.
+      // The migrated, provisioned world is a template the run builds once per pack and copies.
+      const build = async (fixture: BridgedFixture) => {
+        await applyMigrations(fixture.tools, fixture.environment);
+        const world = await testWorld(packName);
+        if (provision) await provisionTestWorld(fixture, world, "principal-runtime");
+        else
           await truthOf(fixture)(
-            `UPDATE clockgrove_management.identity_links SET issuer='${TEST_ISSUER}' WHERE issuer='local'`,
+            `INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES ('${world.birth.world.tenantId}', 'test');
+           INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('${world.birth.world.tenantId}', 'principal-runtime')`,
           );
+        await truthOf(fixture)("UPDATE clockgrove.timeline_partitions SET routing_epoch=1");
+        const scope = world.birth.world;
+        const space = world.birth.spaces[0];
+        if (space === undefined) throw new Error("native pack requires a space");
+        const authentication = (
+          await readFile(
+            new URL("../../../../db/fixtures/authentication-readers.sql", import.meta.url),
+            "utf8",
+          )
+        )
+          .replaceAll("tenant-runtime", scope.tenantId)
+          .replaceAll("world-runtime", scope.worldId)
+          .replaceAll("timeline-runtime", scope.timelineId)
+          .replaceAll("space-runtime", space.spaceId)
+          .replace(
+            "ARRAY['runtime:no-op']",
+            "ARRAY['runtime:no-op','runtime:world-command','runtime:world-clock']",
+          )
+          .replace('["operator_evidence"]', '["public_scene","operator_evidence"]');
+        await psql(
+          fixture.tools,
+          fixture.environment,
+          provision
+            ? authentication
+            : authentication.split("INSERT INTO clockgrove.world_memberships")[0],
+        );
+        const identityRows = authentication.split("INSERT INTO clockgrove.world_memberships")[0];
+        if (identityRows === undefined) throw new Error("authentication identity fixture missing");
+        await psql(
+          fixture.tools,
+          fixture.environment,
+          identityRows
+            .replaceAll("local-subject", "outsider-subject")
+            .replaceAll("local-reader-session", "outsider-session-token")
+            .replaceAll("local-session", "outsider-session")
+            .replaceAll("reader@example.test", "outsider@example.test")
+            .replaceAll("principal-runtime", "principal-outsider")
+            .replaceAll("identity-runtime", "identity-outsider"),
+        );
+        // Runtime requests carry the test issuer's tokens.
+        await truthOf(fixture)(
+          `UPDATE clockgrove_management.identity_links SET issuer='${TEST_ISSUER}' WHERE issuer='local'`,
+        );
+      };
+      await withDisposableDatabase(
+        async (fixture: BridgedFixture & { readonly database: string }) => {
           await prepare(fixture);
           // The provisioned database, for reset between scenario runs (no connection is open here).
           await truthOf(
             fixture,
             "postgres",
-          )("CREATE DATABASE clockgrove_pristine TEMPLATE clockgrove");
+          )(`CREATE DATABASE ${fixture.database}_pristine TEMPLATE ${fixture.database}`);
           const entry = await bundledEntry();
           // The child must not write the parent's Qualification evidence.
           const { CLOCKGROVE_WAVE2_EVIDENCE: _evidence, ...inherited } = process.env;
@@ -308,6 +312,7 @@ export async function runNativeWorldOwnerProcess(
                   [fixtureVariable]: JSON.stringify({
                     tools: fixture.tools,
                     environment: fixture.environment,
+                    database: fixture.database,
                     owner,
                     output,
                     entry,
@@ -326,12 +331,13 @@ export async function runNativeWorldOwnerProcess(
           }, connections);
           expect(
             await truthOf(fixture)(
-              "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('clockgrove_runtime','clockgrove_management_reader','clockgrove_world_reader')",
+              "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND usename IN ('clockgrove_runtime','clockgrove_management_reader','clockgrove_world_reader')",
             ),
           ).toBe("0");
         },
         {
           deadlineMs: timeoutMs + 30_000,
+          template: { name: `world-${packName}-${provision ? "provisioned" : "seeded"}`, build },
           ...(connections === undefined ? {} : { maxConnections: connections + 16 }),
         },
       );
@@ -727,8 +733,8 @@ export async function withNativeWorldOwner(
         // workerd boots while the database is restored: a Worker opens no connection until its
         // first request, which waits for this reset (issue 580).
         await restart();
-        await cluster("DROP DATABASE clockgrove WITH (FORCE)");
-        await cluster("CREATE DATABASE clockgrove TEMPLATE clockgrove_pristine");
+        await cluster(`DROP DATABASE ${fixture.database} WITH (FORCE)`);
+        await cluster(`CREATE DATABASE ${fixture.database} TEMPLATE ${fixture.database}_pristine`);
       },
       durable: () => sql(DURABLE_SNAPSHOT),
     });
