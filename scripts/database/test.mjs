@@ -732,7 +732,7 @@ await runVitest(
   ],
   writeReport ? wave2Report : null,
 );
-// The scenario journeys start four local worlds at once, each a process with its own cluster. They
+// The scenario journeys start six local worlds at once, each a process with its own cluster. They
 // run after the wave above, so they never slow its own dev:world journey past the per-file limit.
 await runVitest(["apps/runtime/test/dev-world-scenarios.journey.postgres.test.ts"], null);
 

@@ -17,8 +17,9 @@ const MAX_STEPS = 64;
 const ANSWER_LIMIT = 2000;
 /**
  * Decision: how long one step may take, answer included. On the scripted model route a step answers
- * in about a second (three scenario worlds start and run in 6.9 s in `test:db`); 30 s leaves room for
- * a slow runner and still fails a hung step well inside the 60 s per-file test limit.
+ * in about a second, and a polled step waits a few (the six fixture scenario worlds start and run in
+ * 10.7 s side by side); 30 s leaves room for a slow runner and still fails a hung step well inside
+ * the 60 s per-file test limit.
  */
 export const STEP_TIMEOUT_MS = 30_000;
 /**
