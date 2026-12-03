@@ -605,27 +605,35 @@ export class PostgreSqlCommandOwner {
 
   /**
    * Local clock advance (issue 679): runs the due work and lazy settle the alarm would run to move
-   * simulation time forward by `spanMs`, one transaction per step, at most
-   * `LOCAL_ADVANCE_MAX_COMMANDS` steps. It works whether or not the clock policy is running and never
-   * changes the policy; `complete` is false when the step bound stopped it short of the target.
+   * simulation time forward by `spanMs`, or up to the absolute `throughMs`, one transaction per step,
+   * at most `LOCAL_ADVANCE_MAX_COMMANDS` steps. It works whether or not the clock policy is running and
+   * never changes the policy; `complete` is false when the step bound stopped it short of the target.
+   * It moves this one space's partition only. `onStep` gets each committed step's results as it
+   * commits, as the alarm's activation hands each step to the scene fanout.
    */
-  async advanceBy(scope: RuntimeScope, spanMs: bigint, ownerGeneration?: bigint) {
+  async advanceBy(
+    scope: RuntimeScope,
+    target: ClockAdvanceTarget,
+    ownerGeneration?: bigint,
+    onStep?: (commands: readonly WorldCommandResult[]) => void,
+  ) {
     let owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
-    const sum = owner.simulationTime + spanMs;
-    const target = sum < SPATIAL_MAX_TIME ? sum : SPATIAL_MAX_TIME;
+    const sum = "throughMs" in target ? target.throughMs : owner.simulationTime + target.spanMs;
+    const through = sum < SPATIAL_MAX_TIME ? sum : SPATIAL_MAX_TIME;
     const commands: WorldCommandResult[] = [];
     for (let steps = 0; steps < LOCAL_ADVANCE_MAX_COMMANDS; steps++) {
       const current: ClockOwnerState = owner;
       const due =
-        current.continuation || (current.nextDueAt !== null && current.nextDueAt <= target);
-      if (!due && current.simulationTime >= target) break;
+        current.continuation || (current.nextDueAt !== null && current.nextDueAt <= through);
+      if (!due && current.simulationTime >= through) break;
       let stop = false;
       try {
         const result = due
           ? await this.dueWorkStep(current, scope, ownerGeneration, nextThrough(current))
-          : await this.dueWorkStep(current, scope, ownerGeneration, target, true);
+          : await this.dueWorkStep(current, scope, ownerGeneration, through, true);
         commands.push(...result.commands);
+        onStep?.(result.commands);
         stop = result.status === "refused" || result.status === "idle";
       } catch (error) {
         if (
@@ -643,9 +651,9 @@ export class PostgreSqlCommandOwner {
       if (stop) break;
     }
     const complete =
-      owner.simulationTime >= target &&
+      owner.simulationTime >= through &&
       !owner.continuation &&
-      (owner.nextDueAt === null || owner.nextDueAt > target);
+      (owner.nextDueAt === null || owner.nextDueAt > through);
     return { commands, simulationTime: owner.simulationTime, revision: owner.revision, complete };
   }
 
@@ -1104,11 +1112,16 @@ function nextThrough(owner: ClockOwnerState): bigint {
  */
 export const OVERDUE_DEADLINE_LIMIT = 8;
 
+/** What a local clock advance moves to: a span past the partition's time, or an absolute time. */
+export type ClockAdvanceTarget = { readonly spanMs: bigint } | { readonly throughMs: bigint };
+
 /**
- * Decision (issue 679): a local clock advance runs at most 32 due-work steps per request. At the 75
- * to 350 ms per due-work transaction the runtime runbook records, 32 steps end within the space
- * mailbox's 30 s `requestDeadlineMs` (`SPACE_MAILBOX_BOUNDS`); a longer span reports `complete:
- * false` and is advanced again.
+ * Decision (issue 679): a local clock advance runs at most 32 due-work steps per request, so one
+ * request ends well within the space mailbox's 30 s `requestDeadlineMs` (`SPACE_MAILBOX_BOUNDS`).
+ * The runtime runbook's measurements: 7 inline due-work steps took at most 462 ms (issue 851), an
+ * alarm batch of 4 took 166 to 258 ms, and an advance of 16 inputs, the most one step takes
+ * (`DUE_WORK_ADVANCE_BUDGET.maxInputs`), a median of 350 to 363 ms (issue 900). 32 steps at that
+ * last median take about 12 s. A longer span reports `complete: false` and is advanced again.
  */
 export const LOCAL_ADVANCE_MAX_COMMANDS = 32;
 

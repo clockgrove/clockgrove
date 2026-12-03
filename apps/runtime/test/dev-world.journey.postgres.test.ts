@@ -60,16 +60,16 @@ async function mcp(
   return { status: response.status, body: await response.json() };
 }
 
-/** One local clock advance of `spanMs` simulated milliseconds (issue 679). */
+/** One local clock advance by `spanMs` or to `throughMs` simulated milliseconds (issue 679). */
 async function advance(
   ready: { clock: { advance: string }; scope: object },
   credential: string,
-  spanMs: number,
+  to: { spanMs: number } | { throughMs: number },
 ): Promise<{ status: number; body: any }> {
   const response = await fetch(ready.clock.advance, {
     method: "POST",
     headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
-    body: JSON.stringify({ ...ready.scope, spanMs }),
+    body: JSON.stringify({ ...ready.scope, ...to }),
   });
   return { status: response.status, body: await response.json() };
 }
@@ -292,7 +292,7 @@ it("starts the same world for the same --seed and advances it the same way", asy
       expect(await runtimeState(ready.origin, ready.scope, ready.owner.credential)).toBe(200);
       hashes.push(ready.pack.contentHash);
       if (seed !== "another") {
-        expect(await advance(ready, ready.player.credential, 1)).toEqual({
+        expect(await advance(ready, ready.player.credential, { spanMs: 1 })).toEqual({
           status: 403,
           body: { error: "authorization_refused" },
         });
@@ -310,11 +310,17 @@ it("starts the same world for the same --seed and advances it the same way", asy
         await until(() => revisions.length > 0);
         const snapshot = revisions[0] ?? 0n;
         // Half a day each: the fixture's night ends at 6 h and its first decision falls at 24 h.
+        // The second names its absolute target, so repeating it (a retry after a 503) moves nothing.
+        const day = { throughMs: 8_640_000_000 + 86_400_000 };
         const answers = [
-          await advance(ready, ready.owner.credential, 43_200_000),
-          await advance(ready, ready.owner.credential, 43_200_000),
+          await advance(ready, ready.owner.credential, { spanMs: 43_200_000 }),
+          await advance(ready, ready.owner.credential, day),
         ];
         for (const answer of answers) expect(answer).toMatchObject({ status: 200 });
+        expect(await advance(ready, ready.owner.credential, day)).toEqual({
+          status: 200,
+          body: { ...answers[1]?.body, commands: 0, complete: true },
+        });
         const last = BigInt(answers[1]?.body.revision);
         expect(last).toBeGreaterThan(snapshot);
         await until(() => revisions.at(-1) === last);

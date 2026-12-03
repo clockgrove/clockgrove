@@ -105,7 +105,7 @@ An owner tool installs remote MCP servers on that world with the owner credentia
 
 A pack defines its own in `<pack>/local-scenarios/<name>.json`: a list of requests made as the owner or the player, a step polled until the world has finished its work, and whether the world runs or holds its actors' tool calls. The [runtime runbook](../../docs/runbooks/runtime.md#local-world-scenarios) gives the format and each scenario's state; `apps/runtime/test/dev-world-scenarios.journey.postgres.test.ts` reads each through `WorldClient`.
 
-**Advance the clock.** The world is born with its clock paused (the ready line's `clock.running` is `false`), so it changes only when a test acts. The owner moves it forward by a span of simulated milliseconds, and the `SceneProjectionClient` then receives the patches each committed step sends:
+**Advance the clock.** The world is born with its clock paused (the ready line's `clock.running` is `false`), so it changes only when a test acts. The owner moves one space forward, the one its `scope` names, by a span of simulated milliseconds, and the `SceneProjectionClient` watching that space receives its patches as the steps commit. Each space keeps its own simulation time, so advance each entry of the ready line's `spaces` your test watches:
 
 ```ts
 await fetch(new URL("/v1/runtime/clock/advance", origin), {
@@ -114,6 +114,8 @@ await fetch(new URL("/v1/runtime/clock/advance", origin), {
   body: JSON.stringify({ ...scope, spanMs: 86_400_000 }), // one simulated day
 }); // { simulationTime, revision, commands, complete }; advance again while complete is false
 ```
+
+A 503 may still have advanced the space, so do not repeat a `spanMs` blindly: send `{ ...scope, throughMs }`, the absolute simulation time to reach, which is safe to repeat.
 
 The same pack, seed, scenario and advances give the same revisions and simulation times. A deployed world refuses it (`404 local_clock_unavailable`). The [runtime runbook](../../docs/runbooks/runtime.md#local-world-clock) gives the contract.
 

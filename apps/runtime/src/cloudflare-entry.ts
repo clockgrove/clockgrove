@@ -1773,7 +1773,7 @@ export default {
         return Response.json({ error: "local_clock_unavailable" }, { status: 404 });
       return handleLocalClockAdvance(request, {
         authentication: composeRuntime(env).authentication,
-        advance: async (scope, context, spanMs) => {
+        advance: async (scope, context, target) => {
           const canonical = await withCommandOwner(
             env.HYPERDRIVE?.connectionString ?? "",
             (owner) => owner.reader.route(worldAuthorization(context), scope),
@@ -1785,7 +1785,7 @@ export default {
             throw new Error("local clock advance unavailable");
           // Called on the stub itself: an RPC method taken off its stub is not callable.
           return unwrapWorldCommandRpc(
-            await callWorldOwner(() => stub.advanceLocalClock!(canonicalScope, context, spanMs)),
+            await callWorldOwner(() => stub.advanceLocalClock!(canonicalScope, context, target)),
           );
         },
       });

@@ -212,6 +212,7 @@ import { shadowActorWake, wakeTriageDecider, wakeTriagePolicy } from "./wake-tri
 import * as workflows from "./workflows.js";
 import {
   assertWorldCommandContext,
+  type ClockAdvanceTarget,
   callWorldOwner,
   ownerLogIds,
   type PostgreSqlCommandOwner,
@@ -1183,8 +1184,15 @@ export class SpaceDO extends OwnerAdapter {
       });
     });
   }
-  /** Local clock advance (issue 679): the alarm's due work by `spanMs` as one command entry. */
-  async advanceLocalClock(scope: RuntimeScope, context: TrustedExecutionContext, spanMs: bigint) {
+  /**
+   * Local clock advance (issue 679): the alarm's due work to the target as one command entry. Each
+   * committed step reaches the scene fanout as it commits, as in the alarm's activation.
+   */
+  async advanceLocalClock(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    target: ClockAdvanceTarget,
+  ) {
     const ids = ownerLogIds(scope, context);
     return worldCommandRpc(this.logger, ids, async () => {
       if (this.environment.PROVIDER_ENVIRONMENT !== "local")
@@ -1194,10 +1202,11 @@ export class SpaceDO extends OwnerAdapter {
         const generation = await this.claimAlarmGeneration(scope);
         await this.retainAlarm(scope, generation);
         const [advanced, plan] = await this.withOwner(async (owner) => {
-          const advanced = await owner.advanceBy(scope, spanMs, generation);
+          const advanced = await owner.advanceBy(scope, target, generation, (commands) =>
+            this.hydrated(commands),
+          );
           return [advanced, await owner.clockAlarmPlan(scope, this.now(), generation)] as const;
         }, true);
-        this.hydrated(advanced.commands);
         await this.reconcile(scope, generation, plan);
         return {
           simulationTime: advanced.simulationTime,

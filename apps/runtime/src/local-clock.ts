@@ -11,6 +11,7 @@ import {
   TrustedRuntimeRequestAuthenticator,
 } from "./trusted-composition.js";
 import type { RuntimeScope } from "./types.js";
+import type { ClockAdvanceTarget } from "./world-commands.js";
 
 /** The local-only clock advance route (issue 679). */
 export const LOCAL_CLOCK_ADVANCE_ROUTE = "/v1/runtime/clock/advance";
@@ -30,13 +31,25 @@ export interface LocalClockPorts {
   advance(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
-    spanMs: bigint,
+    target: ClockAdvanceTarget,
   ): Promise<LocalClockAdvance>;
 }
 
 class InvalidClockAdvanceError extends Error {}
 
-/** Moves a local world's clock forward by the body's `spanMs` for its owner (issue 679). */
+/** A positive safe integer of milliseconds, or undefined when absent; throws on anything else. */
+function milliseconds(value: unknown): bigint | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0)
+    throw new InvalidClockAdvanceError();
+  return BigInt(value);
+}
+
+/**
+ * Moves one space of a local world forward for its owner (issue 679): by the body's `spanMs`, or to
+ * its absolute simulation time `throughMs`, which a retry after a 503 can repeat safely, since an
+ * entry that timed out may still have committed.
+ */
 export async function handleLocalClockAdvance(
   request: Request,
   ports: LocalClockPorts,
@@ -45,18 +58,24 @@ export async function handleLocalClockAdvance(
   if (request.method !== "POST") return new Response(null, { status: 405, headers });
   try {
     const auth = new TrustedRuntimeRequestAuthenticator(ports.authentication);
-    let spanMs: unknown;
+    let fields: Record<string, unknown> = {};
     const identified = await auth.identifyWith(request, async () => {
       const body: unknown = await request.json().catch(() => undefined);
       if (typeof body !== "object" || body === null) throw new InvalidClockAdvanceError();
-      spanMs = (body as Record<string, unknown>).spanMs;
+      fields = body as Record<string, unknown>;
       // The advance is no client command; its request ID is minted here.
       return { ...body, commandId: crypto.randomUUID() };
     });
-    if (typeof spanMs !== "number" || !Number.isSafeInteger(spanMs) || spanMs <= 0)
-      throw new InvalidClockAdvanceError();
+    const spanMs = milliseconds(fields.spanMs);
+    const throughMs = milliseconds(fields.throughMs);
+    // Exactly one of the two.
+    if ((spanMs === undefined) === (throughMs === undefined)) throw new InvalidClockAdvanceError();
     const context = await auth.authorize(identified, undefined, LOCAL_CLOCK_GRANT);
-    const advanced = await ports.advance(identified.scope, context, BigInt(spanMs));
+    const advanced = await ports.advance(
+      identified.scope,
+      context,
+      throughMs === undefined ? { spanMs: spanMs as bigint } : { throughMs },
+    );
     return Response.json(
       {
         simulationTime: advanced.simulationTime.toString(),
