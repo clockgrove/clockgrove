@@ -3,7 +3,10 @@ import { spawn } from "node:child_process";
 import { createHash, createHmac, pbkdf2Sync, randomBytes, randomInt } from "node:crypto";
 import { access, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { testDisposableDatabaseLifecycle } from "../../tests/database/lifecycle.mjs";
+import {
+  testDisposableDatabaseLifecycle,
+  testSharedDatabaseServer,
+} from "../../tests/database/lifecycle.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import {
   deploymentRolesInput,
@@ -21,6 +24,7 @@ import {
 } from "./lib.mjs";
 
 await testDisposableDatabaseLifecycle();
+await testSharedDatabaseServer();
 
 // The hosted role SQL (deployment-grants.sql) as a deploy runs it on Neon: the migration role is a
 // CREATEROLE, CREATEDB member of neon_superuser but no superuser, and creates the restricted roles.

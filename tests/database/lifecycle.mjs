@@ -3,10 +3,14 @@ import { constants } from "node:fs";
 import { access, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
+import startSharedDatabaseServer from "../../packages/testkit/src/postgres.mjs";
 import {
+  applyMigrations,
   assertSupportedPgvectorVersion,
   databaseTransport,
+  psql,
   psqlQuery,
   withDisposableDatabase,
 } from "../../scripts/database/lib.mjs";
@@ -98,6 +102,79 @@ export async function testDisposableDatabaseLifecycle() {
     if (originalTmpdir === undefined) delete process.env.TMPDIR;
     else process.env.TMPDIR = originalTmpdir;
     await rm(longTmpdirOwner, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The shared server of a test run (issue 586): each borrower gets its own copy, named `clockgrove`
+ * at its endpoint; the migrated baseline is claimed once; a template is built once and then
+ * copied; a released copy is dropped.
+ */
+export async function testSharedDatabaseServer() {
+  const stop = await startSharedDatabaseServer();
+  try {
+    let inserted;
+    const bothInserted = new Promise((resolve) => (inserted = resolve));
+    let pending = 2;
+    const copies = await Promise.all(
+      ["tenant-left", "tenant-right"].map((tenant) =>
+        withDisposableDatabase(async ({ tools, environment, database }) => {
+          await applyMigrations(tools, environment);
+          await assertStrict.rejects(applyMigrations(tools, environment), /already holds/u);
+          await psql(
+            tools,
+            environment,
+            `INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES ('${tenant}', 'x')`,
+          );
+          if (--pending === 0) inserted();
+          await bothInserted;
+          const seen = await psqlQuery(
+            tools,
+            environment,
+            "SELECT current_database() || '|' || string_agg(tenant_id, ',') FROM clockgrove.tenants",
+          );
+          assertStrict.equal(environment.PGDATABASE, "clockgrove");
+          assertStrict.equal(seen.trim(), `${database}|${tenant}`);
+          return database;
+        }),
+      ),
+    );
+    assertStrict.notEqual(copies[0], copies[1]);
+    let builds = 0;
+    const template = {
+      name: "lifecycle",
+      build: async ({ tools, environment }) => {
+        builds += 1;
+        await applyMigrations(tools, environment);
+        await psql(
+          tools,
+          environment,
+          "INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES ('tenant-template', 'x')",
+        );
+      },
+    };
+    for (let round = 0; round < 2; round += 1)
+      await withDisposableDatabase(
+        async ({ tools, environment }) => {
+          const tenants = "SELECT string_agg(tenant_id, ',') FROM clockgrove.tenants";
+          assertStrict.equal(
+            (await psqlQuery(tools, environment, tenants)).trim(),
+            "tenant-template",
+          );
+          if (round === 1) {
+            const admin = { ...environment, PGDATABASE: "postgres" };
+            const left = `SELECT count(*) FROM pg_database WHERE datname IN ('${copies.join("', '")}')`;
+            for (let tries = 0; (await psqlQuery(tools, admin, left)).trim() !== "0"; tries += 1) {
+              assert(tries < 50, "a released copy was not dropped");
+              await delay(100);
+            }
+          }
+        },
+        { template },
+      );
+    assertStrict.equal(builds, 1);
+  } finally {
+    await stop();
   }
 }
 
