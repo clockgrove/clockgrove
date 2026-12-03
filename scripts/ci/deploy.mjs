@@ -398,7 +398,6 @@ async function runDeployment() {
   assert(
     manifest.commands.length > 0 &&
       manifest.commands.every((command) => command.status === "passed") &&
-      manifest.browser.status === "passed" &&
       manifest.extensions.missingCommands.length === 0,
     "required actual CI outcomes missing or failed",
   );

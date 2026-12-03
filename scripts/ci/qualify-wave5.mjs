@@ -6,8 +6,9 @@
 // journeys write their §18 samples beside the manifest, and runs the scripted evals. It maps every
 // §17 scenario, the crash matrix, the security fixtures, the §18 gates and the §20 items to the
 // tests that prove them, aggregates the §18 measurements, and keeps hosted and real-provider items
-// pending on issue 3 and the rubric pilot pending on its owner. The manifest and its evidence are
-// written once to a directory this run owns and made read-only; a second run never overwrites them.
+// pending on issue 3, the rubric pilot pending on its owner and the browser journeys pending on the
+// client repository. The manifest and its evidence are written once to a directory this run owns
+// and made read-only; a second run never overwrites them.
 // Exit 0 when the manifest is written, whatever the exit decision.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -26,10 +27,11 @@ const HOSTED = { ownerIssue: 3, blockedOn: [1, 2] };
 const json = async (file) => JSON.parse(await readFile(file, "utf8"));
 /**
  * The §17 local suites in plan order, then the database attack suite, with the files each runs
- * (package.json names the same files; tests/ci/qualify-wave5.test.mjs checks they agree). A
- * browser suite needs CI=true, the guard of tests/ci/vitest.browser.config.ts. Decision: 15 minutes
- * per suite, as qualify:wave4, except test:db, which runs every PostgreSQL attack file: 60 minutes.
+ * (package.json names the same files; tests/ci/qualify-wave5.test.mjs checks they agree).
+ * Decision: 15 minutes per suite, except test:db, which runs every PostgreSQL attack file: 60 minutes.
+ * The §17 browser suites left with the web client: they are pending on the client repository.
  */
+const PENDING_SUITES = (await json(path.join(root, MATRIX))).pendingSuites;
 const SUITES = (await json(path.join(root, MATRIX))).suites.map((suite) => ({
   ...suite,
   files: suite.files.map((pattern) => new RegExp(pattern, "u")),
@@ -185,18 +187,14 @@ for (const suite of SUITES) {
   const started = Date.now();
   const result = await ownedSubprocess("pnpm", ["run", suite.name], {
     cwd: root,
-    env: {
-      ...localEnv,
-      CLOCKGROVE_WAVE5_EVIDENCE: evidence,
-      ...(suite.browser ? { CI: "true" } : {}),
-    },
+    env: { ...localEnv, CLOCKGROVE_WAVE5_EVIDENCE: evidence },
     timeoutMs: (suite.timeoutMinutes ?? 15) * 60_000,
   });
   const log = `${result.stdout}${result.stderr}`;
   await writeFile(path.join(evidence, `${suite.name.replaceAll(":", "-")}.log`), log);
   suites.push({
     name: suite.name,
-    command: `${suite.browser ? "env CI=true " : ""}pnpm run ${suite.name}`,
+    command: `pnpm run ${suite.name}`,
     status: result.status === 0 && !result.error ? "passed" : "failed",
     exitCode: result.status,
     durationMs: Date.now() - started,
@@ -253,6 +251,8 @@ const resolve = async (row) => {
       result: suite === null ? "outside-wave5-suites" : passed(suite) ? "passed" : "failed",
     });
   }
+  // A row whose proof was a browser journey waits on its owner; its engine evidence is still checked.
+  if (row.pending) return { ...row, evidence: evidenceRows, status: "pending" };
   const proven =
     evidenceRows.length > 0 &&
     evidenceRows.every(({ found, result }) => found && result !== "failed");
@@ -533,6 +533,7 @@ const rowStatus = (ids) => {
   const cited = ids.map(byId);
   if (cited.some(({ status }) => status === "failed")) return "failed";
   if (cited.every(({ status }) => status === "passed")) return "passed";
+  if (cited.some(({ status }) => status === "pending")) return "pending";
   return "deviation";
 };
 const F_ROWS = crashMatrix.filter(({ id }) => id.startsWith("F-")).map(({ id }) => id);
@@ -583,17 +584,15 @@ const section20 = [
       : { item, status: "review", review: by.review },
 );
 
+const pendingRows = allRows.filter(({ status }) => status === "pending");
 const uiAccessibility = {
-  suites: ["test:e2e:chat", "test:e2e:approvals"].map((name) => ({
-    name,
-    status: passed(name) ? "passed" : "failed",
-  })),
+  suites: PENDING_SUITES.map(({ name, owner }) => ({ name, status: "pending", owner })),
   rows: ["X14", "S14"].map((id) => ({ id, status: byId(id).status })),
 };
 
 const deviations = [
   ...allRows
-    .filter(({ status }) => status !== "passed")
+    .filter(({ status }) => status !== "passed" && status !== "pending")
     .map(({ id, scenario, item, status, deviation }) => ({
       id,
       item: scenario ?? item,
@@ -626,6 +625,8 @@ const blockers = [
   ...deviations.map(({ id, reason }) => `${id}: ${reason}`),
   ...hostedQualification.map(({ item }) => `${item}: pending on issue 3`),
   ...humanItems.map(({ item, owner }) => `${item}: pending on ${owner}`),
+  ...PENDING_SUITES.map(({ name, owner }) => `suite ${name}: pending on ${owner}`),
+  ...pendingRows.map(({ id, pending }) => `${id}: pending on ${pending.owner}`),
   ...section20
     .filter(({ status }) => status !== "passed")
     .map(({ item, status }) => `§20 ${item} ${status}`),

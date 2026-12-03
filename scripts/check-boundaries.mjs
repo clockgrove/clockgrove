@@ -51,7 +51,6 @@ const simulatorFixture = "packages/simulator/test/negative-boundaries/forbidden-
 const cliFixture = "packages/simulator/test/negative-boundaries/forbidden-cli-imports.ts";
 const applicationFixture = "tests/dependency-boundaries/forbidden-application-to-persistence.ts";
 const persistenceFixture = "tests/dependency-boundaries/forbidden-persistence-outward.ts";
-const rendererFixture = "tests/dependency-boundaries/forbidden-renderer-libraries.ts";
 const pendulumPackage = /^(?:@clockgrove\/)?pendulum$/u;
 const dependencyFields = [
   "dependencies",
@@ -447,37 +446,6 @@ async function assertAdapterDirectionNegativeFixturesAreRejected() {
       throw new Error(`adapter negative fixtures were not rejected by ${expected}`);
     }
   }
-}
-
-async function assertRendererLibrariesStayInWeb() {
-  // The root depcruise run excludes node_modules, which drops resolved package edges; this one keeps
-  // them (doNotFollow alone stops traversal) and adds apps/runtime and type-only imports.
-  const rule = "renderer-libraries-confined-to-web";
-  const result = await cruise(
-    ["apps/runtime", "packages", rendererFixture],
-    {
-      validate: true,
-      ruleSet: { forbidden },
-      doNotFollow: { path: "node_modules" },
-      tsPreCompilationDeps: true,
-      tsConfig: { fileName: "tsconfig.base.json" },
-    },
-    undefined,
-    undefined,
-  );
-  assert.deepEqual(
-    result.output.summary.violations
-      .filter((violation) => violation.rule.name === rule)
-      .map(
-        (violation) =>
-          `${violation.from} -> ${violation.to.replace(/^node_modules\/\.pnpm\/[^/]+\/(node_modules\/(?:@types\/)?[^/]+\/).*$/u, "$1")}`,
-      )
-      .sort(),
-    ["@types/react", "@types/three", "react-dom", "three"].map(
-      (target) => `${rendererFixture} -> node_modules/${target}/`,
-    ),
-    `exactly ${rendererFixture}'s imports must be rejected by ${rule}`,
-  );
 }
 
 async function sourceFiles(directory) {
@@ -1136,6 +1104,5 @@ await assertCliBoundaryIsNarrow();
 await assertTrustedEntrypointIsConfined();
 await assertContractsAreProviderNeutral();
 await assertAdapterDirectionNegativeFixturesAreRejected();
-await assertRendererLibrariesStayInWeb();
 await checkDeterminism(repositoryRoot);
 console.log("dependency boundaries and negative fixture verified");

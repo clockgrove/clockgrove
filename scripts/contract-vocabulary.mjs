@@ -13,7 +13,8 @@ import { contractDigest } from "./contract-drift.mjs";
 // included), class body, export, signature or new scene file does. Each file is
 // digested by the contract-drift parse, so formatting and comments never count. After reviewing a
 // deliberate vocabulary change, set the digest to the value the failure reports.
-const SUCCESSOR_VOCABULARY_DIGEST = "84b7ec0eb3d357e746a0a5ce0537b76f4af14604354f765172ff54c4743c3725";
+const SUCCESSOR_VOCABULARY_DIGEST =
+  "84b7ec0eb3d357e746a0a5ce0537b76f4af14604354f765172ff54c4743c3725";
 export function successorVocabularyDigest(sources) {
   const files = Object.keys(sources)
     .filter((name) => /^scene-[\w-]+\.ts$/u.test(name))
@@ -59,21 +60,66 @@ export function assertProjectionContracts(sources) {
     WorldDirectoryRequest: { version: "1" },
     WorldDirectoryEntry: { worldLabel: "string", spaceLabel: "string" },
     WorldDirectory: { version: "1", entries: "readonly WorldDirectoryEntry[]" },
-    WorldClock: { simulationTime: "string", runState: '"running" | "paused"', speed: "number", dayLengthMs: "string | null", day: "string | null", timeOfDayMs: "string | null" },
+    WorldClock: {
+      simulationTime: "string",
+      runState: '"running" | "paused"',
+      speed: "number",
+      dayLengthMs: "string | null",
+      day: "string | null",
+      timeOfDayMs: "string | null",
+    },
     WorldFeedItem: { category: "WorldFeedCategory", objectId: "ObjectId | null" },
-    WorldStatus: { version: "1", privacyClass: '"public_scene"', revision: "string", clock: "WorldClock", feed: "readonly WorldFeedItem[]", "mode?": "WorldModeState" },
+    WorldStatus: {
+      version: "1",
+      privacyClass: '"public_scene"',
+      revision: "string",
+      clock: "WorldClock",
+      feed: "readonly WorldFeedItem[]",
+      "mode?": "WorldModeState",
+    },
     WorldModeState: { mode: "WorldMode", reason: "string | null" },
     LivingWeather: { rainIntensity: "number" },
     LivingUnit: { name: "string", fractionalDigits: "number" },
     LivingAxis: { name: "string", positiveDirection: "string" },
     LivingAxes: { axes: "readonly LivingAxis[]" },
     LivingGravity: { kind: '"constant-vector"', vector: "readonly string[]" },
-    LivingTransform: { version: "number", translation: "readonly string[]", basis: "readonly (readonly string[])[]" },
-    LivingSpatialFrame: { frameId: "SpatialFrameId", version: "number", dimensions: "2 | 3", unit: "LivingUnit", axes: "LivingAxes", origin: "readonly string[]", gravity: "LivingGravity", "parentFrameId?": "SpatialFrameId", "parentTransform?": "LivingTransform" },
-    LivingPose: { frameId: "SpatialFrameId", frameVersion: "number", coordinates: "readonly string[]" },
+    LivingTransform: {
+      version: "number",
+      translation: "readonly string[]",
+      basis: "readonly (readonly string[])[]",
+    },
+    LivingSpatialFrame: {
+      frameId: "SpatialFrameId",
+      version: "number",
+      dimensions: "2 | 3",
+      unit: "LivingUnit",
+      axes: "LivingAxes",
+      origin: "readonly string[]",
+      gravity: "LivingGravity",
+      "parentFrameId?": "SpatialFrameId",
+      "parentTransform?": "LivingTransform",
+    },
+    LivingPose: {
+      frameId: "SpatialFrameId",
+      frameVersion: "number",
+      coordinates: "readonly string[]",
+    },
     PlaceholderPresentation: { kind: '"placeholder"', label: "string" },
-    LivingEntity: { objectId: "ObjectId", archetypeId: "string", pose: "LivingPose", presentation: "PlaceholderPresentation" },
-    LivingScene: { version: "1", privacyClass: '"public_scene"', revision: "string", simulationTime: "string", weather: "LivingWeather", frames: "readonly LivingSpatialFrame[]", entities: "readonly LivingEntity[]" },
+    LivingEntity: {
+      objectId: "ObjectId",
+      archetypeId: "string",
+      pose: "LivingPose",
+      presentation: "PlaceholderPresentation",
+    },
+    LivingScene: {
+      version: "1",
+      privacyClass: '"public_scene"',
+      revision: "string",
+      simulationTime: "string",
+      weather: "LivingWeather",
+      frames: "readonly LivingSpatialFrame[]",
+      entities: "readonly LivingEntity[]",
+    },
     SelectionCursor: { observedRevision: "string", beforeSequence: "string" },
     EntitySelectionRequest: { version: "1", objectId: "ObjectId", "cursor?": "SelectionCursor" },
     SelectionNeeds: {
@@ -163,13 +209,65 @@ export function assertProjectionContracts(sources) {
       history: "SelectionHistory",
     },
     PublicRoutineFeature: { name: "PublicRoutineFeatureName", value: "string" },
-    PublicRoutineCandidate: { action: "SelectionAction", features: "readonly PublicRoutineFeature[]", score: "string", excludedReason: "PublicRoutineExclusion | null" },
-    PublicDecisionTrace: { draftIndex: "number", schemaVersion: "1", objectId: "ObjectId", inputRevision: "string", simulationTime: "string", policyVersion: "string", selectionTier: '\"reflex\" | \"utility\"', candidates: "readonly PublicRoutineCandidate[]", selectedAction: "SelectionAction" },
-    PublicDecisionEvidence: { status: '\"available\" | \"unavailable\" | \"redacted\"', drafts: "readonly PublicDecisionTrace[]" },
+    PublicRoutineCandidate: {
+      action: "SelectionAction",
+      features: "readonly PublicRoutineFeature[]",
+      score: "string",
+      excludedReason: "PublicRoutineExclusion | null",
+    },
+    PublicDecisionTrace: {
+      draftIndex: "number",
+      schemaVersion: "1",
+      objectId: "ObjectId",
+      inputRevision: "string",
+      simulationTime: "string",
+      policyVersion: "string",
+      selectionTier: '"reflex" | "utility"',
+      candidates: "readonly PublicRoutineCandidate[]",
+      selectedAction: "SelectionAction",
+    },
+    PublicDecisionEvidence: {
+      status: '"available" | "unavailable" | "redacted"',
+      drafts: "readonly PublicDecisionTrace[]",
+    },
     PublicCausalLinks: { parents: "readonly CommandId[]", children: "readonly CommandId[]" },
-    PublicScheduledAction: { scheduleId: "string", idempotencyKey: "string", kind: "string", dueAt: "string", status: '\"pending\" | \"done\"', scheduledBy: "CommandId", completedBy: "CommandId | null" },
-    PublicResourceCause: { eventId: "EventId", simulationTime: "string", cause: '\"rain\" | \"growth\" | \"transfer\" | \"boundary-exchange\" | \"purchase\" | \"refund\"', kind: '\"food\" | \"water\"', quantity: "number", objectId: "ObjectId", "fromObjectId?": "ObjectId", "processId?": "string", "boundaryId?": "string", "boundaryName?": "string", "actorId?": "ObjectId", "direction?": '\"import\" | \"export\"' },
-    RecordedWhy: { version: "1", privacyClass: '\"public_scene\"', evidence: "typeof RECORDED_WHY_EVIDENCE", entry: "PublicCausalEntry", commandId: "CommandId", actionId: "ActionId | null", "channel?": "string", receiptStatus: '\"pending\" | \"committed\" | \"rejected\" | \"failed\"', traces: "PublicDecisionEvidence", "resourceCauses?": "readonly PublicResourceCause[]", schedules: "readonly PublicScheduledAction[]", links: "PublicCausalLinks" },
+    PublicScheduledAction: {
+      scheduleId: "string",
+      idempotencyKey: "string",
+      kind: "string",
+      dueAt: "string",
+      status: '"pending" | "done"',
+      scheduledBy: "CommandId",
+      completedBy: "CommandId | null",
+    },
+    PublicResourceCause: {
+      eventId: "EventId",
+      simulationTime: "string",
+      cause: '"rain" | "growth" | "transfer" | "boundary-exchange" | "purchase" | "refund"',
+      kind: '"food" | "water"',
+      quantity: "number",
+      objectId: "ObjectId",
+      "fromObjectId?": "ObjectId",
+      "processId?": "string",
+      "boundaryId?": "string",
+      "boundaryName?": "string",
+      "actorId?": "ObjectId",
+      "direction?": '"import" | "export"',
+    },
+    RecordedWhy: {
+      version: "1",
+      privacyClass: '"public_scene"',
+      evidence: "typeof RECORDED_WHY_EVIDENCE",
+      entry: "PublicCausalEntry",
+      commandId: "CommandId",
+      actionId: "ActionId | null",
+      "channel?": "string",
+      receiptStatus: '"pending" | "committed" | "rejected" | "failed"',
+      traces: "PublicDecisionEvidence",
+      "resourceCauses?": "readonly PublicResourceCause[]",
+      schedules: "readonly PublicScheduledAction[]",
+      links: "PublicCausalLinks",
+    },
     SceneEntity: { id: "string", label: "string", description: "string" },
     DiagnosticSceneProjection: {
       version: "1",
@@ -187,8 +285,28 @@ export function assertProjectionContracts(sources) {
   };
   const literals = {
     WorldMode: ["active", "restricted", "read_only", "paused"],
-    PublicRoutineFeatureName: ["hunger", "wetness", "rain", "protection", "thirst", "health", "uncomfortable", "U", "travelMs", "perceived", "remembered", "expectation", "freshness"],
-    PublicRoutineExclusion: ["outside-current-space-or-frame", "no-rain-protection", "not-perceived", "unavailable", "unreachable"],
+    PublicRoutineFeatureName: [
+      "hunger",
+      "wetness",
+      "rain",
+      "protection",
+      "thirst",
+      "health",
+      "uncomfortable",
+      "U",
+      "travelMs",
+      "perceived",
+      "remembered",
+      "expectation",
+      "freshness",
+    ],
+    PublicRoutineExclusion: [
+      "outside-current-space-or-frame",
+      "no-rain-protection",
+      "not-perceived",
+      "unavailable",
+      "unreachable",
+    ],
     WorldFeedCategory: [
       "weather",
       "routine",
@@ -205,26 +323,33 @@ export function assertProjectionContracts(sources) {
   const aliases = {
     RecordedWhyEntry:
       "| { readonly commandId: CommandId } | { readonly eventId: EventId } | { readonly scheduleId: string; readonly idempotencyKey: string }",
-    RecordedWhyRequest: "BrowserScope & { readonly version: 1; readonly includeResourceCauses?: true } & RecordedWhyEntry",
+    RecordedWhyRequest:
+      "BrowserScope & { readonly version: 1; readonly includeResourceCauses?: true } & RecordedWhyEntry",
     PublicCausalEntry:
       '| { readonly kind: "command" } | { readonly kind: "event"; readonly eventId: EventId } | { readonly kind: "scheduled-action"; readonly scheduleId: string; readonly idempotencyKey: string }',
   };
   aliases.WorldReadiness =
     '| { readonly version: 1; readonly readiness: "ready" } | { readonly error: "world_not_ready"; readonly readiness: "provisioning" | "failed" }';
   for (const [name, expected] of Object.entries(aliases)) {
-    const alias = ast.statements.find((node) => ts.isTypeAliasDeclaration(node) && node.name.text === name);
+    const alias = ast.statements.find(
+      (node) => ts.isTypeAliasDeclaration(node) && node.name.text === name,
+    );
     const text = alias?.type.getText(ast).replace(/\s+/gu, " ").replaceAll("; }", " }").trim();
-    if (text !== expected)
-      throw new Error(`${name}: public vocabulary changed`);
+    if (text !== expected) throw new Error(`${name}: public vocabulary changed`);
   }
   for (const [name, expected] of Object.entries(literals)) {
-    const alias = ast.statements.find((node) => ts.isTypeAliasDeclaration(node) && node.name.text === name);
-    if (!alias || !ts.isUnionTypeNode(alias.type)) throw new Error(`${name}: missing closed vocabulary`);
+    const alias = ast.statements.find(
+      (node) => ts.isTypeAliasDeclaration(node) && node.name.text === name,
+    );
+    if (!alias || !ts.isUnionTypeNode(alias.type))
+      throw new Error(`${name}: missing closed vocabulary`);
     const actual = alias.type.types.map((type) => {
-      if (!ts.isLiteralTypeNode(type) || !ts.isStringLiteral(type.literal)) throw new Error(`${name}: arbitrary public vocabulary`);
+      if (!ts.isLiteralTypeNode(type) || !ts.isStringLiteral(type.literal))
+        throw new Error(`${name}: arbitrary public vocabulary`);
       return type.literal.text;
     });
-    if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`${name}: public vocabulary changed`);
+    if (JSON.stringify(actual) !== JSON.stringify(expected))
+      throw new Error(`${name}: public vocabulary changed`);
   }
   const seen = new Set();
   for (const node of ast.statements) {
@@ -258,7 +383,8 @@ export function assertProjectionContracts(sources) {
     for (const member of node.members) {
       if (!ts.isPropertySignature(member) || !member.name || !member.type)
         throw new Error(`${name}: projection must have exact required fields`);
-      actual[`${member.name.getText(ast)}${member.questionToken ? "?" : ""}`] = member.type.getText(ast);
+      actual[`${member.name.getText(ast)}${member.questionToken ? "?" : ""}`] =
+        member.type.getText(ast);
     }
     if (JSON.stringify(actual) !== JSON.stringify(expected))
       throw new Error(`${name}: shared projection field/type exclusion violated`);

@@ -78,13 +78,11 @@ export const forbidden = [
     },
   },
   {
-    name: "renderer-libraries-confined-to-web",
+    name: "no-renderer-libraries",
     severity: "error",
     comment:
-      "Runtime and shared packages never import React or renderer SDKs (Wave 4 plan §5); they belong to apps/web.",
-    from: {
-      path: "^(?:apps/runtime|packages)/|^tests/dependency-boundaries/forbidden-renderer-libraries\\.ts$",
-    },
+      "The engine is an SDK: runtime and shared packages never import React or renderer SDKs; renderers belong to downstream clients.",
+    from: { path: "^(?:apps/runtime|packages)/" },
     to: { path: "(?:^|node_modules/)(?:@types/)?(?:react|react-dom|phaser|three)(?:/|$)" },
   },
   {

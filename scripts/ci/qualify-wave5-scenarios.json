@@ -1,6 +1,6 @@
 {
   "source": "docs/waves/clockgrove-wave-5-conversations-models-capabilities-mcp-implementation-plan.md §17, §18, §20",
-  "note": "Each row maps one Wave 5 item to the literal markers of the tests that prove it; qualify:wave5 re-checks every marker in its file and takes the row's result from the suites that run that file. coverage is the reviewer's claim: full, partial (deviation names what is not proven) or gap. Eviction at a terminal fiber phase has nothing left to recover, so the crash matrix covers the in-flight phases and lists the terminal ones.",
+  "note": "Each row maps one Wave 5 item to the literal markers of the tests that prove it; qualify:wave5 re-checks every marker in its file and takes the row's result from the suites that run that file. coverage is the reviewer's claim: full, partial (deviation names what is not proven) or gap. Eviction at a terminal fiber phase has nothing left to recover, so the crash matrix covers the in-flight phases and lists the terminal ones. A row or §17 suite whose proof was a browser journey is pending on the client repository, which owns the web client and its browser suites; the engine-side evidence it still cites keeps being checked.",
   "suites": [
     {
       "name": "test:conversations",
@@ -53,22 +53,19 @@
       ]
     },
     {
-      "name": "test:e2e:chat",
-      "browser": true,
-      "files": [
-        "^tests/e2e/(conversation-states|living-hall)\\.journey\\.browser\\.test\\.mjs$",
-        "^tests/accessibility/text-path\\.journey\\.browser\\.test\\.mjs$"
-      ]
-    },
-    {
-      "name": "test:e2e:approvals",
-      "browser": true,
-      "files": ["^tests/e2e/(research|mcp-installation)\\.journey\\.browser\\.test\\.mjs$"]
-    },
-    {
       "name": "test:db",
       "timeoutMinutes": 60,
       "files": ["^tests/database/"]
+    }
+  ],
+  "pendingSuites": [
+    {
+      "name": "test:e2e:chat",
+      "owner": "client repository"
+    },
+    {
+      "name": "test:e2e:approvals",
+      "owner": "client repository"
     }
   ],
   "fiberPhases": [
@@ -125,12 +122,12 @@
         {
           "file": "apps/runtime/test/conversations.journey.postgres.test.ts",
           "marker": "// Each voice mode opens with its own disclosure on the session and the reply: cognitive, interpreted, canonical."
-        },
-        {
-          "file": "tests/e2e/conversation-states.journey.browser.test.mjs",
-          "marker": "// Each voice mode's disclosure shows in the browser: Keeper cognitive, the cedar interpreted, the gate canonical."
         }
-      ]
+      ],
+      "pending": {
+        "owner": "client repository",
+        "reason": "the browser showing each voice mode's disclosure moved with the web client"
+      }
     },
     {
       "id": "S3",
@@ -138,25 +135,24 @@
       "coverage": "full",
       "evidence": [
         {
-          "file": "tests/e2e/conversation-states.journey.browser.test.mjs",
-          "marker": "// 3. A world change during a held offer refuses it as stale; Retry reaches the closed world."
-        },
-        {
           "file": "apps/runtime/test/context.journey.postgres.test.ts",
           "marker": "// Later writes and turns change nothing recorded: the same revision assembles the same context."
         }
-      ]
+      ],
+      "pending": {
+        "owner": "client repository",
+        "reason": "the browser journey refusing a held offer as stale after a world change moved with the web client"
+      }
     },
     {
       "id": "S4",
       "scenario": "actor moves spaces while streaming",
       "coverage": "full",
-      "evidence": [
-        {
-          "file": "tests/e2e/conversation-states.journey.browser.test.mjs",
-          "marker": "// 5. Cross-space continuation: Keeper walks to snack-house while a reply streams. The person"
-        }
-      ]
+      "evidence": [],
+      "pending": {
+        "owner": "client repository",
+        "reason": "the browser journey continuing a streamed reply across spaces moved with the web client"
+      }
     },
     {
       "id": "S5",
@@ -207,10 +203,6 @@
       "coverage": "full",
       "evidence": [
         {
-          "file": "tests/accessibility/text-path.journey.browser.test.mjs",
-          "marker": "SELECT status || ' ' || (attribution->>'personaId') FROM clockgrove.command_receipts WHERE command_id LIKE 'influence:principal-runtime:%'"
-        },
-        {
           "file": "apps/runtime/test/keeper-command.journey.postgres.test.ts",
           "marker": "// A granted offer still needs a physical donor; its ordinary refusal is journaled,"
         },
@@ -222,7 +214,11 @@
           "file": "apps/runtime/test/keeper-command.journey.postgres.test.ts",
           "marker": "// One journey, three authorities: an influence, Keeper's physical offer and an operator action each keep their own receipt."
         }
-      ]
+      ],
+      "pending": {
+        "owner": "client repository",
+        "reason": "the text-path accessibility journey's influence receipt moved with the web client"
+      }
     },
     {
       "id": "S8",
@@ -1174,12 +1170,12 @@
         {
           "file": "apps/runtime/test/conversations.journey.postgres.test.ts",
           "marker": "// Each voice mode opens with its own disclosure on the session and the reply: cognitive, interpreted, canonical."
-        },
-        {
-          "file": "tests/e2e/conversation-states.journey.browser.test.mjs",
-          "marker": "// Each voice mode's disclosure shows in the browser: Keeper cognitive, the cedar interpreted, the gate canonical."
         }
-      ]
+      ],
+      "pending": {
+        "owner": "client repository",
+        "reason": "the browser showing each voice mode's disclosure moved with the web client"
+      }
     },
     {
       "id": "X6",
@@ -1252,10 +1248,6 @@
           "marker": "// Refusals are recorded and the world keeps running: a governed document, a revoked"
         },
         {
-          "file": "tests/e2e/conversation-states.journey.browser.test.mjs",
-          "marker": "// 6. Internal grants: an operator sees the actor's grants with their budgets and revokes one;"
-        },
-        {
           "file": "apps/runtime/test/effect-approvals.postgres.test.ts",
           "marker": "binds durable approvals exactly, preserves human attribution, expires after lock waits and consumes once"
         },
@@ -1263,7 +1255,11 @@
           "file": "packages/application/test/world-command-authorization.test.ts",
           "marker": "accepts only committed participation's world-command authority"
         }
-      ]
+      ],
+      "pending": {
+        "owner": "client repository",
+        "reason": "the browser journey revoking an internal grant moved with the web client"
+      }
     },
     {
       "id": "X10",
@@ -1350,36 +1346,11 @@
       "id": "X14",
       "item": "(UI/accessibility) the conversation, approval and capability UI journeys and their accessibility checks.",
       "coverage": "full",
-      "evidence": [
-        {
-          "file": "tests/e2e/conversation-states.journey.browser.test.mjs",
-          "marker": "shows each turn state, cancels, retries a stale offer, opens run details, continues across spaces and revokes an internal grant"
-        },
-        {
-          "file": "tests/e2e/research.journey.browser.test.mjs",
-          "marker": "shows queued research, the cited answer and its canonical tool evidence"
-        },
-        {
-          "file": "tests/e2e/mcp-installation.journey.browser.test.mjs",
-          "marker": "connects, inspects, reviews, binds, detects drift and revokes through the operator screen"
-        },
-        {
-          "file": "tests/e2e/conversation-states.journey.browser.test.mjs",
-          "marker": "// 7. The open conversation panel has no accessibility violations."
-        },
-        {
-          "file": "tests/e2e/research.journey.browser.test.mjs",
-          "marker": "// The approval panel passes axe and is operable by keyboard."
-        },
-        {
-          "file": "tests/e2e/mcp-installation.journey.browser.test.mjs",
-          "marker": "// The MCP operator screen passes axe and is operable by keyboard."
-        },
-        {
-          "file": "tests/e2e/conversation-states.journey.browser.test.mjs",
-          "marker": "// The internal-grants view passes axe and is operable by keyboard."
-        }
-      ]
+      "evidence": [],
+      "pending": {
+        "owner": "client repository",
+        "reason": "the conversation, approval and capability UI journeys and their accessibility checks moved with the web client"
+      }
     }
   ]
 }

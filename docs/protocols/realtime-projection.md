@@ -61,7 +61,7 @@ lists every anchor-graph edge in a projected frame, at its version, as
 it is absent when there is none, and `set_routes` replaces the whole list in a patch whenever the
 projection has the field or had it. The web client places the pack's `puddle`, `lantern` and
 `window` effects, derives its light rig, each object's binding and that binding's material from these facts and its
-own presentation data ([web scene](../../apps/web/docs/scene.md)); the runtime computes none of them.
+own presentation data (web scene); the runtime computes none of them.
 
 `pack`, `routes` and their operations are projection version 2. Decoders accept the current version
 2 and the one prior version 1. A version-1 snapshot must not carry a version-2 field, and a patch
@@ -89,7 +89,7 @@ entities, at most once each, and is projection version 2 like `routes`: a versio
 not carry it, nor a version-1 patch `set_movements`. `set_movements` replaces the whole list; a patch
 carries it only when the projection has the field or had it. The client draws a pose change as a
 walk when the entity's movement is active or changed between the two projections, and as a cut
-otherwise ([isometric scene](../../apps/web/docs/scene.md#isometric-rules-92)).
+otherwise (isometric scene).
 
 The optional `activities` field lists each projected actor's committed activity as
 `{objectId, action, atTarget?}`: `action` is the kind of the action it selected, and `atTarget:

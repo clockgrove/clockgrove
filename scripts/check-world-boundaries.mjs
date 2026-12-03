@@ -126,9 +126,13 @@ export async function checkWorldBoundaries(repositoryRoot = root) {
     const manifest = JSON.parse(await readFile(file, "utf8"));
     if (manifest.name) worldPackages.add(manifest.name);
   }
-  assert.equal(worldNameProblems("apps/web/src/example.ts", "clockgrove.pack", config).length, 0);
   assert.equal(
-    worldNameProblems("apps/web/src/example.ts", config.identifiers.join(" "), config).length,
+    worldNameProblems("packages/client/src/example.ts", "clockgrove.pack", config).length,
+    0,
+  );
+  assert.equal(
+    worldNameProblems("packages/client/src/example.ts", config.identifiers.join(" "), config)
+      .length,
     config.identifiers.length,
   );
   assert.equal(
@@ -144,7 +148,7 @@ export async function checkWorldBoundaries(repositoryRoot = root) {
   const capital = name[0].toUpperCase() + name.slice(1);
   assert.deepEqual(
     worldNameProblems(
-      "apps/web/src/example.ts",
+      "packages/client/src/example.ts",
       `courtyard vineyard yard ${capital}ish ${name}er grover.x`,
       config,
     ),
@@ -158,10 +162,14 @@ export async function checkWorldBoundaries(repositoryRoot = root) {
     `${capital}2`,
     `${name.toUpperCase()}2`,
   ])
-    assert.equal(worldNameProblems("apps/web/src/example.ts", named, config).length, 1, named);
+    assert.equal(
+      worldNameProblems("packages/client/src/example.ts", named, config).length,
+      1,
+      named,
+    );
   assert.equal(
     worldImportProblems(
-      "apps/web/src/example.ts",
+      "packages/client/src/example.ts",
       'import("../../worlds/example/pack.json")',
       config,
     ).length,
@@ -169,7 +177,7 @@ export async function checkWorldBoundaries(repositoryRoot = root) {
   );
   assert.equal(
     worldImportProblems(
-      "apps/web/src/example.ts",
+      "packages/client/src/example.ts",
       'import("../../worlds/fixture/pack.json")',
       config,
     ).length,
@@ -177,7 +185,7 @@ export async function checkWorldBoundaries(repositoryRoot = root) {
   );
   assert.equal(
     worldImportProblems(
-      "apps/web/src/example.ts",
+      "packages/client/src/example.ts",
       'import("../../worlds/playground/pack.json")',
       config,
     ).length,
@@ -185,7 +193,7 @@ export async function checkWorldBoundaries(repositoryRoot = root) {
   );
   assert.equal(
     worldImportProblems(
-      "apps/web/src/example.ts",
+      "packages/client/src/example.ts",
       'require("@example/world")',
       config,
       new Set(["@example/world"]),

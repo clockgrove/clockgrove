@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 
 import { ContractDecodeError, decodeRunWalk } from "../src/index.js";
 
-// The browser inspector reads a run walk only through decodeRunWalk (apps/web/src/scene-api.ts),
+// A client reads a run walk only through decodeRunWalk,
 // so the run's durable breaker record (issue 374, O-breaker) must survive the decoder.
 const transition = (from: string, to: string, consecutiveFailures: number) => ({
   routeId: "route-primary",

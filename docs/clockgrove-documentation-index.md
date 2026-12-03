@@ -87,7 +87,6 @@ For contributor workflow (required tools, acceptance commands, workspace and run
 | `docs/adr/clockgrove-adr-incremental-wave-delivery-and-evidence.md` | 1.0 | Accepted | Substantial sequential workstreams, Objective checkpoints/readiness, proportionate qualification and comparison rules |
 | `docs/adr/clockgrove-adr-field-guides-and-counterfactual-why.md` | 1.0 | Accepted | Resident-authored evolving knowledge, governed sharing/testimony, and bounded deterministic counterfactual Why |
 | `docs/adr/clockgrove-adr-actor-decision-ladder.md` | 1.0 | Accepted | Actor decision ladder: reflex, utility, compiled policy, bounded decision model, LLM; decision points in actor policy, models propose never commit, journal replay, deterministic fallback, distillation into compiled policy, dreaming steps as decision points |
-| `docs/adr/clockgrove-adr-renderer-bake-off.md` | 1.0 | Accepted | Three.js WebGPURenderer with automatic WebGL2 fallback and TSL; supersedes Phaser rendering in architecture §20 and PRD stack rows (issues 67, 74) |
 
 
 ---

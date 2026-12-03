@@ -14,20 +14,15 @@ await mkdir(path.dirname(worker), { recursive: true });
 // Refuse collisions rather than deleting an existing resource.
 await mkdir(worker);
 try {
-  for (const [executable, args, cwd] of [
-    [path.join(root, "apps/web/node_modules/.bin/vite"), ["build"], path.join(root, "apps/web")],
-    [
-      path.join(root, "node_modules/.bin/wrangler"),
-      ["deploy", "--config", "infra/wrangler/ci.json", "--dry-run", "--outdir", worker],
-      root,
-    ],
-  ]) {
-    const date = execFileSync("git", ["show", "-s", "--format=%cI", "HEAD"], {
+  const date = execFileSync("git", ["show", "-s", "--format=%cI", "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  }).trim();
+  const result = spawnSync(
+    path.join(root, "node_modules/.bin/wrangler"),
+    ["deploy", "--config", "infra/wrangler/ci.json", "--dry-run", "--outdir", worker],
+    {
       cwd: root,
-      encoding: "utf8",
-    }).trim();
-    const result = spawnSync(executable, args, {
-      cwd,
       stdio: "inherit",
       env: {
         ...process.env,
@@ -35,14 +30,13 @@ try {
         CLOCKGROVE_BUILD_DATE: new Date(date).toISOString(),
         NODE_OPTIONS: `--import=${path.join(root, "scripts/ci/build-metadata.mjs")}`,
       },
-    });
-    const observed = subprocessEvidence(result);
-    if (observed.status !== "passed")
-      throw new Error(
-        `candidate production bundle failed: ${JSON.stringify(observed)}; usage unknown`,
-      );
-  }
-  await cp(path.join(root, "apps/web/dist"), path.join(directory, "web"), { recursive: true });
+    },
+  );
+  const observed = subprocessEvidence(result);
+  if (observed.status !== "passed")
+    throw new Error(
+      `candidate production bundle failed: ${JSON.stringify(observed)}; usage unknown`,
+    );
   await cp(worker, path.join(directory, "worker"), { recursive: true });
 } finally {
   await rm(worker, { recursive: true, force: true });

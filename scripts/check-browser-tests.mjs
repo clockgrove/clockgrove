@@ -1,21 +1,14 @@
-// Browser test placement (docs/runbooks/testing.md): only the CI job that installs Chromium,
-// Qualification's, runs tests/ci/vitest.browser.config.ts. Playwright
-// anywhere outside that config's include passes on a host that has browsers, then fails in CI's
-// other shares. `pnpm check` runs this through scripts/check-boundaries.mjs.
+// The engine holds no client and no browser test: browser suites live in the client repositories.
+// Playwright or a browser launch anywhere here passes on a host that has browsers, then fails in CI.
+// `pnpm check` runs this through scripts/check-boundaries.mjs.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-const BROWSER_CONFIG = "tests/ci/vitest.browser.config.ts";
-/** The capture tool's config, run by hand (scripts/capture-world.mjs, qualify:wave4), never by CI tests. */
-const CAPTURE_CONFIG = "scripts/capture-world.vitest.config.ts";
-const RULE = `tests that launch a browser live in the include of ${BROWSER_CONFIG}, run only where CI installs Chromium, or of ${CAPTURE_CONFIG}, the capture tool a person runs by hand`;
-/**
- * Besides the browser config's include: the browser toolchain probe and this check's fixtures.
- * An entry ending in "/" allows a directory.
- */
-const TOOLS = ["scripts/ci/browser-toolchain.mjs", "scripts/check-browser-tests.mjs"];
+const RULE = "the engine launches no browser: browser tests belong to the client repositories";
+/** The browser toolchain probe and this check's fixtures. An entry ending in "/" allows a directory. */
+const ALLOWED = ["scripts/ci/browser-toolchain.mjs", "scripts/check-browser-tests.mjs"];
 const allows = (allowed, file) =>
   allowed.some((entry) => (entry.endsWith("/") ? file.startsWith(entry) : file === entry));
 const usages = [
@@ -67,21 +60,10 @@ export async function sourceFiles(root, keep) {
   return files;
 }
 
-const includeOf = async (root, file) => {
-  const config = await readFile(path.join(root, file), "utf8");
-  const include = [
-    ...(/\binclude:\s*\[([^\]]*)\]/u.exec(config)?.[1] ?? "").matchAll(/["']([^"']+)["']/gu),
-  ].map((match) => match[1]);
-  assert.ok(include.length > 0, `${file} names no include`);
-  return include;
-};
-
 export async function checkBrowserTests(root) {
-  const include = await includeOf(root, BROWSER_CONFIG);
-  const allowed = [...include, ...(await includeOf(root, CAPTURE_CONFIG)), ...TOOLS];
   // Negative control: the issue 800 replay's journey is refused under a runtime test directory and in a
-  // tests/ci/ file another share runs, a helper's split dynamic import and launchServer are refused
-  // while a dependency name and a comment are not, and the journey in the browser include passes.
+  // tests/ci/ file, a helper's split dynamic import and launchServer are refused while a dependency
+  // name and a comment are not, and the same journey in the toolchain probe passes.
   const journey =
     'import { chromium } from "playwright";\nconst browser = await chromium.launch();\n';
   const helper =
@@ -95,9 +77,9 @@ export async function checkBrowserTests(root) {
         [misplaced, journey],
         [regressions, journey],
         [support, helper],
-        [include[0], journey],
+        [ALLOWED[0], journey],
       ],
-      allowed,
+      ALLOWED,
     ),
     [
       [misplaced, 1, "imports playwright"],
@@ -109,10 +91,8 @@ export async function checkBrowserTests(root) {
     ].map(([file, line, use]) => `${file}:${line}: ${use}; ${RULE}`),
     "browser test placement negative control",
   );
-  const files = await sourceFiles(root, (file) => !allows(allowed, file));
-  const problems = browserTestProblems(files, allowed);
+  const files = await sourceFiles(root, (file) => !allows(ALLOWED, file));
+  const problems = browserTestProblems(files, ALLOWED);
   assert.deepEqual(problems, [], problems.join("\n"));
-  console.log(
-    `browser test placement: ${files.length} source files outside ${include.join(", ")} launch none`,
-  );
+  console.log(`browser tests: ${files.length} source files launch none`);
 }

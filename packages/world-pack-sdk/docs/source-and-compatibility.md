@@ -149,9 +149,6 @@ simulation asset-resource provenance and dimension fields described above.
 Asset presentation is separate from simulation content. Declare
 `reference/asset-style.json` using the versioned
 [style-profile contract](../../../docs/protocols/shared-contracts.md#world-asset-style-profile).
-World-location validation, atlas builds and golden review use the
-[external asset commands](../../assets/docs/pipeline.md#external-world-commands)
-from a pinned Clockgrove checkout; no world npm package is needed.
 
 Audio is presentation data too (issue 474). A world declares `reference/audio-target.json` beside
 `reference/presentation.json` and its clips as `kind: "audio"` asset manifests; the presentation's

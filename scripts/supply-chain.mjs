@@ -30,15 +30,7 @@ const allowedLicenses = new Set([
 // Licences a person verified for packages whose registry metadata declares none, keyed by exact
 // name@version and backed by the upstream licence file. Another version of the same package is
 // unlicensed again until someone re-verifies it. The expression still goes through the allowlist.
-const verifiedLicenses = new Map([
-  [
-    "@google/design.md@0.4.0",
-    {
-      license: "Apache-2.0",
-      evidence: "https://github.com/google-labs-code/design.md/blob/0.4.0/LICENSE",
-    },
-  ],
-]);
+const verifiedLicenses = new Map();
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Advisories a person reviewed and accepted until a date, keyed by exact `name@version` and the
 // advisory's GHSA id, each with why it does not apply here and the evidence. Another locked version,
@@ -116,7 +108,7 @@ export async function checkDependencyPolicy(directory) {
 // (one AND expression), so the allowlist fails closed: the list says which licences the package is
 // under, not that a user may choose one; else the verified record for exactly that key. A malformed
 // array (empty, or an entry whose type is not one SPDX identifier) declares nothing.
-export function componentLicenses(key, metadata) {
+export function componentLicenses(key, metadata, verified = verifiedLicenses) {
   if (metadata.license) return [{ expression: metadata.license }];
   const legacy = metadata.licenses;
   if (
@@ -130,8 +122,8 @@ export function componentLicenses(key, metadata) {
     )
   )
     return [{ expression: legacy.map((entry) => entry.type).join(" AND ") }];
-  const verified = verifiedLicenses.get(key);
-  return verified ? [{ expression: verified.license, acknowledgement: "concluded" }] : [];
+  const record = verified.get(key);
+  return record ? [{ expression: record.license, acknowledgement: "concluded" }] : [];
 }
 export function checkLicense(license, component) {
   assert(

@@ -729,3 +729,60 @@ it.skipIf(!isNativeWorldOwnerChild())(
   },
   90_000,
 );
+
+it.skipIf(!isNativeWorldOwnerChild())(
+  "answers 403 to a policy-only configure from a member without the operator grant",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      const configure = (fields: object) =>
+        owner.request(
+          "/v1/runtime/activations/configure",
+          { version: 1, scope: owner.scope, actorId: ACTOR, ...fields },
+          MEMBER,
+        );
+      const grants = (change: string) =>
+        owner.sql(
+          `UPDATE clockgrove.world_memberships SET grants=${change} WHERE principal_id='principal-runtime'`,
+        );
+      const revoked = () =>
+        owner.sql(
+          `SELECT array_to_string(revoked_capabilities, ',') FROM clockgrove.actor_activation_policies WHERE actor_id='${ACTOR}'`,
+        );
+      await grants("array_remove(grants,'runtime:world-operate')");
+      const sessionId = decodeConversationSession(
+        (
+          await owner.request(
+            "/v1/runtime/conversations/create",
+            { version: 1, ...owner.scope, actorId: ACTOR },
+            MEMBER,
+          )
+        ).body,
+      ).sessionId;
+      const withConfiguration = await configure({
+        configuration: {
+          id: "watch",
+          sessionId,
+          kind: "heartbeat",
+          nextWakeAt: null,
+          intervalMs: null,
+          input: "Watch",
+          priority: 1,
+          enabled: false,
+          compiledRoutine: "escalate",
+        },
+        policy: { allowModel: true, modelBudget: 10, revokedCapabilities: ["perception.list"] },
+      });
+      expect(withConfiguration.status).toBe(200);
+      const policyOnly = { policy: { allowModel: false, modelBudget: 0, revokedCapabilities: [] } };
+      expect(await configure(policyOnly)).toMatchObject({
+        status: 403,
+        body: { error: "authorization_refused" },
+      });
+      expect(await revoked()).toBe("perception.list");
+      await grants("grants||ARRAY['runtime:world-operate']");
+      expect((await configure(policyOnly)).status).toBe(200);
+      expect(await revoked()).toBe("");
+    });
+  },
+  60_000,
+);

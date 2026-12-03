@@ -19,7 +19,6 @@
     "waivers",
     "artifacts",
     "extensions",
-    "browser",
     "wave0Checklist"
   ],
   "properties": {
@@ -917,30 +916,6 @@
     },
     "extensions": {
       "type": "object"
-    },
-    "browser": {
-      "type": "object",
-      "required": [
-        "status",
-        "evidence"
-      ],
-      "properties": {
-        "status": {
-          "enum": [
-            "missing",
-            "passed",
-            "failed",
-            "unknown"
-          ]
-        },
-        "evidence": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "additionalProperties": false
     },
     "wave0Checklist": {
       "type": "array",
