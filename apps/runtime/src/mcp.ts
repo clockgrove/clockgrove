@@ -32,7 +32,7 @@ import {
   PostgreSqlMcpSecretStorage,
   withClientTransaction,
 } from "@clockgrove/persistence";
-import { nowDate } from "./clock.js";
+import { now, nowDate } from "./clock.js";
 
 export const MCP_INSTALL_GRANT = "runtime:mcp-install";
 export const MCP_ROUTES = [
@@ -87,6 +87,7 @@ export async function openPostgreSqlMcpProvider(
       keyring.activeVersion,
       keyring.keys,
       new McpOAuthHttpNetwork(new SafeMcpHttpClient(network)),
+      now,
     ),
     close: () => storage.close(),
   };

@@ -90,6 +90,7 @@ export function wakeTriageDecider(
     },
     budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
     accounting: { record: () => undefined },
+    now,
   });
   return gatewayShadowDecider(gateway, {
     tenantId: fiber.scope.tenantId,

@@ -339,6 +339,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
         sessionId: c.sessionId,
         runtimeGrants: c.grants,
       },
+      now,
     );
     const definition = resolved.registry.get(proposal.capability);
     const installation = installations.rows.find(
