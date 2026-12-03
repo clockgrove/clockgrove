@@ -839,7 +839,9 @@ describe("provision retry", () => {
           ["-e", 'process.on("SIGINT", () => process.exit(0)); setInterval(() => {}, 1000)'],
           0,
           { retryable: () => true },
-          { ...tofuLimits, callSeconds: 0.8, graceSeconds: 0.1 },
+          // The child must start Node and trap SIGINT before the limit, then exit within the grace,
+          // even when the whole suite loads the host; tighter limits SIGKILL it there.
+          { ...tofuLimits, callSeconds: 2.5, graceSeconds: 2 },
         ),
       ).rejects.toMatchObject({ retryable: false });
       expect(result.phases).toHaveLength(1);
