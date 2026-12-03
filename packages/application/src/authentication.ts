@@ -17,6 +17,8 @@ import type {
   WorldPersonaId,
 } from "@clockgrove/contracts";
 
+import { decodeOpaqueId } from "@clockgrove/contracts";
+
 import { NO_PRIVACY_CEILING } from "./authority-decision.js";
 
 /**
@@ -52,6 +54,8 @@ export type TokenRefusalReason =
   | "token-not-yet-valid"
   | "unmapped-identity"
   | "issuer-unavailable"
+  /** The principal's membership of the requested world is banned: world state, whatever the token. */
+  | "membership-banned"
   /** A scene stream join without a valid connection ticket for its scope. */
   | "invalid-ticket"
   | "ticket-expired";
@@ -95,6 +99,38 @@ export interface PrincipalMappingPort {
   resolvePrincipal(identity: VerifiedExternalIdentity): Promise<PrincipalId | undefined>;
 }
 
+/**
+ * Management authority to link a further (issuer, subject) to a principal that already exists, so a
+ * game changing provider keeps its people. `taken` when the pair is already linked, revoked or not.
+ */
+export interface IdentityLinkPort {
+  linkIdentity(
+    issuer: string,
+    subject: string,
+    principalId: PrincipalId,
+  ): Promise<"linked" | "taken">;
+}
+
+/** The world roles a role claim may name; any other value of the `role` fact is ignored. */
+export const WORLD_ROLES = ["owner", "player"] as const;
+export type WorldRole = (typeof WORLD_ROLES)[number];
+
+/**
+ * The caller's roles: the membership's, with the role its token's `role` fact names. `owner` comes
+ * from the world's owner list (a membership holding `owner`) or from the claim; the owner list wins
+ * over a `player` claim, and an actor membership never takes a role from a claim.
+ */
+export function callerRoles(stored: readonly RoleId[], claimed: string | undefined): RoleId[] {
+  const roles = stored.map(String);
+  if (claimed !== "owner" && claimed !== "player") return [...stored];
+  if (roles.includes("actor") || roles.includes("owner") || roles.includes(claimed))
+    return [...stored];
+  return [
+    ...stored.filter((role) => claimed !== "owner" || String(role) !== "player"),
+    decodeOpaqueId(claimed, "RoleId"),
+  ];
+}
+
 export interface RuntimeAuthorizationScope {
   readonly tenantId: TenantId;
   readonly worldId: WorldId;
@@ -120,6 +156,8 @@ export interface WorkspaceAuthorizationPort {
 
 export interface WorldAuthorization extends RuntimeAuthorizationScope {
   readonly principalId: PrincipalId;
+  /** A banned membership: world state that refuses the principal whatever token arrives. */
+  readonly banned?: boolean;
   readonly membershipId: WorldMembershipId;
   readonly personaId: WorldPersonaId;
   readonly roles: readonly RoleId[];
@@ -199,6 +237,7 @@ export async function authorizeRuntimePrincipal(
         world.spaceId !== scope.spaceId))
   )
     throw new AuthorizationRefusedError("runtime scope or grant refused");
+  if (world?.banned === true) throw new TokenRefusedError("membership-banned");
   if (world === undefined)
     throw new AuthorizationRefusedError("runtime scope or grant refused", {
       reasonCode: "world-participation-absent",
@@ -211,6 +250,7 @@ export async function authorizeRuntimePrincipal(
         authentication,
       },
     });
+  const roles = callerRoles(world.roles, identity.facts.role);
   if (!world.grants.some((grant) => grant === requiredGrant))
     throw new AuthorizationRefusedError("runtime scope or grant refused", {
       reasonCode: "runtime-grant-missing",
@@ -218,7 +258,7 @@ export async function authorizeRuntimePrincipal(
         principalId,
         worldMembershipId: world.membershipId,
         personaId: world.personaId,
-        roles: world.roles,
+        roles,
         grants: world.grants,
         privacyCeiling: world.privacyCeiling,
         callerKind: "person",
@@ -231,8 +271,8 @@ export async function authorizeRuntimePrincipal(
     ...(workspace === undefined ? {} : { workspaceMembershipId: workspace.membershipId }),
     worldMembershipId: world.membershipId,
     personaId: world.personaId,
-    // Administrative roles do not grant in-world capabilities.
-    roles: world.roles,
+    // Administrative roles do not grant in-world capabilities; a role claim names a role, never a grant.
+    roles,
     grants: world.grants,
     privacyCeiling: world.privacyCeiling,
     callerKind: "person",
