@@ -1,6 +1,6 @@
 # @clockgrove/client
 
-The client SDK for [Clockgrove](https://github.com/clockgrove/clockgrove) worlds. One package gives a client everything it needs to talk to a world: opening the scene socket and converging its feed into a committed scene, recovering after a lost connection, sending commands and Talk turns, and the owner APIs (runs, usage, world modes), with the protocol's types and decoders built in. It has no dependencies and runs unchanged in a browser and in Node 22 or later, on the platform `WebSocket` and `fetch`.
+The client SDK for [Clockgrove](https://github.com/clockgrove/clockgrove) worlds. One package gives a client everything it needs to talk to a world: opening the scene socket and converging its feed into a committed scene, recovering after a lost connection, sending commands and Talk turns, and the owner APIs (runs, effect approvals, MCP access grants, usage, world modes), with the protocol's types and decoders built in. It has no dependencies and runs unchanged in a browser and in Node 22 or later, on the platform `WebSocket` and `fetch`.
 
 ## Install
 
@@ -13,13 +13,25 @@ The package is ES modules with TypeScript declarations. Its declarations use the
 ## Example
 
 ```ts
-import { SceneProjectionClient, sceneSocket, WorldClient, type ObjectId } from "@clockgrove/client";
+import {
+  decodeBrowserScope,
+  type ObjectId,
+  SceneProjectionClient,
+  sceneSocket,
+  WorldClient,
+} from "@clockgrove/client";
 
 const origin = "https://world.example";
-const credential = process.env.CLOCKGROVE_CREDENTIAL ?? "";
-const scope = { tenantId: "t1", worldId: "w1", timelineId: "main", spaceId: "yard" };
+const credential = "<an owner or player session token>";
+// IDs are branded types: decode the scope rather than casting strings.
+const scope = decodeBrowserScope({
+  tenantId: "t1",
+  worldId: "w1",
+  timelineId: "main",
+  spaceId: "yard",
+});
 
-// Connect and follow the scene feed: `changed` sees only committed scenes.
+// Connect and follow the scene feed: the callback sees only committed scenes.
 const scene = new SceneProjectionClient(
   scope,
   () => sceneSocket(scope, credential, origin),

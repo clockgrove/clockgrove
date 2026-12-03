@@ -3,11 +3,13 @@
 //
 // 1. Its SHA-256 matches `<tarball>.sha256`, written by pack.mjs.
 // 2. It holds only package.json, README.md, LICENSE and dist/*.js and *.d.ts files; no test file,
-//    TypeScript source, engine contract, `workspace:` reference, workspace import or build path.
+//    TypeScript source, engine contract, `workspace:` reference, workspace import, build path or
+//    monorepo source path.
 // 3. Its manifest is public, has no dependencies or scripts, and names its licence, repository,
 //    homepage, bugs and Node engines.
 // 4. It installs, offline, into an empty project outside the workspace; TypeScript type-checks
-//    release/consumer/client.ts against the installed declarations alone, and Node runs it.
+//    release/consumer/client.ts and the README's example against the installed declarations
+//    alone, and Node runs the consumer.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -60,7 +62,9 @@ async function verify() {
     `^package/dist/protocol/(?:${ENGINE_CONTRACTS.join("|")})(?:/|\\.)`,
     "u",
   );
-  const leaks = [root, tmpdir(), "workspace:", "packages/contracts", "packages/client"];
+  const leaks = [root, tmpdir(), "workspace:"];
+  // A monorepo source path (`apps/runtime/src/...`, `packages/contracts/...`) or migration number.
+  const sourcePaths = /(?:^|[^\w@/-])(?:apps|packages|scripts|db)\/[\w.-]+|\bmigrations? \d{4}\b/u;
   for (const file of files) {
     if (fixed.includes(file)) continue;
     if (!/^package\/dist\/[\w./-]+(?<!\.d)\.js$|^package\/dist\/[\w./-]+\.d\.ts$/u.test(file))
@@ -69,6 +73,8 @@ async function verify() {
     if (engine.test(file)) fail(`${file} is an engine contract`);
     const text = await readFile(join(unpacked, file), "utf8");
     for (const leak of leaks) if (text.includes(leak)) fail(`${file} contains "${leak}"`);
+    const source = sourcePaths.exec(text);
+    if (source) fail(`${file} names the monorepo's "${source[0].trim()}"`);
     for (const specifier of importSpecifiers(text))
       if (!specifier.startsWith("./") && !specifier.startsWith("../"))
         fail(`${file} imports "${specifier}"`);
@@ -94,11 +100,11 @@ async function verify() {
   if (!(await readFile(join(unpacked, "package/LICENSE"), "utf8")).startsWith("MIT License"))
     fail("LICENSE is not the MIT licence");
 
-  await consume();
+  await consume(join(unpacked, "package", "README.md"));
 }
 
 /** Install the tarball into an empty project outside the workspace and run a small client. */
-async function consume() {
+async function consume(readme) {
   const project = join(work, "consumer");
   if (!relative(root, project).startsWith("..")) fail(`${project} is inside the workspace`);
   await mkdir(join(project, "src"), { recursive: true });
@@ -118,6 +124,10 @@ async function consume() {
     fail(`installing it brought other packages: ${modules.join(", ")}`);
   await copyFile(join(here, "consumer", "client.ts"), join(project, "src", "client.ts"));
   await copyFile(join(here, "consumer", "tsconfig.json"), join(project, "tsconfig.json"));
+  // The README's example is type-checked too (not run: it dials a real world).
+  const examples = [...(await readFile(readme, "utf8")).matchAll(/^```ts\n([\s\S]*?)^```$/gmu)];
+  if (examples.length !== 1) fail(`README.md has ${examples.length} TypeScript examples, not 1`);
+  else await writeFile(join(project, "src", "readme-example.ts"), examples[0][1]);
   await copyFile(
     join(root, "packages/client/test/fixtures/scene-messages.json"),
     join(project, "src", "scene-messages.json"),

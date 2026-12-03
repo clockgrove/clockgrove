@@ -1398,7 +1398,7 @@ export function decodeRecordedWhyRequest(value: unknown): RecordedWhyRequest {
             idempotencyKey: string(v.idempotencyKey, "why.idempotencyKey"),
           }
         : { commandId: decodeOpaqueId(v.commandId, "CommandId") };
-  // Inspector audit ID bound, shared with apps/runtime/src/inspector.ts (migration 0022).
+  // The inspector's audit ID bound (migration 0022).
   for (const id of [
     scope.tenantId,
     scope.worldId,

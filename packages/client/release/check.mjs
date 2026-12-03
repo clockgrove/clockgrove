@@ -49,7 +49,7 @@ const registry = (process.env.CLOCKGROVE_NPM_REGISTRY ?? "https://registry.npmjs
   /\/+$/u,
   "",
 );
-const response = await fetch(`${registry}/${manifest.name.replace("/", "%2f")}`, {
+const response = await fetch(`${registry}/${manifest.name.replaceAll("/", "%2f")}`, {
   headers: { accept: "application/vnd.npm.install-v1+json" },
 });
 if (response.status === 200) {

@@ -82,8 +82,11 @@ async function pack(work) {
       include: ["src/**/*.ts"],
     }),
   );
-  // The repository's own compiler, the one `pnpm check` runs.
-  tsc(["--project", join(work, "stage", "tsconfig.json")]);
+  // The repository's own compiler, the one `pnpm check` runs. The JavaScript is built without
+  // comments, which are notes for the engine's developers; the declarations keep their API docs.
+  const project = join(work, "stage", "tsconfig.json");
+  tsc(["--project", project, "--declaration", "false", "--removeComments"]);
+  tsc(["--project", project, "--emitDeclarationOnly"]);
   await refuseBareImports(join(target, "dist"));
 
   const manifest = Object.fromEntries(
