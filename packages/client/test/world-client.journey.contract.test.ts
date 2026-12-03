@@ -58,13 +58,13 @@ it("reads under the scope with exact bodies and refuses an answer about another 
     client.readEntity("observer", { ...scope, objectId: "a" as ObjectId, cursor }, signal),
   ).rejects.toEqual(new ApiRefusal(503));
   expect(
-    await client.readMarks("observer", { ...scope, objectId: "a" as ObjectId }, signal),
+    await client.readMarks("observer", { version: 1, ...scope, objectId: "a" as ObjectId }, signal),
   ).toMatchObject({ target: { objectId: "a" } });
   await expect(
-    client.readMarks("observer", { ...scope, zoneId: "porch-boards" }, signal),
+    client.readMarks("observer", { version: 1, ...scope, zoneId: "porch-boards" }, signal),
   ).rejects.toEqual(new ApiRefusal(403));
   await expect(
-    client.readMarks("observer", { ...scope, objectId: "a" as ObjectId }, signal),
+    client.readMarks("observer", { version: 1, ...scope, objectId: "a" as ObjectId }, signal),
   ).rejects.toEqual(new ApiRefusal(403));
   await expect(client.readDirectory("observer", signal)).rejects.toEqual(new ApiRefusal(503));
   expect(sent.map(({ url, body }) => [url, body])).toEqual([
