@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -97,29 +96,136 @@ export function contractVersion(files) {
   const sorted = Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
   return `sha256:${createHash("sha256").update(JSON.stringify(sorted)).digest("hex")}`;
 }
-// Refuses a committed inventory that differs from the sources, so a contract change cannot land
-// without its digest line in the diff; returns the inventory with its derived version.
-export async function checkContractDrift(root) {
-  const generated = JSON.parse(
-    await readFile(path.join(root, "scripts/contracts.generated.json"), "utf8"),
-  );
-  const files = await contractInventory(root);
-  assert.deepEqual(
-    generated,
-    { files },
-    "contract drift: regenerate scripts/contracts.generated.json",
-  );
-  return { version: contractVersion(files), files };
+
+// The successor scene vocabulary is pinned by one digest of every scene-*.ts contract file: its name
+// and each top-level statement except imports, with function declaration bodies left out. Fixes
+// inside a decoder function do not move it; a field, type, alias, constant (arrow functions
+// included), class body, export, signature or new scene file does. Each file is digested by the
+// contract-drift parse, so formatting and comments never count. The committed value lives in
+// `successorVocabulary` of the generated inventory (issue 686), never in a hand-edited file.
+export function successorVocabularyDigest(sources) {
+  const files = Object.keys(sources)
+    .filter((name) => /^scene-[\w-]+\.ts$/u.test(name))
+    .sort();
+  const digests = files.map((name) => {
+    const ast = ts.createSourceFile(name, sources[name], ts.ScriptTarget.Latest, true);
+    const declarations = ast.statements
+      .filter((node) => !ts.isImportDeclaration(node))
+      .map((node) =>
+        ts.isFunctionDeclaration(node) && node.body
+          ? `${node.getText(ast).slice(0, node.body.getStart(ast) - node.getStart(ast))};`
+          : node.getText(ast),
+      );
+    return [name, contractDigest(name, declarations.join("\n"))];
+  });
+  return createHash("sha256").update(JSON.stringify(digests)).digest("hex");
 }
+export async function contractSources(root) {
+  const names = (await readdir(path.join(root, sourceDirectory))).filter((name) =>
+    name.endsWith(".ts"),
+  );
+  return Object.fromEntries(
+    await Promise.all(
+      names.map(async (name) => [
+        name,
+        await readFile(path.join(root, sourceDirectory, name), "utf8"),
+      ]),
+    ),
+  );
+}
+
+// The scene protocol specification describes these sources. Their digests and the digest of the
+// specification's text are recorded in the generated inventory, so a protocol change cannot be
+// regenerated without its specification in the diff, and no digest is written in the prose.
+export const INVENTORY = "scripts/contracts.generated.json";
+export const SCENE_SPEC = "docs/protocols/scene-protocol.md";
+export const PINNED_SOURCES = [
+  "packages/contracts/src/scene-protocol.ts",
+  "packages/contracts/src/scene-connection.ts",
+  "packages/contracts/src/scene-interactions.ts",
+  "packages/contracts/src/scene-arrival.ts",
+  "packages/contracts/src/scene-surfaces.ts",
+  "packages/contracts/src/browser-protocol.ts",
+  "packages/contracts/src/spatial-units.ts",
+  "packages/client/src/scene-stream.ts",
+  "packages/client/src/world-client.ts",
+];
+const regenerate = `node scripts/contract-drift.mjs . --generate`;
+async function sceneSpecification(root) {
+  const sources = {};
+  for (const name of PINNED_SOURCES) {
+    const text = await readFile(path.join(root, name), "utf8").catch(() => undefined);
+    if (text === undefined) throw new Error(`scene protocol specification: ${name} is missing`);
+    sources[name] = contractDigest(name, text);
+  }
+  const document = createHash("sha256")
+    .update(await readFile(path.join(root, SCENE_SPEC), "utf8"))
+    .digest("hex");
+  return { document, sources };
+}
+async function expectedInventory(root) {
+  return {
+    files: await contractInventory(root),
+    sceneSpecification: await sceneSpecification(root),
+    successorVocabulary: successorVocabularyDigest(await contractSources(root)),
+  };
+}
+async function committedInventory(root) {
+  return JSON.parse(await readFile(path.join(root, INVENTORY), "utf8"));
+}
+// The committed inventory's successor vocabulary digest, for the vocabulary pin.
+export async function committedVocabularyDigest(root) {
+  return (await committedInventory(root)).successorVocabulary;
+}
+// The entries of two inventories that differ, as `section` or `section.name` paths.
+function differences(committed, expected) {
+  const changed = [];
+  const walk = (left, right, prefix) => {
+    for (const key of new Set([...Object.keys(left ?? {}), ...Object.keys(right ?? {})])) {
+      const [a, b] = [left?.[key], right?.[key]];
+      const name = prefix ? `${prefix}.${key}` : key;
+      if (a && b && typeof a === "object" && typeof b === "object") walk(a, b, name);
+      else if (a !== b) changed.push(name);
+    }
+  };
+  walk(committed, expected, "");
+  return changed;
+}
+
+// Refuses a committed inventory that differs from the sources and the specification, so a contract
+// change cannot land without its digest line in the diff; returns the contract version and files.
+export async function checkContractDrift(root) {
+  const committed = await committedInventory(root);
+  const expected = await expectedInventory(root);
+  const changed = differences(committed, expected);
+  if (changed.length)
+    throw new Error(
+      `contract drift: regenerate ${INVENTORY} with ${regenerate} (${changed.join(", ")} differ)`,
+    );
+  return { version: contractVersion(expected.files), files: expected.files };
+}
+// Refuses to record a changed scene protocol source while the specification text is unchanged
+// against the committed inventory, so a protocol change carries its specification change.
 // A blank line between entries keeps neighbouring digests in separate merge hunks, so pull requests
 // that change adjacent contract files merge without a textual conflict.
 export async function generateContractInventory(root) {
-  const files = await contractInventory(root);
+  const committed = await committedInventory(root).catch(() => undefined);
+  const expected = await expectedInventory(root);
+  const previous = committed?.sceneSpecification;
+  if (previous && previous.document === expected.sceneSpecification.document) {
+    const changed = PINNED_SOURCES.filter(
+      (name) => previous.sources?.[name] !== expected.sceneSpecification.sources[name],
+    );
+    if (changed.length)
+      throw new Error(
+        `scene protocol specification drift: ${changed.join(", ")} changed but ${SCENE_SPEC} did not; update ${SCENE_SPEC} for the change, then run ${regenerate}`,
+      );
+  }
   await writeFile(
-    path.join(root, "scripts/contracts.generated.json"),
-    `${JSON.stringify({ files }, null, 2).replaceAll(',\n    "', ',\n\n    "')}\n`,
+    path.join(root, INVENTORY),
+    `${JSON.stringify(expected, null, 2).replaceAll(/,\n( +")/gu, ",\n\n$1")}\n`,
   );
-  return { version: contractVersion(files), files };
+  return { version: contractVersion(expected.files), files: expected.files };
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = path.resolve(process.argv[2] ?? ".");

@@ -77,5 +77,31 @@
     "validation.ts": "299d1f6b624a3122734ef24d355100990ef0accb3bd39a685ad9581a352e59a1",
 
     "world-modes.ts": "e5d08855d7fc6d05c7d3bbb8489a5737ae11d2233a869802aed14406aa9d78e5"
-  }
+  },
+
+  "sceneSpecification": {
+    "document": "d711bd50b405c4c3386119e989fcb8a9f40dc1a8c1e9f6df032c0cbc43eb50bd",
+
+    "sources": {
+      "packages/contracts/src/scene-protocol.ts": "396797e3f55163fcab3431cb6820484bb4d74559fc205e99a399191fbeff3b77",
+
+      "packages/contracts/src/scene-connection.ts": "76fcef9b629cb47b78154a80e785afc89c58bf205e3b52941f56ad4b60ffd956",
+
+      "packages/contracts/src/scene-interactions.ts": "1eaac54c8cec6f8401a207cc76d672e447547979f0d17c1cfd676adc3bcfa84b",
+
+      "packages/contracts/src/scene-arrival.ts": "a765f17649a551b8a9ae7903272ce0ae9f2739445486fecda8f91b0c09594926",
+
+      "packages/contracts/src/scene-surfaces.ts": "2ee3526f0b23f9b9bcb7bfb58a2a26810a04e56fe8798cd2eb594b7dd5d022f6",
+
+      "packages/contracts/src/browser-protocol.ts": "5310e27098ca36bd09aa9c3d62b77e028f734429dc0ce86308cb501f762c767c",
+
+      "packages/contracts/src/spatial-units.ts": "09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248",
+
+      "packages/client/src/scene-stream.ts": "c98375dc68439cdcac4578b36edb3ac931b54e6fab9c09fda518cdf6ebd38f28",
+
+      "packages/client/src/world-client.ts": "091eb48888c5f515e797b15e99c72196ae6be26514081abbd4332c13ecf3b1d3"
+    }
+  },
+
+  "successorVocabulary": "61ad099908d37c4533783d476e19a02c8fcde1e354247df3e5dea820d051ee18"
 }

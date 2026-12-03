@@ -824,18 +824,10 @@ with revisions beyond 2^53, are in the fixture and in
 
 ## Pinned contracts
 
-The check `node scripts/check-scene-spec.mjs` fails when one of these sources changes and this table
-does not. Update the document for the change, then regenerate the table with
-`node scripts/check-scene-spec.mjs . --generate`.
-
-| Source | Digest |
-| --- | --- |
-| `packages/contracts/src/scene-protocol.ts` | `396797e3f55163fcab3431cb6820484bb4d74559fc205e99a399191fbeff3b77` |
-| `packages/contracts/src/scene-connection.ts` | `76fcef9b629cb47b78154a80e785afc89c58bf205e3b52941f56ad4b60ffd956` |
-| `packages/contracts/src/scene-interactions.ts` | `1eaac54c8cec6f8401a207cc76d672e447547979f0d17c1cfd676adc3bcfa84b` |
-| `packages/contracts/src/scene-arrival.ts` | `a765f17649a551b8a9ae7903272ce0ae9f2739445486fecda8f91b0c09594926` |
-| `packages/contracts/src/scene-surfaces.ts` | `2ee3526f0b23f9b9bcb7bfb58a2a26810a04e56fe8798cd2eb594b7dd5d022f6` |
-| `packages/contracts/src/browser-protocol.ts` | `5310e27098ca36bd09aa9c3d62b77e028f734429dc0ce86308cb501f762c767c` |
-| `packages/contracts/src/spatial-units.ts` | `09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248` |
-| `packages/client/src/scene-stream.ts` | `c98375dc68439cdcac4578b36edb3ac931b54e6fab9c09fda518cdf6ebd38f28` |
-| `packages/client/src/world-client.ts` | `091eb48888c5f515e797b15e99c72196ae6be26514081abbd4332c13ecf3b1d3` |
+The sources this specification describes, and a digest of each and of this document's text, are
+recorded under `sceneSpecification` in the generated contract inventory,
+[`scripts/contracts.generated.json`](../../scripts/contracts.generated.json); no digest is written
+here. `pnpm check` fails when one of those sources or this document changes and the inventory is not
+regenerated. Update this document for a protocol change, then regenerate the inventory with
+`node scripts/contract-drift.mjs . --generate`, which refuses a changed source while this document is
+unchanged.

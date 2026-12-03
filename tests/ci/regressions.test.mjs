@@ -11,12 +11,6 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, it } from "vitest";
 import {
-  checkSceneSpec,
-  generateSceneSpec,
-  PINNED_SOURCES,
-  SCENE_SPEC,
-} from "../../scripts/check-scene-spec.mjs";
-import {
   collectEvidence,
   fileInventory,
   readPassingReceipt,
@@ -33,7 +27,13 @@ import {
   fixtureWallTimeBound,
   hostWallTimeBound,
 } from "../../scripts/ci/qualify-wave3-load-curves.mjs";
-import { checkContractDrift, generateContractInventory } from "../../scripts/contract-drift.mjs";
+import {
+  checkContractDrift,
+  generateContractInventory,
+  INVENTORY,
+  PINNED_SOURCES,
+  SCENE_SPEC,
+} from "../../scripts/contract-drift.mjs";
 import {
   checkLicense,
   componentLicenses,
@@ -53,20 +53,20 @@ async function inTemporary(prefix, operation) {
     await rm(directory, { recursive: true, force: true });
   }
 }
+// What scripts/contract-drift.mjs reads: the contract sources, the scene specification with its
+// other pinned sources, and the committed inventory.
+async function copyContractInputs(directory) {
+  for (const name of ["packages/contracts/src", SCENE_SPEC, INVENTORY, ...PINNED_SOURCES]) {
+    await mkdir(path.dirname(path.join(directory, name)), { recursive: true });
+    await cp(path.join(root, name), path.join(directory, name), { recursive: true });
+  }
+}
 // Reprints every contract source in-process; spawns scripts/contract-drift.mjs once for its refusal.
 it(
   "contract checker ignores reformatting, rejects unregenerated drift and derives a new version",
   () =>
     inTemporary("clockgrove-contract-journey-", async (directory) => {
-      await cp(
-        path.join(root, "packages/contracts/src"),
-        path.join(directory, "packages/contracts/src"),
-        { recursive: true },
-      );
-      await cp(
-        path.join(root, "scripts/contracts.generated.json"),
-        path.join(directory, "scripts/contracts.generated.json"),
-      );
+      await copyContractInputs(directory);
       const sources = path.join(directory, "packages/contracts/src");
       // The contract sources the checker reads (scripts/contract-drift.mjs `inventory`): `.ts` files, contract directories included.
       for (const name of await readdir(sources, { recursive: true })) {
@@ -91,19 +91,16 @@ it(
       expect(changed.version).not.toBe(baseline.version);
       // What the checker compares: the written inventory is exactly the regenerated files.
       const written = path.join(directory, "scripts/contracts.generated.json");
-      expect(JSON.parse(await readFile(written, "utf8"))).toEqual({ files: changed.files });
+      expect(JSON.parse(await readFile(written, "utf8")).files).toEqual(changed.files);
     }),
   60_000,
 );
-// A scene contract that gains a field fails the specification check, naming the file, until the
-// specification's pinned table is regenerated.
-it("scene protocol specification check names a changed contract until regenerated", () =>
+// A scene contract that gains a field fails the check, naming the generated inventory, until it is
+// regenerated; regeneration refuses while the specification text is unchanged, naming it.
+it("scene protocol change needs its specification change and a regenerated inventory", () =>
   inTemporary("clockgrove-scene-spec-", async (directory) => {
-    for (const name of [SCENE_SPEC, ...PINNED_SOURCES]) {
-      await mkdir(path.dirname(path.join(directory, name)), { recursive: true });
-      await cp(path.join(root, name), path.join(directory, name));
-    }
-    await checkSceneSpec(directory);
+    await copyContractInputs(directory);
+    await checkContractDrift(directory);
     const changed = "packages/contracts/src/scene-connection.ts";
     const text = await readFile(path.join(directory, changed), "utf8");
     const field = "readonly lastAppliedRevision: bigint | null;";
@@ -112,47 +109,71 @@ it("scene protocol specification check names a changed contract until regenerate
       path.join(directory, changed),
       text.replace(field, `${field}\n  readonly addedField: string;`),
     );
-    await expect(checkSceneSpec(directory)).rejects.toThrow(`${changed} changed`);
-    await generateSceneSpec(directory);
-    await checkSceneSpec(directory);
-  }));
-// Two pull requests from one base regenerate the inventory for neighbouring contracts; a three-way
-// merge of the two inventories (one `git merge-file` spawn) is clean and equals the inventory of
-// both changes, so they land in either order with a new version each. Each file's digest is its
-// own, so the contracts around the two changed ones (the `c*.ts` files) stand for the whole set.
-it("inventories of different contract changes from one base merge cleanly into both", () =>
-  inTemporary("clockgrove-contract-merge-", async (directory) => {
-    const sources = path.join(directory, "packages/contracts/src");
-    await mkdir(sources, { recursive: true });
-    for (const name of await readdir(path.join(root, "packages/contracts/src")))
-      if (/^c.*\.ts$/u.test(name))
-        await cp(path.join(root, "packages/contracts/src", name), path.join(sources, name));
-    await mkdir(path.join(directory, "scripts"));
-    const inventoryFile = path.join(directory, "scripts/contracts.generated.json");
-    const snapshot = async (name) => {
-      const { version } = await generateContractInventory(directory);
-      await cp(inventoryFile, path.join(directory, name));
-      return version;
-    };
-    const change = (file, branch) =>
-      writeFile(path.join(sources, file), `export type Race${branch} = "${branch}";\n`, {
-        flag: "a",
-      });
-    const original = await Promise.all(
-      ["channels.ts", "cognition.ts"].map((file) => readFile(path.join(sources, file), "utf8")),
+    await expect(checkContractDrift(directory)).rejects.toThrow(
+      `regenerate ${INVENTORY} with node scripts/contract-drift.mjs . --generate (files.scene-connection.ts, sceneSpecification.sources.${changed}, successorVocabulary differ)`,
     );
-    const versions = new Set([await snapshot("base.json")]);
-    await change("channels.ts", "a");
-    versions.add(await snapshot("a.json"));
-    await writeFile(path.join(sources, "channels.ts"), original[0]);
-    await change("cognition.ts", "b");
-    versions.add(await snapshot("b.json"));
-    await change("channels.ts", "a");
-    versions.add(await snapshot("both.json"));
-    expect(versions.size).toBe(4);
-    const merged = run("git", ["merge-file", "-p", "a.json", "base.json", "b.json"], directory);
-    expect(merged.status, merged.stderr).toBe(0);
-    expect(merged.stdout).toBe(await readFile(path.join(directory, "both.json"), "utf8"));
+    await expect(generateContractInventory(directory)).rejects.toThrow(
+      `${changed} changed but ${SCENE_SPEC} did not; update ${SCENE_SPEC}`,
+    );
+    await writeFile(path.join(directory, SCENE_SPEC), "\nThe connection gains a field.\n", {
+      flag: "a",
+    });
+    await generateContractInventory(directory);
+    await checkContractDrift(directory);
+  }));
+// Two branches from one base each change a different scene contract (neighbours in every section
+// of the inventory) and the specification, and regenerate. Merging both, the only conflict is in
+// the `pendulum-generated` inventory; taking the default branch's side and regenerating, as
+// Pendulum does, leaves a tree the check accepts with both changes.
+it("branches changing different scene contracts merge once the inventory is regenerated", () =>
+  inTemporary("clockgrove-contract-merge-", async (directory) => {
+    await copyContractInputs(directory);
+    const attributes = (await readFile(path.join(root, ".gitattributes"), "utf8"))
+      .split("\n")
+      .filter((line) => line.endsWith(" pendulum-generated"));
+    expect(attributes).toContain(`${INVENTORY} pendulum-generated`);
+    await writeFile(path.join(directory, ".gitattributes"), `${attributes.join("\n")}\n`);
+    const git = (...args) => {
+      const result = run(
+        "git",
+        ["-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args],
+        directory,
+      );
+      return { ...result, stdout: result.stdout.trim() };
+    };
+    const commit = (message) => {
+      expect(git("add", "-A").status).toBe(0);
+      expect(git("commit", "-qm", message).status).toBe(0);
+    };
+    expect(git("init", "-qb", "main").status).toBe(0);
+    commit("base");
+    const spec = await readFile(path.join(directory, SCENE_SPEC), "utf8");
+    for (const [branch, contract, specification] of [
+      ["a", "scene-connection.ts", `<!-- a -->\n${spec}`],
+      ["b", "scene-interactions.ts", `${spec}\n<!-- b -->\n`],
+    ]) {
+      expect(git("checkout", "-qb", branch, "main").status).toBe(0);
+      const file = path.join(directory, "packages/contracts/src", contract);
+      await writeFile(file, `export type Race${branch} = "${branch}";\n`, { flag: "a" });
+      await writeFile(path.join(directory, SCENE_SPEC), specification);
+      await generateContractInventory(directory);
+      commit(branch);
+    }
+    expect(git("checkout", "-q", "main").status).toBe(0);
+    expect(git("merge", "-q", "a").status).toBe(0);
+    expect(git("merge", "-q", "--no-edit", "b").status).not.toBe(0);
+    expect(git("diff", "--name-only", "--diff-filter=U").stdout).toBe(INVENTORY);
+    expect(git("check-attr", "pendulum-generated", "--", INVENTORY).stdout).toBe(
+      `${INVENTORY}: pendulum-generated: set`,
+    );
+    expect(git("checkout", "--ours", "--", INVENTORY).status).toBe(0);
+    await expect(checkContractDrift(directory)).rejects.toThrow("contract drift: regenerate");
+    await generateContractInventory(directory);
+    await checkContractDrift(directory);
+    for (const branch of ["a", "b"])
+      expect(await readFile(path.join(directory, SCENE_SPEC), "utf8")).toContain(
+        `<!-- ${branch} -->`,
+      );
   }));
 it(
   "evidence binds receipts to the observed command and never promotes an unobserved outcome",
