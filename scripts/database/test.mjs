@@ -718,6 +718,7 @@ function runVitest(files, report) {
 await runVitest(
   [
     "apps/runtime/test/hyperdrive.postgres.test.ts",
+    "apps/runtime/test/token-secrecy.postgres.test.ts",
     "apps/runtime/test/activation-periods.postgres.test.ts",
     "apps/runtime/test/journal-isolation.postgres.test.ts",
     "apps/runtime/test/journal-range.postgres.test.ts",
