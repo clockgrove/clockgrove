@@ -519,7 +519,7 @@ export interface PackPresentationBinding {
 /** A world pack's versioned presentation metadata: its stable IDs bound to asset manifests. */
 export interface PackPresentation {
   readonly presentationVersion: 1;
-  readonly assetManifestVersion: 2;
+  readonly assetManifestVersion: 3;
   readonly pack: { readonly id: string; readonly version: string };
   /** `animationFamily` is each binding's default. */
   readonly bindings: readonly PackPresentationBinding[];
@@ -591,7 +591,7 @@ export function decodePackPresentation(value: unknown, path = "presentation"): P
   });
   return Object.freeze({
     presentationVersion: 1,
-    assetManifestVersion: 2,
+    assetManifestVersion: 3,
     pack: Object.freeze({
       id: string(pack.id, `${path}.pack.id`),
       version: string(pack.version, `${path}.pack.version`),

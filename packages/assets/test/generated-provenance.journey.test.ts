@@ -30,7 +30,7 @@ it("accepts larger painterly generated art and enforces provider output grants w
   };
   const input = {
     ...template,
-    assetManifestVersion: 2,
+    assetManifestVersion: 3,
     provenance,
     frames: { width: 300, height: 300, count: 1, durationMs: null },
     bounds: { x: 150, y: 150, width: 1, height: 1 },
@@ -151,6 +151,6 @@ it("accepts larger painterly generated art and enforces provider output grants w
     decodeAssetManifest({ ...input, provenance: { ...provenance, references: ["not-a-hash"] } }),
   ).toThrow("lowercase SHA-256 reference hash");
   expect(() => decodeAssetManifest({ ...input, assetManifestVersion: 1 })).toThrow(
-    "unsupported version; expected 2",
+    "unsupported version; expected 3",
   );
 });

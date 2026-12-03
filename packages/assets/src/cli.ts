@@ -19,7 +19,7 @@ import {
 import { assetDeployRefusals, decodeAssetManifest } from "@clockgrove/contracts/asset-manifest";
 import { ImageUtils } from "@gltf-transform/core";
 import { approverRefusal, readApprovers } from "./approval.js";
-import { atlasLocationProblems, buildAtlases, packAtlas, reviewedFiles } from "./atlas.js";
+import { buildAtlases, packAtlas, reviewedFiles } from "./atlas.js";
 import { type AudioManifestFile, reviewedAudio, validateAudio } from "./audio.js";
 import { loadKtx2Encoder } from "./ktx2.js";
 import { licenseReport } from "./license-report.js";
@@ -156,8 +156,7 @@ function* assetsCli(argv: readonly string[]): Generator<void, AssetsCliResult, v
       ),
     );
     if (problems.length > 0) return problems;
-    const palette = worldPaletteProblems(layout, profile);
-    return palette.length > 0 ? palette : atlasLocationProblems(layout);
+    return worldPaletteProblems(layout, profile);
   }
 
   function expectedReviewed(): Map<string, Uint8Array> {

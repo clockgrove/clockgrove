@@ -1,5 +1,9 @@
 import type { AssetStyleProfile, MaterialChannel } from "@clockgrove/contracts";
-import { type AssetManifest, MAX_ASSET_FRAME_EDGE } from "@clockgrove/contracts/asset-manifest";
+import {
+  ASSET_MANIFEST_VERSION,
+  type AssetManifest,
+  MAX_ASSET_FRAME_EDGE,
+} from "@clockgrove/contracts/asset-manifest";
 import { encodeKtx2Uastc } from "./ktx2.js";
 import { decodePng, encodePng } from "./png.js";
 import { sha256Hex } from "./validate.js";
@@ -89,57 +93,43 @@ export function frameRect(m: Pick<AssetManifest, "frames">, p: Placement, i: num
   };
 }
 
-/** Shelf packing of strip blocks in (atlasId, assetId, animationFamily) order; keyed by `assetId/animationFamily`. */
-export function packAtlas(manifests: readonly AssetManifest[]): Map<string, Placement> {
-  const sorted = [...manifests].sort(
-    (a, b) =>
-      compare(a.atlas.atlasId, b.atlas.atlasId) ||
-      compare(a.assetId, b.assetId) ||
-      compare(a.animationFamily, b.animationFamily),
-  );
+/** The one logical atlas every strip is packed into; overflow pages are `world-page-2`, ... */
+export const ATLAS_ID = "world";
+
+const byKey = (a: AssetManifest, b: AssetManifest): number =>
+  compare(a.assetId, b.assetId) || compare(a.animationFamily, b.animationFamily);
+
+/** Shelf packing of strip blocks in (assetId, animationFamily) order; keyed by `assetId/animationFamily`. */
+export function packAtlas(
+  manifests: readonly AssetManifest[],
+  logicalId: string = ATLAS_ID,
+): Map<string, Placement> {
+  const sorted = [...manifests].sort(byKey);
   const placements = new Map<string, Placement>();
-  const usedIds = new Set(sorted.map((m) => m.atlas.atlasId));
-  const widths = new Map<string, number>();
   const layouts = sorted.map(blocks);
-  sorted.forEach((m, n) =>
-    widths.set(
-      m.atlas.atlasId,
-      Math.max(
-        widths.get(m.atlas.atlasId) ?? ATLAS_WIDTH,
-        ...(layouts[n] as ReturnType<typeof blocks>).sizes.map(([width]) => width),
-      ),
-    ),
-  );
-  let groupId = "";
-  let atlasId = "";
+  const width = Math.max(ATLAS_WIDTH, ...layouts.flatMap((l) => l.sizes.map(([w]) => w)));
+  let atlasId = logicalId;
   let page = 1;
   let x = 0;
   let y = 0;
   let rowHeight = 0;
   const nextPage = (): void => {
-    do atlasId = `${groupId}-page-${++page}`;
-    while (usedIds.has(atlasId));
-    usedIds.add(atlasId);
+    atlasId = `${logicalId}-page-${++page}`;
     x = y = rowHeight = 0;
   };
   sorted.forEach((m, n) => {
     const { columns, sizes } = layouts[n] as ReturnType<typeof blocks>;
-    if (m.atlas.atlasId !== groupId) {
-      groupId = atlasId = m.atlas.atlasId;
-      page = 1;
-      x = y = rowHeight = 0;
-    }
-    const segments = sizes.map(([width, height], s): Segment => {
+    const segments = sizes.map(([w, height], s): Segment => {
       if (s > 0) nextPage();
       else {
-        if (x > 0 && x + width > (widths.get(groupId) as number)) {
+        if (x > 0 && x + w > width) {
           y += rowHeight;
           x = rowHeight = 0;
         }
         if (y + height > MAX_ASSET_FRAME_EDGE) nextPage();
       }
-      const segment = { atlasId, x, y, width, height };
-      x += width;
+      const segment = { atlasId, x, y, width: w, height };
+      x += w;
       rowHeight = Math.max(rowHeight, height);
       return segment;
     });
@@ -147,23 +137,6 @@ export function packAtlas(manifests: readonly AssetManifest[]): Map<string, Plac
     placements.set(assetKey(m), { ...first, columns, continued });
   });
   return placements;
-}
-
-/** Recorded `atlas.x/y` that differ from the computed placement. */
-export function atlasLocationProblems(
-  manifests: readonly AssetManifest[],
-  layout: readonly AssetManifest[] = manifests,
-): string[] {
-  const placements = packAtlas(layout);
-  return manifests.flatMap((m) => {
-    const p = placements.get(assetKey(m));
-    if (p === undefined) return [`${assetKey(m)}: atlas location: not part of the layout`];
-    return p.x === m.atlas.x && p.y === m.atlas.y
-      ? []
-      : [
-          `${assetKey(m)}: atlas location: recorded ${m.atlas.x},${m.atlas.y}, computed ${p.x},${p.y}`,
-        ];
-  });
 }
 
 export function canonicalJson(value: unknown): string {
@@ -182,28 +155,22 @@ export function canonicalJson(value: unknown): string {
 /** The reviewed output's page index: every page's basename, in build order. The local shell loads it. */
 export const ATLAS_INDEX = "atlases.json";
 export const atlasIndex = (atlases: readonly BuiltAtlas[]): string =>
-  canonicalJson({ assetManifestVersion: 2, atlases: atlases.map((a) => a.atlasId) });
+  canonicalJson({
+    assetManifestVersion: ASSET_MANIFEST_VERSION,
+    atlases: atlases.map((a) => a.atlasId),
+  });
 
 /**
- * Bounded atlas pages per logical atlasId. `layout` computes placements (default: the
+ * Bounded atlas pages of one logical atlas. `layout` computes placements (default: the
  * entries); pass every manifest so a pending asset keeps its place when only approved ones build.
  */
 function buildFlatAtlases(
   entries: readonly AssetEntry[],
   layout: readonly AssetManifest[] = entries.map((e) => e.manifest),
+  logicalId: string = ATLAS_ID,
 ): BuiltAtlas[] {
-  const problems = atlasLocationProblems(
-    entries.map((e) => e.manifest),
-    layout,
-  );
-  if (problems.length > 0) throw new Error(problems.join("\n"));
-  const placements = packAtlas(layout);
-  const sorted = [...entries].sort(
-    (a, b) =>
-      compare(a.manifest.atlas.atlasId, b.manifest.atlas.atlasId) ||
-      compare(a.manifest.assetId, b.manifest.assetId) ||
-      compare(a.manifest.animationFamily, b.manifest.animationFamily),
-  );
+  const placements = packAtlas(layout, logicalId);
+  const sorted = [...entries].sort((a, b) => byKey(a.manifest, b.manifest));
   const placed = sorted.map((e) => placements.get(assetKey(e.manifest)) as Placement);
   const pagesOf = (p: Placement): Segment[] => [p, ...p.continued];
   const strips = new Map<AssetEntry, ReturnType<typeof decodePng>>();
@@ -231,7 +198,7 @@ function buildFlatAtlases(
     const png = encodePng({ width, height, rgba });
     // A page lists the animations whose first frame it holds; a frame on a later page names it.
     const animations = canonicalJson({
-      assetManifestVersion: 2,
+      assetManifestVersion: ASSET_MANIFEST_VERSION,
       atlasId,
       image: { sha256: sha256Hex(png), width, height },
       animations: sorted.flatMap((e, n) => {
@@ -322,14 +289,10 @@ export function buildAtlases(
             width: m.bounds.width * density,
             height: m.bounds.height * density,
           },
-          atlas: { atlasId: `${m.atlas.atlasId}-${density}x-${channel}`, x: 0, y: 0 },
         };
       });
-      const placements = packAtlas(scaled);
-      const aligned = scaled.map((m) => {
-        const at = placements.get(assetKey(m)) as Placement;
-        return { ...m, atlas: { ...m.atlas, x: at.x, y: at.y } };
-      });
+      const channelId = `${ATLAS_ID}-${density}x-${channel}`;
+      const placements = packAtlas(scaled, channelId);
       const packed = materialEntries.flatMap((entry): AssetEntry[] => {
         const rendition = entry.manifest.material?.renditions.find((r) => r.density === density);
         const source = rendition?.channels[channel];
@@ -342,7 +305,7 @@ export function buildAtlases(
           throw new Error(
             `${assetKey(entry.manifest)}: MATERIAL_SOURCE_REQUIRED: ${density}x/${channel}`,
           );
-        const manifest = aligned.find(
+        const manifest = scaled.find(
           (m) => assetKey(m) === assetKey(entry.manifest),
         ) as AssetManifest;
         const image = decodePng(bytes);
@@ -354,7 +317,7 @@ export function buildAtlases(
           throw new Error(`${assetKey(manifest)}: MATERIAL_SOURCE_INVALID: ${density}x/${channel}`);
         return [{ manifest, bytes }];
       });
-      const pages = buildFlatAtlases(packed, aligned);
+      const pages = buildFlatAtlases(packed, scaled, channelId);
       // The KTX2 transfer function and the encoder's error metric follow the declared encoding:
       // linear when any packed asset declares this channel linear, otherwise sRGB, as the renderer
       // treats an undeclared albedo.
@@ -442,8 +405,8 @@ export function buildAtlases(
       }
     }
   }
-  return atlases.map((atlas, n) => {
-    const metadata = JSON.parse(atlas.animations) as {
+  return atlases.map((page, n) => {
+    const metadata = JSON.parse(page.animations) as {
       animations: { assetId: string; animationFamily: string; material?: unknown }[];
     };
     for (const animation of metadata.animations) {
@@ -451,7 +414,7 @@ export function buildAtlases(
       if (delivery !== undefined) animation.material = delivery;
     }
     return {
-      ...atlas,
+      ...page,
       animations: canonicalJson(metadata),
       ...(n === 0 ? { materialTextures: textures } : {}),
     };
@@ -501,9 +464,9 @@ export function reviewedFiles(
     bytes: new TextEncoder().encode(text),
     contentType: "application/json",
   });
-  const files = atlases.flatMap((atlas) => [
-    { name: `${atlas.atlasId}.png`, bytes: atlas.png, contentType: "image/png" },
-    json(`${atlas.atlasId}.animations.json`, atlas.animations),
+  const files = atlases.flatMap((page) => [
+    { name: `${page.atlasId}.png`, bytes: page.png, contentType: "image/png" },
+    json(`${page.atlasId}.animations.json`, page.animations),
   ]);
   files.push(...materialAtlasFiles(atlases));
   const materials = atlasMaterials(atlases);

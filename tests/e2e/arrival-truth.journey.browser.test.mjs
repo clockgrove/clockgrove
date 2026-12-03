@@ -64,12 +64,10 @@ it("shows provisioning, failed and ready arrival, and refuses a hash-mismatched 
         SELECT tenant_id,'${caseId}',request_hash,pack_id,pack_version,content_hash,'${status}',world_id,
         ${status === "failed" ? `'{"code":"journey_fault"}'::jsonb` : "NULL"}
         FROM clockgrove_birth.provisioning_cases WHERE ${where} ORDER BY updated_at DESC LIMIT 1`);
-    const atlas = await readFile(
-      path.join(root, "worlds/fixture/assets/reviewed/fixture-world.png"),
-    );
+    const atlas = await readFile(path.join(root, "worlds/fixture/assets/reviewed/world.png"));
     const manifest = JSON.parse(
       await readFile(
-        path.join(root, "worlds/fixture/assets/reviewed/fixture-world.animations.json"),
+        path.join(root, "worlds/fixture/assets/reviewed/world.animations.json"),
         "utf8",
       ),
     );
@@ -120,7 +118,7 @@ it("shows provisioning, failed and ready arrival, and refuses a hash-mismatched 
           await request.fulfill({ response, json: directory });
         });
         await page.route(
-          (url) => url.pathname === "/fixture-world.png",
+          (url) => url.pathname === "/world.png",
           (request) =>
             served++ < damagedCopies
               ? request.fulfill({ status: 200, contentType: "image/png", body: damaged })

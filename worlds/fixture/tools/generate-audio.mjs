@@ -92,7 +92,7 @@ for (const asset of assets) {
   const rel = (name) => `assets/source/${asset.id}/${name}`;
   const manifest = {
     kind: "audio",
-    assetManifestVersion: 2,
+    assetManifestVersion: 3,
     assetId: asset.id,
     source: {
       kind: "authored",

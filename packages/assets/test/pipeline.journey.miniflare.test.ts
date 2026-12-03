@@ -43,7 +43,7 @@ const unreviewed = decodeAssetManifest(
 );
 
 /** A 4x4-frame strip whose frame i paints a 2x3 block in the i-th of two colours. */
-function entry(assetId: string, count: number, x: number, atlasId = "test"): AssetEntry {
+function entry(assetId: string, count: number): AssetEntry {
   const palette = ["#202020", "#808080"];
   const rgba = new Uint8Array(4 * count * 4 * 4);
   for (let f = 0; f < count; f++)
@@ -62,7 +62,6 @@ function entry(assetId: string, count: number, x: number, atlasId = "test"): Ass
     bounds: { x: 1, y: 1, width: 2, height: 3 },
     palette: count > 1 ? palette : [palette[0]],
     contentHash: sha256Hex(bytes),
-    atlas: { atlasId, x, y: 0 },
   });
   return { manifest, bytes };
 }
@@ -76,11 +75,7 @@ const fixtureProfile = decodeAssetStyleProfile(
     ),
   ),
 );
-const entries = [
-  entry("critter-a", 2, 0),
-  entry("critter-b", 1, 8),
-  entry("critter-c", 1, 0, "other"),
-];
+const entries = [entry("critter-a", 2), entry("critter-b", 1), entry("critter-c", 1)];
 // Test-only approvers: this registry exists only in this test, so the repository's
 // approvers.json refuses both outside it.
 const approvers: ApproverRegistry = {
@@ -143,7 +138,7 @@ it("builds identical atlases in any order and uploads every page and its index o
   for (const { name, bytes } of reviewed)
     expect(await read(files[name])).toEqual(Buffer.from(bytes));
   const { atlases } = JSON.parse((await read(files["atlases.json"])).toString());
-  expect(atlases).toEqual(["other", "test"]);
+  expect(atlases).toEqual(["world"]);
   for (const page of atlases)
     expect(sha256Hex(await read(files[`${page}.png`]))).toBe(
       JSON.parse((await read(files[`${page}.animations.json`])).toString()).image.sha256,

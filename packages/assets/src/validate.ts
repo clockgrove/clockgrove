@@ -84,13 +84,14 @@ export function validateSource(
   if (profile.edge === "transparent-border" && paintedBorder)
     problems.push(`${id}: STYLE_EDGE: every frame needs a transparent border`);
   if (profile.colour.mode === "palette") {
+    const palette = manifest.palette ?? [];
     for (const colour of used) {
       if (!profile.colour.colours.includes(colour))
         problems.push(`${id}: STYLE_PALETTE: ${colour} is not in the world palette`);
-      if (!manifest.palette.includes(colour))
+      if (!palette.includes(colour))
         problems.push(`${id}: STYLE_PALETTE: palette: ${colour} is not listed`);
     }
-    for (const colour of manifest.palette)
+    for (const colour of palette)
       if (!used.has(colour))
         problems.push(`${id}: STYLE_PALETTE: palette: ${colour} is listed but unused`);
   }
@@ -118,7 +119,7 @@ export function worldPaletteProblems(
   profile: AssetStyleProfile,
 ): string[] {
   if (profile.colour.mode !== "palette" || profile.colour.strictness !== "exact") return [];
-  const used = new Set(manifests.flatMap((m) => m.palette));
+  const used = new Set(manifests.flatMap((m) => m.palette ?? []));
   return profile.colour.colours
     .filter((colour) => !used.has(colour))
     .map((colour) => `STYLE_PALETTE: world palette colour ${colour} is unused by every asset`);

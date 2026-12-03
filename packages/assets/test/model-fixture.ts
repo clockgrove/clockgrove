@@ -199,7 +199,7 @@ export async function createRiggedModelFixture(
   );
   const manifest = {
     kind: "model",
-    assetManifestVersion: 2,
+    assetManifestVersion: 3,
     assetId: "model-fixture",
     source: {
       kind: options.generated ? "generated" : "authored",
