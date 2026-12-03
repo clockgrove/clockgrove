@@ -882,7 +882,7 @@ would call for the existing seams:
 **Harness facts.** One workerd process runs every Durable Object, the Worker and the Workflows, so
 worlds waking together share one isolate's CPU, and PostgreSQL runs on the same host. Requests
 authenticate through readers that each open their own PostgreSQL connection
-([Better Auth reference composition](development.md#better-auth-reference-composition)), so a burst
+([Trusted issuers](development.md#trusted-issuers)), so a burst
 needs a connection per in-flight request: in a trial run with the harness's default 16 loopback
 connections, 28 of 32 commands at 16 clients were refused `authentication_refused` before reaching
 the mailbox. The fixture therefore allows 384 loopback connections (four per client at 96) and

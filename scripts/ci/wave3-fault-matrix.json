@@ -99,10 +99,10 @@
     },
     {
       "row": "Hyperdrive connection refusal, interruption, latency, and pool reuse",
-      "case": "refusal and interruption at the authentication verifier",
+      "case": "refusal and interruption at the identity-link reader",
       "disposition": "tested",
       "file": "apps/runtime/test/hyperdrive.postgres.test.ts",
-      "test": "composes fresh stored-session authentication and durable authority over isolated PostgreSQL",
+      "test": "composes trusted-issuer authentication and durable authority over isolated PostgreSQL",
       "command": "test:db"
     },
     {
