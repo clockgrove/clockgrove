@@ -245,7 +245,10 @@ describe("journal-backed native timeline clock", () => {
         });
         expect(
           await owner.submit(control("expired-session-clock", "ResumeWorld"), {}, expired),
-        ).toEqual({ status: 401, body: { error: "authentication_refused" } });
+        ).toEqual({
+          status: 401,
+          body: { error: "authentication_refused", reason: "token-expired" },
+        });
         const advanced = await owner.request("/advance-clock", scope, "");
         expect(advanced.status).toBe(200);
         const after = await inspect();
