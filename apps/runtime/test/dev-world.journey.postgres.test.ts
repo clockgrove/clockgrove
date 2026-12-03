@@ -315,9 +315,11 @@ it("starts the same world for the same --seed and advances it the same way", asy
         });
         const statuses: string[] = [];
         const revisions: bigint[] = [];
+        // The ready line's token lasts as long as the world, so the provider returns it each time.
+        const credential = async () => ready.player.credential as string;
         const scene = new SceneProjectionClient(
           ready.scope,
-          () => sceneSocket(ready.scope, ready.player.credential, ready.origin),
+          () => sceneSocket(ready.scope, credential, ready.origin),
           (status, living) => {
             statuses.push(status);
             if (status === "ready" && living !== undefined) revisions.push(BigInt(living.revision));
