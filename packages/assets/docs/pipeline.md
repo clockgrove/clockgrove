@@ -40,7 +40,7 @@ Manifest and presentation shapes are owned by the
 - `contentHash` equals the SHA-256 of the source bytes.
 - The PNG is 8-bit RGBA ("transparency") of `frames.width * frames.count` by `frames.height`
   ("dimensions").
-- Manifest version 2 admits frame edges up to the 2048 px WebGL envelope.
+- Manifest version 3 admits frame edges up to the 2048 px WebGL envelope.
 - A declared `reference/asset-style.json` supplies alpha, colour, edge and per-role frame limits.
   Missing and malformed profiles are refused with `STYLE_PROFILE_REQUIRED` and `STYLE_PROFILE_INVALID`.
 - Binary alpha permits only 0 and 255; soft alpha accepts all byte values. Bounds use 255 for
@@ -117,7 +117,7 @@ requires `worlds/fixture/assets/reviewed` to equal a fresh build of exactly the 
 with every file under `worlds/` among its inputs (`turbo.json`), so an asset-only change re-runs the
 gate on a warm local cache instead of replaying an earlier pass.
 
-Generated assets use manifest version 2's complete provenance: `model`, `provider`, `route`,
+Generated assets use manifest version 3's complete provenance: `model`, `provider`, `route`,
 `providerTermsVersion`, prompt or serialized parameters, reference hashes and `outputGrant`.
 The provider grant uses the tool-neutral fields `license`, `plan`, `commercial`, `relabel` and,
 when required, `attribution`; see the
@@ -211,7 +211,7 @@ rule and 256 px frame limits for every role. Other profiles can declare soft alp
 bounds threshold, unrestricted colour, palette subsets, transparent borders and larger
 frames within the platform envelope.
 
-The validator and fixture CLI enforce the declared profile. Manifest version 2 allows larger
+The validator and fixture CLI enforce the declared profile. Manifest version 3 allows larger
 frames within the platform envelope, while the declared role limits and atlas strip budget
 still apply. A soft-alpha, unrestricted-colour profile continues to accept binary-alpha
 placeholders alongside painterly assets. Bounded multi-atlas packing supports larger strips and
