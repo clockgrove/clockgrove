@@ -175,8 +175,12 @@ function converge(previous: ConvergenceState, action: ProjectionAction): Project
       snapshotRequired = true;
     } else if (message.lane === "projection") {
       const audienceHash = message.payload.audienceHash;
-      if (state.audienceHash !== null && state.audienceHash !== audienceHash) {
+      // Nothing from another audience survives. A snapshot is the new audience's whole projection
+      // and replaces it directly; a patch cannot, so it asks for one.
+      const newAudience = state.audienceHash !== null && state.audienceHash !== audienceHash;
+      if (newAudience)
         state = { ...initialConvergence(state.scope), intent: previous.intent + 1, audienceHash };
+      if (newAudience && message.type === "patch") {
         snapshotRequired = true;
       } else if (message.type === "snapshot") {
         if (

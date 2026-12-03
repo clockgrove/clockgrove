@@ -1,5 +1,5 @@
 {
-  "source": "Frames recorded from the native runtime on the fixture pack (packages/client/test/fixtures/scene-messages.json), verbatim, except: patch-100-114 is patch-25-39 renumbered, snapshot-0-protocol-2 is snapshot-0 with protocolVersion 2, and disconnect-unauthorized is the runtime's control frame.",
+  "source": "Frames recorded from the native runtime on the fixture pack (packages/client/test/fixtures/scene-messages.json), verbatim, except: patch-100-114 is patch-25-39 renumbered, snapshot-0-protocol-2 is snapshot-0 with protocolVersion 2, disconnect-unauthorized is the runtime's control frame, snapshot-0-audience-b and patch-25-39-audience-b are snapshot-0 and patch-25-39 with another audienceHash and messageId, snapshot-0-empty-lists is snapshot-0 with empty routes, movements and activities and another messageId, and the cue-* frames are transient cues written for the suite, since no runtime source emits cues yet.",
   "origin": "http://conformance.test",
   "credential": "observer",
   "frames": {
@@ -9,7 +9,13 @@
     "patch-25-39": "{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"protocolVersion\":1,\"messageId\":\"be3332c2-34f0-4143-85b1-f91e0a4e00e5\",\"sentAt\":\"2026-12-03T03:43:45.380Z\",\"projectionRevision\":\"39\",\"lane\":\"projection\",\"type\":\"patch\",\"payload\":{\"fromRevision\":\"25\",\"toRevision\":\"39\",\"operations\":[{\"op\":\"upsert_frame\",\"frame\":{\"frameId\":\"frame-hall\",\"version\":1,\"dimensions\":2,\"unit\":{\"name\":\"meter\",\"fractionalDigits\":3},\"axes\":{\"axes\":[{\"name\":\"x\",\"positiveDirection\":\"east\"},{\"name\":\"y\",\"positiveDirection\":\"north\"}]},\"origin\":[\"0\",\"0\"],\"gravity\":{\"kind\":\"constant-vector\",\"vector\":[\"0\",\"0\"]}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.cistern\",\"archetypeId\":\"beacon.cistern-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"200\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.cistern\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.lamp\",\"archetypeId\":\"beacon.lamp-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"300\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.lamp\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.larder\",\"archetypeId\":\"beacon.larder-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"100\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.larder\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.master\",\"archetypeId\":\"beacon.keeper-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"100\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.master\"}}},{\"op\":\"upsert_space\",\"space\":{\"spaceId\":\"beacon.hall\",\"label\":\"beacon.hall\"}},{\"op\":\"upsert_space\",\"space\":{\"spaceId\":\"hall\",\"label\":\"hall\",\"parentSpaceId\":\"beacon.hall\"}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.cistern\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.lamp\",\"mode\":\"inspectable\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.larder\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.master\",\"mode\":\"cognitive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"why\",\"availability\":\"enabled\"},{\"kind\":\"talk\",\"availability\":\"disabled\",\"reason\":\"conversation_not_permitted\"}]}},{\"op\":\"set_clock\",\"simulationTime\":\"340000\"},{\"op\":\"set_weather\",\"weather\":{\"rainIntensity\":0}},{\"op\":\"set_pack\",\"pack\":{\"id\":\"clockgrove.test-world\",\"version\":\"1.2.0\"}},{\"op\":\"set_movements\",\"movements\":[{\"objectId\":\"beacon.master\",\"status\":\"active\",\"startedAt\":\"340000\"}]},{\"op\":\"set_feed_cursor\",\"feedCursor\":\"42\"},{\"op\":\"set_compatibility\",\"compatibility\":{\"projectionVersion\":2,\"assetManifestVersion\":3,\"clientVersion\":1}}],\"sourceEventIds\":[\"recorded-second:event:0\",\"recorded-second:event:1\",\"recorded-second:event:2\",\"recorded-second:event:3\",\"recorded-second:event:4\",\"recorded-second:event:5\",\"recorded-second:event:6\",\"recorded-second:event:7\",\"recorded-second:event:8\",\"recorded-second:event:9\",\"recorded-second:event:10\",\"recorded-second:event:11\",\"recorded-second:event:12\",\"recorded-second:event:13\"],\"audienceHash\":\"da4f20b5bf75b592f61dc3edcc747361c5c1449bba38112583b4b069b8ce4199\"}}",
     "patch-100-114": "{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"protocolVersion\":1,\"messageId\":\"be3332c2-34f0-4143-85b1-f91e0a4e00e5\",\"sentAt\":\"2026-12-03T03:43:45.380Z\",\"projectionRevision\":\"114\",\"lane\":\"projection\",\"type\":\"patch\",\"payload\":{\"fromRevision\":\"100\",\"toRevision\":\"114\",\"operations\":[{\"op\":\"upsert_frame\",\"frame\":{\"frameId\":\"frame-hall\",\"version\":1,\"dimensions\":2,\"unit\":{\"name\":\"meter\",\"fractionalDigits\":3},\"axes\":{\"axes\":[{\"name\":\"x\",\"positiveDirection\":\"east\"},{\"name\":\"y\",\"positiveDirection\":\"north\"}]},\"origin\":[\"0\",\"0\"],\"gravity\":{\"kind\":\"constant-vector\",\"vector\":[\"0\",\"0\"]}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.cistern\",\"archetypeId\":\"beacon.cistern-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"200\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.cistern\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.lamp\",\"archetypeId\":\"beacon.lamp-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"300\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.lamp\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.larder\",\"archetypeId\":\"beacon.larder-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"100\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.larder\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.master\",\"archetypeId\":\"beacon.keeper-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"100\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.master\"}}},{\"op\":\"upsert_space\",\"space\":{\"spaceId\":\"beacon.hall\",\"label\":\"beacon.hall\"}},{\"op\":\"upsert_space\",\"space\":{\"spaceId\":\"hall\",\"label\":\"hall\",\"parentSpaceId\":\"beacon.hall\"}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.cistern\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.lamp\",\"mode\":\"inspectable\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.larder\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.master\",\"mode\":\"cognitive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"why\",\"availability\":\"enabled\"},{\"kind\":\"talk\",\"availability\":\"disabled\",\"reason\":\"conversation_not_permitted\"}]}},{\"op\":\"set_clock\",\"simulationTime\":\"340000\"},{\"op\":\"set_weather\",\"weather\":{\"rainIntensity\":0}},{\"op\":\"set_pack\",\"pack\":{\"id\":\"clockgrove.test-world\",\"version\":\"1.2.0\"}},{\"op\":\"set_movements\",\"movements\":[{\"objectId\":\"beacon.master\",\"status\":\"active\",\"startedAt\":\"340000\"}]},{\"op\":\"set_feed_cursor\",\"feedCursor\":\"42\"},{\"op\":\"set_compatibility\",\"compatibility\":{\"projectionVersion\":2,\"assetManifestVersion\":3,\"clientVersion\":1}}],\"sourceEventIds\":[\"recorded-second:event:0\",\"recorded-second:event:1\",\"recorded-second:event:2\",\"recorded-second:event:3\",\"recorded-second:event:4\",\"recorded-second:event:5\",\"recorded-second:event:6\",\"recorded-second:event:7\",\"recorded-second:event:8\",\"recorded-second:event:9\",\"recorded-second:event:10\",\"recorded-second:event:11\",\"recorded-second:event:12\",\"recorded-second:event:13\"],\"audienceHash\":\"da4f20b5bf75b592f61dc3edcc747361c5c1449bba38112583b4b069b8ce4199\"}}",
     "snapshot-0-protocol-2": "{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"protocolVersion\":2,\"messageId\":\"49f5e420-b15d-4d04-9ffe-934b34210429\",\"sentAt\":\"2026-12-03T03:43:44.875Z\",\"projectionRevision\":\"0\",\"lane\":\"projection\",\"type\":\"snapshot\",\"payload\":{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"privacyClass\":\"public_scene\",\"compatibility\":{\"projectionVersion\":2,\"assetManifestVersion\":3,\"clientVersion\":1},\"revision\":\"0\",\"simulationTime\":\"100000\",\"weather\":{\"rainIntensity\":0},\"hierarchy\":[{\"spaceId\":\"beacon.hall\",\"label\":\"beacon.hall\"},{\"spaceId\":\"hall\",\"label\":\"hall\",\"parentSpaceId\":\"beacon.hall\"}],\"frames\":[{\"frameId\":\"frame-hall\",\"version\":1,\"dimensions\":2,\"unit\":{\"name\":\"meter\",\"fractionalDigits\":3},\"axes\":{\"axes\":[{\"name\":\"x\",\"positiveDirection\":\"east\"},{\"name\":\"y\",\"positiveDirection\":\"north\"}]},\"origin\":[\"0\",\"0\"],\"gravity\":{\"kind\":\"constant-vector\",\"vector\":[\"0\",\"0\"]}}],\"entities\":[{\"objectId\":\"beacon.cistern\",\"archetypeId\":\"beacon.cistern-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"200\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.cistern\"}},{\"objectId\":\"beacon.lamp\",\"archetypeId\":\"beacon.lamp-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"300\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.lamp\"}},{\"objectId\":\"beacon.larder\",\"archetypeId\":\"beacon.larder-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"100\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.larder\"}},{\"objectId\":\"beacon.master\",\"archetypeId\":\"beacon.keeper-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"10\",\"20\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.master\"}}],\"interactions\":[{\"entityId\":\"beacon.cistern\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]},{\"entityId\":\"beacon.lamp\",\"mode\":\"inspectable\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"}]},{\"entityId\":\"beacon.larder\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]},{\"entityId\":\"beacon.master\",\"mode\":\"cognitive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"why\",\"availability\":\"enabled\"},{\"kind\":\"talk\",\"availability\":\"disabled\",\"reason\":\"conversation_not_permitted\"}]}],\"feedCursor\":\"3\",\"audienceHash\":\"da4f20b5bf75b592f61dc3edcc747361c5c1449bba38112583b4b069b8ce4199\",\"pack\":{\"id\":\"clockgrove.test-world\",\"version\":\"1.2.0\"}}}",
-    "disconnect-unauthorized": "{\"protocolVersion\":1,\"type\":\"disconnect\",\"reason\":\"unauthorized\"}"
+    "disconnect-unauthorized": "{\"protocolVersion\":1,\"type\":\"disconnect\",\"reason\":\"unauthorized\"}",
+    "snapshot-0-audience-b": "{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"protocolVersion\":1,\"messageId\":\"0b6f3a52-6d1e-4c38-9f2a-5d7e8c1a2b01\",\"sentAt\":\"2026-12-03T03:43:44.875Z\",\"projectionRevision\":\"0\",\"lane\":\"projection\",\"type\":\"snapshot\",\"payload\":{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"privacyClass\":\"public_scene\",\"compatibility\":{\"projectionVersion\":2,\"assetManifestVersion\":3,\"clientVersion\":1},\"revision\":\"0\",\"simulationTime\":\"100000\",\"weather\":{\"rainIntensity\":0},\"hierarchy\":[{\"spaceId\":\"beacon.hall\",\"label\":\"beacon.hall\"},{\"spaceId\":\"hall\",\"label\":\"hall\",\"parentSpaceId\":\"beacon.hall\"}],\"frames\":[{\"frameId\":\"frame-hall\",\"version\":1,\"dimensions\":2,\"unit\":{\"name\":\"meter\",\"fractionalDigits\":3},\"axes\":{\"axes\":[{\"name\":\"x\",\"positiveDirection\":\"east\"},{\"name\":\"y\",\"positiveDirection\":\"north\"}]},\"origin\":[\"0\",\"0\"],\"gravity\":{\"kind\":\"constant-vector\",\"vector\":[\"0\",\"0\"]}}],\"entities\":[{\"objectId\":\"beacon.cistern\",\"archetypeId\":\"beacon.cistern-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"200\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.cistern\"}},{\"objectId\":\"beacon.lamp\",\"archetypeId\":\"beacon.lamp-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"300\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.lamp\"}},{\"objectId\":\"beacon.larder\",\"archetypeId\":\"beacon.larder-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"100\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.larder\"}},{\"objectId\":\"beacon.master\",\"archetypeId\":\"beacon.keeper-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"10\",\"20\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.master\"}}],\"interactions\":[{\"entityId\":\"beacon.cistern\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]},{\"entityId\":\"beacon.lamp\",\"mode\":\"inspectable\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"}]},{\"entityId\":\"beacon.larder\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]},{\"entityId\":\"beacon.master\",\"mode\":\"cognitive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"why\",\"availability\":\"enabled\"},{\"kind\":\"talk\",\"availability\":\"disabled\",\"reason\":\"conversation_not_permitted\"}]}],\"feedCursor\":\"3\",\"audienceHash\":\"conformance-audience-b\",\"pack\":{\"id\":\"clockgrove.test-world\",\"version\":\"1.2.0\"}}}",
+    "patch-25-39-audience-b": "{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"protocolVersion\":1,\"messageId\":\"0b6f3a52-6d1e-4c38-9f2a-5d7e8c1a2b02\",\"sentAt\":\"2026-12-03T03:43:45.380Z\",\"projectionRevision\":\"39\",\"lane\":\"projection\",\"type\":\"patch\",\"payload\":{\"fromRevision\":\"25\",\"toRevision\":\"39\",\"operations\":[{\"op\":\"upsert_frame\",\"frame\":{\"frameId\":\"frame-hall\",\"version\":1,\"dimensions\":2,\"unit\":{\"name\":\"meter\",\"fractionalDigits\":3},\"axes\":{\"axes\":[{\"name\":\"x\",\"positiveDirection\":\"east\"},{\"name\":\"y\",\"positiveDirection\":\"north\"}]},\"origin\":[\"0\",\"0\"],\"gravity\":{\"kind\":\"constant-vector\",\"vector\":[\"0\",\"0\"]}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.cistern\",\"archetypeId\":\"beacon.cistern-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"200\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.cistern\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.lamp\",\"archetypeId\":\"beacon.lamp-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"300\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.lamp\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.larder\",\"archetypeId\":\"beacon.larder-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"100\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.larder\"}}},{\"op\":\"upsert_entity\",\"entity\":{\"objectId\":\"beacon.master\",\"archetypeId\":\"beacon.keeper-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"100\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.master\"}}},{\"op\":\"upsert_space\",\"space\":{\"spaceId\":\"beacon.hall\",\"label\":\"beacon.hall\"}},{\"op\":\"upsert_space\",\"space\":{\"spaceId\":\"hall\",\"label\":\"hall\",\"parentSpaceId\":\"beacon.hall\"}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.cistern\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.lamp\",\"mode\":\"inspectable\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.larder\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]}},{\"op\":\"upsert_interaction\",\"interaction\":{\"entityId\":\"beacon.master\",\"mode\":\"cognitive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"why\",\"availability\":\"enabled\"},{\"kind\":\"talk\",\"availability\":\"disabled\",\"reason\":\"conversation_not_permitted\"}]}},{\"op\":\"set_clock\",\"simulationTime\":\"340000\"},{\"op\":\"set_weather\",\"weather\":{\"rainIntensity\":0}},{\"op\":\"set_pack\",\"pack\":{\"id\":\"clockgrove.test-world\",\"version\":\"1.2.0\"}},{\"op\":\"set_movements\",\"movements\":[{\"objectId\":\"beacon.master\",\"status\":\"active\",\"startedAt\":\"340000\"}]},{\"op\":\"set_feed_cursor\",\"feedCursor\":\"42\"},{\"op\":\"set_compatibility\",\"compatibility\":{\"projectionVersion\":2,\"assetManifestVersion\":3,\"clientVersion\":1}}],\"sourceEventIds\":[\"recorded-second:event:0\",\"recorded-second:event:1\",\"recorded-second:event:2\",\"recorded-second:event:3\",\"recorded-second:event:4\",\"recorded-second:event:5\",\"recorded-second:event:6\",\"recorded-second:event:7\",\"recorded-second:event:8\",\"recorded-second:event:9\",\"recorded-second:event:10\",\"recorded-second:event:11\",\"recorded-second:event:12\",\"recorded-second:event:13\"],\"audienceHash\":\"conformance-audience-b\"}}",
+    "snapshot-0-empty-lists": "{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"protocolVersion\":1,\"messageId\":\"0b6f3a52-6d1e-4c38-9f2a-5d7e8c1a2b03\",\"sentAt\":\"2026-12-03T03:43:44.875Z\",\"projectionRevision\":\"0\",\"lane\":\"projection\",\"type\":\"snapshot\",\"payload\":{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"privacyClass\":\"public_scene\",\"compatibility\":{\"projectionVersion\":2,\"assetManifestVersion\":3,\"clientVersion\":1},\"revision\":\"0\",\"simulationTime\":\"100000\",\"weather\":{\"rainIntensity\":0},\"hierarchy\":[{\"spaceId\":\"beacon.hall\",\"label\":\"beacon.hall\"},{\"spaceId\":\"hall\",\"label\":\"hall\",\"parentSpaceId\":\"beacon.hall\"}],\"frames\":[{\"frameId\":\"frame-hall\",\"version\":1,\"dimensions\":2,\"unit\":{\"name\":\"meter\",\"fractionalDigits\":3},\"axes\":{\"axes\":[{\"name\":\"x\",\"positiveDirection\":\"east\"},{\"name\":\"y\",\"positiveDirection\":\"north\"}]},\"origin\":[\"0\",\"0\"],\"gravity\":{\"kind\":\"constant-vector\",\"vector\":[\"0\",\"0\"]}}],\"entities\":[{\"objectId\":\"beacon.cistern\",\"archetypeId\":\"beacon.cistern-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"200\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.cistern\"}},{\"objectId\":\"beacon.lamp\",\"archetypeId\":\"beacon.lamp-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"300\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.lamp\"}},{\"objectId\":\"beacon.larder\",\"archetypeId\":\"beacon.larder-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"100\",\"100\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.larder\"}},{\"objectId\":\"beacon.master\",\"archetypeId\":\"beacon.keeper-kind@1\",\"pose\":{\"frameId\":\"frame-hall\",\"frameVersion\":1,\"coordinates\":[\"10\",\"20\"]},\"presentation\":{\"kind\":\"placeholder\",\"label\":\"beacon.master\"}}],\"interactions\":[{\"entityId\":\"beacon.cistern\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]},{\"entityId\":\"beacon.lamp\",\"mode\":\"inspectable\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"}]},{\"entityId\":\"beacon.larder\",\"mode\":\"reactive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"influence\",\"availability\":\"enabled\"}]},{\"entityId\":\"beacon.master\",\"mode\":\"cognitive\",\"actions\":[{\"kind\":\"inspect\",\"availability\":\"enabled\"},{\"kind\":\"history\",\"availability\":\"enabled\"},{\"kind\":\"why\",\"availability\":\"enabled\"},{\"kind\":\"talk\",\"availability\":\"disabled\",\"reason\":\"conversation_not_permitted\"}]}],\"feedCursor\":\"3\",\"audienceHash\":\"da4f20b5bf75b592f61dc3edcc747361c5c1449bba38112583b4b069b8ce4199\",\"pack\":{\"id\":\"clockgrove.test-world\",\"version\":\"1.2.0\"},\"routes\":[],\"movements\":[],\"activities\":[]}}",
+    "cue-lamp-flicker": "{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"protocolVersion\":1,\"messageId\":\"0b6f3a52-6d1e-4c38-9f2a-5d7e8c1a2b04\",\"sentAt\":\"2026-12-03T03:43:46.000Z\",\"lane\":\"transient\",\"type\":\"cue\",\"payload\":{\"kind\":\"emote\",\"objectId\":\"beacon.lamp\",\"reference\":\"flicker\",\"expiresAt\":\"2026-12-03T03:43:48.000Z\",\"dedupeKey\":\"lamp-flicker\"}}",
+    "cue-lamp-flicker-repeat": "{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"protocolVersion\":1,\"messageId\":\"0b6f3a52-6d1e-4c38-9f2a-5d7e8c1a2b05\",\"sentAt\":\"2026-12-03T03:43:47.000Z\",\"lane\":\"transient\",\"type\":\"cue\",\"payload\":{\"kind\":\"emote\",\"objectId\":\"beacon.lamp\",\"reference\":\"flicker\",\"expiresAt\":\"2026-12-03T03:43:49.000Z\",\"dedupeKey\":\"lamp-flicker\"}}",
+    "cue-cistern-splash": "{\"tenantId\":\"tenantid_ef523c7b1b6c76e7\",\"worldId\":\"worldid_cfbf5baf6ec5dba3\",\"timelineId\":\"timelineid_fc67e3c3c701016c\",\"spaceId\":\"beacon.hall\",\"protocolVersion\":1,\"messageId\":\"0b6f3a52-6d1e-4c38-9f2a-5d7e8c1a2b06\",\"sentAt\":\"2026-12-03T03:43:46.500Z\",\"lane\":\"transient\",\"type\":\"cue\",\"payload\":{\"kind\":\"splash\",\"objectId\":\"beacon.cistern\",\"reference\":\"splash\",\"expiresAt\":\"2026-12-03T03:43:47.500Z\",\"dedupeKey\":\"cistern-splash\"}}"
   },
   "scenarios": [
     {
@@ -226,7 +232,7 @@
     },
     {
       "name": "gap-wait-then-backfill-resume",
-      "claim": "A gap the buffer holds waits one first-reconnect interval (1 s) for its predecessor, then asks for a backfill by resuming from the committed revision on the same socket (SCENE_RECOVERY.gapTimeoutMs).",
+      "claim": "A gap the buffer holds waits one first-reconnect interval (1 s) for its predecessor, then asks for a backfill by resuming from the committed revision on the same socket (SCENE_RECOVERY.gapTimeoutMs). After every projection message, stale re-deliveries included, the client checks the committed revision against the last four delivered revisions of this connection version: so it acknowledges 39 once 25-39 is delivered again, and never 25 (scene protocol: Client controls, ack).",
       "scope": {
         "tenantId": "tenantid_ef523c7b1b6c76e7",
         "worldId": "worldid_cfbf5baf6ec5dba3",
@@ -622,6 +628,559 @@
       ]
     },
     {
+      "name": "socket-refused-is-final",
+      "claim": "A socket the platform refuses to create (the connection cannot start) is final: the scene reports unavailable and the client never reconnects (scene protocol: Connecting).",
+      "steps": [
+        {
+          "refuse": {}
+        },
+        {
+          "connect": {}
+        },
+        {
+          "expectSockets": 0
+        },
+        {
+          "expectState": {
+            "status": "unavailable",
+            "revision": null
+          }
+        },
+        {
+          "advance": 60000
+        },
+        {
+          "expectSockets": 0
+        },
+        {
+          "expectSent": []
+        }
+      ],
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      }
+    },
+    {
+      "name": "loss-before-open-reconnects",
+      "claim": "A socket that reports an error or closes before it opens is a loss, not final: the client reports recovering and reconnects on the SCENE_RECONNECT schedule (750 ms, then 1500 ms at the jitter midpoint), resuming with no applied revision once a socket opens (scene protocol: Connecting).",
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "expectSockets": 1
+        },
+        {
+          "error": {}
+        },
+        {
+          "expectState": {
+            "status": "recovering",
+            "revision": null
+          }
+        },
+        {
+          "advance": 1000
+        },
+        {
+          "expectSockets": 2
+        },
+        {
+          "close": {}
+        },
+        {
+          "expectState": {
+            "status": "recovering",
+            "revision": null
+          }
+        },
+        {
+          "advance": 1499
+        },
+        {
+          "expectSockets": 2
+        },
+        {
+          "advance": 1
+        },
+        {
+          "expectSockets": 3
+        },
+        {
+          "open": {}
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": null,
+              "assetManifestVersion": 3
+            }
+          ]
+        },
+        {
+          "deliver": "recovery-snapshot-required"
+        },
+        {
+          "deliver": "snapshot-0"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "0",
+              "connectionVersion": 1
+            }
+          ]
+        }
+      ],
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      }
+    },
+    {
+      "name": "open-timeout-reconnects",
+      "claim": "A socket that has not opened 30000 ms after it was created is a loss: the client reports recovering, abandons it and reconnects on the SCENE_RECONNECT schedule (scene protocol: SCENE_OPEN_TIMEOUT_MS).",
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "advance": 29999
+        },
+        {
+          "expectSockets": 1
+        },
+        {
+          "expectState": {
+            "status": "connecting",
+            "revision": null
+          }
+        },
+        {
+          "advance": 1
+        },
+        {
+          "expectState": {
+            "status": "recovering",
+            "revision": null
+          }
+        },
+        {
+          "advance": 1000
+        },
+        {
+          "expectSockets": 2
+        },
+        {
+          "open": {}
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": null,
+              "assetManifestVersion": 3
+            }
+          ]
+        },
+        {
+          "advance": 30000
+        },
+        {
+          "expectSockets": 2
+        }
+      ],
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      }
+    },
+    {
+      "name": "new-audience-snapshot-replaces-the-scene",
+      "claim": "A snapshot whose audienceHash differs from the committed one replaces the scene directly, whatever its revision, and is acknowledged; it does not request another snapshot (scene protocol: Ordering and convergence, step 2).",
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "open": {}
+        },
+        {
+          "deliver": "recovery-snapshot-required"
+        },
+        {
+          "deliver": "snapshot-0"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": null,
+              "assetManifestVersion": 3
+            },
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "0",
+              "connectionVersion": 1
+            }
+          ]
+        },
+        {
+          "deliver": "patch-0-25"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "25",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "25",
+              "connectionVersion": 1
+            }
+          ]
+        },
+        {
+          "deliver": "snapshot-0-audience-b"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "0",
+              "connectionVersion": 1
+            }
+          ]
+        },
+        {
+          "deliver": "patch-25-39"
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": null,
+              "assetManifestVersion": 3
+            }
+          ]
+        },
+        {
+          "expectState": {
+            "status": "recovering",
+            "revision": null
+          }
+        }
+      ],
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      }
+    },
+    {
+      "name": "new-audience-patch-requests-a-snapshot",
+      "claim": "A patch whose audienceHash differs from the committed one discards the scene and requests a snapshot by resuming with no applied revision; the new audience's snapshot then makes it ready (scene protocol: Ordering and convergence, step 2).",
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "open": {}
+        },
+        {
+          "deliver": "recovery-snapshot-required"
+        },
+        {
+          "deliver": "snapshot-0"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": null,
+              "assetManifestVersion": 3
+            },
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "0",
+              "connectionVersion": 1
+            }
+          ]
+        },
+        {
+          "deliver": "patch-0-25"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "25",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "25",
+              "connectionVersion": 1
+            }
+          ]
+        },
+        {
+          "deliver": "patch-25-39-audience-b"
+        },
+        {
+          "expectState": {
+            "status": "recovering",
+            "revision": null
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": null,
+              "assetManifestVersion": 3
+            }
+          ]
+        },
+        {
+          "deliver": "snapshot-0-audience-b"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "0",
+              "connectionVersion": 2
+            }
+          ]
+        }
+      ],
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      }
+    },
+    {
+      "name": "empty-lists-are-accepted-as-absent",
+      "claim": "A snapshot carrying routes, movements and activities as empty arrays is accepted as if they were absent: it makes the scene ready and is acknowledged, and later patches apply to it (scene protocol: Routes, Movements, Activities).",
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "open": {}
+        },
+        {
+          "deliver": "recovery-snapshot-required"
+        },
+        {
+          "deliver": "snapshot-0-empty-lists"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": null,
+              "assetManifestVersion": 3
+            },
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "0",
+              "connectionVersion": 1
+            }
+          ]
+        },
+        {
+          "deliver": "patch-0-25"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "25",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "25",
+              "connectionVersion": 1
+            }
+          ]
+        }
+      ],
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      }
+    },
+    {
+      "name": "cue-key-counts-for-the-cue-lifetime",
+      "claim": "A cue is shown at most once per dedupeKey while the key counts: from the cue's arrival for its lifetime, expiresAt minus sentAt, on the client's own clock. A repeat within that time is not shown and does not extend it; after it the key is shown again. Cues never change the scene (scene protocol: Transient cue).",
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "open": {}
+        },
+        {
+          "deliver": "recovery-snapshot-required"
+        },
+        {
+          "deliver": "snapshot-0"
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": [
+            {
+              "protocolVersion": 1,
+              "type": "resume",
+              "lastAppliedRevision": null,
+              "assetManifestVersion": 3
+            },
+            {
+              "protocolVersion": 1,
+              "type": "ack",
+              "revision": "0",
+              "connectionVersion": 1
+            }
+          ]
+        },
+        {
+          "deliver": "cue-lamp-flicker"
+        },
+        {
+          "deliver": "cue-cistern-splash"
+        },
+        {
+          "expectCues": ["lamp-flicker", "cistern-splash"]
+        },
+        {
+          "advance": 1999
+        },
+        {
+          "deliver": "cue-lamp-flicker-repeat"
+        },
+        {
+          "expectCues": []
+        },
+        {
+          "advance": 1
+        },
+        {
+          "deliver": "cue-lamp-flicker-repeat"
+        },
+        {
+          "deliver": "cue-cistern-splash"
+        },
+        {
+          "expectCues": ["lamp-flicker", "cistern-splash"]
+        },
+        {
+          "expectState": {
+            "status": "ready",
+            "revision": "0",
+            "entities": ["beacon.cistern", "beacon.lamp", "beacon.larder", "beacon.master"]
+          }
+        },
+        {
+          "expectSent": []
+        }
+      ],
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      }
+    },
+    {
       "name": "say-round-trip",
       "claim": "Say posts the scope, a fresh message ID, the actor and the text to /v1/runtime/say with the credential as a bearer token, and answers the decoded receipt.",
       "scope": {
@@ -868,6 +1427,329 @@
           }
         }
       ]
+    },
+    {
+      "name": "say-audience-is-typed",
+      "claim": "A Say receipt's audience lists observers whose reason is an inclusion reason and whose detailLevel is full or reduced; the receipt is answered as decoded, and an audience with another detailLevel is an answer the client cannot decode (scene protocol: Say).",
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "command": {
+            "kind": "say",
+            "actorId": "beacon.master",
+            "text": "Good evening"
+          }
+        },
+        {
+          "expectRequest": {
+            "method": "POST",
+            "path": "/v1/runtime/say",
+            "authorization": "Bearer observer",
+            "body": {
+              "version": 1,
+              "tenantId": "tenantid_ef523c7b1b6c76e7",
+              "worldId": "worldid_cfbf5baf6ec5dba3",
+              "timelineId": "timelineid_fc67e3c3c701016c",
+              "spaceId": "beacon.hall",
+              "messageId": "$uuid",
+              "actorId": "beacon.master",
+              "text": "Good evening"
+            }
+          }
+        },
+        {
+          "respond": {
+            "status": 200,
+            "body": {
+              "type": "public_say",
+              "speech": {
+                "type": "public_speech",
+                "messageId": "conformance-say-1",
+                "scope": {
+                  "tenantId": "tenantid_ef523c7b1b6c76e7",
+                  "worldId": "worldid_cfbf5baf6ec5dba3",
+                  "timelineId": "timelineid_fc67e3c3c701016c",
+                  "spaceId": "beacon.hall"
+                },
+                "speakerId": "beacon.master",
+                "text": "Good evening",
+                "sentAt": "2026-12-02T09:20:47.000Z"
+              },
+              "attribution": {
+                "principalId": "principal-conformance",
+                "personaId": null
+              },
+              "audience": {
+                "resolverVersion": "clockgrove-audience-resolver@3",
+                "observers": [
+                  {
+                    "observerId": "beacon.master",
+                    "reason": "event-actor",
+                    "detailLevel": "full"
+                  },
+                  {
+                    "observerId": "beacon.lamp",
+                    "reason": "space-contents",
+                    "detailLevel": "reduced"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "expectResult": {
+            "receipt": {
+              "type": "public_say",
+              "speech": {
+                "type": "public_speech",
+                "messageId": "conformance-say-1",
+                "scope": {
+                  "tenantId": "tenantid_ef523c7b1b6c76e7",
+                  "worldId": "worldid_cfbf5baf6ec5dba3",
+                  "timelineId": "timelineid_fc67e3c3c701016c",
+                  "spaceId": "beacon.hall"
+                },
+                "speakerId": "beacon.master",
+                "text": "Good evening",
+                "sentAt": "2026-12-02T09:20:47.000Z"
+              },
+              "attribution": {
+                "principalId": "principal-conformance",
+                "personaId": null
+              },
+              "audience": {
+                "resolverVersion": "clockgrove-audience-resolver@3",
+                "observers": [
+                  {
+                    "observerId": "beacon.master",
+                    "reason": "event-actor",
+                    "detailLevel": "full"
+                  },
+                  {
+                    "observerId": "beacon.lamp",
+                    "reason": "space-contents",
+                    "detailLevel": "reduced"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "command": {
+            "kind": "say",
+            "actorId": "beacon.master",
+            "text": "Good evening"
+          }
+        },
+        {
+          "expectRequest": {
+            "method": "POST",
+            "path": "/v1/runtime/say",
+            "authorization": "Bearer observer",
+            "body": {
+              "version": 1,
+              "tenantId": "tenantid_ef523c7b1b6c76e7",
+              "worldId": "worldid_cfbf5baf6ec5dba3",
+              "timelineId": "timelineid_fc67e3c3c701016c",
+              "spaceId": "beacon.hall",
+              "messageId": "$uuid",
+              "actorId": "beacon.master",
+              "text": "Good evening"
+            }
+          }
+        },
+        {
+          "respond": {
+            "status": 200,
+            "body": {
+              "type": "public_say",
+              "speech": {
+                "type": "public_speech",
+                "messageId": "conformance-say-1",
+                "scope": {
+                  "tenantId": "tenantid_ef523c7b1b6c76e7",
+                  "worldId": "worldid_cfbf5baf6ec5dba3",
+                  "timelineId": "timelineid_fc67e3c3c701016c",
+                  "spaceId": "beacon.hall"
+                },
+                "speakerId": "beacon.master",
+                "text": "Good evening",
+                "sentAt": "2026-12-02T09:20:47.000Z"
+              },
+              "attribution": {
+                "principalId": "principal-conformance",
+                "personaId": null
+              },
+              "audience": {
+                "resolverVersion": "clockgrove-audience-resolver@3",
+                "observers": [
+                  {
+                    "observerId": "beacon.master",
+                    "reason": "event-actor",
+                    "detailLevel": "full"
+                  },
+                  {
+                    "observerId": "beacon.lamp",
+                    "reason": "space-contents",
+                    "detailLevel": "none"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "expectResult": {
+            "refused": "invalid_answer"
+          }
+        }
+      ],
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      }
+    },
+    {
+      "name": "client-result-codes",
+      "claim": "A command with no answer is refused as runtime_unavailable, an answer the client cannot decode (a 200 that is not the result, an error status without an error code) as invalid_answer, and a command without a credential as not_signed_in, sending nothing (scene protocol: Client result codes).",
+      "steps": [
+        {
+          "connect": {}
+        },
+        {
+          "command": {
+            "kind": "say",
+            "actorId": "beacon.master",
+            "text": "Good evening"
+          }
+        },
+        {
+          "expectRequest": {
+            "method": "POST",
+            "path": "/v1/runtime/say",
+            "authorization": "Bearer observer",
+            "body": {
+              "version": 1,
+              "tenantId": "tenantid_ef523c7b1b6c76e7",
+              "worldId": "worldid_cfbf5baf6ec5dba3",
+              "timelineId": "timelineid_fc67e3c3c701016c",
+              "spaceId": "beacon.hall",
+              "messageId": "$uuid",
+              "actorId": "beacon.master",
+              "text": "Good evening"
+            }
+          }
+        },
+        {
+          "unanswered": {}
+        },
+        {
+          "expectResult": {
+            "refused": "runtime_unavailable"
+          }
+        },
+        {
+          "command": {
+            "kind": "say",
+            "actorId": "beacon.master",
+            "text": "Good evening"
+          }
+        },
+        {
+          "expectRequest": {
+            "method": "POST",
+            "path": "/v1/runtime/say",
+            "authorization": "Bearer observer",
+            "body": {
+              "version": 1,
+              "tenantId": "tenantid_ef523c7b1b6c76e7",
+              "worldId": "worldid_cfbf5baf6ec5dba3",
+              "timelineId": "timelineid_fc67e3c3c701016c",
+              "spaceId": "beacon.hall",
+              "messageId": "$uuid",
+              "actorId": "beacon.master",
+              "text": "Good evening"
+            }
+          }
+        },
+        {
+          "respond": {
+            "status": 200,
+            "body": {
+              "type": "public_say"
+            }
+          }
+        },
+        {
+          "expectResult": {
+            "refused": "invalid_answer"
+          }
+        },
+        {
+          "command": {
+            "kind": "say",
+            "actorId": "beacon.master",
+            "text": "Good evening"
+          }
+        },
+        {
+          "expectRequest": {
+            "method": "POST",
+            "path": "/v1/runtime/say",
+            "authorization": "Bearer observer",
+            "body": {
+              "version": 1,
+              "tenantId": "tenantid_ef523c7b1b6c76e7",
+              "worldId": "worldid_cfbf5baf6ec5dba3",
+              "timelineId": "timelineid_fc67e3c3c701016c",
+              "spaceId": "beacon.hall",
+              "messageId": "$uuid",
+              "actorId": "beacon.master",
+              "text": "Good evening"
+            }
+          }
+        },
+        {
+          "respond": {
+            "status": 502,
+            "body": {
+              "message": "bad gateway"
+            }
+          }
+        },
+        {
+          "expectResult": {
+            "refused": "invalid_answer"
+          }
+        },
+        {
+          "signOut": {}
+        },
+        {
+          "command": {
+            "kind": "say",
+            "actorId": "beacon.master",
+            "text": "Good evening"
+          }
+        },
+        {
+          "expectResult": {
+            "refused": "not_signed_in"
+          }
+        }
+      ],
+      "scope": {
+        "tenantId": "tenantid_ef523c7b1b6c76e7",
+        "worldId": "worldid_cfbf5baf6ec5dba3",
+        "timelineId": "timelineid_fc67e3c3c701016c",
+        "spaceId": "beacon.hall"
+      }
     }
   ]
 }

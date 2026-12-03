@@ -14,6 +14,10 @@ export interface ConformanceStep {
   /** The name of a frame in the suite's `frames` table. */
   readonly deliver?: string;
   readonly close?: Record<string, never>;
+  readonly error?: Record<string, never>;
+  readonly refuse?: Record<string, never>;
+  readonly unanswered?: Record<string, never>;
+  readonly signOut?: Record<string, never>;
   readonly advance?: number;
   readonly command?: ConformanceCommand;
   readonly respond?: { readonly status: number; readonly body: unknown };
@@ -35,6 +39,8 @@ export interface ConformanceStep {
   };
   /** The next command result not yet expected. */
   readonly expectResult?: Readonly<Record<string, unknown>>;
+  /** The dedupe keys of every cue the client showed since the previous `expectCues`, in order. */
+  readonly expectCues?: readonly string[];
 }
 
 export interface ConformanceScenario {
@@ -111,9 +117,9 @@ async function runScenario(
   scenario: ConformanceScenario,
 ): Promise<ScenarioOutcome> {
   const events: ConformanceEvent[] = [];
-  const consumed = { send: 0, request: 0, result: 0 };
+  const consumed = { send: 0, request: 0, result: 0, cue: 0 };
   // The events of one type, and how many of them earlier expectations consumed.
-  const next = <T extends "send" | "request" | "result">(type: T) => ({
+  const next = <T extends "send" | "request" | "result" | "cue">(type: T) => ({
     of: events.filter(
       (event): event is Extract<ConformanceEvent, { type: T }> => event.type === type,
     ),
@@ -136,7 +142,15 @@ async function runScenario(
           credential: suite.credential,
           origin: suite.origin,
         };
-      else if (key === "open" || key === "close") action = { type: key };
+      else if (
+        key === "open" ||
+        key === "close" ||
+        key === "error" ||
+        key === "refuse" ||
+        key === "unanswered" ||
+        key === "signOut"
+      )
+        action = { type: key };
       else if (key === "deliver") {
         const frame = suite.frames[step.deliver ?? ""];
         if (frame === undefined) throw new Mismatch(`no frame named ${step.deliver}`);
@@ -156,6 +170,14 @@ async function runScenario(
           "sent frames",
           step.expectSent,
           of.slice(from).map(({ frame }) => parsed(frame)),
+        );
+      } else if (key === "expectCues") {
+        const { of, from } = next("cue");
+        consumed.cue = of.length;
+        expect(
+          "cues shown",
+          step.expectCues,
+          of.slice(from).map(({ dedupeKey }) => dedupeKey),
         );
       } else if (key === "expectSockets") {
         const sockets = events.filter((event) => event.type === "socket").length;

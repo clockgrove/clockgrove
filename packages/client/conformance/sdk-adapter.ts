@@ -31,7 +31,8 @@ export function sdkAdapter(clock: ConformanceClock): ConformanceAdapter {
       let world: WorldClient | undefined;
       let access: WorldAccess | undefined;
       let unauthorized = false;
-      let answer: ((response: Response) => void) | undefined;
+      let refusing = false;
+      let answer: ((response: Response | Promise<Response>) => void) | undefined;
       let requested: (() => void) | undefined;
       let running: Promise<void> | undefined;
       const fetch = async (url: URL | string | Request, init: RequestInit = {}) => {
@@ -73,6 +74,7 @@ export function sdkAdapter(clock: ConformanceClock): ConformanceAdapter {
             scene = new SceneProjectionClient(
               scope,
               () => {
+                if (refusing) throw new Error("socket refused");
                 const opened: ProjectionSocket = {
                   onopen: null,
                   onmessage: null,
@@ -96,6 +98,8 @@ export function sdkAdapter(clock: ConformanceClock): ConformanceAdapter {
                     ? projection.entities.map(({ objectId }) => objectId).sort()
                     : [],
                 }),
+              undefined,
+              ({ dedupeKey }) => emit({ type: "cue", dedupeKey }),
             );
             await scene.connect();
             break;
@@ -108,6 +112,15 @@ export function sdkAdapter(clock: ConformanceClock): ConformanceAdapter {
             break;
           case "close":
             socket?.onclose?.();
+            break;
+          case "error":
+            socket?.onerror?.();
+            break;
+          case "refuse":
+            refusing = true;
+            break;
+          case "signOut":
+            access = undefined;
             break;
           case "advance":
             await clock.advance(action.ms);
@@ -133,11 +146,16 @@ export function sdkAdapter(clock: ConformanceClock): ConformanceAdapter {
             requested = undefined;
             break;
           }
-          case "respond": {
-            if (!answer) throw new Error("respond without an outstanding request");
+          case "respond":
+          case "unanswered": {
+            if (!answer) throw new Error(`${action.type} without an outstanding request`);
             const respond = answer;
             answer = undefined;
-            respond(Response.json(action.body, { status: action.status }));
+            respond(
+              action.type === "respond"
+                ? Response.json(action.body, { status: action.status })
+                : Promise.reject(new TypeError("fetch failed")),
+            );
             await running;
             break;
           }
