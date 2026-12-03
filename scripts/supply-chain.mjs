@@ -246,9 +246,10 @@ export function checkProvenanceInventory(directory) {
   if (problems.length) throw new Error(`provenance inventory:\n${problems.join("\n")}`);
 }
 const execute = promisify(execFile);
-// A registry response that stalls mid-transfer is abandoned after 15 s without progress and tried
-// again, rather than holding one attempt open for the whole minute: a single stalled connection
-// used to spend every retry and fail the check on the network, not on the dependencies.
+// A registry response that stalls mid-transfer is abandoned after 15 s without progress, rather
+// than holding the attempt open for the whole minute. Each curl makes one attempt: curl's own retry
+// cannot rewind stdout, so it concatenated a partial body with its retry (#691); readRegistry
+// retries with a fresh buffer instead.
 const registryCurlOptions = [
   "--fail",
   "--silent",
@@ -261,18 +262,60 @@ const registryCurlOptions = [
   "15",
   "--max-time",
   "60",
-  "--retry",
-  "5",
-  "--retry-max-time",
-  "300",
 ];
-async function registry(url) {
-  const result = await execute("curl", [...registryCurlOptions, url], {
-    maxBuffer: 32 * 1024 * 1024,
+// curl exit statuses that mean the registry or the network did not answer in time: 5, 6 and 7
+// (proxy, host or connection), 16 and 92 (HTTP/2), 18 (partial transfer), 28 (timeout), 35 (TLS
+// handshake), 52 (empty reply), 55 and 56 (send or receive failure). With --fail, 22 is an HTTP
+// error status; of those only 408, 429 and 5xx are transient.
+const transientCurlStatuses = new Set([5, 6, 7, 16, 18, 28, 35, 52, 55, 56, 92]);
+const transientHttpStatus = /returned error: (?:408|429|5\d\d)\b/u;
+// curl's own reason is on stderr; the child-process message only repeats the command line.
+const curlReason = (error) =>
+  (String(error?.stderr ?? "").trim() || String(error?.message ?? error).trim())
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .at(-1);
+const isTransient = (error) =>
+  error instanceof SyntaxError ||
+  transientCurlStatuses.has(error?.code) ||
+  (error?.code === 22 && transientHttpStatus.test(String(error.stderr)));
+// Reads and parses one registry answer. A transport failure, a timeout, a 408, 429 or 5xx, or a
+// body that does not parse is retried after 2, 4, 8 and 16 s: the same five attempts as the curl
+// retries this replaced, within their 300 s ceiling, with about 30 s of backoff for a blip to
+// clear. Then it reports the registry, not the package, as the failure. Any other failure (a 404 or
+// other 4xx, curl missing or misused, an answer too large) is permanent and fails at once.
+export async function readRegistry(
+  url,
+  { subject, input, curlOptions = registryCurlOptions, attempts = 5, delayMs = 2000 } = {},
+) {
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    if (attempt > 1)
+      await new Promise((resolve) => setTimeout(resolve, delayMs * 2 ** (attempt - 2)));
+    try {
+      const pending = execute("curl", [...curlOptions, url], { maxBuffer: 32 * 1024 * 1024 });
+      // A curl that fails before reading its input closes the pipe; its exit status reports that.
+      pending.child.stdin.on("error", () => {});
+      pending.child.stdin.end(input);
+      const { stdout } = await pending;
+      return JSON.parse(stdout);
+    } catch (error) {
+      if (!isTransient(error))
+        throw new Error(`registry read failed: ${subject} at ${url}: ${curlReason(error)}`, {
+          cause: error,
+        });
+      lastError = error;
+    }
+  }
+  throw new Error(`registry unavailable: ${subject} at ${url}: ${curlReason(lastError)}`, {
+    cause: lastError,
   });
-  return JSON.parse(result.stdout);
 }
-export async function lockedComponents(directory) {
+export async function lockedComponents(
+  directory,
+  { registryUrl = "https://registry.npmjs.org", delayMs } = {},
+) {
   const lock = await readFile(path.join(directory, "pnpm-lock.yaml"), "utf8");
   const section = lock.split("\npackages:\n").at(-1)?.split("\nsnapshots:\n")[0];
   assert(section, "workspace lockfile package inventory missing");
@@ -286,8 +329,9 @@ export async function lockedComponents(directory) {
         const at = key.lastIndexOf("@");
         const name = key.slice(0, at);
         const version = key.slice(at + 1);
-        const metadata = await registry(
-          `https://registry.npmjs.org/${encodeURIComponent(name)}/${version}`,
+        const metadata = await readRegistry(
+          `${registryUrl}/${encodeURIComponent(name)}/${version}`,
+          { subject: key, delayMs },
         );
         assert.equal(metadata.name, name);
         assert.equal(metadata.version, version);
@@ -360,10 +404,12 @@ export async function verifySupplyChain(
         versions[name] ??= [];
         versions[name].push(version);
       }
-      const advisories = JSON.parse(
-        execFileSync(
-          "curl",
-          [
+      const advisories = await readRegistry(
+        "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+        {
+          subject: "the bulk advisory lookup",
+          input: JSON.stringify(versions),
+          curlOptions: [
             ...registryCurlOptions,
             // The bulk advisory lookup answers for the whole lockfile at once, so it gets longer.
             "--speed-time",
@@ -374,10 +420,8 @@ export async function verifySupplyChain(
             "Content-Type: application/json",
             "--data-binary",
             "@-",
-            "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
           ],
-          { input: JSON.stringify(versions), maxBuffer: 32 * 1024 * 1024 },
-        ).toString(),
+        },
       );
       if (output)
         await writeFile(
