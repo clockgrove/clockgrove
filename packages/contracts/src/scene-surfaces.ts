@@ -170,10 +170,13 @@ export interface SceneSurfaceMark {
   readonly intensity: number;
   readonly point: { readonly u: number; readonly v: number };
 }
-/** One projected zone: its settled level, the treatments of its current bands and its recent marks. */
+/**
+ * One projected zone's facts: where it is, its channels settled at the scene's time under the
+ * world's rain hold with the bands they are in, how many marks it keeps and its recent marks. How
+ * it looks (labels, treatments, sentences, decal budgets) is the client's to derive.
+ */
 export interface SceneSurfaceZone {
   readonly zoneId: string;
-  readonly label: string;
   readonly host: SceneSurfaceHost;
   readonly channels: readonly {
     readonly channel: string;
@@ -181,18 +184,19 @@ export interface SceneSurfaceZone {
     readonly max: number;
     readonly bands: readonly string[];
   }[];
-  readonly treatments: readonly {
-    readonly channel: string;
-    readonly band: string;
-    readonly tiers: SurfaceTierTreatments;
-  }[];
+  /** The most marks the zone's ring keeps. */
+  readonly markCapacity: number;
   /** The zone's ring of recent marks, oldest first. */
   readonly marks: readonly SceneSurfaceMark[];
-  /** The text path's sentence; null when no current band has a treatment. */
-  readonly sentence: string | null;
+}
+/** The rain the world holds against its schedule until a weather boundary (simulated). */
+export interface SceneSurfaceRainHold {
+  readonly rainIntensity: number;
+  readonly until: bigint;
 }
 export interface SceneSurfaces {
-  readonly decals: SurfaceDecalBudgets;
+  /** The rain hold the channels settled under; absent when the weather follows its schedule. */
+  readonly hold?: SceneSurfaceRainHold;
   readonly zones: readonly SceneSurfaceZone[];
 }
 
@@ -227,15 +231,9 @@ function decodeHost(value: unknown, path: string): SceneSurfaceHost {
 
 function decodeSceneSurfaceZone(value: unknown, path: string): SceneSurfaceZone {
   const v = record(value, path);
-  exactKeys(
-    v,
-    ["zoneId", "label", "host", "channels", "treatments", "marks", "sentence"],
-    [],
-    path,
-  );
+  exactKeys(v, ["zoneId", "host", "channels", "markCapacity", "marks"], [], path);
   return {
     zoneId: text(v.zoneId, `${path}.zoneId`),
-    label: text(v.label, `${path}.label`),
     host: decodeHost(v.host, `${path}.host`),
     channels: array(v.channels, `${path}.channels`, (item, p) => {
       const c = record(item, p);
@@ -248,15 +246,7 @@ function decodeSceneSurfaceZone(value: unknown, path: string): SceneSurfaceZone 
         bands: array(c.bands, `${p}.bands`, text),
       };
     }),
-    treatments: array(v.treatments, `${path}.treatments`, (item, p) => {
-      const t = record(item, p);
-      exactKeys(t, ["channel", "band", "tiers"], [], p);
-      return {
-        channel: text(t.channel, `${p}.channel`),
-        band: text(t.band, `${p}.band`),
-        tiers: decodeSurfaceTierTreatments(t.tiers, `${p}.tiers`),
-      };
-    }),
+    markCapacity: boundedInteger(v.markCapacity, `${path}.markCapacity`, 0, MAX_SURFACE_DECALS),
     marks: array(v.marks, `${path}.marks`, (item, p) => {
       const m = record(item, p);
       exactKeys(m, ["actorId", "at", "intensity", "point"], [], p);
@@ -272,7 +262,6 @@ function decodeSceneSurfaceZone(value: unknown, path: string): SceneSurfaceZone 
         },
       };
     }),
-    sentence: v.sentence === null ? null : text(v.sentence, `${path}.sentence`),
   };
 }
 
@@ -286,7 +275,7 @@ export function decodeSceneSurfaces(
   projected?: ReadonlySet<ObjectId>,
 ): SceneSurfaces {
   const v = record(value, path);
-  exactKeys(v, ["decals", "zones"], [], path);
+  exactKeys(v, ["zones"], ["hold"], path);
   const seen = new Set<string>();
   const zones = array(v.zones, `${path}.zones`, (item, p) => {
     const zone = decodeSceneSurfaceZone(item, p);
@@ -300,5 +289,14 @@ export function decodeSceneSurfaces(
     });
     return zone;
   });
-  return { decals: decodeDecalBudgets(v.decals, `${path}.decals`), zones };
+  if (v.hold === undefined) return { zones };
+  const hold = record(v.hold, `${path}.hold`);
+  exactKeys(hold, ["rainIntensity", "until"], [], `${path}.hold`);
+  return {
+    hold: {
+      rainIntensity: boundedInteger(hold.rainIntensity, `${path}.hold.rainIntensity`, 0, 10_000),
+      until: unsignedDecimal(hold.until, `${path}.hold.until`),
+    },
+    zones,
+  };
 }
