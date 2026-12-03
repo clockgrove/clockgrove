@@ -27,6 +27,12 @@ type LocalEnvironment = RuntimeEnvironment & {
  */
 const MAX_INSTALLATIONS = 8;
 
+/**
+ * The origin of the fixture's OAuth redirect when the world binds no AUTH_ORIGIN (issue 669: the
+ * local world signs no one in). An https origin nothing local serves; no browser follows it.
+ */
+const LOCAL_CALLBACK_ORIGIN = "https://localhost";
+
 let composed: Promise<void> | undefined;
 function compose(env: LocalEnvironment): Promise<void> {
   composed ??= crypto.subtle
@@ -42,7 +48,7 @@ function compose(env: LocalEnvironment): Promise<void> {
           secretDatabaseUrl: env.MCP_SECRET_DATABASE_URL,
           credentialKeyring: { activeVersion: "local-run", keys: new Map([["local-run", key]]) },
           network: mcpFixtureNetwork,
-          oauthClient: mcpFixtureOAuthClient(env.AUTH_ORIGIN ?? ""),
+          oauthClient: mcpFixtureOAuthClient(env.AUTH_ORIGIN ?? LOCAL_CALLBACK_ORIGIN),
           maxInstallations: MAX_INSTALLATIONS,
         },
       }));
