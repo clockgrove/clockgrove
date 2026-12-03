@@ -28,6 +28,7 @@ import {
   SCENE_ASSET_MANIFEST_VERSION,
   SCENE_CLIENT_VERSION,
   SCENE_PROJECTION_VERSION,
+  type SceneActivity,
   type SceneConnectionAttachment,
   type SceneProjection,
   type SceneRoute,
@@ -44,6 +45,7 @@ import {
   isWorldDecisionEvent,
   WORLD_FEED_EVENT_TYPES,
   type WorldBehaviorPolicy,
+  type WorldEntity,
   type WorldState,
   worldEventFeedCategory,
 } from "@clockgrove/domain";
@@ -71,12 +73,7 @@ import {
   isNestedTarget,
   sceneHierarchyOf,
 } from "./scene-navigation.js";
-import {
-  type ScenePresentationInput,
-  sceneAudio,
-  scenePresentationBindings,
-  sceneSurfaces,
-} from "./scene-presentation.js";
+import { sceneSurfaces } from "./scene-surfaces.js";
 import { assertWorldCommandContext, PostgreSqlCommandOwner } from "./world-commands.js";
 
 /** Request-owned current-state reads. This projection never copies a world document to the wire. */
@@ -562,10 +559,46 @@ export function sceneRoutes(
   });
 }
 
+/** Whether `entity` stands on `target`'s pose: where a seek's movement ends on arrival. */
+function atTarget(entity: WorldEntity, target: WorldEntity | undefined): boolean {
+  if (target === undefined) return false;
+  const [here, there] = [entity.pose, target.pose];
+  return (
+    here.frameId === there.frameId &&
+    here.frameVersion === there.frameVersion &&
+    here.coordinates.length === there.coordinates.length &&
+    here.coordinates.every((value, axis) => value === there.coordinates[axis])
+  );
+}
+
+/**
+ * Each projected actor's committed activity, in entity order: its selected action's kind and
+ * whether it stands at that action's target. The target may be unprojected; only the fact is told.
+ */
+export function sceneActivities(
+  entities: readonly WorldEntity[],
+  projected: ReadonlySet<ObjectId>,
+): SceneActivity[] {
+  const byId = new Map(entities.map((entity) => [entity.objectId, entity]));
+  return entities.flatMap((entity) => {
+    const action = entity.selectedAction;
+    if (action === undefined || !projected.has(entity.objectId)) return [];
+    const target =
+      action.targetObjectId === undefined ? undefined : byId.get(action.targetObjectId);
+    return [
+      {
+        objectId: entity.objectId,
+        action: action.kind,
+        ...(atTarget(entity, target) ? { atTarget: true as const } : {}),
+      },
+    ];
+  });
+}
+
 /**
  * The scene projection of `state` for one audience decision: shared by the live scene stream and
  * a flashback's replayed frames (issue 273), so both draw a state by the same rules. `stored`
- * supplies the installed pack's presentation and routing; `feedCursor` is the partition sequence
+ * supplies the installed pack and routing; `feedCursor` is the partition sequence
  * `state` covers.
  */
 export function sceneProjectionOf(
@@ -573,7 +606,6 @@ export function sceneProjectionOf(
   state: WorldState,
   scene: LivingScene,
   decision: SceneAudienceDecision,
-  presentations: readonly ScenePresentationInput[],
   feedCursor: bigint,
   /** The installed behaviour policy; needed only when the state holds surfaces, to project them. */
   policy?: WorldBehaviorPolicy,
@@ -587,20 +619,15 @@ export function sceneProjectionOf(
       : [
           {
             objectId,
+            status: movement.status,
             startedAt: movement.segment.startTime,
             ...(movement.endedAt === undefined ? {} : { endedAt: movement.endedAt }),
           },
         ],
   );
   const routes = sceneRoutes(state, scene.frames);
-  const presentationBindings = scenePresentationBindings(
-    stored,
-    state.entities,
-    projected,
-    presentations,
-  );
+  const activities = sceneActivities(state.entities, projected);
   const surfaces = sceneSurfaces(policy, state, scene.frames, projected);
-  const audio = sceneAudio(stored, state.entities, projected, presentations);
   return decodeSceneProjection({
     tenantId: scene.tenantId,
     worldId: scene.worldId,
@@ -618,7 +645,6 @@ export function sceneProjectionOf(
     hierarchy: sceneHierarchyOf(scene.spaceId, state),
     frames: scene.frames,
     entities: scene.entities,
-    presentationBindings,
     interactions: interactionsOf(
       state,
       projected,
@@ -632,17 +658,14 @@ export function sceneProjectionOf(
       : { pack: { id: stored.packId, version: stored.packVersion } }),
     ...(routes.length === 0 ? {} : { routes }),
     ...(movements.length === 0 ? {} : { movements }),
+    ...(activities.length === 0 ? {} : { activities }),
     ...(surfaces === undefined ? {} : { surfaces }),
-    ...(audio === undefined ? {} : { audio }),
   });
 }
 
 /** Request-owned PostgreSQL recovery; no patch cache or additional durable projection. */
 export class PostgreSqlSceneStreamReader {
-  constructor(
-    private readonly client: PostgreSqlClient,
-    private readonly presentations: readonly ScenePresentationInput[] = [],
-  ) {}
+  constructor(private readonly client: PostgreSqlClient) {}
 
   async read(
     attachment: SceneConnectionAttachment,
@@ -693,7 +716,6 @@ export class PostgreSqlSceneStreamReader {
       state,
       scene,
       decision,
-      this.presentations,
       stored.coveredHeadSequence,
       policy,
     );

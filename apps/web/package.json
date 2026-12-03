@@ -11,6 +11,7 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
+    "@clockgrove/assets": "workspace:*",
     "@clockgrove/client": "workspace:*",
     "@clockgrove/contracts": "workspace:*",
     "@tanstack/react-query": "5.108.4",

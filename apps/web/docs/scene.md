@@ -103,11 +103,16 @@ the network panel shows `.ktx2` pages and no material `.png`, and the sprites dr
 up.
 
 The feed carries facts, and the web client derives the look (`apps/web/src/scene-look.ts`,
-`lookScene`): from the feed's `pack`, `routes`, entities, clock and weather and the world's
+`lookScene`): from the feed's `pack`, `routes`, `movements`, `activities`, entities, clock and
+weather and the world's
 presentation records, which Vite compiles in from `CLOCKGROVE_WORLD_PRESENTATION` (a world's
 `runtime.json`; the fixture's when unset; see
-[browser shell v1](../../../docs/protocols/world-presentation.md#browser-shell-v1)), it derives the
-placed `effects`, each binding's `material` and the `lighting`: sun/moon directions and colours,
+[browser shell v1](../../../docs/protocols/world-presentation.md#browser-shell-v1), read with
+`@clockgrove/assets/presentation`, which refuses a malformed record naming the field), it derives
+each projected object's binding (an actor's activity family when its asset draws it: `moving` while
+its movement is active, `shelter` for `seek-shelter`, `arrived` at its action's target, `seeking`
+short of it; otherwise the pack's default), the bound family's `material`, the sound `audio` cues
+(below), the placed `effects` and the `lighting`: sun/moon directions and colours,
 placed light properties, weather intensity and a grading key. `ThreeWorldSceneAdapter` applies
 patches to the facts and draws their look. A world whose record has no materials is unlit and
 keeps the existing environment policy.
@@ -672,7 +677,11 @@ no audio and no control.
   the two projections' committed poses (audio X east, Y up, Z south, in metres; inverse distance,
   full level within 2 m and rolloff 1, -6 dB per doubling beyond it, both decisions), with the
   listener at the mean position of the newer projection's entities. Both buses feed a master gain.
-- **Cues.** Between two applied projections it plays every cue moment `t` of the newer projection's
+- **Cues.** The client derives the cues from the feed's facts and the pack's `audio` events, in
+  event order then the feed's entity order: a `move` event cues each actor with a movement from its
+  `startedAt` (with `until` its `endedAt`), an `arrive` event an actor whose movement completed at
+  its activity's target, from its `endedAt`; an event with `actions` only for those activities.
+  Between two applied projections it plays every cue moment `t` of the newer looked projection's
   `audio` with `previous < t <= next` simulated time: a cue's `since` and, with `everyMs`, each
   later step before its `until`. The first projection is a baseline and plays nothing. Each sound
   starts after the newer projection arrives, delayed by its moment's fraction of the simulated
@@ -701,7 +710,7 @@ no audio and no control.
   browser profile.
 
 `apps/web/test/world-audio.journey.contract.test.ts` follows a walking, then eating actor from the
-runtime's cues through the patch reducer to a recording Web Audio double; the dev-world Chromium
+feed's movement and activity facts through the patch reducer and the client's look to a recording Web Audio double; the dev-world Chromium
 journey checks the gesture start, the decoded Opus loop points and mute surviving a reload.
 
 ## Budgets (§9.3)

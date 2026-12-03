@@ -1,20 +1,25 @@
 import {
-  ContractDecodeError,
   decodePackPresentation,
   decodeSceneMaterialDelivery,
-  type LivingPose,
   type PackPresentation,
+  type PackPresentationBinding,
   type PackSurfacePresentation,
   type SceneMaterialDelivery,
-  type ScenePresentationBinding,
+  type SurfaceDecalBudgets,
+  type SurfaceTierTreatments,
+  surfaceDecalRefusal,
+} from "@clockgrove/assets/presentation";
+import {
+  ContractDecodeError,
+  type LivingPose,
+  type ObjectId,
+  type SceneActivity,
+  type SceneMovement,
   type SceneProjection,
   type SceneSurfaceHost,
   type SceneSurfaceMark,
   type SceneSurfaces,
   type SceneSurfaceZone,
-  type SurfaceDecalBudgets,
-  type SurfaceTierTreatments,
-  surfaceDecalRefusal,
 } from "@clockgrove/contracts";
 
 /**
@@ -281,21 +286,108 @@ function lookSurfaces(
   return { decals: presented.decals, zones };
 }
 
+/** One projected object drawn by its pack: its asset, the family it draws now and its label. */
+export type LookedBinding = Omit<PackPresentationBinding, "material"> & {
+  readonly material?: SceneMaterialDelivery;
+};
+/** One sound the scene cues for a projected actor, from the pack's audio events. */
+export interface SceneSoundCue {
+  readonly objectId: ObjectId;
+  /** The pack's event name, unique in its presentation. */
+  readonly event: string;
+  /** Exactly one of `assetId` and `variantSet`, as the pack binds the event. */
+  readonly assetId?: string;
+  readonly variantSet?: string;
+  /** Higher survives: over a budget, the lowest-priority sound is dropped. */
+  readonly priority: number;
+  /** The simulated moment the trigger began: a movement's start, or its end on arrival. */
+  readonly since: bigint;
+  readonly everyMs?: number;
+  /** The simulated moment a repeating trigger ended; absent while it lasts. */
+  readonly until?: bigint;
+}
+export interface SceneAudio {
+  readonly soundtrack?: { readonly assetId: string };
+  readonly cues: readonly SceneSoundCue[];
+}
+
 /** The feed's facts with the look the web client derives from them and the world's presentation. */
-export type LookedScene = Omit<SceneProjection, "presentationBindings" | "surfaces"> & {
+export type LookedScene = Omit<SceneProjection, "surfaces"> & {
   readonly surfaces?: LookedSurfaces;
   readonly effects?: readonly SceneEffect[];
   readonly lighting?: SceneLighting;
-  readonly presentationBindings: readonly (ScenePresentationBinding & {
-    readonly material?: SceneMaterialDelivery;
-  })[];
+  readonly presentationBindings: readonly LookedBinding[];
+  readonly audio?: SceneAudio;
 };
 
 /**
- * The look of `projection` under the record of its installed pack: a puddle at the floored midpoint
- * of every route, a lantern or window at its projected object's pose, each binding's material for
- * its family, lighting when the record carries materials and the surfaces' look when it presents
- * surfaces. No record, no look.
+ * The family of an actor's current activity: moving walks, a shelter routine shelters, any other
+ * routine eats once the actor stands at its target and otherwise forages; staying has none.
+ */
+function activityFamily(
+  movement: SceneMovement | undefined,
+  activity: SceneActivity | undefined,
+  families: WorldPresentation["activity"],
+): string | undefined {
+  if (movement?.status === "active") return families.moving;
+  if (activity === undefined || activity.action === "stay") return undefined;
+  if (activity.action === "seek-shelter") return families.shelter;
+  return activity.atTarget ? families.arrived : families.seeking;
+}
+
+/**
+ * The pack's sound cues for the projected scene: a `move` event cues every projected actor with a
+ * movement from its start (until it ended), an `arrive` event every actor whose movement completed
+ * at its action's target. Cues follow binding order, then the feed's entity order.
+ */
+function sceneAudio(
+  projection: SceneProjection,
+  audio: NonNullable<PackPresentation["audio"]>,
+  movements: ReadonlyMap<ObjectId, SceneMovement>,
+  activities: ReadonlyMap<ObjectId, SceneActivity>,
+): SceneAudio {
+  const cues: SceneSoundCue[] = [];
+  for (const binding of audio.events) {
+    const sound =
+      binding.assetId === undefined
+        ? { variantSet: binding.variantSet as string }
+        : { assetId: binding.assetId };
+    for (const { objectId } of projection.entities) {
+      const movement = movements.get(objectId);
+      if (movement === undefined) continue;
+      const activity = activities.get(objectId);
+      if (
+        binding.actions !== undefined &&
+        !(activity && (binding.actions as readonly string[]).includes(activity.action))
+      )
+        continue;
+      const base = { objectId, event: binding.event, ...sound };
+      if (binding.on === "move") {
+        cues.push({
+          ...base,
+          priority: binding.priority,
+          since: movement.startedAt,
+          ...(binding.everyMs === undefined ? {} : { everyMs: binding.everyMs }),
+          ...(movement.endedAt === undefined ? {} : { until: movement.endedAt }),
+        });
+      } else if (
+        movement.status === "completed" &&
+        movement.endedAt !== undefined &&
+        activity?.atTarget
+      ) {
+        cues.push({ ...base, priority: binding.priority, since: movement.endedAt });
+      }
+    }
+  }
+  return { ...(audio.soundtrack === undefined ? {} : { soundtrack: audio.soundtrack }), cues };
+}
+
+/**
+ * The look of `projection` under the record of its installed pack: each projected object's binding
+ * in its activity's family (when the pack draws it) with that family's material, the sound cues, a
+ * puddle at the floored midpoint of every route, a lantern or window at its projected object's pose,
+ * lighting when the record carries materials and the surfaces' look when it presents surfaces. No
+ * record, no look.
  */
 export function lookScene(
   projection: SceneProjection,
@@ -304,19 +396,19 @@ export function lookScene(
   const {
     effects: _effects,
     lighting: _lighting,
+    presentationBindings: _bindings,
+    audio: _audio,
     surfaces,
     ...facts
-  } = projection as SceneProjection & Partial<Pick<LookedScene, "effects" | "lighting">>;
-  const bare = projection.presentationBindings.map(
-    ({ material: _material, ...binding }: ScenePresentationBinding & { material?: unknown }) =>
-      binding,
-  );
+  } = projection as SceneProjection & Partial<LookedScene>;
   const record =
     projection.pack === undefined
       ? undefined
       : presentations.find((item) => item.presentation.pack.id === projection.pack?.id);
-  if (record === undefined) return { ...facts, presentationBindings: bare };
+  if (record === undefined) return { ...facts, presentationBindings: [] };
   const byId = new Map(projection.entities.map((entity) => [entity.objectId, entity]));
+  const movements = new Map((projection.movements ?? []).map((item) => [item.objectId, item]));
+  const activities = new Map((projection.activities ?? []).map((item) => [item.objectId, item]));
   const effects: SceneEffect[] = [];
   for (const { role, assetId, animationFamily, objectId } of record.presentation.effects) {
     if (role === "puddle") {
@@ -343,20 +435,38 @@ export function lookScene(
       });
     }
   }
-  const defaults = new Map(record.presentation.bindings.map((item) => [item.objectId, item]));
-  const presentationBindings = bare.map((binding) => {
-    const pack = defaults.get(binding.objectId);
-    const material =
-      record.materials?.[`${binding.assetId}/${binding.animationFamily}`] ??
-      (pack !== undefined && binding.animationFamily === pack.animationFamily
-        ? pack.material
-        : undefined);
-    return material === undefined ? binding : { ...binding, material };
-  });
+  const presentationBindings = record.presentation.bindings
+    .filter((binding) => byId.has(binding.objectId))
+    .map((pack): LookedBinding => {
+      const family = record.activity.families.includes(pack.animationFamily)
+        ? activityFamily(
+            movements.get(pack.objectId),
+            activities.get(pack.objectId),
+            record.activity,
+          )
+        : undefined;
+      const animationFamily =
+        family !== undefined && record.drawable.includes(`${pack.assetId}/${family}`)
+          ? family
+          : pack.animationFamily;
+      const { material: _material, ...binding } = pack;
+      const material =
+        record.materials?.[`${pack.assetId}/${animationFamily}`] ??
+        (animationFamily === pack.animationFamily ? pack.material : undefined);
+      return material === undefined
+        ? { ...binding, animationFamily }
+        : { ...binding, animationFamily, material };
+    });
+  const audio =
+    record.presentation.audio === undefined
+      ? undefined
+      : sceneAudio(projection, record.presentation.audio, movements, activities);
   const presented = record.presentation.surfaces;
   const labels = new Map<string, string>([
     ...projection.entities.map((entity) => [entity.objectId, entity.presentation.label] as const),
-    ...bare.map((binding) => [binding.objectId, binding.accessibilityLabel] as const),
+    ...presentationBindings.map(
+      (binding) => [binding.objectId, binding.accessibilityLabel] as const,
+    ),
   ]);
   const looked =
     surfaces === undefined || presented === undefined
@@ -368,6 +478,7 @@ export function lookScene(
   return {
     ...facts,
     presentationBindings,
+    ...(audio === undefined ? {} : { audio }),
     ...(looked === undefined ? {} : { surfaces: looked }),
     ...(effects.length === 0 ? {} : { effects }),
     ...(lit

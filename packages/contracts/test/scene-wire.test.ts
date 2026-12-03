@@ -69,12 +69,11 @@ it("round trips literal snapshot and ordered closed patch goldens through public
         "set_weather",
         "upsert_space",
         "remove_space",
-        "upsert_presentation",
-        "remove_presentation",
         "upsert_interaction",
         "remove_interaction",
         "set_pack",
         "set_routes",
+        "set_activities",
         "set_feed_cursor",
         "set_compatibility",
       ]);
@@ -185,7 +184,8 @@ it("refuses invalid timestamps, traceparents and snapshots whose collections dis
   const { projectionRevision: _revision, ...envelope } = snapshot;
   const sent = { ...envelope, lane: "transient", type: "cue", payload: cue };
   const projection = snapshot.payload;
-  const [binding] = projection.presentationBindings;
+  const [activity] = projection.activities;
+  const movement = { objectId: "keeper", status: "completed", startedAt: "1", endedAt: "2" };
   const [interaction] = projection.interactions;
   // Expiry is compared at the timestamps' full precision, not Date.parse milliseconds.
   const brief = { ...cue, expiresAt: "2026-10-30T22:00:00.0002Z" };
@@ -205,15 +205,29 @@ it("refuses invalid timestamps, traceparents and snapshots whose collections dis
     [{ ...sent, sentAt: cue.expiresAt }, "cue.expiresAt: cue must expire after it is sent"],
     [{ ...briefCue, sentAt: "2026-10-30T22:00:00.00021Z" }, "cue must expire after it is sent"],
     [
-      { ...snapshot, payload: { ...projection, presentationBindings: [binding, binding] } },
-      "projection.presentationBindings[1]: duplicate entity",
+      { ...snapshot, payload: { ...projection, activities: [activity, activity] } },
+      "projection.activities[1]: duplicate entity",
     ],
     [
       {
         ...snapshot,
-        payload: { ...projection, presentationBindings: [{ ...binding, objectId: "hidden" }] },
+        payload: { ...projection, activities: [{ ...activity, objectId: "hidden" }] },
       },
-      "projection.presentationBindings[0]: entity is not projected",
+      "projection.activities[0]: entity is not projected",
+    ],
+    [
+      { ...snapshot, payload: { ...projection, movements: [{ ...movement, status: "active" }] } },
+      "projection.movements[0].endedAt: expected exactly when not active",
+    ],
+    [
+      {
+        ...snapshot,
+        payload: {
+          ...projection,
+          movements: [{ objectId: "keeper", status: "interrupted", startedAt: "1" }],
+        },
+      },
+      "projection.movements[0].endedAt: expected exactly when not active",
     ],
     [
       { ...snapshot, payload: { ...projection, interactions: [interaction, interaction] } },

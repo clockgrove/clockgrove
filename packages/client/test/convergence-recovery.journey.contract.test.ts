@@ -72,13 +72,13 @@ it("bounds gaps, retires recovery and preserves discarded revision obligations",
     payload: { ...patch.payload, audienceHash: "replacement" },
   });
   expectCleared(changedAudience, [{ ...snapshotRequest, audienceHash: "replacement" }]);
+  const { activities: _activities, ...unchanged } = snapshot.payload;
   const newAudience = {
     ...snapshot,
     payload: {
-      ...snapshot.payload,
+      ...unchanged,
       audienceHash: "replacement",
       entities: [],
-      presentationBindings: [],
       interactions: [],
     },
   };

@@ -12,12 +12,7 @@ import {
   type ModelTargetProfile,
   modelSideImages,
 } from "@clockgrove/contracts";
-import {
-  type AssetManifest,
-  decodeAssetManifest,
-  decodePackPresentation,
-  type PackPresentation,
-} from "@clockgrove/contracts/asset-manifest";
+import { type AssetManifest, decodeAssetManifest } from "@clockgrove/contracts/asset-manifest";
 import {
   type AssetStyleProfile,
   decodeAssetStyleProfile,
@@ -25,6 +20,7 @@ import {
 import type { GoldenApprover } from "./approval.js";
 import type { AssetEntry } from "./atlas.js";
 import type { AudioManifestFile } from "./audio.js";
+import { decodePackPresentation, type PackPresentation } from "./presentation.js";
 import type { SceneCamera } from "./scene.js";
 
 export const repositoryRoot = resolve(fileURLToPath(import.meta.url), "../../../..");

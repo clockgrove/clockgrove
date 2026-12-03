@@ -72,8 +72,9 @@ export function renderScene(scene: SceneProjection): string {
         ? `${name(objectId)} is walking (since ${formatClock(startedAt)})`
         : `${name(objectId)} stopped walking at ${formatClock(endedAt)}`,
     ),
-    ...(scene.audio?.cues ?? []).map(
-      (cue) => `${name(cue.objectId)}: ${cue.event} (since ${formatClock(cue.since)})`,
+    ...(scene.activities ?? []).map(
+      ({ objectId, action, atTarget }) =>
+        `${name(objectId)} is doing ${action}${atTarget ? " at its target" : ""}`,
     ),
     ...(scene.privateCognition ?? []).map(
       (entry) =>
@@ -85,7 +86,9 @@ export function renderScene(scene: SceneProjection): string {
   for (const entity of scene.entities) {
     const movement = scene.movements?.find((entry) => entry.objectId === entity.objectId);
     const doing =
-      movement === undefined ? "still" : movement.endedAt === undefined ? "walking" : "arrived";
+      movement === undefined
+        ? "still"
+        : { active: "walking", completed: "arrived", interrupted: "stopped" }[movement.status];
     const summary = scene.interactions.find((entry) => entry.entityId === entity.objectId);
     const enabled = summary?.actions.filter((action) => action.availability === "enabled");
     const denied = summary?.actions.flatMap((action) =>

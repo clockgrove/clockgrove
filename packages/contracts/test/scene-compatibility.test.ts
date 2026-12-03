@@ -114,7 +114,7 @@ it("refuses a patch declaring a newer projection version with its stable code, w
     );
 });
 
-it("accepts the prior projection version 1 only without version 2's pack and routes", async () => {
+it("accepts the prior projection version 1 only without version 2's pack, routes and activities", async () => {
   const [snapshot, patch] = await Promise.all(
     ["snapshot", "patch"].map(async (name) =>
       JSON.parse(
@@ -126,7 +126,7 @@ it("accepts the prior projection version 1 only without version 2's pack and rou
     ),
   );
   const v1 = { projectionVersion: 1, assetManifestVersion: 2, clientVersion: 1 };
-  const { pack: _pack, routes: _routes, ...prior } = snapshot.payload;
+  const { pack: _pack, routes: _routes, activities: _activities, ...prior } = snapshot.payload;
   const decoded = decodeObserverSceneMessage({
     ...snapshot,
     payload: { ...prior, compatibility: v1 },
@@ -149,7 +149,8 @@ it("accepts the prior projection version 1 only without version 2's pack and rou
     }),
   ).toThrow(/operations\[\d+\]\.op: absent from projection version 1$/u);
   const withoutEffects = priorOperations.filter(
-    (operation: { op: string }) => operation.op !== "set_pack" && operation.op !== "set_routes",
+    (operation: { op: string }) =>
+      !["set_pack", "set_routes", "set_activities"].includes(operation.op),
   );
   expect(
     decodeObserverSceneMessage({

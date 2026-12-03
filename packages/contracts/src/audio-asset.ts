@@ -20,15 +20,6 @@ export const AUDIO_RENDITION_MEDIA_TYPES = [
   "audio/mp4; codecs=mp4a.40.2",
 ] as const;
 export type AudioRenditionMediaType = (typeof AUDIO_RENDITION_MEDIA_TYPES)[number];
-/**
- * What in an actor's committed state fires a pack's audio event, whatever art the world ships:
- * `move` while its movement is active, `arrive` as it comes to stand at its selected action's target.
- */
-export const AUDIO_EVENT_TRIGGERS = ["move", "arrive"] as const;
-export type AudioEventTrigger = (typeof AUDIO_EVENT_TRIGGERS)[number];
-/** The selected-action kinds an audio event may be limited to. */
-export const AUDIO_EVENT_ACTIONS = ["stay", "seek-food", "seek-shelter", "seek-water"] as const;
-export type AudioEventAction = (typeof AUDIO_EVENT_ACTIONS)[number];
 /** Quality tiers whose voice and decoded-memory budgets a world declares. */
 export const AUDIO_TIERS = ["low", "medium", "high"] as const;
 export type AudioTier = (typeof AUDIO_TIERS)[number];
@@ -607,100 +598,4 @@ export function audioVariantSetRefusals(
     }
   }
   return Object.freeze(refusals);
-}
-
-/** One pack-declared actor event bound to a sound (`assetId`) or a variant set (`variantSet`). */
-export interface PackAudioEvent {
-  /** The pack's name for the event, unique in the presentation. */
-  readonly event: string;
-  /**
-   * What fires it, from the actor's committed state and never from the art: `move` while the
-   * actor's movement is active, `arrive` once as it comes to stand at its selected action's target.
-   */
-  readonly on: AudioEventTrigger;
-  /** Only while the actor's selected action is one of these kinds; any action when absent. */
-  readonly actions?: readonly AudioEventAction[];
-  /** For `move` only: repeat interval in simulated milliseconds, from the movement's start. */
-  readonly everyMs?: number;
-  readonly assetId?: string;
-  readonly variantSet?: string;
-  /** Higher survives: over a budget, the lowest-priority sound is the one dropped. */
-  readonly priority: number;
-}
-/** A pack presentation's audio: its soundtrack and the sounds its actor events make. */
-export interface PackAudioPresentation {
-  readonly soundtrack?: { readonly assetId: string };
-  readonly events: readonly PackAudioEvent[];
-}
-/**
- * The highest event priority; the soundtrack ranks above every event (decision: a closed 0–100
- * range keeps a pack's priorities comparable with another pack's and leaves the soundtrack a rank
- * no event can take; 101 levels are more than any world's handful of event kinds needs).
- */
-export const MAX_AUDIO_EVENT_PRIORITY = 100;
-/** The fastest repeat (decision: 50 ms, twenty steps a second, faster than any gait). */
-export const MIN_AUDIO_EVENT_EVERY_MS = 50;
-
-export function decodePackAudioPresentation(value: unknown, path = "audio"): PackAudioPresentation {
-  const v = record(value, path);
-  exactKeys(v, ["events"], ["soundtrack"], path);
-  const soundtrack = optional(
-    v,
-    "soundtrack",
-    (value, p) => {
-      const track = record(value, p);
-      exactKeys(track, ["assetId"], [], p);
-      return Object.freeze({ assetId: kebabId(track.assetId, `${p}.assetId`) });
-    },
-    path,
-  );
-  const names = new Set<string>();
-  const events = array(v.events, `${path}.events`, (item, p) => {
-    const e = record(item, p);
-    exactKeys(e, ["event", "on", "priority"], ["actions", "everyMs", "assetId", "variantSet"], p);
-    const event = kebabId(e.event, `${p}.event`);
-    if (names.has(event)) throw new ContractDecodeError(`${p}.event`, "duplicate event");
-    names.add(event);
-    if ((e.assetId === undefined) === (e.variantSet === undefined))
-      throw new ContractDecodeError(p, "expected exactly one of assetId and variantSet");
-    const on = literal(e.on, AUDIO_EVENT_TRIGGERS, `${p}.on`);
-    const actions = optional(
-      e,
-      "actions",
-      (value, q) => {
-        const kinds = array(value, q, (kind, r) => literal(kind, AUDIO_EVENT_ACTIONS, r));
-        if (kinds.length === 0) throw new ContractDecodeError(q, "expected at least one action");
-        if (new Set(kinds).size !== kinds.length)
-          throw new ContractDecodeError(q, "duplicate action");
-        return kinds;
-      },
-      p,
-    );
-    const everyMs = optional(e, "everyMs", positiveInteger, p);
-    if (everyMs !== undefined && on !== "move")
-      throw new ContractDecodeError(`${p}.everyMs`, "expected only on a move event");
-    if (everyMs !== undefined && everyMs < MIN_AUDIO_EVENT_EVERY_MS)
-      throw new ContractDecodeError(
-        `${p}.everyMs`,
-        `expected at least ${MIN_AUDIO_EVENT_EVERY_MS}`,
-      );
-    const priority = nonNegativeInteger(e.priority, `${p}.priority`);
-    if (priority > MAX_AUDIO_EVENT_PRIORITY)
-      throw new ContractDecodeError(
-        `${p}.priority`,
-        `expected at most ${MAX_AUDIO_EVENT_PRIORITY}`,
-      );
-    const assetId = optional(e, "assetId", kebabId, p);
-    const variantSet = optional(e, "variantSet", kebabId, p);
-    return Object.freeze({
-      event,
-      on,
-      ...(actions === undefined ? {} : { actions }),
-      ...(everyMs === undefined ? {} : { everyMs }),
-      ...(assetId === undefined ? {} : { assetId }),
-      ...(variantSet === undefined ? {} : { variantSet }),
-      priority,
-    });
-  });
-  return Object.freeze({ ...(soundtrack === undefined ? {} : { soundtrack }), events });
 }

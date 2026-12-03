@@ -10,6 +10,7 @@ import {
   patch,
   resumeMessage,
 } from "../../../packages/client/test/convergence-fixture.js";
+import { decodeWorldPresentations } from "../src/scene-look.js";
 import { followEmphasis, useEntityFocus, useSceneView } from "../src/scene-state.js";
 import { Headless3DAdapter } from "./headless-3d-adapter.js";
 import { sceneSession } from "./scene-socket-fixture.js";
@@ -88,18 +89,44 @@ it("observes socket revisions, recovers gaps and supplies renderer-neutral 3D se
   expect(notifications.join(",")).toBe(
     "connecting|undefined|undefined,connecting|undefined|undefined,connecting|undefined|undefined",
   );
-  const first = await fixture.deliver(
-    scene,
-    JSON.parse(
-      '[{"objectId":"object-resident","assetId":"resident-mesh","animationFamily":"rest","accessibilityLabel":"Resting resident"}]',
-    ),
-  );
+  const first = await fixture.deliver(scene);
   expect(session.getSnapshot().scene).toEqual(scene);
   expect(first.messages[1]).toEqual(ackMessage(scene.revision, 1));
   expect(notifications.at(-1)).toBe("ready|9007199254740993|9007199254740993");
-  const adapter = new Headless3DAdapter();
-  const committed = session.getSnapshot().projection;
-  if (!committed) throw new Error("missing committed projection");
+  // The client draws the resident from its pack's presentation, which it loads itself (issue 648).
+  const [residentRecord] = decodeWorldPresentations({
+    presentationVersion: 1,
+    presentations: [
+      {
+        presentation: {
+          presentationVersion: 1,
+          assetManifestVersion: 2,
+          pack: { id: "resident-pack", version: "1.0.0" },
+          bindings: [
+            {
+              objectId: "object-resident",
+              assetId: "resident-mesh",
+              animationFamily: "idle",
+              accessibilityLabel: "Resting resident",
+            },
+          ],
+          effects: [],
+        },
+        drawable: [],
+        activity: {
+          families: [],
+          moving: "walk",
+          shelter: "rest",
+          arrived: "eat",
+          seeking: "sniff",
+        },
+      },
+    ],
+  });
+  const adapter = new Headless3DAdapter(residentRecord ? [residentRecord] : []);
+  const received = session.getSnapshot().projection;
+  if (!received) throw new Error("missing committed projection");
+  const committed = { ...received, pack: { id: "resident-pack", version: "1.0.0" } };
   const stop = adapter.onIntent(({ objectId }) => useSceneView.getState().select(objectId));
   adapter.loadSnapshot(committed);
   expect(adapter.revision).toBe(9007199254740993n);
@@ -125,7 +152,7 @@ it("observes socket revisions, recovers gaps and supplies renderer-neutral 3D se
       group: "frame-hall@2",
       position: [1.25, 2.5, 3.75],
       presentation: { kind: "placeholder", label: "Resident" },
-      material: { resource: "resident-mesh", animation: "rest", label: "Resting resident" },
+      material: { resource: "resident-mesh", animation: "idle", label: "Resting resident" },
     },
   ]);
   await vi.advanceTimersByTimeAsync(11000);

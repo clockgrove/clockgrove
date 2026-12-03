@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import {
   AuthorizationRefusedError,
   decodeCanonicalNode,
@@ -22,7 +21,6 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
 import {
   applyMigrations,
   withDisposableDatabase,
@@ -32,7 +30,6 @@ import { PostgreSqlFlashbackReader } from "../src/flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "../src/flashback-marks.js";
 import { PostgreSqlCausalInspector } from "../src/inspector.js";
 import { PostgreSqlSceneStreamReader } from "../src/observation.js";
-import { decodeScenePresentations } from "../src/scene-presentation.js";
 import { RuntimeWorker } from "../src/worker.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { livingHallAuthentication } from "./living-hall-fixture.js";
@@ -56,10 +53,6 @@ it("remembers a scratched cedar, heals it by band crossings, is repaired by its 
     const { authorization } = provisioned;
     const auth = livingHallAuthentication(provisioned);
     const truth = truthOf(fixture);
-    const runtime = JSON.parse(
-      await readFile(`${REPO_ROOT}/worlds/fixture/reference/runtime.json`, "utf8"),
-    );
-    const presentations = decodeScenePresentations(JSON.stringify(runtime.presentations));
     const authorize = async (grant: string) => {
       const request = new Request("http://local.test/v1/runtime/commands", {
         method: "POST",
@@ -136,14 +129,8 @@ it("remembers a scratched cedar, heals it by band crossings, is repaired by its 
       } as SceneConnectionAttachment;
       const facts = { categories: ["public_scene"], command: false, inspect: false } as const;
       const sceneSurfaces = async () =>
-        (
-          await new PostgreSqlSceneStreamReader(client, presentations).read(
-            attachment,
-            null,
-            observer,
-            facts,
-          )
-        ).projection.surfaces;
+        (await new PostgreSqlSceneStreamReader(client).read(attachment, null, observer, facts))
+          .projection.surfaces;
       const barkMark = {
         actorId: "fixture.keeper",
         at: born + 60_000n,

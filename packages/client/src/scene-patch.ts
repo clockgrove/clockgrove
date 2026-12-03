@@ -11,9 +11,6 @@ export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): Scen
   const entities = new Map(scene.entities.map((entity) => [entity.objectId, entity]));
   const frames = new Map(scene.frames.map((frame) => [frame.frameId, frame]));
   const hierarchy = new Map(scene.hierarchy.map((space) => [space.spaceId, space]));
-  const bindings = new Map(
-    scene.presentationBindings.map((binding) => [binding.objectId, binding]),
-  );
   const interactions = new Map(
     scene.interactions.map((interaction) => [interaction.entityId, interaction]),
   );
@@ -25,8 +22,8 @@ export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): Scen
   let pack = scene.pack;
   let routes = scene.routes;
   let movements = scene.movements;
+  let activities = scene.activities;
   let surfaces = scene.surfaces;
-  let audio = scene.audio;
   for (const operation of patch.operations) {
     switch (operation.op) {
       case "upsert_entity":
@@ -46,12 +43,6 @@ export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): Scen
         break;
       case "remove_space":
         hierarchy.delete(operation.spaceId);
-        break;
-      case "upsert_presentation":
-        bindings.set(operation.binding.objectId, operation.binding);
-        break;
-      case "remove_presentation":
-        bindings.delete(operation.objectId);
         break;
       case "upsert_interaction":
         interactions.set(operation.interaction.entityId, operation.interaction);
@@ -83,11 +74,11 @@ export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): Scen
       case "set_movements":
         movements = operation.movements;
         break;
+      case "set_activities":
+        activities = operation.activities;
+        break;
       case "set_surfaces":
         surfaces = operation.surfaces ?? undefined;
-        break;
-      case "set_audio":
-        audio = operation.audio ?? undefined;
         break;
     }
   }
@@ -96,11 +87,12 @@ export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): Scen
     pack: _pack,
     routes: _routes,
     movements: _movements,
+    activities: _activities,
     surfaces: _surfaces,
-    audio: _audio,
     ...rest
   } = scene;
   const moving = movements?.filter((movement) => entities.has(movement.objectId));
+  const doing = activities?.filter((activity) => entities.has(activity.objectId));
   return decodeSceneProjection({
     ...rest,
     ...(privateCognition && {
@@ -109,9 +101,7 @@ export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): Scen
     ...(pack && { pack }),
     ...(routes && routes.length > 0 && { routes }),
     ...(moving && moving.length > 0 && { movements: moving }),
-    ...(audio && {
-      audio: { ...audio, cues: audio.cues.filter((cue) => entities.has(cue.objectId)) },
-    }),
+    ...(doing && doing.length > 0 && { activities: doing }),
     // A zone on an object the patch removed leaves the scene with it; a removed marker is unnamed
     // in its marks.
     ...(surfaces && {
@@ -137,7 +127,6 @@ export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): Scen
     entities: [...entities.values()],
     frames: [...frames.values()],
     hierarchy: [...hierarchy.values()],
-    presentationBindings: [...bindings.values()],
     interactions: [...interactions.values()],
   });
 }

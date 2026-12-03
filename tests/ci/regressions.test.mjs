@@ -460,8 +460,9 @@ it("journey scope follows what the journey tests and apps load; the load-curve b
     [
       "packages/contracts/src/scene.ts",
       "apps/web/src/x.ts",
-      // Loaded by the journey tests, not by an app: the schema baseline and database helpers the native
-      // harness applies. Since #578 no journey loads the asset package, and since #619 none spawns
+      // Loaded by an app since #648: the web client validates a world's presentation with the asset
+      // package's reader, so the package is in scope. Loaded by the journey tests, not by an app: the
+      // schema baseline and database helpers the native harness applies. Since #619 no journey spawns
       // the dev-world launcher.
       "packages/assets/src/cli.ts",
       "db/schema/99_x.sql",
@@ -476,6 +477,7 @@ it("journey scope follows what the journey tests and apps load; the load-curve b
   expect(scope.map((reason) => reason.file)).toEqual([
     "packages/contracts/src/scene.ts",
     "apps/web/src/x.ts",
+    "packages/assets/src/cli.ts",
     "db/schema/99_x.sql",
     "scripts/database/lib.mjs",
   ]);

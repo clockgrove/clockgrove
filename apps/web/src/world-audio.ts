@@ -1,4 +1,8 @@
-import type { SceneProjection, SceneSoundCue } from "@clockgrove/contracts";
+import type { LookedScene, SceneSoundCue } from "./scene-look.js";
+
+/** What the audio reads of a looked scene: its cues, its time and where its entities stand. */
+export type AudibleScene = Pick<LookedScene, "audio" | "simulationTime" | "frames" | "entities">;
+
 import { poseMetres } from "./world-scene-adapter.js";
 
 export type AudioTier = "low" | "medium" | "high";
@@ -216,8 +220,8 @@ function* firings(cue: SceneSoundCue, after: bigint, upTo: bigint): Generator<bi
  * nothing. Variant sets avoid repeating the previous pick of the same actor and event (`lastPick`).
  */
 export function soundsBetween(
-  previous: SceneProjection | undefined,
-  next: SceneProjection,
+  previous: AudibleScene | undefined,
+  next: AudibleScene,
   index: AudioIndex,
   lastPick: Map<string, string>,
 ): FiredSound[] {
@@ -303,7 +307,7 @@ interface Point {
   readonly z: number;
 }
 /** Each projected entity's position in Web Audio space (x east, y up, z = -north), in metres. */
-function spots(projection: SceneProjection): Map<string, Point> {
+function spots(projection: AudibleScene): Map<string, Point> {
   const frames = new Map(projection.frames.map((f) => [f.frameId, f]));
   const out = new Map<string, Point>();
   for (const e of projection.entities) {
@@ -336,8 +340,8 @@ export class WorldAudio {
   private effects: GainNode | undefined;
   private tier: AudioTier = "low";
   private isMuted: boolean;
-  private latest: SceneProjection | undefined;
-  private previous: SceneProjection | undefined;
+  private latest: AudibleScene | undefined;
+  private previous: AudibleScene | undefined;
   private readonly lastPick = new Map<string, string>();
   private readonly buffers = new Map<string, AudioBuffer>();
   /** The clips the current tier's budget keeps, by priority; anything else is evicted or discarded. */
@@ -437,7 +441,7 @@ export class WorldAudio {
    * hidden tab does not replay a burst). Variant picks advance on every projection, before the first
    * gesture and while muted too, so the members heard depend on the committed projections alone.
    */
-  present(projection: SceneProjection): void {
+  present(projection: AudibleScene): void {
     const previous = this.previous;
     this.previous = projection;
     this.latest = projection;

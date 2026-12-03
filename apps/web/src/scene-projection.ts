@@ -11,7 +11,7 @@ export interface SceneMaterial {
   readonly resource: string;
   readonly animation: string;
   readonly label: string;
-  readonly delivery?: import("@clockgrove/contracts").SceneMaterialDelivery;
+  readonly delivery?: import("@clockgrove/assets/presentation").SceneMaterialDelivery;
 }
 export interface SceneEntityPresentation {
   readonly placeholder: PlaceholderPresentation;

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
-import { assetDeployRefusals, decodeAssetManifest, decodePackPresentation } from "../src/index.js";
+import { assetDeployRefusals, decodeAssetManifest } from "../src/index.js";
 
 const fixture = (name: string): unknown =>
   JSON.parse(
@@ -57,24 +57,4 @@ it("refuses manifests that misname, omit provenance or hide a reviewer", () => {
     [{ palette: ["#808080", "#202020"] }, "manifest.palette: expected sorted, unique colours"],
   ] as const)
     expect(() => decodeAssetManifest({ ...approved, ...change })).toThrow(message);
-});
-
-it("decodes pack presentation metadata and refuses a doubly bound object", () => {
-  const binding = {
-    objectId: "o",
-    assetId: "fixture-critter",
-    animationFamily: "idle",
-    accessibilityLabel: "A critter",
-  };
-  const presentation = {
-    presentationVersion: 1,
-    assetManifestVersion: 2,
-    pack: { id: "p", version: "1.0.0" },
-    bindings: [binding],
-    effects: [{ role: "rain", assetId: "fixture-rain", animationFamily: "loop", objectId: null }],
-  };
-  expect(decodePackPresentation(presentation)).toEqual(presentation);
-  expect(() => decodePackPresentation({ ...presentation, bindings: [binding, binding] })).toThrow(
-    "presentation.bindings[1]: duplicate object",
-  );
 });

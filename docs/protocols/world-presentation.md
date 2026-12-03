@@ -14,7 +14,7 @@ A world's DESIGN.md is implemented as tokens in its shell input, not as a platfo
 Renderer material and presentation bindings remain independent of React and Three.js types. Optional
 scene content uses a separate renderer contract, described below; it does not widen presentation v1.
 
-Runtime presentation and model inputs are supplied separately from browser branding. Credentials
+Presentation records and runtime model inputs are supplied separately from browser branding. Credentials
 are environment references resolved by provider adapters and never belong in world JSON or the
 browser. World identifiers remain stable in durable history; changing visual branding does not
 rename world objects.
@@ -40,7 +40,7 @@ index and each page's PNG and animation JSON it lists. An explicit path must nam
 Vite's working directory. Without this input the current compatibility default is
 the world's reviewed asset directory. Set `CLOCKGROVE_WORLD_PRESENTATION` to the world's
 `runtime.json` (or any JSON document `{"presentationVersion": 1, "presentations": [...]}` of the
-records described under [Runtime inputs](#runtime-inputs)); only `presentationVersion` and
+records described under [Presentation records](#presentation-records)); only `presentationVersion` and
 `presentations` are compiled into the browser. Vite refuses a malformed record at startup, naming
 the field (for example `presentations[0].activity.moving`). Without it the client uses the
 fixture's `worlds/fixture/reference/runtime.json`. Use absolute paths when invoking pnpm from another repository.
@@ -103,9 +103,10 @@ Supply all three options together. Paths resolve from the caller's working direc
 world remains outside the platform checkout. The command provisions the selected pack in
 disposable PostgreSQL, starts the native workerd runtime and serves the web shell with the
 selected theme and static assets. It reads optional `runtime.json` beside the pack's manifest,
-serializing `presentations` and `model` into the runtime bindings described below. The session also
-sets `CLOCKGROVE_WORLD_PRESENTATION` to that file, unless already set, so the web client derives the
-same world's look. An omitted runtime file uses neutral presentation and the generic model defaults.
+serializing `model` into the runtime binding described below, and sets
+`CLOCKGROVE_WORLD_PRESENTATION` to that file, unless already set, so the web client derives the
+world's look from its `presentations`. An omitted runtime file uses neutral presentation and the
+generic model defaults.
 
 Open the printed URL and sign in with the printed local credential. That credential grants
 observation only. Ctrl-C stops the session and removes its database and runtime storage;
@@ -120,7 +121,7 @@ node ../clockgrove/scripts/dev-world.mjs \
   --pack worlds/raccoons --shell worlds/raccoons/shell.json --assets assets/reviewed
 ```
 
-The selected pack's adjacent `runtime.json` supplies its presentation bindings. Hydrate that
+The selected pack's adjacent `runtime.json` supplies its presentation records. Hydrate that
 repository's reviewed art before starting the session. To check the themed shell build in its
 CI job after the [pinned conformance recipe](../../packages/simulator/docs/conformance.md#world-repository-ci-recipe):
 
@@ -343,13 +344,12 @@ it through its optional `surfaces` field:
 | `zones` | `[{zoneId, label}]`: the zones the world shows, each with the plain-text label the text path names it by ("The cedar's bark"); unique ids |
 | `treatments` | `[{channel, band, phrase, tiers}]`: one per channel band the world draws, unique per pair. `phrase` completes a zone's label into a sentence ("is scratched"); `tiers` holds `low`, `medium` and `high`, each `{tint, opacity, marks}`: an RGB hex tint, its opacity from 0 to 1, and whether the zone's recent marks show as decals at close range on that tier |
 
-Omitting the field keeps the presentation's encoding and draws no surface. Pack conformance refuses a
-presentation that names a zone, channel or band its pack does not declare, and, with
-`SURFACE_DECAL_BUDGET_EXCEEDED`, one whose decals cannot hold every mark: at each tier, the summed
-`markCapacity` of the labelled zones having a channel with a treatment that draws marks on that tier
-must fit that tier's `decals` (`surfaceDecalRefusal` in `@clockgrove/contracts`). The engine never
-reads these records: the web client, which loads them itself, applies the same check to the scene it
-draws, summing the `markCapacity` the feed gives for each projected labelled zone, and refuses a
+Omitting the field keeps the presentation's encoding and draws no surface. The engine never reads
+these records, and pack conformance does not check them. The decals must hold every mark: at each
+tier, the summed `markCapacity` of the labelled zones having a channel with a treatment that draws
+marks on that tier must fit that tier's `decals` (`surfaceDecalRefusal` in
+`@clockgrove/assets/presentation`). The web client, which loads the records itself, applies that
+check to the scene it draws, summing the `markCapacity` the feed gives for each projected labelled zone, and refuses a
 presentation that cannot hold them with a `ContractDecodeError` naming `surfaces.decals.<tier>`
 (`SURFACE_DECAL_BUDGET_EXCEEDED`): it draws no look, and its 3D view reports its assets unavailable. The zone and mark
 budgets are the pack's own (`SURFACE_BUDGET_EXCEEDED`, [SDK refusal codes](../../packages/world-pack-sdk/docs/refusal-codes.md)).
@@ -402,32 +402,47 @@ decoded-memory budgets into the reviewed output's `audio.json`, which the browse
 `atlases.json` from `CLOCKGROVE_WORLD_ASSETS`. The journal carries no audio: a sound is an ephemeral
 reaction, never state.
 
-The runtime resolves the installed pack's binding against each projected actor's committed state
-into the scene projection's optional `audio` field ([realtime projection](realtime-projection.md#snapshots-and-ordered-patches)):
-the soundtrack and one cue per actor and event whose trigger holds, carrying the simulated moment it
-began and, for a repeating `move` event, its interval and end. The browser
+The runtime carries only facts: each projected actor's movement (with its `status`, start and end)
+and its activity (`action`, and `atTarget` once it stands at the action's target)
+([realtime projection](realtime-projection.md#snapshots-and-ordered-patches)). The web client
+resolves the installed pack's binding against those facts into the soundtrack and one cue per actor
+and event whose trigger holds, carrying the simulated moment it began and, for a repeating `move`
+event, its interval and end ([presentation records](#presentation-records)). The browser
 ([web scene, world audio](../../apps/web/docs/scene.md#world-audio-474)) plays every cue moment that
 falls between two committed projections it applied, so a replay of the same projections plays the
-same sounds at the same simulated moments, whatever patches carried them. It reads only the
-index's clips, variant sets and tier budgets; which pack is installed, and an actor's selected
-action, stay in the runtime. A world whose reviewed output has no `audio.json` plays nothing and
-shows no mute control. The text path is unchanged.
+same sounds at the same simulated moments, whatever patches carried them. A world whose reviewed
+output has no `audio.json` plays nothing and shows no mute control. The text path is unchanged.
+
+## Presentation records
+
+A world's presentation records are a JSON array, the `presentations` of its `runtime.json`. Each
+record contains `presentation` (the versioned `PackPresentation` document), `drawable` (available
+`assetId/animationFamily` pairs), optional `materials`, and `activity` (the families whose strips
+follow actor activity and the `moving`, `shelter`, `arrived`, `seeking` replacement families). The
+runtime never reads them. The web client loads them (`CLOCKGROVE_WORLD_PRESENTATION`, above),
+validates each `presentation` with the asset pipeline's reader (`@clockgrove/assets/presentation`)
+and refuses a malformed record naming the field.
+
+The client derives the look in `apps/web/src/scene-look.ts` from the record whose
+`presentation.pack.id` is the feed's `pack.id`; no pack or no record means no look:
+
+- Bindings: each projected object the presentation binds gets its asset, accessibility label and
+  `sway`. When the binding's family is one of `activity.families`, its family follows its activity:
+  `moving` while its movement is active, `shelter` on a `seek-shelter` activity, `arrived` on any
+  other activity once at its target, `seeking` before; none on `stay` or without an activity. A
+  family the record's `drawable` lacks keeps the binding's own family.
+- Materials: each binding takes `materials["<assetId>/<animationFamily>"]`, else the pack binding's
+  `material` when the family is the binding's own.
+- Effects and lighting: a puddle at the floored midpoint of every route, a lantern or window at its
+  projected object's pose; the scene is lit only when the record has `materials` or a binding
+  `material`.
+- Sound cues: a `move` event cues every projected actor with a movement, from its start until it
+  ends; an `arrive` event cues an actor whose movement completed at its activity's target. An
+  event's `actions` limit it to those activities. Cues follow event order, then the feed's entity
+  order.
+- Surfaces: as [above](#surface-treatments-267).
 
 ## Runtime inputs
-
-The runtime composition binds `WORLD_PRESENTATION` to a JSON array of presentation records.
-Each record contains `presentation` (the existing versioned `PackPresentation` wire document),
-`drawable` (available `assetId/animationFamily` pairs), and `activity` (the families whose strips
-follow actor activity and the `moving`, `shelter`, `arrived`, `seeking` replacement families).
-Only projected objects receive bindings. An omitted input produces no world-specific bindings.
-Runtime inputs are decoded at composition and reused by projection readers. The runtime projects
-facts only: the installed `pack` and the `routes` (anchor-graph edges of projected frames). The web
-client loads the same records (`CLOCKGROVE_WORLD_PRESENTATION`, above) and derives the look in
-`apps/web/src/scene-look.ts`: the record whose `presentation.pack.id` is the feed's `pack.id` places
-a puddle at the floored midpoint of every route and a lantern or window at its projected object's
-pose; each binding takes `materials["<assetId>/<animationFamily>"]`, else the pack binding's
-`material` when the family is the default; and the scene is lit only when the record has
-`materials` or a binding `material`. No pack or no record: no effects, lighting or materials.
 
 `WORLD_MODEL_CONFIG` binds a JSON object with `alias`, `modelName`, `identity`, `sceneLabel`, `commandPrefix`
 and `aliases`. The alias definitions retain the model gateway's provider-neutral route,
@@ -446,11 +461,11 @@ operator, `{"principal":"<id>"}` or `{"role":"<role>"}`; absent, such a write is
 composition.
 
 The reference world's `runtime.json` groups these as `presentations`, `model` and `approver` and
-carries `presentationVersion: 1`. Deployment tooling serializes the three fields into their corresponding
-bindings; the platform does not discover or import this file. The native test composition does
-this for the explicitly selected pack; the reference world's `approver` names `principal-runtime`,
-the operator that composition provisions. The fixture intentionally needs no runtime presentation
-configuration, proving that a world can use neutral geometry and ordinary projection labels.
+carries `presentationVersion: 1`. Deployment tooling serializes `model` and `approver` into their
+runtime bindings and gives the web client the file for its `presentations`; the platform does not
+discover or import this file. The native test composition does this for the explicitly selected
+pack; the reference world's `approver` names `principal-runtime`, the operator that composition
+provisions. The fixture intentionally needs no presentation records, proving that a world can use neutral geometry and ordinary projection labels.
 An atlas-free scene still draws geometry, renders frames and supports canvas picking; readiness
 does not require an atlas texture when `scene.atlases` is `false`.
 

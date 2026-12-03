@@ -518,7 +518,7 @@ export function WorldApp({
         {scene && shown && <WorldClockHud status={status} scene={scene} />}
         <div className="rw-hud-end">
           {scene && shown && entry && (
-            <SoundControl key={worldRoutePath(entry)} projection={state.projection} />
+            <SoundControl key={worldRoutePath(entry)} projection={looked} />
           )}
           {signedIn && entry && (
             <button

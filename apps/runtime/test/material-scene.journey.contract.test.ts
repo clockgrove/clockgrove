@@ -1,11 +1,10 @@
 import { readFileSync } from "node:fs";
 import { decodeObserverSceneMessage, decodeSceneProjection } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
-import { sceneRoutes } from "../src/observation.js";
+import { sceneActivities, sceneRoutes } from "../src/observation.js";
 import { scenePatchOperations } from "../src/scene-delivery.js";
-import { decodeScenePresentations, scenePresentationBindings } from "../src/scene-presentation.js";
 
-it("projects the installed pack and its routes as facts, and bindings without a look", () => {
+it("projects the installed pack and its routes as facts", () => {
   const envelope = decodeObserverSceneMessage(
     JSON.parse(
       readFileSync(
@@ -65,40 +64,42 @@ it("projects the installed pack and its routes as facts, and bindings without a 
       (op) => op.op === "set_routes",
     ),
   ).toEqual({ op: "set_routes", routes: [] });
-  // The feed names the family an actor's activity draws; which material it draws is the client's.
-  const inputs = decodeScenePresentations(
-    JSON.stringify([
-      {
-        presentation: {
-          presentationVersion: 1,
-          assetManifestVersion: 2,
-          pack: { id: "generated-world", version: "1.0.0" },
-          bindings: [base.presentationBindings[0]],
-          effects: [],
-        },
-        drawable: ["keeper-reviewed/walk"],
-        activity: {
-          families: ["idle"],
-          moving: "walk",
-          shelter: "shelter",
-          arrived: "eat",
-          seeking: "sniff",
-        },
-      },
-    ]),
-  );
-  const keeper = base.entities[0]!;
-  const moving = {
-    ...keeper,
-    pose: { ...keeper.pose, coordinates: keeper.pose.coordinates.map(BigInt) },
-    movement: { status: "active" },
-  } as never;
-  expect(
-    scenePresentationBindings(
-      { packId: "generated-world" },
-      [moving],
-      new Set([keeper.objectId]),
-      inputs,
-    ),
-  ).toEqual([{ ...base.presentationBindings[0], animationFamily: "walk" }]);
+  // Activities are facts the feed carries whole, like movements: set while any is held or was.
+  const { activities: _activities, ...idle } = scene;
+  const activities = [{ objectId: "keeper", action: "seek-food", atTarget: true as const }];
+  const active = decodeSceneProjection({ ...idle, activities });
+  const activityOps = (next: typeof scene, previous?: typeof scene) =>
+    scenePatchOperations(next, previous).filter((op) => op.op === "set_activities");
+  expect(activityOps(idle)).toEqual([]);
+  expect(activityOps(active)).toEqual([{ op: "set_activities", activities }]);
+  expect(activityOps({ ...idle, revision: active.revision + 1n }, active)).toEqual([
+    { op: "set_activities", activities: [] },
+  ]);
+});
+
+it("tells each projected actor's activity and whether it stands on its target's pose", () => {
+  const pose = (...coordinates: bigint[]) => ({ frameId: "hall", frameVersion: 1, coordinates });
+  const entity = (
+    objectId: string,
+    at: ReturnType<typeof pose>,
+    selectedAction?: { kind: string; targetObjectId?: string },
+  ) =>
+    ({ objectId, pose: at, ...(selectedAction === undefined ? {} : { selectedAction }) }) as never;
+  const entities = [
+    entity("arrived", pose(2n, 3n), { kind: "seek-food", targetObjectId: "pantry" }),
+    entity("short", pose(2n, 2n), { kind: "seek-food", targetObjectId: "pantry" }),
+    entity("seeks-hidden", pose(5n, 5n), { kind: "seek-water", targetObjectId: "well" }),
+    entity("unprojected", pose(2n, 3n), { kind: "seek-food", targetObjectId: "pantry" }),
+    entity("stays", pose(0n, 0n), { kind: "stay" }),
+    entity("idle", pose(1n, 1n)),
+    entity("pantry", pose(2n, 3n)),
+    entity("well", pose(5n, 5n)),
+  ];
+  const projected = new Set(["arrived", "short", "seeks-hidden", "stays", "idle", "pantry"]);
+  expect(sceneActivities(entities, projected as never)).toEqual([
+    { objectId: "arrived", action: "seek-food", atTarget: true },
+    { objectId: "short", action: "seek-food" },
+    { objectId: "seeks-hidden", action: "seek-water", atTarget: true },
+    { objectId: "stays", action: "stay" },
+  ]);
 });

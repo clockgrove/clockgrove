@@ -1,15 +1,14 @@
+import type { SceneMaterialDelivery, SurfaceTier } from "@clockgrove/assets/presentation";
 import {
   type LivingPose,
   type LivingSpatialFrame,
   type MaterialChannel,
   metresPerUnit,
   type ObjectId,
-  type SceneMaterialDelivery,
   type ScenePatch,
   type SceneProjection,
   type SceneSurfaceHost,
   type SceneTransientCue,
-  type SurfaceTier,
   type WorldObjectId,
 } from "@clockgrove/contracts";
 import type { LookedScene, LookedSurfaces, SceneEffect } from "./scene-look.js";

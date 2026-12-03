@@ -34,7 +34,14 @@ it("derives the surface look from the feed's facts and the pack's presentation, 
             presentationVersion: 1,
             assetManifestVersion: 2,
             pack: { id: "clockgrove.fixture-hall", version: "1.0.0" },
-            bindings: [],
+            bindings: [
+              {
+                objectId: "keeper",
+                assetId: "keeper-reviewed",
+                animationFamily: "idle",
+                accessibilityLabel: "Keeper resting",
+              },
+            ],
             effects: [],
             surfaces: {
               decals,

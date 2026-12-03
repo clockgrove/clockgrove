@@ -197,7 +197,6 @@ import { runtimeRouteName } from "./routing.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
 import { SCENE_JOIN_HEADER, verifySceneJoin } from "./scene-connections.js";
 import { SCENE_SOCKET_BOUNDS, SceneDelivery, sceneReads } from "./scene-delivery.js";
-import { decodeScenePresentations } from "./scene-presentation.js";
 import type {
   RuntimeEpochs,
   RuntimeInitializationDisposition,
@@ -484,10 +483,7 @@ export class SpaceDO extends OwnerAdapter {
     from: bigint | null,
   ) {
     return withLifecycleWorkflowClient(this.environment, (client) =>
-      new PostgreSqlSceneStreamReader(
-        client,
-        decodeScenePresentations(this.environment.WORLD_PRESENTATION),
-      ).read(
+      new PostgreSqlSceneStreamReader(client).read(
         { ...attachment, principalId: authority.context.principalId },
         from,
         authority.context,

@@ -26,10 +26,7 @@ export function sceneSocket() {
     deliver,
     deny: () =>
       deliver(JSON.stringify({ protocolVersion: 1, type: "disconnect", reason: "unauthorized" })),
-    receive: (
-      scene: contracts.LivingScene,
-      presentationBindings: contracts.SceneProjection["presentationBindings"] = [],
-    ) => {
+    receive: (scene: contracts.LivingScene) => {
       const { version: _version, ...fields } = scene;
       return deliver(
         contracts.encodeObserverSceneMessage({
@@ -53,7 +50,6 @@ export function sceneSocket() {
               clientVersion: contracts.SCENE_CLIENT_VERSION,
             },
             hierarchy: [{ spaceId: scene.spaceId, label: scene.spaceId }],
-            presentationBindings,
             interactions: [],
             feedCursor: scene.revision,
             audienceHash: "session-test-audience",

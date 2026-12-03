@@ -34,13 +34,14 @@ node ../clockgrove/scripts/check-world-pack.mjs \
 ```
 
 Both options are required exactly once; paths are absolute or relative to the caller's working
-directory. For a pack without presentation metadata, pass an existing empty asset-manifest
-directory. The command never discovers or tests Clockgrove's committed packs. It reads the selected
+directory. `--assets` must name an existing directory, but no check reads it: conformance never
+reads a world's presentation, which the web client validates when it loads the world
+([presentation records](../../../docs/protocols/world-presentation.md#presentation-records)). The
+command never discovers or tests Clockgrove's committed packs. It reads the selected
 pack in the layout below and reuses the shared validation/build, reproducibility, immutability,
-genesis, contract coverage, presentation binding and scenario/golden-layout checks. Every selected
+genesis, contract coverage and scenario/golden-layout checks. Every selected
 scenario runs in Node and actual workerd, including parity, assertions, references, rule intents and
-runtime observations. Presentation manifests resolve under the explicit `--assets` directory.
-Engine-source neutrality remains a platform repository check; external world source is allowed
+runtime observations. Engine-source neutrality remains a platform repository check; external world source is allowed
 to contain its own identities.
 
 Successful runs print the existing `conformance-run` observation lines followed by
@@ -80,8 +81,8 @@ absolute paths also work, so the command can run from any directory. `--assets` 
 static-asset directory, unlike conformance's asset-manifest directory. Optional `--actor <id>`
 and `--object <id>` select the projected entities for the rail captures; otherwise the suite
 selects suitable entities from the selected world. The actor must produce recorded Why evidence.
-The pack's optional adjacent `runtime.json` supplies its runtime presentation bindings, just as
-in the local session. The world is never copied into the platform checkout.
+The pack's optional adjacent `runtime.json` supplies the web client's presentation records, just
+as in the local session. The world is never copied into the platform checkout.
 
 The command invokes the fixture's existing capture suite with the selected pack, shell and assets.
 It captures every shared state at 1536×864, 1280×720 and 390×844 on WebGPU and forced WebGL2.
@@ -208,7 +209,6 @@ Failures are `pack "<dir>": check "<check>": <detail>`, one line per problem.
 | `golden-match` | the committed reference is byte for byte the reference of the bundle, so the bundle's SHA-256 is the recorded one |
 | `rule-intent-coverage` | at least one of the pack's rules emits an intent in some committed scenario. Coverage means an emitted intent, whatever its firing's disposition: the runner executes it as a command and records the firing `committed`, `refused` or `suppressed` in `rules.firings` ([scenarios](scenarios.md)), and the reference pins that disposition |
 | `run-observations` | every run has a runtime identifier, duration and peak memory (or a stated reason for null), next to its bundle hash |
-| `presentation-bindings` | when the pack has `presentation.json`, it decodes as `PackPresentation` ([shared contracts](../../../docs/protocols/shared-contracts.md#asset-manifests-and-pack-presentation)), names the pack's id and version, binds only declared actors, and every binding and effect resolves to a decodable `assets/manifests/<assetId>/<family>.json` that depicts that actor (its `semantic.entity`) or, for a shared variant with a null entity, the actor's archetype. When it has `surfaces`, the pack's behaviour policy must declare `surfaces`; every labelled zone must be a zone of the pack and every treatment a channel band of the pack, and the decals must hold every mark (`SURFACE_DECAL_BUDGET_EXCEEDED` when a tier's summed `markCapacity` of the labelled zones whose treatments draw marks there exceeds that tier's budget; [world presentation](../../../docs/protocols/world-presentation.md)). The file is outside the pack source, so `seed-genesis` and `golden-match` prove the state hashes do not depend on it |
 | `engine-neutrality` | no engine source under the `contracts`, `domain`, `kernel`, `world-pack-sdk` and `simulator` `src` directories contains, outside comments, an identity declared by a committed pack (its id and the ids of its archetypes, traits, spaces, actors, rules, capabilities, policies, cognitive seeds and assets) or a reference-world name (`raccoon`, `stevie`, `gracie`, `green-lake`, case-insensitive). A comment that mentions one is not a violation |
 
 Both runtimes receive the same committed bytes, decode them with the SDK, build the artifact and call

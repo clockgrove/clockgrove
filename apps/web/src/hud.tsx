@@ -1,6 +1,5 @@
 import type {
   LivingScene,
-  SceneProjection,
   WorldClock,
   WorldFeedCategory,
   WorldModeState,
@@ -10,6 +9,7 @@ import { useEffect, useState } from "react";
 import { flashbackOpener } from "./flashback.js";
 import { Portrait } from "./portrait.js";
 import type { SceneSession } from "./scene-api.js";
+import type { LookedScene } from "./scene-look.js";
 import { useEntityRail, useFeedSheet, useLiveTier, useSceneView } from "./scene-state.js";
 import { whyOpener } from "./why.js";
 import { attachFirstGesture, browserAudioHost, loadAudioIndex, WorldAudio } from "./world-audio.js";
@@ -86,7 +86,7 @@ export function WorldClockHud({
  * starts on the viewer's first gesture; the visible toggle mutes it, remembered in browser storage.
  * A world whose reviewed output has no `audio.json` shows no control.
  */
-export function SoundControl({ projection }: { readonly projection: SceneProjection | undefined }) {
+export function SoundControl({ projection }: { readonly projection: LookedScene | undefined }) {
   const [audio, setAudio] = useState<WorldAudio | undefined>(undefined);
   const [muted, setMuted] = useState(false);
   const tier = useLiveTier((live) => live.tier);

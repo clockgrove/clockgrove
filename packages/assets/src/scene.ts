@@ -1,6 +1,7 @@
-import type { AssetManifest, PackPresentation } from "@clockgrove/contracts";
+import type { AssetManifest } from "@clockgrove/contracts";
 import { type AssetEntry, assetKey } from "./atlas.js";
 import { decodePng, encodePng, type RgbaImage } from "./png.js";
+import type { PackPresentation } from "./presentation.js";
 
 export interface SceneCamera {
   readonly originXMm: number;

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,8 +8,7 @@ import { checkScenarioGoldenLayout } from "./checks.js";
 import { ConformanceFailure } from "./failure.js";
 import { FIXTURE_SCENARIO, type FixturePackOptions, writeFixturePack } from "./fixture-pack.js";
 import { checkEngineNeutrality } from "./neutrality.js";
-import { type LoadedPack, loadPack, REPO_ROOT, WORLDS_ROOT } from "./pack-source.js";
-import { checkPresentationBindings } from "./presentation.js";
+import { type LoadedPack, loadPack } from "./pack-source.js";
 import { ResourceLedger } from "./runtime.js";
 import { checkScenarios } from "./scenarios.js";
 
@@ -48,93 +47,6 @@ const nodeOnly = (pack: LoadedPack) =>
   checkScenarios(pack, new ResourceLedger(), { workers: false });
 
 describe("conformance negative controls", () => {
-  it("fails presentation bindings to another pack, a missing actor and the wrong entity", async () => {
-    const pack = await loadPack(join(WORLDS_ROOT, "fixture"));
-    const directory = await mkdtemp(join(tmpdir(), "clockgrove-presentation-control-"));
-    temporary.push(directory);
-    const assetsRoot = join(directory, "assets");
-    await mkdir(join(assetsRoot, "fixture-critter"), { recursive: true });
-    const asset = JSON.parse(
-      await readFile(
-        join(REPO_ROOT, "packages/contracts/test/fixtures/asset-manifest/approved.json"),
-        "utf8",
-      ),
-    );
-    asset.semantic.entity = "beacon.master";
-    await writeFile(join(assetsRoot, "fixture-critter", "idle.json"), JSON.stringify(asset));
-    const binding = {
-      assetId: "fixture-critter",
-      animationFamily: "idle",
-      accessibilityLabel: "Keeper",
-    };
-    await writeFile(
-      join(directory, "presentation.json"),
-      JSON.stringify({
-        presentationVersion: 1,
-        assetManifestVersion: 2,
-        pack: { id: "clockgrove.test-world", version: "9.0.0" },
-        bindings: [
-          { ...binding, objectId: "beacon.ghost" },
-          { ...binding, objectId: "beacon.larder" },
-        ],
-        effects: [
-          { role: "path", assetId: "fixture-critter", animationFamily: "idle", objectId: null },
-          { role: "rain", assetId: "fixture-critter", animationFamily: "idle", objectId: null },
-          { role: "puddle", assetId: "fixture-critter", animationFamily: "idle", objectId: null },
-          {
-            role: "lantern",
-            assetId: "fixture-critter",
-            animationFamily: "idle",
-            objectId: "beacon.master",
-          },
-          {
-            role: "window",
-            assetId: "fixture-critter",
-            animationFamily: "idle",
-            objectId: "beacon.master",
-          },
-          {
-            role: "selection",
-            assetId: "fixture-critter",
-            animationFamily: "idle",
-            objectId: null,
-          },
-        ],
-      }),
-    );
-    const failure = await failureOf(() =>
-      checkPresentationBindings({ ...pack, directory }, assetsRoot),
-    );
-    expect(failure.problems.map(({ check, detail }) => `${check}: ${detail}`)).toEqual([
-      "presentation-bindings: presentation names clockgrove.test-world@9.0.0, the pack is clockgrove.test-world@1.2.0",
-      "presentation-bindings: bindings[0]: beacon.ghost is not an actor of the pack",
-      "presentation-bindings: bindings[1]: manifest fixture-critter/idle depicts beacon.master, not beacon.larder",
-    ]);
-  });
-
-  it("refuses surface treatments the pack does not declare and a decal budget too small for its marks", async () => {
-    const pack = await loadPack(join(WORLDS_ROOT, "fixture", "reference"));
-    const directory = await mkdtemp(join(tmpdir(), "clockgrove-surface-control-"));
-    temporary.push(directory);
-    const presentation = JSON.parse(
-      await readFile(join(pack.directory, "presentation.json"), "utf8"),
-    );
-    // The bark (4 marks), porch (4) and bed (3) draw marks at medium: 11 decals, one over 10.
-    presentation.surfaces.decals.medium = 10;
-    presentation.surfaces.zones.push({ zoneId: "attic-floor", label: "The attic floor" });
-    presentation.surfaces.treatments.push({
-      ...presentation.surfaces.treatments[0],
-      band: "charred",
-    });
-    await writeFile(join(directory, "presentation.json"), JSON.stringify(presentation));
-    const failure = await failureOf(() => checkPresentationBindings({ ...pack, directory }));
-    expect(failure.problems.map(({ check, detail }) => `${check}: ${detail}`)).toEqual([
-      "presentation-bindings: surfaces.zones[4]: attic-floor is not a zone of the pack",
-      "presentation-bindings: surfaces.treatments[7]: wear/charred is not a band of the pack",
-      "presentation-bindings: surfaces.decals.medium: SURFACE_DECAL_BUDGET_EXCEEDED: 11 marks, budget 10",
-    ]);
-  });
-
   it(
     "fails a mismatched reference, naming the run and part, and keeps both outputs for review",
     async () => {

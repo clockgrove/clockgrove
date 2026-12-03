@@ -156,6 +156,6 @@ optional `audio` field binds a soundtrack and the pack's actor events (a name, t
 actor's committed state that fires it, `move` or `arrive`, optionally limited to selected-action
 kinds, an optional repeat interval, a sound or variant set and a drop priority) to them,
 per the [pack presentation contract](../../../docs/protocols/shared-contracts.md#asset-manifests-and-pack-presentation).
-The runtime fires each event from the actor's committed state, whatever the actor's species or art,
-and the browser plays it ([world audio](../../../docs/protocols/world-presentation.md#world-audio-474)).
+The web client fires each event from the actor's committed movement and activity in the scene feed,
+whatever the actor's species or art, and plays it ([world audio](../../../docs/protocols/world-presentation.md#world-audio-474)).
 None of it is pack source: changing it changes no pack content hash, state hash or golden.

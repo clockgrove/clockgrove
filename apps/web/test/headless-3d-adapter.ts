@@ -1,3 +1,4 @@
+import type { SurfaceTier } from "@clockgrove/assets/presentation";
 import {
   applyScenePatch,
   emptyScene,
@@ -14,7 +15,6 @@ import type {
   ScenePatch,
   SceneProjection,
   SceneTransientCue,
-  SurfaceTier,
 } from "@clockgrove/contracts";
 import { type LookedScene, lookScene, type WorldPresentation } from "../src/scene-look.js";
 import { type SceneMaterial, scenePresentations } from "../src/scene-projection.js";
