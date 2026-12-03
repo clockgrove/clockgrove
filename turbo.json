@@ -65,8 +65,12 @@
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/scene-budgets.json"],
       "outputs": []
     },
+    "@clockgrove/domain#check": {
+      "dependsOn": ["transit", "@clockgrove/kernel#transit"],
+      "outputs": []
+    },
     "@clockgrove/runtime#check": {
-      "dependsOn": ["transit", "@clockgrove/assets#transit"],
+      "dependsOn": ["transit", "@clockgrove/assets#transit", "@clockgrove/web#transit"],
       "outputs": []
     },
     "@clockgrove/simulator#check": {
@@ -89,6 +93,10 @@
     },
     "@clockgrove/web#check": {
       "dependsOn": ["transit", "@clockgrove/assets#transit", "@clockgrove/runtime#transit"],
+      "outputs": []
+    },
+    "@clockgrove/world-pack-sdk#check": {
+      "dependsOn": ["transit", "@clockgrove/kernel#transit"],
       "outputs": []
     },
     "@clockgrove/testkit#test": {

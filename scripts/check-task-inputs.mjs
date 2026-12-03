@@ -197,8 +197,9 @@ export async function taskInputProblems(root) {
       return negated ? `!${resolved}` : resolved;
     });
 
-  // Files each package's tasks run: its own (less the tests its cached run excludes) for both
-  // tasks, and the test files its vitest config includes from outside the package for `test`.
+  // Files each package's tasks read: its own for `check` (the compiler sees every one), for
+  // `test` less the tests its vitest config excludes, and for `test` the test files that config
+  // includes from outside the package.
   const owners = new Map();
   for (const directory of packages.keys()) {
     const configFile = `${directory}/vitest.config.ts`;
@@ -210,7 +211,7 @@ export async function taskInputProblems(root) {
       const own = file.startsWith(`${directory}/`);
       const included = !own && globs.include.some((glob) => posix.matchesGlob(file, resolve(glob)));
       const excluded = own && globs.exclude.some((glob) => posix.matchesGlob(file, resolve(glob)));
-      const tasks = own && !excluded ? CACHED_TASKS : included ? ["test"] : [];
+      const tasks = own ? (excluded ? ["check"] : CACHED_TASKS) : included ? ["test"] : [];
       if (tasks.length)
         owners.set(file, [
           ...(owners.get(file) ?? []),
@@ -228,7 +229,9 @@ export async function taskInputProblems(root) {
       continue; // deleted in the working tree
     }
     for (const literal of literals(file, text)) {
-      for (const candidate of candidates(file, literal)) {
+      // tsconfig.base.json's paths resolve a workspace import whether or not it is a dependency.
+      const imported = byName.get(literal.match(/^@clockgrove\/[a-z0-9-]+(?=\/|$)/u)?.[0]);
+      for (const candidate of [...candidates(file, literal), ...(imported ? [imported] : [])]) {
         for (const document of unread)
           if (names(candidate, document))
             problems.push(
