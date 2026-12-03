@@ -31,6 +31,8 @@ interface DatabaseFixture {
   readonly environment: Readonly<Record<string, string>>;
 }
 
+const TICKET_SIGNING_KEY = "a-test-connection-ticket-key";
+
 const SCOPE = {
   tenantId: "tenant-runtime",
   worldId: "world-runtime",
@@ -84,7 +86,7 @@ describe("token secrecy", () => {
         new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
         {
           getSpace: (routeName, scope) => owners.getSpace(routeName, scope),
-          connectionTickets: { secret: "token-secrecy-ticket-signing-key-0123456789" },
+          connectionTickets: { secret: TICKET_SIGNING_KEY },
           identityLinking: dependencies.identityLinking,
         },
       );
@@ -137,8 +139,8 @@ describe("token secrecy", () => {
       ).toBe("correlation-secrecy|allow|local-subject\n");
       expect(logged.length).toBeGreaterThan(0);
       const output = logged.join("\n");
-      for (const secret of [valid, expired, forged, untrusted, second, ticket])
-        for (const fragment of [secret, secret.slice(secret.lastIndexOf(".") + 1)]) {
+      for (const carried of [valid, expired, forged, untrusted, second, ticket])
+        for (const fragment of [carried, carried.slice(carried.lastIndexOf(".") + 1)]) {
           expect(dump).not.toContain(fragment);
           // bytea columns (command bytes) are dumped as hex.
           expect(dump).not.toContain(Buffer.from(fragment).toString("hex"));
