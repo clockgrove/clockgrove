@@ -132,6 +132,69 @@ describe.concurrent("pnpm dev:world --scenario", () => {
     });
   }, 50_000);
 
+  it("approvals: a pending external write and an uncertain one, for the owner to decide", async () => {
+    await withScenario("approvals", async (world, owner, ready) => {
+      expect(ready.scenario).toBe("approvals");
+      const effects = (route: string, body: object = {}) =>
+        read(world, owner, `/v1/runtime/effects/${route}`, {
+          commandId: `test-${route}`,
+          ...body,
+        });
+      const { approvals } = await effects("approvals");
+      expect(
+        approvals.map((entry: { approval: { state: string }; arguments: unknown }) => [
+          entry.approval.state,
+          entry.arguments,
+        ]),
+      ).toEqual([["pending", { query: "unanswered" }]]);
+      expect(approvals[0].capability).toMatch(/^mcp:fixture:lookup:2025-11-25:[0-9a-f]{64}$/u);
+      const { uncertain } = await effects("uncertain");
+      expect(uncertain).toMatchObject([{ outcomeCode: "tool_uncertain" }]);
+      // The owner denies the pending call and marks the uncertain one done.
+      const denied = await effects("decide", {
+        approvalId: approvals[0].approval.approvalId,
+        decision: "denied",
+      });
+      expect(denied).toMatchObject({ state: "denied", decidedBy: "principal-runtime" });
+      const done = await effects("resolve", {
+        effectId: uncertain[0].effectId,
+        attemptId: uncertain[0].attemptId,
+        disposition: "done",
+      });
+      expect(done).toMatchObject({ disposition: "done", resolvedBy: "principal-runtime" });
+      expect([
+        (await effects("approvals")).approvals,
+        (await effects("uncertain")).uncertain,
+      ]).toEqual([[], []]);
+    });
+  }, 50_000);
+
+  it("research: a tool call that stays queued", async () => {
+    await withScenario("research", async (world, owner, ready) => {
+      expect(ready.scenario).toBe("research");
+      const [activation] = (
+        await read(world, owner, "/v1/runtime/activations/inspect", { actorId: KEEPER })
+      ).activations;
+      expect(activation).toMatchObject({ configurationId: "research-lookup", status: "pending" });
+      const turn = { sessionId: activation.sessionId, messageId: activation.messageId };
+      expect(await read(world, owner, "/v1/runtime/turns/status", turn)).toMatchObject({
+        phase: "tool_waiting",
+        toolCallId: expect.stringMatching(/^tool:/u),
+      });
+      const { runs } = await read(world, owner, "/v1/runtime/runs/search", {
+        sessionId: turn.sessionId,
+      });
+      const [run] = (await read(world, owner, "/v1/runtime/runs/inspect", { runId: runs[0].runId }))
+        .runs;
+      expect(run.status).toBe("running");
+      expect(run.steps.at(-1)).toMatchObject({
+        kind: "tool_proposal",
+        tool: expect.stringMatching(/^mcp:fixture:lookup:/u),
+        toolEvidence: { status: "waiting" },
+      });
+    });
+  }, 50_000);
+
   // Conversations, started twice with one seed: the same state both times.
   it("conversations: a deferred turn and a stale offer, the same every run", async () => {
     const state = () =>
@@ -191,6 +254,7 @@ function scenario(step: Partial<ScenarioStep>): Scenario {
   return {
     name: "probe",
     description: "probe",
+    externalEffects: "consumed",
     steps: [
       {
         as: "owner",
@@ -199,6 +263,7 @@ function scenario(step: Partial<ScenarioStep>): Scenario {
         save: {},
         status: 200,
         ends: "receipt",
+        poll: false,
         ...step,
       },
     ],

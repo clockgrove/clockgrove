@@ -1,15 +1,18 @@
 // The Worker entry of the local world behind `pnpm dev:world` (issue 670): the production entry with
 // the remote MCP installation operator composed, as the trusted local composition of
-// docs/protocols/mcp.md describes. The operator keeps its credentials in the isolated
+// docs/protocols/mcp.md describes, and governed research over it (issue 674), so an actor's turn
+// calls a bound tool through the external-effects queue and a protected write waits for approval. The operator keeps its credentials in the isolated
 // `clockgrove_mcp_secrets` connection under a per-run key and reaches only the deterministic fixture
 // server (./mcp-fixture.ts). Hosted activation stays refused: the operator composes only under
 // PROVIDER_ENVIRONMENT=local.
+import { PostgreSqlArtifactStore, WebCryptoKeyring } from "@clockgrove/persistence";
 import worker, {
   composeRuntime,
   injectRuntimeComposition,
   McpOperatorDO as ProductionMcpOperatorDO,
   type RuntimeEnvironment,
 } from "../src/cloudflare-entry.js";
+import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { mcpFixtureNetwork, mcpFixtureOAuthClient } from "./mcp-fixture.js";
 
 export * from "../src/cloudflare-entry.js";
@@ -19,6 +22,11 @@ type LocalEnvironment = RuntimeEnvironment & {
   readonly MCP_SECRET_DATABASE_URL: string;
   /** The per-run AES-256 credential key, base64url. */
   readonly MCP_CREDENTIAL_KEY: string;
+  /**
+   * Governed research's isolated privileged connection (the admin login, as the engine's native
+   * research fixture composes it); never the runtime's Hyperdrive.
+   */
+  readonly RESEARCH_DATABASE_URL: string;
 };
 
 /**
@@ -42,6 +50,7 @@ function compose(env: LocalEnvironment): Promise<void> {
     ])
     .then((key) => {
       const supplied = composeRuntime(env);
+      const keyring = WebCryptoKeyring.fromJson(env.ARTIFACT_KEYRING ?? "");
       injectRuntimeComposition(() => ({
         ...supplied,
         mcpConfiguration: {
@@ -50,6 +59,24 @@ function compose(env: LocalEnvironment): Promise<void> {
           network: mcpFixtureNetwork,
           oauthClient: mcpFixtureOAuthClient(env.AUTH_ORIGIN ?? LOCAL_CALLBACK_ORIGIN),
           maxInstallations: MAX_INSTALLATIONS,
+        },
+        // The policy and reserves are research's own defaults (docs/protocols/mcp.md).
+        researchConfiguration: {
+          withClient: (operation) =>
+            withHyperdrivePostgreSqlClient(env.RESEARCH_DATABASE_URL, operation),
+          artifacts: (client) => ({
+            put: async (authorization, input) =>
+              new PostgreSqlArtifactStore(client, { keyring: await keyring }).put(
+                authorization,
+                input,
+              ),
+            get: async (authorization, at) =>
+              new PostgreSqlArtifactStore(client, { keyring: await keyring }).get(
+                authorization,
+                at,
+              ),
+          }),
+          network: mcpFixtureNetwork,
         },
       }));
     });

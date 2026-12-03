@@ -36,6 +36,13 @@ const ENTRY = path.resolve(import.meta.dirname, "world-entry.ts");
 /** The compatibility date and flags of the deployed Worker (infra/wrangler/*.json). */
 const COMPATIBILITY_DATE = "2026-10-01";
 const COMPATIBILITY_FLAGS = ["nodejs_compat"];
+/** The queue governed research publishes tool calls on. */
+const EXTERNAL_EFFECTS_QUEUE = "local-external-effects";
+/**
+ * Decision: a call the consumer could not finish (a storage failure; the consumer never resends) is
+ * retried this often before its dead-letter queue, as the engine's native research harness does.
+ */
+const EXTERNAL_EFFECTS_RETRIES = 30;
 const hashPorts = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
 
 /**
@@ -386,6 +393,22 @@ export async function runLocalWorld(
                 HYPERDRIVE: connection(fixture.environment, port, "clockgrove_runtime"),
               },
               r2Buckets: { ARTIFACTS_BUCKET: "local-artifacts" },
+              // Governed research publishes each tool call here (./world-entry.ts). The world
+              // consumes it unless its scenario holds external effects, so a call stays queued.
+              queueProducers: {
+                EXTERNAL_EFFECTS_QUEUE: EXTERNAL_EFFECTS_QUEUE,
+                EXTERNAL_EFFECTS_DLQ: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
+              },
+              queueConsumers:
+                scenario?.externalEffects === "held"
+                  ? {}
+                  : {
+                      [EXTERNAL_EFFECTS_QUEUE]: {
+                        maxBatchTimeout: 0,
+                        maxRetries: EXTERNAL_EFFECTS_RETRIES,
+                        deadLetterQueue: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
+                      },
+                    },
               bindings: {
                 ...bindings,
                 MANAGEMENT_DATABASE_URL: connection(
@@ -400,6 +423,7 @@ export async function runLocalWorld(
                 ),
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
                 TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
+                RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),
                 // Per-run secrets: nothing they protect outlives the run. BETTER_AUTH_SECRET signs
                 // scene joins.
                 MCP_CREDENTIAL_KEY: randomBytes(32).toString("base64url"),
@@ -413,7 +437,7 @@ export async function runLocalWorld(
                 PROVIDER_ENVIRONMENT: "local",
                 WORLD_REACTIONS_QUEUE_NAME: "local-world-reactions",
                 COGNITIVE_INDEXING_QUEUE_NAME: "local-cognitive-indexing",
-                EXTERNAL_EFFECTS_QUEUE_NAME: "local-external-effects",
+                EXTERNAL_EFFECTS_QUEUE_NAME: EXTERNAL_EFFECTS_QUEUE,
               },
             }),
           );

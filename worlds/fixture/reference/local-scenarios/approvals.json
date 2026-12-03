@@ -1,0 +1,179 @@
+{
+  "scenarioVersion": 1,
+  "description": "The owner reviewed the world's MCP lookup tool as an external write and bound it to the keeper, whose due heartbeat called it with the query the server never answers. The owner approved that call, so its outcome is uncertain until the owner marks it done or failed; the keeper then called again, and that call waits for the owner to approve or deny it.",
+  "steps": [
+    {
+      "as": "owner",
+      "post": "/v1/runtime/mcp/connect-static",
+      "body": {
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "commandId": "approvals-install",
+        "installationId": "fixture",
+        "url": "https://mcp.fixture.clockgrove.test/static",
+        "token": "local-mcp-fixture-token"
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/mcp/list",
+      "body": {
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "commandId": "approvals-list"
+      },
+      "save": {
+        "tool": "installations.0.snapshot.candidates.0.id",
+        "hash": "installations.0.snapshot.candidates.0.schemaHash"
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/mcp/review",
+      "body": {
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "commandId": "approvals-review",
+        "installationId": "fixture",
+        "candidateId": "${tool}",
+        "schemaHash": "${hash}",
+        "protocolVersion": "2025-11-25",
+        "effectClass": "external-write",
+        "enabled": true
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/mcp/bind",
+      "body": {
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "commandId": "approvals-bind",
+        "installationId": "fixture",
+        "binding": {
+          "bindingId": "approvals-keeper",
+          "installationId": "fixture",
+          "candidateId": "${tool}",
+          "schemaHash": "${hash}",
+          "protocolVersion": "2025-11-25",
+          "scopeType": "actor",
+          "scopeId": "fixture.keeper",
+          "effect": "allow",
+          "enabled": true,
+          "constraints": {
+            "callsPerTurn": 1,
+            "effectClasses": [
+              "external-write"
+            ],
+            "budgetMicrousd": 250000
+          }
+        }
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/conversations/create",
+      "body": {
+        "version": 1,
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "actorId": "fixture.keeper"
+      },
+      "save": {
+        "session": "sessionId"
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/activations/configure",
+      "body": {
+        "version": 1,
+        "scope": "${scope}",
+        "actorId": "fixture.keeper",
+        "configuration": {
+          "id": "approvals-unanswered",
+          "sessionId": "${session}",
+          "kind": "heartbeat",
+          "nextWakeAt": 1,
+          "intervalMs": null,
+          "input": "fixture:use mcp:fixture:${tool}:2025-11-25:${hash} {\"query\":\"unanswered\"}",
+          "priority": 1,
+          "enabled": true,
+          "compiledRoutine": "escalate"
+        },
+        "policy": {
+          "allowModel": true,
+          "modelBudget": 10
+        }
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/effects/approvals",
+      "body": {
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "commandId": "approvals-list"
+      },
+      "save": {
+        "unanswered": "approvals.0.approval.approvalId"
+      },
+      "poll": true
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/effects/decide",
+      "body": {
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "commandId": "approvals-approve",
+        "approvalId": "${unanswered}",
+        "decision": "approved"
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/effects/uncertain",
+      "body": {
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "commandId": "approvals-uncertain"
+      },
+      "save": {
+        "uncertain": "uncertain.0.attemptId"
+      },
+      "poll": true
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/effects/approvals",
+      "body": {
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "commandId": "approvals-list"
+      },
+      "save": {
+        "pending": "approvals.0.approval.approvalId"
+      },
+      "poll": true
+    }
+  ]
+}

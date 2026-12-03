@@ -4,6 +4,7 @@
 // status, so a scenario reaches only what any client could; it never touches the database.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 /** A scenario name: also its file's basename. */
 export const SCENARIO_NAME = /^[a-z0-9][a-z0-9-]*$/u;
@@ -20,6 +21,11 @@ const ANSWER_LIMIT = 2000;
  * a slow runner and still fails a hung step well inside the 60 s per-file test limit.
  */
 export const STEP_TIMEOUT_MS = 30_000;
+/**
+ * Decision: how often a `poll` step is sent again. A queued tool call completes in about a second on
+ * the local world; a quarter second notices it promptly at four requests a second.
+ */
+const POLL_INTERVAL_MS = 250;
 
 export interface ScenarioStep {
   readonly as: "owner" | "player";
@@ -32,11 +38,21 @@ export interface ScenarioStep {
    * for an approval or a tool, so the stream closes with no receipt or refusal).
    */
   readonly ends: "receipt" | "waiting";
+  /**
+   * Sent again until it answers `status` and every `save` path has a value, within the step's
+   * deadline: how a scenario waits for work the world finishes on its own (a queued tool call).
+   */
+  readonly poll: boolean;
 }
 
 export interface Scenario {
   readonly name: string;
   readonly description: string;
+  /**
+   * `consumed` (the default): the world runs every queued external effect (an actor's tool call).
+   * `held`: the world publishes them but consumes none, so each call stays queued.
+   */
+  readonly externalEffects: "consumed" | "held";
   readonly steps: readonly ScenarioStep[];
 }
 
@@ -71,10 +87,13 @@ export async function readScenario(pack: string, name: string): Promise<Scenario
     throw new Error(`${where} cannot be read from ${file}: ${(error as Error).message}`);
   }
   if (!isRecord(parsed)) throw new Error(`${where} is not a JSON object`);
-  onlyKeys(parsed, ["scenarioVersion", "description", "steps"], where);
+  onlyKeys(parsed, ["scenarioVersion", "description", "externalEffects", "steps"], where);
   if (parsed.scenarioVersion !== 1) throw new Error(`${where} must have scenarioVersion 1`);
   if (typeof parsed.description !== "string" || parsed.description.length === 0)
     throw new Error(`${where} must have a description`);
+  const externalEffects = parsed.externalEffects ?? "consumed";
+  if (externalEffects !== "consumed" && externalEffects !== "held")
+    throw new Error(`${where}: "externalEffects" must be "consumed" or "held"`);
   const steps = parsed.steps;
   if (!Array.isArray(steps) || steps.length === 0)
     throw new Error(`${where} must have a non-empty steps array`);
@@ -83,10 +102,11 @@ export async function readScenario(pack: string, name: string): Promise<Scenario
   return {
     name,
     description: parsed.description,
+    externalEffects,
     steps: steps.map((step: unknown, index) => {
       const at = `${where} step ${index + 1}`;
       if (!isRecord(step)) throw new Error(`${at} is not a JSON object`);
-      onlyKeys(step, ["as", "post", "body", "save", "status", "ends"], at);
+      onlyKeys(step, ["as", "post", "body", "save", "status", "ends", "poll"], at);
       if (step.as !== "owner" && step.as !== "player")
         throw new Error(`${at}: "as" must be "owner" or "player"`);
       if (typeof step.post !== "string" || !step.post.startsWith("/v1/runtime/"))
@@ -101,7 +121,17 @@ export async function readScenario(pack: string, name: string): Promise<Scenario
       const ends = step.ends ?? "receipt";
       if (ends !== "receipt" && ends !== "waiting")
         throw new Error(`${at}: "ends" must be "receipt" or "waiting"`);
-      return { as: step.as, post: step.post, body: step.body, save, status, ends } as ScenarioStep;
+      const poll = step.poll ?? false;
+      if (typeof poll !== "boolean") throw new Error(`${at}: "poll" must be true or false`);
+      return {
+        as: step.as,
+        post: step.post,
+        body: step.body,
+        save,
+        status,
+        ends,
+        poll,
+      } as ScenarioStep;
     }),
   };
 }
@@ -154,6 +184,37 @@ export async function runScenario(
   ]);
   for (const [index, step] of scenario.steps.entries()) {
     if (stop.aborted) return;
+    const deadline = Date.now() + stepTimeoutMs;
+    for (;;) {
+      const saved = await sendStep(scenario, index, step, world, variables, stop, {
+        deadline,
+        stepTimeoutMs,
+      });
+      if (saved === "stopped") return;
+      if (saved instanceof Map) {
+        for (const [name, value] of saved) variables.set(name, value);
+        break;
+      }
+      // A poll step that has not answered as expected yet is sent again until its deadline.
+      if (!step.poll || Date.now() + POLL_INTERVAL_MS >= deadline) throw saved;
+      await sleep(POLL_INTERVAL_MS, undefined, { signal: stop }).catch(() => undefined);
+    }
+  }
+}
+
+/** Sends one step once: the values it saves, the error that failed it, or `stopped`. */
+async function sendStep(
+  scenario: Scenario,
+  index: number,
+  step: ScenarioStep,
+  world: ScenarioWorld,
+  variables: ReadonlyMap<string, unknown>,
+  stop: AbortSignal,
+  { deadline, stepTimeoutMs }: { readonly deadline: number; readonly stepTimeoutMs: number },
+): Promise<Map<string, unknown> | Error | "stopped"> {
+  const remaining = Math.max(deadline - Date.now(), 0);
+  const saved = new Map<string, unknown>();
+  try {
     let status: number | undefined;
     let text = "";
     const fail = (reason: string): never => {
@@ -174,13 +235,13 @@ export async function runScenario(
           accept: "application/x-ndjson, application/json",
         },
         body,
-        signal: AbortSignal.any([stop, AbortSignal.timeout(stepTimeoutMs)]),
+        signal: AbortSignal.any([stop, AbortSignal.timeout(remaining)]),
       });
       status = response.status;
       stream = (response.headers.get("content-type") ?? "").includes("application/x-ndjson");
       text = await response.text();
     } catch (error) {
-      if (stop.aborted) return;
+      if (stop.aborted) return "stopped";
       if ((error as Error).name === "TimeoutError") fail(`no answer within ${stepTimeoutMs} ms`);
       fail((error as Error).message);
     }
@@ -210,8 +271,12 @@ export async function runScenario(
     }
     for (const [name, dotPath] of Object.entries(step.save)) {
       const value = at(answer, dotPath);
-      if (value === undefined) fail(`the answer has nothing at "${dotPath}" to save as ${name}`);
-      variables.set(name, value);
+      if (value === undefined || value === null)
+        fail(`the answer has nothing at "${dotPath}" to save as ${name}`);
+      saved.set(name, value);
     }
+    return saved;
+  } catch (error) {
+    return error as Error;
   }
 }
