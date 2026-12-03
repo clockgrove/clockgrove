@@ -341,209 +341,53 @@ export function decodeSceneMaterialDelivery(
   }
   return { materialVersion: SCENE_MATERIAL_VERSION, renditions };
 }
-export interface SceneLighting {
-  readonly directional: readonly {
-    readonly kind: "sun" | "moon";
-    readonly direction: readonly [number, number, number];
-    readonly colour: string;
-    readonly intensity: number;
-  }[];
-  readonly placed: readonly {
-    readonly kind: "lantern" | "window";
-    readonly pose: LivingPose;
-    readonly colour: string;
-    readonly intensity: number;
-    readonly rangeMetres: number;
-  }[];
-  readonly weatherIntensity: number;
-  readonly gradingKey: string;
-  readonly environment?: {
-    readonly daylight: number;
-    readonly ambientColour: string;
-    readonly ambientIntensity: number;
-    readonly backgroundColour: string;
-    readonly fogColour: string;
-    readonly gradeColour: string;
-  };
-}
-/** Default presentation policy for #184: a canonical 24-hour cycle with two-hour
- * dawn/dusk transitions centred on 06:00/18:00. No wall-clock time enters the rig. */
-export function defaultSceneLighting(
-  simulationTime: bigint,
-  weather: { readonly rainIntensity: number },
-  effects: readonly SceneEffect[],
-): SceneLighting {
-  const day = 86_400_000n;
-  const phase = Number(((simulationTime % day) + day) % day) / Number(day);
-  const angle = phase * Math.PI * 2 - Math.PI / 2;
-  const direction: [number, number, number] = [Math.cos(angle), 0, -Math.sin(angle)];
-  const horizon = Math.sin(Math.PI / 12);
-  const t = Math.max(0, Math.min(1, (Math.sin(angle) + horizon) / (2 * horizon)));
-  const daylight = t * t * (3 - 2 * t);
-  const twilight = 4 * daylight * (1 - daylight);
-  const mix = (from: string, to: string, amount: number): string => {
-    const channels = [1, 3, 5].map((offset) => {
-      const a = Number.parseInt(from.slice(offset, offset + 2), 16);
-      const b = Number.parseInt(to.slice(offset, offset + 2), 16);
-      return Math.round(a + (b - a) * amount)
-        .toString(16)
-        .padStart(2, "0");
-    });
-    return `#${channels.join("")}`;
-  };
-  return {
-    directional: [
-      {
-        kind: "sun",
-        direction,
-        colour: mix("#fff1d6", "#ff9966", twilight),
-        intensity: Math.PI * daylight,
-      },
-      {
-        kind: "moon",
-        direction: direction.map((v) => -v) as [number, number, number],
-        colour: "#cbdcff",
-        intensity: Math.PI * 0.25 * (1 - daylight),
-      },
-    ],
-    placed: effects.flatMap((effect) =>
-      effect.role === "puddle"
-        ? []
-        : [
-            {
-              kind: effect.role,
-              pose: effect.pose,
-              colour: "#ffb966",
-              intensity: 1500 * (1 - daylight),
-              rangeMetres: 14.4,
-            },
-          ],
-    ),
-    weatherIntensity: weather.rainIntensity / 10_000,
-    gradingKey:
-      daylight === 0
-        ? "night"
-        : daylight === 1
-          ? weather.rainIntensity > 0
-            ? "overcast"
-            : "day"
-          : phase < 0.5
-            ? "dawn"
-            : "dusk",
-    environment: {
-      daylight,
-      ambientColour: mix("#9caeca", "#ffffff", daylight),
-      ambientIntensity: Math.PI * (0.4 + 0.6 * daylight),
-      backgroundColour: mix("#192b20", "#3f6b3a", daylight),
-      fogColour: mix("#25334c", "#43534b", daylight),
-      gradeColour: mix(mix("#d6dfff", "#ffffff", daylight), "#ffd6b0", twilight),
-    },
-  };
-}
-export function decodeSceneLighting(value: unknown, path = "lighting"): SceneLighting {
-  const v = record(value, path);
-  exactKeys(v, ["directional", "placed", "weatherIntensity", "gradingKey"], ["environment"], path);
-  const number = (value: unknown, p: string, min = 0, max = Number.MAX_VALUE): number => {
-    if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max)
-      throw new ContractDecodeError(p, "expected finite number within range");
-    return value;
-  };
-  const colour = (value: unknown, p: string): string => {
-    const c = string(value, p);
-    if (!/^#[0-9a-f]{6}$/u.test(c)) throw new ContractDecodeError(p, "expected RGB hex colour");
-    return c;
-  };
-  const environment =
-    v.environment === undefined ? undefined : record(v.environment, `${path}.environment`);
-  if (environment)
-    exactKeys(
-      environment,
-      [
-        "daylight",
-        "ambientColour",
-        "ambientIntensity",
-        "backgroundColour",
-        "fogColour",
-        "gradeColour",
-      ],
-      [],
-      `${path}.environment`,
-    );
-  return {
-    ...(environment === undefined
-      ? {}
-      : {
-          environment: {
-            daylight: number(environment.daylight, `${path}.environment.daylight`, 0, 1),
-            ambientColour: colour(environment.ambientColour, `${path}.environment.ambientColour`),
-            ambientIntensity: number(
-              environment.ambientIntensity,
-              `${path}.environment.ambientIntensity`,
-            ),
-            backgroundColour: colour(
-              environment.backgroundColour,
-              `${path}.environment.backgroundColour`,
-            ),
-            fogColour: colour(environment.fogColour, `${path}.environment.fogColour`),
-            gradeColour: colour(environment.gradeColour, `${path}.environment.gradeColour`),
-          },
-        }),
-    directional: array(v.directional, `${path}.directional`, (value, p) => {
-      const l = record(value, p);
-      exactKeys(l, ["kind", "direction", "colour", "intensity"], [], p);
-      const direction = array(l.direction, `${p}.direction`, (v, p) => number(v, p, -1, 1));
-      // Decision: 1e-6 admits Float32 unit-vector roundoff while refusing non-normalized data.
-      if (direction.length !== 3 || Math.abs(Math.hypot(...direction) - 1) > 0.000001)
-        throw new ContractDecodeError(p, "expected unit direction vector");
-      return {
-        kind: literal(l.kind, ["sun", "moon"], `${p}.kind`),
-        direction: direction as [number, number, number],
-        colour: colour(l.colour, `${p}.colour`),
-        intensity: number(l.intensity, `${p}.intensity`),
-      };
-    }),
-    placed: array(v.placed, `${path}.placed`, (value, p) => {
-      const l = record(value, p);
-      exactKeys(l, ["kind", "pose", "colour", "intensity", "rangeMetres"], [], p);
-      return {
-        kind: literal(l.kind, ["lantern", "window"], `${p}.kind`),
-        pose: decodeLivingPose(l.pose, `${p}.pose`),
-        colour: colour(l.colour, `${p}.colour`),
-        intensity: number(l.intensity, `${p}.intensity`),
-        rangeMetres: number(l.rangeMetres, `${p}.rangeMetres`),
-      };
-    }),
-    weatherIntensity: number(v.weatherIntensity, `${path}.weatherIntensity`, 0, 1),
-    gradingKey: string(v.gradingKey, `${path}.gradingKey`),
-  };
-}
 export interface ScenePresentationBinding {
   readonly objectId: ObjectId;
   readonly assetId: string;
   readonly animationFamily: string;
   readonly accessibilityLabel: string;
-  readonly material?: SceneMaterialDelivery;
   /** The pack declares that this object sways in the wind; absent, it stands still. */
   readonly sway?: true;
 }
 export type SceneProjectedEntity = LivingEntity;
-/** The placed presentation effects the live scene may show; the client decides from weather and clock. */
-export type SceneEffectRole = "puddle" | "lantern" | "window";
-/** One placed effect of the installed pack's presentation, at a pose in a projected frame. */
-export interface SceneEffect {
-  readonly role: SceneEffectRole;
-  readonly assetId: string;
-  readonly animationFamily: string;
-  readonly pose: LivingPose;
+/** The installed pack, which a client uses to pick the presentation data it loads itself. */
+export interface ScenePack {
+  readonly id: string;
+  readonly version: string;
 }
-export function decodeSceneEffect(value: unknown, path = "effect"): SceneEffect {
+export function decodeScenePack(value: unknown, path = "pack"): ScenePack {
   const v = record(value, path);
-  exactKeys(v, ["role", "assetId", "animationFamily", "pose"], [], path);
+  exactKeys(v, ["id", "version"], [], path);
+  return { id: string(v.id, `${path}.id`), version: string(v.version, `${path}.version`) };
+}
+/**
+ * One edge of an anchor graph whose frame the scene projects at its version: the frame-local
+ * coordinates of the edge's two anchors, as decimal strings.
+ */
+export interface SceneRoute {
+  readonly frameId: LivingPose["frameId"];
+  readonly frameVersion: number;
+  readonly from: readonly string[];
+  readonly to: readonly string[];
+}
+export function decodeSceneRoute(value: unknown, path = "route"): SceneRoute {
+  const v = record(value, path);
+  exactKeys(v, ["frameId", "frameVersion", "from", "to"], [], path);
+  const from = decodeLivingPose(
+    { frameId: v.frameId, frameVersion: v.frameVersion, coordinates: v.from },
+    path,
+  );
+  const to = decodeLivingPose(
+    { frameId: v.frameId, frameVersion: v.frameVersion, coordinates: v.to },
+    path,
+  );
+  if (from.coordinates.length !== to.coordinates.length)
+    throw new ContractDecodeError(`${path}.to`, "expected the same dimensions as from");
   return {
-    role: literal(v.role, ["puddle", "lantern", "window"], `${path}.role`),
-    assetId: string(v.assetId, `${path}.assetId`),
-    animationFamily: string(v.animationFamily, `${path}.animationFamily`),
-    pose: decodeLivingPose(v.pose, `${path}.pose`),
+    frameId: from.frameId,
+    frameVersion: from.frameVersion,
+    from: from.coordinates,
+    to: to.coordinates,
   };
 }
 /**
@@ -697,9 +541,10 @@ export interface SceneProjection extends BrowserScope {
   readonly audienceHash: string;
   /** Absent unless the decided audience allows `private_cognition`. */
   readonly privateCognition?: readonly ScenePrivateCognition[];
-  /** Absent when the installed pack places no effect in this scene. */
-  readonly effects?: readonly SceneEffect[];
-  readonly lighting?: SceneLighting;
+  /** The installed pack; absent from an offline composition's snapshot. */
+  readonly pack?: ScenePack;
+  /** Absent when no projected frame has an anchor-graph edge. */
+  readonly routes?: readonly SceneRoute[];
   /** Absent when no projected entity has a movement record. */
   readonly movements?: readonly SceneMovement[];
   /** Absent when the installed presentation binds no surface (issue 267). */
@@ -764,12 +609,7 @@ export function decodeScenePresentationBinding(
   path = "binding",
 ): ScenePresentationBinding {
   const v = record(value, path);
-  exactKeys(
-    v,
-    ["objectId", "assetId", "animationFamily", "accessibilityLabel"],
-    ["material", "sway"],
-    path,
-  );
+  exactKeys(v, ["objectId", "assetId", "animationFamily", "accessibilityLabel"], ["sway"], path);
   if (v.sway !== undefined && v.sway !== true)
     throw new ContractDecodeError(`${path}.sway`, "expected true when present");
   return {
@@ -777,9 +617,6 @@ export function decodeScenePresentationBinding(
     assetId: string(v.assetId, `${path}.assetId`),
     animationFamily: string(v.animationFamily, `${path}.animationFamily`),
     accessibilityLabel: string(v.accessibilityLabel, `${path}.accessibilityLabel`),
-    ...(v.material === undefined
-      ? {}
-      : { material: decodeSceneMaterialDelivery(v.material, `${path}.material`) }),
     ...(v.sway === true ? { sway: true as const } : {}),
   };
 }
@@ -806,16 +643,13 @@ export function decodeSceneProjection(value: unknown, path = "projection"): Scen
       "feedCursor",
       "audienceHash",
     ],
-    ["privateCognition", "effects", "lighting", "movements", "surfaces", "audio"],
+    ["privateCognition", "pack", "routes", "movements", "surfaces", "audio"],
     path,
   );
-  if (compatibility.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION && v.effects !== undefined)
-    throw new ContractDecodeError(`${path}.effects`, "absent from projection version 1");
-  if (
-    compatibility.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION &&
-    v.lighting !== undefined
-  )
-    throw new ContractDecodeError(`${path}.lighting`, "absent from projection version 1");
+  if (compatibility.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION && v.pack !== undefined)
+    throw new ContractDecodeError(`${path}.pack`, "absent from projection version 1");
+  if (compatibility.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION && v.routes !== undefined)
+    throw new ContractDecodeError(`${path}.routes`, "absent from projection version 1");
   if (
     compatibility.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION &&
     v.movements !== undefined
@@ -853,9 +687,6 @@ export function decodeSceneProjection(value: unknown, path = "projection"): Scen
     revision,
     simulationTime,
     weather: living.weather,
-    ...(v.lighting === undefined
-      ? {}
-      : { lighting: decodeSceneLighting(v.lighting, `${path}.lighting`) }),
     hierarchy: decodeHierarchy(v.hierarchy, living.spaceId, `${path}.hierarchy`),
     frames: living.frames,
     entities: living.entities,
@@ -882,9 +713,10 @@ export function decodeSceneProjection(value: unknown, path = "projection"): Scen
             `${path}.privateCognition`,
           ),
         }),
-    ...(v.effects === undefined
+    ...(v.pack === undefined ? {} : { pack: decodeScenePack(v.pack, `${path}.pack`) }),
+    ...(v.routes === undefined
       ? {}
-      : { effects: array(v.effects, `${path}.effects`, decodeSceneEffect) }),
+      : { routes: array(v.routes, `${path}.routes`, decodeSceneRoute) }),
     ...(v.movements === undefined
       ? {}
       : {
@@ -942,11 +774,11 @@ export type ScenePatchOperation =
       readonly op: "set_private_cognition";
       readonly entries: readonly ScenePrivateCognition[];
     }
-  | { readonly op: "set_effects"; readonly effects: readonly SceneEffect[] }
+  | { readonly op: "set_pack"; readonly pack: ScenePack }
+  | { readonly op: "set_routes"; readonly routes: readonly SceneRoute[] }
   | { readonly op: "set_movements"; readonly movements: readonly SceneMovement[] }
   | { readonly op: "set_surfaces"; readonly surfaces: SceneSurfaces | null }
-  | { readonly op: "set_audio"; readonly audio: SceneAudio | null }
-  | { readonly op: "set_lighting"; readonly lighting: SceneLighting | null };
+  | { readonly op: "set_audio"; readonly audio: SceneAudio | null };
 export interface ScenePatch {
   readonly fromRevision: bigint;
   readonly toRevision: bigint;
@@ -1010,15 +842,12 @@ export function decodeScenePatchOperation(value: unknown, path = "operation"): S
         op: v.op,
         entries: array(v.entries, `${path}.entries`, decodeScenePrivateCognition),
       };
-    case "set_lighting":
-      exactKeys(v, ["op", "lighting"], [], path);
-      return {
-        op: v.op,
-        lighting: v.lighting === null ? null : decodeSceneLighting(v.lighting, `${path}.lighting`),
-      };
-    case "set_effects":
-      exactKeys(v, ["op", "effects"], [], path);
-      return { op: v.op, effects: array(v.effects, `${path}.effects`, decodeSceneEffect) };
+    case "set_pack":
+      exactKeys(v, ["op", "pack"], [], path);
+      return { op: v.op, pack: decodeScenePack(v.pack, `${path}.pack`) };
+    case "set_routes":
+      exactKeys(v, ["op", "routes"], [], path);
+      return { op: v.op, routes: array(v.routes, `${path}.routes`, decodeSceneRoute) };
     case "set_movements":
       exactKeys(v, ["op", "movements"], [], path);
       return {
@@ -1070,7 +899,7 @@ export function decodeScenePatch(value: unknown, path = "patch"): ScenePatch {
   if (toRevision <= fromRevision)
     throw new ContractDecodeError(`${path}.toRevision`, "revision must advance");
   const operations = array(v.operations, `${path}.operations`, decodeScenePatchOperation);
-  // A patch built for projection version 1 cannot carry version 2's `set_effects`.
+  // A patch built for projection version 1 cannot carry version 2's operations.
   if (
     operations.some(
       (operation) =>
@@ -1080,8 +909,8 @@ export function decodeScenePatch(value: unknown, path = "patch"): ScenePatch {
   )
     operations.forEach((operation, index) => {
       if (
-        operation.op === "set_effects" ||
-        operation.op === "set_lighting" ||
+        operation.op === "set_pack" ||
+        operation.op === "set_routes" ||
         operation.op === "set_movements" ||
         operation.op === "set_surfaces" ||
         operation.op === "set_audio"

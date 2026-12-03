@@ -48,8 +48,10 @@ import {
   validateContent,
   validateContentLighting,
 } from "./renderer-content.js";
+import { type LookedScene, lookScene, type WorldPresentation } from "./scene-look.js";
 import { clearsSilhouette, type OcclusionMetrics, SceneOcclusion } from "./scene-occlusion.js";
 import { worldShell } from "./shell.js";
+import { worldPresentations } from "./world-presentation.js";
 import {
   CLOSE_RANGE_ZOOM,
   cyclePick,
@@ -496,7 +498,9 @@ export class ThreeWorldSceneAdapter implements WorldSceneAdapter {
     if (!this.initialized) return "initializing";
     return "isWebGPUBackend" in this.renderer.backend ? "webgpu" : "webgl2";
   }
-  private projection: SceneProjection | undefined;
+  /** The feed's facts, which patches apply to; `projection` is their look, which is drawn. */
+  private facts: SceneProjection | undefined;
+  private projection: LookedScene | undefined;
   private scope: string | undefined;
   private atlas = new Map<string, AtlasEntry>();
   private drawn = new Map<ObjectId, Drawn>();
@@ -638,6 +642,7 @@ export class ThreeWorldSceneAdapter implements WorldSceneAdapter {
     report: RendererReport = () => {},
     private readonly suppliedContent?: RendererContent,
     private readonly limits: RendererLimits = {},
+    private readonly presentations: readonly WorldPresentation[] = worldPresentations,
   ) {
     this.parent = parent;
     this.ready = ready;
@@ -1321,12 +1326,13 @@ export class ThreeWorldSceneAdapter implements WorldSceneAdapter {
     }
   }
   loadSnapshot(snapshot: SceneProjection, kind: "snapshot" | "patch" = "snapshot"): void {
-    this.projection = snapshot;
+    this.facts = snapshot;
+    this.projection = lookScene(snapshot, this.presentations);
     this.draw(kind);
   }
   applyPatch(patch: ScenePatch): void {
-    if (!this.projection || patch.fromRevision !== this.projection.revision) return;
-    this.loadSnapshot(applyScenePatch(this.projection, patch), "patch");
+    if (!this.facts || patch.fromRevision !== this.facts.revision) return;
+    this.loadSnapshot(applyScenePatch(this.facts, patch), "patch");
   }
   onIntent(handler: (intent: SceneIntent) => void): () => void {
     this.handlers.add(handler);
@@ -1825,7 +1831,7 @@ export class ThreeWorldSceneAdapter implements WorldSceneAdapter {
       mesh.material.map.dispose();
     mesh.material?.dispose();
   }
-  private drawEnvironment(projection: SceneProjection): void {
+  private drawEnvironment(projection: LookedScene): void {
     this.night = isNight(projection.simulationTime, this.dayLength);
     this.scene.userData.night = this.night;
     const environment = projection.lighting?.environment;
@@ -2195,7 +2201,7 @@ export class ThreeWorldSceneAdapter implements WorldSceneAdapter {
    * #267: the derived look of the projected surfaces, lying on the floor. A region is a quad over its
    * rectangle, an object a floor ellipse at its foot; decals show only at close range.
    */
-  private drawSurfaces(projection: SceneProjection): void {
+  private drawSurfaces(projection: LookedScene): void {
     if (!projection.surfaces) {
       if (this.surfaceKey) this.releaseSurfaces();
       return;
@@ -2322,7 +2328,7 @@ export class ThreeWorldSceneAdapter implements WorldSceneAdapter {
     this.metrics.surfaceDecalsWithheld = look.withheld;
     this.dirty = true;
   }
-  private drawEffects(projection: SceneProjection): void {
+  private drawEffects(projection: LookedScene): void {
     const effects = projection.effects ?? [];
     const key = JSON.stringify(
       effects.map((effect) => [effect.role, effect.assetId, effect.animationFamily, effect.pose]),
@@ -2368,7 +2374,7 @@ export class ThreeWorldSceneAdapter implements WorldSceneAdapter {
       const visible =
         item.role !== "puddle" && daylight !== undefined
           ? alpha > 0
-          : shown.has(effects[item.index] as NonNullable<SceneProjection["effects"]>[number]);
+          : shown.has(effects[item.index] as NonNullable<LookedScene["effects"]>[number]);
       const was = item.sprite.visible && !this.effectFades.has(item.sprite);
       if (visible) {
         this.effectFades.delete(item.sprite);
@@ -2997,6 +3003,7 @@ export class ThreeWorldSceneAdapter implements WorldSceneAdapter {
     this.effects = [];
     this.overlay = [];
     this.selection = undefined;
+    this.facts = undefined;
     this.projection = undefined;
     this.order = [];
     this.cueKeys = [];

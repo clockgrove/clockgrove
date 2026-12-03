@@ -168,7 +168,22 @@ function expectedOperations(canonical: HydratedWorldOwner): ScenePatchOperation[
     },
     { op: "set_clock", simulationTime: state.simulationTime },
     { op: "set_weather", weather: state.weather },
-    { op: "set_effects", effects: [] },
+    {
+      op: "set_pack",
+      pack: { id: canonical.packId as string, version: canonical.packVersion as string },
+    },
+    // Every frame of this world is projected, so each anchor-graph edge is a route.
+    ...(() => {
+      const routes = (state.anchorGraphs ?? []).flatMap((graph) =>
+        graph.edges.map((edge) => ({
+          frameId: graph.frameId,
+          frameVersion: graph.frameVersion,
+          from: graph.anchors.find((a) => a.anchorId === edge.from)!.coordinates.map(String),
+          to: graph.anchors.find((a) => a.anchorId === edge.to)!.coordinates.map(String),
+        })),
+      );
+      return routes.length === 0 ? [] : [{ op: "set_routes" as const, routes }];
+    })(),
     // #363: the subject's committed movement record, so its walk is drawn walking.
     {
       op: "set_movements",

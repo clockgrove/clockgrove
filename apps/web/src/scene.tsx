@@ -12,6 +12,7 @@ import { PlaygroundPack, playgroundHosted } from "./playground-pack.js";
 import { ArrivalReadiness, CompatibilityRecovery } from "./recovery.js";
 import type { RendererContent } from "./renderer-content.js";
 import { SceneSession, type ViewTraceProjection } from "./scene-api.js";
+import { lookScene } from "./scene-look.js";
 import { sceneStatusText } from "./scene-projection.js";
 import {
   useDirectoryQuery,
@@ -45,6 +46,7 @@ import { Timeline } from "./timeline.js";
 import { RecordedWhyPanel } from "./why.js";
 import { bootStatusText } from "./world-boot.js";
 import { WorldDebugger } from "./world-debugger.js";
+import { worldPresentations } from "./world-presentation.js";
 import { parseWorldRoute, worldRoutePath } from "./world-route.js";
 import {
   effectsText,
@@ -460,6 +462,12 @@ export function WorldApp({
   const viewing =
     state.projection?.hierarchy.find((place) => place.spaceId === (viewed ?? scene?.spaceId))
       ?.label ?? shown?.spaceLabel;
+  // The look is derived once per committed projection, not on every render of the shell.
+  const projection = state.projection;
+  const effects = useMemo(
+    () => projection && effectsText(lookScene(projection, worldPresentations), dayLengthMs),
+    [projection, dayLengthMs],
+  );
   return (
     <div
       ref={shell}
@@ -610,10 +618,10 @@ export function WorldApp({
             <p>Canonical revision: {scene.revision}</p>
             <p>Canonical time: {scene.simulationTime}</p>
             <p>Rain intensity: {scene.weather.rainIntensity}</p>
-            {state.projection && (
+            {effects && (
               <>
-                <p>Puddles: {effectsText(state.projection, dayLengthMs).puddles}</p>
-                <p>Lights: {effectsText(state.projection, dayLengthMs).lights}</p>
+                <p>Puddles: {effects.puddles}</p>
+                <p>Lights: {effects.lights}</p>
               </>
             )}
             <p>

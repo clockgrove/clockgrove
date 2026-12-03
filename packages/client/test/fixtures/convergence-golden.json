@@ -7,24 +7,15 @@
         "clientVersion": 1,
         "projectionVersion": 2
       },
-      "effects": [
-        {
-          "animationFamily": "loop",
-          "assetId": "puddle",
-          "pose": {
-            "coordinates": ["4", "5"],
-            "frameId": "hall-frame",
-            "frameVersion": 1
-          },
-          "role": "puddle"
-        }
-      ],
       "entities": [
         {
           "archetypeId": "resident",
           "objectId": "keeper",
           "pose": {
-            "coordinates": ["-9007199254740993", "2"],
+            "coordinates": [
+              "-9007199254740993",
+              "2"
+            ],
             "frameId": "hall-frame",
             "frameVersion": 1
           },
@@ -53,9 +44,15 @@
           "frameId": "hall-frame",
           "gravity": {
             "kind": "constant-vector",
-            "vector": ["0", "-9800"]
+            "vector": [
+              "0",
+              "-9800"
+            ]
           },
-          "origin": ["0", "0"],
+          "origin": [
+            "0",
+            "0"
+          ],
           "unit": {
             "fractionalDigits": 0,
             "name": "millimetre"
@@ -98,6 +95,10 @@
           "mode": "cognitive"
         }
       ],
+      "pack": {
+        "id": "clockgrove.fixture-hall",
+        "version": "1.0.0"
+      },
       "presentationBindings": [
         {
           "accessibilityLabel": "Keeper resting",
@@ -108,6 +109,20 @@
       ],
       "privacyClass": "public_scene",
       "revision": "9007199254740993",
+      "routes": [
+        {
+          "frameId": "hall-frame",
+          "frameVersion": 1,
+          "from": [
+            "2",
+            "4"
+          ],
+          "to": [
+            "6",
+            "6"
+          ]
+        }
+      ],
       "simulationTime": "9007199254740995",
       "spaceId": "hall",
       "tenantId": "tenant-scene",
@@ -117,7 +132,7 @@
       },
       "worldId": "world-hall"
     },
-    "hash": "915d311e76c446b5c46d809eb702502d289b2e10b18599f968546de85b566ae7"
+    "hash": "6d27b58b8510ba84f696585106a68cadb7b1f784ba80f76463aca49f071e3536"
   },
   "commit": {
     "content": {
@@ -127,24 +142,15 @@
         "clientVersion": 1,
         "projectionVersion": 2
       },
-      "effects": [
-        {
-          "animationFamily": "loop",
-          "assetId": "puddle",
-          "pose": {
-            "coordinates": ["4", "5"],
-            "frameId": "hall-frame",
-            "frameVersion": 1
-          },
-          "role": "puddle"
-        }
-      ],
       "entities": [
         {
           "archetypeId": "resident",
           "objectId": "keeper",
           "pose": {
-            "coordinates": ["-9007199254740993", "2"],
+            "coordinates": [
+              "-9007199254740993",
+              "2"
+            ],
             "frameId": "hall-frame",
             "frameVersion": 1
           },
@@ -173,9 +179,15 @@
           "frameId": "hall-frame",
           "gravity": {
             "kind": "constant-vector",
-            "vector": ["0", "-9800"]
+            "vector": [
+              "0",
+              "-9800"
+            ]
           },
-          "origin": ["0", "0"],
+          "origin": [
+            "0",
+            "0"
+          ],
           "unit": {
             "fractionalDigits": 0,
             "name": "millimetre"
@@ -223,6 +235,10 @@
           "mode": "cognitive"
         }
       ],
+      "pack": {
+        "id": "clockgrove.fixture-hall",
+        "version": "1.0.0"
+      },
       "presentationBindings": [
         {
           "accessibilityLabel": "Keeper resting",
@@ -233,6 +249,20 @@
       ],
       "privacyClass": "public_scene",
       "revision": "9007199254740994",
+      "routes": [
+        {
+          "frameId": "hall-frame",
+          "frameVersion": 1,
+          "from": [
+            "2",
+            "4"
+          ],
+          "to": [
+            "6",
+            "6"
+          ]
+        }
+      ],
       "simulationTime": "9007199254740997",
       "spaceId": "hall",
       "tenantId": "tenant-scene",
@@ -242,7 +272,7 @@
       },
       "worldId": "world-hall"
     },
-    "hash": "1eb92caee20e32b4ab63e0fcda0150a0225460fb6b1766f77ed005e2fa2abb61"
+    "hash": "6d17086a90037237d4b7531f8bdc5ff3738618dfc9fffb617b2c9a942aa05b06"
   },
   "final": {
     "content": {
@@ -252,24 +282,15 @@
         "clientVersion": 1,
         "projectionVersion": 2
       },
-      "effects": [
-        {
-          "animationFamily": "loop",
-          "assetId": "puddle",
-          "pose": {
-            "coordinates": ["4", "5"],
-            "frameId": "hall-frame",
-            "frameVersion": 1
-          },
-          "role": "puddle"
-        }
-      ],
       "entities": [
         {
           "archetypeId": "resident",
           "objectId": "keeper",
           "pose": {
-            "coordinates": ["-9007199254740993", "2"],
+            "coordinates": [
+              "-9007199254740993",
+              "2"
+            ],
             "frameId": "hall-frame",
             "frameVersion": 1
           },
@@ -298,9 +319,15 @@
           "frameId": "hall-frame",
           "gravity": {
             "kind": "constant-vector",
-            "vector": ["0", "-9800"]
+            "vector": [
+              "0",
+              "-9800"
+            ]
           },
-          "origin": ["0", "0"],
+          "origin": [
+            "0",
+            "0"
+          ],
           "unit": {
             "fractionalDigits": 0,
             "name": "millimetre"
@@ -348,6 +375,10 @@
           "mode": "cognitive"
         }
       ],
+      "pack": {
+        "id": "clockgrove.fixture-hall",
+        "version": "1.0.0"
+      },
       "presentationBindings": [
         {
           "accessibilityLabel": "Keeper resting",
@@ -358,6 +389,20 @@
       ],
       "privacyClass": "public_scene",
       "revision": "9007199254740996",
+      "routes": [
+        {
+          "frameId": "hall-frame",
+          "frameVersion": 1,
+          "from": [
+            "2",
+            "4"
+          ],
+          "to": [
+            "6",
+            "6"
+          ]
+        }
+      ],
       "simulationTime": "9007199254740997",
       "spaceId": "hall",
       "tenantId": "tenant-scene",
@@ -367,6 +412,6 @@
       },
       "worldId": "world-hall"
     },
-    "hash": "8b259fa33405c55f43a0c17c91dcca02b508729a0273230bf6d56e7b48a30633"
+    "hash": "1d380a76c8bd09141a8aa01d77829a397cd1e81f8d7dbdbe95b1eff4b426c79b"
   }
 }

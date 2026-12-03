@@ -6,9 +6,10 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createServer } from "../../apps/web/node_modules/vite/dist/node/index.js";
+import { defaultSceneLighting } from "../../apps/web/src/scene-look.ts";
 import { neutralShell } from "../../apps/web/src/shell-input.ts";
 import { effectsText } from "../../apps/web/src/world-scene-adapter.ts";
-import { decodeSceneProjection, defaultSceneLighting } from "../../packages/contracts/src/index.ts";
+import { decodeSceneProjection } from "../../packages/contracts/src/index.ts";
 
 const root = path.resolve(".");
 let world;
@@ -603,29 +604,26 @@ it.each(["webgpu", "webgl2"])(
           ? `patchApplicationMs median of ${JSON.stringify(patchDraws)}`
           : `${name} ${value}`,
       ).toEqual([name, true]);
-    // Continuous projected time of day: the projection's lighting sets the lights and grade, which
-    // wrap at midnight and change the drawn picture (moved from golden-states, issue 619).
+    // Continuous projected time of day: the lighting the client derives sets the lights and grade,
+    // which wrap at midnight and change the drawn picture (moved from golden-states, issue 619). The
+    // fixture page's `-lantern` pack places a lantern at the marker.
     const committed = JSON.parse(
       await readFile(path.join(root, "worlds/fixture/renderer/snapshot.json"), "utf8"),
     );
     const pose = committed.entities[0].pose;
-    const wire = {
-      ...committed,
-      effects: [{ role: "lantern", assetId: "fixture-lamp", animationFamily: "static", pose }],
-    };
+    const lantern = { role: "lantern", assetId: "fixture-lamp", animationFamily: "static", pose };
+    const wire = { ...committed, pack: { id: "fixture-renderer-lantern", version: "1.0.0" } };
     const times = [
       0, 21600000, 43200000, 64800000, 21599000, 21601000, 64799000, 64801000, 86400000,
     ];
-    const projections = times.map((time) => ({
-      ...wire,
-      simulationTime: String(time),
-      lighting: defaultSceneLighting(BigInt(time), { rainIntensity: 0 }, wire.effects),
-    }));
+    const projections = times.map((time) => ({ ...wire, simulationTime: String(time) }));
     for (const projection of projections) decodeSceneProjection(projection);
     expect(
-      projections
-        .slice(0, 4)
-        .map((p) => effectsText({ ...p, simulationTime: BigInt(p.simulationTime) }).lights),
+      times.slice(0, 4).map((time) => {
+        const simulationTime = BigInt(time);
+        const lighting = defaultSceneLighting(simulationTime, { rainIntensity: 0 }, [lantern]);
+        return effectsText({ ...committed, simulationTime, effects: [lantern], lighting }).lights;
+      }),
     ).toEqual(["lantern lit", "lantern lit", "off", "lantern lit"]);
     const day = await page.evaluate(
       async ({ projections, wire }) => {
@@ -658,19 +656,24 @@ it.each(["webgpu", "webgl2"])(
         }
         const original = f.capture();
         const [midnight] = projections.slice(-1);
-        const { environment } = midnight.lighting;
-        load({
-          ...midnight,
+        const { lighting } = adapter.projection;
+        adapter.drawEnvironment({
+          ...adapter.projection,
           lighting: {
-            ...midnight.lighting,
-            environment: { ...environment, gradeColour: "#ff0000" },
+            ...lighting,
+            environment: { ...lighting.environment, gradeColour: "#ff0000" },
           },
         });
         const gradeChangesPixels = original !== f.capture();
         load(midnight);
         adapter.setQuality("high");
         const highGrade = adapter.environmentGrade.value.getHexString();
-        load({ ...wire, simulationTime: "43200000" });
+        // A pack the page has no presentation for is drawn unlit.
+        load({
+          ...wire,
+          pack: { id: "unpresented", version: "1.0.0" },
+          simulationTime: "43200000",
+        });
         const unlit = [
           adapter.ambient.intensity,
           adapter.ambient.color.getHexString(),

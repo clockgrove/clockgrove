@@ -4,7 +4,6 @@ import {
   type MaterialChannel,
   metresPerUnit,
   type ObjectId,
-  type SceneEffect,
   type SceneMaterialDelivery,
   type ScenePatch,
   type SceneProjection,
@@ -14,6 +13,7 @@ import {
   type SurfaceTier,
   type WorldObjectId,
 } from "@clockgrove/contracts";
+import type { LookedScene, SceneEffect } from "./scene-look.js";
 
 /** What a renderer asks the shell to do; it never mutates the world (Wave 4 plan §3.2). */
 export interface SceneIntent {
@@ -166,7 +166,7 @@ export function isNight(simulationTime: bigint, dayLengthMs = CANONICAL_DAY_MS):
 }
 /** The effects shown now, decided from the committed projection and the pack's day length. */
 export function shownEffects(
-  projection: Pick<SceneProjection, "effects" | "weather" | "simulationTime" | "lighting">,
+  projection: Pick<LookedScene, "effects" | "weather" | "simulationTime" | "lighting">,
   dayLengthMs?: bigint,
 ): SceneEffect[] {
   const raining = projection.weather.rainIntensity > 0;
@@ -181,7 +181,7 @@ export function shownEffects(
 }
 /** The text path's description of the same conditions the canvas draws. */
 export function effectsText(
-  projection: Pick<SceneProjection, "effects" | "weather" | "simulationTime" | "lighting">,
+  projection: Pick<LookedScene, "effects" | "weather" | "simulationTime" | "lighting">,
   dayLengthMs?: bigint,
 ): { puddles: string; lights: string } {
   const shown = shownEffects(projection, dayLengthMs);

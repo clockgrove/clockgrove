@@ -114,7 +114,7 @@ it("refuses a patch declaring a newer projection version with its stable code, w
     );
 });
 
-it("accepts the prior projection version 1 only without version 2's effects", async () => {
+it("accepts the prior projection version 1 only without version 2's pack and routes", async () => {
   const [snapshot, patch] = await Promise.all(
     ["snapshot", "patch"].map(async (name) =>
       JSON.parse(
@@ -126,19 +126,19 @@ it("accepts the prior projection version 1 only without version 2's effects", as
     ),
   );
   const v1 = { projectionVersion: 1, assetManifestVersion: 2, clientVersion: 1 };
-  const { effects: _effects, ...prior } = snapshot.payload;
+  const { pack: _pack, routes: _routes, ...prior } = snapshot.payload;
   const decoded = decodeObserverSceneMessage({
     ...snapshot,
     payload: { ...prior, compatibility: v1 },
   });
   expect(decoded.type === "snapshot" && decoded.payload.compatibility).toEqual(v1);
-  expect(decoded.type === "snapshot" && decoded.payload.effects).toBeUndefined();
+  expect(decoded.type === "snapshot" && decoded.payload.routes).toBeUndefined();
   expect(() =>
     decodeObserverSceneMessage({
       ...snapshot,
       payload: { ...snapshot.payload, compatibility: v1 },
     }),
-  ).toThrow("projection.effects: absent from projection version 1");
+  ).toThrow("projection.pack: absent from projection version 1");
   const priorOperations = patch.payload.operations.map((operation: { op: string }) =>
     operation.op === "set_compatibility" ? { ...operation, compatibility: v1 } : operation,
   );
@@ -149,7 +149,7 @@ it("accepts the prior projection version 1 only without version 2's effects", as
     }),
   ).toThrow(/operations\[\d+\]\.op: absent from projection version 1$/u);
   const withoutEffects = priorOperations.filter(
-    (operation: { op: string }) => operation.op !== "set_effects",
+    (operation: { op: string }) => operation.op !== "set_pack" && operation.op !== "set_routes",
   );
   expect(
     decodeObserverSceneMessage({

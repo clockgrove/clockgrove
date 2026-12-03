@@ -50,8 +50,8 @@ export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): Scen
   let feedCursor = scene.feedCursor;
   let compatibility = scene.compatibility;
   let privateCognition = scene.privateCognition;
-  let effects = scene.effects;
-  let lighting = scene.lighting;
+  let pack = scene.pack;
+  let routes = scene.routes;
   let movements = scene.movements;
   let surfaces = scene.surfaces;
   let audio = scene.audio;
@@ -102,11 +102,11 @@ export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): Scen
       case "set_private_cognition":
         privateCognition = operation.entries;
         break;
-      case "set_lighting":
-        lighting = operation.lighting ?? undefined;
+      case "set_pack":
+        pack = operation.pack;
         break;
-      case "set_effects":
-        effects = operation.effects;
+      case "set_routes":
+        routes = operation.routes;
         break;
       case "set_movements":
         movements = operation.movements;
@@ -121,8 +121,8 @@ export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): Scen
   }
   const {
     privateCognition: _previous,
-    effects: _effects,
-    lighting: _lighting,
+    pack: _pack,
+    routes: _routes,
     movements: _movements,
     surfaces: _surfaces,
     audio: _audio,
@@ -134,8 +134,8 @@ export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): Scen
     ...(privateCognition && {
       privateCognition: privateCognition.filter((entry) => entities.has(entry.actorId)),
     }),
-    ...(effects && { effects }),
-    ...(lighting && { lighting }),
+    ...(pack && { pack }),
+    ...(routes && routes.length > 0 && { routes }),
     ...(moving && moving.length > 0 && { movements: moving }),
     ...(audio && {
       audio: { ...audio, cues: audio.cues.filter((cue) => entities.has(cue.objectId)) },

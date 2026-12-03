@@ -16,6 +16,7 @@ import type {
   SceneTransientCue,
   SurfaceTier,
 } from "@clockgrove/contracts";
+import { type LookedScene, lookScene, type WorldPresentation } from "../src/scene-look.js";
 import { type SceneMaterial, scenePresentations } from "../src/scene-projection.js";
 import {
   framePosition,
@@ -49,7 +50,9 @@ export interface Headless3DNode {
  */
 export class Headless3DAdapter implements WorldSceneAdapter {
   revision: bigint | undefined;
-  bindings: SceneProjection["presentationBindings"] = [];
+  bindings: LookedScene["presentationBindings"] = [];
+  /** The committed projection's look under the adapter's presentation records, as the renderer draws. */
+  looked: LookedScene | undefined;
   groups: ReadonlyMap<string, Headless3DGroup> = new Map();
   nodes: ReadonlyMap<ObjectId, Headless3DNode> = new Map();
   /** The emphasized nodes: the ring and label of the selected node and the focused node's affordance. */
@@ -63,6 +66,7 @@ export class Headless3DAdapter implements WorldSceneAdapter {
   private projection: SceneStateProjection = emptyScene;
   private committed: SceneProjection | undefined;
   private handlers = new Set<(intent: SceneIntent) => void>();
+  constructor(private readonly presentations: readonly WorldPresentation[] = []) {}
   get scene(): LivingScene | undefined {
     return this.projection.scene;
   }
@@ -84,7 +88,8 @@ export class Headless3DAdapter implements WorldSceneAdapter {
     next = reduceSceneState(next, { type: "snapshot", intent: next.intent, scene });
     if (next.scene === scene) {
       this.committed = snapshot;
-      this.bindings = snapshot.presentationBindings;
+      this.looked = lookScene(snapshot, this.presentations);
+      this.bindings = this.looked.presentationBindings;
       this.revision = snapshot.revision;
     }
     const presentations = scenePresentations({
@@ -150,6 +155,7 @@ export class Headless3DAdapter implements WorldSceneAdapter {
     this.bindings = [];
     this.projection = emptyScene;
     this.committed = undefined;
+    this.looked = undefined;
     this.groups = new Map();
     this.nodes = new Map();
     this.cues = [];

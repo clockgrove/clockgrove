@@ -1,13 +1,31 @@
 import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vite";
+import { defineConfig, runnerImport } from "vite";
 import { neutralShell, readWorldShell } from "./src/shell-input.js";
 
 // The composition root supplies a world-owned file; the platform never imports a world.
 const shell = process.env.CLOCKGROVE_WORLD_SHELL
   ? readWorldShell(JSON.parse(readFileSync(process.env.CLOCKGROVE_WORLD_SHELL, "utf8")))
   : neutralShell;
+// The world's presentation records, from which the client derives effects, lighting and materials;
+// unset, the fixture's, as the assets below default to the fixture's reviewed output.
+const { presentationVersion, presentations } = JSON.parse(
+  readFileSync(
+    process.env.CLOCKGROVE_WORLD_PRESENTATION ??
+      fileURLToPath(new URL("../../worlds/fixture/reference/runtime.json", import.meta.url)),
+    "utf8",
+  ),
+);
+// Only the presentation reaches the bundle: a runtime.json's model and approver are the runtime's.
+const presentation = { presentationVersion, presentations };
+// The config bundle leaves package imports to Node, which cannot load the contracts' TypeScript
+// source, so the decoder runs through Vite's module runner (a malformed record fails here).
+const { module: look } = await runnerImport<typeof import("./src/scene-look.js")>(
+  fileURLToPath(new URL("./src/scene-look.ts", import.meta.url)),
+  { configFile: false, root: fileURLToPath(new URL(".", import.meta.url)) },
+);
+look.decodeWorldPresentations(presentation);
 const assets = process.env.CLOCKGROVE_WORLD_ASSETS;
 const publicDir =
   assets === undefined
@@ -20,6 +38,7 @@ export default defineConfig({
   esbuild: { jsx: "automatic" },
   define: {
     __WORLD_SHELL__: JSON.stringify(shell),
+    __WORLD_PRESENTATION__: JSON.stringify(presentation),
     // Only a `pnpm playground` session names its host (issue 327); every other shell omits the panel.
     __PLAYGROUND__: JSON.stringify(process.env.CLOCKGROVE_PLAYGROUND_HOST !== undefined),
   },

@@ -499,7 +499,7 @@ export function perceiveListing(
     const { scene, stored } = await new PostgreSqlLivingSceneReader(
       new PostgreSqlWorldOwnerReader(client),
     ).observeCanonical(scope, context);
-    // As `sceneEffects`: a route shows only in a frame the authorized scene projects, at its version.
+    // As the scene's `routes`: a route shows only in a frame the authorized scene projects, at its version.
     const frames = new Set(scene.frames.map((frame) => `${frame.frameId}@${frame.version}`));
     return {
       revision: scene.revision,

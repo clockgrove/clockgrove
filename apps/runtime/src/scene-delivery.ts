@@ -118,13 +118,13 @@ export function scenePatchOperations(
     ),
     { op: "set_clock", simulationTime: projection.simulationTime },
     { op: "set_weather", weather: projection.weather },
-    { op: "set_effects", effects: projection.effects ?? [] },
-    ...(projection.lighting === undefined
-      ? previous?.lighting === undefined
-        ? []
-        : [{ op: "set_lighting", lighting: null } satisfies ScenePatchOperation]
-      : [{ op: "set_lighting", lighting: projection.lighting } satisfies ScenePatchOperation]),
-    // Like lighting: only a projection that has, or had, movements carries the operation.
+    ...(projection.pack === undefined
+      ? []
+      : [{ op: "set_pack", pack: projection.pack } satisfies ScenePatchOperation]),
+    // Only a projection that has, or had, routes or movements carries the operation.
+    ...(projection.routes === undefined && previous?.routes === undefined
+      ? []
+      : [{ op: "set_routes", routes: projection.routes ?? [] } satisfies ScenePatchOperation]),
     ...(projection.movements === undefined && previous?.movements === undefined
       ? []
       : [

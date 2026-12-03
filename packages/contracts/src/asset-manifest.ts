@@ -1,7 +1,12 @@
 import { decodePackAudioPresentation, type PackAudioPresentation } from "./audio-asset.js";
 import { decodeOpaqueId, type ObjectId } from "./ids.js";
 import { type AssetMaterial, decodeAssetMaterial } from "./material.js";
-import { decodeScenePresentationBinding, type ScenePresentationBinding } from "./scene-protocol.js";
+import {
+  decodeSceneMaterialDelivery,
+  decodeScenePresentationBinding,
+  type SceneMaterialDelivery,
+  type ScenePresentationBinding,
+} from "./scene-protocol.js";
 import { decodePackSurfacePresentation, type PackSurfacePresentation } from "./scene-surfaces.js";
 import {
   array,
@@ -470,13 +475,17 @@ export interface PackPresentationEffect {
   /** Where a placed effect sits (lantern, window); null for scene-wide effects. */
   readonly objectId: ObjectId | null;
 }
+/** A pack presentation's binding: the feed binding's shape with the default family's material. */
+export interface PackPresentationBinding extends ScenePresentationBinding {
+  readonly material?: SceneMaterialDelivery;
+}
 /** A world pack's versioned presentation metadata: its stable IDs bound to asset manifests. */
 export interface PackPresentation {
   readonly presentationVersion: 1;
   readonly assetManifestVersion: 2;
   readonly pack: { readonly id: string; readonly version: string };
   /** Each binding has the wire `ScenePresentationBinding` shape; `animationFamily` is the default. */
-  readonly bindings: readonly ScenePresentationBinding[];
+  readonly bindings: readonly PackPresentationBinding[];
   readonly effects: readonly PackPresentationEffect[];
   /** How the pack's graded surfaces look (issue 267); absent when the pack binds none. */
   readonly surfaces?: PackSurfacePresentation;
@@ -498,7 +507,13 @@ export function decodePackPresentation(value: unknown, path = "presentation"): P
   exactKeys(pack, ["id", "version"], [], `${path}.pack`);
   const seen = new Set<string>();
   const bindings = array(v.bindings, `${path}.bindings`, (item, p) => {
-    const binding = decodeScenePresentationBinding(item, p);
+    const { material, ...wire } = record(item, p);
+    const binding: PackPresentationBinding = {
+      ...decodeScenePresentationBinding(wire, p),
+      ...(material === undefined
+        ? {}
+        : { material: decodeSceneMaterialDelivery(material, `${p}.material`) }),
+    };
     if (seen.has(binding.objectId)) throw new ContractDecodeError(p, "duplicate object");
     seen.add(binding.objectId);
     pattern(binding.assetId, kebab, `${p}.assetId`, "a kebab-case id");
