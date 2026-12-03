@@ -60,6 +60,9 @@ async function trustedIssuerFixture(): Promise<AuthConformanceFixture> {
   const issuer = await createTestIssuer();
   let clock = 1_000_000_000_000;
   const externalIdentityId = decodeOpaqueId("identity-runtime", "ExternalIdentityId");
+  // A second provider identity has its own link (identity_links.external_identity_id is unique) and
+  // resolves to the same principal once the game links it.
+  const linkedIdentityId = decodeOpaqueId("identity-runtime-second", "ExternalIdentityId");
   const principalId = decodeOpaqueId("principal-runtime", "PrincipalId");
   // Management's identity links: (issuer, subject) → link; a revoked link resolves to none.
   const links = new Map<string, typeof externalIdentityId>([
@@ -79,7 +82,10 @@ async function trustedIssuerFixture(): Promise<AuthConformanceFixture> {
     provider,
     mapping: {
       resolvePrincipal: async (identity) =>
-        identity.externalIdentityId === externalIdentityId ? principalId : undefined,
+        identity.externalIdentityId === externalIdentityId ||
+        identity.externalIdentityId === linkedIdentityId
+          ? principalId
+          : undefined,
     },
   });
   return {
@@ -93,7 +99,7 @@ async function trustedIssuerFixture(): Promise<AuthConformanceFixture> {
     },
     linkAccount: async () => {
       // A new provider identity linked to the existing principal: no new person.
-      links.set(JSON.stringify([issuer.issuer, "player-new-provider"]), externalIdentityId);
+      links.set(JSON.stringify([issuer.issuer, "player-new-provider"]), linkedIdentityId);
       return issuer.mint("player-new-provider", { issuedAt, expiresIn: 300 });
     },
     // Tokens carry no provider notifications: there is no engine-held session to change.
