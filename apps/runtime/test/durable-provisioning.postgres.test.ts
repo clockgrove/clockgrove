@@ -6,6 +6,7 @@ import {
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { canonicalBytes } from "@clockgrove/kernel";
 import { seedGenesis } from "@clockgrove/simulator";
+import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { runtimeBindingManifest } from "../src/cloudflare-entry.js";
@@ -13,12 +14,15 @@ import { stableWorkflowInstanceId } from "../src/routing.js";
 import * as workflows from "../src/workflows.js";
 import { advanceCommand, provisioningRequest } from "./world-fixture.js";
 import {
+  DURABLE_SNAPSHOT,
   isNativeWorldOwnerChild,
+  type NativeWorldOwner,
   runNativeWorldOwnerProcess,
   waitForNativeWorkflow,
   waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+import { recordWave5Observability } from "./world-owner/wave5-observability.js";
 
 const FILE = "apps/runtime/test/durable-provisioning.postgres.test.ts";
 const COUNTS = `SELECT
@@ -42,6 +46,76 @@ interface Launch {
   readonly readinessInstanceId: string;
 }
 
+/** The native owner whose database `restore` alone returns to its provisioned state. */
+interface NativeBirthOwner extends NativeWorldOwner {
+  /** `reset` without the runtime restart: local storage and Workflow history stay (issue 634). */
+  restore(): Promise<void>;
+}
+
+/**
+ * The native owner over one PostgreSQL connection for the file's checks, instead of a `psql`
+ * process per query (issue 634). Rows read as `psql --tuples-only --no-align` prints them; the
+ * connection closes before the database is dropped and reopens on the next query.
+ */
+async function withNativeBirthOwner(operation: (owner: NativeBirthOwner) => Promise<void>) {
+  await withNativeWorldOwner(async (native) => {
+    let client: pg.Client | undefined;
+    const close = async () => {
+      const open = client;
+      client = undefined;
+      await open?.end();
+    };
+    const open = async (database: string) => {
+      const { PGHOST, PGPORT, PGUSER, PGPASSWORD } = native.fixture.environment;
+      const opened = new pg.Client({
+        host: PGHOST,
+        port: Number(PGPORT),
+        user: PGUSER,
+        password: PGPASSWORD,
+        database,
+      });
+      await opened.connect();
+      return opened;
+    };
+    const sql = async (text: string) => {
+      client ??= await open("clockgrove");
+      // A query of several statements answers each; `psql` prints the last.
+      type Rows = pg.QueryArrayResult<(string | null)[]>;
+      const results = (await client.query({
+        text,
+        rowMode: "array",
+        types: { getTypeParser: () => (value: string) => value },
+      })) as Rows | Rows[];
+      const last = Array.isArray(results) ? results.at(-1) : results;
+      return (last?.rows ?? []).map((row) => row.map((value) => value ?? "").join("|")).join("\n");
+    };
+    try {
+      await operation({
+        ...native,
+        sql,
+        durable: () => sql(DURABLE_SNAPSHOT),
+        reset: async () => {
+          await close();
+          await native.reset();
+        },
+        restore: async () => {
+          await recordWave5Observability(sql);
+          await close();
+          const cluster = await open("postgres");
+          try {
+            await cluster.query("DROP DATABASE clockgrove WITH (FORCE)");
+            await cluster.query("CREATE DATABASE clockgrove TEMPLATE clockgrove_pristine");
+          } finally {
+            await cluster.end();
+          }
+        },
+      });
+    } finally {
+      await close();
+    }
+  });
+}
+
 describe("native durable world birth", () => {
   it.skipIf(isNativeWorldOwnerChild())(
     "owns the finite native Workflow/PostgreSQL process and cleanup",
@@ -54,7 +128,7 @@ describe("native durable world birth", () => {
   it.skipIf(!isNativeWorldOwnerChild())(
     "recovers every canonical commit boundary and reconciles lost execution history without duplicate birth effects",
     async () => {
-      await withNativeWorldOwner(async (owner) => {
+      await withNativeBirthOwner(async (owner) => {
         const reference = await seedGenesis(
           { artifact: owner.world.artifact, source: owner.world.source },
           { sha256: sha256Hex },
@@ -70,6 +144,8 @@ describe("native durable world birth", () => {
         ]
           .map((id) => `trusted:world-provisioning:${id}`)
           .sort();
+        // The interrupted cases this runtime has seen: one runtime serves every boundary.
+        let interrupted: string[] = [];
         for (const point of [
           "genesis",
           "seed-command-0",
@@ -78,8 +154,12 @@ describe("native durable world birth", () => {
           "ready",
         ] as const) {
           for (const when of ["before-commit", "after-commit"] as const) {
-            await owner.reset();
+            // The first boundary starts from an empty runtime; the rest restore only PostgreSQL.
+            await (point === "genesis" && when === "before-commit"
+              ? owner.reset()
+              : owner.restore());
             const caseId = `native-fault:${point}:${when}`;
+            interrupted = [...interrupted, caseId];
             const request = provisioningRequest(owner.world, "principal-runtime", caseId);
             const input = {
               request: encodeProvisioningSource(request),
@@ -118,7 +198,7 @@ describe("native durable world birth", () => {
             );
             expect(await owner.request("/provisioning/faults", {})).toEqual({
               status: 200,
-              body: [caseId],
+              body: interrupted,
             });
             expect(await owner.sql(COUNTS)).toBe(EXPECTED_COUNTS);
             expect(
@@ -187,29 +267,6 @@ describe("native durable world birth", () => {
               },
             });
             const durable = await owner.durable();
-            const caseEvidence = await owner.sql(
-              "SELECT to_jsonb(c)::text FROM clockgrove_birth.provisioning_cases c",
-            );
-            // A compatible runtime replacement discards all Workflow and DO history, keeping PostgreSQL.
-            await owner.replace(true);
-            const reconciled = await owner.request("/provisioning/reconcile", launch.envelope);
-            expect(reconciled.status).toBe(200);
-            expect(reconciled.body).toEqual({
-              version: 1,
-              envelope: launch.envelope,
-              instanceId: launch.instanceId,
-              readinessInstanceId: launch.readinessInstanceId,
-              executionStatus: "not-needed",
-              canonical: {
-                status: "ready",
-                worldId: owner.scope.worldId,
-                receiptCommandIds: expectedReceiptIds,
-              },
-            });
-            expect((reconciled.body as Launch).instanceId).toBe(launch.instanceId);
-            expect((reconciled.body as Launch).readinessInstanceId).toBe(
-              launch.readinessInstanceId,
-            );
             expect(await owner.request("/provisioning/launch", input)).toMatchObject({
               status: 200,
               body: {
@@ -219,33 +276,82 @@ describe("native durable world birth", () => {
             });
             expect(await owner.sql(COUNTS)).toBe(EXPECTED_COUNTS);
             expect(await owner.durable()).toBe(durable);
-            await owner.sql(`INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
-              VALUES ('${owner.scope.tenantId}', 'other-principal');
-              INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES ('other-tenant', 'other');
-              INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('other-tenant', 'principal-runtime')`);
-            for (const conflicting of [
-              { ...request, caseId: "conflicting-case" },
-              {
-                ...request,
-                authorization: {
-                  ...request.authorization,
-                  principalId: decodeOpaqueId("other-principal", "PrincipalId"),
+            // A ready case reconciles from PostgreSQL alone, so lost history and conflicts refuse the
+            // same way whichever boundary the birth recovered across: proven once (issue 634).
+            if (point === "genesis" && when === "before-commit") {
+              const caseEvidence = await owner.sql(
+                "SELECT to_jsonb(c)::text FROM clockgrove_birth.provisioning_cases c",
+              );
+              // A compatible runtime replacement discards all Workflow and DO history, keeping PostgreSQL.
+              await owner.replace(true);
+              interrupted = [];
+              const reconciled = await owner.request("/provisioning/reconcile", launch.envelope);
+              expect(reconciled.status).toBe(200);
+              expect(reconciled.body).toEqual({
+                version: 1,
+                envelope: launch.envelope,
+                instanceId: launch.instanceId,
+                readinessInstanceId: launch.readinessInstanceId,
+                executionStatus: "not-needed",
+                canonical: {
+                  status: "ready",
+                  worldId: owner.scope.worldId,
+                  receiptCommandIds: expectedReceiptIds,
                 },
-              },
-              { ...request, artifact: { ...request.artifact, contentHash: "0".repeat(64) } },
-              { ...request, source: { changed: true } },
-              {
-                ...request,
-                authorization: {
-                  ...request.authorization,
-                  tenantId: decodeOpaqueId("other-tenant", "TenantId"),
+              });
+              expect((reconciled.body as Launch).instanceId).toBe(launch.instanceId);
+              expect((reconciled.body as Launch).readinessInstanceId).toBe(
+                launch.readinessInstanceId,
+              );
+              expect(await owner.request("/provisioning/launch", input)).toMatchObject({
+                status: 200,
+                body: {
+                  instanceId: launch.instanceId,
+                  readinessInstanceId: launch.readinessInstanceId,
                 },
-              },
-            ]) {
+              });
+              expect(await owner.sql(COUNTS)).toBe(EXPECTED_COUNTS);
+              expect(await owner.durable()).toBe(durable);
+              await owner.sql(`INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
+                VALUES ('${owner.scope.tenantId}', 'other-principal');
+                INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES ('other-tenant', 'other');
+                INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('other-tenant', 'principal-runtime')`);
+              for (const conflicting of [
+                { ...request, caseId: "conflicting-case" },
+                {
+                  ...request,
+                  authorization: {
+                    ...request.authorization,
+                    principalId: decodeOpaqueId("other-principal", "PrincipalId"),
+                  },
+                },
+                { ...request, artifact: { ...request.artifact, contentHash: "0".repeat(64) } },
+                { ...request, source: { changed: true } },
+                {
+                  ...request,
+                  authorization: {
+                    ...request.authorization,
+                    tenantId: decodeOpaqueId("other-tenant", "TenantId"),
+                  },
+                },
+              ]) {
+                expect(
+                  await owner.request("/provisioning/launch", {
+                    ...input,
+                    request: encodeProvisioningSource(conflicting),
+                  }),
+                ).toEqual({ status: 409, body: { error: "ProvisioningCaseConflictError" } });
+                expect(
+                  await owner.sql(
+                    "SELECT to_jsonb(c)::text FROM clockgrove_birth.provisioning_cases c",
+                  ),
+                ).toBe(caseEvidence);
+                expect(await owner.durable()).toBe(durable);
+              }
               expect(
                 await owner.request("/provisioning/launch", {
                   ...input,
-                  request: encodeProvisioningSource(conflicting),
+                  applicationRunId: "conflicting-run",
                 }),
               ).toEqual({ status: 409, body: { error: "ProvisioningCaseConflictError" } });
               expect(
@@ -253,20 +359,6 @@ describe("native durable world birth", () => {
                   "SELECT to_jsonb(c)::text FROM clockgrove_birth.provisioning_cases c",
                 ),
               ).toBe(caseEvidence);
-              expect(await owner.durable()).toBe(durable);
-            }
-            expect(
-              await owner.request("/provisioning/launch", {
-                ...input,
-                applicationRunId: "conflicting-run",
-              }),
-            ).toEqual({ status: 409, body: { error: "ProvisioningCaseConflictError" } });
-            expect(
-              await owner.sql(
-                "SELECT to_jsonb(c)::text FROM clockgrove_birth.provisioning_cases c",
-              ),
-            ).toBe(caseEvidence);
-            if (point === "genesis" && when === "before-commit") {
               // Ordinary world membership and both command/clock grants cannot invoke creation.
               await owner.sql(`INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
                 VALUES ('${owner.scope.tenantId}','${owner.scope.worldId}','${owner.scope.timelineId}','${owner.scope.spaceId}','principal-runtime','member','persona',ARRAY['world-member'],ARRAY['runtime:world-command','runtime:world-clock'],'{"version":1,"allowedCategories":["public_scene"]}',now())`);
@@ -344,7 +436,7 @@ describe("native durable world birth", () => {
   it.skipIf(!isNativeWorldOwnerChild())(
     "keeps exhausted and cancelled birth non-ready and hides readiness from unauthenticated callers and tenant outsiders",
     async () => {
-      await withNativeWorldOwner(async (owner) => {
+      await withNativeBirthOwner(async (owner) => {
         await owner.reset();
         const request = provisioningRequest(
           owner.world,
@@ -417,7 +509,7 @@ describe("native durable world birth", () => {
   it.skipIf(!isNativeWorldOwnerChild())(
     "refuses malformed native envelopes and reports terminal pack refusal separately from failed attempts",
     async () => {
-      await withNativeWorldOwner(async (owner) => {
+      await withNativeBirthOwner(async (owner) => {
         await owner.reset();
         const envelope = {
           version: 1,
@@ -432,19 +524,22 @@ describe("native durable world birth", () => {
           { ...envelope, tenantId: " tenant " },
           { ...envelope, applicationRunId: " run " },
         ];
-        for (const [index, params] of malformed.entries()) {
-          const id = `native-malformed-${index}`;
-          expect(await owner.request("/provisioning/raw", { id, params })).toEqual({
-            status: 200,
-            body: { id },
-          });
-          expect((await waitForNativeWorkflow(owner, id, "errored")).status).toBe("errored");
-          expect(
-            await owner.sql(
-              "SELECT (SELECT count(*) FROM clockgrove_birth.provisioning_cases), (SELECT count(*) FROM clockgrove.worlds), (SELECT count(*) FROM clockgrove.events)",
+        // Delivered together: each errors on its own and none writes (issue 634).
+        const ids = malformed.map((_, index) => `native-malformed-${index}`);
+        expect(
+          await Promise.all(
+            malformed.map((params, index) =>
+              owner.request("/provisioning/raw", { id: ids[index], params }),
             ),
-          ).toBe("0|0|0");
-        }
+          ),
+        ).toEqual(ids.map((id) => ({ status: 200, body: { id } })));
+        for (const id of ids)
+          expect((await waitForNativeWorkflow(owner, id, "errored")).status).toBe("errored");
+        expect(
+          await owner.sql(
+            "SELECT (SELECT count(*) FROM clockgrove_birth.provisioning_cases), (SELECT count(*) FROM clockgrove.worlds), (SELECT count(*) FROM clockgrove.events)",
+          ),
+        ).toBe("0|0|0");
         const accepted = provisioningRequest(owner.world, "principal-runtime", "terminal-birth");
         const request = {
           ...accepted,
@@ -482,7 +577,8 @@ describe("native durable world birth", () => {
           canonical: { status: "failed", receiptCommandIds: [] },
           executionStatus: "not-needed",
         });
-        await owner.reset();
+        // Each case below has its own Workflow ids, so only PostgreSQL returns to its start.
+        await owner.restore();
         const defective = provisioningRequest(owner.world, "principal-runtime", "native-defect");
         const defectLaunch = await owner.request("/provisioning/launch", {
           request: encodeProvisioningSource(defective),
@@ -504,7 +600,7 @@ describe("native durable world birth", () => {
           ),
         ).toBe("0|0");
         // A deterministic defect fails its step once instead of exhausting the retry budget.
-        await owner.reset();
+        await owner.restore();
         const deterministic = await owner.request("/provisioning/launch", {
           request: encodeProvisioningSource(
             provisioningRequest(owner.world, "principal-runtime", "native-genesis-defect"),
@@ -538,10 +634,11 @@ describe("native durable world birth", () => {
   it.skipIf(!isNativeWorldOwnerChild())(
     "recovers private creation after provider launch unavailability using only scheduled reconciliation",
     async () => {
-      await withNativeWorldOwner(async (owner) => {
-        await owner.reset();
+      await withNativeBirthOwner(async (owner) => {
+        // `reset` with launch unavailable: one runtime start instead of two (issue 634).
+        await owner.restore();
         const request = provisioningRequest(owner.world, "principal-runtime", "production-birth");
-        await owner.replace(false, true, true);
+        await owner.replace(true, true, true);
         expect(
           await owner.request("/provisioning/launch", {
             request: encodeProvisioningSource(request),
@@ -590,7 +687,7 @@ describe("native durable world birth", () => {
   it.skipIf(!isNativeWorldOwnerChild())(
     "replaces native execution while the canonical case is open and completes the same birth",
     async () => {
-      await withNativeWorldOwner(async (owner) => {
+      await withNativeBirthOwner(async (owner) => {
         await owner.reset();
         const request = provisioningRequest(
           owner.world,
