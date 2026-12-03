@@ -125,7 +125,8 @@
     "COGNITIVE_INDEXING_QUEUE_NAME": "rw-ci-cognitive-indexing",
     "EXTERNAL_EFFECTS_QUEUE_NAME": "rw-ci-external-effects",
     "AUTH_ORIGIN": "https://ci.runtime.example.org",
-    "PROVIDER_ENVIRONMENT": "ci"
+    "PROVIDER_ENVIRONMENT": "ci",
+    "TRUSTED_ISSUERS": "[]"
   },
   "analytics_engine_datasets": [
     {

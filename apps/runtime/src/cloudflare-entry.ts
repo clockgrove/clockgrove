@@ -1101,7 +1101,7 @@ export interface RuntimeEnvironment {
   readonly PROVIDER_ENVIRONMENT?: string;
   /** The token issuers this world trusts (issue 669): a JSON list of trusted issuer settings. */
   readonly TRUSTED_ISSUERS?: string;
-  /** Secret: a JSON object mapping each shared-key issuer to its base64url key. */
+  /** Optional secret: a JSON object mapping each shared-key issuer to its base64url key. */
   readonly TRUSTED_ISSUER_KEYS?: string;
   readonly HYPERDRIVE?: HyperdriveBinding;
   readonly METRICS?: AnalyticsEngineDataset;
@@ -1195,7 +1195,6 @@ export const runtimeBindingManifest = {
     "MANAGEMENT_DATABASE_URL",
     "WORLD_AUTHORIZATION_DATABASE_URL",
     "ARTIFACT_KEYRING",
-    "TRUSTED_ISSUER_KEYS",
   ],
   durableObjects: {
     WORLD_DO: "WorldDO",

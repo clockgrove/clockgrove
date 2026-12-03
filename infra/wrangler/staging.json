@@ -125,7 +125,8 @@
     "COGNITIVE_INDEXING_QUEUE_NAME": "rw-staging-cognitive-indexing",
     "EXTERNAL_EFFECTS_QUEUE_NAME": "rw-staging-external-effects",
     "AUTH_ORIGIN": "https://staging.clockgrove.dev",
-    "PROVIDER_ENVIRONMENT": "staging"
+    "PROVIDER_ENVIRONMENT": "staging",
+    "TRUSTED_ISSUERS": "[]"
   },
   "analytics_engine_datasets": [
     {

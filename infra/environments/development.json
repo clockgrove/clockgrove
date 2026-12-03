@@ -70,6 +70,7 @@
   "authentication": {
     "origin": "https://development.runtime.example.org",
     "providerEnvironment": "development",
-    "transport": "direct-postgresql"
+    "transport": "direct-postgresql",
+    "trustedIssuers": []
   }
 }

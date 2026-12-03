@@ -636,6 +636,7 @@ async function runDeployment() {
       wrangler.hyperdrive = [{ binding: "HYPERDRIVE", id: hyperdrive }];
       wrangler.vars.AUTH_ORIGIN = config.authentication.origin;
       wrangler.vars.PROVIDER_ENVIRONMENT = config.authentication.providerEnvironment;
+      wrangler.vars.TRUSTED_ISSUERS = JSON.stringify(config.authentication.trustedIssuers);
       assert.equal(
         config.authentication.transport,
         "direct-postgresql",
@@ -670,6 +671,10 @@ async function runDeployment() {
             AUTH_DATABASE_URL: connections.AUTH_DATABASE_URL,
             MANAGEMENT_DATABASE_URL: connections.MANAGEMENT_DATABASE_URL,
             WORLD_AUTHORIZATION_DATABASE_URL: connections.WORLD_AUTHORIZATION_DATABASE_URL,
+            // Only a world trusting a game backend's shared key has one.
+            ...(env.TRUSTED_ISSUER_KEYS === undefined
+              ? {}
+              : { TRUSTED_ISSUER_KEYS: env.TRUSTED_ISSUER_KEYS }),
           }),
         },
       );

@@ -133,7 +133,8 @@
     "COGNITIVE_INDEXING_QUEUE_NAME": "rw-local-cognitive-indexing",
     "EXTERNAL_EFFECTS_QUEUE_NAME": "rw-local-external-effects",
     "AUTH_ORIGIN": "https://local.runtime.example.org",
-    "PROVIDER_ENVIRONMENT": "local"
+    "PROVIDER_ENVIRONMENT": "local",
+    "TRUSTED_ISSUERS": "[]"
   },
   "analytics_engine_datasets": [
     {
