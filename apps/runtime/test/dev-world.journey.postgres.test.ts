@@ -109,6 +109,7 @@ it("runs pnpm dev:world for the plain-text client and an MCP installation, and l
         contentHash: expect.stringMatching(/^[0-9a-f]{64}$/u),
       },
       seed: null,
+      scenario: null,
       owner: { principalId: "principal-runtime", credential: expect.any(String) },
       player: { principalId: "principal-player", credential: expect.any(String) },
       mcp: {
