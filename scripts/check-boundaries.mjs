@@ -35,6 +35,7 @@ import { checkTestTimeouts } from "./check-test-timeouts.mjs";
 import { checkWorldBoundaries } from "./check-world-boundaries.mjs";
 import { assertCloudflareBoundary } from "./cloudflare-boundaries.mjs";
 import { checkContractDrift } from "./contract-drift.mjs";
+import { checkContractVocabulary } from "./contract-vocabulary.mjs";
 import {
   checkDependencyPolicy,
   checkProvenanceInventory,
@@ -89,7 +90,7 @@ async function assertCompilerResolution() {
   for (const consumer of [
     import.meta.url,
     new URL("../infra/check-configuration.mjs", import.meta.url),
-    new URL("../tools/web-boundaries.mjs", import.meta.url),
+    new URL("./contract-vocabulary.mjs", import.meta.url),
     import.meta.resolve("dependency-cruiser"),
   ]) {
     const api = createRequire(consumer)("typescript");
@@ -1099,6 +1100,7 @@ await assertRandomAdapterBoundaries();
 await assertCompilerResolution();
 await checkDependencyPolicy(repositoryRoot);
 await checkContractDrift(repositoryRoot);
+await checkContractVocabulary(repositoryRoot);
 await checkSceneSpec(repositoryRoot);
 await checkInfrastructure(repositoryRoot);
 await checkTestBudget(repositoryRoot);
