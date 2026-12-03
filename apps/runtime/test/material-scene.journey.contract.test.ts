@@ -1,18 +1,9 @@
 import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { decodeObserverSceneMessage, decodeSceneProjection } from "@clockgrove/contracts";
-import type { WorldBehaviorPolicy } from "@clockgrove/domain";
-import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
 import { sceneRoutes } from "../src/observation.js";
 import { scenePatchOperations } from "../src/scene-delivery.js";
-import {
-  decodeScenePresentations,
-  SurfaceDecalBudgetRefusedError,
-  scenePresentationBindings,
-  sceneSurfaces,
-} from "../src/scene-presentation.js";
+import { decodeScenePresentations, scenePresentationBindings } from "../src/scene-presentation.js";
 
 it("projects the installed pack and its routes as facts, and bindings without a look", () => {
   const envelope = decodeObserverSceneMessage(
@@ -110,48 +101,4 @@ it("projects the installed pack and its routes as facts, and bindings without a 
       inputs,
     ),
   ).toEqual([{ ...base.presentationBindings[0], animationFamily: "walk" }]);
-});
-
-// Issue 267: the runtime reads its own copy of the presentation, so it refuses a decal budget too
-// small for the installed pack's marks with the stable code instead of projecting marks to drop.
-it("refuses a runtime presentation whose decal budget cannot hold the pack's marks", async () => {
-  const reference = `${REPO_ROOT}/worlds/fixture/reference`;
-  const runtime = JSON.parse(await readFile(`${reference}/runtime.json`, "utf8"));
-  const { policy } = decodeResource(
-    await readFile(`${reference}/resources/policies/behavior.json`),
-    "behavior.json",
-  ) as { policy: WorldBehaviorPolicy };
-  const project = (medium: number) => {
-    const [entry] = runtime.presentations;
-    const presentation = {
-      ...entry.presentation,
-      surfaces: {
-        ...entry.presentation.surfaces,
-        decals: { ...entry.presentation.surfaces.decals, medium },
-      },
-    };
-    const inputs = decodeScenePresentations(JSON.stringify([{ ...entry, presentation }]));
-    return () =>
-      sceneSurfaces(
-        { packId: presentation.pack.id },
-        policy,
-        { simulationTime: 0n, surfaces: undefined } as never,
-        [],
-        new Set(),
-        String,
-        inputs,
-      );
-  };
-  expect(project(12)()).toBeUndefined();
-  let refused: unknown;
-  try {
-    project(10)();
-  } catch (error) {
-    refused = error;
-  }
-  expect(refused).toBeInstanceOf(SurfaceDecalBudgetRefusedError);
-  expect(refused).toMatchObject({
-    code: "SURFACE_DECAL_BUDGET_EXCEEDED",
-    refusal: { tier: "medium", required: 11, budget: 10 },
-  });
 });

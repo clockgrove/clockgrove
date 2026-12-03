@@ -48,8 +48,9 @@ that does not load, or an animation listed on two pages reports `asset_cache` `f
 `assetId/animationFamily`, and reported ready as one `asset_cache` `loaded`, which advances boot to
 `critical_assets_ready`. The renderer also reports when it becomes unavailable, with a
 reason: a missing, unverifiable or unloadable reviewed atlas is `assets_unavailable` and a lost
-WebGL context is `renderer_unavailable`. The shell then destroys the adapter and shows the text
-path. The reducer's committed projection is untouched.
+WebGL context is `renderer_unavailable`. A presentation the client refuses, such as a decal budget
+that cannot hold the labelled zones' marks, is `presentation_refused`, and the arrival status names
+the refused field and why. The shell then destroys the adapter and shows the text path. The reducer's committed projection is untouched.
 
 ## Material delivery
 
@@ -530,10 +531,16 @@ indirect light (with #242's AO and probe pieces).
 
 ### Surfaces (#267)
 
-The renderer draws the scene's projected `surfaces` as a derived look, never stored: `surfaceLook` in
-`apps/web/src/world-scene-adapter.ts` (the renderer-neutral bridge) computes it from the projection, the current quality tier and the seed
+The feed's `surfaces` are facts: settled channels, bands, mark capacity and marks. `lookScene` in
+`apps/web/src/scene-look.ts` derives the looked surfaces from them and the installed pack's
+presentation `surfaces` (each labelled zone's label, the treatments of its current bands, its
+sentence and the tier decal budgets, by the rules in
+[surface treatments](../../../docs/protocols/world-presentation.md#surface-treatments-267)), and
+refuses a presentation whose decal budget cannot hold the projected labelled zones' marks, naming
+`surfaces.decals.<tier>`. The renderer draws the looked surfaces, never stored: `surfaceLook` in
+`apps/web/src/world-scene-adapter.ts` (the renderer-neutral bridge) computes it from them, the current quality tier and the seed
 `<worldId>/<timelineId>`, and the renderer rebuilds the meshes only when that look (or an object host's
-position) changes. A world without surfaces draws nothing.
+position) changes. A world without surfaces, or without presentation surfaces for its pack, draws nothing.
 
 - **Level layers.** Each zone gets one floor-lying tint layer per current band treatment at the current
   tier (tint, opacity). A region zone is a quad over its rectangle in the projected frame; an object

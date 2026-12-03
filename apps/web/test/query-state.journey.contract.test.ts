@@ -280,8 +280,25 @@ it("opens a region-hosted zone's moments by zoneId from the text path, and close
         session,
         surfaces: {
           decals: { low: 0, medium: 0, high: 0 },
-          zones: [{ zoneId: "porch-boards", sentence: "The porch is muddy." }],
-        } as never,
+          zones: [
+            {
+              zoneId: "porch-boards",
+              label: "The porch",
+              host: {
+                kind: "region",
+                regionId: "porch",
+                frameId: "porch-frame",
+                frameVersion: 1,
+                min: ["0", "0"],
+                max: ["1", "1"],
+              },
+              channels: [],
+              treatments: [],
+              marks: [],
+              sentence: "The porch is muddy.",
+            },
+          ],
+        },
       }),
     );
   expect(text()).toContain("The porch is muddy.");

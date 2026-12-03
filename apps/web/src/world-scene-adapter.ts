@@ -8,12 +8,11 @@ import {
   type ScenePatch,
   type SceneProjection,
   type SceneSurfaceHost,
-  type SceneSurfaces,
   type SceneTransientCue,
   type SurfaceTier,
   type WorldObjectId,
 } from "@clockgrove/contracts";
-import type { LookedScene, SceneEffect } from "./scene-look.js";
+import type { LookedScene, LookedSurfaces, SceneEffect } from "./scene-look.js";
 
 /** What a renderer asks the shell to do; it never mutates the world (Wave 4 plan §3.2). */
 export interface SceneIntent {
@@ -358,7 +357,11 @@ function fnv1a32(text: string): number {
  * The look of a scene's surfaces at a tier (issue 267): derived from the projection, the tier and the
  * scope seed alone, never stored, so any renderer replaying the same projection draws the same look.
  */
-export function surfaceLook(surfaces: SceneSurfaces, tier: SurfaceTier, seed: string): SurfaceLook {
+export function surfaceLook(
+  surfaces: LookedSurfaces,
+  tier: SurfaceTier,
+  seed: string,
+): SurfaceLook {
   const budget = surfaces.decals[tier];
   let drawn = 0;
   let withheld = 0;
@@ -405,7 +408,7 @@ export function surfaceLook(surfaces: SceneSurfaces, tier: SurfaceTier, seed: st
 
 /** Each zone's non-null text-path sentence (issue 267), in zone order. */
 export function surfaceSentences(
-  surfaces: SceneSurfaces | undefined,
+  surfaces: LookedSurfaces | undefined,
 ): readonly { readonly zoneId: string; readonly sentence: string }[] {
   return (surfaces?.zones ?? []).flatMap((zone) =>
     zone.sentence === null ? [] : [{ zoneId: zone.zoneId, sentence: zone.sentence }],

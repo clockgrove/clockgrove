@@ -135,7 +135,7 @@ it("remembers a scratched cedar, heals it by band crossings, is repaired by its 
         },
       } as SceneConnectionAttachment;
       const facts = { categories: ["public_scene"], command: false, inspect: false } as const;
-      const barkSentence = async () =>
+      const sceneSurfaces = async () =>
         (
           await new PostgreSqlSceneStreamReader(client, presentations).read(
             attachment,
@@ -143,7 +143,13 @@ it("remembers a scratched cedar, heals it by band crossings, is repaired by its 
             observer,
             facts,
           )
-        ).projection.surfaces?.zones.find((zone) => zone.zoneId === "cedar-bark")?.sentence;
+        ).projection.surfaces;
+      const barkMark = {
+        actorId: "fixture.keeper",
+        at: born + 60_000n,
+        intensity: 10000,
+        point: { u: 3000, v: 7000 },
+      };
       const unused = () => {
         throw new Error("unused");
       };
@@ -195,9 +201,19 @@ it("remembers a scratched cedar, heals it by band crossings, is repaired by its 
         channels: [{ value: 300 }, { value: 400 }],
         mark: { actorId: "fixture.keeper", point: { u: 3000, v: 7000 } },
       });
-      expect(await barkSentence()).toBe(
-        "The cedar's bark is scratched; most recently by Keeper, a resident.",
-      );
+      // The scene carries the scratch as facts: settled channels, their bands and the mark.
+      const scratched = await sceneSurfaces();
+      expect(scratched?.hold).toBeUndefined();
+      expect(scratched?.zones.find((zone) => zone.zoneId === "cedar-bark")).toEqual({
+        zoneId: "cedar-bark",
+        host: { kind: "object", objectId: "fixture.cedar" },
+        channels: [
+          { channel: "wear", value: 300, max: 1000, bands: ["scratched"] },
+          { channel: "scent", value: 400, max: 1000, bands: ["marked"] },
+        ],
+        markCapacity: 4,
+        marks: [barkMark],
+      });
 
       // 2. The companion walks to the cedar and notices it by sight and smell.
       await issue("companion-to-cedar", "movement.start", {
@@ -250,7 +266,13 @@ it("remembers a scratched cedar, heals it by band crossings, is repaired by its 
         ["wear", 299, ["scuffed", "scratched"]],
         ["wear", 199, ["scuffed"]],
       ]);
-      expect(await barkSentence()).toBeNull();
+      // The healed bark settles only scuffed, a band no sense reads; its mark is still kept.
+      const healed = (await sceneSurfaces())?.zones.find((zone) => zone.zoneId === "cedar-bark");
+      expect(healed?.channels).toEqual([
+        { channel: "wear", value: 173, max: 1000, bands: ["scuffed"] },
+        { channel: "scent", value: 0, max: 1000, bands: [] },
+      ]);
+      expect(healed?.marks).toEqual([barkMark]);
 
       // 5. The owner repairs the bark under its own principal and `runtime:world-repair`; a member
       // with only `runtime:world-command`, or only observing, is refused and changes nothing.

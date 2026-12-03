@@ -1,6 +1,7 @@
 import { sameSceneScope } from "@clockgrove/client";
 import {
   type BrowserScope,
+  ContractDecodeError,
   decodeWorldBootState,
   type WorldBootProgress,
   type WorldBootState,
@@ -19,7 +20,33 @@ const milestones = [
 ] as const;
 
 type WorldBootPhase = WorldBootState["state"];
-export type TextReadyReason = Extract<WorldBootState, { readonly state: "text_ready" }>["reason"];
+type TextReady = Extract<WorldBootState, { readonly state: "text_ready" }>;
+export type TextReadyReason = TextReady["reason"];
+/** Why the shell fell back to text: a reason, and for a refused presentation the refusal. */
+export type TextReadyCause =
+  | { readonly reason: Exclude<TextReadyReason, "presentation_refused"> }
+  | { readonly reason: "presentation_refused"; readonly refusal: string };
+
+function cause(source: TextReadyCause): TextReadyCause {
+  return source.reason === "presentation_refused"
+    ? { reason: source.reason, refusal: source.refusal }
+    : { reason: source.reason };
+}
+
+/** A presentation the client refuses names its field; any other presentation failure is assets. */
+export function presentationCause(error: unknown): TextReadyCause {
+  return error instanceof ContractDecodeError
+    ? { reason: "presentation_refused", refusal: error.message }
+    : { reason: "assets_unavailable" };
+}
+
+function sameCause(a: TextReadyCause, b: TextReadyCause): boolean {
+  return (
+    a.reason === b.reason &&
+    (a.reason !== "presentation_refused" ||
+      (b.reason === "presentation_refused" && a.refusal === b.refusal))
+  );
+}
 
 /** Arrival inputs after the route; each applies only to its predecessor state. */
 export type WorldBootEvent =
@@ -31,12 +58,11 @@ export type WorldBootEvent =
   | { readonly type: "assets"; readonly requestId: string }
   | { readonly type: "present"; readonly requestId: string; readonly revision: bigint }
   // A fallback names the revision of the projection the shell holds when it falls back.
-  | {
+  | ({
       readonly type: "fallback";
       readonly requestId: string;
-      readonly reason: TextReadyReason;
       readonly revision: bigint;
-    };
+    } & TextReadyCause);
 
 /** The shell holds only values the contract decoder accepts. */
 function checked(boot: WorldBootState): WorldBootState {
@@ -108,7 +134,7 @@ export function reduceBoot(boot: WorldBootState, event: WorldBootEvent): WorldBo
   if (
     "terminal" in boot &&
     !(event.type === "present" && boot.state === "text_ready") &&
-    !(event.type === "fallback" && (boot.state === "scene_ready" || boot.reason !== event.reason))
+    !(event.type === "fallback" && (boot.state === "scene_ready" || !sameCause(boot, event)))
   )
     return boot;
   if (event.type === "assets" && boot.state === "snapshot_ready")
@@ -139,7 +165,7 @@ export function reduceBoot(boot: WorldBootState, event: WorldBootEvent): WorldBo
       scope,
       projectionRevision: event.revision,
       terminal: true,
-      reason: event.reason,
+      ...cause(event),
     });
   return boot;
 }
@@ -161,5 +187,7 @@ export function bootStatusText(boot: WorldBootState): string {
   if (!("projectionRevision" in boot)) return `Arrival: ${label}.`;
   const at = `Arrival: ${label} at revision ${boot.projectionRevision}`;
   if (boot.state !== "text_ready") return `${at}.`;
+  if (boot.reason === "presentation_refused")
+    return `${at}; presentation refused: ${boot.refusal}.`;
   return `${at}; ${boot.reason === "renderer_unavailable" ? "renderer" : "assets"} unavailable.`;
 }

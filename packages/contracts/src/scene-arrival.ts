@@ -38,13 +38,16 @@ export type WorldBootState = {
       readonly projectionRevision: bigint;
       readonly terminal: true;
     }
-  | {
+  | ({
       readonly state: "text_ready";
       readonly scope: BrowserScope;
       readonly projectionRevision: bigint;
       readonly terminal: true;
-      readonly reason: "assets_unavailable" | "renderer_unavailable";
-    }
+    } & (
+      | { readonly reason: "assets_unavailable" | "renderer_unavailable" }
+      // The client refused the pack's presentation data; the refusal names the field and why.
+      | { readonly reason: "presentation_refused"; readonly refusal: string }
+    ))
 );
 
 export function decodeWorldBootProgress(value: unknown, path = "boot.progress"): WorldBootProgress {
@@ -110,13 +113,21 @@ export function decodeWorldBootState(value: unknown): WorldBootState {
     exactKeys(v, [...keys, "scope", "projectionRevision", "terminal"], [], path);
     return Object.freeze({ ...common, state, scope, projectionRevision, terminal: true });
   }
+  const reason = literal(
+    v.reason,
+    ["assets_unavailable", "renderer_unavailable", "presentation_refused"],
+    `${path}.reason`,
+  );
+  const ready = { ...common, state, scope, projectionRevision, terminal: true } as const;
+  if (reason === "presentation_refused") {
+    exactKeys(
+      v,
+      [...keys, "scope", "projectionRevision", "terminal", "reason", "refusal"],
+      [],
+      path,
+    );
+    return Object.freeze({ ...ready, reason, refusal: string(v.refusal, `${path}.refusal`) });
+  }
   exactKeys(v, [...keys, "scope", "projectionRevision", "terminal", "reason"], [], path);
-  return Object.freeze({
-    ...common,
-    state,
-    scope,
-    projectionRevision,
-    terminal: true,
-    reason: literal(v.reason, ["assets_unavailable", "renderer_unavailable"], `${path}.reason`),
-  });
+  return Object.freeze({ ...ready, reason });
 }

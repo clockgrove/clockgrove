@@ -44,7 +44,7 @@ import {
 } from "./text-scene.js";
 import { Timeline } from "./timeline.js";
 import { RecordedWhyPanel } from "./why.js";
-import { bootStatusText } from "./world-boot.js";
+import { bootStatusText, presentationCause } from "./world-boot.js";
 import { WorldDebugger } from "./world-debugger.js";
 import { worldPresentations } from "./world-presentation.js";
 import { parseWorldRoute, worldRoutePath } from "./world-route.js";
@@ -58,7 +58,10 @@ import {
 /** The world-status read follows the scene's revision at most once per interval, per browser. */
 const STATUS_INTERVAL_MS = 1000;
 
-/** Presents a committed projection for its boot; a projection the renderer refuses leaves assets unavailable. */
+/**
+ * Presents a committed projection for its boot; a presentation the client refuses ends the boot
+ * at text naming the refused field, and any other failure leaves assets unavailable.
+ */
 function presentScene(
   adapter: { current: WorldSceneAdapter | undefined },
   projection: SceneProjection,
@@ -69,14 +72,14 @@ function presentScene(
   const { advance } = useWorldBoot.getState();
   try {
     current.loadSnapshot(projection);
-  } catch {
+  } catch (error) {
     current.destroy();
     adapter.current = undefined;
     advance({
       type: "fallback",
       requestId,
-      reason: "assets_unavailable",
       revision: projection.revision,
+      ...presentationCause(error),
     });
     return false;
   }
@@ -464,10 +467,23 @@ export function WorldApp({
       ?.label ?? shown?.spaceLabel;
   // The look is derived once per committed projection, not on every render of the shell.
   const projection = state.projection;
-  const effects = useMemo(
-    () => projection && effectsText(lookScene(projection, worldPresentations), dayLengthMs),
-    [projection, dayLengthMs],
-  );
+  const look = useMemo(() => {
+    if (!projection) return undefined;
+    try {
+      return { looked: lookScene(projection, worldPresentations) };
+    } catch (error) {
+      return { refused: presentationCause(error) };
+    }
+  }, [projection]);
+  const looked = look?.looked;
+  // A refused presentation has no look; the boot ends at text naming the refused field, with or
+  // without a canvas, so the refusal is never mistaken for a missing atlas or a crash.
+  useEffect(() => {
+    if (!projection || look?.refused?.reason !== "presentation_refused") return;
+    const { requestId } = useWorldBoot.getState().boot;
+    advanceBoot({ type: "fallback", requestId, revision: projection.revision, ...look.refused });
+  }, [projection, look, advanceBoot]);
+  const effects = useMemo(() => looked && effectsText(looked, dayLengthMs), [looked, dayLengthMs]);
   return (
     <div
       ref={shell}
@@ -637,7 +653,7 @@ export function WorldApp({
               select={select}
               focus={focus}
             />
-            <TextSceneSurfaces surfaces={state.projection?.surfaces} session={session} />
+            <TextSceneSurfaces surfaces={looked?.surfaces} session={session} />
             {(state.projection?.privateCognition?.length ?? 0) > 0 && (
               <>
                 <h3>Private memories</h3>
@@ -672,7 +688,7 @@ export function WorldApp({
           <LiveChanges
             scene={scene}
             feed={typeof status === "object" ? status.feed : undefined}
-            surfaces={state.projection?.surfaces}
+            surfaces={looked?.surfaces}
           />
         )}
         {scene && shown && <Timeline session={session} scene={scene} status={status} />}

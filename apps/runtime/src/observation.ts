@@ -72,7 +72,6 @@ import {
   sceneHierarchyOf,
 } from "./scene-navigation.js";
 import {
-  presentsSurfaces,
   type ScenePresentationInput,
   sceneAudio,
   scenePresentationBindings,
@@ -576,7 +575,7 @@ export function sceneProjectionOf(
   decision: SceneAudienceDecision,
   presentations: readonly ScenePresentationInput[],
   feedCursor: bigint,
-  /** The installed behaviour policy; needed only when the presentation binds surfaces. */
+  /** The installed behaviour policy; needed only when the state holds surfaces, to project them. */
   policy?: WorldBehaviorPolicy,
 ): SceneProjection {
   const projected = new Set(scene.entities.map((entity) => entity.objectId));
@@ -600,22 +599,7 @@ export function sceneProjectionOf(
     projected,
     presentations,
   );
-  // A mark's actor is named as the text path names it: its binding's label, else its scene label.
-  const labels = new Map<ObjectId, string>([
-    ...scene.entities.map((entity) => [entity.objectId, entity.presentation.label] as const),
-    ...presentationBindings.map(
-      (binding) => [binding.objectId, binding.accessibilityLabel] as const,
-    ),
-  ]);
-  const surfaces = sceneSurfaces(
-    stored,
-    policy,
-    state,
-    scene.frames,
-    projected,
-    (objectId) => labels.get(objectId) ?? objectId,
-    presentations,
-  );
+  const surfaces = sceneSurfaces(policy, state, scene.frames, projected);
   const audio = sceneAudio(stored, state.entities, projected, presentations);
   return decodeSceneProjection({
     tenantId: scene.tenantId,
@@ -694,11 +678,16 @@ export class PostgreSqlSceneStreamReader {
           ),
         )
       : stored.document.state;
-    // Only a pack whose presentation binds surfaces needs its installed policy to draw them.
-    const policy = presentsSurfaces(stored, this.presentations)
-      ? (await new PostgreSqlCommandOwner(this.client).behavior(authorization, attachment.audience))
-          .policy
-      : undefined;
+    // Only a world holding surfaces needs its installed policy to settle them.
+    const policy =
+      stored.document.state.surfaces !== undefined
+        ? (
+            await new PostgreSqlCommandOwner(this.client).behavior(
+              authorization,
+              attachment.audience,
+            )
+          ).policy
+        : undefined;
     const projection = sceneProjectionOf(
       stored,
       state,

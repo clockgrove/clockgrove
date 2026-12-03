@@ -101,18 +101,18 @@ carries it only when the projection has the field or had it. The client draws a 
 walk when the entity's movement is active or changed between the two projections, and as a cut
 otherwise ([isometric scene](../../apps/web/docs/scene.md#isometric-rules-92)).
 
-The optional `surfaces` field carries the installed pack's graded surfaces as the scene shows them
-(issue 267): the presentation's per-tier decal budgets and each labelled zone whose host is in the
-scene, with its settled channels and bands, the treatments of its current bands, its recent marks and
-its text-path sentence ([surface treatments](world-presentation.md#surface-treatments-267)). It is
-absent when the installed presentation binds no surface, names only projected objects as hosts and
-as mark actors (a mark left by an actor the scene does not project carries `actorId: null`, and the
-sentence then names no one), and is projection version 2 like `routes`. `set_surfaces` replaces it
-whole (`null` removes it); a patch carries it only when the projection has the field or had it. A
-client applying a patch drops a zone whose host object the patch removed, nulls a removed mark
-actor and, when that actor left the zone's most recent mark, drops the sentence's closing "most
-recently by" clause, so the applied scene still names only projected entities until the next
-`set_surfaces`.
+The optional `surfaces` field carries the installed pack's graded surfaces as facts (issue 267,
+issue 648): the rain hold the channels settled under, when the weather departs from its schedule,
+and each declared zone whose host is in the scene, with its channels settled at the scene's time and
+their current bands, its mark capacity and its recent marks. How a zone looks (its label, band
+treatments, decal budgets and text-path sentence) is the client's to derive from these facts and the
+pack's presentation data ([surface treatments](world-presentation.md#surface-treatments-267)). It is
+absent when the installed pack declares no surface, names only projected objects as hosts and as
+mark actors (a mark left by an actor the scene does not project carries `actorId: null`), and is
+projection version 2 like `routes`. `set_surfaces` replaces it whole (`null` removes it); a patch
+carries it only when the projection has the field or had it. A client applying a patch drops a zone
+whose host object the patch removed and nulls a removed mark actor, so the applied scene still
+names only projected entities until the next `set_surfaces`.
 
 The optional `audio` field carries the installed pack's sound cues (issue 474): the presentation's
 `soundtrack` (`{assetId}`, when it declares one) and `cues`, one per projected actor and pack event
@@ -479,8 +479,7 @@ connection. Admission alone delivers no projection and therefore cannot establis
 Server `recovery` reasons are `snapshot_required`, `revision_unavailable`,
 `asset_manifest_changed`, `backpressure` and `runtime_restarted`. Server `disconnect` reasons
 are `malformed_control`, `unsupported_protocol`, `unauthorized`, `stale_authority_epoch`,
-`surface_decal_budget_exceeded` (the runtime's presentation cannot hold the installed pack's marks,
-`SURFACE_DECAL_BUDGET_EXCEEDED`; closed 1011 like `internal_error`) and `internal_error`. Notices contain typed reasons, never exception details. Strict codecs reject
+and `internal_error`. Notices contain typed reasons, never exception details. Strict codecs reject
 unknown fields, wrong directions, unsupported versions and malformed revisions. Revisions use
 bigint internally and decimal strings on the wire. Parsing catches JSON syntax failures;
 unexpected internal exceptions remain internal failures.

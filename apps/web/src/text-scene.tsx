@@ -3,13 +3,13 @@ import {
   type InteractionSummary,
   type LivingScene,
   type ObjectId,
-  type SceneSurfaces,
   type WorldFeedItem,
 } from "@clockgrove/contracts";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { weatherText } from "./hud.js";
 import { ACTION_LABELS } from "./interaction-card.js";
 import type { SceneSession } from "./scene-api.js";
+import type { LookedSurfaces } from "./scene-look.js";
 import { useZoneMarksQuery } from "./scene-queries.js";
 import { MarksSection } from "./selection.js";
 import { surfaceSentences } from "./world-scene-adapter.js";
@@ -134,7 +134,7 @@ export function TextSceneSurfaces({
   surfaces,
   session,
 }: {
-  readonly surfaces: SceneSurfaces | undefined;
+  readonly surfaces: LookedSurfaces | undefined;
   readonly session?: SceneSession | undefined;
 }) {
   const sentences = surfaceSentences(surfaces);
@@ -210,7 +210,7 @@ function ZoneMoments({ session }: { readonly session: SceneSession }) {
 interface Observed {
   readonly scene: LivingScene | undefined;
   readonly feed: readonly WorldFeedItem[] | undefined;
-  readonly surfaces?: SceneSurfaces | undefined;
+  readonly surfaces?: LookedSurfaces | undefined;
 }
 
 /** What changed between two announced observations, as one sentence; empty when nothing did. */
@@ -255,7 +255,7 @@ export function LiveChanges({
 }: {
   readonly scene: LivingScene | undefined;
   readonly feed: readonly WorldFeedItem[] | undefined;
-  readonly surfaces?: SceneSurfaces | undefined;
+  readonly surfaces?: LookedSurfaces | undefined;
 }) {
   const latest = useMemo<Observed>(() => ({ scene, feed, surfaces }), [scene, feed, surfaces]);
   const announced = useThrottled(latest, ANNOUNCE_INTERVAL_MS);
