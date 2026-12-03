@@ -430,8 +430,20 @@ export async function runLocalWorld(
               timelineId: scope.timelineId,
               spaceId: firstSpace,
             };
-            if (scenario !== undefined)
-              await runScenario(scenario, { origin, scope: worldScope, credentials });
+            if (scenario !== undefined) {
+              const stopping = new AbortController();
+              void stop.then(
+                () => stopping.abort(),
+                () => undefined,
+              );
+              await runScenario(
+                scenario,
+                { origin, scope: worldScope, credentials },
+                stopping.signal,
+              );
+              // Stopped before the scenario's state was reached: no ready line.
+              if (stopping.signal.aborted) return;
+            }
             ready({
               event: "clockgrove.world.ready",
               version: 1,

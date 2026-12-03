@@ -2041,6 +2041,18 @@ the installation grant by default; ordinary operating grants do not imply it.
 
 **On a local world.** A world started by `pnpm dev:world` composes this operator (`apps/runtime/local/world-entry.ts`) and gives its owner credential `runtime:mcp-install`. Its network reaches only the world's deterministic MCP server, `https://mcp.fixture.clockgrove.test` (`apps/runtime/local/mcp-fixture.ts`): one `lookup` tool at `/anonymous`, `/static` (bearer `local-mcp-fixture-token`) and `/oauth`, named in the ready line's `mcp`. A client drives steps 1 to 5 through `POST /v1/runtime/mcp/<action>` with the owner credential; an OAuth installation finishes with `oauth-callback` carrying the `authorizationUrl`'s `state`, the fixture issuer as `iss` and any `code`. Any other host is refused `private_or_unresolved_target`. The [development runbook](development.md#local-world) lists the ready line.
 
+Trusted local composition uses `composeMcpOperator` with separate runtime and direct secret
+PostgreSQL URLs, a dedicated versioned credential keyring, the test-only network port, registered
+OAuth clients and an explicit provider capacity. The local Wrangler configuration binds
+`MCP_OPERATOR_DO` to `McpOperatorDO`; the internal Durable Object owns retained PostgreSQL
+sockets across Worker requests. Without that binding the composed MCP routes stay unavailable.
+`RuntimeComposition.mcpConfiguration` supplies canonical actor revision notifications and
+configuration for the retained operator.
+Both the composition factory and deployed Worker refuse hosted activation pending issue 3.
+Do not substitute `ARTIFACT_KEYRING`, runtime database privileges, transaction pooling or a
+per-request provider. Closing the owner disables its credential installations; after owner loss,
+refresh fails closed. Revoke the old installation and connect under a new identifier.
+
 ## Local world scenarios
 
 `pnpm dev:world --scenario <name>` (issue 674) starts the local world in a state its pack names, so a client's tests reach approvals, runs, grants and conversation states through the protocol alone. A scenario is pack data, `<pack>/local-scenarios/<name>.json`, outside the pack's hashed content, so adding one never changes the pack's `contentHash`. `apps/runtime/local/scenario.ts` runs it once the Worker accepts connections and before the ready line, which then names it (`"scenario": "<name>"`); a failed step stops the world, prints the step, its status and answer on stderr and exits 1 without a ready line. The runner only sends requests any client could send: it never writes to the database. The model route is the world's own deterministic one: the local world binds no model key, so every actor answers from the scripted fixture (`scriptedConversationReply`, `apps/runtime/src/conversations.ts`), which a Talk text such as `fixture:offer <objectId> <kind>`, `fixture:stale-offer <objectId> <kind>` or `fixture:use <capability> <json>` scripts. The same pack, scenario and `--seed` give the same state; only the identifiers the runtime makes (sessions, runs, activations, timestamps) and the credentials differ.
@@ -2055,7 +2067,7 @@ the installation grant by default; ordinary operating grants do not imply it.
 
 Approvals (a pending external write) and queued research need the governed research composition in the local world and come in the next part of issue 674.
 
-**A pack's own scenario.** One JSON object, `scenarioVersion` 1, a one-sentence `description` and 1 to 64 `steps`, run in order. Each step is `{ "as": "owner" | "player", "post": "/v1/runtime/<route>", "body": { … }, "save"?: { "<variable>": "<dot.path>" }, "status"?: 200 }`: the request is sent with that principal's credential and must answer `status` (200 by default). A Talk answer (NDJSON) counts by its last frame, which must be the `receipt`. `save` keeps a value of the answer (for example `{ "session": "sessionId" }`) for later steps. In `body` strings, `${tenantId}`, `${worldId}`, `${timelineId}`, `${spaceId}` and saved variables are replaced, and a string that is exactly `${scope}` becomes the scope object (the activation routes take it nested). Choose fixed message, command, purchase and causal IDs so every run is the same. A file with unknown keys is refused before the world starts; an unknown variable fails its step.
+**A pack's own scenario.** One JSON object, `scenarioVersion` 1, a one-sentence `description` and 1 to 64 `steps`, run in order. Each step is `{ "as": "owner" | "player", "post": "/v1/runtime/<route>", "body": { … }, "save"?: { "<variable>": "<dot.path>" }, "status"?: 200, "ends"?: "receipt" | "waiting" }`: the request is sent with that principal's credential and must answer `status` (200 by default). A Talk answer (NDJSON) counts by its last frame, which must be the `receipt`; a step with `"ends": "waiting"` expects instead a turn left waiting for an approval or a tool, whose stream closes with no `receipt` or `refused` frame (the client keeps the message ID to resume it). Each step must answer within 30 s (`STEP_TIMEOUT_MS`), else it fails; a stop (Ctrl-C, SIGTERM) during the scenario ends it at once with no ready line. `save` keeps a value of the answer (for example `{ "session": "sessionId" }`) for later steps. In `body` strings, `${tenantId}`, `${worldId}`, `${timelineId}`, `${spaceId}` and saved variables are replaced, and a string that is exactly `${scope}` becomes the scope object (the activation routes take it nested). Choose fixed message, command, purchase and causal IDs so every run is the same. A file with unknown keys is refused before the world starts; an unknown variable fails its step.
 
 ```json
 {
@@ -2069,18 +2081,6 @@ Approvals (a pending external write) and queued research need the governed resea
 ```
 
 `apps/runtime/test/dev-world-scenarios.journey.postgres.test.ts` (per PR, in `test:db`) starts each fixture scenario through the command, reads its state through `@clockgrove/client`, revokes the `grants` scenario's grant, and starts `conversations` twice with one seed to compare the state.
-
-Trusted local composition uses `composeMcpOperator` with separate runtime and direct secret
-PostgreSQL URLs, a dedicated versioned credential keyring, the test-only network port, registered
-OAuth clients and an explicit provider capacity. The local Wrangler configuration binds
-`MCP_OPERATOR_DO` to `McpOperatorDO`; the internal Durable Object owns retained PostgreSQL
-sockets across Worker requests. Without that binding the composed MCP routes stay unavailable.
-`RuntimeComposition.mcpConfiguration` supplies canonical actor revision notifications and
-configuration for the retained operator.
-Both the composition factory and deployed Worker refuse hosted activation pending issue 3.
-Do not substitute `ARTIFACT_KEYRING`, runtime database privileges, transaction pooling or a
-per-request provider. Closing the owner disables its credential installations; after owner loss,
-refresh fails closed. Revoke the old installation and connect under a new identifier.
 
 
 ## Proactive delivery configuration

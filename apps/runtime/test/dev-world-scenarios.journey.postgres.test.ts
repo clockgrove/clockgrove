@@ -1,12 +1,15 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { type WorldAccess, WorldClient } from "../../../packages/client/src/index.js";
+import { runScenario, type Scenario, type ScenarioStep } from "../local/scenario.js";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const KEEPER = "fixture.keeper";
@@ -165,4 +168,92 @@ describe.concurrent("pnpm dev:world --scenario", () => {
     });
     expect(again).toEqual(first);
   }, 55_000);
+});
+
+const servers: Server[] = [];
+
+async function serve(answer: (response: ServerResponse) => void): Promise<string> {
+  const server = createServer((request, response) => {
+    request.resume();
+    request.on("end", () => answer(response));
+  });
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+const ndjson = (frames: readonly unknown[]) => (response: ServerResponse) => {
+  response.writeHead(200, { "content-type": "application/x-ndjson" });
+  response.end(frames.map((frame) => `${JSON.stringify(frame)}\n`).join(""));
+};
+
+function scenario(step: Partial<ScenarioStep>): Scenario {
+  return {
+    name: "probe",
+    description: "probe",
+    steps: [
+      {
+        as: "owner",
+        post: "/v1/runtime/talk",
+        body: {},
+        save: {},
+        status: 200,
+        ends: "receipt",
+        ...step,
+      },
+    ],
+  };
+}
+
+const world = (origin: string) => ({
+  origin,
+  scope: { tenantId: "t", worldId: "w", timelineId: "l", spaceId: "s" },
+  credentials: { owner: "owner-token", player: "player-token" },
+});
+
+// The runner against a plain HTTP server standing in for the runtime: a Talk step that ends
+// waiting, and a step that neither outlasts its deadline nor a stop.
+describe("the scenario runner", () => {
+  afterEach(async () => {
+    await Promise.all(
+      servers.splice(0).map(
+        (server) =>
+          new Promise<void>((resolve) => {
+            server.closeAllConnections();
+            server.close(() => resolve());
+          }),
+      ),
+    );
+  });
+  it("accepts a Talk step that ends waiting: a stream with no receipt, even an empty one", async () => {
+    const waiting = await serve(ndjson([{ type: "status", phase: "approval_waiting" }]));
+    await runScenario(scenario({ ends: "waiting" }), world(waiting), new AbortController().signal);
+    const empty = await serve(ndjson([]));
+    await runScenario(scenario({ ends: "waiting" }), world(empty), new AbortController().signal);
+    await expect(
+      runScenario(scenario({}), world(waiting), new AbortController().signal),
+    ).rejects.toThrow("the stream did not end with a receipt");
+  });
+
+  it("fails a step that ends waiting when the turn answered a receipt", async () => {
+    const origin = await serve(ndjson([{ type: "receipt", receipt: {} }]));
+    await expect(
+      runScenario(scenario({ ends: "waiting" }), world(origin), new AbortController().signal),
+    ).rejects.toThrow("the stream ended with a receipt, not waiting");
+  });
+
+  it("fails a step that never answers once its deadline passes", async () => {
+    const origin = await serve(() => undefined);
+    await expect(
+      runScenario(scenario({}), world(origin), new AbortController().signal, 200),
+    ).rejects.toThrow("no answer within 200 ms");
+  });
+
+  it("returns at once when stopped during a step that never answers", async () => {
+    const origin = await serve(() => undefined);
+    const stop = new AbortController();
+    const running = runScenario(scenario({}), world(origin), stop.signal);
+    setTimeout(() => stop.abort(), 50);
+    await expect(running).resolves.toBeUndefined();
+  });
 });

@@ -9,7 +9,17 @@ import path from "node:path";
 export const SCENARIO_NAME = /^[a-z0-9][a-z0-9-]*$/u;
 /** A scenario is a handful of requests, not a workload. */
 const MAX_STEPS = 64;
+/**
+ * Decision: the most of a failed step's answer the error quotes. A refusal's JSON is a few hundred
+ * characters, so this holds a whole one while keeping the one stderr line readable.
+ */
 const ANSWER_LIMIT = 2000;
+/**
+ * Decision: how long one step may take, answer included. On the scripted model route a step answers
+ * in about a second (three scenario worlds start and run in 6.9 s in `test:db`); 30 s leaves room for
+ * a slow runner and still fails a hung step well inside the 60 s per-file test limit.
+ */
+export const STEP_TIMEOUT_MS = 30_000;
 
 export interface ScenarioStep {
   readonly as: "owner" | "player";
@@ -17,6 +27,11 @@ export interface ScenarioStep {
   readonly body: unknown;
   readonly save: Readonly<Record<string, string>>;
   readonly status: number;
+  /**
+   * How a Talk stream ends: `receipt` (its last frame is the receipt) or `waiting` (the turn waits
+   * for an approval or a tool, so the stream closes with no receipt or refusal).
+   */
+  readonly ends: "receipt" | "waiting";
 }
 
 export interface Scenario {
@@ -71,7 +86,7 @@ export async function readScenario(pack: string, name: string): Promise<Scenario
     steps: steps.map((step: unknown, index) => {
       const at = `${where} step ${index + 1}`;
       if (!isRecord(step)) throw new Error(`${at} is not a JSON object`);
-      onlyKeys(step, ["as", "post", "body", "save", "status"], at);
+      onlyKeys(step, ["as", "post", "body", "save", "status", "ends"], at);
       if (step.as !== "owner" && step.as !== "player")
         throw new Error(`${at}: "as" must be "owner" or "player"`);
       if (typeof step.post !== "string" || !step.post.startsWith("/v1/runtime/"))
@@ -83,7 +98,10 @@ export async function readScenario(pack: string, name: string): Promise<Scenario
       const status = step.status ?? 200;
       if (typeof status !== "number" || !Number.isInteger(status))
         throw new Error(`${at}: "status" must be an HTTP status`);
-      return { as: step.as, post: step.post, body: step.body, save, status } as ScenarioStep;
+      const ends = step.ends ?? "receipt";
+      if (ends !== "receipt" && ends !== "waiting")
+        throw new Error(`${at}: "ends" must be "receipt" or "waiting"`);
+      return { as: step.as, post: step.post, body: step.body, save, status, ends } as ScenarioStep;
     }),
   };
 }
@@ -120,13 +138,22 @@ function at(value: unknown, dotPath: string): unknown {
   return current;
 }
 
-/** Runs every step of `scenario` against the world in order; the first failure throws. */
-export async function runScenario(scenario: Scenario, world: ScenarioWorld): Promise<void> {
+/**
+ * Runs every step of `scenario` against the world in order; the first failure throws. Each step has
+ * `STEP_TIMEOUT_MS`; once `stop` aborts, the runner returns at once without running another step.
+ */
+export async function runScenario(
+  scenario: Scenario,
+  world: ScenarioWorld,
+  stop: AbortSignal,
+  stepTimeoutMs: number = STEP_TIMEOUT_MS,
+): Promise<void> {
   const variables = new Map<string, unknown>([
     ...Object.entries(world.scope),
     ["scope", world.scope],
   ]);
   for (const [index, step] of scenario.steps.entries()) {
+    if (stop.aborted) return;
     let status: number | undefined;
     let text = "";
     const fail = (reason: string): never => {
@@ -147,15 +174,19 @@ export async function runScenario(scenario: Scenario, world: ScenarioWorld): Pro
           accept: "application/x-ndjson, application/json",
         },
         body,
+        signal: AbortSignal.any([stop, AbortSignal.timeout(stepTimeoutMs)]),
       });
       status = response.status;
       stream = (response.headers.get("content-type") ?? "").includes("application/x-ndjson");
       text = await response.text();
     } catch (error) {
+      if (stop.aborted) return;
+      if ((error as Error).name === "TimeoutError") fail(`no answer within ${stepTimeoutMs} ms`);
       fail((error as Error).message);
     }
     if (status !== step.status) fail(`expected status ${step.status}`);
-    // Talk answers a stream of frames; its last frame, the receipt, is the answer.
+    if (step.ends === "waiting" && !stream) fail("expected a Talk stream that ends waiting");
+    // Talk answers a stream of frames; its last frame is the answer (the receipt, unless it waits).
     const json = stream
       ? (text
           .split("\n")
@@ -163,13 +194,20 @@ export async function runScenario(scenario: Scenario, world: ScenarioWorld): Pro
           .at(-1) ?? "")
       : text;
     let answer: unknown;
-    try {
-      answer = JSON.parse(json);
-    } catch (error) {
-      fail(`the answer is not JSON: ${(error as Error).message}`);
+    if (!(step.ends === "waiting" && json === "")) {
+      try {
+        answer = JSON.parse(json);
+      } catch (error) {
+        fail(`the answer is not JSON: ${(error as Error).message}`);
+      }
     }
-    if (stream && (!isRecord(answer) || answer.type !== "receipt"))
-      fail("the stream did not end with a receipt");
+    if (stream) {
+      const type = isRecord(answer) ? answer.type : undefined;
+      if (step.ends === "receipt" && type !== "receipt")
+        fail("the stream did not end with a receipt");
+      if (step.ends === "waiting" && (type === "receipt" || type === "refused"))
+        fail(`the stream ended with a ${type as string}, not waiting`);
+    }
     for (const [name, dotPath] of Object.entries(step.save)) {
       const value = at(answer, dotPath);
       if (value === undefined) fail(`the answer has nothing at "${dotPath}" to save as ${name}`);
