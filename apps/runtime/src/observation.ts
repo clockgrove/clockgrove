@@ -575,7 +575,7 @@ function atTarget(entity: WorldEntity, target: WorldEntity | undefined): boolean
  * Each projected actor's committed activity, in entity order: its selected action's kind and
  * whether it stands at that action's target. The target may be unprojected; only the fact is told.
  */
-function sceneActivities(
+export function sceneActivities(
   entities: readonly WorldEntity[],
   projected: ReadonlySet<ObjectId>,
 ): SceneActivity[] {

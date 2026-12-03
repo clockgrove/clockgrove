@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { decodeObserverSceneMessage, decodeSceneProjection } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
-import { sceneRoutes } from "../src/observation.js";
+import { sceneActivities, sceneRoutes } from "../src/observation.js";
 import { scenePatchOperations } from "../src/scene-delivery.js";
 
 it("projects the installed pack and its routes as facts", () => {
@@ -74,5 +74,32 @@ it("projects the installed pack and its routes as facts", () => {
   expect(activityOps(active)).toEqual([{ op: "set_activities", activities }]);
   expect(activityOps({ ...idle, revision: active.revision + 1n }, active)).toEqual([
     { op: "set_activities", activities: [] },
+  ]);
+});
+
+it("tells each projected actor's activity and whether it stands on its target's pose", () => {
+  const pose = (...coordinates: bigint[]) => ({ frameId: "hall", frameVersion: 1, coordinates });
+  const entity = (
+    objectId: string,
+    at: ReturnType<typeof pose>,
+    selectedAction?: { kind: string; targetObjectId?: string },
+  ) =>
+    ({ objectId, pose: at, ...(selectedAction === undefined ? {} : { selectedAction }) }) as never;
+  const entities = [
+    entity("arrived", pose(2n, 3n), { kind: "seek-food", targetObjectId: "pantry" }),
+    entity("short", pose(2n, 2n), { kind: "seek-food", targetObjectId: "pantry" }),
+    entity("seeks-hidden", pose(5n, 5n), { kind: "seek-water", targetObjectId: "well" }),
+    entity("unprojected", pose(2n, 3n), { kind: "seek-food", targetObjectId: "pantry" }),
+    entity("stays", pose(0n, 0n), { kind: "stay" }),
+    entity("idle", pose(1n, 1n)),
+    entity("pantry", pose(2n, 3n)),
+    entity("well", pose(5n, 5n)),
+  ];
+  const projected = new Set(["arrived", "short", "seeks-hidden", "stays", "idle", "pantry"]);
+  expect(sceneActivities(entities, projected as never)).toEqual([
+    { objectId: "arrived", action: "seek-food", atTarget: true },
+    { objectId: "short", action: "seek-food" },
+    { objectId: "seeks-hidden", action: "seek-water", atTarget: true },
+    { objectId: "stays", action: "stay" },
   ]);
 });

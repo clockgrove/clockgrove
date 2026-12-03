@@ -2,10 +2,6 @@ import {
   ASSET_ANIMATION_FAMILIES,
   ASSET_MANIFEST_VERSION,
   type AssetAnimationFamily,
-  AUDIO_EVENT_ACTIONS,
-  AUDIO_EVENT_TRIGGERS,
-  type AudioEventAction,
-  type AudioEventTrigger,
   array,
   ContractDecodeError,
   decodeMaterialChannels,
@@ -390,6 +386,15 @@ export function surfaceDecalRefusal(
   return undefined;
 }
 
+/**
+ * What in an actor's committed state fires a pack's audio event, whatever art the world ships:
+ * `move` while its movement is active, `arrive` as it comes to stand at its selected action's target.
+ */
+export const AUDIO_EVENT_TRIGGERS = ["move", "arrive"] as const;
+export type AudioEventTrigger = (typeof AUDIO_EVENT_TRIGGERS)[number];
+/** The selected-action kinds an audio event may be limited to. */
+export const AUDIO_EVENT_ACTIONS = ["stay", "seek-food", "seek-shelter", "seek-water"] as const;
+export type AudioEventAction = (typeof AUDIO_EVENT_ACTIONS)[number];
 /** One pack-declared actor event bound to a sound (`assetId`) or a variant set (`variantSet`). */
 export interface PackAudioEvent {
   /** The pack's name for the event, unique in the presentation. */

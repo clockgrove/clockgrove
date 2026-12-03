@@ -208,7 +208,7 @@ redistributable Creative Commons licenses). The committed negative fixtures
 asset pipeline, `packages/assets/src/presentation.ts` (`@clockgrove/assets/presentation`), not in
 contracts: the engine never reads it. It declares
 `assetManifestVersion: 2` and names the pack's id and
-version. Its `bindings` have the wire `ScenePresentationBinding` shape and bind each stable object ID
+version. Its `bindings` have the `PackPresentationBinding` shape (`@clockgrove/assets/presentation`; the feed carries no bindings) and bind each stable object ID
 at most once. A binding with `sway: true` declares that its object sways in the wind; without it the
 object stands still, whatever its asset is named (the renderer reads nothing else). Its `effects` bind the scene roles `path`, `rain`, `puddle`, `lantern`, `window` and
 `selection` to manifests, optionally at an object. Its optional `audio` (issue 474) binds the pack's
