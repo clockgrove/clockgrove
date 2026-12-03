@@ -609,12 +609,7 @@ export function decodeScenePresentationBinding(
   path = "binding",
 ): ScenePresentationBinding {
   const v = record(value, path);
-  exactKeys(
-    v,
-    ["objectId", "assetId", "animationFamily", "accessibilityLabel"],
-    ["sway"],
-    path,
-  );
+  exactKeys(v, ["objectId", "assetId", "animationFamily", "accessibilityLabel"], ["sway"], path);
   if (v.sway !== undefined && v.sway !== true)
     throw new ContractDecodeError(`${path}.sway`, "expected true when present");
   return {
