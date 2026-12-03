@@ -268,7 +268,7 @@ Refusals answer `200` with the disposition so the client can show it, and are lo
 (`permission_denied` also as `denied`); authentication failure
 answers `401` and a malformed request `400 invalid_inspection_request`. The decision reads
 canonical state only: it commits no command, moves no actor, changes no inventory and opens or
-retires no scene connection. The web client acts on the answer with its one scene connection: a
+retires no scene connection. A client acts on the answer with its one scene connection: a
 nested region keeps the socket, another authority space replaces it through the retire-then-open
 route handoff, and a refusal clears the selection with its Query data. A transport or server failure is not a
 disposition: the client keeps the selection and says the request failed. Before Wave 11 no actor

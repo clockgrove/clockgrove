@@ -94,8 +94,9 @@ Payload depth (32) is a format bound, not a size limit, and is not configurable.
 
 `WORLD_PACK_SCHEMA_VERSION` is `2`. Schema 2 has the same top-level manifest fields as schema 1.
 `upcastWorldPackManifest(manifest)` is pure and synchronous and never mutates its input. For a
-schema-1 manifest it sets `schemaVersion: 2`, keeping every other field; it adds no asset fields. Other
-manifests are returned unchanged. `buildWorldPack` and `validateWorldPack` upcast schema 1 first,
+schema-1 manifest it sets `schemaVersion: 2` and reduces each asset entry to its `{ "id" }`, dropping
+the schema-1 asset file fields (`version`, `path`, `sha256`, `mediaType`, `byteLength`, `license`,
+`provenance`); every other field is kept. Other manifests are returned unchanged. `buildWorldPack` and `validateWorldPack` upcast schema 1 first,
 so a validated pack always has `schemaVersion: 2`, and every schema-1 refusal keeps its code and
 path. Any other `schemaVersion` is `UNSUPPORTED_SCHEMA_VERSION` at `manifest.schemaVersion`.
 

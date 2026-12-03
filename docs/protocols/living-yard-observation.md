@@ -85,7 +85,7 @@ writes nothing and is logged once as `scene_observation_answered`.
 Readiness is its own route by decision (2026-11-07): the directory stays a list of observable, ready
 worlds, so adding unready worlds there would change its meaning for every caller and widen what a
 member can enumerate. Retry re-reads readiness and never restarts provisioning, because observation
-grants no mutation authority. The web client re-reads a provisioning world every 2,000 ms (decision:
+grants no mutation authority. A client re-reads a provisioning world every 2,000 ms (decision:
 about one provisioning step, and at most one indexed read per waiting viewer every two seconds); a
 failed world waits for Retry.
 
