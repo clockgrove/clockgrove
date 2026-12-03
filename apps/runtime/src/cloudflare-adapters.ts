@@ -448,6 +448,7 @@ export class SpaceDO extends OwnerAdapter {
     const authority = await authentication.world.resolveWorld(attachment.principalId, scope);
     if (
       authority === undefined ||
+      authority.banned === true ||
       authority.principalId !== attachment.principalId ||
       authority.tenantId !== scope.tenantId ||
       authority.worldId !== scope.worldId ||
@@ -2062,6 +2063,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     );
     if (
       authority === undefined ||
+      authority.banned === true ||
       authority.tenantId !== scope.tenantId ||
       authority.worldId !== scope.worldId ||
       authority.timelineId !== scope.timelineId ||

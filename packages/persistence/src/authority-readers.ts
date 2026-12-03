@@ -1,4 +1,5 @@
 import type {
+  IdentityLinkPort,
   PrincipalMappingPort,
   RuntimeAuthorizationScope,
   VerifiedExternalIdentity,
@@ -17,9 +18,34 @@ import { withClientTransaction } from "./postgres-transaction.js";
 
 /** Management lookup seam: raw SDK subject never enters application/domain contracts. */
 export class PostgreSqlManagementReaders
-  implements PrincipalMappingPort, WorkspaceAuthorizationPort
+  implements PrincipalMappingPort, WorkspaceAuthorizationPort, IdentityLinkPort
 {
   constructor(private readonly client: PostgreSqlClient) {}
+
+  /** Links an unlinked (issuer, subject) pair to a live principal through `link_identity`, recording its linker. */
+  async linkIdentity(
+    issuer: string,
+    subject: string,
+    principalId: PrincipalId,
+    linkedBy: { readonly issuer: string; readonly subject: string },
+  ): Promise<"linked" | "taken"> {
+    const linked = await withClientTransaction(this.client, {}, async () => {
+      const { rows } = await this.client.query(
+        "SELECT clockgrove_management.link_identity($1, $2, $3, $4, $5, $6) AS linked",
+        [
+          issuer,
+          subject,
+          principalId,
+          `identity-${crypto.randomUUID()}`,
+          linkedBy.issuer,
+          linkedBy.subject,
+        ],
+      );
+      return (rows[0] as { linked?: unknown } | undefined)?.linked;
+    });
+    if (typeof linked !== "boolean") throw new Error("malformed identity link");
+    return linked ? "linked" : "taken";
+  }
 
   /** Identity is the pair (issuer, subject); a padded or empty half refuses. */
   async resolveIdentity(issuer: string, subject: string) {
@@ -109,10 +135,20 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
           this.client,
           `SELECT * FROM clockgrove.world_memberships WHERE tenant_id = $1
         AND world_id = $2 AND timeline_id = $3 AND space_id = $4 AND principal_id = $5
-        AND revoked_at IS NULL AND committed_at IS NOT NULL`,
+        AND (revoked_at IS NULL OR banned_at IS NOT NULL) AND committed_at IS NOT NULL`,
           [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, principalId],
         );
         if (row === undefined) return undefined;
+        if (row.banned_at !== null && row.banned_at !== undefined)
+          return {
+            principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
+            tenantId: decodeOpaqueId(row.tenant_id, "TenantId"),
+            worldId: decodeOpaqueId(row.world_id, "WorldId"),
+            timelineId: decodeOpaqueId(row.timeline_id, "TimelineId"),
+            spaceId: decodeOpaqueId(row.space_id, "SpaceId"),
+            membershipId: decodeOpaqueId(row.membership_id, "WorldMembershipId"),
+            banned: true as const,
+          };
         return {
           principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
           tenantId: decodeOpaqueId(row.tenant_id, "TenantId"),

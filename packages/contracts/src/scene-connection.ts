@@ -58,11 +58,27 @@ export interface ConnectionTicket {
   readonly expiresAt: number;
   /** Milliseconds the ticket had left when the server issued it. */
   readonly expiresInMs: number;
+  /**
+   * Milliseconds the token's authentication had left when the server issued the ticket: a socket
+   * opened with it is closed (`disconnect/authentication_expired`) once that passes, so the SDK
+   * reconnects with a fresh token before then.
+   */
+  readonly authenticationExpiresInMs: number;
 }
+
+/**
+ * `POST` with `Authorization: Bearer <token>` of an identity already linked to a principal, and a
+ * body `{ tenantId, worldId, timelineId, spaceId, token }` naming a world and a second token from a
+ * trusted issuer. The bearer's membership of that world must hold the `runtime:identity-link` grant,
+ * which no role holds by default (403 `authorization_refused` otherwise). Links the second token's
+ * (issuer, subject) to the same principal, recording who linked it and when, so a change of
+ * provider does not create a new person.
+ */
+export const IDENTITY_LINK_ROUTE = "/v1/identity-links";
 
 export function decodeConnectionTicket(value: unknown, path = "ticket"): ConnectionTicket {
   const v = record(value, path);
-  exactKeys(v, ["ticket", "expiresAt", "expiresInMs"], [], path);
+  exactKeys(v, ["ticket", "expiresAt", "expiresInMs", "authenticationExpiresInMs"], [], path);
   const ticket = string(v.ticket, `${path}.ticket`);
   // A subprotocol is an HTTP token; a JWT's base64url segments and dots all are.
   if (!/^[A-Za-z0-9_.-]{1,4096}$/u.test(ticket))
@@ -71,6 +87,10 @@ export function decodeConnectionTicket(value: unknown, path = "ticket"): Connect
     ticket,
     expiresAt: nonNegativeInteger(v.expiresAt, `${path}.expiresAt`),
     expiresInMs: nonNegativeInteger(v.expiresInMs, `${path}.expiresInMs`),
+    authenticationExpiresInMs: nonNegativeInteger(
+      v.authenticationExpiresInMs,
+      `${path}.authenticationExpiresInMs`,
+    ),
   };
 }
 
@@ -227,6 +247,8 @@ export type SceneDisconnectReason =
   | "unsupported_protocol"
   | "unauthorized"
   | "stale_authority_epoch"
+  /** The token the connection was opened with has expired; reconnect at once with a fresh one. */
+  | "authentication_expired"
   | "internal_error";
 
 export interface SceneRecoveryControl {
@@ -301,6 +323,7 @@ export function decodeSceneConnectionControl(
             "unsupported_protocol",
             "unauthorized",
             "stale_authority_epoch",
+            "authentication_expired",
             "internal_error",
           ],
           `${path}.reason`,

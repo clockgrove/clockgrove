@@ -412,6 +412,89 @@ describe("native authenticated hibernatable scene admission", () => {
           }
           await expect.poll(attachments).toEqual([]);
         }
+
+        // A socket is delivered to until its token expires, then closed at its next delivery.
+        const tokenExpiresAt = (Math.floor(owner.clock.now() / 1000) + 20) * 1000;
+        const shortToken = await (await fixtureIssuer()).mint("local-subject", {
+          issuedAt: tokenExpiresAt / 1000 - 20,
+          expiresIn: 20,
+        });
+        const short = await exchange(owner.scope, shortToken);
+        expect(short.status).toBe(200);
+        const shortTicket = decodeConnectionTicket(short.body);
+        // The token expires inside the ticket's 30 s, so both are measured to the same instant.
+        expect(shortTicket.expiresAt).toBe(tokenExpiresAt);
+        expect(shortTicket.authenticationExpiresInMs).toBe(shortTicket.expiresInMs);
+        expect(shortTicket.authenticationExpiresInMs).toBeGreaterThan(0);
+        expect(shortTicket.authenticationExpiresInMs).toBeLessThanOrEqual(20_000);
+        const expiring = await owner.upgrade(route, {
+          "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_TICKET_PREFIX}${shortTicket.ticket}`,
+        });
+        expect(expiring.status).toBe(101);
+        const expiringSocket = expiring.webSocket;
+        if (expiringSocket === null) throw new Error("native scene upgrade returned no socket");
+        const frames: unknown[] = [];
+        const closed = new Promise<[number | undefined, string | undefined]>((resolve) =>
+          expiringSocket.addEventListener("close", ({ code, reason }) => resolve([code, reason]), {
+            once: true,
+          }),
+        );
+        expiringSocket.addEventListener("message", ({ data }) => frames.push(data));
+        expiringSocket.accept();
+        expiringSocket.send(encodeSceneConnectionControl(resume));
+        await expect.poll(() => frames.length).toBe(2);
+        expect(frames[0]).toBe(
+          '{"protocolVersion":1,"type":"recovery","reason":"snapshot_required"}',
+        );
+        expect(decodeObserverSceneMessage(JSON.parse(String(frames[1]))).type).toBe("snapshot");
+        await owner.clock.set(tokenExpiresAt);
+        // The epoch moved above, so no command commits here: a resume is the next delivery.
+        expiringSocket.send(encodeSceneConnectionControl(resume));
+        expect(await closed).toEqual([1008, "authentication_expired"]);
+        expect(frames.slice(2)).toEqual([
+          '{"protocolVersion":1,"type":"disconnect","reason":"authentication_expired"}',
+        ]);
+
+        // A ban is world state: an open socket on a live token is closed at its next delivery, as the
+        // membership read finds the banned row. A ban is also a revocation (world_memberships_ban_revokes).
+        const liveToken = await (await fixtureIssuer()).mint("local-subject", {
+          issuedAt: Math.floor(owner.clock.now() / 1000),
+          expiresIn: 3600,
+        });
+        const live = await exchange(owner.scope, liveToken);
+        expect(live.status).toBe(200);
+        const banning = await owner.upgrade(route, {
+          "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_TICKET_PREFIX}${decodeConnectionTicket(live.body).ticket}`,
+        });
+        expect(banning.status).toBe(101);
+        const bannedSocket = banning.webSocket;
+        if (bannedSocket === null) throw new Error("native scene upgrade returned no socket");
+        const bannedFrames: unknown[] = [];
+        const bannedClosed = new Promise<[number | undefined, string | undefined]>((resolve) =>
+          bannedSocket.addEventListener("close", ({ code, reason }) => resolve([code, reason]), {
+            once: true,
+          }),
+        );
+        bannedSocket.addEventListener("message", ({ data }) => bannedFrames.push(data));
+        bannedSocket.accept();
+        bannedSocket.send(encodeSceneConnectionControl(resume));
+        await expect.poll(() => bannedFrames.length).toBe(2);
+        expect(decodeObserverSceneMessage(JSON.parse(String(bannedFrames[1]))).type).toBe(
+          "snapshot",
+        );
+        await owner.sql(
+          "UPDATE clockgrove.world_memberships SET banned_at=now(), revoked_at=now() WHERE principal_id='principal-runtime'",
+        );
+        bannedSocket.send(encodeSceneConnectionControl(resume));
+        expect(await bannedClosed).toEqual([1008, "unauthorized"]);
+        expect(bannedFrames.slice(2)).toEqual([
+          '{"protocolVersion":1,"type":"disconnect","reason":"unauthorized"}',
+        ]);
+        // The same live token earns no ticket either, whatever it carries.
+        expect(await exchange(owner.scope, liveToken)).toEqual({
+          status: 401,
+          body: { error: "authentication_refused", reason: "membership-banned" },
+        });
       });
     },
     120_000,

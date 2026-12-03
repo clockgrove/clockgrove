@@ -9,8 +9,8 @@ import { ApiRefusal, refusalFrom, tokenFrom } from "./world-client.js";
 
 /**
  * Returns a fresh token from one of the world's trusted issuers. The SDK calls it for every HTTP
- * request, for every connection-ticket exchange (each scene connect and reconnect) and again when a
- * ticket would expire too soon to open a socket; it never keeps the token.
+ * request, for every connection-ticket exchange (each scene connect, reconnect and renewal before the
+ * token's authentication expires) and again when a ticket would expire too soon to open a socket; it never keeps the token.
  */
 export type CredentialProvider = () => Promise<string>;
 
@@ -24,11 +24,19 @@ export const TICKET_RENEW_MARGIN_MS = 5_000;
 // Engineering decision: two retries of a failed exchange, after `SCENE_RECONNECT`'s 1 s first delay
 // and then double it, the reconnect schedule's first two steps.
 const TICKET_RETRY_DELAYS_MS = [SCENE_RECONNECT.firstDelayMs, SCENE_RECONNECT.firstDelayMs * 2];
+// A banned membership is refused whatever the token: a fresh one cannot change the answer.
+const MEMBERSHIP_BANNED = "membership-banned";
+
+/** A ticket and the monotonic clock's reading when the exchange that issued it was sent. */
+export interface IssuedConnectionTicket extends ConnectionTicket {
+  readonly sentAt: number;
+}
 
 /**
  * Exchanges a fresh token for a scene connection ticket of one scope. A transport failure, 429 or
  * 5xx (a 401 `issuer-unavailable` counts as 503) and a ticket about to expire are retried
- * (`TICKET_RETRY_DELAYS_MS`); any other 401 is retried once with a fresh token. Anything else
+ * (`TICKET_RETRY_DELAYS_MS`); any other 401 but `membership-banned` is retried once with a fresh
+ * token. Anything else
  * throws `ApiRefusal` with the status and the answer's reason, 503 for a transport or decoding
  * failure, or 401 when the provider gives no token. An aborted `signal` stops it at once, even while
  * the provider is still producing a token, throwing the signal's reason, and is passed to each
@@ -44,7 +52,7 @@ export async function connectionTicket(
     readonly now?: () => number;
     readonly signal?: AbortSignal;
   } = {},
-): Promise<ConnectionTicket> {
+): Promise<IssuedConnectionTicket> {
   const now = options.now ?? (() => performance.now());
   const { signal } = options;
   const { tenantId, worldId, timelineId, spaceId } = scope;
@@ -70,7 +78,8 @@ export async function connectionTicket(
       status = response.status;
       if (response.ok) {
         const ticket = decodeConnectionTicket(await response.json());
-        if (ticket.expiresInMs - (now() - sentAt) > TICKET_RENEW_MARGIN_MS) return ticket;
+        if (ticket.expiresInMs - (now() - sentAt) > TICKET_RENEW_MARGIN_MS)
+          return { ...ticket, sentAt };
         // A fresh token yields a fresh ticket at once; there is nothing to wait out.
         status = 503;
         wait = false;
@@ -81,7 +90,7 @@ export async function connectionTicket(
       if (signal?.aborted) throw signal.reason ?? error;
       status = 503;
     }
-    if (status === 401 && !refreshed) {
+    if (status === 401 && !refreshed && reason !== MEMBERSHIP_BANNED) {
       refreshed = true;
       retry--;
       continue;

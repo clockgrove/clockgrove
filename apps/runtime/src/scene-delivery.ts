@@ -4,6 +4,7 @@ import {
   NO_METRICS,
   type RuntimeMetrics,
   recordMetric,
+  TokenRefusedError,
 } from "@clockgrove/application";
 import {
   decodeSceneConnectionAttachment,
@@ -94,7 +95,11 @@ export function sceneReads(): SceneReads {
 
 /** Typed reasons only: an unexpected failure is internal, and its detail stays in the log. */
 function refusal(error: unknown): SceneDisconnectReason {
-  if (error instanceof AuthorizationRefusedError || error instanceof JournalRouteNotFoundError)
+  if (
+    error instanceof AuthorizationRefusedError ||
+    error instanceof JournalRouteNotFoundError ||
+    (error instanceof TokenRefusedError && error.reason === "membership-banned")
+  )
     return "unauthorized";
   return "internal_error";
 }
@@ -299,6 +304,15 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     if (epoch === undefined) this.epochs.set(socket, result.authorityEpoch);
     if (epoch === undefined || epoch === result.authorityEpoch) return false;
     this.disconnect(socket, "stale_authority_epoch");
+    return true;
+  }
+
+  /** A socket acts for its joining Caller only while that Caller's token is unexpired. */
+  private expired(socket: SceneSocket, attachment: SceneConnectionAttachment): boolean {
+    const authentication = attachment.authentication;
+    if (authentication?.method !== "issuer-token" || this.now() < authentication.expiresAt)
+      return false;
+    this.disconnect(socket, "authentication_expired");
     return true;
   }
 
@@ -527,7 +541,12 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
       const result = await this.readFor(intent.attachment, from, reads);
       const projection = result.projection;
       let patch = result.patch;
-      if (!this.current(socket, intent) || this.stale(socket, result)) return;
+      if (
+        !this.current(socket, intent) ||
+        this.stale(socket, result) ||
+        this.expired(socket, intent.attachment)
+      )
+        return;
       const { tenantId, worldId } = intent.attachment.audience;
       accounting.scope = { tenantId, worldId };
       if (
@@ -668,6 +687,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
       if (
         !this.current(socket, intent) ||
         this.stale(socket, result) ||
+        this.expired(socket, intent.attachment) ||
         Date.parse(cue.expiresAt) <= clockNow() ||
         !projection.entities.some((entity) => entity.objectId === cue.objectId)
       )

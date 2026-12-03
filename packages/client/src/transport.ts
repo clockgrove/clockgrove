@@ -3,16 +3,25 @@ import {
   SCENE_PROTOCOL,
   SCENE_TICKET_PREFIX,
 } from "@clockgrove/contracts/client";
-import { type CredentialProvider, connectionTicket } from "./credentials.js";
+import {
+  type CredentialProvider,
+  connectionTicket,
+  TICKET_RENEW_MARGIN_MS,
+} from "./credentials.js";
 import type { ProjectionSocket } from "./scene-stream.js";
 /** Platform WebSocket transport adapter; protocol client and fakes remain renderer/environment neutral. */
-export function webSocketTransport(url: URL, protocols?: string[]): ProjectionSocket {
+export function webSocketTransport(
+  url: URL,
+  protocols?: string[],
+  renewAt?: number,
+): ProjectionSocket {
   const socket = new WebSocket(url, protocols);
   const closed = new Promise<void>((resolve) =>
     socket.addEventListener("close", () => resolve(), { once: true }),
   );
   const adapter: ProjectionSocket = {
     closed,
+    ...(renewAt === undefined ? {} : { renewAt }),
     get protocol() {
       return socket.protocol;
     },
@@ -42,8 +51,10 @@ export type SceneSocketFactory = (
 
 /**
  * Exchanges a fresh token for a connection ticket (`connectionTicket`), then opens `/v1/projection`
- * with the ticket as a subprotocol. The token itself never reaches the socket. An aborted `signal`
- * stops the exchange and opens no socket.
+ * with the ticket as a subprotocol. The token itself never reaches the socket. The socket is renewed
+ * `TICKET_RENEW_MARGIN_MS` before the token's authentication expires, measured from the answer's
+ * `authenticationExpiresInMs` and when the exchange was sent. An aborted `signal` stops the exchange
+ * and opens no socket.
  */
 export async function sceneSocket(
   scope: BrowserScope,
@@ -51,10 +62,19 @@ export async function sceneSocket(
   origin: string,
   options: { readonly fetch?: typeof fetch; readonly signal?: AbortSignal } = {},
 ): Promise<ProjectionSocket> {
-  const { ticket } = await connectionTicket(origin, scope, credential, options);
+  const { ticket, sentAt, authenticationExpiresInMs } = await connectionTicket(
+    origin,
+    scope,
+    credential,
+    options,
+  );
   options.signal?.throwIfAborted();
   const url = new URL("/v1/projection", origin.replace(/^http/u, "ws"));
   for (const key of ["tenantId", "worldId", "timelineId", "spaceId"] as const)
     url.searchParams.set(key, scope[key]);
-  return webSocketTransport(url, [SCENE_PROTOCOL, `${SCENE_TICKET_PREFIX}${ticket}`]);
+  return webSocketTransport(
+    url,
+    [SCENE_PROTOCOL, `${SCENE_TICKET_PREFIX}${ticket}`],
+    sentAt + authenticationExpiresInMs - TICKET_RENEW_MARGIN_MS,
+  );
 }

@@ -26,6 +26,11 @@ import { ApiRefusal } from "./world-client.js";
 export interface ProjectionSocket {
   readonly closed?: Promise<void>;
   readonly protocol?: string;
+  /**
+   * The `performance.now()` reading at which to replace this socket with one opened with a fresh
+   * token, before the server closes it for its token's expired authentication. Absent, never.
+   */
+  readonly renewAt?: number;
   onopen: (() => void) | null;
   onmessage: ((event: { data: string }) => void) | null;
   onclose: (() => void) | null;
@@ -94,6 +99,7 @@ export class SceneProjectionClient {
   private attempts = 0;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private openTimer: ReturnType<typeof setTimeout> | undefined;
+  private renewTimer: ReturnType<typeof setTimeout> | undefined;
   // Aborts the current connect's ticket exchange on a disconnect, a newer connect or the open timeout.
   private opening: AbortController | undefined;
   // Each shown cue's dedupe key and when it stops counting, on the `performance.now()` clock.
@@ -117,12 +123,19 @@ export class SceneProjectionClient {
   ) {
     this.convergence = initialConvergence(scope);
   }
-  async connect(): Promise<void> {
+  connect(): Promise<void> {
+    return this.start(false);
+  }
+  /**
+   * Opens the next socket. A renewal keeps the committed scene shown: it reports no `connecting`,
+   * and the new socket resumes from the last applied revision.
+   */
+  private async start(renewal: boolean): Promise<void> {
     const retirement = this.retire();
     const generation = this.generation;
     await retirement;
     if (generation !== this.generation) return;
-    this.changed("connecting", undefined);
+    if (!renewal) this.changed("connecting", undefined);
     if (generation !== this.generation) return;
     const controller = new AbortController();
     this.opening = controller;
@@ -176,7 +189,7 @@ export class SceneProjectionClient {
     this.reducedAt = performance.now();
     let delivered = false;
     let awaitingDelivery = true;
-    let reachedReady = false;
+    let reachedReady = renewal && this.convergence.projection !== null;
     let notifiedStatus: SceneStreamStatus | undefined;
     let connectionVersion = 0;
     let endpoints: bigint[] = [];
@@ -332,6 +345,12 @@ export class SceneProjectionClient {
             : (this.convergence.projection?.revision ?? null),
         );
         resumedAt = performance.now();
+        // A token already within the margin is not renewed ahead (a provider handing out such tokens
+        // would renew on every open); the server's `authentication_expired` reconnects it instead.
+        if (socket.renewAt !== undefined && socket.renewAt > resumedAt)
+          this.renewTimer = setTimeout(() => {
+            if (generation === this.generation) this.renew();
+          }, socket.renewAt - resumedAt);
         arm();
       } catch {
         if (generation === this.generation) this.fail("unavailable");
@@ -350,6 +369,8 @@ export class SceneProjectionClient {
           const control = decodeSceneServerControl(value);
           if (control.type === "disconnect" && control.reason === "unauthorized") {
             this.fail("authorization_lost");
+          } else if (control.type === "disconnect" && control.reason === "authentication_expired") {
+            this.renew();
           } else if (control.type === "disconnect" && control.reason !== "stale_authority_epoch") {
             this.fail("unavailable");
           } else if (control.reason !== "snapshot_required") {
@@ -459,6 +480,14 @@ export class SceneProjectionClient {
       });
     }, delay);
   }
+  /** Replaces the socket at once with one opened with a fresh token, with no backoff and no attempt. */
+  private renew(): void {
+    const renewing = this.start(true);
+    const generation = this.generation;
+    void renewing.catch(() => {
+      if (generation === this.generation) this.fail("unavailable");
+    });
+  }
   private fail(status: "unavailable" | "authorization_lost" | SceneCompatibilityCode): void {
     void this.disconnect();
     this.changed(status, undefined);
@@ -474,6 +503,7 @@ export class SceneProjectionClient {
     clearTimeout(this.retry);
     clearTimeout(this.gapTimer);
     clearTimeout(this.openTimer);
+    clearTimeout(this.renewTimer);
     this.opening?.abort();
     this.opening = undefined;
     this.generation++;

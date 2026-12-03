@@ -256,7 +256,11 @@ CREATE TABLE clockgrove_management.identity_links (
     subject text NOT NULL,
     external_identity_id text NOT NULL,
     principal_id text NOT NULL,
-    revoked_at timestamp with time zone
+    revoked_at timestamp with time zone,
+    linked_by_issuer text,
+    linked_by_subject text,
+    linked_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT identity_links_linked_by CHECK (((linked_by_issuer IS NULL) = (linked_by_subject IS NULL)))
 );
 
 ALTER TABLE ONLY clockgrove_management.identity_links FORCE ROW LEVEL SECURITY;
@@ -366,6 +370,40 @@ CREATE POLICY workspace_lookup ON clockgrove_management.workspace_memberships FO
 
 ALTER TABLE clockgrove_management.workspace_memberships ENABLE ROW LEVEL SECURITY;
 
+-- The Management connection's one write: link a trusted issuer's subject to a live principal. A pair
+-- is linked once and never re-pointed, so an existing pair, revoked or not, returns false and changes
+-- nothing. The row records who linked it (the linking identity's issuer and subject) and when. An
+-- empty or padded issuer or subject, of the link or of its linker, or an absent or revoked principal,
+-- raises 22023.
+CREATE FUNCTION clockgrove_management.link_identity(link_issuer text, link_subject text, link_principal_id text, link_external_identity_id text, linker_issuer text, linker_subject text) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove_management'
+    AS $$
+DECLARE
+  inserted integer;
+BEGIN
+  IF coalesce(link_issuer, '') = '' OR coalesce(link_subject, '') = ''
+     OR btrim(link_issuer) <> link_issuer OR btrim(link_subject) <> link_subject
+     OR coalesce(linker_issuer, '') = '' OR coalesce(linker_subject, '') = ''
+     OR btrim(linker_issuer) <> linker_issuer OR btrim(linker_subject) <> linker_subject THEN
+    RAISE EXCEPTION 'identity link needs an unpadded issuer and subject, and its linker''s' USING ERRCODE = '22023';
+  END IF;
+  -- FOR SHARE holds the principal live until the link commits.
+  PERFORM 1 FROM clockgrove_management.principals AS principal
+    WHERE principal.principal_id = link_principal_id AND principal.revoked_at IS NULL
+    FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'identity link needs a live principal' USING ERRCODE = '22023';
+  END IF;
+  INSERT INTO clockgrove_management.identity_links
+      (issuer, subject, external_identity_id, principal_id, linked_by_issuer, linked_by_subject)
+    VALUES (link_issuer, link_subject, link_external_identity_id, link_principal_id, linker_issuer, linker_subject)
+    ON CONFLICT ON CONSTRAINT identity_links_pkey DO NOTHING;
+  GET DIAGNOSTICS inserted = ROW_COUNT;
+  RETURN inserted = 1;
+END;
+$$;
+
 GRANT USAGE ON SCHEMA clockgrove_management TO clockgrove_management_reader;
 
 REVOKE ALL ON FUNCTION clockgrove.inspector_access_admitted() FROM PUBLIC;
@@ -387,6 +425,9 @@ REVOKE ALL ON FUNCTION clockgrove.runtime_operator_action_admitted() FROM PUBLIC
 GRANT ALL ON FUNCTION clockgrove.runtime_operator_action_admitted() TO clockgrove_runtime;
 
 GRANT SELECT,INSERT ON TABLE clockgrove.authority_decisions TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove_management.link_identity(link_issuer text, link_subject text, link_principal_id text, link_external_identity_id text, linker_issuer text, linker_subject text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove_management.link_identity(link_issuer text, link_subject text, link_principal_id text, link_external_identity_id text, linker_issuer text, linker_subject text) TO clockgrove_management_reader;
 
 GRANT SELECT ON TABLE clockgrove_management.identity_links TO clockgrove_management_reader;
 

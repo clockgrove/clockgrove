@@ -89,7 +89,9 @@ Authorization: Bearer <token>
 ```
 
 The body has exactly those four keys. The answer is 200 `{ "ticket": "<ticket>", "expiresAt":
-<epoch ms>, "expiresInMs": <ms> }` with `cache-control: no-store`; `expiresInMs` is the life the
+<epoch ms>, "expiresInMs": <ms>, "authenticationExpiresInMs": <ms> }` with `cache-control: no-store`;
+`authenticationExpiresInMs` is the life the token itself had left, after which the server closes a
+stream it opened with `disconnect/authentication_expired`; `expiresInMs` is the life the
 ticket had when issued, so a client measures what is left from when it sent the exchange on its own
 monotonic clock, never by comparing `expiresAt` with a device clock that may be skewed. The exchange needs the `runtime:world-observe` grant
 in that scope: a refused token is 401 `authentication_refused` with its `reason`, a missing grant
@@ -99,8 +101,11 @@ again for each connection. The TypeScript SDK (`@clockgrove/client`) does this i
 credential provider (`() => Promise<string>`), calls it for each exchange (every connect and
 reconnect, and again for a ticket with 5 s or less left), retries a transport failure, 429, 5xx or
 401 `issuer-unavailable` twice (after 1 s and 2 s) and another 401 once with a fresh token. A 401
-after that retry, or a 403, is reported as `authorization_lost` with no reconnect; an exchange that
-still fails after its retries is a lost connection, reconnected like a closed socket. See
+after that retry, a 401 `membership-banned`, or a 403, is reported as `authorization_lost` with no
+reconnect; an exchange that still fails after its retries is a lost connection, reconnected like a
+closed socket. Once a stream is open, the SDK reconnects with a fresh token and ticket 5 s before
+`authenticationExpiresInMs` runs out (measured on its monotonic clock from when it sent the
+exchange), and at once on `disconnect/authentication_expired`, resuming from its last revision. See
 [Refusals and errors](#refusals-and-errors) for each answer.
 
 Then open a WebSocket (use `wss` for an `https` origin):
@@ -426,6 +431,7 @@ A `disconnect` precedes a close:
 | `unsupported_protocol` | 1008 | The client's control has another protocol version. | Stop; the client must be updated. |
 | `unauthorized` | 1008 | The principal lost the observe grant or `public_scene`. | Stop and report authorization lost; sign in again. |
 | `stale_authority_epoch` | 1008 | The space moved to another owner. | Reconnect with backoff. |
+| `authentication_expired` | 1008 | The token the connection was opened with has expired. | Reconnect at once with a fresh token and ticket; resume. |
 | `internal_error` | 1011 | The server failed. | Stop; offer a manual retry. |
 
 ## Client controls
@@ -563,7 +569,7 @@ compares it exactly. "Delivered" below means that, since the socket's latest `re
 | `ready` | On the current socket, a projection is committed and delivered, no patch is buffered, and no snapshot or backfill is outstanding. |
 | `recovering` | The current socket has been `ready` once, and now a patch is buffered (an out-of-order patch reports `recovering` with the committed revision), a backfill or snapshot is outstanding, or `recovery/snapshot_required` arrived. Also reported, keeping the committed scene, when a reconnect is scheduled (a close, an error or a reconnecting control). The new socket then reports `connecting` until it is `ready` again. |
 | `unavailable` | Final. The reconnect attempts ran out, a socket could not be created ([before it opens](#a-socket-that-fails-before-it-opens)), the server selected another subprotocol, a non-reconnecting `disconnect` arrived, or a frame was a broken stream. The scene is discarded. |
-| `authorization_lost` | Final. `disconnect/unauthorized` arrived, or the [connection-ticket exchange](#connecting) was refused: 401 again after the retry with a fresh token, or 403. No socket is opened and nothing reconnects. The scene is discarded. |
+| `authorization_lost` | Final. `disconnect/unauthorized` arrived, or the [connection-ticket exchange](#connecting) was refused: 401 again after the retry with a fresh token, a 401 `membership-banned`, or 403. No socket is opened and nothing reconnects. The scene is discarded. |
 | A compatibility code | Final, for a newer server or any code without the older-server direction ([Versions](#versions-and-compatibility)). The scene is discarded. |
 
 A snapshot with a new audience is reported as the old scene discarded (`recovering`, or
@@ -733,6 +739,7 @@ shapes are in [living-yard observation](living-yard-observation.md).
 | Exchange | `400 invalid_scene_scope` | The `POST /v1/connection-tickets` body is not exactly the four scope keys. | Client bug. Do not retry. |
 | Exchange | `401 authentication_refused`, reason `issuer-unavailable` | The token's issuer's published keys could not be fetched; the token itself was not judged. | Retry with backoff, like a 503. Not an authorization loss. |
 | Exchange | `401 authentication_refused`, any other reason (`token-expired`, `wrong-audience`, `unsigned-token`, `unknown-issuer`, `invalid-signature`...) | The token was refused; the reason names why. | Exchange once more with a fresh token; a second 401 is `authorization_lost`. |
+| Exchange | `401 authentication_refused`, reason `membership-banned` | The principal's membership of this world is banned, whatever the token. | Report `authorization_lost` at once; a fresh token cannot help. |
 | Exchange | `403 authorization_refused` | The token has no `runtime:world-observe` grant in that scope. | Report `authorization_lost`. Do not reconnect. |
 | Exchange | `429`, `5xx` or a transport failure | Busy or unavailable. | Retry with backoff (the SDK: after 1 s and 2 s), then reconnect like a closed socket. |
 | Upgrade | `400 invalid_scene_scope` | Bad or repeated query parameter. | Fix the URL. Do not retry. |

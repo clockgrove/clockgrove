@@ -18,6 +18,7 @@ import {
   decodeCatchUpWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
   freeTextRefusal,
+  type IdentityLinkPort,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   type LifecycleWorkflowEnvelope,
@@ -1269,6 +1270,8 @@ export interface RuntimeComposition {
   >;
   /** The world MCP resource; absent, `/mcp` answers `mcp_unavailable`. */
   readonly worldMcpResourceURL?: string | undefined;
+  /** Management's identity links; absent, `IDENTITY_LINK_ROUTE` answers 503. */
+  readonly identityLinking?: IdentityLinkPort | undefined;
   readonly journal: Journal;
   readonly authentication: RuntimeAuthenticationDependencies;
   readonly canonical: CanonicalRuntimeStateSource;
@@ -1381,6 +1384,7 @@ export function composeResearchInternalRead(
     );
     if (
       !authority ||
+      authority.banned === true ||
       authority.tenantId !== target.scope.tenantId ||
       authority.worldId !== target.scope.worldId ||
       authority.timelineId !== target.scope.timelineId ||
@@ -1660,6 +1664,7 @@ function defaultRuntimeComposition(
     }),
   };
   let identityLinks: IdentityLinkResolver | undefined;
+  let identityLinking: IdentityLinkPort | undefined;
   try {
     assertReaderConnection(env.HYPERDRIVE?.connectionString, "clockgrove_runtime");
     for (const [connection, role] of [
@@ -1694,13 +1699,17 @@ function defaultRuntimeComposition(
     }
     identityLinks = (issuer, subject) =>
       management((reader) => reader.resolveIdentity(issuer, subject));
+    identityLinking = {
+      linkIdentity: (issuer, subject, principalId, linkedBy) =>
+        management((reader) => reader.linkIdentity(issuer, subject, principalId, linkedBy)),
+    };
   } catch {
     /* Missing/invalid configuration leaves no identity links: every token is refused. */
   }
   return {
     authentication,
     consumers: worldReactionConsumers(env),
-    ...(identityLinks === undefined ? {} : { identityLinks }),
+    ...(identityLinks === undefined ? {} : { identityLinks, identityLinking }),
   };
 }
 
@@ -1824,6 +1833,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
     {
       mcp: env.PROVIDER_ENVIRONMENT === "local" ? dependencies.mcp : undefined,
+      identityLinking: dependencies.identityLinking,
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
       safetyRules: rules,
       sceneConnection: async (scope, context, interest) => {
