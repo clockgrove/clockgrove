@@ -1,0 +1,85 @@
+name: Client release
+
+# Publishes @clockgrove/client, the one public Clockgrove package, to npm (issue 668). The build job
+# packs the tarball once, verifies it (checksum, contents, an install and a consumer outside the
+# workspace) and refuses a version already on npm or any other package. The publish job waits for
+# the owner's approval of the npm-release environment (main only) and publishes that same tarball
+# with the run's OIDC identity: npm trusted publishing, no stored token, provenance attached.
+# Runbook: docs/runbooks/release.md.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: client-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    outputs:
+      tarball: ${{ steps.pack.outputs.tarball }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.21.0
+          package-manager-cache: false
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - id: pack
+        run: |
+          tarball="$(node packages/client/release/pack.mjs "$RUNNER_TEMP/release" | tail -n 1)"
+          printf 'tarball=%s\n' "$(basename "$tarball")" >> "$GITHUB_OUTPUT"
+          printf 'TARBALL=%s\n' "$tarball" >> "$GITHUB_ENV"
+      - run: node packages/client/release/verify.mjs "$TARBALL"
+      - run: node packages/client/release/check.mjs "$TARBALL"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: client-tarball
+          path: |
+            ${{ runner.temp }}/release/*.tgz
+            ${{ runner.temp }}/release/*.tgz.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    environment:
+      name: npm-release
+      url: https://www.npmjs.com/package/@clockgrove/client
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.21.0
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: client-tarball
+          path: ${{ runner.temp }}/release
+      # The verified tarball, unchanged since the build job checked it.
+      - working-directory: ${{ runner.temp }}/release
+        run: sha256sum --check --strict "$TARBALL.sha256"
+        env:
+          TARBALL: ${{ needs.build.outputs.tarball }}
+      # Again at publish time: another run may have published this version while this one waited.
+      - run: node packages/client/release/check.mjs "$RUNNER_TEMP/release/$TARBALL"
+        env:
+          TARBALL: ${{ needs.build.outputs.tarball }}
+      # No NODE_AUTH_TOKEN: npm exchanges the run's OIDC token for a one-time publish credential.
+      - run: npm publish "$RUNNER_TEMP/release/$TARBALL" --provenance --access public
+        env:
+          TARBALL: ${{ needs.build.outputs.tarball }}
