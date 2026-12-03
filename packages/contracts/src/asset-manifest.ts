@@ -275,9 +275,12 @@ export function decodeAssetManifest(value: unknown, path = "manifest"): AssetMan
   exactKeys(bounds, ["x", "y", "width", "height"], [], `${path}.bounds`);
   const bx = bounded(bounds.x, 0, width - 1, `${path}.bounds.x`);
   const by = bounded(bounds.y, 0, height - 1, `${path}.bounds.y`);
-  const palette = optional(v, "palette", (value, p) =>
-    array(value, p, (c, at) => pattern(c, colour, at, "a #rrggbb colour")),
-  path);
+  const palette = optional(
+    v,
+    "palette",
+    (value, p) => array(value, p, (c, at) => pattern(c, colour, at, "a #rrggbb colour")),
+    path,
+  );
   if (palette !== undefined && new Set(palette).size !== palette.length)
     throw new ContractDecodeError(`${path}.palette`, "expected unique colours");
 
