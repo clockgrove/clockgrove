@@ -1,3 +1,4 @@
+import { AUDIENCE_INCLUSION_REASONS, type AudienceInclusionReason } from "@clockgrove/contracts";
 import {
   placeOf,
   regionAncestors,
@@ -59,16 +60,8 @@ export const PERCEPTION_POLICY_VERSION = 3;
 const PERCEPTION_POLICY_VERSIONS: readonly number[] = [2, PERCEPTION_POLICY_VERSION];
 
 /** Candidate sources, in reason priority order; each is also the reason code of an inclusion. */
-export const CANDIDATE_SOURCES = Object.freeze([
-  "direct-target",
-  "event-actor",
-  "containing-space",
-  "space-contents",
-  "nearby-peer",
-  "ancestor-space",
-  "explicit-subscriber",
-] as const);
-export type CandidateSource = (typeof CANDIDATE_SOURCES)[number];
+export const CANDIDATE_SOURCES = AUDIENCE_INCLUSION_REASONS;
+export type CandidateSource = AudienceInclusionReason;
 
 /** Exclusion rules, each a distinct reason code. */
 export const EXCLUSION_CODES = Object.freeze([

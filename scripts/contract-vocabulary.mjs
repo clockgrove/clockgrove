@@ -14,7 +14,7 @@ import { contractDigest } from "./contract-drift.mjs";
 // digested by the contract-drift parse, so formatting and comments never count. After reviewing a
 // deliberate vocabulary change, set the digest to the value the failure reports.
 const SUCCESSOR_VOCABULARY_DIGEST =
-  "84b7ec0eb3d357e746a0a5ce0537b76f4af14604354f765172ff54c4743c3725";
+  "b4685edaffb549d11100b5a9dfab40447ecfc2491756af505a5971ec2a68d9be";
 export function successorVocabularyDigest(sources) {
   const files = Object.keys(sources)
     .filter((name) => /^scene-[\w-]+\.ts$/u.test(name))

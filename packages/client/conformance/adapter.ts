@@ -37,12 +37,23 @@ export type ConformanceAction =
   | { readonly type: "deliver"; readonly frame: string }
   /** The server closed the current socket. */
   | { readonly type: "close" }
+  /** The current socket reported an error. */
+  | { readonly type: "error" }
+  /**
+   * The client's next attempts to create a socket fail at once: the platform refuses to start the
+   * connection. No socket is opened, so no `socket` event is reported.
+   */
+  | { readonly type: "refuse" }
   /** The client's clock moves forward by `ms`; every timer due by then runs, in order. */
   | { readonly type: "advance"; readonly ms: number }
   /** Send the command; settled once its HTTP request was made, or it finished without one. */
   | { readonly type: "command"; readonly command: ConformanceCommand }
   /** Answer the outstanding HTTP request; settled once the command has its result. */
-  | { readonly type: "respond"; readonly status: number; readonly body: unknown };
+  | { readonly type: "respond"; readonly status: number; readonly body: unknown }
+  /** The outstanding HTTP request gets no answer: a transport failure. Settled as `respond`. */
+  | { readonly type: "unanswered" }
+  /** The client no longer holds a credential: later commands have none. */
+  | { readonly type: "signOut" };
 
 /** What the adapter reports as it happens. */
 export type ConformanceEvent =
@@ -72,7 +83,9 @@ export type ConformanceEvent =
    * A command finished: `{ receipt }` with the decoded receipt as JSON, or `{ refused }` with the
    * server's error code, plus `unauthorized: true` when the client reported a lost credential.
    */
-  | { readonly type: "result"; readonly result: Readonly<Record<string, unknown>> };
+  | { readonly type: "result"; readonly result: Readonly<Record<string, unknown>> }
+  /** The client showed a transient cue; its dedupe key. */
+  | { readonly type: "cue"; readonly dedupeKey: string };
 
 /** One scenario's fresh client. */
 export interface ConformanceSession {

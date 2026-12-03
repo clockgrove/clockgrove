@@ -108,6 +108,20 @@ allowance. The refusals of the upgrade are listed in [Refusals and errors](#refu
 
 After the socket opens, the server sends nothing until the client sends `resume`.
 
+### A socket that fails before it opens
+
+- **It cannot be created.** When the platform refuses to start the connection at once (the
+  WebSocket constructor throws, or the engine's connect call returns an error, for example for an
+  invalid URL), no socket exists. That is final: report `unavailable` and do not reconnect.
+- **It fails after it was created.** A socket that reports an error or closes before it opens, for
+  example because the TCP connect was refused, is a loss. Reconnect with backoff
+  ([Reconnect and recovery](#reconnect-and-recovery)).
+- **It does not open in time.** A socket may take at most 30000 ms (`SCENE_OPEN_TIMEOUT_MS`, the
+  runtime owner mailbox's request deadline) from its creation to open. If it has not opened by then,
+  close it and treat it as a loss: reconnect with backoff. Opening ends the timeout; an opened
+socket is never closed by it. The timeout counts toward the reconnect
+  attempts like any other loss.
+
 ## Envelope
 
 Every projection, transient and operator message is an envelope:
@@ -254,6 +268,11 @@ Each record is `{objectId, action, atTarget?}`: the kind of the action the proje
 on that action's target's pose. The target itself is not named. The field is absent when no
 projected actor has selected an action.
 
+A world sends `routes`, `movements` and `activities` absent rather than empty. A client accepts a
+snapshot that carries any of them as an empty array and treats it exactly as absent; it is not a
+decode error. A patch's `set_routes`, `set_movements` or `set_activities` with an empty list removes
+the field.
+
 ### Surfaces
 
 `surfaces` is `{hold?, zones}`: simulated facts only. `hold`, when present, is `{rainIntensity,
@@ -333,8 +352,16 @@ projection. Losing every cue leaves the scene's meaning unchanged.
 | `kind` | string | `footstep`, `splash`, `particle`, `sound`, `emote`, `hover_hint` or `animation_transition`. |
 | `objectId` | ID | The entity the cue is about. |
 | `reference` | string | What to play or show, for example an asset or animation name. |
-| `expiresAt` | timestamp | Later than the envelope's `sentAt`. Do not show the cue after it. |
-| `dedupeKey` | string | Show at most one cue per key. |
+| `expiresAt` | timestamp | Later than the envelope's `sentAt`. It only sets the cue's lifetime, below; never compare it with the client's clock. |
+| `dedupeKey` | string | Show at most one cue per key while the key counts, below. |
+
+A key counts from the arrival of the cue that was shown with it, for that cue's lifetime,
+`expiresAt` minus the envelope's `sentAt`, measured on the client's own clock, so a skew between
+the client's and the server's clocks changes nothing. A cue that arrives while its key counts is
+not shown and does not extend the time. Once the time has passed, the key is forgotten, and the
+next cue with it is shown. Show a cue for at most its lifetime from its arrival, even when the
+client's clock is already past its `expiresAt`. Forget every key when the scene is
+discarded (a final status or a disconnect by the client); a reconnect keeps them.
 
 No runtime source emits cues yet; a client must still accept them.
 
@@ -400,8 +427,18 @@ The client sends two controls on the socket. Each has `protocolVersion: 1`.
 The **connection version** starts at 0 on a new socket. Increment it before each `resume`, so the
 first `resume` opens version 1. Forget the delivered revisions of the previous version when you
 send a `resume`. Remember the last four delivered `projectionRevision` values of the current
-version. After committing a revision that is among them and not yet acknowledged, send `ack` for it
-and forget the delivered revisions up to it. Sending a frame never counts as acknowledging it. The
+version: the ledger. After every projection message, whether it was applied, buffered, or ignored
+as stale or a duplicate, first add its `projectionRevision` to the ledger, then compare the
+committed revision with the ledger. If the committed revision is in the ledger and not yet
+acknowledged, send `ack` for it and forget the ledger entries up to it. An acknowledgement belongs
+to its audience: a snapshot with a new `audienceHash` (step 2 of Ordering and convergence) is not
+yet acknowledged even at a revision acknowledged for the old audience, which the server sends when
+only the audience changed, so it is acknowledged again (the `new-audience-snapshot-replaces-the-scene`
+conformance scenario). Acknowledge only the committed revision, never another revision in the ledger. So a stale re-delivery of the patch that
+ends at the committed revision is what acknowledges it: after a backfill delivers 0→25 while the
+buffered 25→39 is already applied, then 25→39 again, the client sends `ack` 39 and never `ack` 25
+(the `gap-wait-then-backfill-resume` conformance scenario). Sending a frame never counts as
+acknowledging it. The
 server keeps at most four unacknowledged projection frames per socket. When that ledger stays full
 for 30 s without an `ack`, the server sends `recovery/backpressure` and closes.
 
@@ -417,12 +454,17 @@ outstanding request (backfill or snapshot). The numbers below are `SCENE_RECOVER
 | Largest revision gap | 64 | The runtime reads at most 64 revisions of history to recover. |
 | Gap wait | 1000 ms | The first reconnect delay, to let reordered patches arrive. |
 | Request lifetime | 30000 ms | The runtime owner mailbox's request deadline. |
+| Socket open timeout (`SCENE_OPEN_TIMEOUT_MS`) | 30000 ms | The same deadline, from the socket's creation to its opening. |
 
 For each projection message:
 
 1. Decode it strictly. A scope other than the socket's is a broken stream.
-2. If its `audienceHash` differs from the committed one, discard the projection and the buffer and
-   request a snapshot. Nothing from the old audience may survive.
+2. If its `audienceHash` differs from the committed one, discard the projection and the buffer,
+   and remember the new `audienceHash`. Nothing from the old audience may survive. A snapshot is
+   then applied by step 3 as if no projection were committed, whatever its revision: it is the new
+   audience's whole projection, so no request is sent, and it is acknowledged as a revision not yet
+acknowledged (Client controls). A patch cannot be applied without its
+   audience's base, so it requests a snapshot.
 3. A snapshot is applied when there is no projection, when its revision is newer, or when it equals
    the committed revision while a snapshot request is outstanding. Otherwise it is stale; ignore
    it.
@@ -469,7 +511,8 @@ applied projection and `r` is uniform random in [0, 1), so a storm of clients sp
 a projection resets `n` to 0. The sixth loss in a row is final: show the world as unavailable with a
 manual retry.
 
-Reconnect after: a socket close or error; `recovery/revision_unavailable`, `backpressure` or
+Reconnect after: a socket close or error, before or after it opened; a socket not open within
+`SCENE_OPEN_TIMEOUT_MS`; `recovery/revision_unavailable`, `backpressure` or
 `runtime_restarted`; `disconnect/stale_authority_epoch`; or an escalated snapshot request.
 
 On a compatibility code, act on its direction:
@@ -496,11 +539,14 @@ compares it exactly. "Delivered" below means that, since the socket's latest `re
 | `connecting` | A socket is being opened, or the current socket has not yet reached `ready`: nothing is delivered yet, no projection is committed, a patch is buffered, or a snapshot or backfill is outstanding. `recovery/snapshot_required` on such a socket stays `connecting`. |
 | `ready` | On the current socket, a projection is committed and delivered, no patch is buffered, and no snapshot or backfill is outstanding. |
 | `recovering` | The current socket has been `ready` once, and now a patch is buffered (an out-of-order patch reports `recovering` with the committed revision), a backfill or snapshot is outstanding, or `recovery/snapshot_required` arrived. Also reported, keeping the committed scene, when a reconnect is scheduled (a close, an error or a reconnecting control). The new socket then reports `connecting` until it is `ready` again. |
-| `unavailable` | Final. The reconnect attempts ran out, the socket could not be opened, the server selected another subprotocol, a non-reconnecting `disconnect` or `recovery/asset_manifest_changed` arrived, or a frame was a broken stream. The scene is discarded. |
+| `unavailable` | Final. The reconnect attempts ran out, a socket could not be created ([before it opens](#a-socket-that-fails-before-it-opens)), the server selected another subprotocol, a non-reconnecting `disconnect` or `recovery/asset_manifest_changed` arrived, or a frame was a broken stream. The scene is discarded. |
 | `authorization_lost` | Final. `disconnect/unauthorized` arrived. The scene is discarded. |
 | A compatibility code | Final, for a newer server or any code without the older-server direction ([Versions](#versions-and-compatibility)). The scene is discarded. |
 
-A status is reported each time it changes, and again with each newly committed projection. Each
+A snapshot with a new audience is reported as the old scene discarded (`recovering`, or
+`connecting` before the first `ready`, with no scene) and then as its own committed projection, so
+nothing a client derived from the old audience, such as a selection, survives. A status is
+reported each time it changes, and again with each newly committed projection. Each
 `recovering` is reported, even when the status was already `recovering`.
 
 ## HTTP commands
@@ -514,6 +560,20 @@ content-type: application/json
 
 An error answer is a JSON object `{"error": "<code>", ...}`. A transport failure, a 5xx or an
 answer that does not decode means the server decided nothing.
+
+### Client result codes
+
+A command answers its decoded result, or is refused with a code. When the server answered with an
+error status and a string `error`, the code is that `error`. Otherwise the client reports one of
+these stable codes, spelled exactly so in every client:
+
+| Code | When |
+| --- | --- |
+| `not_signed_in` | The client holds no credential. Nothing is sent. |
+| `runtime_unavailable` | No answer: the request failed in transport (no connection, a reset, a timeout). |
+| `invalid_answer` | An answer the client cannot decode: a `200` whose body is not the command's result, or an error status without a string `error`. |
+
+An Influence `403` or `409` that decodes as a rejected receipt is a receipt, not a refusal.
 
 ### Change the viewed space
 
@@ -588,9 +648,21 @@ error codes; see [Refusals and errors](#refusals-and-errors).
 | `type` | string | `public_say`. |
 | `speech` | object | `{type: "public_speech", messageId, scope, speakerId, text, sentAt}`. `text` is the actor's scripted line, never the caller's words. |
 | `attribution` | object | `{principalId, personaId}` of the caller. |
-| `audience` | object | Optional. `{resolverVersion, observers}`; each observer is `{observerId, reason, detailLevel}`. |
+| `audience` | object | Optional. Who hears the speech, below. |
 
 Nothing is stored and no other observer receives the speech.
+
+`audience` is `{resolverVersion, observers}`. It lists only the observers that hear the line:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `resolverVersion` | string | Non-empty, opaque: the audience resolver that decided, for example `clockgrove-audience-resolver@3`. Compare, never parse. |
+| `observers` | array | Each `{observerId, reason, detailLevel}`, below. May be empty. |
+| `observerId` | ID | The observer, an actor or a viewer. |
+| `reason` | string | Why it hears the line, one of `direct-target`, `event-actor`, `containing-space`, `space-contents`, `nearby-peer`, `ancestor-space` and `explicit-subscriber`. |
+| `detailLevel` | string | `full`, or `reduced` when privacy policy reduces what it perceives. |
+
+Any other value is an answer that does not decode (`invalid_answer`, below).
 
 ### Conversations and Talk (summary)
 
@@ -725,11 +797,11 @@ does not. Update the document for the change, then regenerate the table with
 | --- | --- |
 | `packages/contracts/src/scene-protocol.ts` | `023a1c4f2b7c72186caa5704c5a2770365b655d82921a6b0665941cbfcbb5616` |
 | `packages/contracts/src/scene-connection.ts` | `8cc378383f635b614dcb31c4eaff8638abc937578ecac7808d9fa79df4a30b49` |
-| `packages/contracts/src/scene-interactions.ts` | `15d4bb58c8347916087293a2e868decdbab34ce4335893067679df5aedf08603` |
+| `packages/contracts/src/scene-interactions.ts` | `1eaac54c8cec6f8401a207cc76d672e447547979f0d17c1cfd676adc3bcfa84b` |
 | `packages/contracts/src/scene-arrival.ts` | `a765f17649a551b8a9ae7903272ce0ae9f2739445486fecda8f91b0c09594926` |
 | `packages/contracts/src/scene-surfaces.ts` | `2ee3526f0b23f9b9bcb7bfb58a2a26810a04e56fe8798cd2eb594b7dd5d022f6` |
 | `packages/contracts/src/browser-protocol.ts` | `5310e27098ca36bd09aa9c3d62b77e028f734429dc0ce86308cb501f762c767c` |
 | `packages/contracts/src/material.ts` | `2840d7a6d9b4f5b09fd55d6ca7f06f6a06fdbf78260e9cc825b69dd3dab3cab6` |
 | `packages/contracts/src/spatial-units.ts` | `09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248` |
-| `packages/client/src/scene-stream.ts` | `39ed7b65023f92436dd4d21876e48996472df39930d6e7226815b0d523c63d68` |
-| `packages/client/src/world-client.ts` | `0e21886ad157c9c3de7ec94ba3d9ef67421d7d67abd8792d204b0a0f3b60834f` |
+| `packages/client/src/scene-stream.ts` | `df975b9cedb99101577bb6c6c9f93034fd6e90a6cff2197d30c27e720e757ac5` |
+| `packages/client/src/world-client.ts` | `ca6ce213facd88fdf1f99ef7561c7e4da7926a7486bff074b92ff820721edc13` |

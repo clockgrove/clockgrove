@@ -16,7 +16,15 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { placeOf, type WorldState } from "@clockgrove/domain";
-import { RESOLVER_VERSION, resolveAudience, sha256Hex } from "@clockgrove/kernel";
+import {
+  type AudienceReason,
+  CANDIDATE_SOURCES,
+  type CandidateSource,
+  type DetailLevel,
+  RESOLVER_VERSION,
+  resolveAudience,
+  sha256Hex,
+} from "@clockgrove/kernel";
 import type { BuiltCommandFields, WorldCommandInput } from "./world-commands.js";
 
 /** The reader's authority that interaction policy evaluates, as its decided audience records it. */
@@ -228,19 +236,29 @@ export function sayAudience(
   return outcome?.ok
     ? {
         resolverVersion: outcome.value.resolverVersion,
-        observers: outcome.value.reasons.flatMap((reason) =>
-          reason.outcome === "included" && inScope.has(reason.observerId)
-            ? [
-                {
-                  observerId: reason.observerId,
-                  reason: reason.code,
-                  detailLevel: reason.detailLevel,
-                },
-              ]
-            : [],
-        ),
+        observers: outcome.value.reasons
+          .filter(isInclusion)
+          .filter((reason) => inScope.has(reason.observerId))
+          .map((reason) => ({
+            observerId: reason.observerId,
+            reason: reason.code,
+            detailLevel: reason.detailLevel,
+          })),
       }
     : { resolverVersion: RESOLVER_VERSION, observers: [] };
+}
+
+type Inclusion = AudienceReason & {
+  readonly code: CandidateSource;
+  readonly detailLevel: DetailLevel;
+};
+
+function isInclusion(reason: AudienceReason): reason is Inclusion {
+  return (
+    reason.outcome === "included" &&
+    (CANDIDATE_SOURCES as readonly string[]).includes(reason.code) &&
+    reason.detailLevel !== "none"
+  );
 }
 
 /**
