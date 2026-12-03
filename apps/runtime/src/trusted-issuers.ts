@@ -12,6 +12,7 @@ import {
 } from "@clockgrove/application";
 import type { ExternalIdentityId } from "@clockgrove/contracts";
 import {
+  base64url,
   createLocalJWKSet,
   createRemoteJWKSet,
   customFetch,
@@ -376,7 +377,7 @@ function buildTrustedIssuers(
     if (kind === "shared-key") {
       const key = (secrets as Record<string, unknown>)[issuer];
       if (typeof key !== "string") throw new TypeError("shared issuer key missing");
-      return sharedKeyIssuer({ issuer, audience }, base64url(key), options);
+      return sharedKeyIssuer({ issuer, audience }, sharedKey(key), options);
     }
     if (kind === "test") {
       if (!TEST_ENVIRONMENTS.has(environment ?? ""))
@@ -389,11 +390,10 @@ function buildTrustedIssuers(
   });
 }
 
-function base64url(value: string): Uint8Array {
+/** A shared key's secret value: unpadded base64url only, decoded by jose. */
+function sharedKey(value: string): Uint8Array {
   if (!/^[\w-]+$/u.test(value)) throw new TypeError("shared issuer key must be base64url");
-  return Uint8Array.from(atob(value.replaceAll("-", "+").replaceAll("_", "/")), (c) =>
-    c.charCodeAt(0),
-  );
+  return base64url.decode(value);
 }
 
 /**

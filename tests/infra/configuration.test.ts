@@ -63,6 +63,13 @@ describe("infrastructure validator", () => {
         authentication: { ...base.authentication, origin: "http://runtime.example.org" },
       }),
     ).toThrow();
+    const issuer = { kind: "oidc", issuer: "https://idp.example.test", audience: "world" };
+    expect(() =>
+      environmentSchema.parse({
+        ...base,
+        authentication: { ...base.authentication, trustedIssuers: [issuer, issuer] },
+      }),
+    ).toThrow(/each trusted issuer is named once/u);
   });
   it("rejects Wrangler deployment drift from the manifest and runtime entry", async () => {
     const surface = deploymentSurface(
@@ -538,6 +545,13 @@ describe("trusted issuer keys", () => {
     expect(() => trustedIssuerKeys([shared, oidc], JSON.stringify({ [oidc.issuer]: key }))).toThrow(
       /no key for the shared-key issuer https:\/\/game\.example\.test/u,
     );
+  });
+
+  it("stops a deploy whose shared key the runtime would refuse: short or not base64url", () => {
+    for (const bad of ["k".repeat(42), `${"k".repeat(42)}+`, `${"k".repeat(43)}=`])
+      expect(() => trustedIssuerKeys([shared], JSON.stringify({ [shared.issuer]: bad }))).toThrow(
+        /key for https:\/\/game\.example\.test that is not base64url of at least 32 bytes/u,
+      );
   });
 
   it("publishes the keys when every shared-key issuer has one, and nothing when none is trusted", () => {

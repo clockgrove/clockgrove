@@ -78,7 +78,10 @@ async function refusal(worker: RuntimeWorker, token: string) {
 }
 
 describe("trusted issuers", () => {
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   it("a valid token from a trusted issuer connects to the scene stream and authenticates requests", async () => {
     const issuer = await createTestIssuer();
@@ -223,7 +226,35 @@ describe("trusted issuers", () => {
     });
   });
 
-  it("discovery is bounded in time and size and retried at most once per cooldown", async () => {
+  it("a discovery that hangs is aborted after 5 s and refused as issuer-unavailable", async () => {
+    const IDP = "https://idp-hung.example.test";
+    const issuer = await createTestIssuer(IDP, "world");
+    // The deadline the fetch is given, held here so the test fires it instead of waiting 5 s.
+    const deadlines: number[] = [];
+    const deadline = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      deadlines.push(ms);
+      return deadline.signal;
+    });
+    let fetched!: () => void;
+    const started = new Promise<void>((resolve) => (fetched = resolve));
+    const fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      fetched();
+      // A server that never answers: only the fetch's own signal ends the wait.
+      return new Promise<Response>((_resolve, reject) =>
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+      );
+    }) as typeof globalThis.fetch;
+    const verified = oidcIssuer({ issuer: IDP, audience: "world" }, { fetch }).verify(
+      await issuer.mint("player"),
+    );
+    await started;
+    expect(deadlines).toEqual([5_000]);
+    deadline.abort(new DOMException("timed out", "TimeoutError"));
+    await expect(verified).rejects.toMatchObject({ reason: "issuer-unavailable" });
+  });
+
+  it("discovery is bounded in size and retried at most once per cooldown", async () => {
     const IDP = "https://idp-slow.example.test";
     const issuer = await createTestIssuer(IDP, "world");
     const token = await issuer.mint("player");

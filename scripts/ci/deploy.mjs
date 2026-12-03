@@ -99,11 +99,19 @@ export function trustedIssuerKeys(trustedIssuers, keys) {
     parsed !== null && typeof parsed === "object" && !Array.isArray(parsed),
     "TRUSTED_ISSUER_KEYS is not a JSON object",
   );
-  for (const issuer of shared)
+  for (const issuer of shared) {
+    const key = parsed[issuer];
     assert(
-      typeof parsed[issuer] === "string" && parsed[issuer] !== "",
+      typeof key === "string" && key !== "",
       `TRUSTED_ISSUER_KEYS has no key for the shared-key issuer ${issuer}`,
     );
+    // The runtime's own rule (`sharedKeyIssuer`): unpadded base64url of at least 32 bytes. One
+    // invalid key leaves the world trusting no issuer at all, so the deploy stops here instead.
+    assert(
+      /^[\w-]+$/u.test(key) && Buffer.from(key, "base64url").byteLength >= 32,
+      `TRUSTED_ISSUER_KEYS has a key for ${issuer} that is not base64url of at least 32 bytes`,
+    );
+  }
   return keys;
 }
 

@@ -107,7 +107,7 @@ pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hour
 - `pack` names the pack and the content hash of the artifact the world was provisioned from; it covers the seeded random streams, so the same pack and seed give the same `contentHash` and another seed another one. A client's tests can assert it to know they run against the world they expect.
 - `owner.credential` is the world's owner: `runtime:world-observe`, `runtime:world-inspect`, `runtime:world-command`, `runtime:world-clock`, `runtime:world-operate`, `runtime:world-repair`, `runtime:world-purchase` and `runtime:mcp-install`, with the `public_scene`, `operator_evidence` and `conversation` privacy categories. It does not hold `runtime:world-author` (forks), an explicit grant no local world gives.
 - `player.credential` is a player: `runtime:world-observe` and `runtime:world-command`, with `public_scene` and `conversation`.
-- Both are members of every space. Each is a bearer session credential, new every run; it is valid for the run and goes with its database. Treat it as a secret.
+- Both are members of every space. Each is a token the built-in test issuer minted for this run, passed as a bearer; it expires `--hours` (default 4) after it is minted, when the world stops, and goes with its database. Treat it as a secret.
 - `scenario` names the scenario the world was started in, `null` without `--scenario`. The line is printed only once every step of the scenario has been answered, so the state is there when a client reads it.
 - `mcp` names the endpoints of the world's local MCP server (below): the same every run.
 

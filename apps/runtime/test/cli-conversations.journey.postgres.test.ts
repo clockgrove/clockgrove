@@ -60,7 +60,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
             "--space",
             owner.scope.spaceId,
           ],
-          { env: { ...process.env, CLOCKGROVE_SESSION_TOKEN: token }, timeoutMs: 150_000 },
+          {
+            // The CLI passes its session token on as a bearer; a named fixture becomes a token.
+            env: { ...process.env, CLOCKGROVE_SESSION_TOKEN: await owner.token(token) },
+            timeoutMs: 150_000,
+          },
         );
       const successful = async (args: string[]) => {
         const result = await cli(args);
