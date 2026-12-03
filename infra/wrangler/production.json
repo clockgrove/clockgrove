@@ -127,7 +127,8 @@
     "RUNTIME_ORIGIN": "https://production.runtime.example.org",
     "PROVIDER_ENVIRONMENT": "production",
     "TRUSTED_ISSUERS": "[]",
-    "CLIENT_ORIGINS": "[]"
+    "CLIENT_ORIGINS": "[]",
+    "SAFETY_RULES": "[]"
   },
   "analytics_engine_datasets": [
     {

@@ -77,6 +77,8 @@ export interface LocalWorldOptions {
   readonly port: number;
   /** Browser origins whose pages may read the world's answers (`CLIENT_ORIGINS`); none when absent. */
   readonly clientOrigins?: readonly string[] | undefined;
+  /** The safety rules the world enables (`SAFETY_RULES`); none when absent. */
+  readonly safetyRules?: readonly string[] | undefined;
   /** How long the world and its credentials last. */
   readonly sessionMs: number;
 }
@@ -299,8 +301,10 @@ export async function runLocalWorld(
     // The world trusts a test issuer of its own; each principal's token lasts as long as the world.
     const issuer = await createTestIssuer();
     const lifetime = { expiresIn: Math.ceil(options.sessionMs / 1000) };
+    // The owner's token carries a verified age and the player's does not, so a world started with
+    // `--safety-rule adults-only-free-text-chat` shows both sides of the rule.
     const credentials = {
-      owner: await issuer.mint("local-owner", lifetime),
+      owner: await issuer.mint("local-owner", { ...lifetime, claims: { age_verified: true } }),
       player: await issuer.mint("local-player", lifetime),
     };
     await withDisposableDatabase(
@@ -431,8 +435,11 @@ export async function runLocalWorld(
                   "clockgrove_world_reader",
                 ),
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
-                TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
+                TRUSTED_ISSUERS: JSON.stringify([
+                  { ...issuer.setting, claims: { ageVerified: "age_verified" } },
+                ]),
                 CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
+                SAFETY_RULES: JSON.stringify(options.safetyRules ?? []),
                 RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),
                 // Per-run secrets: nothing they protect outlives the run. RUNTIME_SIGNING_SECRET
                 // signs scene joins and connection tickets.

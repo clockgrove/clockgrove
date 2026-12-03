@@ -69,6 +69,7 @@
   "authentication": {
     "providerEnvironment": "production",
     "trustedIssuers": [],
-    "clientOrigins": []
+    "clientOrigins": [],
+    "safetyRules": []
   }
 }

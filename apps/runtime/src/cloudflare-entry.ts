@@ -27,8 +27,10 @@ import {
   NO_METRICS,
   NO_PRIVACY_CEILING,
   type ProvisionWorldRequest,
+  parseSafetyRules,
   type RuntimeLogger,
   releaseRuntimeLogger,
+  type SafetyRuleName,
   SELF_CAPABILITIES,
   safeMcpNetworkRefusal,
   sweepDispatches,
@@ -1105,6 +1107,8 @@ export interface RuntimeEnvironment {
   readonly TRUSTED_ISSUERS?: string;
   /** A JSON list of the browser origins whose pages may read answers (CORS); `cors.ts`. */
   readonly CLIENT_ORIGINS?: string;
+  /** The safety rules this world enables (issue 669): a JSON list of rule names. */
+  readonly SAFETY_RULES?: string;
   /** Optional secret: a JSON object mapping each shared-key issuer to its base64url key. */
   readonly TRUSTED_ISSUER_KEYS?: string;
   readonly HYPERDRIVE?: HyperdriveBinding;
@@ -1189,6 +1193,15 @@ export interface RuntimeEnvironment {
   readonly EXTERNAL_EFFECTS_QUEUE_NAME: string;
 }
 
+/** The world's `SAFETY_RULES`: an invalid setting is never read as no rules. */
+function safetyRules(setting: string | undefined): readonly SafetyRuleName[] | "invalid" {
+  try {
+    return parseSafetyRules(setting);
+  } catch {
+    return "invalid";
+  }
+}
+
 /** Exact deployment surface for the later infrastructure objective. */
 export const runtimeBindingManifest = {
   hyperdrive: ["HYPERDRIVE"],
@@ -1225,6 +1238,7 @@ export const runtimeBindingManifest = {
     "PROVIDER_ENVIRONMENT",
     "TRUSTED_ISSUERS",
     "CLIENT_ORIGINS",
+    "SAFETY_RULES",
     "WORLD_REACTIONS_QUEUE_NAME",
     "COGNITIVE_INDEXING_QUEUE_NAME",
     "EXTERNAL_EFFECTS_QUEUE_NAME",
@@ -1809,6 +1823,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     {
       mcp: env.PROVIDER_ENVIRONMENT === "local" ? dependencies.mcp : undefined,
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
+      safetyRules: safetyRules(env.SAFETY_RULES),
       sceneConnection: async (scope, context, interest) => {
         const canonical = await dependencies.canonical.loadReadyRuntimeState(context, scope);
         const assertion = await signSceneJoin(env.RUNTIME_SIGNING_SECRET ?? "", {

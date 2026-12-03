@@ -108,6 +108,9 @@ export function authenticationFixture(
     setWorldGrants: (grants: readonly GrantRef[]) => {
       if (world !== undefined) world = { ...world, grants };
     },
+    setPrivacyCeiling: (ceiling: WorldAuthorization["privacyCeiling"]) => {
+      if (world !== undefined) world = { ...world, privacyCeiling: ceiling };
+    },
     removeWorkspace: () => {
       workspace = undefined;
     },

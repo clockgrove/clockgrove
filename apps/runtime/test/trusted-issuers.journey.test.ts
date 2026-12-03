@@ -17,7 +17,7 @@ import { createTestIssuer, type TestIssuer } from "../local/test-issuer.js";
 import entry from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
 import { composeTrustedIssuers, oidcIssuer, oidcIssuers } from "../src/trusted-issuers.js";
-import { RuntimeWorker } from "../src/worker.js";
+import { type RuntimeOwnerBindings, RuntimeWorker } from "../src/worker.js";
 import { handleWorldMcpEndpoint, type WorldMcpEndpoint } from "../src/world-mcp-endpoint.js";
 import { authenticationFixture, authenticationRequest } from "./auth-fixture.js";
 
@@ -27,8 +27,20 @@ const GAME = "https://game.example.test";
 const TICKET_SIGNING_KEY = "a-test-connection-ticket-key";
 const GAME_KEY = new TextEncoder().encode("a-game-backend-key-of-32-bytes!!");
 
-/** A runtime whose deployment settings trust `issuer` and a game backend's shared key. */
-function runtime(issuer: TestIssuer) {
+/**
+ * A runtime whose deployment settings trust `issuer`, mapping its `age_verified` claim to the
+ * `ageVerified` fact unless `claims` says otherwise, and a game backend's shared key.
+ */
+function runtime(
+  issuer: TestIssuer,
+  {
+    claims = { ageVerified: "age_verified" },
+    safetyRules,
+  }: {
+    claims?: Record<string, string>;
+    safetyRules?: RuntimeOwnerBindings["safetyRules"];
+  } = {},
+) {
   const links = new Map([
     [JSON.stringify([issuer.issuer, "player"]), identity],
     [JSON.stringify([GAME, "game-player"]), identity],
@@ -36,7 +48,7 @@ function runtime(issuer: TestIssuer) {
   const provider = composeTrustedIssuers(
     {
       TRUSTED_ISSUERS: JSON.stringify([
-        issuer.setting,
+        { ...issuer.setting, claims },
         { kind: "shared-key", issuer: GAME, audience: issuer.audience },
       ]),
       TRUSTED_ISSUER_KEYS: JSON.stringify({ [GAME]: Buffer.from(GAME_KEY).toString("base64url") }),
@@ -60,6 +72,7 @@ function runtime(issuer: TestIssuer) {
     getSpace,
     sceneConnection,
     connectionTickets: { secret: TICKET_SIGNING_KEY },
+    ...(safetyRules === undefined ? {} : { safetyRules }),
   });
   return { fixture, worker, sceneConnection, provider, mapping };
 }
@@ -295,6 +308,59 @@ describe("trusted issuers", () => {
       const response = await entry.fetch(new Request(`https://runtime.test${path}`), {} as never);
       expect([path, response.status]).toEqual([path, 404]);
     }
+  });
+
+  it("free text needs the claim its safety rule names, read through the issuer's claim mapping", async () => {
+    const issuer = await createTestIssuer();
+    const { fixture, worker } = runtime(issuer, { safetyRules: ["adults-only-free-text-chat"] });
+    fixture.setPrivacyCeiling({ version: 1, allowedCategories: ["public_scene", "conversation"] });
+    const send = async (path: string, token: string, fields: object = {}, target = worker) => {
+      const response = await target.fetch(
+        new Request(`http://runtime.test${path}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ version: 1, ...SCOPE, ...fields }),
+        }),
+      );
+      return [response.status, await response.json()];
+    };
+    const say = { actorId: "fixture.keeper", messageId: "say-1", text: "Hello, Keeper." };
+    const adult = await issuer.mint("player", { claims: { age_verified: true } });
+    expect(
+      (await fixture.authenticator.authenticate(authenticationRequest({}, adult))).facts,
+    ).toEqual({ ageVerified: true });
+    // Past the gate: this fixture binds no conversation store and no scene to address.
+    expect(await send("/v1/runtime/conversations/list", adult)).toEqual([
+      503,
+      { error: "conversation_unavailable" },
+    ]);
+    expect(await send("/v1/runtime/say", adult, say)).toEqual([
+      503,
+      { error: "inspector_unavailable" },
+    ]);
+    const missing = {
+      error: "safety_claim_missing",
+      rule: "adults-only-free-text-chat",
+      claim: "ageVerified",
+    };
+    for (const token of [
+      await issuer.mint("player"),
+      await issuer.mint("player", { claims: { age_verified: "yes" } }),
+    ]) {
+      expect(await send("/v1/runtime/conversations/list", token)).toEqual([403, missing]);
+      expect(await send("/v1/runtime/say", token, say)).toEqual([403, missing]);
+    }
+    // A world asking for a rule it cannot apply refuses what a rule could cover.
+    const unknownRule = runtime(issuer, { safetyRules: "invalid" }).worker;
+    expect(await send("/v1/runtime/say", adult, say, unknownRule)).toEqual([
+      503,
+      { error: "safety_rules_invalid" },
+    ]);
+    // A claim mapping naming anything but an engine fact makes the world trust no issuer.
+    expect(await refusal(runtime(issuer, { claims: { isAdmin: "admin" } }).worker, adult)).toEqual({
+      status: 401,
+      body: { error: "authentication_refused", reason: "unknown-issuer" },
+    });
   });
 
   it("a game backend's shared-key token is accepted", async () => {

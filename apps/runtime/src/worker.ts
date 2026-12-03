@@ -30,8 +30,11 @@ import {
   type RuntimeLogIds,
   type RuntimeLogOutcome,
   type RuntimeResponseCode,
+  requireSafetyFacts,
   resolveInboundSourceIdentity,
   runtimeLogRecord,
+  SafetyClaimMissingError,
+  type SafetyRuleName,
   safeMcpNetworkRefusal,
   TokenRefusedError,
   WORLD_INGEST_GRANT,
@@ -255,6 +258,8 @@ export interface RuntimeOwnerBindings {
   ) => Promise<Response>;
   /** Signs and checks scene stream connection tickets; absent, the exchange and the join answer 503. */
   readonly connectionTickets?: { readonly secret: string };
+  /** The world's enabled safety rules (`SAFETY_RULES`); `invalid` refuses what a rule could cover. */
+  readonly safetyRules?: readonly SafetyRuleName[] | "invalid";
   readonly observation?: {
     observe(scope: BrowserScope, context: TrustedContext): Promise<LivingScene>;
     select?(input: EntitySelectionRequest, context: TrustedContext): Promise<EntitySelection>;
@@ -1528,6 +1533,8 @@ export class RuntimeWorker {
       )
         throw new AuthorizationRefusedError("conversation refused");
       note.authorization = "authorized";
+      const unsafe = this.freeTextSafety(context, note);
+      if (unsafe !== undefined) return unsafe;
       const stores = this.bindings.conversations;
       if (stores === undefined) {
         note.outcome = "unavailable";
@@ -1632,6 +1639,8 @@ export class RuntimeWorker {
       const personaId = context.personaId;
       if (personaId === undefined) throw new AuthorizationRefusedError("say refused");
       note.authorization = "authorized";
+      const unsafe = this.freeTextSafety(context, note);
+      if (unsafe !== undefined) return unsafe;
       const addressed = await this.addressed(say.scope, say.actorId, context, note);
       if (addressed instanceof Response) return addressed;
       note.outcome = "read";
@@ -1675,6 +1684,32 @@ export class RuntimeWorker {
       if (error instanceof ConversationRefusedError)
         return jsonResponse({ error: error.code }, CONVERSATION_REFUSAL_STATUS[error.code]);
       return this.observationRefusal(note, error);
+    }
+  }
+
+  /**
+   * The enabled safety rules covering free text a player sends (Say and Talk): the refusal naming
+   * the rule and the missing claim, or none when the caller carries every fact they need.
+   */
+  private freeTextSafety(context: TrustedContext, note: RequestNote): Response | undefined {
+    const rules = this.bindings.safetyRules ?? [];
+    if (rules === "invalid") {
+      note.outcome = "unavailable";
+      return jsonResponse({ error: "safety_rules_invalid" }, 503);
+    }
+    try {
+      requireSafetyFacts(
+        context,
+        rules.filter((rule) => rule === "adults-only-free-text-chat"),
+      );
+      return undefined;
+    } catch (error) {
+      if (!(error instanceof SafetyClaimMissingError)) throw error;
+      note.outcome = "refused";
+      return jsonResponse(
+        { error: "safety_claim_missing", rule: error.rule, claim: error.claim },
+        403,
+      );
     }
   }
 
