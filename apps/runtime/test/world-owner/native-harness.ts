@@ -598,6 +598,21 @@ export async function withNativeWorldOwner(
     });
     expect(response.status).toBe(200);
   };
+  /**
+   * Hands a restarted runtime the test clock's offset at once, so an entry that is not a `fetch`
+   * (a resumed Workflow) reads the test's clock too; each Durable Object also boots it before its
+   * production constructor runs (issue 625).
+   */
+  const restart = async () => {
+    start();
+    if (clockOffsetMs === 0) return;
+    const response = await request("/test/clock", {
+      offsetMs: clockOffsetMs,
+      shiftMs: 0,
+      objects: { WORLD_DO: [], SPACE_DO: [], ACTOR_AGENT_DO: [] },
+    });
+    expect(response.status).toBe(200);
+  };
   start();
   try {
     await operation({
@@ -671,7 +686,7 @@ export async function withNativeWorldOwner(
         provisioningFaultsDisabled = disableProvisioningFaults;
         provisioningLaunchDisabled = disableProvisioningLaunch;
         if (loseLocalStorage) await rm(persistence, { recursive: true, force: true });
-        start();
+        await restart();
       },
       reset: async () => {
         await recordWave5Observability(sql);
@@ -681,7 +696,7 @@ export async function withNativeWorldOwner(
         await rm(persistence, { recursive: true, force: true });
         // workerd boots while the database is restored: a Worker opens no connection until its
         // first request, which waits for this reset (issue 580).
-        start();
+        await restart();
         await cluster("DROP DATABASE clockgrove WITH (FORCE)");
         await cluster("CREATE DATABASE clockgrove TEMPLATE clockgrove_pristine");
       },

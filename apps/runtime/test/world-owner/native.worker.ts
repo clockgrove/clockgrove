@@ -336,8 +336,9 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   private readonly moderationScriptedTurns: boolean;
   private readonly triageTurnCost: number | undefined;
   constructor(...args: ConstructorParameters<typeof ProductionActorAgentDO>) {
-    super(...args);
+    // Before `super`: the production constructor reads the clock (`startedAt`, issue 625).
     bootClock(args[1]);
+    super(...args);
     const [state, environment] = args;
     const name = state.id.name;
     if (name !== undefined)
@@ -692,8 +693,9 @@ export class ActorAgentDO extends ProductionActorAgentDO {
 /** World inspection adds no production scheduling or mutation path. */
 export class WorldDO extends ProductionWorldDO {
   constructor(...args: ConstructorParameters<typeof ProductionWorldDO>) {
-    super(...args);
+    // Before `super`: the production constructor reads the clock (`startedAt`, issue 625).
     bootClock(args[1]);
+    super(...args);
   }
   async shiftTestClock(shiftMs: number) {
     await shiftAlarm(this.state.storage, shiftMs);
@@ -904,8 +906,9 @@ export class SpaceDO extends ProductionSpaceDO {
     return result;
   }
   constructor(state: NativeSceneState, environment: RuntimeEnvironment) {
-    super(state, environment);
+    // Before `super`: the production constructor reads the clock (`startedAt`, issue 625).
     bootClock(environment);
+    super(state, environment);
     this.nativeSceneState = state;
     this.ownerSession = (environment as NativeEnvironment).NATIVE_OWNER_SESSION;
     state.blockConcurrencyWhile(async () => {
@@ -1199,6 +1202,7 @@ export default {
         readonly objects: Readonly<Record<"WORLD_DO" | "SPACE_DO" | "ACTOR_AGENT_DO", string[]>>;
       };
       clockOffsetMs = offsetMs;
+      if (shiftMs === 0) return Response.json({ offsetMs });
       for (const binding of ["WORLD_DO", "SPACE_DO"] as const) {
         const namespace = env[binding] as unknown as {
           idFromString(id: string): unknown;
