@@ -45,9 +45,8 @@ env:
   PENDULUM_PUBLISH_TRANSCRIPTS: "false" # true: on a public repository the usage artifacts carry the agent's event stream and sessions readable by anyone signed in to GitHub; false seals them (docs/PRIVACY.md)
   PENDULUM_NOTIFY: kirkmarple-clockgrove#318831919 # login#id: the id pins the account (setup writes it)
   PENDULUM_SETUP: corepack enable && scripts/ci/toolchain.sh postgresql pgvector browser-deps
-  # No browser here: only the browser suite needs one, and it fetches it itself (owner, 2026-12-02). Local mode never runs
-  # that suite; an Objective whose own work needs a browser gets the labels pendulum:host:cdn.playwright.dev and
-  # pendulum:host:*.prss.microsoft.com (the CDN redirects downloads to that mirror).
+  # No browser here: only the browser suite needs one, and it fetches it itself (owner, 2026-12-02). Its download hosts are
+  # allowed repo-wide (PENDULUM_LOCAL_DOMAINS, and allowed_domains on the work step); allowing a host downloads nothing.
   PENDULUM_INSTALL: pnpm install --frozen-lockfile --ignore-scripts # auto (from the lockfile), none, or your own command
   # pnpm check runs alone first (pnpm test reruns its turbo check tasks); the rest are independent and run together in local mode.
   PENDULUM_VALIDATION: "pnpm check, parallel: pnpm test, parallel: pnpm run test:db, parallel: pnpm run test:runtime, parallel: pnpm run db:verify, parallel: pnpm run verify:docs, parallel: scripts/ci/toolchain.sh browser && env CI=true node node_modules/vitest/vitest.mjs run --config tests/ci/vitest.browser.config.ts"
@@ -60,6 +59,8 @@ env:
   # Local mode (factory serve): the database, runtime and browser suites start Postgres on a unix socket, which no
   # local sandbox may create, so locally Pendulum runs these; the required quality check runs the full set.
   PENDULUM_LOCAL_VALIDATION: 'pnpm check, parallel: pnpm test, parallel: pnpm run verify:docs'
+  # Playwright's pinned Chromium: the CDN 307-redirects every download to the Microsoft mirror (owner, 2026-12-02).
+  PENDULUM_LOCAL_DOMAINS: cdn.playwright.dev playwright.download.prss.microsoft.com
 permissions: # the job token reads code and Actions; every write goes through the App's token
   contents: read
   actions: read # the dispatcher sums today's usage artifacts; doctor lists the CI workflow's triggers
@@ -171,6 +172,7 @@ jobs:
           vars: ${{ toJSON(vars) }} # the repository's variables: each PENDULUM_<NAME> one sets that setting over the env block (docs/INSTALL.md, Settings in layers)
           mode: work
           issue: ${{ matrix.issue }}
+          allowed_domains: cdn.playwright.dev playwright.download.prss.microsoft.com # Playwright's Chromium, as PENDULUM_LOCAL_DOMAINS
           harness: ${{ inputs.harness }} # empty falls through to PENDULUM_HARNESS
           account: ${{ steps.account.outputs.account }} # empty with no accounts declared: the secrets below are today's
           app_id: ${{ secrets.PENDULUM_APP_ID }}
