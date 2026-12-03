@@ -246,12 +246,30 @@ export function checkProvenanceInventory(directory) {
   if (problems.length) throw new Error(`provenance inventory:\n${problems.join("\n")}`);
 }
 const execute = promisify(execFile);
+// A registry response that stalls mid-transfer is abandoned after 15 s without progress and tried
+// again, rather than holding one attempt open for the whole minute: a single stalled connection
+// used to spend every retry and fail the check on the network, not on the dependencies.
+const registryCurlOptions = [
+  "--fail",
+  "--silent",
+  "--show-error",
+  "--connect-timeout",
+  "15",
+  "--speed-limit",
+  "1",
+  "--speed-time",
+  "15",
+  "--max-time",
+  "60",
+  "--retry",
+  "5",
+  "--retry-max-time",
+  "300",
+];
 async function registry(url) {
-  const result = await execute(
-    "curl",
-    ["--fail", "--silent", "--show-error", "--max-time", "60", "--retry", "2", url],
-    { maxBuffer: 32 * 1024 * 1024 },
-  );
+  const result = await execute("curl", [...registryCurlOptions, url], {
+    maxBuffer: 32 * 1024 * 1024,
+  });
   return JSON.parse(result.stdout);
 }
 export async function lockedComponents(directory) {
@@ -346,11 +364,12 @@ export async function verifySupplyChain(
         execFileSync(
           "curl",
           [
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--retry",
-            "2",
+            ...registryCurlOptions,
+            // The bulk advisory lookup answers for the whole lockfile at once, so it gets longer.
+            "--speed-time",
+            "60",
+            "--max-time",
+            "180",
             "--header",
             "Content-Type: application/json",
             "--data-binary",
