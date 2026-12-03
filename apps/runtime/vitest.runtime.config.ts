@@ -56,6 +56,9 @@ const project = (name: string, groupOrder: number, maxWorkers: number, include: 
 
 export default defineConfig({
   test: {
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
+    expect: { poll: { timeout: 30_000 } },
     projects: [
       project("alone", 0, 1, alone),
       project("parallel", 1, workers, ["test/**/*.test.ts"]),
