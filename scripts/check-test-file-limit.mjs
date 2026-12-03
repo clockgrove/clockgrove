@@ -90,7 +90,7 @@ export async function checkTestFileLimit(root) {
         `const limit = "x/${MODULE}";\nexport default { test: { projects: [{ test: { setupFiles: [limit] } }, { test: {} }] } };`,
       ],
       ["packages/kernel/vitest.long-run.config.ts", "export default { test: {} };"],
-      ["scripts/dev-world.vitest.config.ts", "export default { test: {} };"],
+      ["scripts/record-scene-messages.vitest.config.ts", "export default { test: {} };"],
     ]),
     [
       `vitest.workspace.ts:2: test does not load ${MODULE}; ${RULE}`,

@@ -100,46 +100,35 @@ The local runtime also needs the repository's pinned PostgreSQL and pgvector too
 see the [development reference](../runbooks/development.md). From the world repository:
 
 ```sh
-node ../clockgrove/scripts/dev-world.mjs \
-  --pack worlds/sample --shell worlds/sample/shell.json --assets assets/reviewed
+node ../clockgrove/scripts/dev-world.mjs --pack worlds/sample
 ```
 
-Supply all three options together. Paths resolve from the caller's working directory, so the
-world remains outside the platform checkout. The command provisions the selected pack in
-disposable PostgreSQL, starts the native workerd runtime and serves the web shell with the
-selected theme and static assets. It reads optional `runtime.json` beside the pack's manifest,
-serializing `model` into the runtime binding described below, and sets
-`CLOCKGROVE_WORLD_PRESENTATION` to that file, unless already set, so the web client derives the
-world's look from its `presentations`. An omitted runtime file uses neutral presentation and the
-generic model defaults.
+The pack path resolves from the caller's working directory, so the world remains outside the
+platform checkout. The command provisions the selected pack in disposable PostgreSQL and starts
+the native workerd runtime; it serves the protocol alone, no web shell or static assets. It reads
+optional `runtime.json` beside the pack's manifest, serializing `model` (and `approver`) into the
+runtime bindings described below; an omitted runtime file uses the generic model defaults. It
+prints one JSON ready line with the origin and the owner's and a player's credentials
+([development reference](../runbooks/development.md#local-world)). Ctrl-C stops it and removes its
+database and runtime storage; the four-hour session bound (`--hours`) also stops it. This local
+composition is a development session, not a production deployment.
 
-Open the printed URL and sign in with the printed local credential. That credential grants
-observation only. Ctrl-C stops the session and removes its database and runtime storage;
-the existing four-hour session bound also stops it. This local composition is a development
-session, not a production deployment. A direct Vite invocation above serves/builds only the
-browser shell; it does not provision a runtime or configure authentication.
-
-For Raccoon World's repository layout, run the complete session from its checkout:
+The world's look belongs to its client. To watch the world in the platform's web client with the
+world's theme, presentation and reviewed art, serve the shell beside it and point it at the
+ready line's origin:
 
 ```sh
-node ../clockgrove/scripts/dev-world.mjs \
-  --pack worlds/raccoons --shell worlds/raccoons/shell.json --assets assets/reviewed
-```
-
-The selected pack's adjacent `runtime.json` supplies its presentation records. Hydrate that
-repository's reviewed art before starting the session. To check the themed shell build in its
-CI job after the [pinned conformance recipe](../../packages/simulator/docs/conformance.md#world-repository-ci-recipe):
-
-```sh
+CLOCKGROVE_WORLD_ORIGIN=http://127.0.0.1:8787 \
 CLOCKGROVE_WORLD_SHELL="$PWD/worlds/raccoons/shell.json" \
 CLOCKGROVE_WORLD_ASSETS="$PWD/assets/reviewed" \
 CLOCKGROVE_WORLD_PRESENTATION="$PWD/worlds/raccoons/runtime.json" \
-  pnpm --dir ../clockgrove --filter @clockgrove/web build
+  pnpm --dir ../clockgrove --filter @clockgrove/web dev
 ```
 
-This build checks browser composition; use the local session to observe the authenticated
-runtime, theme and presentation together. Inside a platform checkout the neutral development
-command is `pnpm dev:world`; `CLOCKGROVE_DEV_WORLD_HOURS` overrides its session bound.
+Hydrate that repository's reviewed art first. Without `CLOCKGROVE_WORLD_ORIGIN` the same
+variables check the themed shell build in its CI job after the
+[pinned conformance recipe](../../packages/simulator/docs/conformance.md#world-repository-ci-recipe)
+(`... --filter @clockgrove/web build`). Inside a platform checkout the command is `pnpm dev:world`.
 The world maintainer owns adding these commands to the external repository's workflow.
 
 ## External visual captures

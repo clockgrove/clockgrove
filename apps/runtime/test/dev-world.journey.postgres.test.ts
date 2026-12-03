@@ -1,62 +1,195 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
-// `pnpm dev:world` serves the page and the observer's world at the URL it prints; Ctrl-C removes its database.
-it("runs pnpm dev:world", async () => {
-  const child = spawn(process.execPath, ["scripts/dev-world.mjs"], {
-    cwd: root,
-    detached: true,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let output = "";
-  const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
-  const printed = new Promise<[URL, string]>((resolve) => {
-    const read = (chunk: string) => {
-      output += chunk;
-      const url = /Open: +(\S+)/u.exec(output)?.[1];
-      const credential = /credential "([^"]+)"/u.exec(output)?.[1];
-      if (url && credential) resolve([new URL(url), credential]);
+/** Resolves with the output once `pattern` appears in it; rejects if the process exits first. */
+function waitFor(
+  output: () => string,
+  child: ReturnType<typeof spawn>,
+  pattern: RegExp,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      if (pattern.test(output())) {
+        child.stdout?.off("data", check);
+        child.off("exit", exited);
+        resolve(output());
+      }
     };
-    child.stdout.setEncoding("utf8").on("data", read);
-    child.stderr.setEncoding("utf8").on("data", read);
+    const exited = (code: number | null) => reject(new Error(`exited ${code}\n${output()}`));
+    child.stdout?.on("data", check);
+    child.on("exit", exited);
+    check();
   });
-  try {
-    const [url, credential] = await Promise.race([
-      printed,
-      exited.then((code) => Promise.reject(new Error(`dev:world exited ${code}\n${output}`))),
-    ]);
-    const response = await fetch(url);
-    expect([response.status, response.headers.get("content-type"), await response.text()]).toEqual([
-      200,
-      expect.stringContaining("text/html"),
-      expect.stringContaining('<div id="root"></div>'),
-    ]);
-    const { entries } = (await fetch(new URL("/v1/runtime/world-directory", url), {
-      method: "POST",
-      headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
-      body: JSON.stringify({ version: 1 }),
-    }).then((answer) => answer.json())) as {
-      entries: [Record<"tenantId" | "worldId" | "timelineId" | "spaceId", string>];
-    };
-    const [{ tenantId, worldId, timelineId, spaceId }] = entries;
-    expect([entries.length, url.pathname, credential]).toEqual([
-      1,
-      `/worlds/${tenantId}/${worldId}/${timelineId}/${spaceId}`,
-      "hall-observer",
-    ]);
-  } finally {
-    if (child.exitCode === null) process.kill(-(child.pid as number), "SIGINT");
+}
+
+/** The status of the runtime-state inspection, which needs the owner's grant. */
+async function runtimeState(
+  origin: string,
+  scope: Record<"tenantId" | "worldId" | "timelineId" | "spaceId", string>,
+  credential: string,
+): Promise<number> {
+  const response = await fetch(new URL("/v1/runtime/runtime-state", origin), {
+    method: "POST",
+    headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+    body: JSON.stringify({ schemaVersion: 1, ...scope }),
+  });
+  await response.body?.cancel();
+  return response.status;
+}
+
+/** The processes whose command line names `directory`. */
+async function processesNaming(directory: string): Promise<string[]> {
+  const named: string[] = [];
+  for (const pid of (await readdir("/proc")).filter((name) => /^\d+$/u.test(name))) {
+    const commandLine = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "");
+    if (commandLine.includes(directory)) named.push(commandLine.replaceAll("\0", " "));
   }
-  const database = /creating directory (\S+)\/data/u.exec(output)?.[1];
-  expect([await exited, typeof database, existsSync(database as string)]).toEqual([
-    0,
-    "string",
-    false,
-  ]);
+  return named;
+}
+
+// `pnpm dev:world` serves the fixture world over the protocol alone: its one stdout line names the
+// endpoint and credentials, the plain-text client connects with the player's and says something,
+// and SIGTERM exits 0 with nothing left in its temporary directory and no process of its own.
+it("runs pnpm dev:world for the plain-text client and leaves nothing behind", async () => {
+  const temporary = await mkdtemp(path.join(tmpdir(), "dev-world-run-"));
+  const world = spawn(process.execPath, ["scripts/dev-world.mjs", "--port", "0"], {
+    cwd: root,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, TMPDIR: temporary },
+  });
+  let stdout = "";
+  let stderr = "";
+  world.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+  world.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+  const exited = new Promise<number | null>((resolve) => world.on("exit", resolve));
+  try {
+    await waitFor(() => stdout, world, /\n/u).catch((error) => {
+      throw new Error(`${error.message}\n${stderr}`);
+    });
+    const ready = JSON.parse(stdout);
+    const { origin, scope, owner, player } = ready;
+    expect(ready).toEqual({
+      event: "clockgrove.world.ready",
+      version: 1,
+      origin: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/u),
+      scene: `${origin.replace("http:", "ws:")}/v1/projection`,
+      scope: {
+        tenantId: expect.any(String),
+        worldId: expect.any(String),
+        timelineId: expect.any(String),
+        spaceId: "fixture.neighborhood",
+      },
+      spaces: ["fixture.neighborhood", "fixture.zz-household-store"],
+      pack: {
+        id: "clockgrove.fixture-hall",
+        version: "1.6.0",
+        contentHash: expect.stringMatching(/^[0-9a-f]{64}$/u),
+      },
+      seed: null,
+      owner: { principalId: "principal-runtime", credential: expect.any(String) },
+      player: { principalId: "principal-player", credential: expect.any(String) },
+    });
+    expect(owner.credential).not.toBe(player.credential);
+    // The owner holds the inspection grant; the player is refused it.
+    expect([
+      await runtimeState(origin, scope, owner.credential),
+      await runtimeState(origin, scope, player.credential),
+    ]).toEqual([200, 403]);
+
+    const client = spawn(
+      process.execPath,
+      [
+        "packages/client/bin/clockgrove-text.mjs",
+        "--origin",
+        origin,
+        "--tenant",
+        scope.tenantId,
+        "--world",
+        scope.worldId,
+        "--timeline",
+        scope.timelineId,
+        "--space",
+        scope.spaceId,
+      ],
+      {
+        cwd: root,
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...process.env, CLOCKGROVE_CREDENTIAL: player.credential },
+      },
+    );
+    let printed = "";
+    client.stdout.setEncoding("utf8").on("data", (chunk: string) => (printed += chunk));
+    client.stderr.setEncoding("utf8").on("data", (chunk: string) => (printed += chunk));
+    const clientExited = new Promise<number | null>((resolve) => client.on("exit", resolve));
+    await waitFor(() => printed, client, /Scene fixture\.neighborhood, revision \d+/u);
+    expect(printed).toContain("  fixture.keeper [cognitive] at 15000,8000");
+    client.stdin.write("say fixture.keeper Good morning\n");
+    await waitFor(() => printed, client, /fixture\.keeper said .* by principal-player\)/u);
+    client.stdin.end("quit\n");
+    expect(await clientExited).toBe(0);
+    expect(printed).not.toContain(player.credential);
+  } finally {
+    if (world.exitCode === null) world.kill("SIGTERM");
+  }
+  expect(await exited, stderr).toBe(0);
+  expect(stdout.split("\n")).toHaveLength(2);
+  expect([await readdir(temporary), await processesNaming(temporary)]).toEqual([[], []]);
+  await rm(temporary, { recursive: true });
+}, 60_000);
+
+// `--seed` through the command: the same seed provisions the same artifact, another seed another.
+// The last world's launcher is killed outright; the world still removes everything it made.
+it("starts the same world for the same --seed", async () => {
+  const hashes = [];
+  for (const seed of ["client-test", "client-test", "another"]) {
+    const temporary = await mkdtemp(path.join(tmpdir(), "dev-world-seed-"));
+    const world = spawn(
+      process.execPath,
+      ["scripts/dev-world.mjs", "--port", "0", "--seed", seed],
+      {
+        cwd: root,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, TMPDIR: temporary },
+      },
+    );
+    let stdout = "";
+    let stderr = "";
+    world.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    world.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+    const exited = new Promise<number | null>((resolve) => world.on("exit", resolve));
+    try {
+      await waitFor(() => stdout, world, /\n/u).catch((error) => {
+        throw new Error(`${error.message}\n${stderr}`);
+      });
+      const ready = JSON.parse(stdout);
+      expect(ready.seed).toBe(seed);
+      // The provisioned world answers its owner.
+      expect(await runtimeState(ready.origin, ready.scope, ready.owner.credential)).toBe(200);
+      hashes.push(ready.pack.contentHash);
+    } finally {
+      if (world.exitCode === null) world.kill(seed === "another" ? "SIGKILL" : "SIGTERM");
+    }
+    if (seed === "another") {
+      await exited;
+      const deadline = Date.now() + 30_000;
+      while ((await readdir(temporary)).length > 0 && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      expect([await readdir(temporary), await processesNaming(temporary)], stderr).toEqual([
+        [],
+        [],
+      ]);
+    } else expect(await exited, stderr).toBe(0);
+    await rm(temporary, { recursive: true });
+  }
+  const [first, again, other] = hashes;
+  expect(again).toBe(first);
+  expect(other).not.toBe(first);
 }, 60_000);
 
 // `node scripts/capture-world.mjs --help` prints its usage and exits 0.

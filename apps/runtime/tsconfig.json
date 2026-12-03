@@ -7,6 +7,7 @@
   },
   "include": [
     "src/**/*.ts",
+    "local/**/*.ts",
     "test/**/*.ts",
     "vitest.config.ts",
     "vitest.runtime.config.ts",

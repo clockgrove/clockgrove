@@ -68,14 +68,39 @@ if ("refused" in receipt) console.log(receipt.refused); // e.g. "world_mode_refu
 - **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`) take an `AbortSignal` and throw `ApiRefusal` with the HTTP status, or 503 for a transport or decoding failure. An answer about another scope, entity, zone or journal entry than the one asked for is refused as 403.
 - **Talk** (`ConversationTurns`, `src/turns.ts`) streams a turn as NDJSON. Deltas are passed to `onProvisional` for display only and never kept. A stream that ends without a receipt or refusal is resent under the same message ID, at most 3 times, after reading the turn's durable status. A tool or approval wait is followed by reading that status once a second, for up to 180 s. The turn in flight is remembered in a `PendingTurnStore` (the web passes `sessionStorage`; the default store keeps it in memory), so `resumeTurn` settles it after a reload.
 
+## Run a local world
+
+A client's tests start a world as a process and connect through the protocol alone; they import nothing from the engine's tests. From a Clockgrove checkout (pinned to the commit the client supports) with its PostgreSQL toolchain, `node <checkout>/scripts/dev-world.mjs --port 0 [--pack <dir>] [--seed <text>]` (`pnpm dev:world` in a terminal; from a program run Node directly, since `pnpm` prints its own header on stdout and may not pass on SIGTERM) provisions the world, prints one JSON line on stdout once it accepts connections, and on SIGTERM, Ctrl-C or a closed terminal removes everything it made and exits 0. The same pack and seed start the same world. The [development runbook](../../docs/runbooks/development.md#local-world) lists every option and field.
+
+```ts
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { SceneProjectionClient, sceneSocket, WorldClient } from "@clockgrove/client";
+
+const world = spawn("node", [`${engine}/scripts/dev-world.mjs`, "--port", "0", "--seed", "my-tests"], {
+  stdio: ["ignore", "pipe", "inherit"],
+});
+const [line] = await once(createInterface({ input: world.stdout }), "line");
+const { origin, scope, owner, player } = JSON.parse(line);
+const scene = new SceneProjectionClient(scope, () => sceneSocket(scope, player.credential, origin), changed);
+await scene.connect();
+await new WorldClient(origin).say({ credential: player.credential, scope }, actorId, "Good morning");
+// ...
+scene.disconnect();
+world.kill("SIGTERM"); // wait for its exit (code 0) before starting the next world
+```
+
+`origin` is what `sceneSocket` and `WorldClient` take, and `scene` is the scene socket's URL on it. `scope` is the world and its first space, and `spaces` lists every space. `owner.credential` holds the owner's grants (observe, inspect, command, clock, operate, repair, purchase). `player.credential` may observe and command. Both are new every run.
+
 ## Conformance suite
 
 [`conformance/`](conformance/README.md) checks any client, in any language, against fixture-world scenarios through a small adapter. It runs one adapter in-process or any adapter program over NDJSON on stdio: `node packages/client/conformance/cli.mjs -- <adapter command>`. This SDK passes all of it per PR.
 
 ## Plain-text client
 
-`pnpm text-client --tenant <id> --world <id> --timeline <id> --space <id> [--origin <url>]` (`text/`, launched by `bin/clockgrove-text.mjs`) connects to a world running locally, such as `pnpm dev:world`. It prints each committed scene: the clock, the spaces and who is in each, what is happening, and what each actor is doing. It reads `say`, `influence`, `go`, `help` and `quit` from stdin. The credential comes from `--credential` or `CLOCKGROVE_CREDENTIAL` and is never printed. It imports only this package's public entry, which dependency-cruiser enforces.
+`pnpm text-client --tenant <id> --world <id> --timeline <id> --space <id> [--origin <url>]` (`text/`, launched by `bin/clockgrove-text.mjs`) connects to a world, such as one `pnpm dev:world` runs (`--origin` defaults to its `http://127.0.0.1:8787`; the ids and a credential come from its ready line). It prints each committed scene: the clock, the spaces and who is in each, what is happening, and what each actor is doing. It reads `say`, `influence`, `go`, `help` and `quit` from stdin. The credential comes from `--credential` or `CLOCKGROVE_CREDENTIAL` and is never printed. It imports only this package's public entry, which dependency-cruiser enforces.
 
 ## Tests
 
-The tests run in Node with no browser or server: `pnpm --filter @clockgrove/client test`. `test/recorded-scene.journey.contract.test.ts` replays scene socket frames recorded from the runtime (`test/fixtures/scene-messages.json`, written by `pnpm record:scene-messages`); the `convergence-*` and `stream-convergence` contracts cover the reducer and the reconnect schedule. `test/world-client.journey.contract.test.ts` covers the request bodies, refusal mapping and Talk resend against a stub `fetch`. `test/conformance.journey.contract.test.ts` runs the conformance suite, and `test/text-client.journey.contract.test.ts` prints the recorded fixture-world scene and round-trips one Say.
+The tests run in Node with no browser or server: `pnpm --filter @clockgrove/client test`. `test/recorded-scene.journey.contract.test.ts` replays scene socket frames recorded from the runtime (`test/fixtures/scene-messages.json`, written by `pnpm record:scene-messages`); the `convergence-*` and `stream-convergence` contracts cover the reducer and the reconnect schedule. `test/world-client.journey.contract.test.ts` covers the request bodies, refusal mapping and Talk resend against a stub `fetch`. `test/conformance.journey.contract.test.ts` runs the conformance suite, and `test/text-client.journey.contract.test.ts` prints the recorded fixture-world scene and round-trips one Say. Against a live world, `apps/runtime/test/dev-world.journey.postgres.test.ts` (per PR, in `test:db`) starts `pnpm dev:world`, connects the plain-text client with the ready line's player credential and round-trips a Say.

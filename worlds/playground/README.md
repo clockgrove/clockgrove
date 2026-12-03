@@ -7,7 +7,7 @@ engine is easy to see and nothing distracts. It is little more than a rock, decl
 Conversation mode, declared a shelter (`clockgrove.shelter`, `rainProtection` 5000: others may shelter at it), and with the capability its scenario changes the weather through,
 plus the smallest neutral set the shared conformance suite requires of every committed pack (a cube with a
 need and a puddle it drinks from). Weather does not change the rock's own properties yet. Under
-`pnpm playground` its owner can Talk to the rock: the owner's privacy ceiling holds the `conversation`
+`pnpm dev:world --pack worlds/playground` its owner can Talk to the rock: the owner's privacy ceiling holds the `conversation`
 category, and since the pack declares no model, the runtime's scripted conversation fixture answers, so no
 model key is needed. It has nothing to do with any other world, and it is separate from `worlds/fixture`, which exists to catch
 reference-world assumptions. Every identity uses the `playground.` prefix.

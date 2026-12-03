@@ -1,89 +1,122 @@
-// `pnpm dev:world`: the local living-hall checkpoint. The session itself is
-// scripts/dev-world.session.mjs, run through Vitest. Vitest exits at once on Ctrl-C, before the
-// harness can stop PostgreSQL and remove its temporary directories, so this launcher runs it in its
-// own process group and turns Ctrl-C, SIGTERM or a closed terminal (SIGHUP) into a stop file the session watches. The session
-// then returns and the harness tears everything down as it does after a journey.
+// `pnpm dev:world` (issue 666): the engine's one command for running a local world. It provisions a
+// world from a pack (the fixture world by default) in a disposable PostgreSQL cluster and serves it
+// over the protocol alone with the production Worker in workerd; apps/runtime/local/world.ts does
+// the work. When the world accepts connections it prints one JSON line on stdout, the only thing it
+// prints there, with the origin, the scene endpoint, the scope and an owner's and a player's
+// credential. SIGINT, SIGTERM and SIGHUP (a closed terminal) stop the world and remove the cluster
+// and every temporary directory; it then exits 0.
+//
+// The world runs in a child process of its own process group. Its stdout and stderr are this
+// launcher's stderr itself, not pipes through it, so its tools (initdb, psql, pg_ctl) never write
+// to stdout, which carries the ready line alone, and never lose their output when the launcher
+// dies. A signal reaches only this launcher, which asks the child to stop over IPC, so the child
+// tears down in order instead of being interrupted mid-step. A launcher killed outright (SIGKILL)
+// closes the IPC channel, and the child stops the world and removes everything it made all the
+// same; only a SIGKILL of the child itself leaves its database directory behind.
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-const usage =
-  "Usage: node scripts/dev-world.mjs [--pack <pack-directory> --shell <shell-json> --assets <static-directory>]";
-let inputs = {};
-try {
-  const { values, tokens } = parseArgs({
-    options: { pack: { type: "string" }, shell: { type: "string" }, assets: { type: "string" } },
-    strict: true,
-    allowPositionals: false,
-    tokens: true,
-  });
-  if (tokens.length !== 0) {
-    if (
-      tokens.length !== 3 ||
-      [values.pack, values.shell, values.assets].some((value) => !value || value.startsWith("--"))
-    )
-      throw new Error(usage);
-    const pack = path.resolve(values.pack);
-    const shell = path.resolve(values.shell);
-    const assets = path.resolve(values.assets);
-    for (const directory of [pack, assets])
-      if (!(await stat(directory)).isDirectory()) throw new Error(`Not a directory: ${directory}`);
-    if (!(await stat(shell)).isFile()) throw new Error(`Not a file: ${shell}`);
-    inputs = {
-      CLOCKGROVE_DEV_WORLD_PACK: pack,
-      CLOCKGROVE_WORLD_SHELL: shell,
-      CLOCKGROVE_WORLD_ASSETS: assets,
-    };
+const CHILD = "CLOCKGROVE_DEV_WORLD_CHILD";
+const root = fileURLToPath(new URL("../", import.meta.url));
+const usage = `Usage: pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>]
+
+  --pack   a world pack directory (default: worlds/fixture/reference, the fixture world)
+  --seed   reseeds the pack's random streams; the same pack and seed start the same world
+  --port   the loopback port the world listens on (default 8787; 0 picks a free one)
+  --hours  how long the world and its credentials last (default 4)
+
+Prints one JSON line on stdout once the world accepts connections. Ctrl-C, SIGTERM or closing the
+terminal stops it and removes its database and temporary directories.
+`;
+
+if (process.env[CHILD] !== undefined) await child(JSON.parse(process.env[CHILD]));
+else await launch();
+
+async function launch() {
+  let options;
+  try {
+    const { values } = parseArgs({
+      options: {
+        pack: { type: "string" },
+        seed: { type: "string" },
+        port: { type: "string" },
+        hours: { type: "string" },
+        help: { type: "boolean", short: "h" },
+      },
+      strict: true,
+      allowPositionals: false,
+    });
+    if (values.help) {
+      process.stdout.write(usage);
+      process.exit(0);
+    }
+    const pack = path.resolve(values.pack ?? path.join(root, "worlds/fixture/reference"));
+    if (!existsSync(path.join(pack, "manifest.json")) || !statSync(pack).isDirectory())
+      throw new Error(`Not a world pack (no manifest.json): ${pack}`);
+    const port = Number(values.port ?? 8787);
+    if (values.port === "" || !Number.isInteger(port) || port < 0 || port > 65_535)
+      throw new Error(`--port must be a port number, not "${values.port}"`);
+    const hours = Number(values.hours ?? 4);
+    // 596 h keeps the bound and its 5 minute teardown margin under Node's longest timer (2^31-1 ms).
+    if (!(hours > 0 && hours <= 596))
+      throw new Error(
+        `--hours must be a number of hours above 0 and at most 596, not "${values.hours}"`,
+      );
+    if (values.seed === "") throw new Error("--seed must not be empty");
+    options = { pack, seed: values.seed, port, sessionMs: hours * 60 * 60_000 };
+  } catch (error) {
+    process.stderr.write(`${error.message}\n${usage}`);
+    process.exit(2);
   }
-} catch (error) {
-  process.stderr.write(`${error.message}\n${usage}\n`);
-  process.exit(2);
+  // A closed terminal fails writes; the world still stops and cleans up.
+  for (const stream of [process.stdout, process.stderr]) stream.on("error", () => undefined);
+  const world = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
+    cwd: root,
+    detached: true,
+    stdio: ["ignore", 2, 2, "ipc"],
+    env: { ...process.env, [CHILD]: JSON.stringify(options) },
+  });
+  const relay = (chunk) => process.stderr.writable && process.stderr.write(chunk);
+  let stopping = false;
+  world.on("message", (message) => {
+    if (!stopping && process.stdout.writable) process.stdout.write(`${JSON.stringify(message)}\n`);
+  });
+  const stop = () => {
+    if (!stopping) relay("Stopping the world and removing its database…\n");
+    stopping = true;
+    if (world.connected) world.send("stop");
+  };
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, stop);
+  const [code, signal] = await new Promise((resolve) =>
+    world.on("exit", (exitCode, exitSignal) => resolve([exitCode, exitSignal])),
+  );
+  process.exit(code ?? (signal === null ? 1 : 128));
 }
 
-const root = fileURLToPath(new URL("../", import.meta.url));
-const vitest = path.join(
-  path.dirname(createRequire(import.meta.url).resolve("vitest/package.json")),
-  "vitest.mjs",
-);
-// CLOCKGROVE_DEV_WORLD_HOURS overrides the 4 h session bound (and the credential's lifetime).
-const hours = process.env.CLOCKGROVE_DEV_WORLD_HOURS;
-if (hours !== undefined && !(Number(hours) > 0)) {
-  process.stderr.write(
-    `CLOCKGROVE_DEV_WORLD_HOURS must be a positive number of hours, not "${hours}".\n`,
-  );
-  process.exit(2);
+async function child(options) {
+  // A closed terminal fails writes; teardown goes on.
+  for (const stream of [process.stdout, process.stderr]) stream.on("error", () => undefined);
+  // The launcher owns the signals; this process stops when asked over IPC or when it goes away.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => undefined);
+  let stopping = false;
+  const stop = new Promise((resolve) => {
+    const settle = () => {
+      stopping = true;
+      resolve();
+    };
+    process.on("message", (message) => message === "stop" && settle());
+    process.on("disconnect", settle);
+  });
+  await import("../packages/simulator/cli/typescript-hooks.mjs");
+  const { runLocalWorld } = await import("../apps/runtime/local/world.ts");
+  try {
+    await runLocalWorld(options, (ready) => !stopping && process.send?.(ready), stop);
+  } catch (error) {
+    process.stderr.write(`${error.stack ?? error}\n`);
+    process.exit(1);
+  }
+  process.exit(0);
 }
-const control = await mkdtemp(path.join(tmpdir(), "clockgrove-dev-hall-"));
-const stopFile = path.join(control, "stop");
-const session = spawn(
-  process.execPath,
-  [vitest, "run", "--config", "scripts/dev-world.vitest.config.ts"],
-  {
-    cwd: root,
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
-    env: { ...process.env, ...inputs, CLOCKGROVE_DEV_WORLD_STOP: stopFile },
-  },
-);
-// The session writes through this launcher, never to the terminal itself, so a closed terminal
-// cannot fail its writes; the launcher drops output it can no longer deliver.
-for (const stream of [process.stdout, process.stderr]) stream.on("error", () => undefined);
-session.stdout.on("data", (chunk) => process.stdout.writable && process.stdout.write(chunk));
-session.stderr.on("data", (chunk) => process.stderr.writable && process.stderr.write(chunk));
-const stop = () => {
-  if (process.stdout.writable)
-    process.stdout.write("\nStopping the living hall and removing its database…\n");
-  writeFile(stopFile, "stop").catch(() => undefined);
-};
-process.on("SIGINT", stop);
-process.on("SIGTERM", stop);
-process.on("SIGHUP", stop);
-const [code, signal] = await new Promise((resolve) =>
-  session.on("exit", (exitCode, exitSignal) => resolve([exitCode, exitSignal])),
-);
-await rm(control, { recursive: true, force: true });
-process.exit(code ?? (signal === null ? 1 : 128));

@@ -30,8 +30,7 @@ Clockgrove is an engine you deploy yourself, not a hosted service. The unit of d
 | Write a world pack and check it against the engine | `packages/world-pack-sdk`, pack conformance | Built |
 | Keep a world's history in PostgreSQL and replay it | `packages/persistence`, `db/schema` | Built |
 | Run a world on the actor runtime (Cloudflare Workers; workerd locally) | `apps/runtime` | Built locally; hosted qualification pending |
-| Watch a world in a browser and ask why something happened | `apps/web`, `pnpm dev:world` | Wave 4, underway |
-| Try a world pack locally as its owner, in the neutral playground or with your own pack | `pnpm playground`, `worlds/playground` | Local host, pack panel, owner-only world debugger and coding-agent access over MCP (#327); the optional cloud check follows the world-scope deploy tooling (#402) |
+| Run a local world for any client, and watch it in a browser | `pnpm dev:world`, `apps/web` | Wave 4, underway |
 | Talk with inhabitants and connect tools over MCP | `apps/runtime`, `packages/model-gateway` | Wave 5, in progress; not in the local world below |
 | Memory and learning, authoring through preview timelines, the Raccoon World demo, hosted and shared worlds | See the wave plans | Planned, Waves 6 to 12 |
 
@@ -103,41 +102,26 @@ It exits 0 and prints `"status":"ok"` with the same `finalStateHash`.
 
 **Try one change.** Seed a second state, skip the weather command, advance to the same time and print the decisions again: `fixture.dependent` no longer chooses shelter. `cg simulate diff <a> <b>` lists where two state files differ. The [CLI reference](packages/simulator/docs/cli.md) covers every command, output field and exit code.
 
-### See it in a browser
+### Run a world for a client
 
-`pnpm dev:world` serves the same fixture world to the web client. It also needs PostgreSQL 18.6 with pgvector 0.8.7 on `PATH`; no other version is accepted. On Ubuntu 26.04, `scripts/ci/toolchain.sh postgresql pgvector` installs that exact set.
-
-```bash
-pnpm dev:world
-```
-
-It starts a temporary PostgreSQL cluster, the runtime in workerd and the web client, then prints:
-
-```text
-Living world: <pack>@<version> (<world> / <space>)
-  Open:    http://127.0.0.1:5173/worlds/<tenant>/<world>/<timeline>/<space>
-  Sign in: local session credential "hall-observer" (observation only)
-  Stop:    Ctrl-C; the database and runtime storage are temporary and removed on exit.
-```
-
-Open the URL and sign in with `hall-observer`. Success is the status line `Arrival: scene ready at revision 0.` with the scene below it. If port 5173 is taken, the URL names the next free port.
-
-This is a local checkpoint with firm limits. The credential can only observe: it cannot send commands, run the clock or start a conversation, and a new world starts paused. Nothing persists after Ctrl-C, and a session ends after 4 hours (`CLOCKGROVE_DEV_WORLD_HOURS` sets another bound). The [development reference](docs/runbooks/development.md#local-living-yard-checkpoint) has the details.
-
-### The playground
-
-`pnpm playground` is the local host for world packs. It serves the neutral playground pack (`worlds/playground`: a plane, a rock that carries a weather exposure and the capability its scenario changes the weather through, a cube and a puddle) and signs you in as the world's owner. You can Talk to the rock through its disclosed object perspective; with no model key a scripted reply answers. The shell's **Pack** panel shows the loaded pack's metadata and conformance checks, loads another pack from a local directory as a fresh world beside it, switches between them and previews what a newer version's migration would change. It needs the same PostgreSQL set as `pnpm dev:world`, and no cloud account or model key; on a fresh clone it installs the workspace first.
+`pnpm dev:world` runs the same fixture world as a local process that any client connects to through the protocol alone. It also needs PostgreSQL 18.6 with pgvector 0.8.7 on `PATH`; no other version is accepted. On Ubuntu 26.04, `scripts/ci/toolchain.sh postgresql pgvector` installs that exact set.
 
 ```bash
-pnpm playground
-pnpm playground --pack path/to/your-pack   # your own pack, as a fresh world from its declared seed
+pnpm dev:world                                   # the fixture world on http://127.0.0.1:8787
+pnpm dev:world --pack worlds/playground --seed a  # another pack, reseeded; --port 0 picks a free port
 ```
 
-It prints the URL, the owner credential, `playground-owner`, and the world's MCP URL and token for your coding agent (Claude Code, Codex or Copilot), which can then answer why something happened from the world's own evidence, with links into the owner-only **World debugger** beside the scene. The [development reference](docs/runbooks/development.md#playground) has the details.
+It starts a temporary PostgreSQL cluster and the runtime in workerd, and when the world accepts connections prints one JSON line on stdout: the origin, the scene endpoint, the world's scope and a credential for its owner and for a player. Ctrl-C removes everything it made. The [development reference](docs/runbooks/development.md#local-world) has the line's fields and options; [`packages/client`](packages/client/README.md#run-a-local-world) shows how a client reads it and connects. To watch it with the plain-text client:
+
+```bash
+CLOCKGROVE_CREDENTIAL=<player credential> pnpm text-client --tenant <id> --world <id> --timeline <id> --space <id>
+```
+
+To watch it in the web client, start `CLOCKGROVE_WORLD_ORIGIN=http://127.0.0.1:8787 pnpm --filter @clockgrove/web dev`, open `/worlds/<tenant>/<world>/<timeline>/<space>` on the printed Vite URL and sign in with a credential from the line.
 
 <img src="tests/visual/dusk-rain-high@1280x720.png" width="640" alt="The web client showing the fixture world at dusk in heavy rain: a clock and weather bar, a scene of placeholder shapes, and a feed of events such as a water bowl collecting rain">
 
-*The web client on the fixture world, from the repository's reviewed visual captures ([`tests/visual/`](tests/visual/README.md)). The captured world has been advanced by its test, which the local credential cannot do. The fixture's art is plain placeholder shapes on purpose; a real world brings its own.*
+*The web client on the fixture world, from the repository's reviewed visual captures ([`tests/visual/`](tests/visual/README.md)). The captured world has been advanced by its test. The fixture's art is plain placeholder shapes on purpose; a real world brings its own.*
 
 ## How it fits together
 
@@ -198,7 +182,7 @@ Local development and CI need none: the local world runs on a temporary database
 | `simulate advance` exits 1 with `TARGET_NOT_AFTER_CURRENT` | `--to` is an absolute simulation time. Use a value after the world's current time. |
 | The CLI printed JSON with a `refusal` | Look up `refusal.code` in the [CLI reference](packages/simulator/docs/cli.md#exit-codes) and the [refusal codes](packages/simulator/docs/refusal-codes.md). |
 | `pnpm dev:world` fails with `PostgreSQL 18.6 is required` | Every PostgreSQL tool must report 18.6, with pgvector 0.8.7. See [local prerequisites](docs/runbooks/database.md#local-prerequisites-and-isolation). |
-| The browser shows **World not available.** | Open the exact URL that `pnpm dev:world` printed, then sign in with `hall-observer`. |
+| The browser shows **World not available.** | Open the world route built from the ready line's `scope` and sign in with its owner or player credential. |
 | A temporary database is left behind | Only a SIGKILL of the launcher causes this. Stop with Ctrl-C instead, and delete the leftover directory from your temporary folder. |
 
 ## Documentation
