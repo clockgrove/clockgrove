@@ -10,6 +10,7 @@ import {
   type UsageAdmissionSource,
 } from "@clockgrove/contracts";
 import { Webhook } from "standardwebhooks";
+import { now } from "./clock.js";
 import { usageWebhookSecret } from "./usage-webhooks.js";
 
 /** Decision: 2 s, since a player waits on the answer before the model is called. */
@@ -87,7 +88,7 @@ export async function askAdmissionHook(
   try {
     const body = JSON.stringify({ type: "usage.admission", admission });
     const messageId = `admission_${crypto.randomUUID()}`;
-    const sentAt = new Date(Math.floor(Date.now() / 1000) * 1000);
+    const sentAt = new Date(Math.floor(now() / 1000) * 1000);
     const secret = await usageWebhookSecret(deploymentSecret, hook.hookId);
     const response = await send(hook.url, {
       method: "POST",

@@ -25,6 +25,7 @@ import {
   PostgreSqlWorldOwnerReader,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
 
 interface WakeTriageEnvironment {
@@ -89,6 +90,7 @@ export function wakeTriageDecider(
     },
     budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
     accounting: { record: () => undefined },
+    now,
   });
   return gatewayShadowDecider(gateway, {
     tenantId: fiber.scope.tenantId,
@@ -127,7 +129,7 @@ export async function shadowActorWake(
     fiber,
     policy,
     dayLengthMs,
-    wallClockDay(Date.now(), policy.dailyBudgetZone),
+    wallClockDay(now(), policy.dailyBudgetZone),
   );
   const record =
     reservation.record ??

@@ -24,6 +24,7 @@ import {
 } from "./check-env-examples.mjs";
 import { checkFaultMatrix } from "./check-fault-matrix.mjs";
 import { checkRetention } from "./check-retention.mjs";
+import { checkRuntimeClock } from "./check-runtime-clock.mjs";
 import { checkRuntimeCommands } from "./check-runtime-commands.mjs";
 import { checkRepositorySecrets } from "./check-secrets.mjs";
 import { checkTaskInputs } from "./check-task-inputs.mjs";
@@ -1104,6 +1105,7 @@ await assertNoMigrationHistory();
 await checkRetention(repositoryRoot);
 await checkFaultMatrix(repositoryRoot);
 await checkRuntimeCommands(repositoryRoot);
+await checkRuntimeClock(repositoryRoot);
 await checkBrowserTests(repositoryRoot);
 await checkTestTimeouts(repositoryRoot);
 await checkTestFileLimit(repositoryRoot);
