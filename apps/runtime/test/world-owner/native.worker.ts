@@ -602,6 +602,17 @@ export class ActorAgentDO extends ProductionActorAgentDO {
       if (arming.initial) this.armings.configured += 1;
     } else this.armings[step] += 1;
   }
+  /** Each journal page this incarnation's checks read: its size, `+` when more events follow. */
+  private readonly eventPages: string[] = [];
+  protected override activationEventsRead(page: {
+    readonly events: readonly unknown[];
+    readonly more: boolean;
+  }) {
+    this.eventPages.push(`${page.events.length}${page.more ? "+" : ""}`);
+  }
+  eventPagesTest(): string[] {
+    return [...this.eventPages];
+  }
   /**
    * Whether a turn or callback is held, how many configure armings were requested, and how many
    * armings are inside the arming section now. One requested but not yet in the section waits for it.
@@ -1584,6 +1595,7 @@ export default {
       if (body.op === "release") return Response.json((await actor.releaseTurn()) ?? null);
       if (body.op === "arming") return Response.json(await actor.armingTest());
       if (body.op === "alarms") return Response.json(await actor.activationAlarmsTest());
+      if (body.op === "event-pages") return Response.json(await actor.eventPagesTest());
       if (body.op === "inspect") return Response.json(await actor.inspectAgent());
       if (body.op === "triage-requests") return Response.json(await actor.triageRequestsTest());
       if (body.op === "moderation-requests")

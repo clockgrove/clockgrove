@@ -66,6 +66,22 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(response.status).toBe(200);
         return response.body;
       };
+      /** Each journal page the actor's checks read, as the owner saw it: its size, `+` with more after. */
+      const pages = async (actorId: string) =>
+        (await agent({ actorId, op: "event-pages" })) as string[];
+      /**
+       * Marks the actors' reads so far. Its result passes the one-second check a configuration arms
+       * on the test's clock, with no real wait, and returns once each actor has read the journal
+       * again: an event committed after it commits after their first check.
+       */
+      const checksOf = async (actorIds: readonly string[]) => {
+        const read = await Promise.all(actorIds.map(async (id) => (await pages(id)).length));
+        return async () => {
+          await owner.clock.advance(1_000);
+          for (const [i, id] of actorIds.entries())
+            await expect.poll(async () => (await pages(id)).length).toBeGreaterThan(read[i] ?? 0);
+        };
+      };
       const created = await owner.request(
         "/v1/runtime/conversations/create",
         {
@@ -342,6 +358,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect.arrayContaining([expect.objectContaining({ id: "daily", intervalMs: 86_400_000 })]),
       );
       expect(scheduled.nextWakeAt).toBe(dailyDue + 86_400_000);
+      const journalChecked = await checksOf([ACTOR]);
       await configure("journal", "subscription", {
         eventType: "ClockPolicyChanged",
         compiledRoutine: "noop",
@@ -353,7 +370,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         compiledRoutine: "noop",
       });
       // The event commits after the subscription's first check: its commit hint wakes the actor.
-      await new Promise((resolve) => setTimeout(resolve, 1_100));
+      await journalChecked();
       expect(
         (
           await owner.submit({
@@ -426,11 +443,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
       // A failed hint pass is logged, and a commit during it asks for one more pass, which hints
       // the failed pass's event types too (issue 130). The first subscriber read waits until that
       // commit, whose events no subscription names, has asked, and then fails transiently.
+      const retryChecked = await checksOf([ACTOR]);
       await configure("retry", "subscription", {
         eventType: "ClockPolicyChanged",
         compiledRoutine: "noop",
       });
-      await new Promise((resolve) => setTimeout(resolve, 1_100));
+      await retryChecked();
       const subscribers = "clockgrove.activation_event_subscribers(text,text,text,text[])";
       await owner.sql(`CREATE TABLE clockgrove.hint_release (released boolean);
         CREATE SEQUENCE clockgrove.hint_reads;
@@ -538,6 +556,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       // The companion's movement, in the same space, does not wake Keeper's threshold; Keeper's own
       // does, once. A threshold that names a need matches only a crossing of that need, so Keeper's
       // own movement, which carries none, never wakes it.
+      const thresholdsChecked = await checksOf([ACTOR, "fixture.companion", "fixture.dependent"]);
       await configure("own-move", "threshold", {
         eventType: "movement.started",
         compiledRoutine: "noop",
@@ -569,7 +588,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       await threshold("fixture.companion", "companion-hunger", "hunger");
       await threshold("fixture.dependent", "dependent-thirst", "thirst");
       await threshold("fixture.dependent", "dependent-hunger", "hunger");
-      await new Promise((resolve) => setTimeout(resolve, 1_100));
+      await thresholdsChecked();
       for (const [key, objectId] of [
         ["companion-moves", "fixture.companion"],
         ["keeper-moves", "fixture.keeper"],
@@ -619,6 +638,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       // dependent's hunger threshold sees its own thirst crossing and the companion's hunger
       // crossing, and is woken by neither; its thirst threshold is woken by its own crossing, not by
       // the companion's before it.
+      const dependentRead = (await pages("fixture.dependent")).length;
       expect(
         (
           await owner.submit(
@@ -660,6 +680,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
           "SELECT count(*)::text FROM clockgrove.actor_activations WHERE configuration_id = 'dependent-hunger'",
         ),
       ).toBe("0");
+      // The owner read the dependent's journal in pages of `PAGE` (issue 630 review): a full page
+      // with more after it, and none larger. At 64 the day's first 36 events would be one page.
+      const dependentPages = (await pages("fixture.dependent")).slice(dependentRead);
+      expect(dependentPages).toContain(`${PAGE}+`);
+      expect(Math.max(...dependentPages.map((page) => Number.parseInt(page, 10)))).toBe(PAGE);
 
       // The same scheduled-intention wake sent twice: one activation, one message and one effect.
       // Its turn proposes the pack's `resource.offer`: one command receipt per turn.
