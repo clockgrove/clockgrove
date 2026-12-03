@@ -45,9 +45,11 @@ env:
   PENDULUM_PUBLISH_TRANSCRIPTS: "false" # true: on a public repository the usage artifacts carry the agent's event stream and sessions readable by anyone signed in to GitHub; false seals them (docs/PRIVACY.md)
   PENDULUM_NOTIFY: kirkmarple-clockgrove#318831919 # login#id: the id pins the account (setup writes it)
   PENDULUM_SETUP: corepack enable && scripts/ci/toolchain.sh postgresql pgvector browser-deps
-  PENDULUM_INSTALL: pnpm install --frozen-lockfile --ignore-scripts && scripts/ci/toolchain.sh browser # auto (from the lockfile), none, or your own command
+  # No browser here: only the browser suite needs one, and it fetches it itself (owner, 2026-12-02). Local mode never runs
+  # that suite; an Objective whose own work needs a browser gets the label pendulum:host:cdn.playwright.dev.
+  PENDULUM_INSTALL: pnpm install --frozen-lockfile --ignore-scripts # auto (from the lockfile), none, or your own command
   # pnpm check runs alone first (pnpm test reruns its turbo check tasks); the rest are independent and run together in local mode.
-  PENDULUM_VALIDATION: "pnpm check, parallel: pnpm test, parallel: pnpm run test:db, parallel: pnpm run test:runtime, parallel: pnpm run db:verify, parallel: pnpm run verify:docs, parallel: env CI=true node node_modules/vitest/vitest.mjs run --config tests/ci/vitest.browser.config.ts"
+  PENDULUM_VALIDATION: "pnpm check, parallel: pnpm test, parallel: pnpm run test:db, parallel: pnpm run test:runtime, parallel: pnpm run db:verify, parallel: pnpm run verify:docs, parallel: scripts/ci/toolchain.sh browser && env CI=true node node_modules/vitest/vitest.mjs run --config tests/ci/vitest.browser.config.ts"
   PENDULUM_BUDGET_COMMAND: node scripts/check-test-budget.mjs
   PENDULUM_REGENERATE: pnpm run goldens:regenerate && node scripts/contract-drift.mjs . --generate # writes the paths .gitattributes marks pendulum-generated, in place (docs/INSTALL.md, Generated files); empty: none
   PENDULUM_PROTECTED_PATHS: scripts/test-budget.json, scripts/ci/toolchain.sh, scripts/ci/browser-toolchain.mjs
