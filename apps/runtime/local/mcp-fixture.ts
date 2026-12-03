@@ -1,13 +1,25 @@
 // The deterministic MCP server of the local world (issue 670). The world's MCP installation operator
 // reaches it through its network port, in process: it listens on no port and nothing outside the
 // world can reach it, and no other host resolves, so a client's tests install a remote MCP server
-// with no network and no outside account. It speaks the pinned 2025-11-25 Streamable HTTP protocol
-// as JSON responses and offers one tool, `lookup`, at three endpoints:
+// with no network and no outside account. It serves the Streamable HTTP protocol through the MCP SDK
+// and offers one tool, `lookup`, at three endpoints:
 //   /anonymous  no credential
 //   /static     the bearer token MCP_FIXTURE_TOKEN
 //   /oauth      OAuth: protected-resource and authorization-server metadata, a token endpoint that
 //               issues MCP_FIXTURE_TOKEN for any code and a revocation endpoint.
 import type { McpNetworkPort, McpOAuthClient } from "@clockgrove/application";
+import {
+  createMcpHandler,
+  fromJsonSchema,
+  getOAuthProtectedResourceMetadataUrl,
+  McpServer,
+  OAuthError,
+  OAuthErrorCode,
+  type OAuthMetadata,
+  type OAuthTokens,
+  oauthMetadataResponse,
+  requireBearerAuth,
+} from "@modelcontextprotocol/server";
 
 /** `.test` is reserved (RFC 2606): no real server can answer at this origin. */
 export const MCP_FIXTURE_ORIGIN = "https://mcp.fixture.clockgrove.test";
@@ -45,72 +57,83 @@ export const mcpFixtureNetwork: McpNetworkPort = {
   resolve: async (hostname) =>
     hostname === new URL(MCP_FIXTURE_ORIGIN).hostname ? [FIXTURE_ADDRESS] : [],
   request: async (url, init) => {
-    const target = new URL(url);
-    if (target.origin !== MCP_FIXTURE_ORIGIN) throw new Error("not the fixture server");
-    return answer(target.pathname, new Headers(init.headers), String(init.body ?? ""));
+    const request = new Request(url, init);
+    if (new URL(request.url).origin !== MCP_FIXTURE_ORIGIN)
+      throw new Error("not the fixture server");
+    return answer(request);
   },
 };
 
-function answer(path: string, headers: Headers, body: string): Response {
-  if (path.startsWith("/.well-known/oauth-protected-resource/"))
-    return Response.json({
-      resource: `${MCP_FIXTURE_ORIGIN}/${path.slice("/.well-known/oauth-protected-resource/".length)}`,
-      authorization_servers: [MCP_FIXTURE_ISSUER],
-    });
+// The fixture's documents and MCP endpoints are built on @modelcontextprotocol/server, the SDK the
+// world's own MCP endpoint uses: its handler speaks the protocol, its middleware serves the OAuth
+// metadata and the bearer challenge. Only the token and revocation answers are the fixture's own.
+const oauthMetadata: OAuthMetadata = {
+  issuer: MCP_FIXTURE_ISSUER,
+  authorization_endpoint: `${MCP_FIXTURE_ORIGIN}/authorize`,
+  token_endpoint: `${MCP_FIXTURE_ORIGIN}/token`,
+  revocation_endpoint: `${MCP_FIXTURE_ORIGIN}/revoke`,
+  response_types_supported: ["code"],
+  code_challenge_methods_supported: ["S256"],
+};
+const metadataOptions = {
+  oauthMetadata,
+  resourceServerUrl: new URL(`${MCP_FIXTURE_ORIGIN}/oauth`),
+};
+const tokens: OAuthTokens = {
+  token_type: "Bearer",
+  access_token: MCP_FIXTURE_TOKEN,
+  refresh_token: MCP_FIXTURE_TOKEN,
+  expires_in: 3600,
+};
+const verifier = {
+  verifyAccessToken: async (token: string) => {
+    if (token !== MCP_FIXTURE_TOKEN)
+      throw new OAuthError(OAuthErrorCode.InvalidToken, "not the fixture token");
+    return { token, clientId: "local-fixture", scopes: [], expiresAt: Date.now() / 1000 + 3600 };
+  },
+};
+const bearer = {
+  "/static": requireBearerAuth({ verifier }),
+  "/oauth": requireBearerAuth({
+    verifier,
+    resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(metadataOptions.resourceServerUrl),
+  }),
+} as const;
+
+async function answer(request: Request): Promise<Response> {
+  const path = new URL(request.url).pathname;
+  const metadata = oauthMetadataResponse(request, metadataOptions);
+  if (metadata) return metadata;
+  // RFC 8414 puts an issuer's path after the well-known segment; the SDK serves only the bare route.
   if (path === "/.well-known/oauth-authorization-server/issuer")
-    return Response.json({
-      issuer: MCP_FIXTURE_ISSUER,
-      authorization_endpoint: `${MCP_FIXTURE_ORIGIN}/authorize`,
-      token_endpoint: `${MCP_FIXTURE_ORIGIN}/token`,
-      revocation_endpoint: `${MCP_FIXTURE_ORIGIN}/revoke`,
-      code_challenge_methods_supported: ["S256"],
-    });
-  if (path === "/token")
-    return Response.json({
-      token_type: "Bearer",
-      access_token: MCP_FIXTURE_TOKEN,
-      refresh_token: MCP_FIXTURE_TOKEN,
-      expires_in: 3600,
-    });
+    return Response.json(oauthMetadata);
+  if (path === "/token") return Response.json(tokens);
   if (path === "/revoke") return new Response(null, { status: 200 });
-  if (!["/anonymous", "/static", "/oauth"].includes(path))
+  if (path !== "/anonymous" && path !== "/static" && path !== "/oauth")
     return new Response(null, { status: 404 });
-  if (path !== "/anonymous" && headers.get("authorization") !== `Bearer ${MCP_FIXTURE_TOKEN}`)
-    return new Response(null, { status: 401 });
-  let rpc: { id?: unknown; method?: unknown };
-  try {
-    rpc = JSON.parse(body);
-  } catch {
-    return new Response(null, { status: 400 });
+  if (path !== "/anonymous") {
+    const auth = await bearer[path](request);
+    if (auth instanceof Response) return auth;
   }
-  if (rpc.method === "notifications/initialized") return new Response(null, { status: 202 });
-  const result =
-    rpc.method === "initialize"
-      ? {
-          protocolVersion: "2025-11-25",
-          serverInfo: { name: "clockgrove-local-fixture", version: "1" },
-          capabilities: { tools: {} },
-        }
-      : rpc.method === "tools/list"
-        ? {
-            tools: [
-              {
-                name: "lookup",
-                description: "Looks a word up in the fixture's dictionary.",
-                inputSchema: {
-                  type: "object",
-                  properties: { query: { type: "string" } },
-                  required: ["query"],
-                },
-              },
-            ],
-          }
-        : rpc.method === "tools/call"
-          ? { content: [{ type: "text", text: "fixture" }], isError: false }
-          : undefined;
-  return Response.json(
-    result === undefined
-      ? { jsonrpc: "2.0", id: rpc.id, error: { code: -32601, message: "Method not found" } }
-      : { jsonrpc: "2.0", id: rpc.id, result },
+  return createMcpHandler(fixtureServer, {
+    legacy: "stateless",
+    responseMode: "json",
+  }).fetch(request);
+}
+
+function fixtureServer(): McpServer {
+  const server = new McpServer({ name: "clockgrove-local-fixture", version: "1" });
+  server.registerTool(
+    "lookup",
+    {
+      description: "Looks a word up in the fixture's dictionary.",
+      inputSchema: fromJsonSchema({
+        type: "object",
+        properties: { query: { type: "string" } },
+        required: ["query"],
+      }),
+    },
+    async () => ({ content: [{ type: "text", text: "fixture" }] }),
   );
+  return server;
 }

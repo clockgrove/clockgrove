@@ -174,6 +174,26 @@ it("runs pnpm dev:world for the plain-text client and an MCP installation, and l
     expect(
       await install("connect", { installationId: "anonymous", url: ready.mcp.anonymous }),
     ).toEqual({ status: 200, body: { ok: true } });
+    // OAuth: the authorization URL's state and the fixture issuer complete it with any code.
+    const begun = await install("oauth-begin", {
+      installationId: "oauth",
+      url: ready.mcp.oauth.url,
+    });
+    expect(begun.status).toBe(200);
+    const state = new URL(begun.body.authorizationUrl).searchParams.get("state");
+    expect(
+      await install("oauth-callback", {
+        installationId: "oauth",
+        state,
+        iss: ready.mcp.oauth.issuer,
+        code: "any",
+      }),
+    ).toEqual({ status: 200, body: { ok: true } });
+    expect(
+      (await install("list")).body.installations.find(
+        (entry: { installation_id: string }) => entry.installation_id === "oauth",
+      ),
+    ).toMatchObject({ url: ready.mcp.oauth.url, status: "active" });
 
     const client = spawn(
       process.execPath,
