@@ -3,7 +3,6 @@
   "exceptions": [
     "apps/runtime/test/autonomous-parity.postgres.test.ts",
     "apps/runtime/test/durable-provisioning.postgres.test.ts",
-    "apps/runtime/test/perceptions.journey.postgres.test.ts",
     "apps/runtime/test/research.journey.postgres.test.ts"
   ]
 }
