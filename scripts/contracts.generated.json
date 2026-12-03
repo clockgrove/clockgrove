@@ -14,7 +14,7 @@
 
     "channels.ts": "8606814b06b231f896a88935b3070a0d5abf2bb4b713dacb2bfb06f630e1a9d6",
 
-    "client.ts": "51646ae65ae512db1232b1831409553aaa25ecfb595dd8e9ed133ac360018487",
+    "client.ts": "6afd83b70cc0ac9cffdd16d69a5d5d385557300328b6b92bf13cd632470ccb03",
 
     "cognition.ts": "343037e648ea5976e7cbba113190887d636c8f6219e8e3f9b7b48d5119686ffe",
 
@@ -34,7 +34,7 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "a2b8ce81abb3ceeb5687369c6f0207fd4496d55a2ffca1346bb206083f981fe1",
+    "index.ts": "ebc630440d6e9c40cbde620e7b17c376b68faa856678c5c514e1c92b277129ed",
 
     "ingestion.ts": "7b9eed537cac0939e7982d4cb89bc28c2959c28a74fdd57fec988f7216df9ae9",
 
@@ -45,6 +45,8 @@
     "model-asset.ts": "201bd7b97abd65e61a7df8964fa0e04418d91e3c862019d386b2147df4ed8b1d",
 
     "offers.ts": "e5ea4b0cb165121d91ae9d7530465391b9afaefc560322668d3d2bcf74f165dd",
+
+    "owner-controls.ts": "f0b6dd6852133a77c386abb645b9f0aff41584101e1e52b84137140ee7e187c2",
 
     "privacy.ts": "eee0e6d1cc4846816e590b3d4a59c46e35909831e303249b54c326e7b9bd9c28",
 

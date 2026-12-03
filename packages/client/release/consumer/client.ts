@@ -8,13 +8,19 @@ import {
   type ConversationMessage,
   type ConversationSession,
   decodeBrowserScope,
+  decodeEffectApprovalsAnswer,
   decodeEntitySelection,
+  decodeMcpInstallationsAnswer,
   decodeObserverSceneMessage,
   decodeRunWalk,
+  EFFECT_CONTROL_ROUTES,
+  type EffectDecisionRequest,
   type EntitySelection,
   type EntitySelectionRequest,
   type EventId,
   type LivingScene,
+  MCP_ROUTES,
+  type McpBindRequest,
   type ObjectId,
   type ProjectionSocket,
   type PublicDecisionTrace,
@@ -165,3 +171,41 @@ const walk: RunWalk = decodeRunWalk(
 const run: RunView | undefined = walk.runs[0];
 expectEqual("run", [run?.runId, run?.status, run?.actorId], ["run-1", "completed", actorId]);
 expectEqual("requests", requests, ["/v1/runtime/say", "/v1/runtime/runs/inspect"]);
+
+// The owner controls: an effect approval and an MCP access grant, typed and decoded.
+const decision: EffectDecisionRequest = {
+  ...scope,
+  approvalId: "approval-1",
+  decision: "approved",
+};
+const grant: McpBindRequest = {
+  ...scope,
+  commandId: "command-1",
+  installationId: "static",
+  binding: {
+    bindingId: "binding-1",
+    installationId: "static",
+    candidateId: "tool:search",
+    schemaHash: "c".repeat(64),
+    protocolVersion: "2025-11-25",
+    scopeType: "world",
+    scopeId: scope.worldId,
+    effect: "allow",
+    enabled: true,
+    constraints: { callsPerTurn: 1, effectClasses: ["read"] },
+  },
+};
+const approvals = decodeEffectApprovalsAnswer({ approvals: [] });
+const installations = decodeMcpInstallationsAnswer({ installations: [] });
+expectEqual(
+  "owner controls",
+  [
+    EFFECT_CONTROL_ROUTES.includes("decide"),
+    MCP_ROUTES.includes("bind"),
+    decision.decision,
+    grant.binding.effect,
+    approvals.approvals.length,
+    installations.installations.length,
+  ],
+  [true, true, "approved", "allow", 0, 0],
+);

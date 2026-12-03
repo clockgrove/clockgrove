@@ -1,41 +1,13 @@
-import type { BrowserScope } from "@clockgrove/contracts";
+import {
+  type BrowserScope,
+  decodeMcpInstallationsAnswer,
+  decodeMcpOAuthBeginAnswer,
+  type McpCandidate,
+  type McpEffectClass,
+  type McpInstallation,
+} from "@clockgrove/contracts";
 import { type FormEvent, useEffect, useState } from "react";
 import type { SceneSession } from "./scene-api.js";
-
-type EffectClass = "read" | "world-write" | "external-write" | "destructive" | "network" | "cost";
-interface Candidate {
-  id: string;
-  kind: "tool" | "resource" | "prompt";
-  schemaHash: string;
-  metadata: object;
-  schema: object;
-}
-interface Binding {
-  bindingId: string;
-  candidateId: string;
-  installationId: string;
-  schemaHash: string;
-  protocolVersion: string;
-  effect: "allow" | "deny";
-  scopeType: string;
-  scopeId: string;
-  enabled: boolean;
-  constraints: object;
-}
-interface Installation {
-  installation_id: string;
-  url: string;
-  status: string;
-  drifted: string[];
-  bindings: Binding[];
-  snapshot: {
-    protocolVersion: string;
-    serverIdentity: object;
-    protocolMetadata: object;
-    candidates: Candidate[];
-  };
-  reviews: Record<string, { enabled: boolean; effectClass: EffectClass }>;
-}
 
 /** Remote text is rendered as text, never instructions, markup, or capability authority. */
 export function McpCapabilities({
@@ -45,7 +17,7 @@ export function McpCapabilities({
   session: SceneSession;
   scope: BrowserScope;
 }) {
-  const [installations, setInstallations] = useState<Installation[]>([]);
+  const [installations, setInstallations] = useState<readonly McpInstallation[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -54,7 +26,7 @@ export function McpCapabilities({
   const [authKind, setAuthKind] = useState("static");
   const pendingKey = `mcp-oauth:${JSON.stringify([scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId])}`;
   const read = async () => {
-    const result = await session.mcpRequest<{ installations: Installation[] }>(scope, "list");
+    const result = decodeMcpInstallationsAnswer(await session.mcpRequest<unknown>(scope, "list"));
     setInstallations(result.installations);
   };
   const run = async (action: () => Promise<void>) => {
@@ -85,7 +57,7 @@ export function McpCapabilities({
           code: callback.get("code"),
         });
       }
-      return session.mcpRequest<{ installations: Installation[] }>(scope, "list");
+      return decodeMcpInstallationsAnswer(await session.mcpRequest<unknown>(scope, "list"));
     };
     load()
       .then(
@@ -115,16 +87,15 @@ export function McpCapabilities({
     setToken("");
     void run(async () => {
       const installationId = crypto.randomUUID();
-      const result = await session.mcpRequest<{ authorizationUrl?: string }>(
-        scope,
-        authKind === "static" ? "connect-static" : authKind === "oauth" ? "oauth-begin" : "connect",
-        {
-          installationId,
-          url,
-          ...(authKind === "static" ? { token: secret } : {}),
-        },
-      );
-      if (result.authorizationUrl) {
+      const operation =
+        authKind === "static" ? "connect-static" : authKind === "oauth" ? "oauth-begin" : "connect";
+      const answer = await session.mcpRequest<unknown>(scope, operation, {
+        installationId,
+        url,
+        ...(authKind === "static" ? { token: secret } : {}),
+      });
+      if (operation === "oauth-begin") {
+        const result = decodeMcpOAuthBeginAnswer(answer);
         sessionStorage.setItem(pendingKey, installationId);
         location.assign(result.authorizationUrl);
         return;
@@ -263,13 +234,13 @@ function CandidateReview({
   busy,
   change,
 }: {
-  candidate: Candidate;
-  installation: Installation;
+  candidate: McpCandidate;
+  installation: McpInstallation;
   busy: boolean;
   change: (operation: string, payload: object) => Promise<void>;
 }) {
   const review = installation.reviews[candidate.id];
-  const [effectClass, setEffectClass] = useState<EffectClass>(
+  const [effectClass, setEffectClass] = useState<McpEffectClass>(
     review?.effectClass ?? "external-write",
   );
   const [actorId, setActorId] = useState("");
@@ -313,7 +284,7 @@ function CandidateReview({
             Effect class
             <select
               value={effectClass}
-              onChange={(event) => setEffectClass(event.target.value as EffectClass)}
+              onChange={(event) => setEffectClass(event.target.value as McpEffectClass)}
             >
               {(
                 ["read", "world-write", "external-write", "destructive", "network", "cost"] as const

@@ -1,5 +1,12 @@
 import { type ConversationParticipant, mcpReadArgumentsHash } from "@clockgrove/application";
-import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  decodeBrowserScope,
+  decodeEffectApproval,
+  decodeEffectApprovalPreview,
+  decodeEffectResolution,
+  decodeOpaqueId,
+  decodeUncertainEffectsAnswer,
+} from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
@@ -189,23 +196,34 @@ it("authenticates human HTTP controls and records exact decisions and operator r
       ).status,
     ).toBe(403);
 
-    expect(await (await call("approval", { approvalId: "http-approval" })).json()).toMatchObject({
+    // Each answer decodes through the client contract `@clockgrove/client` publishes.
+    expect(
+      decodeEffectApprovalPreview(
+        await (await call("approval", { approvalId: "http-approval" })).json(),
+      ),
+    ).toMatchObject({
       arguments: { message: "exact" },
       approval: { state: "pending" },
     });
-    const approved = await (
-      await call("decide", {
-        approvalId: "http-approval",
-        decision: "approved",
-        principalId: "forged",
-      })
-    ).json();
+    const approved = decodeEffectApproval(
+      await (
+        await call("decide", {
+          approvalId: "http-approval",
+          decision: "approved",
+          principalId: "forged",
+        })
+      ).json(),
+    );
     expect(approved).toMatchObject({ state: "approved", decidedBy: "principal-a" });
     expect(
       await (await call("decide", { approvalId: "http-approval", decision: "approved" })).json(),
     ).toEqual(approved);
     // Canonical uncertainty is visible without any answer-model continuation or operator grant.
-    expect(await (await call("uncertain", { sessionId: session.sessionId })).json()).toEqual({
+    expect(
+      decodeUncertainEffectsAnswer(
+        await (await call("uncertain", { sessionId: session.sessionId })).json(),
+      ),
+    ).toEqual({
       uncertain: [
         {
           effectId: "uncertain",
@@ -241,14 +259,16 @@ it("authenticates human HTTP controls and records exact decisions and operator r
       "UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-operate'] WHERE tenant_id='tenant-a'",
     );
     expect(
-      await (
-        await call("resolve", {
-          effectId: "uncertain",
-          attemptId: "attempt",
-          disposition: "done",
-          resolvedBy: "model",
-        })
-      ).json(),
+      decodeEffectResolution(
+        await (
+          await call("resolve", {
+            effectId: "uncertain",
+            attemptId: "attempt",
+            disposition: "done",
+            resolvedBy: "model",
+          })
+        ).json(),
+      ),
     ).toMatchObject({ resolvedBy: "principal-a", disposition: "done" });
     expect((await sql("SELECT count(*) FROM clockgrove.effect_resolutions")).trim()).toBe("1");
   });

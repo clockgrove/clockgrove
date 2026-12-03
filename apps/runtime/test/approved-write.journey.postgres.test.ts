@@ -1,4 +1,8 @@
-import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
+import {
+  decodeConversationSession,
+  decodeEffectApprovalsAnswer,
+  decodeTalkReceipt,
+} from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {
   ACTOR,
@@ -60,8 +64,7 @@ it("recovers approved writes at the wait, interrupted transport and reply bounda
       await expect.poll(() => status(sessionId)).toMatchObject({ phase: "approval_waiting" });
       const found = await post("/v1/runtime/effects/approvals", { sessionId });
       expect(found.status).toBe(200);
-      const entries = (found.body as { approvals: { approval: { approvalId: string } }[] })
-        .approvals;
+      const entries = decodeEffectApprovalsAnswer(found.body).approvals;
       expect(entries.length).toBe(1);
       return entries[0]!.approval.approvalId;
     };
