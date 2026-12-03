@@ -281,7 +281,7 @@ export class WorldClient {
     return value;
   }
 
-  /** Marks of an entity or a zone; an answer about another target is refused. */
+  /** Marks of an entity, a region or a zone; an answer about another target is refused. */
   async readMarks(
     credential: string,
     request: FlashbackMarksRequest,
@@ -298,7 +298,9 @@ export class WorldClient {
     const answered =
       "objectId" in request
         ? "objectId" in target && target.objectId === request.objectId
-        : "zoneId" in request && "zoneId" in target && target.zoneId === request.zoneId;
+        : "regionId" in request
+          ? "regionId" in target && target.regionId === request.regionId
+          : "zoneId" in target && target.zoneId === request.zoneId;
     if (!answered) throw new ApiRefusal(403);
     return value;
   }

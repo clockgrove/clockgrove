@@ -94,6 +94,19 @@ it("reads under the scope with exact bodies and refuses an answer about another 
   expect(points).toEqual(["client_errors/query/1", "client_errors/query/1"]);
 });
 
+it("accepts a region marks answer about the region asked for and refuses another region", async () => {
+  const { client } = world(
+    Response.json(marks({ regionId: "orchard" })),
+    Response.json(marks({ regionId: "meadow" })),
+  );
+  expect(
+    await client.readMarks("observer", { version: 1, ...scope, regionId: "orchard" }, signal),
+  ).toMatchObject({ target: { regionId: "orchard" } });
+  await expect(
+    client.readMarks("observer", { version: 1, ...scope, regionId: "orchard" }, signal),
+  ).rejects.toEqual(new ApiRefusal(403));
+});
+
 it("sends Influence and Say as typed intents, reports 401 and world_mode_refused, and measures each outcome", async () => {
   vi.spyOn(crypto, "randomUUID").mockReturnValue("00000000-0000-4000-8000-000000000001");
   const { client, sent, points } = world(
