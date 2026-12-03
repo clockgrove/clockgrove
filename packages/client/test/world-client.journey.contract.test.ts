@@ -1,0 +1,243 @@
+import { decodeBrowserScope, type ObjectId, type SpaceId } from "@clockgrove/contracts";
+import { afterEach, expect, it, vi } from "vitest";
+import { ConversationTurns, memoryTurnStore } from "../src/turns.js";
+import { ApiRefusal, type WorldAccess, WorldClient } from "../src/world-client.js";
+
+const scope = decodeBrowserScope({
+  tenantId: "tenant-q",
+  worldId: "world-q",
+  timelineId: "timeline-q",
+  spaceId: "space-q",
+});
+const marks = (target: object) => ({
+  ...scope,
+  version: 1,
+  privacyClass: "public_scene",
+  target,
+  bounds: { moments: 16, scanEvents: 4000 },
+  status: "read",
+  scanned: { from: "1", to: "9" },
+  reachesStart: true,
+  zones: [],
+});
+
+/** A world client over a stub fetch that answers in order and records every request. */
+function world(...answers: (Response | Error)[]) {
+  const sent: { readonly url: string; readonly init: RequestInit; readonly body: unknown }[] = [];
+  const points: string[] = [];
+  const fetch = vi.fn(async (url: URL | string | Request, init: RequestInit = {}) => {
+    sent.push({ url: String(url), init, body: JSON.parse(String(init.body)) });
+    const answer = answers.shift();
+    if (!answer || answer instanceof Error) throw answer ?? new Error("no answer");
+    return answer;
+  });
+  const client = new WorldClient("http://local.test", {
+    fetch: fetch as typeof globalThis.fetch,
+    telemetry: { measure: (name, category, value) => points.push(`${name}/${category}/${value}`) },
+  });
+  return { client, sent, points };
+}
+const ndjson = (...frames: object[]) =>
+  new Response(frames.map((frame) => `${JSON.stringify(frame)}\n`).join(""), {
+    headers: { "content-type": "application/x-ndjson" },
+  });
+const signal = new AbortController().signal;
+
+afterEach(() => vi.restoreAllMocks());
+
+it("reads under the scope with exact bodies and refuses an answer about another scope or target", async () => {
+  const { client, sent, points } = world(
+    new Response(null, { status: 503 }),
+    Response.json(marks({ objectId: "a" })),
+    Response.json(marks({ zoneId: "bark" })),
+    Response.json({ ...marks({ objectId: "a" }), spaceId: "other" }),
+    new Error("offline"),
+  );
+  const cursor = { observedRevision: "10", beforeSequence: "8" };
+  await expect(
+    client.readEntity("observer", { ...scope, objectId: "a" as ObjectId, cursor }, signal),
+  ).rejects.toEqual(new ApiRefusal(503));
+  expect(
+    await client.readMarks("observer", { ...scope, objectId: "a" as ObjectId }, signal),
+  ).toMatchObject({ target: { objectId: "a" } });
+  await expect(
+    client.readMarks("observer", { ...scope, zoneId: "porch-boards" }, signal),
+  ).rejects.toEqual(new ApiRefusal(403));
+  await expect(
+    client.readMarks("observer", { ...scope, objectId: "a" as ObjectId }, signal),
+  ).rejects.toEqual(new ApiRefusal(403));
+  await expect(client.readDirectory("observer", signal)).rejects.toEqual(new ApiRefusal(503));
+  expect(sent.map(({ url, body }) => [url, body])).toEqual([
+    [
+      "http://local.test/v1/runtime/entity",
+      {
+        version: 1,
+        ...scope,
+        objectId: "a",
+        cursor: { observedRevision: "10", beforeSequence: "8" },
+      },
+    ],
+    ["http://local.test/v1/runtime/flashback/marks", { version: 1, ...scope, objectId: "a" }],
+    [
+      "http://local.test/v1/runtime/flashback/marks",
+      { version: 1, ...scope, zoneId: "porch-boards" },
+    ],
+    ["http://local.test/v1/runtime/flashback/marks", { version: 1, ...scope, objectId: "a" }],
+    ["http://local.test/v1/runtime/world-directory", { version: 1 }],
+  ]);
+  expect(sent[0]?.init).toMatchObject({
+    method: "POST",
+    cache: "no-store",
+    headers: { authorization: "Bearer observer", "content-type": "application/json" },
+  });
+  // The transport and server failures are measured; a refused answer is not a client error.
+  expect(points).toEqual(["client_errors/query/1", "client_errors/query/1"]);
+});
+
+it("sends Influence and Say as typed intents, reports 401 and world_mode_refused, and measures each outcome", async () => {
+  vi.spyOn(crypto, "randomUUID").mockReturnValue("00000000-0000-4000-8000-000000000001");
+  const { client, sent, points } = world(
+    Response.json({ error: "world_mode_refused", mode: "read_only" }, { status: 409 }),
+    Response.json({ error: "unauthenticated" }, { status: 401 }),
+    new Error("offline"),
+  );
+  const reported: string[] = [];
+  const access: WorldAccess = {
+    credential: "observer",
+    scope,
+    unauthorized: () => reported.push("unauthorized"),
+    worldModeRefused: () => reported.push("world_mode_refused"),
+  };
+  expect(await client.influence(access, "a" as ObjectId, "water", "10")).toEqual({
+    refused: "world_mode_refused",
+  });
+  expect(await client.say(access, "a" as ObjectId, "Hello")).toEqual({
+    refused: "unauthenticated",
+  });
+  expect(await client.say(access, "a" as ObjectId, "Hello")).toEqual({
+    refused: "runtime unavailable",
+  });
+  expect(await client.say(undefined, "a" as ObjectId, "Hello")).toEqual({
+    refused: "not signed in",
+  });
+  expect(sent.map(({ url, body }) => [url, body])).toEqual([
+    [
+      "http://local.test/v1/runtime/influence",
+      {
+        version: 1,
+        ...scope,
+        intentId: "00000000-0000-4000-8000-000000000001",
+        objectId: "a",
+        expectedRevision: "10",
+        resourceKind: "water",
+      },
+    ],
+    [
+      "http://local.test/v1/runtime/say",
+      {
+        version: 1,
+        ...scope,
+        messageId: "00000000-0000-4000-8000-000000000001",
+        actorId: "a",
+        text: "Hello",
+      },
+    ],
+    [
+      "http://local.test/v1/runtime/say",
+      {
+        version: 1,
+        ...scope,
+        messageId: "00000000-0000-4000-8000-000000000001",
+        actorId: "a",
+        text: "Hello",
+      },
+    ],
+  ]);
+  expect(reported).toEqual(["world_mode_refused", "unauthorized"]);
+  expect(points).toEqual([
+    "interaction_outcome/refused/1",
+    "interaction_outcome/refused/1",
+    "interaction_outcome/failed/1",
+    "interaction_outcome/failed/1",
+  ]);
+});
+
+it("answers a viewed-space change as changed, denied or failed, never as a disposition the server did not give", async () => {
+  vi.spyOn(crypto, "randomUUID").mockReturnValue("00000000-0000-4000-8000-000000000002");
+  const { client, sent } = world(
+    new Response(null, { status: 204 }),
+    new Response(null, { status: 403 }),
+    new Response(null, { status: 500 }),
+    new Error("offline"),
+  );
+  const access: WorldAccess = { credential: "observer", scope };
+  const target = "barn" as SpaceId;
+  expect([
+    await client.changeViewedSpace(access, target, "a" as ObjectId),
+    await client.changeViewedSpace(access, target),
+    await client.changeViewedSpace(access, target),
+    await client.changeViewedSpace(access, target),
+  ]).toEqual(["changed", "denied", "failed", "failed"]);
+  expect(sent[0]?.body).toEqual({
+    type: "change_viewed_space",
+    requestId: "00000000-0000-4000-8000-000000000002",
+    scope,
+    targetSpaceId: "barn",
+    selectedEntityId: "a",
+  });
+  expect(sent[1]?.body).not.toHaveProperty("selectedEntityId");
+});
+
+it("resends an interrupted Talk under the same message ID, shows deltas only provisionally, and settles from the durable outcome", async () => {
+  vi.spyOn(crypto, "randomUUID").mockReturnValue("00000000-0000-4000-8000-000000000003");
+  const { client, sent, points } = world(
+    ndjson({ type: "delta", text: "Hel" }, { type: "delta", text: "lo" }),
+    Response.json({
+      sessionId: "s1",
+      messageId: "00000000-0000-4000-8000-000000000003",
+      phase: "model_running",
+      attempt: 1,
+      outcomeCode: null,
+    }),
+    ndjson({ type: "refused", status: 409, error: "turn_rejected" }),
+  );
+  const store = memoryTurnStore();
+  const turns = new ConversationTurns(client, () => ({ credential: "observer", scope }), store);
+  const shown: string[] = [];
+  const result = await turns.talk("s1", "Hi", {
+    onProvisional: (text) => shown.push(`text:${text}`),
+    onPhase: (phase) => shown.push(`phase:${phase}`),
+    onRecovered: () => shown.push("recovered"),
+  });
+  expect(result).toEqual({ refused: "turn_rejected" });
+  const turn = {
+    version: 1,
+    ...scope,
+    sessionId: "s1",
+    messageId: "00000000-0000-4000-8000-000000000003",
+    text: "Hi",
+  };
+  expect(sent.map(({ url, body }) => [url, body])).toEqual([
+    ["http://local.test/v1/runtime/talk", turn],
+    [
+      "http://local.test/v1/runtime/turns/status",
+      { version: 1, ...scope, sessionId: "s1", messageId: "00000000-0000-4000-8000-000000000003" },
+    ],
+    ["http://local.test/v1/runtime/talk", turn],
+  ]);
+  expect(sent[0]?.init.headers).toMatchObject({ accept: "application/x-ndjson" });
+  expect(shown).toEqual([
+    "text:Hel",
+    "text:Hello",
+    "text:",
+    "recovered",
+    "phase:model_running",
+    "text:",
+  ]);
+  // The settled turn is forgotten; only the durable outcome is measured.
+  expect([turns.hasPendingTurn("s1"), store.getItem("clockgrove.pending-turn.s1")]).toEqual([
+    false,
+    null,
+  ]);
+  expect(points).toEqual(["interaction_outcome/refused/1"]);
+});
