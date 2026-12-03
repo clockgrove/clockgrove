@@ -135,8 +135,11 @@ actor, object, terrain and effect frames. The fixture profile is the pixel-art e
 The asset validator and fixture CLI now enforce this declaration, including soft alpha,
 world palette strictness, edge rules and role limits. Assets without a declared profile are
 refused with `STYLE_PROFILE_REQUIRED`; malformed profile data is `STYLE_PROFILE_INVALID`.
-Manifest v2 permits frame edges up to the 2048 px platform envelope, within the profile's
-role limits and atlas strip budget. Generated art requires the complete provenance and provider
+Asset-manifest version 3 permits frame edges up to the 2048 px platform envelope, within the
+profile's role limits and atlas strip budget. A manifest describes the asset: it records no atlas
+position (the atlas index the asset build writes holds those), its `palette` may be in any order
+and is omitted when the profile's colour mode is `unrestricted`. A manifest that still carries
+`atlas` is refused naming `manifest.atlas`, by the decoder and by the external pack check. Generated art requires the complete provenance and provider
 grant described in the [manifest contract](../../../docs/protocols/shared-contracts.md#generated-provenance). External
 asset commands support validation, atlas builds and golden review from a pinned checkout.
 This presentation profile does not replace the SDK's

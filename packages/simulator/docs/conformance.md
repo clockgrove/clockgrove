@@ -34,8 +34,12 @@ node ../clockgrove/scripts/check-world-pack.mjs \
 ```
 
 Both options are required exactly once; paths are absolute or relative to the caller's working
-directory. `--assets` must name an existing directory, but no check reads it: conformance never
-reads a world's presentation, which the web client validates when it loads the world
+directory. Every `*.json` file under `--assets`, at any depth, must decode as the current asset
+manifest contract ([asset manifests](../../../docs/protocols/shared-contracts.md#asset-manifests-and-pack-presentation));
+the `asset-manifests` check runs first and names the file and field, so a manifest that still
+records an atlas position fails with `<assetId>/<family>.json: manifest.atlas: unknown field`. An
+empty directory passes. Conformance never reads a world's presentation, which the web client
+validates when it loads the world
 ([presentation records](../../../docs/protocols/world-presentation.md#presentation-records)). The
 command never discovers or tests Clockgrove's committed packs. It reads the selected
 pack in the layout below and reuses the shared validation/build, reproducibility, immutability,
@@ -197,6 +201,7 @@ Failures are `pack "<dir>": check "<check>": <detail>`, one line per problem.
 | Check | Proves |
 | --- | --- |
 | `load-pack` | the manifest and scenario files decode as SDK resource JSON |
+| `asset-manifests` | external packs only: every `*.json` under `--assets` decodes with `decodeAnyAssetManifest` at the current asset-manifest version; no manifest records an atlas position |
 | `validate-and-build` | `validateWorldPack` and `buildWorldPack` with `createSimulatorPackPorts` succeed |
 | `reproducible-build` | building the same source twice and from a reordered copy gives identical artifact references (content, resource-manifest, asset-manifest and migration-set hashes) and identical artifact bytes |
 | `artifact-immutability` | the built artifact and bytes record are frozen and cannot be changed by the caller, mutating returned bytes does not affect a later build, and building leaves the loaded source (manifest and resources) unchanged |
