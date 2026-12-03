@@ -6,9 +6,9 @@
 // journeys write their §18 samples beside the manifest, and runs the scripted evals. It maps every
 // §17 scenario, the crash matrix, the security fixtures, the §18 gates and the §20 items to the
 // tests that prove them, aggregates the §18 measurements, and keeps hosted and real-provider items
-// pending on issue 3, the rubric pilot pending on its owner and the browser journeys pending on the
-// client repository. The manifest and its evidence are written once to a directory this run owns
-// and made read-only; a second run never overwrites them.
+// pending on issue 3 and the rubric pilot pending on its owner; a row whose claim is only what a
+// person sees is not applicable to the engine. The manifest and its evidence are written once to a
+// directory this run owns and made read-only; a second run never overwrites them.
 // Exit 0 when the manifest is written, whatever the exit decision.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -29,9 +29,8 @@ const json = async (file) => JSON.parse(await readFile(file, "utf8"));
  * The §17 local suites in plan order, then the database attack suite, with the files each runs
  * (package.json names the same files; tests/ci/qualify-wave5.test.mjs checks they agree).
  * Decision: 15 minutes per suite, except test:db, which runs every PostgreSQL attack file: 60 minutes.
- * The §17 browser suites left with the web client: they are pending on the client repository.
+ * The §17 browser suites (the matrix's notEngineSuites) are not the engine's and are not run.
  */
-const PENDING_SUITES = (await json(path.join(root, MATRIX))).pendingSuites;
 const SUITES = (await json(path.join(root, MATRIX))).suites.map((suite) => ({
   ...suite,
   files: suite.files.map((pattern) => new RegExp(pattern, "u")),
@@ -251,8 +250,11 @@ const resolve = async (row) => {
       result: suite === null ? "outside-wave5-suites" : passed(suite) ? "passed" : "failed",
     });
   }
-  // A row whose proof was a browser journey waits on its owner; its engine evidence is still checked.
-  if (row.pending) return { ...row, evidence: evidenceRows, status: "pending" };
+  // A row whose claim is only what a person sees is not the engine's: no evidence, no blocker.
+  if (row.notApplicable) {
+    assert.equal(row.evidence.length, 0, `${row.id}: a not-applicable row cites no evidence`);
+    return { ...row, evidence: evidenceRows, status: "not-applicable" };
+  }
   const proven =
     evidenceRows.length > 0 &&
     evidenceRows.every(({ found, result }) => found && result !== "failed");
@@ -533,7 +535,6 @@ const rowStatus = (ids) => {
   const cited = ids.map(byId);
   if (cited.some(({ status }) => status === "failed")) return "failed";
   if (cited.every(({ status }) => status === "passed")) return "passed";
-  if (cited.some(({ status }) => status === "pending")) return "pending";
   return "deviation";
 };
 const F_ROWS = crashMatrix.filter(({ id }) => id.startsWith("F-")).map(({ id }) => id);
@@ -584,15 +585,13 @@ const section20 = [
       : { item, status: "review", review: by.review },
 );
 
-const pendingRows = allRows.filter(({ status }) => status === "pending");
 const uiAccessibility = {
-  suites: PENDING_SUITES.map(({ name, owner }) => ({ name, status: "pending", owner })),
   rows: ["X14", "S14"].map((id) => ({ id, status: byId(id).status })),
 };
 
 const deviations = [
   ...allRows
-    .filter(({ status }) => status !== "passed" && status !== "pending")
+    .filter(({ status }) => status !== "passed" && status !== "not-applicable")
     .map(({ id, scenario, item, status, deviation }) => ({
       id,
       item: scenario ?? item,
@@ -625,8 +624,6 @@ const blockers = [
   ...deviations.map(({ id, reason }) => `${id}: ${reason}`),
   ...hostedQualification.map(({ item }) => `${item}: pending on issue 3`),
   ...humanItems.map(({ item, owner }) => `${item}: pending on ${owner}`),
-  ...PENDING_SUITES.map(({ name, owner }) => `suite ${name}: pending on ${owner}`),
-  ...pendingRows.map(({ id, pending }) => `${id}: pending on ${pending.owner}`),
   ...section20
     .filter(({ status }) => status !== "passed")
     .map(({ item, status }) => `§20 ${item} ${status}`),

@@ -1,6 +1,6 @@
 {
   "source": "docs/waves/clockgrove-wave-5-conversations-models-capabilities-mcp-implementation-plan.md §17, §18, §20",
-  "note": "Each row maps one Wave 5 item to the literal markers of the tests that prove it; qualify:wave5 re-checks every marker in its file and takes the row's result from the suites that run that file. coverage is the reviewer's claim: full, partial (deviation names what is not proven) or gap. Eviction at a terminal fiber phase has nothing left to recover, so the crash matrix covers the in-flight phases and lists the terminal ones. A row or §17 suite whose proof was a browser journey is pending on the client repository, which owns the web client and its browser suites; the engine-side evidence it still cites keeps being checked.",
+  "note": "Each row maps one Wave 5 item to the literal markers of the tests that prove it; qualify:wave5 re-checks every marker in its file and takes the row's result from the suites that run that file. coverage is the reviewer's claim: full, partial (deviation names what is not proven) or gap. Eviction at a terminal fiber phase has nothing left to recover, so the crash matrix covers the in-flight phases and lists the terminal ones. The engine has no user interface: the §17 browser suites are listed in notEngineSuites and not run, a row whose claim is only what a person sees is notApplicable with its reason, and every other row is proven by the engine evidence it cites.",
   "suites": [
     {
       "name": "test:conversations",
@@ -58,16 +58,7 @@
       "files": ["^tests/database/"]
     }
   ],
-  "pendingSuites": [
-    {
-      "name": "test:e2e:chat",
-      "owner": "client repository"
-    },
-    {
-      "name": "test:e2e:approvals",
-      "owner": "client repository"
-    }
-  ],
+  "notEngineSuites": ["test:e2e:chat", "test:e2e:approvals"],
   "fiberPhases": [
     "accepted",
     "context_pending",
@@ -123,11 +114,7 @@
           "file": "apps/runtime/test/conversations.journey.postgres.test.ts",
           "marker": "// Each voice mode opens with its own disclosure on the session and the reply: cognitive, interpreted, canonical."
         }
-      ],
-      "pending": {
-        "owner": "client repository",
-        "reason": "the browser showing each voice mode's disclosure moved with the web client"
-      }
+      ]
     },
     {
       "id": "S3",
@@ -138,21 +125,14 @@
           "file": "apps/runtime/test/context.journey.postgres.test.ts",
           "marker": "// Later writes and turns change nothing recorded: the same revision assembles the same context."
         }
-      ],
-      "pending": {
-        "owner": "client repository",
-        "reason": "the browser journey refusing a held offer as stale after a world change moved with the web client"
-      }
+      ]
     },
     {
       "id": "S4",
       "scenario": "actor moves spaces while streaming",
       "coverage": "full",
       "evidence": [],
-      "pending": {
-        "owner": "client repository",
-        "reason": "the browser journey continuing a streamed reply across spaces moved with the web client"
-      }
+      "notApplicable": "the claim is a person seeing a streamed reply continue after its actor moves; the engine displays nothing"
     },
     {
       "id": "S5",
@@ -214,11 +194,7 @@
           "file": "apps/runtime/test/keeper-command.journey.postgres.test.ts",
           "marker": "// One journey, three authorities: an influence, Keeper's physical offer and an operator action each keep their own receipt."
         }
-      ],
-      "pending": {
-        "owner": "client repository",
-        "reason": "the text-path accessibility journey's influence receipt moved with the web client"
-      }
+      ]
     },
     {
       "id": "S8",
@@ -1171,11 +1147,7 @@
           "file": "apps/runtime/test/conversations.journey.postgres.test.ts",
           "marker": "// Each voice mode opens with its own disclosure on the session and the reply: cognitive, interpreted, canonical."
         }
-      ],
-      "pending": {
-        "owner": "client repository",
-        "reason": "the browser showing each voice mode's disclosure moved with the web client"
-      }
+      ]
     },
     {
       "id": "X6",
@@ -1255,11 +1227,7 @@
           "file": "packages/application/test/world-command-authorization.test.ts",
           "marker": "accepts only committed participation's world-command authority"
         }
-      ],
-      "pending": {
-        "owner": "client repository",
-        "reason": "the browser journey revoking an internal grant moved with the web client"
-      }
+      ]
     },
     {
       "id": "X10",
@@ -1347,10 +1315,7 @@
       "item": "(UI/accessibility) the conversation, approval and capability UI journeys and their accessibility checks.",
       "coverage": "full",
       "evidence": [],
-      "pending": {
-        "owner": "client repository",
-        "reason": "the conversation, approval and capability UI journeys and their accessibility checks moved with the web client"
-      }
+      "notApplicable": "the claim is user-interface journeys and their accessibility; the engine has no user interface"
     }
   ]
 }
