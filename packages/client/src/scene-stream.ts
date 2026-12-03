@@ -1,6 +1,7 @@
 import {
   type BrowserScope,
   ContractDecodeError,
+  decodeObserverSceneMessage,
   decodeSceneServerControl,
   encodeSceneConnectionControl,
   type LivingScene,
@@ -11,6 +12,7 @@ import {
   type SceneCompatibilityCode,
   SceneCompatibilityError,
   type SceneProjection,
+  type SceneTransientCue,
 } from "@clockgrove/contracts/client";
 import {
   initialConvergence,
@@ -71,6 +73,14 @@ export const SCENE_RECOVERY: RecoveryBudget = {
  * client can match it. Each retry is a fresh connection, so rejected snapshots never count toward
  * the runtime's unacknowledged frames (`SCENE_DELIVERY_BOUNDS.unacknowledged`).
  */
+/**
+ * How long a created socket may take to open. Decision: the runtime owner mailbox's request deadline
+ * (`SPACE_MAILBOX_BOUNDS.requestDeadlineMs`), the same lifetime as an outstanding request, so a hung
+ * connect is bounded like a hung resume. A socket not open by then is closed and counts as a loss:
+ * a `SCENE_RECONNECT` reconnect.
+ */
+export const SCENE_OPEN_TIMEOUT_MS = SCENE_RECOVERY.requestTimeoutMs;
+
 export const SCENE_OLDER_SERVER_MAX_DELAY_MS = SCENE_RECONNECT.firstDelayMs * 2 ** 4;
 
 /** One current transport, with a retained successfully applied recovery cursor. */
@@ -83,6 +93,9 @@ export class SceneProjectionClient {
   private retiring: Promise<void> = Promise.resolve();
   private attempts = 0;
   private retry: ReturnType<typeof setTimeout> | undefined;
+  private openTimer: ReturnType<typeof setTimeout> | undefined;
+  // Each shown cue's dedupe key and when it stops counting, on the `performance.now()` clock.
+  private cueKeys = new Map<string, number>();
   // The server is older than this client: reconnecting without an attempt cap until it matches.
   private olderServer = false;
   constructor(
@@ -95,6 +108,8 @@ export class SceneProjectionClient {
     ) => void,
     // Absent, nothing is recorded.
     private readonly telemetry?: ClientTelemetry,
+    // Each transient cue to show: at most one per dedupe key while that key counts.
+    private readonly cue?: (cue: SceneTransientCue) => void,
   ) {
     this.convergence = initialConvergence(scope);
   }
@@ -114,6 +129,9 @@ export class SceneProjectionClient {
       return;
     }
     this.socket = socket;
+    this.openTimer = setTimeout(() => {
+      if (generation === this.generation) this.recover();
+    }, SCENE_OPEN_TIMEOUT_MS);
     this.convergence = timed(
       this.telemetry,
       "reducer_latency_ms",
@@ -199,6 +217,14 @@ export class SceneProjectionClient {
       this.convergence = reduction.state;
       clearTimeout(this.gapTimer);
       const next = this.convergence.projection;
+      // A new audience's snapshot replaces the scene directly, but the old scene is reported
+      // discarded first, so nothing a consumer derived from the old audience survives.
+      if (previous && next && previous.audienceHash !== next.audienceHash) {
+        // An acknowledgement belongs to its audience: the new one's revision is not yet acknowledged.
+        acknowledged = null;
+        this.changed(reachedReady ? "recovering" : "connecting", undefined);
+        if (generation !== this.generation) return;
+      }
       // Ignored snapshots, duplicate patches and elapsed actions cannot satisfy delivery.
       // A compatible snapshot at the retained revision does deliver that committed state.
       if (next && (next !== previous || snapshotRevision === next.revision))
@@ -267,6 +293,7 @@ export class SceneProjectionClient {
     };
     socket.onopen = () => {
       if (generation !== this.generation) return;
+      clearTimeout(this.openTimer);
       try {
         if (socket.protocol !== undefined && socket.protocol !== SCENE_PROTOCOL) {
           this.fail("unavailable");
@@ -337,6 +364,14 @@ export class SceneProjectionClient {
         );
         if (!sameSceneScope(this.scope, reduction.state.scope))
           throw new ContractDecodeError("message", "scope mismatch");
+        const decoded = frame === "cue" ? decodeObserverSceneMessage(value) : undefined;
+        if (decoded?.lane === "transient") {
+          this.show(
+            decoded.payload,
+            Date.parse(decoded.payload.expiresAt) - Date.parse(decoded.sentAt),
+          );
+          return;
+        }
         // The reducer has strictly validated the whole message. Only read envelope metadata
         // here; decoding again would traverse every snapshot collection or patch operation.
         if (
@@ -366,6 +401,14 @@ export class SceneProjectionClient {
       record(this.telemetry, "client_errors", "socket");
       if (generation === this.generation) this.recover();
     };
+  }
+  /** Shows a cue unless one with its key was shown within that cue's lifetime. */
+  private show(cue: SceneTransientCue, lifetimeMs: number): void {
+    const now = performance.now();
+    for (const [key, until] of this.cueKeys) if (until <= now) this.cueKeys.delete(key);
+    if (this.cueKeys.has(cue.dedupeKey)) return;
+    this.cueKeys.set(cue.dedupeKey, now + lifetimeMs);
+    this.cue?.(cue);
   }
   /** Reconnects with jittered exponential backoff (`SCENE_RECONNECT`; uncapped while the server is older), keeping the applied cursor. */
   private recover(): void {
@@ -399,11 +442,13 @@ export class SceneProjectionClient {
     this.convergence = initialConvergence(this.scope);
     this.attempts = 0;
     this.olderServer = false;
+    this.cueKeys.clear();
     return this.retire();
   }
   private retire(): Promise<void> {
     clearTimeout(this.retry);
     clearTimeout(this.gapTimer);
+    clearTimeout(this.openTimer);
     this.generation++;
     const generation = this.generation;
     const socket = this.socket;

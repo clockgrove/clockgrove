@@ -128,10 +128,10 @@ it("sends Influence and Say as typed intents, reports 401 and world_mode_refused
     refused: "unauthenticated",
   });
   expect(await client.say(access, "a" as ObjectId, "Hello")).toEqual({
-    refused: "runtime unavailable",
+    refused: "runtime_unavailable",
   });
   expect(await client.say(undefined, "a" as ObjectId, "Hello")).toEqual({
-    refused: "not signed in",
+    refused: "not_signed_in",
   });
   expect(sent.map(({ url, body }) => [url, body])).toEqual([
     [
@@ -173,6 +173,26 @@ it("sends Influence and Say as typed intents, reports 401 and world_mode_refused
     "interaction_outcome/failed/1",
     "interaction_outcome/failed/1",
   ]);
+});
+
+it("reports invalid_answer for an answer it cannot decode and passes a server code through", async () => {
+  const { client } = world(
+    Response.json({ error: "say_refused" }),
+    new Response("oops", { status: 500 }),
+    Response.json({ error: "forbidden" }, { status: 403 }),
+    Response.json({ unexpected: true }),
+  );
+  const access: WorldAccess = { credential: "observer", scope };
+  expect(await client.say(access, "a" as ObjectId, "Hello")).toEqual({
+    refused: "invalid_answer",
+  });
+  expect(await client.say(access, "a" as ObjectId, "Hello")).toEqual({
+    refused: "invalid_answer",
+  });
+  expect(await client.say(access, "a" as ObjectId, "Hello")).toEqual({ refused: "forbidden" });
+  expect(await client.influence(access, "a" as ObjectId, "water", "10")).toEqual({
+    refused: "invalid_answer",
+  });
 });
 
 it("answers a viewed-space change as changed, denied or failed, never as a disposition the server did not give", async () => {

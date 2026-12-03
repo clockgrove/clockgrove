@@ -1,5 +1,10 @@
 import { type TalkReceipt, TERMINAL_TURN_PHASES } from "@clockgrove/contracts/client";
-import type { Refused, WorldAccess, WorldClient } from "./world-client.js";
+import {
+  CLIENT_RESULT_CODES,
+  type Refused,
+  type WorldAccess,
+  type WorldClient,
+} from "./world-client.js";
 
 /**
  * Decision: up to 3 resends (4 attempts) of an interrupted Talk. An interruption means the owner was
@@ -248,7 +253,7 @@ export class ConversationTurns {
                 : (status.outcomeCode ?? status.phase),
           };
         }
-      } else if (status.refused !== "runtime unavailable") return status;
+      } else if (status.refused !== CLIENT_RESULT_CODES.runtimeUnavailable) return status;
       // Same one-second cadence as native turn recovery; all reads remain canonical.
       await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
     }

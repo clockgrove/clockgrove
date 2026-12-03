@@ -6,7 +6,7 @@ Every Clockgrove client talks to a world through this package: the web client to
 
 `sceneSocket(scope, credential, origin)` (`src/transport.ts`) opens `/v1/projection` on `origin` for one scope (tenant, world, timeline and space, sent as query parameters). The credential travels only as the `clockgrove.scene.v1` bearer subprotocol (`SCENE_CREDENTIAL_PREFIX`), never in the URL. `webSocketTransport(url, protocols)` wraps the platform `WebSocket`; a test or another runtime can pass any `SceneSocketFactory` instead.
 
-`SceneProjectionClient(scope, open, changed, telemetry?)` (`src/scene-stream.ts`) holds one current socket for the scope. `connect()` retires any previous socket before opening the next one; `disconnect()` retires it and stops every timer. Late messages from a retired socket are ignored.
+`SceneProjectionClient(scope, open, changed, telemetry?, cue?)` (`src/scene-stream.ts`) holds one current socket for the scope. `connect()` retires any previous socket before opening the next one; `disconnect()` retires it and stops every timer. Late messages from a retired socket are ignored. A socket not open within `SCENE_OPEN_TIMEOUT_MS` (30 s) is a loss to reconnect from. `cue` receives each transient cue to show, at most one per dedupe key for that cue's lifetime.
 
 ```ts
 import { SceneProjectionClient, sceneSocket } from "@clockgrove/client";
@@ -64,7 +64,7 @@ if ("refused" in receipt) console.log(receipt.refused); // e.g. "world_mode_refu
 ```
 
 - **Change the viewed space** (`changeViewedSpace`) answers the server's `FollowDisposition`, `"changed"` when the server accepted it with no body, `"denied"` on a 401 or 403, or `"failed"` on a transport failure or any other answer. It never answers `{ refused }` and never calls `unauthorized`, so a client handles `"denied"` itself.
-- **Commands** (`influence`, `say`, the conversation calls) answer a typed receipt or `{ refused }`. That is the server's error code, `not signed in`, or `runtime unavailable` when the request never got an answer. A refused Influence or Say is still the server's answer. Only a transport failure or a 5xx counts as `failed` in the `interaction_outcome` measurement.
+- **Commands** (`influence`, `say`, the conversation calls) answer a typed receipt or `{ refused }`. That is the server's error code or one of the client's `CLIENT_RESULT_CODES`: `not_signed_in` (nothing sent), `runtime_unavailable` (no answer) or `invalid_answer` (an answer it cannot decode). A refused Influence or Say is still the server's answer. Only a transport failure or a 5xx counts as `failed` in the `interaction_outcome` measurement.
 - **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`) take an `AbortSignal` and throw `ApiRefusal` with the HTTP status, or 503 for a transport or decoding failure. An answer about another scope, entity, zone or journal entry than the one asked for is refused as 403.
 - **Talk** (`ConversationTurns`, `src/turns.ts`) streams a turn as NDJSON. Deltas are passed to `onProvisional` for display only and never kept. A stream that ends without a receipt or refusal is resent under the same message ID, at most 3 times, after reading the turn's durable status. A tool or approval wait is followed by reading that status once a second, for up to 180 s. The turn in flight is remembered in a `PendingTurnStore` (the web passes `sessionStorage`; the default store keeps it in memory), so `resumeTurn` settles it after a reload.
 

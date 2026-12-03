@@ -44,7 +44,7 @@ it("publishes the Say receipt's optional audience in the OpenAPI schema, key for
       observers: [
         {
           observerId: "fixture.fox",
-          reason: "same_space",
+          reason: "space-contents",
           detailLevel: "full",
         },
       ],

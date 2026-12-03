@@ -63,6 +63,22 @@ export interface WorldAccess {
 }
 
 export type Refused = { readonly refused: string };
+
+/** The codes a client reports for a command the server did not answer with its own code. */
+export const CLIENT_RESULT_CODES = {
+  /** No credential: nothing was sent. */
+  notSignedIn: "not_signed_in",
+  /** No answer at all: the transport failed. */
+  runtimeUnavailable: "runtime_unavailable",
+  /** An answer the client cannot decode: a 2xx that is not the result, or an error without a code. */
+  invalidAnswer: "invalid_answer",
+} as const;
+
+/** The server's own code for a non-2xx answer; anything else is an answer the client cannot decode. */
+function refusalOf(status: number, json: unknown): string {
+  const error = (json as { error?: unknown } | undefined)?.error;
+  return status >= 300 && typeof error === "string" ? error : CLIENT_RESULT_CODES.invalidAnswer;
+}
 export interface RuntimeAnswer {
   readonly status: number;
   readonly body: unknown;
@@ -365,7 +381,7 @@ export class WorldClient {
     body: object,
     nestedScope = false,
   ): Promise<RuntimeAnswer> {
-    if (!access) return { status: 0, body: undefined, refused: "not signed in" };
+    if (!access) return { status: 0, body: undefined, refused: CLIENT_RESULT_CODES.notSignedIn };
     const { scope, credential } = access;
     try {
       const response = await this.send(endpoint, {
@@ -380,13 +396,9 @@ export class WorldClient {
       if (response.status === 401) access.unauthorized?.();
       const error = (json as { error?: unknown } | undefined)?.error;
       if (error === "world_mode_refused") access.worldModeRefused?.();
-      return {
-        status: response.status,
-        body: json,
-        refused: typeof error === "string" ? error : `status ${response.status}`,
-      };
+      return { status: response.status, body: json, refused: refusalOf(response.status, json) };
     } catch {
-      return { status: 0, body: undefined, refused: "runtime unavailable" };
+      return { status: 0, body: undefined, refused: CLIENT_RESULT_CODES.runtimeUnavailable };
     }
   }
 
@@ -493,7 +505,7 @@ export class WorldClient {
     onDelta: (text: string) => void,
     onPhase: (phase: string, callId?: string) => void,
   ): Promise<TalkOutcome> {
-    if (!access) return { kind: "refused", status: 0, error: "not signed in" };
+    if (!access) return { kind: "refused", status: 0, error: CLIENT_RESULT_CODES.notSignedIn };
     try {
       const response = await this.send("/v1/runtime/talk", {
         method: "POST",
@@ -516,7 +528,7 @@ export class WorldClient {
         return {
           kind: "refused",
           status: response.status,
-          error: typeof error === "string" ? error : `status ${response.status}`,
+          error: refusalOf(response.status, json),
         };
       }
       const reader = response.body?.getReader();

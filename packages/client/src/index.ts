@@ -20,6 +20,7 @@ export {
 export {
   type ProjectionSocket,
   SCENE_OLDER_SERVER_MAX_DELAY_MS,
+  SCENE_OPEN_TIMEOUT_MS,
   SCENE_RECONNECT,
   SCENE_RECOVERY,
   SceneProjectionClient,
@@ -36,6 +37,7 @@ export {
 } from "./turns.js";
 export {
   ApiRefusal,
+  CLIENT_RESULT_CODES,
   type Refused,
   type RuntimeAnswer,
   type WorldAccess,

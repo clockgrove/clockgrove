@@ -444,6 +444,31 @@ export function decodeSayRequest(value: unknown): SayRequest {
   });
 }
 
+/**
+ * Why the audience resolver included an observer, in reason priority order. The kernel's candidate
+ * sources are this list.
+ */
+export const AUDIENCE_INCLUSION_REASONS = Object.freeze([
+  "direct-target",
+  "event-actor",
+  "containing-space",
+  "space-contents",
+  "nearby-peer",
+  "ancestor-space",
+  "explicit-subscriber",
+] as const);
+export type AudienceInclusionReason = (typeof AUDIENCE_INCLUSION_REASONS)[number];
+
+/** The detail an included observer perceives the speech at. */
+export const SAY_AUDIENCE_DETAIL_LEVELS = Object.freeze(["full", "reduced"] as const);
+export type SayAudienceDetailLevel = (typeof SAY_AUDIENCE_DETAIL_LEVELS)[number];
+
+export interface SayAudienceObserver {
+  readonly observerId: string;
+  readonly reason: AudienceInclusionReason;
+  readonly detailLevel: SayAudienceDetailLevel;
+}
+
 /** Say's receipt: the public speech and who made the actor speak. Nothing is stored. */
 export interface SayReceipt {
   readonly type: "public_say";
@@ -452,12 +477,9 @@ export interface SayReceipt {
   readonly attribution: InteractionAttribution;
   /** Who hears the speech under the spatial audience rules; only included observers are listed. */
   readonly audience?: {
+    /** Opaque, e.g. `clockgrove-audience-resolver@3`. */
     readonly resolverVersion: string;
-    readonly observers: readonly {
-      readonly observerId: string;
-      readonly reason: string;
-      readonly detailLevel: string;
-    }[];
+    readonly observers: readonly SayAudienceObserver[];
   };
 }
 
@@ -476,19 +498,28 @@ export function decodeSayReceipt(value: unknown): SayReceipt {
       ? {}
       : {
           audience: Object.freeze({
-            resolverVersion: string(audience.resolverVersion, `${path}.audience.resolverVersion`),
+            resolverVersion: resolverVersion(
+              audience.resolverVersion,
+              `${path}.audience.resolverVersion`,
+            ),
             observers: array(audience.observers, `${path}.audience.observers`, (item, p) => {
               const o = record(item, p);
               exactKeys(o, ["observerId", "reason", "detailLevel"], [], p);
               return Object.freeze({
-                observerId: string(o.observerId, `${p}.observerId`),
-                reason: string(o.reason, `${p}.reason`),
-                detailLevel: string(o.detailLevel, `${p}.detailLevel`),
+                observerId: boundedId(o.observerId, `${p}.observerId`),
+                reason: literal(o.reason, AUDIENCE_INCLUSION_REASONS, `${p}.reason`),
+                detailLevel: literal(o.detailLevel, SAY_AUDIENCE_DETAIL_LEVELS, `${p}.detailLevel`),
               });
             }),
           }),
         }),
   });
+}
+
+function resolverVersion(value: unknown, path: string): string {
+  const version = string(value, path);
+  if (version === "") throw new ContractDecodeError(path, "resolver version must not be empty");
+  return version;
 }
 
 // Matches the inspector requests' ID bound (migrations 0022, 0031).
