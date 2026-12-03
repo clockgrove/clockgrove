@@ -115,6 +115,19 @@ async function shiftAlarm(storage: DurableObjectState["storage"], shiftMs: numbe
   const at = await storage.getAlarm();
   if (at !== null) await storage.setAlarm(at - shiftMs);
 }
+/**
+ * An Agents SDK object woken through `idFromString` has no `ctx.id.name` and cannot read its
+ * schedules, so the clock advance addresses each actor by the name recorded here.
+ */
+async function registerActorName(
+  env: NativeEnvironment,
+  storage: DurableObjectState["storage"],
+  name: string,
+) {
+  if ((await storage.get<string>("native-actor-name")) === name) return;
+  await env.WORLD_DO.get(env.WORLD_DO.idFromName("native-dlq-observer")).registerActorName(name);
+  await storage.put("native-actor-name", name);
+}
 
 const interruptedCases = new Set<string>();
 let failCatchUpReconciliation: string | undefined;
@@ -325,6 +338,12 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   constructor(...args: ConstructorParameters<typeof ProductionActorAgentDO>) {
     super(...args);
     bootClock(args[1]);
+    const [state, environment] = args;
+    const name = state.id.name;
+    if (name !== undefined)
+      void state.blockConcurrencyWhile(() =>
+        registerActorName(environment as NativeEnvironment, state.storage, name),
+      );
     this.researchEnvironment = args[1] as NativeResearchEnvironment;
     const cost = (
       args[1] as RuntimeEnvironment & { NATIVE_WAKE_TRIAGE_FULL_TURN_COST_MICROUSD?: string }
@@ -678,6 +697,13 @@ export class WorldDO extends ProductionWorldDO {
   }
   async shiftTestClock(shiftMs: number) {
     await shiftAlarm(this.state.storage, shiftMs);
+  }
+  async registerActorName(name: string) {
+    const names = await this.actorNames();
+    if (!names.includes(name)) await this.state.storage.put("native-actor-names", [...names, name]);
+  }
+  async actorNames() {
+    return (await this.state.storage.get<string[]>("native-actor-names")) ?? [];
   }
   async recordQueueTransport(records: readonly unknown[]) {
     const previous = (await this.state.storage.get<unknown[]>("native-queue-transport")) ?? [];
@@ -1173,13 +1199,19 @@ export default {
         readonly objects: Readonly<Record<"WORLD_DO" | "SPACE_DO" | "ACTOR_AGENT_DO", string[]>>;
       };
       clockOffsetMs = offsetMs;
-      for (const binding of ["WORLD_DO", "SPACE_DO", "ACTOR_AGENT_DO"] as const) {
+      for (const binding of ["WORLD_DO", "SPACE_DO"] as const) {
         const namespace = env[binding] as unknown as {
           idFromString(id: string): unknown;
           get(id: unknown): { shiftTestClock(shiftMs: number): Promise<void> };
         };
         for (const id of objects[binding])
           await namespace.get(namespace.idFromString(id)).shiftTestClock(shiftMs);
+      }
+      const observer = env.WORLD_DO.get(env.WORLD_DO.idFromName("native-dlq-observer"));
+      const stored = new Set(objects.ACTOR_AGENT_DO);
+      for (const name of await observer.actorNames()) {
+        const id = env.ACTOR_AGENT_DO.idFromName(name);
+        if (stored.has(id.toString())) await env.ACTOR_AGENT_DO.get(id).shiftTestClock(shiftMs);
       }
       return Response.json({ offsetMs });
     }
