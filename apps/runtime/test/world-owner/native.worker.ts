@@ -53,6 +53,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { TurnResearchHost } from "../../src/actor-agent.js";
 import { ACTOR_ALIAS, actorModelConfiguration, actorResponder } from "../../src/actor-model.js";
+import { installRuntimeClock, offsetClock } from "../../src/clock.js";
 import {
   type ActivationArming,
   type ActivationArmingStep,
@@ -95,6 +96,38 @@ import {
 } from "../research-native-fixture.js";
 
 export * from "../../src/cloudflare-entry.js";
+
+/**
+ * The test's clock (issue 625): the runtime's clock runs `clockOffsetMs` ahead of workerd's. A
+ * restarted runtime takes the harness's offset from `NATIVE_CLOCK_OFFSET_MS` at its first entry; an
+ * advance (`/test/clock`) raises it and moves each object's armed platform alarm earlier by the same
+ * amount, so workerd delivers an alarm the test's clock has passed.
+ */
+let clockOffsetMs: number | undefined;
+installRuntimeClock(offsetClock(() => clockOffsetMs ?? 0));
+function bootClock(environment: unknown): void {
+  clockOffsetMs ??= Number(
+    (environment as { NATIVE_CLOCK_OFFSET_MS?: string }).NATIVE_CLOCK_OFFSET_MS ?? 0,
+  );
+}
+/** Moves a raw Durable Object alarm `shiftMs` earlier; workerd delivers one now due at once. */
+async function shiftAlarm(storage: DurableObjectState["storage"], shiftMs: number) {
+  const at = await storage.getAlarm();
+  if (at !== null) await storage.setAlarm(at - shiftMs);
+}
+/**
+ * An Agents SDK object woken through `idFromString` has no `ctx.id.name` and cannot read its
+ * schedules, so the clock advance addresses each actor by the name recorded here.
+ */
+async function registerActorName(
+  env: NativeEnvironment,
+  storage: DurableObjectState["storage"],
+  name: string,
+) {
+  if ((await storage.get<string>("native-actor-name")) === name) return;
+  await env.WORLD_DO.get(env.WORLD_DO.idFromName("native-dlq-observer")).registerActorName(name);
+  await storage.put("native-actor-name", name);
+}
 
 const interruptedCases = new Set<string>();
 let failCatchUpReconciliation: string | undefined;
@@ -237,6 +270,8 @@ interface NativeEnvironment extends RuntimeEnvironment {
   readonly NATIVE_PROVISIONING_FAULTS_DISABLED: boolean;
   /** One per `withNativeWorldOwner` call, kept across its restarts (`replace`). */
   readonly NATIVE_OWNER_SESSION: string;
+  /** The test clock's offset over workerd's time when this runtime started (issue 625). */
+  readonly NATIVE_CLOCK_OFFSET_MS?: string;
   readonly WORLD_REACTIONS_QUEUE: RuntimeEnvironment["WORLD_REACTIONS_QUEUE"] & {
     sendBatch(messages: readonly { readonly body: unknown }[]): Promise<void>;
   };
@@ -301,7 +336,15 @@ export class ActorAgentDO extends ProductionActorAgentDO {
   private readonly moderationScriptedTurns: boolean;
   private readonly triageTurnCost: number | undefined;
   constructor(...args: ConstructorParameters<typeof ProductionActorAgentDO>) {
+    // Before `super`: the production constructor reads the clock (`startedAt`, issue 625).
+    bootClock(args[1]);
     super(...args);
+    const [state, environment] = args;
+    const name = state.id.name;
+    if (name !== undefined)
+      void state.blockConcurrencyWhile(() =>
+        registerActorName(environment as NativeEnvironment, state.storage, name),
+      );
     this.researchEnvironment = args[1] as NativeResearchEnvironment;
     const cost = (
       args[1] as RuntimeEnvironment & { NATIVE_WAKE_TRIAGE_FULL_TURN_COST_MICROUSD?: string }
@@ -570,6 +613,30 @@ export class ActorAgentDO extends ProductionActorAgentDO {
       running: this.armings.started - this.armings.settled,
     };
   }
+  /**
+   * Moves each one-shot schedule `shiftMs` earlier through the SDK's own schedule calls, so its
+   * alarm delivers a schedule the test's clock has passed. An activation alarm's stored schedule id
+   * follows its replacement; its planned time is runtime time and stays.
+   */
+  async shiftTestClock(shiftMs: number) {
+    const storage = this.objectState.storage as DurableObjectState["storage"] & {
+      list<T>(options: { readonly prefix: string }): Promise<Map<string, T>>;
+    };
+    const planned = await storage.list<{ id: string; at: number } | null>({
+      prefix: "activation-alarm:",
+    });
+    for (const schedule of await this.listSchedules({ type: "scheduled" })) {
+      await this.cancelSchedule(schedule.id);
+      const moved = await this.schedule(
+        new Date(Math.max(Date.now(), schedule.time * 1000 - shiftMs)),
+        schedule.callback as keyof this,
+        schedule.payload,
+        { idempotent: true },
+      );
+      for (const [key, value] of planned)
+        if (value?.id === schedule.id) await storage.put(key, { ...value, id: moved.id });
+    }
+  }
   /** Each pending activation callback, as `<principal>@<planned time>`. */
   async activationAlarmsTest(): Promise<string[]> {
     return (await this.listSchedules({ type: "scheduled" }))
@@ -625,6 +692,21 @@ export class ActorAgentDO extends ProductionActorAgentDO {
 
 /** World inspection adds no production scheduling or mutation path. */
 export class WorldDO extends ProductionWorldDO {
+  constructor(...args: ConstructorParameters<typeof ProductionWorldDO>) {
+    // Before `super`: the production constructor reads the clock (`startedAt`, issue 625).
+    bootClock(args[1]);
+    super(...args);
+  }
+  async shiftTestClock(shiftMs: number) {
+    await shiftAlarm(this.state.storage, shiftMs);
+  }
+  async registerActorName(name: string) {
+    const names = await this.actorNames();
+    if (!names.includes(name)) await this.state.storage.put("native-actor-names", [...names, name]);
+  }
+  async actorNames() {
+    return (await this.state.storage.get<string[]>("native-actor-names")) ?? [];
+  }
   async recordQueueTransport(records: readonly unknown[]) {
     const previous = (await this.state.storage.get<unknown[]>("native-queue-transport")) ?? [];
     await this.state.storage.put("native-queue-transport", [...previous, ...records]);
@@ -824,6 +906,8 @@ export class SpaceDO extends ProductionSpaceDO {
     return result;
   }
   constructor(state: NativeSceneState, environment: RuntimeEnvironment) {
+    // Before `super`: the production constructor reads the clock (`startedAt`, issue 625).
+    bootClock(environment);
     super(state, environment);
     this.nativeSceneState = state;
     this.ownerSession = (environment as NativeEnvironment).NATIVE_OWNER_SESSION;
@@ -837,7 +921,10 @@ export class SpaceDO extends ProductionSpaceDO {
     });
   }
   protected override now(): bigint {
-    return this.control.wallTime === "" ? BigInt(Date.now()) : BigInt(this.control.wallTime);
+    return this.control.wallTime === "" ? super.now() : BigInt(this.control.wallTime);
+  }
+  async shiftTestClock(shiftMs: number) {
+    await shiftAlarm(this.state.storage, shiftMs);
   }
   protected override catchUpEnabled(): boolean {
     return this.control.workflowCatchUp === true;
@@ -950,6 +1037,7 @@ export function observedMessageId(body: unknown): unknown {
 /** Only the local test bundle exposes inspection and trusted work; public traffic uses production. */
 export default {
   async scheduled(controller: { readonly cron: string }, env: NativeEnvironment) {
+    bootClock(env);
     const binding = env.WORLD_CATCH_UP_WORKFLOW;
     scheduledCatchUpAttempts.length = 0;
     scheduledResult = undefined;
@@ -991,6 +1079,7 @@ export default {
     return scheduledResult;
   },
   async queue(batch: MessageBatch, env: NativeEnvironment) {
+    bootClock(env);
     if (
       batch.queue === "rw-production-external-effects" &&
       nativeResearch(env as NativeResearchEnvironment)
@@ -1104,7 +1193,32 @@ export default {
     }
   },
   async fetch(request: Request, env: NativeEnvironment): Promise<Response> {
+    bootClock(env);
     const pathname = new URL(request.url).pathname;
+    if (pathname === "/test/clock") {
+      const { offsetMs, shiftMs, objects } = (await request.json()) as {
+        readonly offsetMs: number;
+        readonly shiftMs: number;
+        readonly objects: Readonly<Record<"WORLD_DO" | "SPACE_DO" | "ACTOR_AGENT_DO", string[]>>;
+      };
+      clockOffsetMs = offsetMs;
+      if (shiftMs === 0) return Response.json({ offsetMs });
+      for (const binding of ["WORLD_DO", "SPACE_DO"] as const) {
+        const namespace = env[binding] as unknown as {
+          idFromString(id: string): unknown;
+          get(id: unknown): { shiftTestClock(shiftMs: number): Promise<void> };
+        };
+        for (const id of objects[binding])
+          await namespace.get(namespace.idFromString(id)).shiftTestClock(shiftMs);
+      }
+      const observer = env.WORLD_DO.get(env.WORLD_DO.idFromName("native-dlq-observer"));
+      const stored = new Set(objects.ACTOR_AGENT_DO);
+      for (const name of await observer.actorNames()) {
+        const id = env.ACTOR_AGENT_DO.idFromName(name);
+        if (stored.has(id.toString())) await env.ACTOR_AGENT_DO.get(id).shiftTestClock(shiftMs);
+      }
+      return Response.json({ offsetMs });
+    }
     if (isEffectRoute(pathname)) {
       const research = nativeResearch(env as NativeResearchEnvironment);
       const configuration = nativeResearchConfiguration(env as NativeResearchEnvironment);

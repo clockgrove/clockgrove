@@ -119,17 +119,17 @@ async function runtime(root, rootManifest) {
 }
 
 /** Every committed golden run's final state hash, as `{ run: "pack/scenario:run", finalStateHash }`. */
-async function goldenRuns(root, decode) {
+async function goldenRuns(root) {
   const found = [];
   for (const pack of await worldPackDirectories(root)) {
     const directory = path.join(root, "worlds", pack, "goldens");
     for (const name of (await readdir(directory).catch(() => [])).filter(
       (file) => file.endsWith(".json") && !file.endsWith(".actual.json"),
     ))
-      for (const run of decode(await readFile(path.join(directory, name))).runs)
+      for (const run of JSON.parse(await readFile(path.join(directory, name), "utf8")).runs)
         found.push({
           run: `${pack}/${name.slice(0, -".json".length)}:${run.name}`,
-          finalStateHash: String(run.finalStateHash),
+          finalStateHash: run.finalStateHash,
         });
   }
   return found;
@@ -177,8 +177,8 @@ const NATIVE_LINE =
  * golden run's final hash as PostgreSQL held it, compared here with the committed golden, and each
  * pack's 30-day accelerated soak against its pure run. The log is authenticated by its receipt.
  */
-async function scenarios(root, directory, longRun, decode) {
-  const goldens = await goldenRuns(root, decode);
+async function scenarios(root, directory, longRun) {
+  const goldens = await goldenRuns(root);
   const golden = new Map(goldens.map((entry) => [entry.run, entry.finalStateHash]));
   if (longRun.status === "missing") return { goldens, status: "missing", runs: [], soak: [] };
   // Terminal colour codes, if a runner adds them, are not part of a line.
@@ -495,8 +495,7 @@ function exitDecision(checklist) {
 }
 
 /**
- * `schema` is the schema identity of a database with the db/schema baseline applied, measured by the caller (qualify-wave3.mjs);
- * `decode` reads canonical golden bytes.
+ * `schema` is the schema identity of a database with the db/schema baseline applied, measured by the caller (qualify-wave3.mjs).
  */
 export async function buildWave3Manifest({
   root,
@@ -504,7 +503,6 @@ export async function buildWave3Manifest({
   loadCurveDirectory,
   execution,
   schema,
-  decode,
 }) {
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   const candidate = {
@@ -550,7 +548,6 @@ export async function buildWave3Manifest({
       root,
       qualificationDirectory,
       tests.find((item) => item.name === "test-long-run"),
-      decode,
     ),
     loadCurves: (({ receipt: _receipt, ...rest }) => rest)(load),
     cloudQualification: cloudQualification(hosted),
@@ -562,10 +559,10 @@ export async function buildWave3Manifest({
 }
 
 /**
- * Repository-owned validation: shape, candidate binding and dispositions recomputed from facts.
- * `decode` reads canonical golden bytes, so scenario parity is checked against the committed goldens.
+ * Repository-owned validation: shape, candidate binding and dispositions recomputed from facts;
+ * scenario parity is checked against the committed scenario references under `root`.
  */
-export async function validateWave3Manifest(manifest, root, decode) {
+export async function validateWave3Manifest(manifest, root) {
   assert.equal(manifest.kind, "clockgrove.wave3-evidence-manifest", "manifest kind");
   assert.equal(manifest.version, 2, "manifest version");
   assert.match(manifest.candidate.commit, /^[0-9a-f]{40}$/u, "candidate commit");
@@ -616,7 +613,7 @@ export async function validateWave3Manifest(manifest, root, decode) {
   const { goldens, runs, soak, status } = manifest.scenarios;
   assert.deepEqual(
     goldens,
-    await goldenRuns(root, decode),
+    await goldenRuns(root),
     "scenario goldens are not the committed goldens",
   );
   for (const entry of runs)

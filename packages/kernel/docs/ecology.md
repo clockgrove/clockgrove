@@ -133,8 +133,8 @@ causes are platform kinds; the fixture chooses quantities, cadence, catchment an
 quantities, ordinary command refusals, bounded continuation and journal replay. Reference scenario
 and long-run checks exercise the same native invariant on every accepted command. Scenario
 equivalences compare live small steps with aggregate advances, and replay reproduces final state.
-Physical fixture changes and exact generated golden bytes are reviewed through the simulator's
-[golden review workflow](../../simulator/docs/conformance.md#golden-review-workflow); a changed
+Physical fixture changes and changed scenario references are reviewed through the simulator's
+[reference review](../../simulator/docs/conformance.md#reviewing-a-changed-reference); a changed
 hash alone is not approval of changed physical assertions.
 
 **`material-ecology` equivalence.** Material events include environment transitions, exposure

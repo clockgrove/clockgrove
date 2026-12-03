@@ -118,6 +118,9 @@ describe("the shared scenario path over a temporary pack root", () => {
     const golden = (envelope.result as Rec).golden as Rec;
     expect(golden.status).toBe("mismatch");
     expect(golden.difference.fields).toEqual(["assertions", "bundleHash", "runs", "scenario"]);
+    expect(golden.difference.paths).toEqual(
+      expect.arrayContaining(["bundle.assertions", "bundle.runs[main].events"]),
+    );
     expect(await treeDigest(root)).toEqual(before);
   });
 

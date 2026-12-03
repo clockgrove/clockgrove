@@ -8,7 +8,7 @@ import { ports, run, runOk } from "./harness.js";
 type Rec = Record<string, any>;
 
 // The reference pack's keeper eats at the trash can, then decides hungry at 8766586047; the belief
-// that meal forms settles before that call (docs/485-belief-golden-review.md).
+// that meal forms settles before that call.
 const TRASH_CAN_BELIEF = "belief:f594a2a4903822776ec763a39403d99bb483bc10c83cf2fc4b5d25136cc01366";
 
 let source: unknown;

@@ -4,7 +4,8 @@
 // (tests/ci/vitest.browser.config.ts), a long run (*.long-run.test.*, exempt as a class) or a raised
 // limit is refused. The long-run and load-curve configs, which nightly Qualification runs, load the
 // module like the rest, so their other files are held to it; only the scripts' session and evaluation
-// configs (scripts/*.vitest.config.ts), which hold no test file of a CI run, do not.
+// configs (scripts/*.vitest.config.ts), which no CI test run uses (goldens-regenerate.vitest.config.ts
+// runs conformance.test.ts for `pnpm run goldens:regenerate` only), do not.
 // `pnpm check` runs this through scripts/check-boundaries.mjs.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";

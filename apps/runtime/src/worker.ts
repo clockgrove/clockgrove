@@ -135,6 +135,7 @@ import {
   activationRefusal,
 } from "./activation-routes.js";
 import type { CanonicalRuntimeStateSource } from "./canonical-state.js";
+import { nowDate } from "./clock.js";
 import { consoleRuntimeLogger } from "./cloudflare-logs.js";
 import {
   ActorMuteTargetNotFoundError,
@@ -1065,7 +1066,7 @@ export class RuntimeWorker {
         const prepareBuilt = this.bindings.worldCommands?.prepareBuilt;
         if (prepareBuilt === undefined) throw new WorldOwnerUnavailableError();
         const metadata = readMetadata(identified.correlationHeader);
-        const issuedAt = new Date().toISOString();
+        const issuedAt = nowDate().toISOString();
         const prepared = await prepareBuilt(
           decoded.scope,
           identified.principalId,
@@ -1119,7 +1120,7 @@ export class RuntimeWorker {
         const prepareBuilt = this.bindings.worldCommands?.prepareBuilt;
         if (prepareBuilt === undefined) throw new WorldOwnerUnavailableError();
         const metadata = readMetadata(identified.correlationHeader);
-        const issuedAt = new Date().toISOString();
+        const issuedAt = nowDate().toISOString();
         const prepare = (action: PurchaseRequest["action"]) =>
           prepareBuilt(
             decoded.scope,
@@ -1631,7 +1632,7 @@ export class RuntimeWorker {
           ? undefined
           : sayAudience(state, say.scope.spaceId, say.actorId, say.messageId);
       return jsonResponse(
-        scriptedSay(say, participant, new Date().toISOString(), envelope, audience),
+        scriptedSay(say, participant, nowDate().toISOString(), envelope, audience),
       );
     } catch (error) {
       if (error instanceof ConversationRefusedError)

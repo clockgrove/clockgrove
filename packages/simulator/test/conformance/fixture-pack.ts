@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
+import { referenceBytes, scenarioReference } from "../../cli/reference.js";
 import { runScenario } from "../../src/index.js";
 import type { Json } from "../fixtures/lamp-hall.js";
 import { advance, hall, ports, SECTION_EPOCH, scenario } from "../scenario/harness.js";
@@ -84,7 +85,10 @@ export async function writeFixturePack(
         : { ...document, steps: [advance("span", SECTION_EPOCH + 120000n, "live", 60000n)] };
     const result = await runScenario({ artifact, source, scenario: goldenDocument }, ports);
     if (!result.ok) throw new Error(`fixture scenario refused: ${JSON.stringify(result.error)}`);
-    await put(`goldens/${FIXTURE_SCENARIO}.json`, result.value.bytes);
+    await put(
+      `goldens/${FIXTURE_SCENARIO}.json`,
+      referenceBytes(scenarioReference(result.value.bytes)),
+    );
   }
   return directory;
 }

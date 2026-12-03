@@ -24,6 +24,7 @@ import {
   PostgreSqlJournal,
   PostgreSqlModerationShadow,
 } from "@clockgrove/persistence";
+import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
 
 export function moderationShadowPolicy(
@@ -95,6 +96,7 @@ export function moderationShadowDecider(
     },
     budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
     accounting: { record: () => undefined },
+    now,
   });
   return gatewayShadowDecider(gateway, {
     tenantId: fiber.scope.tenantId,

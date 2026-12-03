@@ -74,7 +74,7 @@ closed document:
 `artifact` holds `packId`, `version`, `contentHash`, `engineCompatibility`, `resourceManifestHash`,
 `assetManifestHash`, `migrationSetHash` and `buildToolVersion`. `source` holds the exact manifest bytes and
 resource bytes; `scenarios` and `goldens` hold the pack's `scenarios/*.json` and `goldens/*.json` bytes as
-committed, in name order. `bundleHash` is the SHA-256 of the canonical bytes of the document without that
+committed, in name order; each golden is the scenario's reference file of SHA-256 hashes, not its bundle. `bundleHash` is the SHA-256 of the canonical bytes of the document without that
 field. The file is read strictly: bytes that are not exactly the canonical encoding of the document, a
 different `kind`, or a document that is not closed are unreadable.
 
@@ -102,7 +102,7 @@ read byte-exact (`goldens/*.actual.json` review copies are ignored).
 | `artifact-integrity` | pack | the file's `bundleHash` matches its contents, the embedded source builds, and every `artifact` field equals the rebuilt reference (`BUNDLE_HASH_MISMATCH`, the SDK refusal, or `ARTIFACT_MISMATCH` at `artifact.<field>`) |
 | `seed-genesis` | pack | `seedGenesis` succeeds and `verifyGenesisBundle` verifies its bundle |
 | `scenario-assertions` | each scenario | `runScenario` succeeds and every recorded assertion passed (`ASSERTION_FAILED`) |
-| `golden-match` | each scenario | the scenario bundle bytes equal the embedded golden (`GOLDEN_MISMATCH`, `GOLDEN_MISSING`) |
+| `golden-match` | each scenario | the embedded reference is exactly the reference of the scenario bundle bytes (so their SHA-256 is the recorded one); a mismatch names the differing parts (`GOLDEN_MISMATCH`, `GOLDEN_MISSING`) |
 
 Checks run in the order `artifact-integrity`, `seed-genesis`, then `scenario-assertions` and `golden-match`
 per scenario in name order. When the embedded source cannot be rebuilt, every later check is `skipped`; a
@@ -170,9 +170,15 @@ exits 1 with `WORKERS_UNAVAILABLE` at `--runtime`.
   counts by type, and, for a scenario that declares perception, decision candidates, features, exclusions,
   draws and selection, and perception reasons, perceptions and client-interest hashes. Assertion results and
   equivalence declarations are in `assertions` and `bundle.equivalences`.
-- `golden.status` is `match`, `mismatch` or `missing`. For a `mismatch`, `golden.difference` is `{ fields,
-  paths }`: the sorted differing top-level bundle fields and at most 8 first differing paths (rooted at
-  `bundle`); otherwise it is `null`.
+- `golden.status` is `match`, `mismatch` or `missing`; the golden is the scenario's reference file, and it
+  matches when the committed file is exactly the reference of the bundle bytes, so their SHA-256 is the recorded one. For a `mismatch`, `golden.difference` is
+  `{ fields, paths }`: the sorted differing top-level bundle fields (`runs` when any run part differs) and the
+  differing parts rooted at `bundle`, such as `bundle.assertions` or `bundle.runs[main].events`; otherwise it
+  is `null`. A difference that names no single part is reported unprefixed in `paths`: `runs (<expected run
+  names> != <actual run names>)` when the runs differ in name or order, `<reference is not a reference file>`
+  (then `fields` holds the same value), `<canonical encoding>` when the bundle's SHA-256 differs although every
+  part matches, and `<reference file contents>` when only a copied value (`bundleHash`, a run's
+  `finalStateHash`, `parity`) or the file's layout differs; in the last two cases `fields` is empty.
 
 The result has no runtime field. The runtime is reported only in `observations.runtime`: `node/<version>` with
 the measured duration and peak memory for `node`; `Cloudflare-Workers (workerd)` with `peakMemoryBytes` null
@@ -186,7 +192,7 @@ pack build exits 1 with its code and path unchanged and a null `result`.
 
 ### `simulate diff <a> <b>`
 
-Compares two kernel `canonicalBytes` files read strictly, such as state bundles, pack artifacts, goldens or
+Compares two kernel `canonicalBytes` files read strictly, such as state bundles, pack artifacts or
 scenario bundles. `result` is `{ identical, fields, paths }`: the sorted differing top-level fields and at
 most 8 first differing paths, rooted at `document`. Identical files exit 0 with `{ identical: true, fields: [],
 paths: [] }`; files that differ exit 1. A missing or unreadable file, or one that is not strict canonical bytes,

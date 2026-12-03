@@ -6,10 +6,10 @@ import { checkScenarios } from "./scenarios.js";
 
 /**
  * Long-run suite (pnpm test:long-run) for every committed pack outside the small fixture packs.
- * Every scenario is replayed in Node against its golden, one test per scenario; per PR the
+ * Every scenario is replayed in Node against its reference, one test per scenario; per PR the
  * conformance suite replays only its fixed set (`PR_SCENARIOS`). workerd replays only the fixed
- * `WORKERD_SCENARIOS` set, which covers every scenario step kind, against the goldens Node wrote at
- * `pnpm run goldens:regenerate`; equal bytes there are Node/workerd parity for that set.
+ * `WORKERD_SCENARIOS` set, which covers every scenario step kind, against the references Node wrote at
+ * `pnpm run goldens:regenerate`; an equal whole-output SHA-256 there is Node/workerd parity for that set.
  */
 const directories = discoverPackDirectories().filter(
   (directory) => !SMALL_PACKS.includes(basename(directory)),

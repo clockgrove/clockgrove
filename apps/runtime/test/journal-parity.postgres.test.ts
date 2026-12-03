@@ -1,4 +1,5 @@
-import { readdir } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   decodeReplayBundle,
@@ -8,7 +9,14 @@ import {
   replayBundleSections,
 } from "@clockgrove/application";
 import { decodePrivacyCeiling } from "@clockgrove/contracts";
-import { describe, expect, it } from "vitest";
+import { canonicalBytes } from "@clockgrove/kernel";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  outputsDirectory,
+  packOutputsDirectory,
+  referenceBytes,
+  scenarioReference,
+} from "../../../packages/simulator/cli/reference.js";
 import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
 import {
   withDisposableDatabase,
@@ -19,6 +27,8 @@ import {
   admin,
   bundleCheck,
   failedChecks,
+  journalOutputs,
+  mismatchReview,
   ParityCluster,
   type RunParity,
 } from "./journal-parity.js";
@@ -78,6 +88,35 @@ function flipHex(text: string): string {
   return `${text.slice(0, at)}${text[at] === "0" ? "1" : "0"}${text.slice(at + 1)}`.trim();
 }
 
+// What a journal parity failure of a committed scenario gives a reviewer: the failing Journal run's
+// full output kept in the scenario's outputs directory, and the parts that differ from the reference.
+const output = (events: readonly unknown[]): Uint8Array =>
+  canonicalBytes({
+    bundleHash: "bundle",
+    pack: { id: "pack" },
+    artifact: { id: "artifact" },
+    runs: [{ name: "main", finalStateHash: "final", events, commands: [] }],
+  });
+
+const made: string[] = [];
+afterEach(async () => {
+  for (const pack of made.splice(0)) {
+    await rm(packOutputsDirectory(pack), { recursive: true, force: true });
+    await rm(pack, { recursive: true, force: true });
+  }
+});
+
+async function pack(reference: Uint8Array): Promise<string> {
+  const directory = await mkdtemp(path.join(tmpdir(), "journal-parity-outputs-"));
+  made.push(directory);
+  await mkdir(path.join(directory, "goldens"));
+  await writeFile(
+    path.join(directory, "goldens", "scene.json"),
+    referenceBytes(scenarioReference(reference)),
+  );
+  return directory;
+}
+
 describe("Wave 1 scenarios through the Journal match the pure simulator", () => {
   it("matches the golden for every run, and reports a corrupted projection byte, a dropped schedule row, a tampered birth, a corrupt or disagreeing snapshot, a truncated suffix or a tampered bundle", async () => {
     await withDisposableDatabase(async (fixture: DatabaseFixture) => {
@@ -89,7 +128,7 @@ describe("Wave 1 scenarios through the Journal match the pure simulator", () => 
         if (scenario === "neutral-conformance") conformance = databases;
         results.push(...runs);
       }
-      expect(failedChecks(results)).toEqual([]);
+      expect(failedChecks(results), mismatchReview(results)).toEqual([]);
       expect(results.map((run) => `${run.scenario}:${run.run}`)).toEqual([
         "neutral-conformance:main",
         "rule-chain:main",
@@ -229,5 +268,38 @@ describe("Wave 1 scenarios through the Journal match the pure simulator", () => 
     }
     const listed = SCENARIOS.map(([pack, scenario]) => `${pack}/${scenario}`);
     expect([...listed, ...Object.keys(SCENARIO_EXCLUSIONS)].sort()).toEqual(committed.sort());
+  });
+
+  it("keeps the diverging Journal output and names the scenario, run, differing part and outputs directory", async () => {
+    const directory = await pack(output([{ kind: "expected" }]));
+    const diverged = output([{ kind: "journal" }]);
+    const outputs = await journalOutputs(directory, "scene", diverged);
+    expect(outputs).toContain("runs[main].events");
+    expect(outputs).toContain(outputsDirectory(directory, "scene"));
+    const kept = /actual (\S+\.json)/u.exec(outputs)?.[1];
+    expect(kept).toBeDefined();
+    expect(new Uint8Array(await readFile(kept!))).toEqual(diverged);
+
+    const run = {
+      pack: "fixture",
+      scenario: "scene",
+      run: "main",
+      reference: "golden",
+      checks: [{ id: "step", passed: false, detail: "call 3" }],
+      passed: false,
+      outputs,
+    } as unknown as RunParity;
+    expect(mismatchReview([run])).toBe(
+      `journal parity fixture/scene:main against the golden: step (call 3); ${outputs}`,
+    );
+  });
+
+  it("keeps a matching Journal output and says the difference is in the database", async () => {
+    const same = output([{ kind: "expected" }]);
+    const directory = await pack(same);
+    const outputs = await journalOutputs(directory, "scene", same);
+    expect(outputs).toContain("matches the reference");
+    const kept = /: (\S+\.json)$/u.exec(outputs)?.[1];
+    expect(new Uint8Array(await readFile(kept!))).toEqual(same);
   });
 });

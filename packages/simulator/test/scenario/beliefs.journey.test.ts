@@ -1,13 +1,14 @@
 import { join } from "node:path";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { referenceMismatch } from "../../cli/reference.js";
 import { createSimulatorPackPorts, runScenario } from "../../src/index.js";
 import { type LoadedPack, loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
 import { ports } from "./harness.js";
 
 type Rec = Record<string, any>;
 
-// Literal IDs of the learned-snack-dish golden (worlds/fixture/reference/goldens/learned-snack-dish.json).
+// Literal IDs of the learned-snack-dish output (its reference: worlds/fixture/reference/goldens/learned-snack-dish.json).
 // The episodes cite the partition revision, which the rule tally's commands advance (issue 525).
 const DISH_BELIEF = "belief:48c68890c9bc72810c331fce4e0547713f0c0e49fbbb19fd2012c7d02afc7dc0";
 const REVISION_1 =
@@ -76,9 +77,12 @@ describe("experience forms a revisable belief that changes a later choice", () =
     const first = await run("learned-snack-dish");
     const second = await run("learned-snack-dish");
     if (!first.ok || !second.ok) throw new Error("learned-snack-dish refused");
-    const golden = pack.goldens.find((entry) => entry.name === "learned-snack-dish")?.bytes;
-    expect(Buffer.from(first.value.bytes).equals(Buffer.from(golden ?? []))).toBe(true);
-    expect(Buffer.from(second.value.bytes).equals(Buffer.from(golden ?? []))).toBe(true);
+    const reference = pack.goldens.find((entry) => entry.name === "learned-snack-dish")?.bytes;
+    if (reference === undefined) throw new Error("the learned-snack-dish reference is missing");
+    for (const output of [first.value.bytes, second.value.bytes])
+      expect(
+        await referenceMismatch(pack.directory, "learned-snack-dish", reference, output),
+      ).toBeNull();
 
     const bundle = first.value.bundle as Rec;
     expect(bundle.assertions.filter((entry: Rec) => !entry.passed)).toEqual([]);

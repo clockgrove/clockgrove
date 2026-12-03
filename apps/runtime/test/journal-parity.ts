@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -12,7 +11,6 @@ import {
   exportReplayBundle,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
-  plainValue,
   type RuntimeAuthorizationContext,
   SnapshotIncompatibleError,
   SnapshotIntegrityError,
@@ -24,7 +22,6 @@ import {
 } from "@clockgrove/application";
 import type { CommandEnvelope } from "@clockgrove/contracts";
 import {
-  canonicalBytes,
   executeWorldKernel,
   restoreNamedRandomState,
   sha256Hex,
@@ -46,9 +43,19 @@ import {
 } from "@clockgrove/persistence";
 import { runScenario, type ScenarioKernelDriver } from "@clockgrove/simulator";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
-
+import {
+  compareWithReference,
+  describeMismatch,
+  KernelEventStream,
+  keepOutput,
+  outputsDirectory,
+  parseReference,
+  type ReferenceStep,
+  referenceSteps,
+  stepIdentity,
+  valueHash,
+} from "../../../packages/simulator/cli/reference.js";
 import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
-import { decodeCanonicalBytes } from "../../../packages/simulator/src/canonical-decode.js";
 import {
   applyMigrations,
   psql,
@@ -104,6 +111,11 @@ export interface RunParity {
   readonly finalStateHash: string;
   /** Journal time around each kernel call (the call's wall time less its kernel time), in ms. */
   readonly journalLatencyMs: LatencySummary;
+  /**
+   * For a failed run of a committed scenario: the outputs directory with the Journal run's full output
+   * kept in it, and the parts of that output that differ from the reference.
+   */
+  readonly outputs?: string;
   /** The diagnostic replay of the run's database: kernel events folded and its wall time. */
   readonly replay: { readonly events: number; readonly ms: number };
 }
@@ -131,43 +143,19 @@ function summarize(samples: readonly number[]): LatencySummary {
   };
 }
 
-/** What one pure run ended with: the comparison side of every check. */
+/**
+ * What a run is compared with: the committed reference's `parity` hashes of a committed scenario, or
+ * the same hashes of a pure run.
+ */
 export interface Reference {
   readonly finalStateHash: string;
-  readonly randomAfter: unknown;
-  readonly remaining: unknown;
-  readonly events: EventStream;
-  readonly commands: readonly Rec[];
-}
-
-/** An order-sensitive hash of kernel events, each without its `authorityDecisionId`. */
-class EventStream {
-  private readonly hash = createHash("sha256");
-  private digested: string | undefined;
-  count = 0;
-
-  add(event: unknown): void {
-    if (this.digested !== undefined) throw new Error("the event stream is already digested");
-    const bytes = canonicalBytes(withoutDecision(event));
-    this.hash.update(`${bytes.length}:`);
-    this.hash.update(bytes);
-    this.count += 1;
-  }
-
-  digest(): string {
-    this.digested ??= `${this.count}:${this.hash.digest("hex")}`;
-    return this.digested;
-  }
-}
-
-/**
- * A kernel event as both sides compare it: the journal seals each event with the command's own
- * authority decision, the simulator with a fixed one, so `attribution.authorityDecisionId` is set aside.
- */
-function withoutDecision(event: unknown): unknown {
-  const plain = plainValue(event) as Rec;
-  const { authorityDecisionId: _decision, ...attribution } = plain.attribution as Rec;
-  return { ...plain, attribution };
+  /** `valueHash` of `randomState.after` and of `schedule.remaining`. */
+  readonly randomState: string;
+  readonly schedules: string;
+  /** The `KernelEventStream` digest of the run's kernel events, and their count. */
+  readonly events: string;
+  readonly eventCount: number;
+  readonly steps: readonly ReferenceStep[];
 }
 
 /** The random-state record a scenario run reports (`randomState.after`), from a serialized state. */
@@ -186,9 +174,6 @@ function describeRandom(serialized: string): unknown {
       };
     });
 }
-
-const same = (left: unknown, right: unknown): boolean =>
-  sha256Hex(canonicalBytes(plainValue(left))) === sha256Hex(canonicalBytes(plainValue(right)));
 
 const check = (id: string, passed: boolean, detail?: string): ParityCheck =>
   passed || detail === undefined ? { id, passed } : { id, passed, detail };
@@ -302,55 +287,75 @@ export async function scenarioDocument(
 }
 
 /** One run's reference from its recorded bundle run and its kernel event stream. */
-const referenceOf = (run: Rec, events: EventStream): Reference => ({
+const referenceOf = (run: Rec, events: KernelEventStream): Reference => ({
   finalStateHash: String(run.finalStateHash),
-  randomAfter: run.randomState.after,
-  remaining: run.schedule.remaining,
-  events,
-  commands: run.commands,
+  randomState: valueHash(run.randomState.after),
+  schedules: valueHash(run.schedule.remaining),
+  events: events.digest(),
+  eventCount: events.count,
+  steps: referenceSteps(run.commands),
 });
 
-/** The pure reference of every run, from the committed golden (full recording). */
+/**
+ * The reference of every run of a committed scenario, read from its committed reference
+ * (`goldens/<scenario>.json`, a file of hashes) with no kernel run.
+ */
 export async function goldenReference(
   pack: string,
   scenario: string,
 ): Promise<Map<string, Reference>> {
-  const decoded = decodeCanonicalBytes(
-    new Uint8Array(await readFile(join(REPO_ROOT, "worlds", pack, "goldens", `${scenario}.json`))),
-  );
-  if (!decoded.ok) throw new Error(`the ${scenario} golden is not canonical bytes`);
+  const path = join(REPO_ROOT, "worlds", pack, "goldens", `${scenario}.json`);
+  const reference = parseReference(new Uint8Array(await readFile(path)));
+  if (reference === null) throw new Error(`${path} is not a scenario reference`);
   const references = new Map<string, Reference>();
-  for (const run of (decoded.value as Rec).runs as Rec[]) {
-    if (!Array.isArray(run.events))
-      throw new Error(`the ${scenario} golden is not a full recording`);
-    const events = new EventStream();
-    // `call`, `reducer` and a rule command's `ruleFiringId` annotate the record, not the kernel event.
-    // The runner hands this driver a firing's ID (`call`'s context); the Journal's event drafts take it
-    // when the native owner stores firings (the next Objective), and this comparison then keeps it.
-    for (const {
-      call: _call,
-      reducer: _reducer,
-      ruleFiringId: _firing,
-      ...event
-    } of run.events as Rec[])
-      events.add(event);
-    references.set(String(run.name), referenceOf(run, events));
+  for (const run of reference.runs) {
+    const parity = run.parity;
+    if (parity === undefined) throw new Error(`${path} has no parity hashes for run ${run.name}`);
+    references.set(run.name, {
+      finalStateHash: run.finalStateHash,
+      randomState: parity.randomState,
+      schedules: parity.schedules,
+      events: parity.events,
+      eventCount: Number(parity.events.slice(0, parity.events.indexOf(":"))),
+      steps: parity.steps,
+    });
   }
   return references;
 }
 
-/** The pure reference of every run, from a pure run of the scenario whose kernel events are hashed. */
+/**
+ * Keeps the Journal run's full output of a committed scenario in its outputs directory and says where
+ * it is, beside the expected output when this machine kept it, and which parts of it differ from the
+ * reference. Called only when a run failed, so a passing run writes nothing.
+ */
+export async function journalOutputs(
+  packDirectory: string,
+  scenario: string,
+  output: Uint8Array,
+): Promise<string> {
+  const referenceFile = new Uint8Array(
+    await readFile(join(packDirectory, "goldens", `${scenario}.json`)),
+  );
+  const referenceHash = parseReference(referenceFile)?.sha256 ?? null;
+  const actual = await keepOutput(packDirectory, scenario, output, referenceHash);
+  const comparison = compareWithReference(referenceFile, output);
+  if (!comparison.match)
+    return `Journal output ${await describeMismatch(packDirectory, scenario, referenceHash, comparison, actual)}`;
+  return `the Journal run's output matches the reference, so the difference is in what the database holds; Journal output kept in ${outputsDirectory(packDirectory, scenario)}: ${actual}`;
+}
+
+/** The reference of every run, from a pure run of the scenario whose kernel events are hashed. */
 async function pureReference(
   world: ParityWorld,
   document: unknown,
 ): Promise<Map<string, Reference>> {
-  const streams = new Map<string, EventStream>();
+  const streams = new Map<string, KernelEventStream>();
   const ran = await runScenario(
     { artifact: world.world.artifact, source: world.world.source, scenario: document },
     {
       sha256,
       driver: (run) => {
-        const events = new EventStream();
+        const events = new KernelEventStream();
         streams.set(run, events);
         return {
           call: async (input) => {
@@ -384,6 +389,8 @@ export function admin(
  */
 export class ParityCluster {
   private readonly worlds = new Map<string, ParityWorld>();
+  // One read of each committed scenario's reference, however many times the cluster checks it.
+  private readonly references = new Map<string, Promise<Map<string, Reference>>>();
   private databases = 0;
 
   private constructor(
@@ -439,7 +446,7 @@ export class ParityCluster {
 
   /**
    * Runs every plan of a committed scenario (`worlds/<pack>/scenarios` or `long-runs`) through the
-   * Journal and checks each against the golden, or against the pure run when the scenario has none.
+   * Journal and checks each against the pure run, which for a committed scenario must match its reference.
    */
   async scenario(
     pack: string,
@@ -451,12 +458,12 @@ export class ParityCluster {
     const { document, runs } = await scenarioDocument(
       join(REPO_ROOT, "worlds", pack, directory, `${scenario}.json`),
     );
-    // Clone first: the cluster's deadline bounds its psql calls, and a long pure run comes next.
+    // Clone first: the cluster's deadline bounds its psql calls, and a long-run's pure run comes next.
     const databases = new Map<string, string>();
     for (const run of runs) databases.set(run, await this.clone(world.template));
     const references =
       directory === "scenarios"
-        ? await goldenReference(pack, scenario)
+        ? await this.goldenReference(pack, scenario)
         : await pureReference(world, document);
     const drivers = new Map<string, JournalDriver>();
     let ran: Awaited<ReturnType<typeof runScenario>>;
@@ -493,7 +500,7 @@ export class ParityCluster {
         throw new Error(`run ${run} has no reference`);
       const projection = await this.projectionChecks(world, databases.get(run)!, reference);
       const checks = [
-        ...stepChecks(reference.commands, journal.commands as Rec[]),
+        ...stepChecks(reference.steps, journal.commands as Rec[]),
         ...projection.checks,
       ];
       results.push({
@@ -504,7 +511,7 @@ export class ParityCluster {
         checks,
         passed: checks.every((entry) => entry.passed),
         kernelCalls: drivers.get(run)!.calls,
-        events: reference.events.count,
+        events: reference.eventCount,
         snapshots: drivers.get(run)!.snapshots,
         suffixEvents: projection.suffixEvents,
         kernelMs: Math.round(drivers.get(run)!.kernelMs),
@@ -514,7 +521,30 @@ export class ParityCluster {
         replay: projection.replay,
       });
     }
+    if (directory === "scenarios" && results.some((result) => !result.passed)) {
+      const outputs = await journalOutputs(
+        join(REPO_ROOT, "worlds", pack),
+        scenario,
+        ran.value.bytes,
+      );
+      return {
+        runs: results.map((result) => (result.passed ? result : { ...result, outputs })),
+        databases,
+      };
+    }
     return { runs: results, databases };
+  }
+
+  /** The reference of a committed scenario, read once per cluster. */
+  private goldenReference(pack: string, scenario: string): Promise<Map<string, Reference>> {
+    const key = `${pack}/${scenario}`;
+    let found = this.references.get(key);
+    if (found === undefined) {
+      found = goldenReference(pack, scenario);
+      found.catch(() => this.references.delete(key));
+      this.references.set(key, found);
+    }
+    return found;
   }
 
   /**
@@ -528,7 +558,7 @@ export class ParityCluster {
     database: string,
     details = false,
   ): Promise<string[]> {
-    const reference = (await goldenReference(pack, scenario)).get(run);
+    const reference = (await this.goldenReference(pack, scenario)).get(run);
     if (reference === undefined) throw new Error(`the ${scenario} golden has no run ${run}`);
     const { checks } = await this.projectionChecks(await this.world(pack), database, reference);
     return checks
@@ -575,7 +605,7 @@ export class ParityCluster {
           checks.push(
             check(
               "random-state",
-              same(describeRandom(decoded.randomState), reference.randomAfter),
+              valueHash(describeRandom(decoded.randomState)) === reference.randomState,
               "random state differs",
             ),
           );
@@ -586,13 +616,17 @@ export class ParityCluster {
             payload: item.payload,
           }));
           checks.push(
-            check("schedules", same(remaining, reference.remaining), "remaining schedules differ"),
+            check(
+              "schedules",
+              valueHash(remaining) === reference.schedules,
+              "remaining schedules differ",
+            ),
           );
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
           checks.push(check("projection", false, reason));
         }
-        const events = new EventStream();
+        const events = new KernelEventStream();
         const reader = new JournalRangeReader(
           new PostgreSqlJournalRangeSource(client, world.authorization),
           JOURNAL_EVENT_REGISTRY,
@@ -616,8 +650,8 @@ export class ParityCluster {
         checks.push(
           check(
             "event-stream",
-            events.digest() === reference.events.digest(),
-            `${events.digest()} != ${reference.events.digest()}`,
+            events.digest() === reference.events,
+            `${events.digest()} != ${reference.events}`,
           ),
         );
         // The product replay, diagnostic: full from the stored birth, the latest snapshot plus its suffix,
@@ -733,28 +767,24 @@ const partitionScope = (world: ProvisionedPartition): WorldPartitionScope => ({
 });
 
 /**
- * Step parity: every step outcome of the journal run equals the pure one, except a retry, which the
+ * Step parity: every step outcome of the journal run equals the reference's, except a retry, which the
  * pure kernel refuses as a revision conflict and the Journal answers from the stored receipt.
  */
-function stepChecks(pure: readonly Rec[], journal: readonly Rec[]): ParityCheck[] {
-  const view = (record: Rec) => ({
-    step: record.step,
-    role: record.role,
-    chunk: record.chunk,
-    commandId: record.commandId,
-  });
+function stepChecks(reference: readonly ReferenceStep[], journal: readonly Rec[]): ParityCheck[] {
   const differences: string[] = [];
-  if (pure.length !== journal.length) differences.push(`${journal.length} steps != ${pure.length}`);
-  for (const [index, expected] of pure.entries()) {
+  if (reference.length !== journal.length)
+    differences.push(`${journal.length} steps != ${reference.length}`);
+  for (const [index, expected] of reference.entries()) {
     const actual = journal[index];
     if (actual === undefined) break;
-    if (!same(view(actual), view(expected))) differences.push(`step ${index} identity differs`);
-    else if (expected.role === "retry") {
-      if (actual.outcome.status !== "stored" || expected.outcome.code !== "revision-conflict") {
-        differences.push(`retry ${String(expected.step)} was ${String(actual.outcome.status)}`);
+    if (valueHash(stepIdentity(actual)) !== expected.identity)
+      differences.push(`step ${index} identity differs`);
+    else if (expected.retryConflict !== undefined) {
+      if (actual.outcome.status !== "stored" || !expected.retryConflict) {
+        differences.push(`retry ${String(actual.step)} was ${String(actual.outcome.status)}`);
       }
-    } else if (!same(actual.outcome, expected.outcome)) {
-      differences.push(`step ${String(expected.step)} outcome differs`);
+    } else if (valueHash(actual.outcome) !== expected.outcome) {
+      differences.push(`step ${String(actual.step)} outcome differs`);
     }
   }
   return [check("steps", differences.length === 0, differences.join("; "))];
@@ -800,6 +830,25 @@ async function readProjection(
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
   }
+}
+
+/**
+ * What a reviewer reads when runs fail: each failed check with its detail and, for a committed
+ * scenario, the outputs directory where the failing Journal run's full output is kept beside the
+ * expected one (when this machine kept it; `pnpm run goldens:regenerate` on the starting commit keeps
+ * it), with the parts of the output that differ from the reference.
+ */
+export function mismatchReview(runs: readonly RunParity[]): string {
+  return runs
+    .filter((run) => !run.passed)
+    .map((run) => {
+      const failed = run.checks
+        .filter((entry) => !entry.passed)
+        .map((entry) => `${entry.id}${entry.detail === undefined ? "" : ` (${entry.detail})`}`);
+      const outputs = run.outputs === undefined ? "" : `; ${run.outputs}`;
+      return `journal parity ${run.pack}/${run.scenario}:${run.run} against the ${run.reference}: ${failed.join(", ")}${outputs}`;
+    })
+    .join("\n");
 }
 
 /** The failed check IDs of a parity result, for reports and negative controls. */

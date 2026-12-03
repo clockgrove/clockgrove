@@ -73,6 +73,7 @@ import {
   worldMode,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { now } from "./clock.js";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
 import { StoredRejectionError } from "./owners.js";
 import {
@@ -416,7 +417,7 @@ export class PostgreSqlCommandOwner {
         command,
         ...(input.clockCommand === undefined
           ? {}
-          : { clockCommand: input.clockCommand, trustedWallTime: () => BigInt(Date.now()) }),
+          : { clockCommand: input.clockCommand, trustedWallTime: () => BigInt(now()) }),
         commandBytes: worldCommandBytes(input, principalId),
         route: {
           partitionId: canonical.partitionId,
@@ -451,7 +452,7 @@ export class PostgreSqlCommandOwner {
   async submit(
     input: WorldCommandInput,
     context: TrustedExecutionContext,
-    trustedWallTime = () => BigInt(Date.now()),
+    trustedWallTime = () => BigInt(now()),
     ownerGeneration?: bigint,
   ): Promise<WorldCommandResult> {
     if (input.clockCommand !== undefined || isClockCommand(input.command.type))
@@ -776,11 +777,7 @@ export class PostgreSqlCommandOwner {
   }
 
   /** Recoverable alarm mapping; deadlines and admitted horizon are canonical database facts. */
-  async clockAlarmPlan(
-    scope: RuntimeScope,
-    wallTime = BigInt(Date.now()),
-    ownerGeneration?: bigint,
-  ) {
+  async clockAlarmPlan(scope: RuntimeScope, wallTime = BigInt(now()), ownerGeneration?: bigint) {
     const owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
     const { policy, horizon, nextDueAt } = owner;
@@ -796,7 +793,7 @@ export class PostgreSqlCommandOwner {
     const speed = BigInt(policy.simulationMillisecondsPerWallMillisecond);
     const delay = immediate ? 0n : (deficit + speed - 1n) / speed;
     // Date's maximum timestamp is also within the integer-safe range used by native alarms.
-    const deadline = BigInt(Date.now()) + delay;
+    const deadline = BigInt(now()) + delay;
     return {
       policyVersion: policy.version,
       nextAlarmAt: Number(deadline < 8_640_000_000_000_000n ? deadline : 8_640_000_000_000_000n),
@@ -804,7 +801,7 @@ export class PostgreSqlCommandOwner {
   }
 
   /** One trusted command attempt; an activation admits once, independently of physical targets. */
-  async advanceClock(scope: RuntimeScope, wallTime = BigInt(Date.now()), activation?: Activation) {
+  async advanceClock(scope: RuntimeScope, wallTime = BigInt(now()), activation?: Activation) {
     let owner: ClockOwnerState | undefined;
     try {
       owner = await this.activate(scope, wallTime, activation);

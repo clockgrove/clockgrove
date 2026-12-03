@@ -23,7 +23,7 @@ import {
   withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
-import { admin, failedChecks, ParityCluster } from "./journal-parity.js";
+import { admin, failedChecks, mismatchReview, ParityCluster } from "./journal-parity.js";
 import { connect, type DatabaseFixture } from "./world-fixture.js";
 
 // Issue 543: the fixture's journals, replayed through the real world-command path, project the world
@@ -105,7 +105,7 @@ describe("world facts project into an attributed, bounded graph", () => {
       const databases = new Map<string, string>();
       for (const scenario of SCENARIOS) {
         const ran = await cluster.scenario(PACK, scenario);
-        expect(failedChecks(ran.runs)).toEqual([]);
+        expect(failedChecks(ran.runs), mismatchReview(ran.runs)).toEqual([]);
         const database = ran.databases.get("main")!;
         databases.set(scenario, database);
         pinned[scenario] = JSON.parse(await admin(fixture, `SELECT ${PINNED}`, database));

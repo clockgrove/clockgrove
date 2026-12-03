@@ -4,6 +4,7 @@ import {
   recordMetric,
 } from "@clockgrove/application";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
+import { now } from "./clock.js";
 import type { OwnerMailboxEntry } from "./mailbox.js";
 import type { RuntimeScope } from "./types.js";
 
@@ -86,7 +87,7 @@ export class OwnerActivation implements RuntimeMetrics {
     recordMetric(this.sink, {
       ...point,
       name: "mailbox_service_ms",
-      value: Date.now() - startedAt,
+      value: now() - startedAt,
     });
     recordMetric(this.sink, {
       ...point,

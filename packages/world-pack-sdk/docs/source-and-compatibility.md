@@ -37,8 +37,8 @@ malformed `$bigint` text are `MALFORMED_RESOURCE`. Use `encodeResource` / `decod
   decided by the maintainer on 2026-10-27 in issue 802). The major version, and with it the `@1` pin, stays. The
   version is part of the seed projection and of every identity a world derives from it, so the same
   change re-records `expectedSeedProjectionHash`, updates the `pack.version` of the pack's scenario
-  and long-run documents, and regenerates its goldens through the golden review workflow
-  ([pack conformance](../../simulator/docs/conformance.md#golden-review-workflow)).
+  and long-run documents, and regenerates its scenario references through the reference review
+  ([pack conformance](../../simulator/docs/conformance.md#reviewing-a-changed-reference)).
 - A dependency is resolved from the supplied artifacts: none for the id is `MISSING_DEPENDENCY`,
   none in range is `INCOMPATIBLE_DEPENDENCY`, several in range is `AMBIGUOUS_DEPENDENCY`, and a
   pack naming itself is `DEPENDENCY_CYCLE`. The chosen version and content hash are pinned.
