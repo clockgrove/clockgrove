@@ -9,8 +9,6 @@ import {
   type SceneSurfaceHost,
   type SceneSurfaces,
   type SceneSurfaceZone,
-  type SurfaceDecalRefusal,
-  surfaceDecalRefusal,
 } from "@clockgrove/contracts";
 import {
   presentationSchema,
@@ -172,31 +170,6 @@ export function sceneAudio(
   return { ...(audio.soundtrack === undefined ? {} : { soundtrack: audio.soundtrack }), cues };
 }
 
-/**
- * A presentation whose decal budget cannot hold every mark the installed pack's zones keep (issue
- * 267): the scene is refused with the stable code rather than projecting marks a renderer would
- * have to drop.
- */
-export class SurfaceDecalBudgetRefusedError extends Error {
-  readonly code = "SURFACE_DECAL_BUDGET_EXCEEDED";
-  constructor(readonly refusal: SurfaceDecalRefusal) {
-    super(
-      `${refusal.code}: surfaces.decals.${refusal.tier} holds ${refusal.budget} of ${refusal.required} marks`,
-    );
-    this.name = "SurfaceDecalBudgetRefusedError";
-  }
-}
-
-/** Whether the installed pack's presentation binds surfaces, so a reader loads the policy for them. */
-export function presentsSurfaces(
-  pack: { readonly packId?: string },
-  inputs: readonly ScenePresentationInput[] = [],
-): boolean {
-  return inputs.some(
-    (item) => item.presentation.pack.id === pack.packId && item.presentation.surfaces,
-  );
-}
-
 /** A region's two-axis bounds in its frame, as decimal strings. */
 function regionBounds(shape: RegionShape): { min: string[]; max: string[] } {
   const points: readonly (readonly bigint[])[] =
@@ -216,14 +189,13 @@ function regionBounds(shape: RegionShape): { min: string[]; max: string[] } {
 }
 
 /**
- * The installed pack's surfaces as the projected scene shows them (issue 267): each labelled zone
+ * The world's surfaces as facts the projected scene carries (issues 267, 648): each declared zone
  * whose host is in the scene, its channels settled at the scene's time under the rain the world
- * holds, the treatments of its current bands, its recent marks and the text path's sentence. A
- * pure function of state, policy and presentation, so a replayed state draws the same; undefined
- * when the presentation binds no surface or the world has none.
+ * holds with the bands they are in, its mark capacity and its recent marks. How they look is the
+ * client's to derive. A pure function of state and policy, so a replayed state projects the same;
+ * undefined when the policy declares no surfaces or the world has none.
  */
 export function sceneSurfaces(
-  pack: { readonly packId?: string },
   policy: WorldBehaviorPolicy | undefined,
   state: Pick<
     WorldState,
@@ -231,36 +203,18 @@ export function sceneSurfaces(
   >,
   frames: readonly LivingSpatialFrame[],
   projected: ReadonlySet<ObjectId>,
-  labelOf: (objectId: ObjectId) => string,
-  inputs: readonly ScenePresentationInput[] = [],
 ): SceneSurfaces | undefined {
-  const presented = inputs.find((item) => item.presentation.pack.id === pack.packId)?.presentation
-    .surfaces;
   const declared = policy?.surfaces;
-  if (presented === undefined || declared === undefined) return undefined;
-  // The runtime's presentation is a separate copy of the pack's, so its decal budget is checked
-  // here, where the runtime binds it to the installed policy, as pack conformance checks its own.
-  const refusal = surfaceDecalRefusal(
-    presented,
-    declared.zones.map((zone) => ({
-      zoneId: zone.id,
-      channels: zone.channels.map((entry) => entry.channel),
-      markCapacity: zone.markCapacity,
-    })),
-  );
-  if (refusal !== undefined) throw new SurfaceDecalBudgetRefusedError(refusal);
-  if (state.surfaces === undefined) return undefined;
+  if (declared === undefined || state.surfaces === undefined) return undefined;
   const shown = new Set(frames.map((frame) => `${frame.frameId}@${frame.version}`));
-  const labels = new Map(presented.zones.map((zone) => [zone.zoneId, zone.label]));
   const channels = new Map(declared.channels.map((channel) => [channel.id, channel]));
   const zoneStates = new Map(state.surfaces.zones.map((zone) => [zone.zoneId, zone]));
   const hold = surfaceRainHold(state, policy?.environment);
   const at = state.simulationTime;
   const zones: SceneSurfaceZone[] = [];
   for (const zone of declared.zones) {
-    const label = labels.get(zone.id);
     const zoneState = zoneStates.get(zone.id);
-    if (label === undefined || zoneState === undefined) continue;
+    if (zoneState === undefined) continue;
     let host: SceneSurfaceHost;
     if (zone.host.kind === "object") {
       if (!projected.has(zone.host.objectId)) continue;
@@ -285,40 +239,25 @@ export function sceneSurfaces(
         { channel: channel.id, value, max: channel.max, bands: surfaceBands(channel, value) },
       ];
     });
-    // Treatments in channel order, then in the channel's band declaration order.
-    const treatments = settled.flatMap(({ channel, bands }) =>
-      bands.flatMap((band) => {
-        const treatment = presented.treatments.find(
-          (item) => item.channel === channel && item.band === band,
-        );
-        return treatment === undefined ? [] : [treatment];
-      }),
-    );
-    // A marker the scene does not project is never named there: its marks carry no actor and the
-    // sentence names no one (who left them is the why walk's answer, under its own authority).
-    const last = zoneState.marks.at(-1);
-    const marker = last !== undefined && projected.has(last.actorId) ? last.actorId : undefined;
-    const phrases = treatments.map((treatment) => treatment.phrase).join(", ");
-    const sentence =
-      treatments.length === 0
-        ? null
-        : marker === undefined
-          ? `${label} ${phrases}.`
-          : `${label} ${phrases}; most recently by ${labelOf(marker)}.`;
     zones.push({
       zoneId: zone.id,
-      label,
       host,
       channels: settled,
-      treatments: treatments.map(({ channel, band, tiers }) => ({ channel, band, tiers })),
+      markCapacity: zone.markCapacity,
+      // A marker the scene does not project is never named there (who left the mark is the why
+      // walk's answer, under its own authority).
       marks: zoneState.marks.map(({ actorId, at: markedAt, intensity, point }) => ({
         actorId: projected.has(actorId) ? actorId : null,
         at: markedAt,
         intensity,
         point: { u: point.u, v: point.v },
       })),
-      sentence,
     });
   }
-  return { decals: presented.decals, zones };
+  return {
+    ...(hold === undefined
+      ? {}
+      : { hold: { rainIntensity: hold.rainIntensity, until: hold.until } }),
+    zones,
+  };
 }
