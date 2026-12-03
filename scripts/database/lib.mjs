@@ -280,7 +280,7 @@ export async function startPostgresCluster({ maxConnections, settings = [] } = {
 }
 
 /** How `clockgrove_admin` reaches a server's `postgres` database at `host` and `port`. */
-function clientEnvironment(host, port, password) {
+export function clientEnvironment(host, port, password) {
   // An inherited PGPASSWORD never reaches the fixture: its presence marks loopback mode.
   const { PGPASSWORD: _inherited, ...inheritedEnvironment } = process.env;
   return {

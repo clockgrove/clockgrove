@@ -13,9 +13,9 @@ import {
   SceneCompatibilityError,
 } from "@clockgrove/contracts";
 import { describe, expect, it, vi } from "vitest";
-import { TEST_ISSUER } from "../local/test-issuer.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
+import { TEST_ISSUER } from "../local/test-issuer.js";
 import type { RuntimeStateView } from "../src/inspector.js";
 import { SPACE_MAILBOX_BOUNDS } from "../src/mailbox.js";
 import { fixtureIssuer } from "./living-hall-fixture.js";

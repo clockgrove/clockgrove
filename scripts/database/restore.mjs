@@ -86,7 +86,7 @@ export async function restoredSchemaPolicy(tools, environment) {
 export async function withRestoredHistory(fixture, operation) {
   const { tools, environment, temporaryRoot } = fixture;
   // Named after the fixture's own database (`<copy>_restore` on the shared test server), so the
-  // server drops it with that copy and no other borrower's restore shares its name.
+  // borrower drops it with that copy and no other borrower's restore shares its name.
   const destination = { ...environment, PGDATABASE: `${environment.PGDATABASE}_restore` };
   const admin = { ...environment, PGDATABASE: "postgres" };
   const dump = path.join(temporaryRoot, "private-history.dump");

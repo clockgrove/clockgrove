@@ -56,18 +56,22 @@ path.
 A `vitest.runtime.config.ts` run (`test:runtime`, the files `test:db` names, every named `test:*`
 script on that config) starts one cluster in its global setup (`@clockgrove/testkit/postgres`,
 `packages/testkit/src/postgres.mjs`, issue 586), applies the schema baseline to it once as the
-database `clockgrove_baseline`, and serves copies of it to the run's workers through
-`CLOCKGROVE_TEST_DATABASE_SERVER`. Each `withDisposableDatabase` call then gets:
+database `clockgrove_baseline`, and hands its address to the run's workers through
+`CLOCKGROVE_TEST_DATABASE_SERVER`. There is no server process of its own between them: each
+borrower connects to the cluster and coordinates through PostgreSQL itself. Each
+`withDisposableDatabase` call then gets:
 
-- **its own database**, `clockgrove_<n>`, made by `CREATE DATABASE … TEMPLATE` and dropped with
-  every `clockgrove_<n>_…` database beside it when the call ends. `applyMigrations` on that fresh
-  copy claims the baseline already in it (the server marks the copy with a database comment) and
+- **its own database**, `clockgrove_<pid>_<n>`, made by `CREATE DATABASE … TEMPLATE` and dropped
+  with every `clockgrove_<pid>_<n>_…` database beside it when the call ends (a crashed worker's
+  copies go when the cluster stops). `applyMigrations` on that fresh
+  copy claims the baseline already in it (the copy is made with a database comment) and
   returns; a second call is refused, as on any database that holds the schema.
   The fixture's `database` and `environment.PGDATABASE` name the copy, and a test connects to the
   cluster by that name; no test names a fixed database on the shared server.
-- **a template of its own state**, when it passes `template: { name, build }`: the first caller in
-  the run builds it from a fresh copy and the server keeps it as `clockgrove_template_<n>`; later
-  callers wait for it and copy it. The native harness keeps one per pack, holding the provisioned
+- **a template of its own state**, when it passes `template: { name, build }`: the caller whose
+  `CREATE DATABASE clockgrove_template_<digest of name>_build` succeeds builds it from a fresh copy
+  and publishes it by renaming it `clockgrove_template_<digest of name>`; later callers wait for
+  that name and copy it. The native harness keeps one per pack, holding the provisioned
   world, its readers and outsider identity.
 
 Server-wide state is shared: roles, `pg_stat_activity`, `pg_locks`, the server's lifetime,
@@ -974,7 +978,7 @@ pnpm run verify:docs
 W0-010 qualification extends the existing disposable cluster with one custom-format pg_dump/
 pg_restore roundtrip. Verified 18.6 tools restore into `<database>_restore`, named after the
 fixture's database and explicitly created on its server (on the shared test server, a sibling the
-server drops with the copy). Cluster-global accepted admin/migrator/runtime roles are verified
+borrower drops with the copy). Cluster-global accepted admin/migrator/runtime roles are verified
 before restore; database dumps cannot recreate them. The schema baseline and the committed runtime
 journal journey establish source history. Every canonical row is compared exactly, including bytea
 command/event bytes, hashes, stable receipts, stream/partition heads and dispatch counts. Schema
