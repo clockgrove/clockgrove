@@ -96,7 +96,6 @@ export const RUNTIME_METRIC_LABELS = {
   scene_recovery: [
     "snapshot_required",
     "revision_unavailable",
-    "asset_manifest_changed",
     "backpressure",
     "runtime_restarted",
   ] as const satisfies readonly SceneRecoveryReason[],

@@ -17,17 +17,7 @@ it(
     const pack = join(root, "worlds", "sample");
     try {
       await cp(join(REPO_ROOT, "worlds", "fixture"), pack, { recursive: true });
-      const manifests = join(root, "assets", "manifests");
-      await cp(join(REPO_ROOT, "worlds", "fixture", "assets", "manifests"), manifests, {
-        recursive: true,
-      });
-      const args = [
-        join(REPO_ROOT, "scripts", "check-world-pack.mjs"),
-        "--pack",
-        "worlds/sample",
-        "--assets",
-        "assets/manifests",
-      ];
+      const args = [join(REPO_ROOT, "scripts", "check-world-pack.mjs"), "--pack", "worlds/sample"];
       const run = () =>
         promisify(execFile)(process.execPath, args, {
           cwd: root,
@@ -65,21 +55,6 @@ it(
       expect(await readFile(join(pack, "goldens", "neutral-conformance.actual.json"))).toEqual(
         original,
       );
-      // A manifest that still records an atlas position fails before any scenario runs.
-      const walk = join(manifests, "visitor", "walk.json");
-      await writeFile(
-        walk,
-        JSON.stringify({
-          ...JSON.parse(await readFile(walk, "utf8")),
-          atlas: { atlasId: "sample", x: 0, y: 0 },
-        }),
-      );
-      await expect(run()).rejects.toMatchObject({
-        code: 1,
-        stderr: expect.stringContaining(
-          'check "asset-manifests": visitor/walk.json: manifest.atlas: unknown field',
-        ),
-      });
       for (const invalid of [
         [],
         [...args.slice(1), "--pack", "worlds/sample"],

@@ -2,12 +2,6 @@
   "files": {
     "actor-address.ts": "fa2e9ba9deac63a651203c3049ca455c57370c7d3b021bca019e05839c3d0814",
 
-    "asset-manifest.ts": "4127bdcfd34eee60fc5f5abe7d56121a17efc4e52e6080dfb889fcf37ccd8869",
-
-    "asset-style-profile.ts": "a46acfbe662b7c21474f42e452a24f36681000746339e39c3afc4a903dc6f61e",
-
-    "audio-asset.ts": "1d6cbae475864e9cc362ab8a14c27894ed5a58921d34bbbdab0d643258e13374",
-
     "browser-protocol.ts": "5310e27098ca36bd09aa9c3d62b77e028f734429dc0ce86308cb501f762c767c",
 
     "changesets.ts": "c0f88c7d6312db7a8c417a6874d77d21ed6a31a536b67e3f5858446656288cde",
@@ -34,15 +28,11 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "ebc630440d6e9c40cbde620e7b17c376b68faa856678c5c514e1c92b277129ed",
+    "index.ts": "e7c0a2366d1dbfeb80ffa627325f981e0c0000ef6bd9bec6b070caa85f480802",
 
     "ingestion.ts": "7b9eed537cac0939e7982d4cb89bc28c2959c28a74fdd57fec988f7216df9ae9",
 
     "journal-records.ts": "038d7f38d0974feb79508a16925fd84a1f931cb8fa87b320cc5d58a3c606e628",
-
-    "material.ts": "2840d7a6d9b4f5b09fd55d6ca7f06f6a06fdbf78260e9cc825b69dd3dab3cab6",
-
-    "model-asset.ts": "201bd7b97abd65e61a7df8964fa0e04418d91e3c862019d386b2147df4ed8b1d",
 
     "offers.ts": "e5ea4b0cb165121d91ae9d7530465391b9afaefc560322668d3d2bcf74f165dd",
 
@@ -60,11 +50,11 @@
 
     "scene-arrival.ts": "a765f17649a551b8a9ae7903272ce0ae9f2739445486fecda8f91b0c09594926",
 
-    "scene-connection.ts": "8cc378383f635b614dcb31c4eaff8638abc937578ecac7808d9fa79df4a30b49",
+    "scene-connection.ts": "9484a88a68a4262e1e4587cd6ffd949c934e80bd1418e7f0a029975f68f1c365",
 
     "scene-interactions.ts": "1eaac54c8cec6f8401a207cc76d672e447547979f0d17c1cfd676adc3bcfa84b",
 
-    "scene-protocol.ts": "023a1c4f2b7c72186caa5704c5a2770365b655d82921a6b0665941cbfcbb5616",
+    "scene-protocol.ts": "396797e3f55163fcab3431cb6820484bb4d74559fc205e99a399191fbeff3b77",
 
     "scene-surfaces.ts": "2ee3526f0b23f9b9bcb7bfb58a2a26810a04e56fe8798cd2eb594b7dd5d022f6",
 

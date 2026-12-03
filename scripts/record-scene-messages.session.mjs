@@ -80,7 +80,6 @@ it("records scene messages", async () => {
         protocolVersion: 1,
         type: "resume",
         lastAppliedRevision,
-        assetManifestVersion: 3,
       });
       socket.send(resume);
       const head = String(await revision());

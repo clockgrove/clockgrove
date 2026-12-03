@@ -10,7 +10,6 @@
       ],
       "audienceHash": "audience-hall-observer",
       "compatibility": {
-        "assetManifestVersion": 3,
         "clientVersion": 1,
         "projectionVersion": 2
       },
@@ -131,7 +130,7 @@
       },
       "worldId": "world-hall"
     },
-    "hash": "5e33ab0832a830bf87e93c65ee4fa89c8bc8a5067fe86e8ac811b7f57468f74c"
+    "hash": "f450998e5f0e66a90952e9b41e459312a087c850e4475bce23bb0f3a064c9a0d"
   },
   "commit": {
     "content": {
@@ -144,7 +143,6 @@
       ],
       "audienceHash": "audience-hall-observer",
       "compatibility": {
-        "assetManifestVersion": 3,
         "clientVersion": 1,
         "projectionVersion": 2
       },
@@ -270,7 +268,7 @@
       },
       "worldId": "world-hall"
     },
-    "hash": "3915c8da5c8b7ae99a218a16dd71513235d86746052197726354bc2e9e296707"
+    "hash": "bc507637bf2014b5f58ffa2601218124007c616e8dd72ba361c869503b48ec16"
   },
   "final": {
     "content": {
@@ -283,7 +281,6 @@
       ],
       "audienceHash": "audience-hall-observer",
       "compatibility": {
-        "assetManifestVersion": 3,
         "clientVersion": 1,
         "projectionVersion": 2
       },
@@ -409,6 +406,6 @@
       },
       "worldId": "world-hall"
     },
-    "hash": "6cffe39a0eea7ad9145dd45228b38ac6fa2a9abc076df4434bf569b5fbb669c5"
+    "hash": "c33a318b7741c69adad36ad821c86d8dc5950bd88a3e4b686720a0a2a8cdf568"
   }
 }

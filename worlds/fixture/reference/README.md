@@ -28,8 +28,7 @@ The world remembers what its actors do to it (issue 267): `policy.surfaces` decl
 a fence-line path on the street buffer worn by traffic, muddy prints on the porch tracked in from the garden bed,
 and the diggable bed itself, with sight and scent for the residents and scent for the dependent. The keeper's
 `fixture.inspect` binding declares `surface.interact`. `surface-marks` walks through a scratch, the passers-by who
-notice it, tracked mud, digging and healing; `presentation.json` and `runtime.json` bind each zone's bands to a
-treatment per quality tier and a text-path sentence.
+notice it, tracked mud, digging and healing.
 
 Resources are closed-world: five declared household processes move finite initial food/water
 inventory from a disconnected household store through ordinary transfers. The water bowl also
@@ -43,13 +42,11 @@ Five rules demonstrate one trigger kind each (`fixture.storm-watch`, event `weat
 `fixture.rule-tally`, a rule-owned water holder in the same store that nothing else reads, so the tally
 counts the rules' committed firings without changing what the residents see or do.
 
-Presentation uses synthetic rectangle placeholders from `../assets`. Their fixture review records
-are test data, not approval of artwork for a deployed external world. Normal license, manifest,
-atlas, golden and upload refusal checks still apply.
+The pack has no art: its manifest lists no assets. A client that draws this world brings its own.
+`runtime.json` holds only the local world's model routes and approver.
 
-See [conformance](../../../packages/simulator/docs/conformance.md),
-asset pipeline and
-[world presentation](../../../docs/protocols/world-presentation.md).
+See [conformance](../../../packages/simulator/docs/conformance.md) and
+[world inputs](../../../docs/protocols/world-presentation.md).
 
 `local-scenarios/` holds the local world's named states (`pnpm dev:world --scenario approvals|runs|grants|research|conversations`),
 described in the [runtime runbook](../../../docs/runbooks/runtime.md#local-world-scenarios). They are not

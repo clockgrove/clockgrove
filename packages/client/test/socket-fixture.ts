@@ -46,7 +46,6 @@ export function sceneSocket() {
             simulationTime: BigInt(scene.simulationTime),
             compatibility: {
               projectionVersion: contracts.SCENE_PROJECTION_VERSION,
-              assetManifestVersion: contracts.SCENE_ASSET_MANIFEST_VERSION,
               clientVersion: contracts.SCENE_CLIENT_VERSION,
             },
             hierarchy: [{ spaceId: scene.spaceId, label: scene.spaceId }],

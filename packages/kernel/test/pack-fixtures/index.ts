@@ -65,11 +65,6 @@ export function randomStreamSeeds(seed: string) {
 
 const snapshot = (type: string, state: unknown) => ({ type, version: 1, state });
 const ref = (id: string, version = 1) => ({ id, version });
-const text = (value: string) => new TextEncoder().encode(value);
-const badge = (label: string) =>
-  text(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><title>${label}</title></svg>`,
-  );
 
 export interface FixtureOptions {
   readonly packId?: string;
@@ -144,8 +139,6 @@ export async function buildFixtureSource(
   const resources: Record<string, unknown> = {};
   for (const [path, document] of Object.entries(documents))
     resources[path] = encodeResource(document);
-  const assetBytes = badge(spec.prefix);
-  resources["assets/badge.svg"] = assetBytes;
   const entry = async (id: string, path: string) => ({
     id,
     version: 1,
@@ -175,19 +168,7 @@ export async function buildFixtureSource(
     policies: [await entry(`${spec.prefix}.clock`, "policies/clock.json")],
     cognitiveSeeds: [await entry(`${spec.prefix}.persona`, "cognition/persona.json")],
     randomStreams,
-    assets: [
-      {
-        ...(await entry(`${spec.prefix}.badge`, "assets/badge.svg")),
-        mediaType: "image/svg+xml",
-        byteLength: assetBytes.byteLength,
-        license: "CC0-1.0",
-        provenance: {
-          source: "clockgrove-fixture",
-          method: "hand-authored",
-          reviewStatus: "approved",
-        },
-      },
-    ],
+    assets: [{ id: `${spec.prefix}.badge` }],
     seedCommands: [],
     migrations: [],
     expectedSeedProjectionHash: await sha256Hex(canonicalBytes(randomStreams)),
@@ -210,16 +191,12 @@ export function list(source: PackSource, field: string): Json[] {
   return source.manifest[field] as Json[];
 }
 
-/** Replace resource bytes and keep every manifest pin (hash, and asset length) consistent. */
+/** Replace resource bytes and keep every manifest hash pin consistent. */
 export async function repin(source: PackSource, path: string, bytes: Uint8Array): Promise<void> {
   source.resources[path] = bytes;
   const digest = await sha256Hex(bytes);
-  for (const field of ["archetypes", "traits", "actors", "policies", "cognitiveSeeds", "assets"])
-    for (const item of list(source, field))
-      if (item.path === path) {
-        item.sha256 = digest;
-        if (field === "assets") item.byteLength = bytes.byteLength;
-      }
+  for (const field of ["archetypes", "traits", "actors", "policies", "cognitiveSeeds"])
+    for (const item of list(source, field)) if (item.path === path) item.sha256 = digest;
 }
 
 export async function rewriteResource(

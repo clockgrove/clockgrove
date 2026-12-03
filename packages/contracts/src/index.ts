@@ -1,7 +1,4 @@
 export * from "./actor-address.js";
-export * from "./asset-manifest.js";
-export * from "./asset-style-profile.js";
-export * from "./audio-asset.js";
 export * from "./browser-protocol.js";
 export * from "./changesets.js";
 export * from "./channels.js";
@@ -21,8 +18,6 @@ export * from "./graph/index.js";
 export * from "./ids.js";
 export * from "./ingestion.js";
 export * from "./journal-records.js";
-export * from "./material.js";
-export * from "./model-asset.js";
 export * from "./offers.js";
 export * from "./owner-controls.js";
 export * from "./privacy.js";

@@ -101,7 +101,6 @@ it("projects a scratched zone's settled channels, bands and marks from state, th
         protocolVersion: 1,
         type: "resume",
         lastAppliedRevision: null,
-        assetManifestVersion: 3,
       } as const;
       const open = socketOf();
       await delivery.resume(open.socket, resume);

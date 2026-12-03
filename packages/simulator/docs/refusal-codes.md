@@ -4,7 +4,7 @@
   `input.source`, `input.<extra>`).
 - `ENGINE_INCOMPATIBLE`: `artifact.engineCompatibility` excludes the engine version.
 - `ARTIFACT_MISMATCH`: `artifact.<field>` differs from the artifact built from `source`.
-- Every SDK refusal code, such as `HASH_MISMATCH` at `manifest.assets[0].sha256`, with the SDK path.
+- Every SDK refusal code, such as `HASH_MISMATCH` at `manifest.archetypes[0].sha256`, with the SDK path.
 - `MISSING_BEHAVIOR_POLICY` at `manifest.policies`: seed commands without a behaviour policy.
 - `INVALID_COGNITIVE_SEED`: a `clockgrove.scripted-cognition` cognitive seed that cannot be applied. At
   `manifest.cognitiveSeeds[<index>]` when the policy has no `utility`; at

@@ -5,10 +5,10 @@
 `MISSING_DEPENDENCY`, `INCOMPATIBLE_DEPENDENCY`, `AMBIGUOUS_DEPENDENCY`, `DEPENDENCY_CYCLE`,
 `DUPLICATE_IDENTITY`, `UNKNOWN_COMPONENT_VERSION`, `UNDECLARED_COMPONENT`,
 `UNSUPPORTED_CAPABILITY`, `INVALID_RESOURCE_PATH`, `MISSING_RESOURCE`, `UNREFERENCED_RESOURCE`,
-`HASH_MISMATCH`, `ASSET_LENGTH_MISMATCH`, `INVALID_LICENSE`, `MALFORMED_RESOURCE`,
+`HASH_MISMATCH`, `MALFORMED_RESOURCE`,
 `RESOURCE_IDENTITY_MISMATCH`, `MISSING_CLOCK_POLICY`, `DUPLICATE_CLOCK_POLICY`,
 `INVALID_CLOCK_POLICY`, `MISSING_RANDOM_STREAM`, `UNSUPPORTED_RANDOM_ALGORITHM`,
-`INVALID_RANDOM_STREAM`, `INVALID_ASSET`, `INVALID_PROVENANCE`, `INVALID_HASH`, `LIMIT_EXCEEDED`, `INVALID_SPACE`, `INVALID_RULE`, `INVALID_CAPABILITY`,
+`INVALID_RANDOM_STREAM`, `INVALID_HASH`, `LIMIT_EXCEEDED`, `INVALID_SPACE`, `INVALID_RULE`, `INVALID_CAPABILITY`,
 `UNKNOWN_CAPABILITY`, `UNKNOWN_COMMAND`, `INVALID_SEED_COMMAND`, `INVALID_POLICY`, `SURFACE_BUDGET_EXCEEDED`,
 `INVALID_MIGRATION`, `AMBIGUOUS_MIGRATION`, `MIGRATION_GAP`, `UNSUPPORTED_MIGRATION`,
 `INVALID_MIGRATION_CURSOR`, `DUPLICATE_POLICY`, `UNKNOWN_SPACE`, `INVALID_PLACEMENT`, `UNSUPPORTED_POLICY`,
@@ -19,10 +19,10 @@ example `manifest.actors[0].archetype` or `manifest.archetypes[0]#traits[["routi
 `checkCapabilityCommand` refuses with `CAPABILITY_NOT_HELD` at `capability` and
 `CAPABILITY_COMMAND_UNDECLARED` at `type` ([collections](collections.md)).
 
-`HASH_MISMATCH` and `ASSET_LENGTH_MISMATCH` messages state the declared and actual values
+`HASH_MISMATCH` messages state the declared and actual values
 (`declared hash differs from the supplied bytes: expected <sha256>, actual <sha256>`).
 
-`INVALID_LICENSE` is refused at `manifest.assets[i].license` unless the licence is an SPDX identifier or expression of listed identifiers. `MALFORMED_SOURCE` at `ports.limits.<name>` refuses a size limit set below its default ([source](source-and-compatibility.md#size-limits)).
+Two `assets` entries with the same id are `DUPLICATE_IDENTITY`. `MALFORMED_SOURCE` at `ports.limits.<name>` refuses a size limit set below its default ([source](source-and-compatibility.md#size-limits)).
 
 `MISSING_RANDOM_STREAM` is refused at `manifest.randomStreams` when the manifest declares no named stream.
 `UNSUPPORTED_RANDOM_ALGORITHM` is refused at `manifest.randomStreams[i].algorithm` or `.algorithmVersion`

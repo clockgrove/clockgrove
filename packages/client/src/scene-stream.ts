@@ -5,7 +5,6 @@ import {
   decodeSceneServerControl,
   encodeSceneConnectionControl,
   type LivingScene,
-  SCENE_ASSET_MANIFEST_VERSION,
   SCENE_PRIOR_PROJECTION_VERSION,
   SCENE_PROTOCOL,
   SCENE_PROTOCOL_VERSION,
@@ -164,7 +163,6 @@ export class SceneProjectionClient {
           protocolVersion: SCENE_PROTOCOL_VERSION,
           type: "resume",
           lastAppliedRevision: revision,
-          assetManifestVersion: SCENE_ASSET_MANIFEST_VERSION,
         }),
       );
     };
@@ -324,8 +322,6 @@ export class SceneProjectionClient {
           if (control.type === "disconnect" && control.reason === "unauthorized") {
             this.fail("authorization_lost");
           } else if (control.type === "disconnect" && control.reason !== "stale_authority_epoch") {
-            this.fail("unavailable");
-          } else if (control.reason === "asset_manifest_changed") {
             this.fail("unavailable");
           } else if (control.reason !== "snapshot_required") {
             // Pressure, a lost server ledger or a rejoin: only a fresh connection restarts at

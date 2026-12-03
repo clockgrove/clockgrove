@@ -13,7 +13,7 @@ async function sha256(bytes: Uint8Array): Promise<string> {
 }
 
 // Committed literals: any drift in an upcaster changes these, and no golden holds a historic input.
-const MANIFEST_V2_SHA256 = "bbd3f56aeb0eeb2a04de0060ebc87a6aff479ac9a965a6136916640b2d7afb15";
+const MANIFEST_V2_SHA256 = "5448cd40faacf400de32c13db210f061939c08e15d41b8f80d0bb5092a069c77";
 const NEEDS_V1_SHA256 = "22111f24aebe0cdb6a348a2f454bf443493ff89850b4fd57bb2c92193f3c6ab2";
 const EVENT_V2_SHA256 = "523be5596449f2807b571ca65f7ac686af1546a83f6390e503ce3783cc89b9e4";
 
@@ -38,7 +38,8 @@ describe("historic fixtures", () => {
       unknown
     >;
     const output = upcastWorldPackManifest(manifest);
-    expect(output.schemaVersion).toBe(2);
+    expect(output).toEqual({ ...manifest, schemaVersion: 2 });
+    expect(manifest.schemaVersion).toBe(1);
     expect(await sha256(encodeResource(output))).toBe(MANIFEST_V2_SHA256);
   });
 

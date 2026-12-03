@@ -191,8 +191,7 @@ the observer codecs. It preserves lossless revisions, scope, audience and compat
 scene fields retain the renderer-neutral `LivingScene` meaning above for the renderer and semantic text.
 Duplicate or stale state is ignored. A patch must start at the last applied revision; gaps request
 recovery instead of changing the scene. Only compatible successfully applied revisions are
-acknowledged, bound to the current connection version. Resume declares the last applied revision
-and asset-manifest version. Recovery and disconnect controls use the typed runtime vocabulary.
+acknowledged, bound to the current connection version. Resume declares the last applied revision. Recovery and disconnect controls use the typed runtime vocabulary.
 
 Compatible gap recovery publishes **degraded** while preserving the last committed scene. A reducer
 transition that discards the authorized projection also clears Query's scene and projection and

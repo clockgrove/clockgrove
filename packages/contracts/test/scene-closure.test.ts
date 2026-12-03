@@ -6,7 +6,6 @@ import {
   decodeFollowDisposition,
   decodeInteractionSummary,
   decodeObserverSceneMessage,
-  decodeSceneAsset,
   decodeSceneAudience,
   decodeSceneTransientCue,
   decodeWorldBootState,
@@ -31,7 +30,6 @@ const accepted = (closed: readonly string[], decode: (value: string) => unknown)
 
 it("accepts exactly each closed scene vocabulary, and each boot state only its own shape", async () => {
   const [cue] = await fixture("cues");
-  const [asset] = (await fixture("asset-manifest")).assets;
   const boots: Record<string, unknown>[] = await fixture("boot-resume");
   const { outcomes } = await fixture("navigation");
   const interaction = {
@@ -44,10 +42,6 @@ it("accepts exactly each closed scene vocabulary, and each boot state only its o
     [
       ["footstep", "splash", "particle", "sound", "emote", "hover_hint", "animation_transition"],
       (kind) => decodeSceneTransientCue({ ...cue, kind }),
-    ],
-    [
-      ["pending", "approved", "rejected"],
-      (status) => decodeSceneAsset({ ...asset, reviewStatus: status }),
     ],
     [
       ["inspectable", "reactive", "cognitive", "interpreted", "canonical"],

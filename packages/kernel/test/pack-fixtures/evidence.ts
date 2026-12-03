@@ -108,8 +108,8 @@ const actor = (path: string, edit: (document: Json) => void) =>
 
 /** Stable refusal code and path expected for each refusal mutation below, in order. */
 export const expectedPackRefusals: Record<string, readonly [string, string]> = {
-  "hash-mismatch": ["HASH_MISMATCH", "manifest.assets[0].sha256"],
-  "missing-resource": ["MISSING_RESOURCE", "manifest.assets[0].path"],
+  "hash-mismatch": ["HASH_MISMATCH", "manifest.cognitiveSeeds[0].sha256"],
+  "missing-resource": ["MISSING_RESOURCE", "manifest.cognitiveSeeds[0].path"],
   "unreferenced-resource": ["UNREFERENCED_RESOURCE", 'resources["extra/unused.txt"]'],
   "unknown-manifest-field": ["UNKNOWN_FIELD", "manifest.extra"],
   "unsupported-schema-version": ["UNSUPPORTED_SCHEMA_VERSION", "manifest.schemaVersion"],
@@ -124,7 +124,6 @@ export const expectedPackRefusals: Record<string, readonly [string, string]> = {
   ],
   "missing-clock-policy": ["MISSING_CLOCK_POLICY", "manifest.policies"],
   "zero-random-state": ["INVALID_RANDOM_STREAM", "manifest.randomStreams[0].state"],
-  "invalid-license": ["INVALID_LICENSE", "manifest.assets[0].license"],
   "unsupported-capability": ["UNSUPPORTED_CAPABILITY", "manifest.rules[0]"],
   "duplicate-identity": ["DUPLICATE_IDENTITY", "manifest.traits[2]"],
   "unknown-component-version": ["UNKNOWN_COMPONENT_VERSION", "manifest.components[0].version"],
@@ -141,7 +140,7 @@ export const expectedPackRefusals: Record<string, readonly [string, string]> = {
   ],
   "malformed-source": ["MALFORMED_SOURCE", "manifest"],
   "malformed-resource-bytes": ["MALFORMED_RESOURCE", "manifest.cognitiveSeeds[0]"],
-  "resource-not-bytes": ["MALFORMED_SOURCE", 'resources["assets/badge.svg"]'],
+  "resource-not-bytes": ["MALFORMED_SOURCE", 'resources["cognition/persona.json"]'],
   "escaping-resource-path": ["INVALID_RESOURCE_PATH", 'resources["../escape"]'],
   "actor-archetype-null": ["MALFORMED_RESOURCE", "manifest.actors[0].archetype"],
   "actor-traits-number": ["MALFORMED_RESOURCE", "manifest.actors[0].traits"],
@@ -153,15 +152,15 @@ export const refusalMutations: readonly (readonly [string, Mutation])[] = [
   [
     "hash-mismatch",
     edited((source) => {
-      const bytes = (source.resources["assets/badge.svg"] as Uint8Array).slice();
+      const bytes = (source.resources["cognition/persona.json"] as Uint8Array).slice();
       bytes[0] = (bytes[0] ?? 0) ^ 1;
-      source.resources["assets/badge.svg"] = bytes;
+      source.resources["cognition/persona.json"] = bytes;
     }),
   ],
   [
     "missing-resource",
     edited((source) => {
-      delete source.resources["assets/badge.svg"];
+      delete source.resources["cognition/persona.json"];
     }),
   ],
   [
@@ -211,12 +210,6 @@ export const refusalMutations: readonly (readonly [string, Mutation])[] = [
     "zero-random-state",
     edited((source) => {
       list(source, "randomStreams")[0]!.state = [0, 0, 0, 0];
-    }),
-  ],
-  [
-    "invalid-license",
-    edited((source) => {
-      list(source, "assets")[0]!.license = "not a license";
     }),
   ],
   [
@@ -294,7 +287,7 @@ export const refusalMutations: readonly (readonly [string, Mutation])[] = [
   [
     "resource-not-bytes",
     edited((source) => {
-      source.resources["assets/badge.svg"] = "not bytes";
+      source.resources["cognition/persona.json"] = "not bytes";
     }),
   ],
   [
@@ -332,17 +325,9 @@ export const hashChangeMutations: readonly (readonly [string, Mutation])[] = [
     }),
   ],
   [
-    "asset-bytes",
-    async (source) => {
-      const next = cloneSource(source);
-      await repin(next, "assets/badge.svg", textBytes("<svg xmlns='http://www.w3.org/2000/svg'/>"));
-      return next;
-    },
-  ],
-  [
-    "asset-license",
+    "asset-id",
     edited((source) => {
-      list(source, "assets")[0]!.license = "MIT";
+      list(source, "assets")[0]!.id = `${packSpecs.weather.prefix}.banner`;
     }),
   ],
 ];

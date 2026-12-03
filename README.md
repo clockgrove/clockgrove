@@ -189,7 +189,7 @@ Start with the [documentation index](docs/clockgrove-documentation-index.md). It
 | See what each wave delivers | [`docs/waves/`](docs/waves/), [incremental-delivery ADR](docs/adr/clockgrove-adr-incremental-wave-delivery-and-evidence.md) |
 | Drive the simulator from the command line | [CLI reference](packages/simulator/docs/cli.md), [scenarios](packages/simulator/docs/scenarios.md) |
 | Write a world pack | [Source and compatibility](packages/world-pack-sdk/docs/source-and-compatibility.md), [pack conformance](packages/simulator/docs/conformance.md) |
-| Build a world in its own repository | [External worlds from a pinned checkout](packages/simulator/docs/conformance.md#external-worlds-from-a-pinned-checkout), [theme and presentation](docs/protocols/world-presentation.md) |
+| Build a world in its own repository | [External worlds from a pinned checkout](packages/simulator/docs/conformance.md#external-worlds-from-a-pinned-checkout), [world inputs](docs/protocols/world-presentation.md) |
 | Set up tools and run the checks | [Development reference](docs/runbooks/development.md), [testing rules](docs/runbooks/testing.md) |
 | Work with the database, journal and replay | [Database runbook](docs/runbooks/database.md), [journal and replay](docs/runbooks/journal-replay.md) |
 | Operate the runtime | [Runtime runbook](docs/runbooks/runtime.md), [infrastructure runbook](docs/runbooks/infrastructure.md) |

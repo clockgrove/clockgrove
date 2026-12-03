@@ -9,7 +9,6 @@ export interface WorldPackLimits {
   readonly capabilities: number;
   readonly capabilityCommands: number;
   readonly regions: number;
-  readonly anchors: number;
   readonly migrationSteps: number;
 }
 
@@ -20,7 +19,6 @@ export const DEFAULT_WORLD_PACK_LIMITS: WorldPackLimits = Object.freeze({
   capabilities: 256,
   capabilityCommands: 64,
   regions: 64,
-  anchors: 64,
   migrationSteps: 256,
 });
 

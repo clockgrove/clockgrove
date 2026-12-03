@@ -56,7 +56,6 @@ the same way, because an unknown field may carry meaning the client cannot honou
 | --- | --- | --- |
 | Protocol version | `1` | Every envelope and every control, as `protocolVersion`. |
 | Projection version | `2` (current), `1` (prior) | A snapshot's `compatibility.projectionVersion`; a patch's `set_compatibility` operation. |
-| Asset manifest version | `3` | `compatibility.assetManifestVersion`; the client's `resume`. |
 | Client version | `1` | `compatibility.clientVersion`. |
 
 A decoder accepts projection version 2 and the one prior version 1. A version-1 projection carries
@@ -73,7 +72,6 @@ missing-field error. The compatibility codes are:
 | --- | --- |
 | `unsupported_protocol_version` | An envelope or control has a `protocolVersion` other than 1. |
 | `unsupported_projection_version` | A `projectionVersion` is neither 1 nor 2. |
-| `unsupported_asset_manifest_version` | An `assetManifestVersion` (or an asset manifest's `version`) is not 3. |
 | `unsupported_client_version` | A `clientVersion` is not 1. |
 
 What a client does with each code is in [Reconnect and recovery](#reconnect-and-recovery).
@@ -152,7 +150,7 @@ them apart by `type`.
 | --- | --- | --- |
 | `tenantId`, `worldId`, `timelineId`, `spaceId` | ID | The scope. |
 | `privacyClass` | string | Always `public_scene`. |
-| `compatibility` | object | `{projectionVersion, assetManifestVersion, clientVersion}`, see [Versions](#versions-and-compatibility). |
+| `compatibility` | object | `{projectionVersion, clientVersion}`, see [Versions](#versions-and-compatibility). |
 | `revision` | revision | The projection revision. |
 | `simulationTime` | simulation time | The world clock at this revision. |
 | `weather` | object | `{rainIntensity}`: rain in basis points, 0 to 10000. |
@@ -213,7 +211,8 @@ display text.
 
 The feed carries no presentation bindings and no sound cues. A client derives what to draw for each
 entity (asset, animation family, label) and which sounds each actor makes from the entity, its
-movement and activity, and the presentation data it loads itself for the scene's `pack`.
+movement and activity, and its own data for the scene's `pack`. The engine has no asset contract:
+what an entity looks and sounds like belongs to the client.
 
 ### Interactions
 
@@ -243,16 +242,15 @@ is present only for an audience allowed `private_cognition`.
 ### Pack
 
 `pack` is `{id, version}`: the world's installed pack. The feed carries facts, not a look: a client
-picks the presentation data it loads itself (art, placed effects, lighting, materials) by the
-pack's `id`. It is absent from an offline composition's snapshot, which names no installed pack.
+picks its own art, placed effects, lighting and materials by the pack's `id`. It is absent from an offline composition's snapshot, which names no installed pack.
 
 ### Routes
 
 Each route is `{frameId, frameVersion, from, to}`: one edge of the world's anchor graph in a frame
 the scene projects at that version, `from` and `to` being its two anchors' frame-local coordinates
 as decimal strings, one per dimension. Routes are listed in graph then edge order; the field is
-absent when no projected frame has one. A client may place things along them, such as the fixture
-web client's puddles at each route's midpoint.
+absent when no projected frame has one. A client may place things along them, such as a marker at
+each route's midpoint.
 
 ### Movements
 
@@ -289,8 +287,8 @@ until simulation time `until` (a decimal), under which the channels settled. Eac
 | `marks` | array | Recent marks, oldest first: `{actorId, at, intensity, point}`. `actorId` is a projected entity or `null`; `at` is simulation time; `intensity` is 1 to 10000; `point` is `{u, v}`, each 0 to 10000, a position on the zone in ten-thousandths. |
 
 A zone's label, its band treatments, the decal budgets and the text-scene sentence are not in the
-feed: a client derives them from these facts and the pack's presentation data; see
-[surface treatments](world-presentation.md#surface-treatments-267).
+feed: a client derives them from these facts and its own data; see
+[surface state in the scene](world-presentation.md#surface-state-in-the-scene-267).
 
 ## Patch
 
@@ -390,7 +388,6 @@ A `recovery` tells the client how to continue:
 | --- | --- | --- |
 | `snapshot_required` | The server will send a snapshot on this socket (first delivery, or the audience changed). | Keep the socket and the current scene; wait for the snapshot. |
 | `revision_unavailable` | The server cannot continue from the cursor it holds. | Reconnect with backoff, resuming from the last applied revision. |
-| `asset_manifest_changed` | The client's asset manifest version is not the server's. | Stop; the client must be updated. |
 | `backpressure` | The client stopped acknowledging for 30 s, or the server's mailbox refused a read. The socket then closes with code 1013. | Reconnect with backoff. |
 | `runtime_restarted` | The server lost its memory and does not know what it sent. | Reconnect with backoff. |
 
@@ -414,7 +411,6 @@ The client sends two controls on the socket. Each has `protocolVersion: 1`.
 | --- | --- | --- |
 | `type` | string | `resume`. |
 | `lastAppliedRevision` | revision or `null` | The last revision the client applied, or `null` to ask for a snapshot. A hint: the server may answer with patches from its stored cursor, or with a snapshot. |
-| `assetManifestVersion` | integer | `3`. Another value is answered with `recovery/asset_manifest_changed`. |
 
 `ack` reports an applied revision:
 
@@ -539,7 +535,7 @@ compares it exactly. "Delivered" below means that, since the socket's latest `re
 | `connecting` | A socket is being opened, or the current socket has not yet reached `ready`: nothing is delivered yet, no projection is committed, a patch is buffered, or a snapshot or backfill is outstanding. `recovery/snapshot_required` on such a socket stays `connecting`. |
 | `ready` | On the current socket, a projection is committed and delivered, no patch is buffered, and no snapshot or backfill is outstanding. |
 | `recovering` | The current socket has been `ready` once, and now a patch is buffered (an out-of-order patch reports `recovering` with the committed revision), a backfill or snapshot is outstanding, or `recovery/snapshot_required` arrived. Also reported, keeping the committed scene, when a reconnect is scheduled (a close, an error or a reconnecting control). The new socket then reports `connecting` until it is `ready` again. |
-| `unavailable` | Final. The reconnect attempts ran out, a socket could not be created ([before it opens](#a-socket-that-fails-before-it-opens)), the server selected another subprotocol, a non-reconnecting `disconnect` or `recovery/asset_manifest_changed` arrived, or a frame was a broken stream. The scene is discarded. |
+| `unavailable` | Final. The reconnect attempts ran out, a socket could not be created ([before it opens](#a-socket-that-fails-before-it-opens)), the server selected another subprotocol, a non-reconnecting `disconnect` arrived, or a frame was a broken stream. The scene is discarded. |
 | `authorization_lost` | Final. `disconnect/unauthorized` arrived. The scene is discarded. |
 | A compatibility code | Final, for a newer server or any code without the older-server direction ([Versions](#versions-and-compatibility)). The scene is discarded. |
 
@@ -771,7 +767,7 @@ data ends at `presentation_refused`, and `refusal` names the refused field and w
 A recorded session (`connected` in the fixture), shortened. The client sends:
 
 ```json
-{"protocolVersion":1,"type":"resume","lastAppliedRevision":null,"assetManifestVersion":3}
+{"protocolVersion":1,"type":"resume","lastAppliedRevision":null}
 ```
 
 The server answers with a recovery notice and a snapshot at revision 0 (payload shortened):
@@ -795,13 +791,12 @@ does not. Update the document for the change, then regenerate the table with
 
 | Source | Digest |
 | --- | --- |
-| `packages/contracts/src/scene-protocol.ts` | `023a1c4f2b7c72186caa5704c5a2770365b655d82921a6b0665941cbfcbb5616` |
-| `packages/contracts/src/scene-connection.ts` | `8cc378383f635b614dcb31c4eaff8638abc937578ecac7808d9fa79df4a30b49` |
+| `packages/contracts/src/scene-protocol.ts` | `396797e3f55163fcab3431cb6820484bb4d74559fc205e99a399191fbeff3b77` |
+| `packages/contracts/src/scene-connection.ts` | `9484a88a68a4262e1e4587cd6ffd949c934e80bd1418e7f0a029975f68f1c365` |
 | `packages/contracts/src/scene-interactions.ts` | `1eaac54c8cec6f8401a207cc76d672e447547979f0d17c1cfd676adc3bcfa84b` |
 | `packages/contracts/src/scene-arrival.ts` | `a765f17649a551b8a9ae7903272ce0ae9f2739445486fecda8f91b0c09594926` |
 | `packages/contracts/src/scene-surfaces.ts` | `2ee3526f0b23f9b9bcb7bfb58a2a26810a04e56fe8798cd2eb594b7dd5d022f6` |
 | `packages/contracts/src/browser-protocol.ts` | `5310e27098ca36bd09aa9c3d62b77e028f734429dc0ce86308cb501f762c767c` |
-| `packages/contracts/src/material.ts` | `2840d7a6d9b4f5b09fd55d6ca7f06f6a06fdbf78260e9cc825b69dd3dab3cab6` |
 | `packages/contracts/src/spatial-units.ts` | `09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248` |
-| `packages/client/src/scene-stream.ts` | `df975b9cedb99101577bb6c6c9f93034fd6e90a6cff2197d30c27e720e757ac5` |
+| `packages/client/src/scene-stream.ts` | `dd14f143728dbb25676c0dc878423f026c38482b208b551508d6a6694bbbc549` |
 | `packages/client/src/world-client.ts` | `ca6ce213facd88fdf1f99ef7561c7e4da7926a7486bff074b92ff820721edc13` |

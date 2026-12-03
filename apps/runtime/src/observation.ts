@@ -25,7 +25,6 @@ import {
   type ObjectId,
   PRIVACY_CATEGORIES,
   type PrincipalId,
-  SCENE_ASSET_MANIFEST_VERSION,
   SCENE_CLIENT_VERSION,
   SCENE_PROJECTION_VERSION,
   type SceneActivity,
@@ -636,7 +635,6 @@ export function sceneProjectionOf(
     privacyClass: scene.privacyClass,
     compatibility: {
       projectionVersion: SCENE_PROJECTION_VERSION,
-      assetManifestVersion: SCENE_ASSET_MANIFEST_VERSION,
       clientVersion: SCENE_CLIENT_VERSION,
     },
     revision: BigInt(scene.revision),

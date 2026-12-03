@@ -103,8 +103,8 @@ world-pack SDK ([source and compatibility](../../world-pack-sdk/docs/source-and-
 ([genesis](../../simulator/docs/genesis.md)). Deferred: rest, safety, social and curiosity needs and
 temperature effects (Wave 8 RW-0801, RW-0803 and RW-0804; the parent plan §7.8 Needs and Weather rows);
 cognition components (the owners the Wave 1 plan §5.2 names: Wave 6 RW-0605 to RW-0607). No component
-carries presentation: the web client reads a world's `presentation.json`
-([world presentation](../../../docs/protocols/world-presentation.md)). Not scheduled: SpatialTransform orientation and footprint, which the
+carries presentation: a world's look belongs to the client that draws it
+([world inputs](../../../docs/protocols/world-presentation.md)). Not scheduled: SpatialTransform orientation and footprint, which the
 parent plan §7.3 lists for this component. No wave plan assigns them to SpatialTransform (Wave 4 §9.2
 gives visual entities their own footprint).
 

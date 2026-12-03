@@ -18,9 +18,6 @@ export function importSpecifiers(text) {
  * private). Named by their contracts module, as the build places them under dist/protocol/. */
 export const ENGINE_CONTRACTS = [
   "actor-address",
-  "asset-manifest",
-  "asset-style-profile",
-  "audio-asset",
   "changesets",
   "cognition",
   "cognitive-events",
@@ -29,8 +26,6 @@ export const ENGINE_CONTRACTS = [
   "graph",
   "ingestion",
   "journal-records",
-  "material",
-  "model-asset",
   "protocol",
   "purchases",
   "trusted",

@@ -24,7 +24,7 @@ reference-world assumptions. Every identity uses the `playground.` prefix.
 - rule `playground.drizzle` (schedule trigger) emitting a weather command intent;
 - clock and behaviour policies, and a `weather` random stream.
 
-There is no art: the manifest lists no assets.
+There is no art: the manifest lists no assets, and a client that draws this world brings its own.
 
 ## Scenario
 

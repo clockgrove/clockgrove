@@ -16,11 +16,9 @@
   },
   "dependencies": {
     "@clockgrove/contracts": "workspace:*",
-    "@clockgrove/domain": "workspace:*",
-    "spdx-expression-parse": "5.0.0"
+    "@clockgrove/domain": "workspace:*"
   },
   "devDependencies": {
-    "@types/spdx-expression-parse": "4.0.0",
     "vitest": "5.1.2"
   }
 }

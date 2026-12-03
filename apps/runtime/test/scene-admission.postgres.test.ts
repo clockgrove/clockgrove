@@ -51,14 +51,13 @@ describe("native authenticated hibernatable scene admission", () => {
           protocolVersion: 1,
           type: "resume",
           lastAppliedRevision: null,
-          assetManifestVersion: 3,
         } as const;
         expect(encodeSceneConnectionControl(resume)).toBe(
-          '{"protocolVersion":1,"type":"resume","lastAppliedRevision":null,"assetManifestVersion":3}',
+          '{"protocolVersion":1,"type":"resume","lastAppliedRevision":null}',
         );
         expect(
           parseSceneClientControl(
-            '{"protocolVersion":1,"type":"resume","lastAppliedRevision":"0","assetManifestVersion":3}',
+            '{"protocolVersion":1,"type":"resume","lastAppliedRevision":"0"}',
           ),
         ).toEqual({ ...resume, lastAppliedRevision: 0n });
         expect(
@@ -90,7 +89,7 @@ describe("native authenticated hibernatable scene admission", () => {
           expect(() => parseSceneClientControl(wire)).toThrow(ContractDecodeError);
         expect(() =>
           parseSceneClientControl(
-            '{"protocolVersion":2,"type":"resume","lastAppliedRevision":null,"assetManifestVersion":3}',
+            '{"protocolVersion":2,"type":"resume","lastAppliedRevision":null}',
           ),
         ).toThrow(SceneCompatibilityError);
         expect(
@@ -366,7 +365,7 @@ describe("native authenticated hibernatable scene admission", () => {
             "malformed_control",
           ],
           [
-            '{"protocolVersion":2,"type":"resume","lastAppliedRevision":null,"assetManifestVersion":3}',
+            '{"protocolVersion":2,"type":"resume","lastAppliedRevision":null}',
             "unsupported_protocol",
           ],
         ] as const) {

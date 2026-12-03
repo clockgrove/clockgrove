@@ -472,7 +472,6 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
         protocolVersion: 1,
         type: "resume",
         lastAppliedRevision: stored.acknowledgedRevision,
-        assetManifestVersion: 3,
       });
       return;
     }
@@ -570,8 +569,6 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
         previous.revision === from &&
         previous.revision < projection.revision &&
         previous.audienceHash === projection.audienceHash &&
-        previous.compatibility.assetManifestVersion ===
-          projection.compatibility.assetManifestVersion &&
         previous.compatibility.clientVersion === projection.compatibility.clientVersion &&
         previous.compatibility.projectionVersion === projection.compatibility.projectionVersion
       ) {
