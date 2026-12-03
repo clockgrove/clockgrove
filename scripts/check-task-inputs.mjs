@@ -34,6 +34,22 @@ const CONTROL = {
   unrelated: "apps/web/src/main.tsx",
 };
 
+// The check's own controls (assertReadsAreFollowed): decision-shadow.journey.test.ts imports a root
+// script that imports model-gateway; testkit's code, which domain loads, imports application.
+const FOLLOWED_READS = [
+  {
+    task: "@clockgrove/simulator#check",
+    drop: ["@clockgrove/model-gateway#transit", "@clockgrove/runtime#transit"],
+    problem:
+      "packages/simulator/test/decision-shadow.journey.test.ts -> scripts/decision-shadow-runner.mjs reads packages/model-gateway",
+  },
+  {
+    task: "@clockgrove/domain#check",
+    drop: ["@clockgrove/application#transit"],
+    problem: "packages/testkit/src/",
+  },
+];
+
 function files(root) {
   const result = spawnSync(
     "git",
@@ -139,8 +155,8 @@ function vitestGlobs(text) {
   return globs;
 }
 
-export async function taskInputProblems(root) {
-  const config = JSON.parse(await readFile(path.join(root, "turbo.json"), "utf8"));
+export async function taskInputProblems(root, given) {
+  const config = given ?? JSON.parse(await readFile(path.join(root, "turbo.json"), "utf8"));
   const globals = [...IMPLICIT_GLOBALS, ...(config.globalDependencies ?? [])];
   const all = files(root);
   const problems = [];
@@ -221,6 +237,9 @@ export async function taskInputProblems(root) {
   }
 
   const scanned = (file) => CODE.test(file) && !isDocumentation(file) && !UNSCANNED.has(file);
+  const allFiles = new Set(all);
+  // The repository paths each scanned file names, found once.
+  const named = new Map();
   for (const file of all.filter(scanned)) {
     let text;
     try {
@@ -228,7 +247,9 @@ export async function taskInputProblems(root) {
     } catch {
       continue; // deleted in the working tree
     }
+    const found = [];
     for (const literal of literals(file, text)) {
+      const group = [];
       // tsconfig.base.json's paths resolve a workspace import whether or not it is a dependency.
       const imported = byName.get(literal.match(/^@clockgrove\/[a-z0-9-]+(?=\/|$)/u)?.[0]);
       for (const candidate of [...candidates(file, literal), ...(imported ? [imported] : [])]) {
@@ -237,23 +258,97 @@ export async function taskInputProblems(root) {
             problems.push(
               `${file} names ${document}, which is not in turbo.json globalDependencies`,
             );
+        group.push(candidate);
+      }
+      if (group.length) found.push(group);
+    }
+    named.set(file, found);
+  }
+  // The packages a file reads: those it names, and those named by every file outside the package
+  // tree that it names (a root script it runs or imports), followed to the end. Only code is
+  // followed: a JSON file outside the tree (tsconfig.base.json's paths, a list of test files) names
+  // packages as data. A literal that also names a file inside the package tree means that file.
+  // Each read keeps the chain of files that leads to it.
+  const FOLLOWED = /\.(ts|tsx|mts|cts|mjs|cjs|js|jsx)$/u;
+  const RESOLVE = ["", ".ts", ".mts", ".mjs", ".js", ".tsx", "/index.ts", "/index.mjs"];
+  const packageReads = new Map();
+  const readsOf = (file, seen = new Set()) => {
+    if (packageReads.has(file)) return packageReads.get(file);
+    if (seen.has(file)) return new Map();
+    seen.add(file);
+    const reads = new Map();
+    for (const group of named.get(file) ?? []) {
+      const inTree = group.some(
+        (candidate) => PACKAGE_TREE.test(candidate) && allFiles.has(candidate),
+      );
+      for (const candidate of group) {
+        // An installed package is pnpm-lock.yaml's, which every task hashes.
+        if (candidate.includes("node_modules/")) continue;
         const target = candidate.match(PACKAGE_TREE)?.[0];
-        if (!target || !packages.has(target)) continue;
-        for (const { directory, task } of owners.get(file) ?? []) {
-          if (definition(directory, task)?.cache === false) continue;
-          if (reached(directory, task).has(target)) continue;
-          const globs = [
-            ...inputs(directory, task),
-            ...(task === "test" ? inputs(directory, "check") : []),
-          ];
-          if (matches(candidate, globs) || matches(`${candidate}/x`, globs)) continue;
-          const { name } = packages.get(directory);
-          problems.push(
-            `${file} reads ${candidate}: add "${packages.get(target).name}#transit" to the dependsOn of ${name}#check`,
-          );
+        if (target && packages.has(target)) {
+          if (!reads.has(target)) reads.set(target, { candidate, via: [file] });
+          continue;
         }
+        if (target || inTree) continue;
+        const rootFile = RESOLVE.map((suffix) => `${candidate}${suffix}`).find(
+          (each) => FOLLOWED.test(each) && allFiles.has(each) && named.has(each),
+        );
+        if (!rootFile || rootFile === file) continue;
+        for (const [each, read] of readsOf(rootFile, seen))
+          if (!reads.has(each)) reads.set(each, { ...read, via: [file, ...read.via] });
       }
     }
+    seen.delete(file);
+    if (seen.size === 0) packageReads.set(file, reads);
+    return reads;
+  };
+  // A dependent loads a package's code, not its tests: these files' reads are charged to every
+  // task that reaches the package, as well as to the package's own tasks.
+  const isTest = (directory, file) =>
+    /^(test|tests|__tests__)\//u.test(file.slice(directory.length + 1)) ||
+    /\.test\.[a-z]+$/u.test(file) ||
+    /(^|\/)vitest[^/]*\.config\.[a-z]+$/u.test(file);
+  const loaded = new Map(
+    [...packages.keys()].map((directory) => [
+      directory,
+      all.filter((file) => file.startsWith(`${directory}/`) && !isTest(directory, file)),
+    ]),
+  );
+
+  const tasks = new Map();
+  for (const [file, owned] of owners)
+    for (const { directory, task } of owned) {
+      const key = `${directory}#${task}`;
+      if (!tasks.has(key)) tasks.set(key, { directory, task, files: [] });
+      tasks.get(key).files.push(file);
+    }
+  for (const { directory, task, files: own } of tasks.values()) {
+    if (definition(directory, task)?.cache === false) continue;
+    const covered = reached(directory, task);
+    const globs = [
+      ...inputs(directory, task),
+      ...(task === "test" ? inputs(directory, "check") : []),
+    ];
+    const { name } = packages.get(directory);
+    const readers = [
+      ...own.map((file) => ({ file, through: "" })),
+      ...[...covered]
+        .filter((each) => each !== directory)
+        .flatMap((each) =>
+          loaded.get(each).map((file) => ({
+            file,
+            through: ` (${packages.get(each).name}, which ${name}#${task} loads)`,
+          })),
+        ),
+    ];
+    for (const { file, through } of readers)
+      for (const [target, { candidate, via }] of readsOf(file)) {
+        if (covered.has(target)) continue;
+        if (matches(candidate, globs) || matches(`${candidate}/x`, globs)) continue;
+        problems.push(
+          `${via.join(" -> ")}${through} reads ${candidate}: add "${packages.get(target).name}#transit" to the dependsOn of ${name}#check`,
+        );
+      }
   }
   return [...new Set(problems)];
 }
@@ -329,6 +424,23 @@ export async function assertTaskHashesFollowInputs(root, unread) {
   }
 }
 
+/**
+ * The check's own controls: without a declaration, a read made through a root script a task runs,
+ * or through the code of a package it depends on, must be refused.
+ */
+async function assertReadsAreFollowed(root, config) {
+  for (const control of FOLLOWED_READS) {
+    const changed = structuredClone(config);
+    const task = changed.tasks[control.task];
+    task.dependsOn = task.dependsOn.filter((each) => !control.drop.includes(each));
+    const problems = await taskInputProblems(root, changed);
+    assert(
+      problems.some((problem) => problem.startsWith(control.problem)),
+      `without ${control.drop.join(", ")} on ${control.task}, the check must refuse "${control.problem}…"`,
+    );
+  }
+}
+
 export async function checkTaskInputs(root) {
   const problems = await taskInputProblems(root);
   assert.deepEqual(
@@ -337,6 +449,7 @@ export async function checkTaskInputs(root) {
     `Turbo task inputs (docs/runbooks/testing.md):\n${problems.join("\n")}`,
   );
   const config = JSON.parse(await readFile(path.join(root, "turbo.json"), "utf8"));
+  await assertReadsAreFollowed(root, config);
   const unread = files(root).find(
     (file) => isDocumentation(file) && !matches(file, config.globalDependencies),
   );

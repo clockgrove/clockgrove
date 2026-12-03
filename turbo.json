@@ -66,7 +66,11 @@
       "outputs": []
     },
     "@clockgrove/domain#check": {
-      "dependsOn": ["transit", "@clockgrove/kernel#transit"],
+      "dependsOn": ["transit", "@clockgrove/application#transit", "@clockgrove/kernel#transit"],
+      "outputs": []
+    },
+    "@clockgrove/kernel#check": {
+      "dependsOn": ["transit", "@clockgrove/application#transit"],
       "outputs": []
     },
     "@clockgrove/runtime#check": {
@@ -86,8 +90,10 @@
       "dependsOn": [
         "transit",
         "@clockgrove/application#transit",
+        "@clockgrove/assets#transit",
         "@clockgrove/contracts#transit",
-        "@clockgrove/runtime#transit"
+        "@clockgrove/runtime#transit",
+        "@clockgrove/web#transit"
       ],
       "outputs": []
     },
@@ -96,7 +102,7 @@
       "outputs": []
     },
     "@clockgrove/world-pack-sdk#check": {
-      "dependsOn": ["transit", "@clockgrove/kernel#transit"],
+      "dependsOn": ["transit", "@clockgrove/application#transit", "@clockgrove/kernel#transit"],
       "outputs": []
     },
     "@clockgrove/testkit#test": {
