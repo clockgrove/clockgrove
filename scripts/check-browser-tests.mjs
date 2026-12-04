@@ -7,8 +7,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 const RULE = "the engine launches no browser: browser tests belong to the client repositories";
-/** The browser toolchain probe and this check's fixtures. An entry ending in "/" allows a directory. */
-const ALLOWED = ["scripts/ci/browser-toolchain.mjs", "scripts/check-browser-tests.mjs"];
+/** This check's own fixtures. An entry ending in "/" allows a directory. */
+const ALLOWED = ["scripts/check-browser-tests.mjs"];
 const allows = (allowed, file) =>
   allowed.some((entry) => (entry.endsWith("/") ? file.startsWith(entry) : file === entry));
 const usages = [
