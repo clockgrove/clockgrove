@@ -51,6 +51,43 @@ and proves resource removal once with ordinary `/tmp` and once with a deliberate
 the long-path case deliberately fails after its query to exercise the same unconditional cleanup
 path.
 
+### One shared server per test run
+
+A `vitest.runtime.config.ts` run (`test:runtime`, the files `test:db` names, every named `test:*`
+script on that config) starts one cluster in its global setup (`@clockgrove/testkit/postgres`,
+`packages/testkit/src/postgres.mjs`, issue 586), applies the schema baseline to it once as the
+database `clockgrove_baseline`, and hands its address to the run's workers through
+`CLOCKGROVE_TEST_DATABASE_SERVER`. There is no server process of its own between them: each
+borrower connects to the cluster and coordinates through PostgreSQL itself. Each
+`withDisposableDatabase` call then gets:
+
+- **its own database**, `clockgrove_<pid>_<n>`, made by `CREATE DATABASE … TEMPLATE` and dropped
+  with every `clockgrove_<pid>_<n>_…` database beside it when the call ends (a crashed worker's
+  copies go when the cluster stops). `applyMigrations` on that fresh
+  copy claims the baseline already in it (the copy is made with a database comment) and
+  returns; a second call is refused, as on any database that holds the schema.
+  The fixture's `database` and `environment.PGDATABASE` name the copy, and a test connects to the
+  cluster by that name; no test names a fixed database on the shared server.
+- **a template of its own state**, when it passes `template: { name, build }`: the caller whose
+  `CREATE DATABASE clockgrove_template_<digest of name>_build` succeeds builds it from a fresh copy
+  and publishes it by renaming it `clockgrove_template_<digest of name>`; later callers wait for
+  that name and copy it. The native harness keeps one per pack, holding the provisioned
+  world, its readers and outsider identity.
+
+Server-wide state is shared: roles, `pg_stat_activity`, `pg_locks`, the server's lifetime,
+database names, and transaction ids with the snapshot horizon. A write transaction another file
+holds open keeps `pg_snapshot_xmin` back in every copy, so an activation event it overlaps reads as
+unsettled until it ends; the owner checks again a second later and tests wait with `expect.poll`.
+Copies are kept apart by name, so test support names each database it makes after its copy
+(`<copy>_…`). A developer command a test spawns (`pnpm dev:world`, `pnpm playground`) drops
+`CLOCKGROVE_TEST_DATABASE_SERVER` from its session's environment and builds and removes its own
+cluster. A test file that stops or restarts the server, changes or counts roles' sessions, reads
+`pg_locks` by relation or creates databases by fixed names calls `needsOwnDatabaseServer("<why>")`
+once at its top level; every database it asks for then comes from a cluster started for that call, as does every call that passes server `settings` and every call
+outside such a run (plain Node scripts, the long-run and load-curve configs). The shared cluster
+allows 500 connections and runs with `fsync`, `synchronous_commit` and `full_page_writes` off,
+since nothing in it outlives the run.
+
 ### Fixture transport: `socket` or `loopback`
 
 The helper (`databaseTransport` in `scripts/database/lib.mjs`) picks the transport in this order:
@@ -78,7 +115,7 @@ a fresh 256-bit password from `crypto.randomBytes`. The admin password reaches `
 `0600` file in the run's owner-private temporary root, deleted as soon as `initdb` returns; every
 login role gets the same password as a SCRAM verifier computed in the helper, so no SQL statement,
 error or server log carries it. The fixture hands it out only as `PGPASSWORD` in its
-`environment` and in the URLs built from it (`connectionString` in
+`environment`, in the shared server's `CLOCKGROVE_TEST_DATABASE_SERVER` and in the URLs built from it (`connectionString` in
 `apps/runtime/test/world-fixture.ts`, the native harness's Hyperdrive bindings); it is never
 logged or written elsewhere. Inside a Pendulum sandbox the loopback listener is also confined to
 the sandbox's own network namespace.
@@ -939,8 +976,9 @@ pnpm run verify:docs
 ## Owned local backup/restore integrity
 
 W0-010 qualification extends the existing disposable cluster with one custom-format pg_dump/
-pg_restore roundtrip. Verified 18.6 tools restore into clockgrove_owned_restore, explicitly created
-in the already owned cluster. Cluster-global accepted admin/migrator/runtime roles are verified
+pg_restore roundtrip. Verified 18.6 tools restore into `<database>_restore`, named after the
+fixture's database and explicitly created on its server (on the shared test server, a sibling the
+borrower drops with the copy). Cluster-global accepted admin/migrator/runtime roles are verified
 before restore; database dumps cannot recreate them. The schema baseline and the committed runtime
 journal journey establish source history. Every canonical row is compared exactly, including bytea
 command/event bytes, hashes, stable receipts, stream/partition heads and dispatch counts. Schema

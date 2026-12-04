@@ -56,7 +56,7 @@ it("admits exact approved writes once under current canonical authority and shar
       INSERT INTO clockgrove.events(event_id,tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,stream_sequence,partition_sequence,event_type,schema_version,simulation_time,command_id,correlation_id,principal_id,privacy_class,payload_hash,attribution,policy_versions,payload,event_bytes)
         SELECT 'research-'||n,'tenant-a','world-a','timeline-a','partition-a','space-a','stream-a',n,n,'ResearchFixture',2,0,'command-a','correlation-a','principal-a','conversation','hash-'||n,'{}','{}','{}',convert_to('{"schemaVersion":2}','UTF8') FROM generate_series(3,25) n;`);
     const clients = [0, 1].map(() =>
-      connect(fixture.environment, "clockgrove", "clockgrove_admin"),
+      connect(fixture.environment, fixture.database, "clockgrove_admin"),
     );
     const ports = clients.map((client) => new PostgreSqlMcpWriteAdmission(client));
     const read = new PostgreSqlMcpReadAdmission(clients[0]!);
@@ -268,7 +268,7 @@ it("admits exact approved writes once under current canonical authority and shar
       });
       expect(await ports[1]!.reserve(exact)).toEqual(uncertain);
       expect(await ports[0]!.admit(exact.intent, exact.arguments)).toBeNull();
-      const restarted = connect(fixture.environment, "clockgrove", "clockgrove_admin");
+      const restarted = connect(fixture.environment, fixture.database, "clockgrove_admin");
       try {
         const reconnectedApprovals = new PostgreSqlEffectApprovals(restarted);
         const reconnectedApproval = await reconnectedApprovals.read(exact.approval);

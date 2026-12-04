@@ -3,13 +3,19 @@ import { constants } from "node:fs";
 import { access, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
+import startSharedDatabaseServer from "../../packages/testkit/src/postgres.mjs";
 import {
+  applyMigrations,
   assertSupportedPgvectorVersion,
   databaseTransport,
+  psql,
   psqlQuery,
+  sharedServerVariable,
   withDisposableDatabase,
 } from "../../scripts/database/lib.mjs";
+import { withSubprocessDeadline } from "../../scripts/lib/subprocess.mjs";
 
 export async function testDisposableDatabaseLifecycle() {
   for (const source of ["available pgvector extension", "installed pgvector extension"]) {
@@ -99,6 +105,166 @@ export async function testDisposableDatabaseLifecycle() {
     else process.env.TMPDIR = originalTmpdir;
     await rm(longTmpdirOwner, { recursive: true, force: true });
   }
+}
+
+/**
+ * The shared server of a test run (issue 586): each borrower gets its own copy, which its
+ * environment names; the migrated baseline is claimed once; a template is built once and then
+ * copied; a released copy is dropped.
+ */
+export async function testSharedDatabaseServer() {
+  const stop = await startSharedDatabaseServer();
+  try {
+    let inserted;
+    const bothInserted = new Promise((resolve) => (inserted = resolve));
+    let pending = 2;
+    const copies = await Promise.all(
+      ["tenant-left", "tenant-right"].map((tenant) =>
+        withDisposableDatabase(async ({ tools, environment, database }) => {
+          await applyMigrations(tools, environment);
+          await assertStrict.rejects(applyMigrations(tools, environment), /already holds/u);
+          await psql(
+            tools,
+            environment,
+            `INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES ('${tenant}', 'x')`,
+          );
+          if (--pending === 0) inserted();
+          await bothInserted;
+          const seen = await psqlQuery(
+            tools,
+            environment,
+            "SELECT current_database() || '|' || string_agg(tenant_id, ',') FROM clockgrove.tenants",
+          );
+          assertStrict.equal(environment.PGDATABASE, database);
+          assertStrict.equal(seen.trim(), `${database}|${tenant}`);
+          return database;
+        }),
+      ),
+    );
+    assertStrict.notEqual(copies[0], copies[1]);
+    let builds = 0;
+    const template = {
+      name: "lifecycle",
+      build: async ({ tools, environment }) => {
+        builds += 1;
+        await applyMigrations(tools, environment);
+        await psql(
+          tools,
+          environment,
+          "INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES ('tenant-template', 'x')",
+        );
+      },
+    };
+    for (let round = 0; round < 2; round += 1)
+      await withDisposableDatabase(
+        async ({ tools, environment }) => {
+          const tenants = "SELECT string_agg(tenant_id, ',') FROM clockgrove.tenants";
+          assertStrict.equal(
+            (await psqlQuery(tools, environment, tenants)).trim(),
+            "tenant-template",
+          );
+          if (round === 1) {
+            const admin = { ...environment, PGDATABASE: "postgres" };
+            const left = `SELECT count(*) FROM pg_database WHERE datname IN ('${copies.join("', '")}')`;
+            for (let tries = 0; (await psqlQuery(tools, admin, left)).trim() !== "0"; tries += 1) {
+              assert(tries < 50, "a released copy was not dropped");
+              await delay(100);
+            }
+          }
+        },
+        { template },
+      );
+    assertStrict.equal(builds, 1);
+    await testSharedServerRecovery();
+  } finally {
+    await stop();
+  }
+}
+
+/** Cleanup runs past a cancelled scope; a failed or abandoned template build is built again. */
+async function testSharedServerRecovery() {
+  const { tools } = JSON.parse(process.env[sharedServerVariable]);
+  const names = async (pattern) =>
+    (
+      await withDisposableDatabase(({ environment }) =>
+        psqlQuery(
+          tools,
+          { ...environment, PGDATABASE: "postgres" },
+          `SELECT string_agg(datname, ',' ORDER BY datname) FROM pg_database WHERE datname LIKE '${pattern}'`,
+        ),
+      )
+    ).trim();
+  // The deadline aborts the scope; the copy is still dropped and the operation's error kept.
+  let cancelled;
+  await assertStrict.rejects(
+    withSubprocessDeadline(
+      () =>
+        withDisposableDatabase(async ({ database }) => {
+          cancelled = database;
+          await delay(1_500);
+          throw new Error("the operation's own failure");
+        }),
+      1_000,
+    ),
+    /the operation's own failure/u,
+  );
+  assertStrict.equal(await names(cancelled), "");
+  // Ending a copy drops its own `<copy>_…` siblings only, not a copy whose name differs where its
+  // underscores are (another worker's `clockgrove_<pid>9<n>_…`).
+  let bystander;
+  await withDisposableDatabase(async ({ database, environment }) => {
+    bystander = `${database.replace(/_(\d+)$/u, "9$1")}_bystander`;
+    await psql(tools, { ...environment, PGDATABASE: "postgres" }, `CREATE DATABASE ${bystander}`);
+  });
+  assertStrict.equal(await names(bystander), bystander);
+  await withDisposableDatabase(async ({ environment }) => {
+    await psql(tools, { ...environment, PGDATABASE: "postgres" }, `DROP DATABASE ${bystander}`);
+  });
+  // A failed build leaves no `_build`; the next borrower builds it.
+  const recovering = (fail) => ({
+    name: `recovering-${fail}`,
+    build: async ({ tools: buildTools, environment }) => {
+      if (fail === "throws") throw new Error("build failed");
+      await applyMigrations(buildTools, environment);
+    },
+  });
+  await assertStrict.rejects(
+    withDisposableDatabase(() => {}, { template: recovering("throws") }),
+    /build failed/u,
+  );
+  assertStrict.equal(await names("clockgrove\\_template\\_%\\_build"), "");
+  // A `_build` with no builder session (its worker died) is dropped by a waiter and rebuilt.
+  let abandoned;
+  await assertStrict.rejects(
+    withDisposableDatabase(
+      () => {
+        throw new Error("unreachable");
+      },
+      {
+        template: {
+          name: "abandoned",
+          build: async ({ database }) => {
+            abandoned = database;
+            throw new Error("abandon");
+          },
+        },
+      },
+    ),
+    /abandon/u,
+  );
+  await withDisposableDatabase(async ({ environment }) => {
+    await psql(tools, { ...environment, PGDATABASE: "postgres" }, `CREATE DATABASE ${abandoned}`);
+  });
+  let rebuilt = 0;
+  await withDisposableDatabase(() => {}, {
+    template: {
+      name: "abandoned",
+      build: async () => {
+        rebuilt += 1;
+      },
+    },
+  });
+  assertStrict.equal(rebuilt, 1);
 }
 
 async function probeLifecycle(resources, failure) {

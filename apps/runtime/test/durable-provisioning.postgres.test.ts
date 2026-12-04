@@ -1,3 +1,4 @@
+import { Socket } from "node:net";
 import {
   decodeCanonicalNode,
   encodeProvisioningSource,
@@ -65,20 +66,36 @@ async function withNativeBirthOwner(operation: (owner: NativeBirthOwner) => Prom
       client = undefined;
       await open?.end();
     };
-    const open = async (database: string) => {
+    // The borrowed copy's own name; its pristine twin is `<copy>_pristine` (native-harness.ts).
+    const database = native.fixture.environment.PGDATABASE!;
+    const open = async (name: string) => {
       const { PGHOST, PGPORT, PGUSER, PGPASSWORD } = native.fixture.environment;
+      // Socket mode's PGHOST is an abstract socket (`@…`), which pg would resolve as a host name.
+      const socket = PGHOST?.startsWith("@")
+        ? `\0${PGHOST.slice(1)}/.s.PGSQL.${PGPORT}`
+        : undefined;
       const opened = new pg.Client({
         host: PGHOST,
         port: Number(PGPORT),
         user: PGUSER,
         password: PGPASSWORD,
-        database,
+        database: name,
+        ...(socket === undefined
+          ? {}
+          : {
+              stream: () => {
+                const stream = new Socket();
+                const connect = stream.connect.bind(stream);
+                stream.connect = (() => connect(socket)) as typeof stream.connect;
+                return stream;
+              },
+            }),
       });
       await opened.connect();
       return opened;
     };
     const sql = async (text: string) => {
-      client ??= await open("clockgrove");
+      client ??= await open(database);
       // A query of several statements answers each; `psql` prints the last.
       type Rows = pg.QueryArrayResult<(string | null)[]>;
       const results = (await client.query({
@@ -103,8 +120,8 @@ async function withNativeBirthOwner(operation: (owner: NativeBirthOwner) => Prom
           await close();
           const cluster = await open("postgres");
           try {
-            await cluster.query("DROP DATABASE clockgrove WITH (FORCE)");
-            await cluster.query("CREATE DATABASE clockgrove TEMPLATE clockgrove_pristine");
+            await cluster.query(`DROP DATABASE ${database} WITH (FORCE)`);
+            await cluster.query(`CREATE DATABASE ${database} TEMPLATE ${database}_pristine`);
           } finally {
             await cluster.end();
           }

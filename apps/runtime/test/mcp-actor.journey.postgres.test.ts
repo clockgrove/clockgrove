@@ -373,7 +373,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
           throw new Error("static credential fixture");
         },
         openProvider: async (scope) => {
-          const secret = connect(owner.fixture.environment, "clockgrove", "clockgrove_admin");
+          const secret = connect(
+            owner.fixture.environment,
+            owner.fixture.database,
+            "clockgrove_admin",
+          );
           await secret.query("SET ROLE clockgrove_mcp_secrets");
           return openPostgreSqlMcpProvider(
             secret,

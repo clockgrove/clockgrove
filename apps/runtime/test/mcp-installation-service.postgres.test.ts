@@ -112,7 +112,7 @@ it("admits operator discovery into the Journal, pins reviews through refresh and
         return fetch(`${origin}${new URL(url).pathname}`, init);
       },
     };
-    const client = connect(fixture.environment, "clockgrove", "clockgrove_runtime");
+    const client = connect(fixture.environment, fixture.database, "clockgrove_runtime");
     const store = new PostgreSqlMcpInstallations(client);
     const bindings = new PostgreSqlMcpBindings(client);
     const available = async () => {

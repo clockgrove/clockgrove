@@ -57,7 +57,9 @@ describe("native Durable Object PostgreSQL recovery journey", () => {
             const issuer = await createTestIssuer();
             const member = await issuer.mint("local-subject", { expiresIn: 3600 });
             const connection = (role: string) => {
-              const url = new URL(`postgres://${role}@127.0.0.1:${port}/clockgrove`);
+              const url = new URL(
+                `postgres://${role}@127.0.0.1:${port}/${inherited.environment.PGDATABASE}`,
+              );
               url.password = inherited.environment.PGPASSWORD ?? fixturePassword;
               return url.toString();
             };

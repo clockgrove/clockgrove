@@ -129,7 +129,7 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
       const withAdmin = async <T>(
         operation: (client: ReturnType<typeof connect>) => Promise<T>,
       ) => {
-        const client = connect(fixture.environment, "clockgrove", "clockgrove_admin");
+        const client = connect(fixture.environment, fixture.database, "clockgrove_admin");
         try {
           return await operation(client);
         } finally {
@@ -184,7 +184,7 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
           throw new Error("not used");
         },
         openProvider: async (credentialScope) => {
-          const secretClient = connect(fixture.environment, "clockgrove", "clockgrove_admin");
+          const secretClient = connect(fixture.environment, fixture.database, "clockgrove_admin");
           await secretClient.query("SET ROLE clockgrove_mcp_secrets");
           return openPostgreSqlMcpProvider(
             secretClient,
@@ -527,7 +527,7 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
       const slow = await prepare("slow");
       await research.executeTool(participant, slow.fiber, slow.proposal, slow.call);
       const slowQueue = queued.shift()!;
-      const blocker = connect(fixture.environment, "clockgrove", "clockgrove_admin");
+      const blocker = connect(fixture.environment, fixture.database, "clockgrove_admin");
       let openGate = () => {};
       slowGate = new Promise((resolve) => {
         openGate = resolve;

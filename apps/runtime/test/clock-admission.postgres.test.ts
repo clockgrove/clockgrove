@@ -36,7 +36,7 @@ describe("durable clock admission", () => {
         fixture,
         world,
         "principal-admission",
-        "clockgrove",
+        fixture.database,
       );
       const sql = truthOf(fixture);
       const original = await sql(

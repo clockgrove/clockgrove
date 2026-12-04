@@ -26,8 +26,8 @@ it("claims once, preserves encrypted replay and unknown cost, and reconciles cra
       (tenant_id,world_id,timeline_id,space_id,effect_id,idempotency_key,actor_id,principal_id,call_id,capability_id,grant_id,policy_version,arguments_hash,reserved_microusd,disposition,outcome_code,ended_at)
       VALUES ('tenant-j-a','world-j-a','timeline-j-a','space-j-a','blocked','blocked','fixture-actor','principal-j-a','blocked','fixture-read','grant-a','policy-a',repeat('a',64),0,'blocked','policy_blocked',statement_timestamp());`);
     const clients = [
-      connect(fixture.environment, "clockgrove", "clockgrove_admin"),
-      connect(fixture.environment, "clockgrove", "clockgrove_admin"),
+      connect(fixture.environment, fixture.database, "clockgrove_admin"),
+      connect(fixture.environment, fixture.database, "clockgrove_admin"),
     ];
     const ports = clients.map((client) => new PostgreSqlEffects(client));
     const port = ports[0]!;

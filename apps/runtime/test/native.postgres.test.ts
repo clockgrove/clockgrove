@@ -7,10 +7,14 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 // biome-ignore format: @ts-expect-error covers only the next line, so the import stays on one line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import { applyMigrations, psql, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { applyMigrations, needsOwnDatabaseServer, psql, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { ownedSubprocess, withSubprocessDeadline } from "../../../scripts/lib/subprocess.mjs";
 import { TEST_ISSUER } from "../local/test-issuer.js";
+
+needsOwnDatabaseServer(
+  "it stalls the server and asserts it stops; its child journey counts pg_stat_activity",
+);
 
 const require = createRequire(import.meta.url);
 const wranglerPackage = require.resolve("wrangler/package.json");

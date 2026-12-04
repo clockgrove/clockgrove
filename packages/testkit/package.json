@@ -8,6 +8,9 @@
     ".": {
       "types": "./src/index.ts",
       "import": "./src/index.ts"
+    },
+    "./postgres": {
+      "import": "./src/postgres.mjs"
     }
   },
   "scripts": {

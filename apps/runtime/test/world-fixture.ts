@@ -59,12 +59,14 @@ import {
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { seedProvisioningBirth as seedBirth } from "../src/workflows.js";
 
-// Shared by the PostgreSQL integration tests: clusters held across a file's tests, connections, the
+// Shared by the PostgreSQL integration tests: databases held across a file's tests, connections, the
 // shipped and lamp packs as provisionable worlds, and the pure kernel model a Journal run must match.
 
 export interface DatabaseFixture {
   readonly tools: { readonly psql: string };
   readonly environment: Readonly<Record<string, string>>;
+  /** The database's name on its server, which `environment.PGDATABASE` also names. */
+  readonly database?: string;
 }
 
 export interface PackSource {
@@ -77,7 +79,7 @@ const hashPorts = { sha256: sha256Hex };
 
 export function connectionString(
   environment: Readonly<Record<string, string>>,
-  database = "clockgrove",
+  database = environment.PGDATABASE!,
   role = "clockgrove_runtime",
 ): string {
   // Loopback mode (scripts/database/lib.mjs) listens on 127.0.0.1 with the run's password.
@@ -92,10 +94,10 @@ export function connectionString(
   return url.toString();
 }
 
-/** A connection to `database` (the migrated `clockgrove` database by default), as the runtime role by default. */
+/** A connection to `database` (the fixture's own database by default), as the runtime role by default. */
 export function connect(
   environment: Readonly<Record<string, string>>,
-  database = "clockgrove",
+  database = environment.PGDATABASE!,
   role = "clockgrove_runtime",
 ): HyperdrivePostgreSqlClient {
   return new HyperdrivePostgreSqlClient(connectionString(environment, database, role));
@@ -104,7 +106,7 @@ export function connect(
 export async function withClient<T>(
   environment: Readonly<Record<string, string>>,
   operation: (client: HyperdrivePostgreSqlClient) => Promise<T>,
-  database = "clockgrove",
+  database = environment.PGDATABASE!,
   role = "clockgrove_runtime",
 ): Promise<T> {
   const client = connect(environment, database, role);
@@ -118,7 +120,7 @@ export async function withClient<T>(
 /** Admin SQL against `database`, trimmed. */
 export function truthOf(
   fixture: DatabaseFixture,
-  database = "clockgrove",
+  database = fixture.environment.PGDATABASE!,
 ): (sql: string) => Promise<string> {
   return async (sql) =>
     (await psqlQuery(fixture.tools, { ...fixture.environment, PGDATABASE: database }, sql)).trim();
@@ -343,7 +345,7 @@ export async function provisionTestWorld(
   fixture: DatabaseFixture,
   world: TestWorld,
   principal: string,
-  database = "clockgrove",
+  database = fixture.environment.PGDATABASE!,
 ): Promise<ProvisionedPartition> {
   const { tenantId, worldId, timelineId, partitionId: worldPartition } = world.birth.world;
   await truthOf(

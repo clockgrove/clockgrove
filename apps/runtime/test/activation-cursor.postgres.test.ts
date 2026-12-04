@@ -15,8 +15,10 @@ import {
   fixtureRequest,
 } from "../../../packages/application/test/journal-request-fixture.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
-import { applyMigrations } from "../../../scripts/database/lib.mjs";
+import { applyMigrations, needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
 import { connect, holdCluster, truthOf } from "./world-fixture.js";
+
+needsOwnDatabaseServer("it creates and restores databases by name");
 
 // Issue 128: two partitions of one timeline commit in parallel under separate head locks, so a
 // lower journal position can become visible after a higher one. A subscription must still read each

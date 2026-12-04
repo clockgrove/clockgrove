@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+
+needsOwnDatabaseServer("it reads graph_edges locks from pg_locks by relation");
 
 // Issue 543: the world graph's bounded traversal through the runtime's HTTP surface, with every typed
 // refusal, the caller's ceiling and the audit.

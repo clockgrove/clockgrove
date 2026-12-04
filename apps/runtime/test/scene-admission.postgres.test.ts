@@ -13,6 +13,8 @@ import {
   SceneCompatibilityError,
 } from "@clockgrove/contracts";
 import { describe, expect, it, vi } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
 import { TEST_ISSUER } from "../local/test-issuer.js";
 import type { RuntimeStateView } from "../src/inspector.js";
 import { SPACE_MAILBOX_BOUNDS } from "../src/mailbox.js";
@@ -25,6 +27,8 @@ import {
   waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+
+needsOwnDatabaseServer("it counts lock waits in pg_stat_activity");
 
 describe("native authenticated hibernatable scene admission", () => {
   it.skipIf(isNativeWorldOwnerChild())(

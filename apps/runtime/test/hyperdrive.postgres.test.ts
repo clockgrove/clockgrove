@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import { databaseIsolationQuery } from "../../../scripts/database/isolation.mjs";
 import {
   applyMigrations,
+  needsOwnDatabaseServer,
   psql,
   psqlQuery,
   withDisposableDatabase,
@@ -30,6 +31,8 @@ import { TrustedRuntimeRequestAuthenticator } from "../src/trusted-composition.j
 import { authenticationRequest } from "./auth-fixture.js";
 import { connectionString } from "./world-fixture.js";
 
+needsOwnDatabaseServer("it terminates and counts the server's role sessions");
+
 interface DatabaseFixture {
   readonly tools: { readonly psql: string };
   readonly environment: Readonly<Record<string, string>>;
@@ -39,7 +42,8 @@ describe("Hyperdrive PostgreSQL adapter", () => {
   it("composes trusted-issuer authentication and durable authority over isolated PostgreSQL", async () => {
     await withDisposableDatabase(async ({ tools, environment }: DatabaseFixture) => {
       await applyMigrations(tools, environment);
-      const connection = (role: string) => connectionString(environment, "clockgrove", role);
+      const connection = (role: string) =>
+        connectionString(environment, environment.PGDATABASE, role);
       const isolation = () =>
         withHyperdrivePostgreSqlClient(connection("clockgrove_admin"), async (client) => {
           await client.query("SET ROLE clockgrove_migrator");
@@ -316,7 +320,7 @@ describe("Hyperdrive PostgreSQL adapter", () => {
         { MANAGEMENT_DATABASE_URL: "" },
         {
           MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader").replace(
-            "/clockgrove?",
+            `/${environment.PGDATABASE}?`,
             "/other?",
           ),
         },

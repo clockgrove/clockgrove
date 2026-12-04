@@ -54,7 +54,7 @@ it("journals exact-pin scoped MCP policy and rejects self-grants, stale pins and
       partitionId: "partition-j-a",
       streamId: "stream-j-a",
     };
-    const client = connect(fixture.environment, "clockgrove", "clockgrove_runtime");
+    const client = connect(fixture.environment, fixture.database, "clockgrove_runtime");
     const installations = new PostgreSqlMcpInstallations(client);
     const bindings = new PostgreSqlMcpBindings(client);
     const context = {

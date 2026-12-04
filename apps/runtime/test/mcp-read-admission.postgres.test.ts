@@ -48,8 +48,8 @@ it("reserves canonical read admission once, bounds concurrent turns and rechecks
       INSERT INTO clockgrove.events(event_id,tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,stream_sequence,partition_sequence,event_type,schema_version,simulation_time,command_id,correlation_id,principal_id,privacy_class,payload_hash,attribution,policy_versions,payload,event_bytes)
         SELECT 'research-'||n,'tenant-a','world-a','timeline-a','partition-a','space-a','stream-a',n,n,'ResearchFixture',2,0,'command-a','correlation-a','principal-a','conversation','hash-'||n,'{}','{}','{}',convert_to('{"schemaVersion":2}','UTF8') FROM generate_series(3,25) n;`);
     const clients = [
-      connect(fixture.environment, "clockgrove", "clockgrove_admin"),
-      connect(fixture.environment, "clockgrove", "clockgrove_admin"),
+      connect(fixture.environment, fixture.database, "clockgrove_admin"),
+      connect(fixture.environment, fixture.database, "clockgrove_admin"),
     ];
     const ports = clients.map((c) => new PostgreSqlMcpReadAdmission(c));
     const port = ports[0]!;

@@ -6,6 +6,8 @@ import {
 import { type CommandEnvelope, decodeOpaqueId } from "@clockgrove/contracts";
 import { withClientTransaction } from "@clockgrove/persistence";
 import { describe, expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
 import { stableWorkflowInstanceId } from "../src/routing.js";
 import {
   advanceCommand,
@@ -29,6 +31,10 @@ import {
   waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+
+needsOwnDatabaseServer(
+  "it limits and terminates every clockgrove_runtime connection on the server",
+);
 
 const FILE = "apps/runtime/test/canonical-outage.postgres.test.ts";
 const RUNTIME = "FROM pg_stat_activity WHERE usename='clockgrove_runtime'";

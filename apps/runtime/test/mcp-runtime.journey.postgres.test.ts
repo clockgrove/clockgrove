@@ -167,7 +167,9 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
       INSERT INTO clockgrove_management.identity_links VALUES ('${issuer.issuer}','owner','fixture-identity','principal-j-a',NULL);`);
         await fixture.withLoopbackTransport(async (port) => {
           const connection = (role: string) => {
-            const url = new URL(`postgres://${role}@127.0.0.1:${port}/clockgrove`);
+            const url = new URL(
+              `postgres://${role}@127.0.0.1:${port}/${fixture.environment.PGDATABASE}`,
+            );
             url.password = fixture.environment.PGPASSWORD ?? ["local", "fixture"].join("-");
             return url.toString();
           };

@@ -9,6 +9,8 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import { canonicalBytes } from "@clockgrove/kernel";
 import { withClientTransaction } from "@clockgrove/persistence";
 import { describe, expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
 import { decodeWorldCommandInput, PostgreSqlCommandOwner } from "../src/world-commands.js";
 import {
   advanceCommand,
@@ -26,6 +28,8 @@ import {
   waitForOwnerSql,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+
+needsOwnDatabaseServer("it counts clockgrove_runtime sessions in pg_stat_activity");
 
 describe("authenticated native physical owner", () => {
   it.skipIf(isNativeWorldOwnerChild())(

@@ -29,8 +29,8 @@ it("atomically persists exact admitted intent/outbox pairs and refuses conflicti
       INSERT INTO clockgrove.timeline_partitions(tenant_id,world_id,timeline_id,partition_id,space_id)
         VALUES ('tenant-a','world-a','preview','preview','space-a');`);
     const clients = [
-      connect(fixture.environment, "clockgrove", "clockgrove_admin"),
-      connect(fixture.environment, "clockgrove", "clockgrove_admin"),
+      connect(fixture.environment, fixture.database, "clockgrove_admin"),
+      connect(fixture.environment, fixture.database, "clockgrove_admin"),
     ];
     const ports = clients.map((client) => new PostgreSqlEffects(client));
     const port = ports[0]!;
