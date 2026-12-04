@@ -209,6 +209,17 @@ async function testSharedServerRecovery() {
     /the operation's own failure/u,
   );
   assertStrict.equal(await names(cancelled), "");
+  // Ending a copy drops its own `<copy>_…` siblings only, not a copy whose name differs where its
+  // underscores are (another worker's `clockgrove_<pid>9<n>_…`).
+  let bystander;
+  await withDisposableDatabase(async ({ database, environment }) => {
+    bystander = `${database.replace(/_(\d+)$/u, "9$1")}_bystander`;
+    await psql(tools, { ...environment, PGDATABASE: "postgres" }, `CREATE DATABASE ${bystander}`);
+  });
+  assertStrict.equal(await names(bystander), bystander);
+  await withDisposableDatabase(async ({ environment }) => {
+    await psql(tools, { ...environment, PGDATABASE: "postgres" }, `DROP DATABASE ${bystander}`);
+  });
   // A failed build leaves no `_build`; the next borrower builds it.
   const recovering = (fail) => ({
     name: `recovering-${fail}`,

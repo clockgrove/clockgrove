@@ -90,7 +90,8 @@ export async function borrowDatabase(server, operation, template) {
     active = false;
     await rm(temporaryRoot, { recursive: true, force: true });
     // The operation's own error wins over a failed drop.
-    await drop(`datname = '${database}' OR datname LIKE '${database}\\_%'`).catch((error) => {
+    // A literal prefix: in LIKE the copy name's own underscores would match other copies.
+    await drop(`datname = '${database}' OR starts_with(datname, '${database}_')`).catch((error) => {
       if (!failed) throw error;
     });
   }
