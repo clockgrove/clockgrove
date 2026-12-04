@@ -59,7 +59,8 @@ describe("token secrecy", () => {
       });
     await withDisposableDatabase(async ({ tools, environment }: DatabaseFixture) => {
       await applyMigrations(tools, environment);
-      const connection = (role: string) => connectionString(environment, "clockgrove", role);
+      const connection = (role: string) =>
+        connectionString(environment, environment.PGDATABASE, role);
       await psql(tools, environment, seedSql);
       await psql(
         tools,
