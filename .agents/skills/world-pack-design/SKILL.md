@@ -13,7 +13,7 @@ These are the authority; where this page and they differ, they win.
 
 - `packages/world-pack-sdk/docs/`: source and compatibility, collections (spaces, rules, capabilities, seed commands, closed-world authoring), migrations, hashing and output, refusal codes.
 - `packages/simulator/docs/genesis.md`, `conformance.md` and `cli.md`: seeding, the conformance suite, golden review, the `clockgrove pack` commands.
-- `packages/assets/docs/pipeline.md` and `docs/protocols/world-presentation.md`: asset manifests, style profiles, atlases and what a world supplies to the shell.
+- `docs/protocols/world-presentation.md`: the world inputs a pack supplies and its asset ids.
 - `docs/runbooks/runtime.md` (Durable world provisioning and readiness) and `docs/clockgrove-cloudflare-implementation-plan.md` §8.
 - `worlds/fixture/README.md`: the fixture packs.
 
@@ -32,7 +32,7 @@ When adding a concept, ask: is it intrinsic to every world, or only to one? Coul
 - **Content change, version bump.** Changing committed pack content raises the minor version, re-records `expectedSeedProjectionHash`, updates the pack version in its scenario and long-run documents, and regenerates goldens through the golden review workflow. The `@1` major pin stays.
 - **Archetypes for shape, instances for identity.** Archetypes and traits declare reusable defaults and ceilings; instances hold identity, containment, condition and exceptional restrictions. Mobility narrows world to space to role to archetype to instance, deny wins.
 - **Bounded behaviour.** Use declarative rules, known component operations and declared capabilities. No arbitrary code uploaded into a live world.
-- **Presentation is not simulation.** Semantic presentation roles bind to reviewed assets; renderer texture IDs never become domain state. Assets carry license, provenance, hash, dimensions, anchors and footprint. `reference/asset-style.json` is versioned apart from the pack and does not change its content hash.
+- **Assets are ids, not files.** A pack's `assets` entry is exactly `{ "id": "<identity>" }`; the engine refers to an asset only by that id. Its files, style, licence and review belong to the client that draws the world, never to the pack or the engine.
 - **Upgrades are not reinterpretation.** Migrations are validated and planned by the SDK; applying them to installed worlds is later-wave work (Wave 7). History stays inspectable under the version it was made with.
 - **Authoring produces typed changes.** Natural-language authoring compiles to a validated changeset applied to a preview timeline, then promoted as fresh intent (Wave 7 plan). Exporting live changes into reusable pack source is a separate, deliberate step.
 

@@ -13,7 +13,7 @@ The contracts below are the authority; where this page and they differ, they win
 
 - `docs/protocols/realtime-projection.md`: lanes, snapshots, ordered patches, convergence, cues, arrival, navigation, audiences and privacy.
 - `apps/web/README.md` and `apps/web/docs/scene.md`: the shell, the `WorldSceneAdapter`, isometric rules, asset loading and scene budgets.
-- `docs/protocols/world-presentation.md`: what a world supplies (theme, atlases, scene rules) and what it may not.
+- `docs/protocols/world-presentation.md`: world inputs and asset ids.
 - `docs/waves/clockgrove-wave-4-visual-projection-web-client-implementation-plan.md`: §3 ownership, §6 wire contracts, §8 convergence, §9 scene, §11 text path, §15 suites.
 - `docs/adr/clockgrove-adr-renderer-bake-off.md`: why the renderer is Three.js `WebGPURenderer` with WebGL2 fallback.
 
