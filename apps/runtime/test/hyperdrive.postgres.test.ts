@@ -117,6 +117,35 @@ describe("Hyperdrive PostgreSQL adapter", () => {
       expect(authority.workspaceMembershipId).toBeUndefined();
       expect(authority.roles).toEqual(["world-member"]);
       expect(authority.privacyCeiling.allowedCategories).toEqual(["operator_evidence"]);
+      // Identity linking through the composed Management port: a second subject links to the same
+      // principal once, records who linked it, and then authenticates as that principal.
+      const linking = dependencies.identityLinking;
+      if (linking === undefined) throw new Error("composition has no identity linking");
+      const linker = { issuer: issuer.issuer, subject: "local-subject" };
+      const linkedCredential = await issuer.mint("linked-subject", { expiresIn: 3600 });
+      await expect(authenticator.authenticate(request({}, linkedCredential))).rejects.toMatchObject(
+        {
+          reason: "unmapped-identity",
+        },
+      );
+      expect(
+        await linking.linkIdentity(issuer.issuer, "linked-subject", authority.principalId, linker),
+      ).toBe("linked");
+      expect(
+        await linking.linkIdentity(issuer.issuer, "linked-subject", authority.principalId, linker),
+      ).toBe("taken");
+      expect((await authenticator.authenticate(request({}, linkedCredential))).principalId).toBe(
+        "principal-runtime",
+      );
+      expect(
+        (
+          await psqlQuery(
+            tools,
+            environment,
+            "SELECT principal_id || '|' || linked_by_issuer || '|' || linked_by_subject || '|' || (linked_at IS NOT NULL) FROM clockgrove_management.identity_links WHERE subject = 'linked-subject'",
+          )
+        ).trim(),
+      ).toBe(`principal-runtime|${issuer.issuer}|local-subject|true`);
       const accepted = await worker.fetch(request());
       expect(accepted.status).toBe(200);
       const duplicate = await worker.fetch(request());
@@ -311,6 +340,8 @@ describe("Hyperdrive PostgreSQL adapter", () => {
           expect(
             await reader.resolvePrincipal({
               externalIdentityId: decodeOpaqueId("unknown", "ExternalIdentityId"),
+              authentication: { issuer: issuer.issuer, authenticatedAt: 0, expiresAt: 0 },
+              facts: {},
             }),
           ).toBeUndefined();
           const cleared = await client.query(
@@ -342,15 +373,6 @@ describe("Hyperdrive PostgreSQL adapter", () => {
           ).rejects.toThrow();
         },
       );
-      await withHyperdrivePostgreSqlClient(
-        connection("clockgrove_auth_verifier"),
-        async (client) => {
-          await expect(client.query("DELETE FROM clockgrove_auth.session")).rejects.toThrow();
-          await expect(
-            client.query("SELECT * FROM clockgrove_management.identity_links"),
-          ).rejects.toThrow();
-        },
-      );
       // A failed operation still releases its connection.
       await expect(
         withHyperdrivePostgreSqlClient(connection("clockgrove_runtime"), async (client) => {
@@ -363,7 +385,7 @@ describe("Hyperdrive PostgreSQL adapter", () => {
           await psqlQuery(
             tools,
             environment,
-            "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('clockgrove_runtime', 'clockgrove_auth_verifier', 'clockgrove_management_reader', 'clockgrove_world_reader')",
+            "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('clockgrove_runtime', 'clockgrove_management_reader', 'clockgrove_world_reader')",
           )
         ).trim(),
       ).toBe("0");

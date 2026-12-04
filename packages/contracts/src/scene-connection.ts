@@ -5,6 +5,12 @@ import {
   decodeObservationRequest,
   type InspectorEvidenceClass,
 } from "./browser-protocol.js";
+import {
+  type CallerAuthentication,
+  type CallerKind,
+  decodeCallerAuthentication,
+  decodeCallerKind,
+} from "./caller.js";
 import { decodeOpaqueId, type ObjectId } from "./ids.js";
 import { PRIVACY_CATEGORIES, type PrivacyCategory } from "./privacy.js";
 import {
@@ -25,7 +31,68 @@ import {
 } from "./validation.js";
 
 export const SCENE_PROTOCOL = "clockgrove.scene.v1";
-export const SCENE_CREDENTIAL_PREFIX = "clockgrove.bearer.";
+/**
+ * The scene stream's only credential: a connection ticket, carried as the subprotocol
+ * `clockgrove.ticket.<ticket>` next to `SCENE_PROTOCOL`, since a browser cannot set headers on a
+ * WebSocket. Never a URL parameter, never the token itself.
+ */
+export const SCENE_TICKET_PREFIX = "clockgrove.ticket.";
+
+/** `POST` with `Authorization: Bearer <token>` and a `BrowserScope` body; answers a `ConnectionTicket`. */
+export const CONNECTION_TICKET_ROUTE = "/v1/connection-tickets";
+
+/**
+ * A ticket's longest life. Engineering decision: long enough to open one WebSocket right after the
+ * exchange, as the gateway-to-owner join assertion's 30 s window; never longer than the token's own.
+ */
+export const CONNECTION_TICKET_LIFETIME_MS = 30_000;
+
+/**
+ * The answer to a ticket exchange: an opaque ticket for one scope, and when it stops opening one.
+ * A client measures the remaining life from `expiresInMs` and its own monotonic clock from when it
+ * sent the exchange, never by comparing `expiresAt` with its device clock, which may be skewed.
+ */
+export interface ConnectionTicket {
+  readonly ticket: string;
+  /** Epoch milliseconds, on the server's clock. */
+  readonly expiresAt: number;
+  /** Milliseconds the ticket had left when the server issued it. */
+  readonly expiresInMs: number;
+  /**
+   * Milliseconds the token's authentication had left when the server issued the ticket: a socket
+   * opened with it is closed (`disconnect/authentication_expired`) once that passes, so the SDK
+   * reconnects with a fresh token before then.
+   */
+  readonly authenticationExpiresInMs: number;
+}
+
+/**
+ * `POST` with `Authorization: Bearer <token>` of an identity already linked to a principal, and a
+ * body `{ tenantId, worldId, timelineId, spaceId, token }` naming a world and a second token from a
+ * trusted issuer. The bearer's membership of that world must hold the `runtime:identity-link` grant,
+ * which no role holds by default (403 `authorization_refused` otherwise). Links the second token's
+ * (issuer, subject) to the same principal, recording who linked it and when, so a change of
+ * provider does not create a new person.
+ */
+export const IDENTITY_LINK_ROUTE = "/v1/identity-links";
+
+export function decodeConnectionTicket(value: unknown, path = "ticket"): ConnectionTicket {
+  const v = record(value, path);
+  exactKeys(v, ["ticket", "expiresAt", "expiresInMs", "authenticationExpiresInMs"], [], path);
+  const ticket = string(v.ticket, `${path}.ticket`);
+  // A subprotocol is an HTTP token; a JWT's base64url segments and dots all are.
+  if (!/^[A-Za-z0-9_.-]{1,4096}$/u.test(ticket))
+    throw new ContractDecodeError(`${path}.ticket`, "expected an opaque ticket");
+  return {
+    ticket,
+    expiresAt: nonNegativeInteger(v.expiresAt, `${path}.expiresAt`),
+    expiresInMs: nonNegativeInteger(v.expiresInMs, `${path}.expiresInMs`),
+    authenticationExpiresInMs: nonNegativeInteger(
+      v.authenticationExpiresInMs,
+      `${path}.authenticationExpiresInMs`,
+    ),
+  };
+}
 
 /**
  * Interest a join requests beyond the camera's space (the audience `spaceId`). The server decides
@@ -76,6 +143,11 @@ export interface SceneConnectionAttachment extends SceneConnectionMetadata {
    * without an acknowledgement since. Kept here so a stall outlives the owner's memory loss.
    */
   readonly stalledSince?: number;
+  /** The joining Caller's kind and how it was authenticated; absent on connections from before. */
+  readonly callerKind?: CallerKind;
+  readonly authentication?: CallerAuthentication;
+  /** A free-text safety rule refused the joining Caller's Talk: its cards offer no Talk. */
+  readonly talkRefused?: true;
 }
 
 export function decodeSceneConnectionAudience(
@@ -109,10 +181,20 @@ export function decodeSceneConnectionAttachment(
   exactKeys(
     v,
     ["principalId", "audience", "acknowledgedRevision", "connectionVersion"],
-    ["acknowledgedAudienceHash", "stalledSince"],
+    ["acknowledgedAudienceHash", "stalledSince", "callerKind", "authentication", "talkRefused"],
     path,
   );
-  const { audience, acknowledgedAudienceHash, stalledSince, ...metadata } = v;
+  const {
+    audience,
+    acknowledgedAudienceHash,
+    stalledSince,
+    callerKind,
+    authentication,
+    talkRefused,
+    ...metadata
+  } = v;
+  if (talkRefused !== undefined && talkRefused !== true)
+    throw new ContractDecodeError(`${path}.talkRefused`, "expected true when present");
   if (
     stalledSince !== undefined &&
     (typeof stalledSince !== "number" || !Number.isSafeInteger(stalledSince) || stalledSince < 0)
@@ -130,6 +212,15 @@ export function decodeSceneConnectionAttachment(
           ),
         }),
     ...(stalledSince === undefined ? {} : { stalledSince }),
+    ...(callerKind === undefined
+      ? {}
+      : { callerKind: decodeCallerKind(callerKind, `${path}.callerKind`) }),
+    ...(authentication === undefined
+      ? {}
+      : {
+          authentication: decodeCallerAuthentication(authentication, `${path}.authentication`),
+        }),
+    ...(talkRefused === undefined ? {} : { talkRefused: true as const }),
   };
 }
 
@@ -156,6 +247,8 @@ export type SceneDisconnectReason =
   | "unsupported_protocol"
   | "unauthorized"
   | "stale_authority_epoch"
+  /** The token the connection was opened with has expired; reconnect at once with a fresh one. */
+  | "authentication_expired"
   | "internal_error";
 
 export interface SceneRecoveryControl {
@@ -230,6 +323,7 @@ export function decodeSceneConnectionControl(
             "unsupported_protocol",
             "unauthorized",
             "stale_authority_epoch",
+            "authentication_expired",
             "internal_error",
           ],
           `${path}.reason`,

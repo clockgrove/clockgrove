@@ -361,8 +361,9 @@ reducer does not change either existing consumer's transport behavior.
 
 `pnpm check` pins the vocabulary. `scripts/contract-vocabulary.mjs` compares one digest of every
 `scene-*.ts` contract file, over each top-level statement except imports and with function
-declaration bodies left out, with its committed value, so a new field, type, alias, export or scene
-file fails until the change is reviewed and the digest updated. It refuses module augmentation and
+declaration bodies left out, with the `successorVocabulary` value of the generated
+`scripts/contracts.generated.json`, so a new field, type, alias, export or scene file fails until the
+inventory is regenerated and the change is reviewed in its diff. It refuses module augmentation and
 namespaces in every contract file. The scene
 decoders share helpers from `validation.ts`; of those, the package exports only
 `ContractDecodeError`, `exactKeys`, `nonNegativeInteger` and `record`.
@@ -392,11 +393,15 @@ Any other parameter, value or repetition is 400 `invalid_scene_scope`. Requestin
 without `runtime:world-inspect` is 403 `operator_interest_refused`. Requesting `conversation`
 without a `conversation` ceiling allowance is 403 `conversation_interest_refused`. Changing
 interest means joining again. Its `Sec-WebSocket-Protocol` request lists `clockgrove.scene.v1` and exactly
-one `clockgrove.bearer.<session-credential>` carrier. The carrier suffix is the existing
-bearer credential, supplied as a WebSocket subprotocol token. The response selects only
-`clockgrove.scene.v1`. Credentials in query parameters, Authorization-only upgrades and
-cookie-only sessions do not authenticate this route. Each upgrade verifies the configured
-provider's current session, resolves the opaque internal principal, and requires the
+one `clockgrove.ticket.<ticket>` carrier. The ticket comes from `POST /v1/connection-tickets`
+with `Authorization: Bearer <token>` and the four scope IDs as the body; it answers 200
+`{ ticket, expiresAt, expiresInMs, authenticationExpiresInMs }` (`cache-control: no-store`) under the same observe grant, and the ticket
+lasts 30 s, never past the token's expiry. A stream lives no longer than its token: once the token
+has expired, the next delivery is replaced by `disconnect/authentication_expired`. The response selects only `clockgrove.scene.v1`.
+Tokens and tickets in query parameters, a token in the subprotocol, Authorization-only upgrades
+and cookie-only sessions do not authenticate this route: they are 401 with reason
+`invalid-ticket`, a lapsed ticket `ticket-expired`. Each upgrade verifies the ticket's signature,
+expiry and exact scope, resolves the opaque internal principal, and requires the
 `runtime:world-observe` grant in the exact requested world, timeline and space plus a
 `public_scene` privacy allowance. Requested scope confers no authority.
 An inspect-only principal receives 403 `authorization_refused`; operators need both grants to
@@ -456,7 +461,7 @@ connection. Admission alone delivers no projection and therefore cannot establis
 Server `recovery` reasons are `snapshot_required`, `revision_unavailable`,
 `backpressure` and `runtime_restarted`. Server `disconnect` reasons
 are `malformed_control`, `unsupported_protocol`, `unauthorized`, `stale_authority_epoch`,
-and `internal_error`. Notices contain typed reasons, never exception details. Strict codecs reject
+`authentication_expired` and `internal_error`. Notices contain typed reasons, never exception details. Strict codecs reject
 unknown fields, wrong directions, unsupported versions and malformed revisions. Revisions use
 bigint internally and decimal strings on the wire. Parsing catches JSON syntax failures;
 unexpected internal exceptions remain internal failures.

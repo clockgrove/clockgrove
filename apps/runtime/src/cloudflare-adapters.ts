@@ -164,6 +164,7 @@ import {
   OPERATE_GRANT,
   type OwnerRuntimeState,
 } from "./inspector.js";
+import { LOCAL_CLOCK_GRANT } from "./local-clock.js";
 import type { RuntimeLocalStorage } from "./local-storage.js";
 import {
   OwnerMailbox,
@@ -211,6 +212,7 @@ import { shadowActorWake, wakeTriageDecider, wakeTriagePolicy } from "./wake-tri
 import * as workflows from "./workflows.js";
 import {
   assertWorldCommandContext,
+  type ClockAdvanceTarget,
   callWorldOwner,
   ownerLogIds,
   type PostgreSqlCommandOwner,
@@ -446,6 +448,7 @@ export class SpaceDO extends OwnerAdapter {
     const authority = await authentication.world.resolveWorld(attachment.principalId, scope);
     if (
       authority === undefined ||
+      authority.banned === true ||
       authority.principalId !== attachment.principalId ||
       authority.tenantId !== scope.tenantId ||
       authority.worldId !== scope.worldId ||
@@ -455,7 +458,11 @@ export class SpaceDO extends OwnerAdapter {
       !authority.privacyCeiling.allowedCategories.includes("public_scene")
     )
       throw new AuthorizationRefusedError("scene audience refused");
-    const facts = sceneAuthorityFacts(authority.grants, authority.privacyCeiling);
+    const facts = sceneAuthorityFacts(
+      authority.grants,
+      authority.privacyCeiling,
+      attachment.talkRefused === true,
+    );
     const context = constructTrustedExecutionContext({
       version: 1,
       ...scope,
@@ -467,6 +474,10 @@ export class SpaceDO extends OwnerAdapter {
       privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
       correlationId: crypto.randomUUID(),
       requestId: crypto.randomUUID(),
+      // The joining Caller's, signed into the join; a connection from before has none to carry.
+      callerKind: attachment.callerKind ?? "system",
+      facts: {},
+      authentication: attachment.authentication ?? { method: "system" },
       codeVersion: authentication.codeVersion,
       protocolVersion: 1,
     });
@@ -578,7 +589,7 @@ export class SpaceDO extends OwnerAdapter {
     let known: { tenantId: string; worldId: string } | undefined;
     try {
       const claims = await verifySceneJoin(
-        this.environment.BETTER_AUTH_SECRET ?? "",
+        this.environment.RUNTIME_SIGNING_SECRET ?? "",
         request.headers.get(SCENE_JOIN_HEADER) ?? "",
       );
       const { privacyClass: _privacyClass, interest: _interest, ...scope } = claims.audience;
@@ -599,6 +610,9 @@ export class SpaceDO extends OwnerAdapter {
             privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
             correlationId: crypto.randomUUID(),
             requestId: crypto.randomUUID(),
+            callerKind: claims.callerKind,
+            facts: {},
+            authentication: claims.authentication,
             codeVersion: "scene-join",
             protocolVersion: 1,
           });
@@ -643,6 +657,9 @@ export class SpaceDO extends OwnerAdapter {
             audience: claims.audience,
             acknowledgedRevision: null,
             connectionVersion: 1,
+            callerKind: claims.callerKind,
+            authentication: claims.authentication,
+            ...(claims.talkRefused === undefined ? {} : { talkRefused: true }),
           });
           this.state.acceptWebSocket(pair[1]);
           this.sceneDelivery.admitted(pair[1], claims.authorityEpoch);
@@ -1179,6 +1196,39 @@ export class SpaceDO extends OwnerAdapter {
         this.hydrated([result]);
         await this.reconcile(input.scope, generation, plan);
         return result;
+      });
+    });
+  }
+  /**
+   * Local clock advance (issue 679): the alarm's due work to the target as one command entry. Each
+   * committed step reaches the scene fanout as it commits, as in the alarm's activation.
+   */
+  async advanceLocalClock(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    target: ClockAdvanceTarget,
+  ) {
+    const ids = ownerLogIds(scope, context);
+    return worldCommandRpc(this.logger, ids, async () => {
+      if (this.environment.PROVIDER_ENVIRONMENT !== "local")
+        throw new AuthorizationRefusedError("local clock advance is local only");
+      await this.assertCommandRoute("space", scope, context, LOCAL_CLOCK_GRANT);
+      return this.admit(requestEntry("command", scope, context), scope, async () => {
+        const generation = await this.claimAlarmGeneration(scope);
+        await this.retainAlarm(scope, generation);
+        const [advanced, plan] = await this.withOwner(async (owner) => {
+          const advanced = await owner.advanceBy(scope, target, generation, (commands) =>
+            this.hydrated(commands),
+          );
+          return [advanced, await owner.clockAlarmPlan(scope, this.now(), generation)] as const;
+        }, true);
+        await this.reconcile(scope, generation, plan);
+        return {
+          simulationTime: advanced.simulationTime,
+          revision: advanced.revision,
+          commands: advanced.commands.length,
+          complete: advanced.complete,
+        };
       });
     });
   }
@@ -2013,6 +2063,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     );
     if (
       authority === undefined ||
+      authority.banned === true ||
       authority.tenantId !== scope.tenantId ||
       authority.worldId !== scope.worldId ||
       authority.timelineId !== scope.timelineId ||
@@ -2033,6 +2084,9 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       privacyCeiling: authority.privacyCeiling,
       correlationId: crypto.randomUUID(),
       requestId: crypto.randomUUID(),
+      callerKind: "system",
+      facts: {},
+      authentication: { method: "system" },
       codeVersion: authentication.codeVersion,
       protocolVersion: 1,
     });

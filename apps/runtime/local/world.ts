@@ -3,7 +3,9 @@
 // operator and its local MCP server composed (issue 670, ./world-entry.ts), in workerd (Miniflare) on
 // loopback. It imports no test code, so a client needs only the command, `@clockgrove/client` and
 // the protocol. With a scenario (issue 674, ./scenario.ts) it brings the world into that named
-// state through ordinary protocol requests before it reports ready. scripts/dev-world.mjs is the
+// state through ordinary protocol requests before it reports ready. Its clock stays paused; the
+// owner moves it forward on command through the local-only advance route (issue 679), which runs the
+// alarm's own due work, so a client sees the scene patches. scripts/dev-world.mjs is the
 // launcher: it parses the options, prints the ready line and turns a signal into `stop`.
 import { randomBytes } from "node:crypto";
 import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -73,6 +75,10 @@ export interface LocalWorldOptions {
   readonly scenario?: string | undefined;
   /** The loopback port the world listens on; 0 picks a free one. */
   readonly port: number;
+  /** Browser origins whose pages may read the world's answers (`CLIENT_ORIGINS`); none when absent. */
+  readonly clientOrigins?: readonly string[] | undefined;
+  /** The safety rules the world enables (`SAFETY_RULES`); none when absent. */
+  readonly safetyRules?: readonly string[] | undefined;
   /** How long the world and its credentials last. */
   readonly sessionMs: number;
 }
@@ -94,6 +100,11 @@ export interface LocalWorldReady {
   readonly seed: string | null;
   /** The scenario the world was brought into; null without one. */
   readonly scenario: string | null;
+  /**
+   * The clock is paused; POST the advance URL with the owner credential, the scope and `spanMs` to
+   * move it forward by that span (issue 679).
+   */
+  readonly clock: { readonly running: false; readonly advance: string };
   readonly owner: { readonly principalId: string; readonly credential: string };
   readonly player: { readonly principalId: string; readonly credential: string };
   /** The deterministic MCP server the world can install (./mcp-fixture.ts). */
@@ -290,8 +301,10 @@ export async function runLocalWorld(
     // The world trusts a test issuer of its own; each principal's token lasts as long as the world.
     const issuer = await createTestIssuer();
     const lifetime = { expiresIn: Math.ceil(options.sessionMs / 1000) };
+    // The owner's token carries a verified age and the player's does not, so a world started with
+    // `--safety-rule adults-only-free-text-chat` shows both sides of the rule.
     const credentials = {
-      owner: await issuer.mint("local-owner", lifetime),
+      owner: await issuer.mint("local-owner", { ...lifetime, claims: { age_verified: true } }),
       player: await issuer.mint("local-player", lifetime),
     };
     await withDisposableDatabase(
@@ -422,12 +435,16 @@ export async function runLocalWorld(
                   "clockgrove_world_reader",
                 ),
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
-                TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
+                TRUSTED_ISSUERS: JSON.stringify([
+                  { ...issuer.setting, claims: { ageVerified: "age_verified" } },
+                ]),
+                CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
+                SAFETY_RULES: JSON.stringify(options.safetyRules ?? []),
                 RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),
-                // Per-run secrets: nothing they protect outlives the run. BETTER_AUTH_SECRET signs
-                // scene joins.
+                // Per-run secrets: nothing they protect outlives the run. RUNTIME_SIGNING_SECRET
+                // signs scene joins and connection tickets.
                 MCP_CREDENTIAL_KEY: randomBytes(32).toString("base64url"),
-                BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
+                RUNTIME_SIGNING_SECRET: randomBytes(32).toString("hex"),
                 USAGE_WEBHOOK_SECRET: randomBytes(32).toString("hex"),
                 ARTIFACT_KEYRING: JSON.stringify({
                   version: 1,
@@ -479,6 +496,10 @@ export async function runLocalWorld(
               },
               seed: options.seed ?? null,
               scenario: options.scenario ?? null,
+              clock: {
+                running: false,
+                advance: new URL("/v1/runtime/clock/advance", origin).toString(),
+              },
               owner: { principalId: "principal-runtime", credential: credentials.owner },
               player: { principalId: "principal-player", credential: credentials.player },
               mcp: mcpFixtureEndpoints(),

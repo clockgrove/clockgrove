@@ -78,6 +78,8 @@ export function ingestionPort(options: {
               tenantId: context.tenantId,
               principalId: context.principalId,
               privacyCeiling: context.privacyCeiling,
+              callerKind: context.callerKind,
+              authentication: context.authentication,
             },
             await newRequest(input, context),
           ),
@@ -136,6 +138,8 @@ export function ingestionDeletionPort(options: {
               tenantId: context.tenantId,
               principalId: context.principalId,
               privacyCeiling: context.privacyCeiling,
+              callerKind: context.callerKind,
+              authentication: context.authentication,
             },
             {
               ...input.scope,

@@ -132,7 +132,11 @@ async function withEndpoint(grants: string[], run: (endpoint: Endpoint) => Promi
       provider: {
         authenticate: async (credential) => {
           if (credential !== "human") throw new Error();
-          return { externalIdentityId: decodeOpaqueId("external-a", "ExternalIdentityId") };
+          return {
+            externalIdentityId: decodeOpaqueId("external-a", "ExternalIdentityId"),
+            authentication: { issuer: "test", authenticatedAt: 0, expiresAt: Date.now() + 60_000 },
+            facts: {},
+          };
         },
       },
       mapping: { resolvePrincipal: async () => person.principalId },
@@ -190,9 +194,10 @@ it("authenticates human HTTP controls and records exact decisions and operator r
       (await call("approval", { approvalId: "http-approval", tenantId: "tenant-b" })).status,
     ).toBe(403);
     expect(
+      // Issue 669: no origin coupling; a page on another origin is answered on its token alone.
       (
         await handleEffectEndpoint(
-          new Request("https://local.test/v1/runtime/effects/decide", {
+          new Request("https://local.test/v1/runtime/effects/approval", {
             method: "POST",
             headers: {
               origin: "https://foreign.example",
@@ -203,13 +208,12 @@ it("authenticates human HTTP controls and records exact decisions and operator r
               ...scope,
               commandId: "foreign-origin",
               approvalId: "http-approval",
-              decision: "approved",
             }),
           }),
           ports,
         )
       ).status,
-    ).toBe(403);
+    ).toBe(200);
 
     // Each answer decodes through the client contract `@clockgrove/client` publishes.
     expect(

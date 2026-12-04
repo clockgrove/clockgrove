@@ -69,15 +69,16 @@ async function verifySchema(tools, environment, { worldsEmpty }) {
     tools,
     environment,
     `SELECT
-    to_regclass('clockgrove_auth.session') IS NOT NULL,
     to_regclass('clockgrove_management.identity_links') IS NOT NULL,
     (SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = 'clockgrove.world_memberships'::regclass),
-    NOT has_table_privilege('clockgrove_auth_verifier', 'clockgrove_auth.session', 'INSERT,UPDATE,DELETE'),
     NOT has_table_privilege('clockgrove_management_reader', 'clockgrove.world_memberships', 'SELECT,INSERT,UPDATE,DELETE'),
-    NOT has_table_privilege('clockgrove_world_reader', 'clockgrove_management.identity_links', 'SELECT,INSERT,UPDATE,DELETE')`,
+    NOT has_table_privilege('clockgrove_world_reader', 'clockgrove_management.identity_links', 'SELECT,INSERT,UPDATE,DELETE'),
+    (SELECT bool_and(has_function_privilege(role, 'clockgrove_management.link_identity(text,text,text,text,text,text)', 'EXECUTE')
+                     = (role = 'clockgrove_management_reader'))
+       FROM unnest(ARRAY['clockgrove_management_reader', 'clockgrove_world_reader', 'clockgrove_runtime',
+                         'clockgrove_support', 'clockgrove_backup']) AS role)`,
   );
-  if (authority.trim() !== "t|t|t|t|t|t")
-    throw new Error("authentication/authority schema isolation failed");
+  if (authority.trim() !== "t|t|t|t|t") throw new Error("authority schema isolation failed");
   const result = await psqlQuery(
     tools,
     environment,

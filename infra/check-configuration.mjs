@@ -97,9 +97,11 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
     Object.values(surface.manifest.crons),
     "Cron Triggers must match the runtime entry",
   );
-  assert.equal(config.vars.AUTH_ORIGIN, manifest.authentication.origin);
+  assert.equal(config.vars.RUNTIME_ORIGIN, `https://${manifest.domains.runtime}`);
   assert.equal(config.vars.PROVIDER_ENVIRONMENT, manifest.authentication.providerEnvironment);
   assert.equal(config.vars.TRUSTED_ISSUERS, JSON.stringify(manifest.authentication.trustedIssuers));
+  assert.equal(config.vars.CLIENT_ORIGINS, JSON.stringify(manifest.authentication.clientOrigins));
+  assert.equal(config.vars.SAFETY_RULES, JSON.stringify(manifest.authentication.safetyRules));
   const queues = Object.values(manifest.resources.queues);
   assert.equal(new Set(config.queues.producers.map(({ queue }) => queue)).size, queues.length * 2);
   assert.equal(config.queues.consumers.length, queues.length);
@@ -154,8 +156,7 @@ export const requiredSecrets = Object.fromEntries([
   ["MIGRATION_DATABASE_URL", "database/migrations"],
   ["SUPPORT_DATABASE_URL", "database/support"],
   ["BACKUP_DATABASE_URL", "database/backup-verification"],
-  ["BETTER_AUTH_SECRET", "runtime/authentication"],
-  ["AUTH_DATABASE_URL", "runtime/session-verification"],
+  ["RUNTIME_SIGNING_SECRET", "runtime/signing"],
   ["MANAGEMENT_DATABASE_URL", "runtime/management-readers"],
   ["WORLD_AUTHORIZATION_DATABASE_URL", "runtime/world-authorization"],
   ["MODEL_PROVIDER_API_KEY", "ai-gateway/provider"],
@@ -176,8 +177,7 @@ export async function checkInfrastructure(root) {
     await readFile(path.join(root, "apps/runtime/src/cloudflare-entry.ts"), "utf8"),
   );
   assert.deepEqual(surface.manifest.secrets, [
-    "BETTER_AUTH_SECRET",
-    "AUTH_DATABASE_URL",
+    "RUNTIME_SIGNING_SECRET",
     "MANAGEMENT_DATABASE_URL",
     "WORLD_AUTHORIZATION_DATABASE_URL",
     "ARTIFACT_KEYRING",

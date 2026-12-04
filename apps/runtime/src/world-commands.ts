@@ -59,6 +59,7 @@ import {
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { SPATIAL_MAX_TIME } from "@clockgrove/domain";
 import { worldContinuousAt } from "@clockgrove/kernel";
 import {
   type ClockOwnerState,
@@ -259,6 +260,8 @@ export function worldAuthorization(context: TrustedExecutionContext): RuntimeAut
     tenantId: context.tenantId,
     principalId: context.principalId,
     privacyCeiling: context.privacyCeiling,
+    callerKind: context.callerKind,
+    authentication: context.authentication,
   };
 }
 
@@ -541,6 +544,8 @@ export class PostgreSqlCommandOwner {
               ? {}
               : { worldMembershipId: context.worldMembershipId }),
             ...(context.personaId === undefined ? {} : { personaId: context.personaId }),
+            callerKind: context.callerKind,
+            authentication: context.authentication,
           },
         }),
       },
@@ -600,6 +605,60 @@ export class PostgreSqlCommandOwner {
       }
       owner = await this.reader.clockOwner(scope, ownerGeneration);
     }
+  }
+
+  /**
+   * Local clock advance (issue 679): runs the due work and lazy settle the alarm would run to move
+   * simulation time forward by `spanMs`, or up to the absolute `throughMs`, one transaction per step,
+   * at most `LOCAL_ADVANCE_MAX_COMMANDS` steps. It works whether or not the clock policy is running and
+   * never changes the policy; `complete` is false when the step bound stopped it short of the target.
+   * It moves this one space's partition only. `onStep` gets each committed step's results as it
+   * commits, as the alarm's activation hands each step to the scene fanout.
+   */
+  async advanceBy(
+    scope: RuntimeScope,
+    target: ClockAdvanceTarget,
+    ownerGeneration?: bigint,
+    onStep?: (commands: readonly WorldCommandResult[]) => void,
+  ) {
+    let owner = await this.reader.clockOwner(scope, ownerGeneration);
+    if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+    const sum = "throughMs" in target ? target.throughMs : owner.simulationTime + target.spanMs;
+    const through = sum < SPATIAL_MAX_TIME ? sum : SPATIAL_MAX_TIME;
+    const commands: WorldCommandResult[] = [];
+    for (let steps = 0; steps < LOCAL_ADVANCE_MAX_COMMANDS; steps++) {
+      const current: ClockOwnerState = owner;
+      const due =
+        current.continuation || (current.nextDueAt !== null && current.nextDueAt <= through);
+      if (!due && current.simulationTime >= through) break;
+      let stop = false;
+      try {
+        const result = due
+          ? await this.dueWorkStep(current, scope, ownerGeneration, nextThrough(current))
+          : await this.dueWorkStep(current, scope, ownerGeneration, through, true);
+        commands.push(...result.commands);
+        onStep?.(result.commands);
+        stop = result.status === "refused" || result.status === "idle";
+      } catch (error) {
+        if (
+          !(
+            error instanceof JournalRevisionConflictError &&
+            (error.kind === "partition" || error.kind === "clock-policy")
+          )
+        )
+          throw error;
+        this.retried(scope);
+      }
+      const next = await this.reader.clockOwner(scope, ownerGeneration);
+      if (next === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+      owner = next;
+      if (stop) break;
+    }
+    const complete =
+      owner.simulationTime >= through &&
+      !owner.continuation &&
+      (owner.nextDueAt === null || owner.nextDueAt > through);
+    return { commands, simulationTime: owner.simulationTime, revision: owner.revision, complete };
   }
 
   /**
@@ -1056,6 +1115,19 @@ function nextThrough(owner: ClockOwnerState): bigint {
  * sleep ran 7 steps in 280 to 462 ms, and after 8 minutes it was refused after 8 (280 to 419 ms).
  */
 export const OVERDUE_DEADLINE_LIMIT = 8;
+
+/** What a local clock advance moves to: a span past the partition's time, or an absolute time. */
+export type ClockAdvanceTarget = { readonly spanMs: bigint } | { readonly throughMs: bigint };
+
+/**
+ * Decision (issue 679): a local clock advance runs at most 32 due-work steps per request, so one
+ * request ends well within the space mailbox's 30 s `requestDeadlineMs` (`SPACE_MAILBOX_BOUNDS`).
+ * The runtime runbook's measurements: 7 inline due-work steps took at most 462 ms (issue 851), an
+ * alarm batch of 4 took 166 to 258 ms, and an advance of 16 inputs, the most one step takes
+ * (`DUE_WORK_ADVANCE_BUDGET.maxInputs`), a median of 350 to 363 ms (issue 900). 32 steps at that
+ * last median take about 12 s. A longer span reports `complete: false` and is advanced again.
+ */
+export const LOCAL_ADVANCE_MAX_COMMANDS = 32;
 
 /**
  * Decision (issue 366): the latency budget of a client command's inline catch-up is 1,000 ms,

@@ -14,7 +14,7 @@ function refusal(status: number, message: string): Response {
   return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message } }, { status });
 }
 
-/** Internal only: public routing still requires the approved OAuth and member-token composition. */
+/** Internal only: public routing first verifies the bearer token with the trusted issuers. */
 export async function handleAdmittedWorldMcpRequest(
   application: WorldMcpReadApplication,
   admission: WorldMcpAdmission,

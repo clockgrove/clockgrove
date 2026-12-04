@@ -5,6 +5,7 @@ import {
   type PrincipalMappingPort,
   type RuntimeAuthorizationScope,
   resolveRuntimePrincipal,
+  TokenRefusedError,
   type VerifiedExternalIdentity,
   type WorkspaceAuthorizationPort,
   type WorldAuthorizationPort,
@@ -15,10 +16,12 @@ import {
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
 
+import type { IssuedToken, TokenVerifierPort } from "./trusted-issuers.js";
 import type { RuntimeRequestAuthenticator } from "./worker.js";
 
 export interface RuntimeAuthenticationDependencies {
-  readonly provider: AuthProviderPort;
+  /** The composed provider verifies tokens too; a provider without `verifyToken` trusts no issuer. */
+  readonly provider: AuthProviderPort & Partial<TokenVerifierPort>;
   readonly mapping: PrincipalMappingPort;
   readonly workspace: WorkspaceAuthorizationPort;
   readonly world: WorldAuthorizationPort;
@@ -93,6 +96,25 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     return { ...(await this.principalOf(request, identity)), scope, commandId: input.commandId };
   }
 
+  /**
+   * `identify` for an identity already verified another way (a scene stream's connection ticket):
+   * the same principal mapping, with the scope the caller decoded and no command.
+   */
+  async identifyVerified(
+    request: Request,
+    identity: VerifiedExternalIdentity,
+    scope: RuntimeAuthorizationScope,
+  ): Promise<IdentifiedRuntimeRequest> {
+    return { ...(await this.principalOf(request, identity)), scope, commandId: undefined };
+  }
+
+  /** A token checked by the world's trusted issuers alone, linked or not; refuses with its reason. */
+  async verifyToken(credential: string): Promise<IssuedToken> {
+    const provider = this.dependencies.provider;
+    if (provider.verifyToken === undefined) throw new TokenRefusedError("unknown-issuer");
+    return provider.verifyToken(credential);
+  }
+
   private async verifiedIdentity(request: Request): Promise<VerifiedExternalIdentity> {
     const credential = request.headers.get("authorization");
     if (credential === null || !/^Bearer \S+$/u.test(credential)) {
@@ -148,4 +170,17 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
       protocolVersion: 1,
     });
   }
+}
+
+/**
+ * An authentication refusal's body. A refused token names its reason (`token-expired`,
+ * `unknown-issuer`, `membership-banned`...) so a client can tell a stale token from a foreign one.
+ */
+export function authenticationRefusalBody(error: unknown): {
+  error: "authentication_refused";
+  reason?: string;
+} {
+  return error instanceof TokenRefusedError
+    ? { error: "authentication_refused", reason: error.reason }
+    : { error: "authentication_refused" };
 }

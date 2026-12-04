@@ -22,8 +22,10 @@ import { parseArgs } from "node:util";
 
 const CHILD = "CLOCKGROVE_DEV_WORLD_CHILD";
 const root = fileURLToPath(new URL("../", import.meta.url));
+/** `SAFETY_RULES` in packages/application/src/safety-rules.ts. */
+const SAFETY_RULE_NAMES = ["adults-only-free-text-chat"];
 const usage = `Usage: pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>]
-                     [--scenario <name>]
+                     [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
 
   --pack      a world pack directory (default: worlds/fixture/reference, the fixture world)
   --seed      reseeds the pack's random streams; the same pack and seed start the same world
@@ -31,6 +33,12 @@ const usage = `Usage: pnpm dev:world [--pack <pack-directory>] [--seed <text>] [
   --hours     how long the world and its credentials last (default 4)
   --scenario  brings the world into the pack's named state (<pack>/local-scenarios/<name>.json)
               through ordinary protocol requests before it is ready
+  --client-origin
+              a browser page's exact origin (http://localhost:5173) whose scripts may read the
+              world's answers (CORS); repeat it for more. A native client needs none.
+  --safety-rule
+              a safety rule the world enables (${SAFETY_RULE_NAMES.join(", ")}); repeat it for
+              more. A request it covers is refused unless the token carries the claim it needs.
 
 Prints one JSON line on stdout once the world accepts connections. Ctrl-C, SIGTERM or closing the
 terminal stops it and removes its database and temporary directories.
@@ -49,6 +57,8 @@ async function launch() {
         port: { type: "string" },
         hours: { type: "string" },
         scenario: { type: "string" },
+        "client-origin": { type: "string", multiple: true },
+        "safety-rule": { type: "string", multiple: true },
         help: { type: "boolean", short: "h" },
       },
       strict: true,
@@ -88,8 +98,22 @@ async function launch() {
         );
       }
     }
+    const clientOrigins = values["client-origin"] ?? [];
+    for (const origin of clientOrigins)
+      if (!URL.canParse(origin) || new URL(origin).origin !== origin)
+        throw new Error(
+          `--client-origin must be an exact origin such as http://localhost:5173, not "${origin}"`,
+        );
+    const safetyRules = [...new Set(values["safety-rule"] ?? [])];
+    for (const rule of safetyRules)
+      if (!SAFETY_RULE_NAMES.includes(rule))
+        throw new Error(
+          `--safety-rule must be one of ${SAFETY_RULE_NAMES.join(", ")}, not "${rule}"`,
+        );
     options = {
       pack,
+      clientOrigins,
+      safetyRules,
       seed: values.seed,
       scenario: values.scenario,
       port,

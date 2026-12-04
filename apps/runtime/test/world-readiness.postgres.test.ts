@@ -14,6 +14,7 @@ import {
 } from "../../../scripts/database/lib.mjs";
 import { PostgreSqlCanonicalRuntimeStateSource } from "../src/index.js";
 import { RuntimeRouteNotFoundError } from "../src/types.js";
+import { testPlayerCaller } from "./trusted-context.js";
 import {
   type DatabaseFixture,
   lampSource,
@@ -67,6 +68,7 @@ describe("readiness gating of runtime entry and world authority reads", () => {
         requestId: "request-readiness",
         codeVersion: "test",
         protocolVersion: 1,
+        ...testPlayerCaller,
       });
       const request = {
         authorization: {

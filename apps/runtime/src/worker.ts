@@ -4,8 +4,10 @@ import {
   CanonicalNodeError,
   DeliveryRefusedError,
   encodeCanonicalNode,
+  freeTextRefusal,
   GraphNodeNotFoundError,
   GraphTraversalRefusedError,
+  type IdentityLinkPort,
   IngestionRequestConflictError,
   IngestionRequestNotDeletableError,
   IngestionRequestNotFoundError,
@@ -32,6 +34,7 @@ import {
   type RuntimeResponseCode,
   resolveInboundSourceIdentity,
   runtimeLogRecord,
+  type SafetyRuleName,
   safeMcpNetworkRefusal,
   TokenRefusedError,
   WORLD_INGEST_GRANT,
@@ -44,6 +47,7 @@ import {
   type BrowserScope,
   type ChangeViewedSpace,
   type ClientViewTrace,
+  CONNECTION_TICKET_ROUTE,
   CommandIdempotencyInvariantError,
   type ContextInspection,
   type ContextInspectRequest,
@@ -92,6 +96,7 @@ import {
   type FlashbackMarksRequest,
   type FollowDisposition,
   type GraphTraversal,
+  IDENTITY_LINK_ROUTE,
   INGESTION_MAX_REQUEST_BYTES,
   type InfluenceRequest,
   type IngestionDeletionRequestInput,
@@ -106,8 +111,8 @@ import {
   type RunSearch,
   type RunSearchRequest,
   type RunWalk,
-  SCENE_CREDENTIAL_PREFIX,
   SCENE_PROTOCOL,
+  SCENE_TICKET_PREFIX,
   type SceneInterest,
   type UsageAdmissionHookRegistration,
   type UsageAdmissionHookRequest,
@@ -145,6 +150,7 @@ import {
   GOVERN_GRANT,
   ManifestNotFoundError,
 } from "./cognition.js";
+import { signConnectionTicket, verifyConnectionTicket } from "./connection-tickets.js";
 import {
   CONVERSATION_REFUSAL_STATUS,
   CONVERSATION_ROUTES,
@@ -153,6 +159,7 @@ import {
   type ConversationRoute,
   type ConversationStores,
   conversationCall,
+  FREE_TEXT_CONVERSATION_ROUTES,
   lastTalkFrame,
   type TurnOwners,
 } from "./conversations.js";
@@ -164,6 +171,7 @@ import {
   GRAPH_ROUTES,
   type GraphTraversalInput,
 } from "./graph-inspector.js";
+import { identityLink } from "./identity-links.js";
 import type { IngestionAccepted } from "./ingestion.js";
 import {
   type CausalEntryInput,
@@ -214,9 +222,10 @@ import {
 } from "./purchases.js";
 import { runtimeRouteName } from "./routing.js";
 import { RunNotFoundError } from "./runs.js";
-import type {
-  IdentifiedRuntimeRequest,
-  TrustedRuntimeRequestAuthenticator,
+import {
+  authenticationRefusalBody,
+  type IdentifiedRuntimeRequest,
+  type TrustedRuntimeRequestAuthenticator,
 } from "./trusted-composition.js";
 import {
   type NoOpResponse,
@@ -251,6 +260,12 @@ export interface RuntimeOwnerBindings {
     context: TrustedContext,
     interest: SceneInterest,
   ) => Promise<Response>;
+  /** Management's identity links (`IDENTITY_LINK_ROUTE`); absent, linking answers 503. */
+  readonly identityLinking?: IdentityLinkPort | undefined;
+  /** Signs and checks scene stream connection tickets; absent, the exchange and the join answer 503. */
+  readonly connectionTickets?: { readonly secret: string };
+  /** The world's enabled safety rules (`SAFETY_RULES`); `invalid` refuses what a rule could cover. */
+  readonly safetyRules?: readonly SafetyRuleName[] | "invalid";
   readonly observation?: {
     observe(scope: BrowserScope, context: TrustedContext): Promise<LivingScene>;
     select?(input: EntitySelectionRequest, context: TrustedContext): Promise<EntitySelection>;
@@ -629,8 +644,31 @@ export class RuntimeWorker {
         );
       }
     }
+    if (request.method === "POST" && url.pathname === CONNECTION_TICKET_ROUTE)
+      return this.answer("scene_observation_answered", (note) =>
+        this.connectionTicket(request, note),
+      );
     if (request.method === "GET" && url.pathname === "/v1/projection")
       return this.joinScene(request);
+    if (request.method === "POST" && url.pathname === IDENTITY_LINK_ROUTE)
+      return this.answer("runtime_action_answered", async (note) => {
+        try {
+          return await identityLink(
+            request,
+            this.authenticator,
+            this.bindings.identityLinking,
+            note,
+            (max) => readBoundedText(request, max),
+          );
+        } catch (error) {
+          if (!(error instanceof AuthenticationRefusedError)) throw error;
+          note.authorization = "unauthenticated";
+          note.code = "authentication_refused";
+          return jsonResponse(authenticationRefusalBody(error), 401, {
+            "cache-control": "no-store",
+          });
+        }
+      });
     if (request.method === "POST" && url.pathname === "/v1/runtime/why")
       return this.answer("causal_chain_inspection_answered", (note) =>
         this.recordedWhy(request, note),
@@ -815,23 +853,20 @@ export class RuntimeWorker {
       const protocols = (request.headers.get("sec-websocket-protocol") ?? "")
         .split(",")
         .map((value) => value.trim());
-      const credentials = protocols.filter((value) => value.startsWith(SCENE_CREDENTIAL_PREFIX));
-      if (credentials.length !== 1 || credentials[0] === SCENE_CREDENTIAL_PREFIX)
-        throw new AuthenticationRefusedError("scene credential required");
+      const carriers = protocols.filter((value) => value.startsWith(SCENE_TICKET_PREFIX));
+      const carrier = carriers.length === 1 ? carriers[0] : undefined;
+      if (carrier === undefined || carrier === SCENE_TICKET_PREFIX)
+        throw new TokenRefusedError("invalid-ticket");
       if (protocols.length !== 2 || !protocols.includes(SCENE_PROTOCOL))
         return jsonResponse({ error: "unsupported_protocol" }, 426);
-      const carrier = credentials[0];
-      if (carrier === undefined) throw new AuthenticationRefusedError("scene credential required");
-      const identified = await this.authenticator.identify(
-        new Request(request.url, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${carrier.slice(SCENE_CREDENTIAL_PREFIX.length)}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify(scope),
-        }),
+      const tickets = this.bindings.connectionTickets;
+      if (tickets === undefined) return jsonResponse({ error: "scene_unavailable" }, 503);
+      const identity = await verifyConnectionTicket(
+        tickets.secret,
+        carrier.slice(SCENE_TICKET_PREFIX.length),
+        scope,
       );
+      const identified = await this.authenticator.identifyVerified(request, identity, scope);
       const context = await this.authenticator.authorize(
         identified,
         {
@@ -873,6 +908,39 @@ export class RuntimeWorker {
       if (error instanceof RuntimeRouteNotFoundError)
         return jsonResponse({ error: "space_not_found" }, 404);
       return jsonResponse({ error: "scene_admission_failed" }, 500);
+    }
+  }
+
+  /**
+   * Exchanges a bearer token for a connection ticket to one scope's scene stream, under the observe
+   * grant. Only the scope and closed codes reach the log; never the token or the ticket.
+   */
+  private async connectionTicket(request: Request, note: RequestNote): Promise<Response> {
+    try {
+      const identified = await this.authenticator.identifyWith(request, async () =>
+        decodeBrowserScope(await request.json()),
+      );
+      const metadata = readMetadata(identified.correlationHeader);
+      note.ids = { ...identified.scope, ...metadata };
+      await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+      note.authorization = "authorized";
+      const tickets = this.bindings.connectionTickets;
+      if (tickets === undefined) {
+        note.outcome = "unavailable";
+        return jsonResponse({ error: "scene_unavailable" }, 503);
+      }
+      const ticket = await signConnectionTicket(tickets.secret, {
+        identity: identified.identity,
+        scope: identified.scope,
+      });
+      note.outcome = "read";
+      return jsonResponse(ticket, 200, { "cache-control": "no-store" });
+    } catch (error) {
+      if (error instanceof ContractDecodeError || error instanceof SyntaxError) {
+        note.outcome = "refused";
+        return jsonResponse({ error: "invalid_scene_scope" }, 400);
+      }
+      return this.observationRefusal(note, error);
     }
   }
 
@@ -1490,6 +1558,11 @@ export class RuntimeWorker {
       )
         throw new AuthorizationRefusedError("conversation refused");
       note.authorization = "authorized";
+      // Only the routes that send or open free text; a player's own reads, cancel and delete stay.
+      if (FREE_TEXT_CONVERSATION_ROUTES.has(route)) {
+        const unsafe = this.freeTextSafety(context, note);
+        if (unsafe !== undefined) return unsafe;
+      }
       const stores = this.bindings.conversations;
       if (stores === undefined) {
         note.outcome = "unavailable";
@@ -1594,6 +1667,8 @@ export class RuntimeWorker {
       const personaId = context.personaId;
       if (personaId === undefined) throw new AuthorizationRefusedError("say refused");
       note.authorization = "authorized";
+      const unsafe = this.freeTextSafety(context, note);
+      if (unsafe !== undefined) return unsafe;
       const addressed = await this.addressed(say.scope, say.actorId, context, note);
       if (addressed instanceof Response) return addressed;
       note.outcome = "read";
@@ -1638,6 +1713,25 @@ export class RuntimeWorker {
         return jsonResponse({ error: error.code }, CONVERSATION_REFUSAL_STATUS[error.code]);
       return this.observationRefusal(note, error);
     }
+  }
+
+  /**
+   * The enabled safety rules covering free text a player sends (Say, Talk, and opening a chat): the
+   * refusal naming the rule and the missing claim, or none when the caller carries every fact they
+   * need. The interaction card's Talk reports the same answer (`talkRefused` on the scene join).
+   */
+  private freeTextSafety(context: TrustedContext, note: RequestNote): Response | undefined {
+    const refusal = freeTextRefusal(context, this.bindings.safetyRules ?? []);
+    if (refusal === undefined) return undefined;
+    if (refusal === "invalid") {
+      note.outcome = "unavailable";
+      return jsonResponse({ error: "safety_rules_invalid" }, 503);
+    }
+    note.outcome = "refused";
+    return jsonResponse(
+      { error: "safety_claim_missing", rule: refusal.rule, claim: refusal.claim },
+      403,
+    );
   }
 
   /**
@@ -2389,19 +2483,6 @@ function jsonResponse(
     status,
     headers: { "content-type": "application/json", ...headers },
   });
-}
-
-/**
- * An authentication refusal. A refused token names its reason (`token-expired`, `wrong-audience`,
- * `unsigned-token`, `unknown-issuer`...) so a client can tell a stale token from a foreign one.
- */
-function authenticationRefusalBody(error: unknown): {
-  error: "authentication_refused";
-  reason?: string;
-} {
-  return error instanceof TokenRefusedError
-    ? { error: "authentication_refused", reason: error.reason }
-    : { error: "authentication_refused" };
 }
 
 function authenticationRefusal(note: RequestNote, error: unknown): Response {

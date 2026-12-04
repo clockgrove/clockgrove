@@ -32,11 +32,9 @@ await withDisposableDatabase(
       "clockgrove_runtime",
       "clockgrove_support",
       "clockgrove_backup",
-      "clockgrove_auth_verifier",
       "clockgrove_management_reader",
       "clockgrove_world_reader",
       "clockgrove_mcp_secrets",
-      "clockgrove_mcp_auth_writer",
     ];
     await psql(
       tools,
@@ -106,7 +104,7 @@ await withDisposableDatabase(
            FROM pg_authid a WHERE rolname IN (${restricted.map((name) => `'${name}'`).join(", ")})`,
         )
       ).trim(),
-      "6|8",
+      "5|6",
     );
     // Each login role's stored SCRAM verifier is the one for its generated password.
     const verifiers = await psqlQuery(
@@ -149,7 +147,6 @@ await withDisposableDatabase(
       "hosted-shape runtime isolation",
     );
     for (const [role, key] of [
-      ["clockgrove_auth_verifier", "authentication"],
       ["clockgrove_management_reader", "management"],
       ["clockgrove_world_reader", "worldAuthorization"],
     ])
@@ -281,6 +278,15 @@ await withDisposableDatabase(async ({ tools, environment }) => {
   );
   const webhooksResult = await psqlQuery(tools, environment, webhooks, { viaStdin: true });
   assertStrict.ok(webhooksResult.includes("usage_webhooks_ok"), "usage webhook checks failed");
+  const identityBans = await readFile(
+    new URL("../../tests/database/identity-bans.sql", import.meta.url),
+    "utf8",
+  );
+  const identityBansResult = await psqlQuery(tools, environment, identityBans, { viaStdin: true });
+  assertStrict.ok(
+    identityBansResult.includes("identity_bans_ok"),
+    "ban and identity link checks failed",
+  );
   await testJournal(tools, environment);
   await testAttributedJournal(tools, environment);
   await testJournalImmutability(tools, environment);
@@ -712,6 +718,7 @@ function runVitest(files, report) {
 await runVitest(
   [
     "apps/runtime/test/hyperdrive.postgres.test.ts",
+    "apps/runtime/test/token-secrecy.postgres.test.ts",
     "apps/runtime/test/activation-periods.postgres.test.ts",
     "apps/runtime/test/journal-isolation.postgres.test.ts",
     "apps/runtime/test/journal-range.postgres.test.ts",

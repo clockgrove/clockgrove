@@ -60,9 +60,9 @@ describe("infrastructure validator", () => {
     expect(() =>
       environmentSchema.parse({
         ...base,
-        authentication: { ...base.authentication, origin: "http://runtime.example.org" },
+        authentication: { ...base.authentication, providerEnvironment: "production" },
       }),
-    ).toThrow();
+    ).toThrow(/authentication environment mismatch/u);
     const issuer = { kind: "oidc", issuer: "https://idp.example.test", audience: "world" };
     expect(() =>
       environmentSchema.parse({
@@ -70,6 +70,30 @@ describe("infrastructure validator", () => {
         authentication: { ...base.authentication, trustedIssuers: [issuer, issuer] },
       }),
     ).toThrow(/each trusted issuer is named once/u);
+    const kind = (callerKind: unknown) =>
+      environmentSchema.safeParse({
+        ...base,
+        authentication: { ...base.authentication, trustedIssuers: [{ ...issuer, callerKind }] },
+      }).success;
+    expect([kind("service"), kind("system")]).toEqual([true, false]);
+    const origins = (clientOrigins: unknown[]) =>
+      environmentSchema.safeParse({
+        ...base,
+        authentication: { ...base.authentication, clientOrigins },
+      }).success;
+    // Only exact https origins, or http on localhost, name a browser client.
+    expect(origins(["https://play.game.example", "http://localhost:5173"])).toBe(true);
+    for (const refused of ["http://game.example", "https://play.game.example/", "*", 1])
+      expect([refused, origins([refused])]).toEqual([refused, false]);
+    const rules = (safetyRules: unknown[]) =>
+      environmentSchema.safeParse({
+        ...base,
+        authentication: { ...base.authentication, safetyRules },
+      }).success;
+    expect([rules(["adults-only-free-text-chat"]), rules(["adults-only-voice-chat"])]).toEqual([
+      true,
+      false,
+    ]);
   });
   it("rejects Wrangler deployment drift from the manifest and runtime entry", async () => {
     const surface = deploymentSurface(
@@ -93,6 +117,9 @@ describe("infrastructure validator", () => {
     for (const change of [
       (config: typeof original) => {
         config.vars.PROVIDER_ENVIRONMENT = "production";
+      },
+      (config: typeof original) => {
+        config.vars.RUNTIME_ORIGIN = "https://production.runtime.example.org";
       },
       (config: typeof original) => {
         config.durable_objects.bindings[0].class_name = "Wrong";
@@ -327,7 +354,7 @@ describe("restricted database roles", () => {
     const passwords = restrictedRolePasswords(credentials(config), config);
     expect(Object.keys(passwords)).toEqual(restrictedRoleKeys);
     const input = await deploymentRolesInput(passwords);
-    expect(input.split("\n").slice(0, 6)).toEqual(
+    expect(input.split("\n").slice(0, restrictedRoleKeys.length)).toEqual(
       restrictedRoleKeys.map((key) => `\\set password_${key} '${passwords[key]}'`),
     );
     expect(input).toContain("\\bind 'clockgrove_world_reader' :password_worldAuthorization \\g");

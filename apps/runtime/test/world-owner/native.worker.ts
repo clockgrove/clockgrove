@@ -1325,12 +1325,19 @@ export default {
         return Response.json(await space.sceneAttachmentsTest());
       const fault = url.searchParams.get("fault");
       const assertion = await signSceneJoin(
-        env.BETTER_AUTH_SECRET ?? "",
+        env.RUNTIME_SIGNING_SECRET ?? "",
         {
           principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
           audience: { ...scope, privacyClass: "public_scene", interest: NO_SCENE_INTEREST },
           protocol: "clockgrove.scene.v1",
           authorityEpoch: fault === "stale" ? 0n : 1n,
+          callerKind: "person",
+          authentication: {
+            method: "issuer-token",
+            issuer: "https://issuer.test",
+            authenticatedAt: Date.now(),
+            expiresAt: Date.now() + 300_000,
+          },
         },
         fault === "expired" ? 0 : Date.now(),
       );

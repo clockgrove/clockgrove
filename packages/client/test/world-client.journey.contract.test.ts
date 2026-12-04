@@ -42,6 +42,7 @@ const ndjson = (...frames: object[]) =>
     headers: { "content-type": "application/x-ndjson" },
   });
 const signal = new AbortController().signal;
+const observer = async () => "observer";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -55,18 +56,18 @@ it("reads under the scope with exact bodies and refuses an answer about another 
   );
   const cursor = { observedRevision: "10", beforeSequence: "8" };
   await expect(
-    client.readEntity("observer", { ...scope, objectId: "a" as ObjectId, cursor }, signal),
+    client.readEntity(observer, { ...scope, objectId: "a" as ObjectId, cursor }, signal),
   ).rejects.toEqual(new ApiRefusal(503));
   expect(
-    await client.readMarks("observer", { version: 1, ...scope, objectId: "a" as ObjectId }, signal),
+    await client.readMarks(observer, { version: 1, ...scope, objectId: "a" as ObjectId }, signal),
   ).toMatchObject({ target: { objectId: "a" } });
   await expect(
-    client.readMarks("observer", { version: 1, ...scope, zoneId: "porch-boards" }, signal),
+    client.readMarks(observer, { version: 1, ...scope, zoneId: "porch-boards" }, signal),
   ).rejects.toEqual(new ApiRefusal(403));
   await expect(
-    client.readMarks("observer", { version: 1, ...scope, objectId: "a" as ObjectId }, signal),
+    client.readMarks(observer, { version: 1, ...scope, objectId: "a" as ObjectId }, signal),
   ).rejects.toEqual(new ApiRefusal(403));
-  await expect(client.readDirectory("observer", signal)).rejects.toEqual(new ApiRefusal(503));
+  await expect(client.readDirectory(observer, signal)).rejects.toEqual(new ApiRefusal(503));
   expect(sent.map(({ url, body }) => [url, body])).toEqual([
     [
       "http://local.test/v1/runtime/entity",
@@ -100,11 +101,37 @@ it("accepts a region marks answer about the region asked for and refuses another
     Response.json(marks({ regionId: "meadow" })),
   );
   expect(
-    await client.readMarks("observer", { version: 1, ...scope, regionId: "orchard" }, signal),
+    await client.readMarks(observer, { version: 1, ...scope, regionId: "orchard" }, signal),
   ).toMatchObject({ target: { regionId: "orchard" } });
   await expect(
-    client.readMarks("observer", { version: 1, ...scope, regionId: "orchard" }, signal),
+    client.readMarks(observer, { version: 1, ...scope, regionId: "orchard" }, signal),
   ).rejects.toEqual(new ApiRefusal(403));
+});
+
+it("a safety rule's refusal carries the rule and the missing claim to the game", async () => {
+  const refusal = {
+    error: "safety_claim_missing",
+    rule: "adults-only-free-text-chat",
+    claim: "ageVerified",
+  };
+  const { client } = world(
+    Response.json(refusal, { status: 403 }),
+    Response.json(refusal, { status: 403 }),
+    Response.json({ error: "authorization_refused" }, { status: 403 }),
+  );
+  const access: WorldAccess = { credential: observer, scope };
+  const safety = { rule: "adults-only-free-text-chat", claim: "ageVerified" };
+  expect(await client.say(access, "a" as ObjectId, "Hello")).toEqual({
+    refused: "safety_claim_missing",
+    safety,
+  });
+  expect(await client.createConversation(access, "a" as ObjectId)).toEqual({
+    refused: "safety_claim_missing",
+    safety,
+  });
+  expect(await client.say(access, "a" as ObjectId, "Hello")).toEqual({
+    refused: "authorization_refused",
+  });
 });
 
 it("sends Influence and Say as typed intents, reports 401 and world_mode_refused, and measures each outcome", async () => {
@@ -116,7 +143,7 @@ it("sends Influence and Say as typed intents, reports 401 and world_mode_refused
   );
   const reported: string[] = [];
   const access: WorldAccess = {
-    credential: "observer",
+    credential: observer,
     scope,
     unauthorized: () => reported.push("unauthorized"),
     worldModeRefused: () => reported.push("world_mode_refused"),
@@ -182,7 +209,7 @@ it("reports invalid_answer for an answer it cannot decode and passes a server co
     Response.json({ error: "forbidden" }, { status: 403 }),
     Response.json({ unexpected: true }),
   );
-  const access: WorldAccess = { credential: "observer", scope };
+  const access: WorldAccess = { credential: observer, scope };
   expect(await client.say(access, "a" as ObjectId, "Hello")).toEqual({
     refused: "invalid_answer",
   });
@@ -203,7 +230,7 @@ it("answers a viewed-space change as changed, denied or failed, never as a dispo
     new Response(null, { status: 500 }),
     new Error("offline"),
   );
-  const access: WorldAccess = { credential: "observer", scope };
+  const access: WorldAccess = { credential: observer, scope };
   const target = "barn" as SpaceId;
   expect([
     await client.changeViewedSpace(access, target, "a" as ObjectId),
@@ -235,7 +262,7 @@ it("resends an interrupted Talk under the same message ID, shows deltas only pro
     ndjson({ type: "refused", status: 409, error: "turn_rejected" }),
   );
   const store = memoryTurnStore();
-  const turns = new ConversationTurns(client, () => ({ credential: "observer", scope }), store);
+  const turns = new ConversationTurns(client, () => ({ credential: observer, scope }), store);
   const shown: string[] = [];
   const result = await turns.talk("s1", "Hi", {
     onProvisional: (text) => shown.push(`text:${text}`),

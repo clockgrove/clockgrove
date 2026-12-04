@@ -1,6 +1,8 @@
 import type {
   AuthorityDecisionInputs,
-  ExecutionContext,
+  Caller,
+  CallerAuthentication,
+  EngineFacts,
   ExternalIdentityId,
   GrantRef,
   PrincipalId,
@@ -15,16 +17,24 @@ import type {
   WorldPersonaId,
 } from "@clockgrove/contracts";
 
+import { decodeOpaqueId } from "@clockgrove/contracts";
+
 import { NO_PRIVACY_CEILING } from "./authority-decision.js";
 
 /**
- * An identity the edge verified, translated to its opaque Management link. When it came from a
- * trusted issuer's token, `authentication` says which issuer vouched for it and for how long; the
- * token itself never travels past the edge.
+ * An identity the edge verified, translated to its opaque Management link: which issuer vouched
+ * for it and for how long, and the engine facts its token verified. The token itself never travels
+ * past the edge.
  */
 export interface VerifiedExternalIdentity {
   readonly externalIdentityId: ExternalIdentityId;
-  readonly authentication?: TokenAuthentication;
+  readonly authentication: TokenAuthentication;
+  readonly facts: EngineFacts;
+  /**
+   * `service` for a game backend calling with its own credential; absent means a person. Set only
+   * when the deployment marks the issuer a service issuer, never by a token's claim.
+   */
+  readonly callerKind?: "service";
 }
 
 /** How and when an identity was authenticated: the issuer, the token's issue and expiry times. */
@@ -48,7 +58,12 @@ export type TokenRefusalReason =
   | "token-expired"
   | "token-not-yet-valid"
   | "unmapped-identity"
-  | "issuer-unavailable";
+  | "issuer-unavailable"
+  /** The principal's membership of the requested world is banned: world state, whatever the token. */
+  | "membership-banned"
+  /** A scene stream join without a valid connection ticket for its scope. */
+  | "invalid-ticket"
+  | "ticket-expired";
 
 /** What an issuer vouches for once it has checked the token's signature, issuer, audience and expiry. */
 export interface VerifiedToken {
@@ -89,6 +104,46 @@ export interface PrincipalMappingPort {
   resolvePrincipal(identity: VerifiedExternalIdentity): Promise<PrincipalId | undefined>;
 }
 
+/**
+ * Management authority to link a further (issuer, subject) to a principal that already exists, so a
+ * game changing provider keeps its people. `taken` when the pair is already linked, revoked or not.
+ */
+export interface IdentityLinkPort {
+  /** `linkedBy` is the (issuer, subject) of the identity that proved the principal, recorded with the time. */
+  linkIdentity(
+    issuer: string,
+    subject: string,
+    principalId: PrincipalId,
+    linkedBy: { readonly issuer: string; readonly subject: string },
+  ): Promise<"linked" | "taken">;
+}
+
+/**
+ * The world grant that lets a membership link a further identity to its own principal. No role holds
+ * it by default: a game gives it to the memberships that may link.
+ */
+export const IDENTITY_LINK_GRANT = "runtime:identity-link";
+
+/** The world roles a role claim may name; any other value of the `role` fact is ignored. */
+export const WORLD_ROLES = ["owner", "player"] as const;
+export type WorldRole = (typeof WORLD_ROLES)[number];
+
+/**
+ * The caller's roles: the membership's, with the role its token's `role` fact names. `owner` comes
+ * from the world's owner list (a membership holding `owner`) or from the claim; the owner list wins
+ * over a `player` claim, and an actor membership never takes a role from a claim.
+ */
+export function callerRoles(stored: readonly RoleId[], claimed: string | undefined): RoleId[] {
+  const roles = stored.map(String);
+  if (claimed !== "owner" && claimed !== "player") return [...stored];
+  if (roles.includes("actor") || roles.includes("owner") || roles.includes(claimed))
+    return [...stored];
+  return [
+    ...stored.filter((role) => claimed !== "owner" || String(role) !== "player"),
+    decodeOpaqueId(claimed, "RoleId"),
+  ];
+}
+
 export interface RuntimeAuthorizationScope {
   readonly tenantId: TenantId;
   readonly worldId: WorldId;
@@ -114,6 +169,8 @@ export interface WorkspaceAuthorizationPort {
 
 export interface WorldAuthorization extends RuntimeAuthorizationScope {
   readonly principalId: PrincipalId;
+  /** Never set on a live membership: a banned one is a `BannedWorldMembership`. */
+  readonly banned?: never;
   readonly membershipId: WorldMembershipId;
   readonly personaId: WorldPersonaId;
   readonly roles: readonly RoleId[];
@@ -121,12 +178,23 @@ export interface WorldAuthorization extends RuntimeAuthorizationScope {
   readonly privacyCeiling: PrivacyCeiling;
 }
 
+/**
+ * A banned membership: world state that refuses the principal whatever token arrives. It carries no
+ * roles, grants, persona or ceiling, so no caller can build a context from it by mistake; a caller
+ * reading `grants` or `personaId` must first rule the ban out.
+ */
+export interface BannedWorldMembership extends RuntimeAuthorizationScope {
+  readonly principalId: PrincipalId;
+  readonly membershipId: WorldMembershipId;
+  readonly banned: true;
+}
+
 /** Read-only runtime authority over already committed participation facts. */
 export interface WorldAuthorizationPort {
   resolveWorld(
     principalId: PrincipalId,
     scope: RuntimeAuthorizationScope,
-  ): Promise<WorldAuthorization | undefined>;
+  ): Promise<WorldAuthorization | BannedWorldMembership | undefined>;
 }
 
 /** What a refused authorization resolved, recorded as a deny AuthorityDecision's inputs. */
@@ -151,25 +219,17 @@ export class AuthorizationRefusedError extends Error {
   }
 }
 
-export type RuntimeAuthority = Pick<
-  ExecutionContext,
-  | "principalId"
-  | "externalIdentityId"
-  | "workspaceMembershipId"
-  | "worldMembershipId"
-  | "personaId"
-  | "roles"
-  | "grants"
-  | "privacyCeiling"
->;
-
-/** Authentication: maps a verified provider identity to its principal, or refuses. */
+/**
+ * Authentication: maps a verified provider identity to its principal, or refuses as
+ * `unmapped-identity`, as a token whose link is revoked is refused, so a connection ticket issued
+ * before the revocation is refused at the join with the same reason.
+ */
 export async function resolveRuntimePrincipal(
   identity: VerifiedExternalIdentity,
   mapping: PrincipalMappingPort,
 ): Promise<PrincipalId> {
   const principalId = await mapping.resolvePrincipal(identity);
-  if (principalId === undefined) throw new AuthenticationRefusedError("unmapped identity");
+  if (principalId === undefined) throw new TokenRefusedError("unmapped-identity");
   return principalId;
 }
 
@@ -183,7 +243,12 @@ export async function authorizeRuntimePrincipal(
     readonly world: WorldAuthorizationPort;
   },
   requiredGrant = "runtime:no-op",
-): Promise<RuntimeAuthority> {
+): Promise<Caller> {
+  const authentication: CallerAuthentication = {
+    method: "issuer-token",
+    ...identity.authentication,
+  };
+  const callerKind = identity.callerKind ?? "person";
   const workspace = await ports.workspace.resolveWorkspace(principalId, scope.tenantId);
   const world = await ports.world.resolveWorld(principalId, scope);
   if (
@@ -197,11 +262,20 @@ export async function authorizeRuntimePrincipal(
         world.spaceId !== scope.spaceId))
   )
     throw new AuthorizationRefusedError("runtime scope or grant refused");
+  if (world?.banned === true) throw new TokenRefusedError("membership-banned");
   if (world === undefined)
     throw new AuthorizationRefusedError("runtime scope or grant refused", {
       reasonCode: "world-participation-absent",
-      inputs: { principalId, roles: [], grants: [], privacyCeiling: NO_PRIVACY_CEILING },
+      inputs: {
+        principalId,
+        roles: [],
+        grants: [],
+        privacyCeiling: NO_PRIVACY_CEILING,
+        callerKind,
+        authentication,
+      },
     });
+  const roles = callerRoles(world.roles, identity.facts.role);
   if (!world.grants.some((grant) => grant === requiredGrant))
     throw new AuthorizationRefusedError("runtime scope or grant refused", {
       reasonCode: "runtime-grant-missing",
@@ -209,9 +283,11 @@ export async function authorizeRuntimePrincipal(
         principalId,
         worldMembershipId: world.membershipId,
         personaId: world.personaId,
-        roles: world.roles,
+        roles,
         grants: world.grants,
         privacyCeiling: world.privacyCeiling,
+        callerKind,
+        authentication,
       },
     });
   return {
@@ -220,10 +296,13 @@ export async function authorizeRuntimePrincipal(
     ...(workspace === undefined ? {} : { workspaceMembershipId: workspace.membershipId }),
     worldMembershipId: world.membershipId,
     personaId: world.personaId,
-    // Administrative roles do not grant in-world capabilities.
-    roles: world.roles,
+    // Administrative roles do not grant in-world capabilities; a role claim names a role, never a grant.
+    roles,
     grants: world.grants,
     privacyCeiling: world.privacyCeiling,
+    callerKind,
+    facts: identity.facts,
+    authentication,
   };
 }
 
@@ -235,7 +314,7 @@ export async function resolveRuntimeAuthorization(
     readonly workspace: WorkspaceAuthorizationPort;
     readonly world: WorldAuthorizationPort;
   },
-): Promise<RuntimeAuthority> {
+): Promise<Caller> {
   const principalId = await resolveRuntimePrincipal(identity, ports.mapping);
   return authorizeRuntimePrincipal(identity, principalId, scope, ports);
 }

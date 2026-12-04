@@ -8,11 +8,8 @@
 # Generated from requiredSecrets in infra/check-configuration.mjs and the secret table of
 # docs/runbooks/infrastructure.md by scripts/check-env-examples.mjs (--write); pnpm check refuses drift.
 
-# runtime/authentication: Runtime stored-session verification.
-BETTER_AUTH_SECRET=
-
-# runtime/session-verification: Generated direct PostgreSQL clockgrove_auth_verifier connection.
-AUTH_DATABASE_URL=
+# runtime/signing: Signs the runtime's connection tickets and internal scene join assertions.
+RUNTIME_SIGNING_SECRET=
 
 # runtime/management-readers: Generated direct PostgreSQL clockgrove_management_reader connection.
 MANAGEMENT_DATABASE_URL=

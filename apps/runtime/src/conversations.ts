@@ -43,6 +43,15 @@ export const CONVERSATION_ROUTES = [
   "/v1/runtime/conversations/offers/choose",
 ] as const;
 export type ConversationRoute = (typeof CONVERSATION_ROUTES)[number];
+/**
+ * The conversation routes a free-text safety rule gates: Talk sends text and create opens a chat.
+ * Reading, titling, archiving or deleting one's own sessions, turn status and cancel, and offers send
+ * no free text to anyone, so a player without the claim keeps them.
+ */
+export const FREE_TEXT_CONVERSATION_ROUTES: ReadonlySet<ConversationRoute> = new Set([
+  "/v1/runtime/conversations/create",
+  "/v1/runtime/talk",
+]);
 
 /** Runs one operation against a store over its own connection. */
 export type ConversationStores = <T>(

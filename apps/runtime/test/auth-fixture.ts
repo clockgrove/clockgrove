@@ -1,5 +1,4 @@
 import type {
-  AuthProviderPort,
   PrincipalMappingPort,
   WorkspaceAuthorization,
   WorldAuthorization,
@@ -12,12 +11,15 @@ import {
   type LocalTestRole,
   type TestSessionEvent,
 } from "../local/test-auth.js";
-import { TrustedRuntimeRequestAuthenticator } from "../src/trusted-composition.js";
+import {
+  type RuntimeAuthenticationDependencies,
+  TrustedRuntimeRequestAuthenticator,
+} from "../src/trusted-composition.js";
 import { trustedTestContext } from "./trusted-context.js";
 
 export function authenticationFixture(
   override?: {
-    provider: AuthProviderPort;
+    provider: RuntimeAuthenticationDependencies["provider"];
     mapping: PrincipalMappingPort;
   },
   role?: LocalTestRole,
@@ -80,6 +82,7 @@ export function authenticationFixture(
   let mapped = true;
   // Counts every world-authority resolution, the authority-decision step of a runtime request.
   let worldResolutions = 0;
+  let worldBanned = false;
   const authenticator = new TrustedRuntimeRequestAuthenticator({
     provider: override?.provider ?? provider,
     mapping: {
@@ -90,7 +93,9 @@ export function authenticationFixture(
     world: {
       resolveWorld: async () => {
         worldResolutions += 1;
-        return world;
+        if (world === undefined || !worldBanned) return world;
+        const { principalId, tenantId, worldId, timelineId, spaceId, membershipId } = world;
+        return { principalId, tenantId, worldId, timelineId, spaceId, membershipId, banned: true };
       },
     },
     codeVersion: "test",
@@ -107,6 +112,16 @@ export function authenticationFixture(
     },
     setWorldGrants: (grants: readonly GrantRef[]) => {
       if (world !== undefined) world = { ...world, grants };
+    },
+    setPrivacyCeiling: (ceiling: WorldAuthorization["privacyCeiling"]) => {
+      if (world !== undefined) world = { ...world, privacyCeiling: ceiling };
+    },
+    setWorldBanned: (banned: boolean) => {
+      worldBanned = banned;
+    },
+    setWorldRoles: (roles: readonly string[]) => {
+      if (world !== undefined)
+        world = { ...world, roles: roles.map((role) => decodeOpaqueId(role, "RoleId")) };
     },
     removeWorkspace: () => {
       workspace = undefined;

@@ -103,17 +103,24 @@
             }
           },
           "403": {
-            "description": "Refused: `{\"error\": code}`.",
+            "description": "Refused: `{\"error\": code}`, or `safety_claim_missing` with the rule and the missing claim when an enabled free-text safety rule refuses the caller.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SafetyRefusal"
+                    }
+                  ]
                 }
               }
             }
           },
           "503": {
-            "description": "Refused: `{\"error\": code}`.",
+            "description": "Refused: `{\"error\": code}`; `safety_rules_invalid` when the world's `SAFETY_RULES` setting names no rule it can apply (free text fails closed).",
             "content": {
               "application/json": {
                 "schema": {
@@ -826,17 +833,24 @@
             }
           },
           "403": {
-            "description": "Refused: `{\"error\": code}`.",
+            "description": "Refused: `{\"error\": code}`, or `safety_claim_missing` with the rule and the missing claim when an enabled free-text safety rule refuses the caller.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SafetyRefusal"
+                    }
+                  ]
                 }
               }
             }
           },
           "503": {
-            "description": "Refused: `{\"error\": code}`.",
+            "description": "Refused: `{\"error\": code}`; `safety_rules_invalid` when the world's `SAFETY_RULES` setting names no rule it can apply (free text fails closed).",
             "content": {
               "application/json": {
                 "schema": {
@@ -974,11 +988,18 @@
             }
           },
           "403": {
-            "description": "Refused: `{\"error\": code}`.",
+            "description": "Refused: `{\"error\": code}`, or `safety_claim_missing` with the rule and the missing claim when an enabled free-text safety rule refuses the caller.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SafetyRefusal"
+                    }
+                  ]
                 }
               }
             }
@@ -994,7 +1015,7 @@
             }
           },
           "503": {
-            "description": "Refused: `{\"error\": code}`.",
+            "description": "Refused: `{\"error\": code}`; `safety_rules_invalid` when the world's `SAFETY_RULES` setting names no rule it can apply (free text fails closed).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2298,6 +2319,27 @@
           "eventId": {
             "type": "string",
             "pattern": "^offer_chosen:[0-9a-f]{64}$"
+          }
+        }
+      },
+      "SafetyRefusal": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "rule",
+          "claim"
+        ],
+        "description": "A world safety rule (`SAFETY_RULES`) refused free text because the caller's token lacks a claim it needs: `rule` names the rule and `claim` the engine fact the issuer's claim mapping must supply (see the runtime runbook's \"Safety rules require claims\").",
+        "properties": {
+          "error": {
+            "const": "safety_claim_missing"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "claim": {
+            "type": "string"
           }
         }
       }

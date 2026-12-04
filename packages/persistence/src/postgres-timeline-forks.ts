@@ -491,6 +491,8 @@ export class PostgreSqlTimelineForks {
       roles: context.roles,
       grants: context.grants,
       privacyCeiling: context.privacyCeiling,
+      callerKind: context.callerKind,
+      authentication: context.authentication,
     };
     await this.client.query(
       `INSERT INTO clockgrove.authority_decisions (tenant_id, authority_decision_id, command_id,
@@ -552,6 +554,8 @@ function authorize(context: TrustedExecutionContext, request: ForkRequest): Fork
     tenantId: context.tenantId,
     principalId: context.principalId,
     privacyCeiling: context.privacyCeiling,
+    callerKind: context.callerKind,
+    authentication: context.authentication,
   };
   return {
     request,

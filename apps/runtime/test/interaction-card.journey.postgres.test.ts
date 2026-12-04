@@ -151,6 +151,7 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
       const scene = (facts: {
         categories: ("public_scene" | "conversation")[];
         command: boolean;
+        talkRefused?: true;
       }) =>
         authenticator
           .identify(
@@ -290,6 +291,19 @@ it("explains why Keeper sought shelter from authorized deterministic evidence an
       ]).toEqual([
         { kind: "talk", availability: "disabled", reason: "conversation_not_permitted" },
         { kind: "influence", availability: "disabled", reason: "command_grant_required" },
+      ]);
+      // A free-text safety rule that refuses this reader's Talk (issue 669) takes Talk off the card.
+      const unverified = await scene({
+        categories: ["public_scene", "conversation"],
+        command: true,
+        talkRefused: true,
+      });
+      expect([
+        unverified["fixture.keeper"]?.[1]?.[3],
+        unverified["fixture.cedar"]?.[1]?.[2],
+      ]).toEqual([
+        { kind: "talk", availability: "disabled", reason: "conversation_not_permitted" },
+        { kind: "talk", availability: "disabled", reason: "conversation_not_permitted" },
       ]);
 
       // Exit: Inspect, History and Why explain the shelter-seeking from recorded evidence only.

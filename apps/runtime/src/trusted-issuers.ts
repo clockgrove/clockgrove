@@ -10,7 +10,11 @@ import {
   type VerifiedExternalIdentity,
   type VerifiedToken,
 } from "@clockgrove/application";
-import type { ExternalIdentityId } from "@clockgrove/contracts";
+import {
+  ENGINE_FACT_NAMES,
+  type EngineFacts,
+  type ExternalIdentityId,
+} from "@clockgrove/contracts";
 import {
   base64url,
   createLocalJWKSet,
@@ -26,8 +30,11 @@ import {
 } from "jose";
 import { now as runtimeNow } from "./clock.js";
 
+/** Engine fact → the claim's name in one issuer's tokens. */
+export type ClaimMapping = { readonly [F in keyof EngineFacts]?: string };
+
 /** One trusted issuer as a deployment names it in `TRUSTED_ISSUERS`. */
-export type TrustedIssuerSetting =
+export type TrustedIssuerSetting = (
   | {
       /** An OpenID Connect issuer, checked through the keys its discovery document publishes. */
       readonly kind: "oidc";
@@ -46,7 +53,28 @@ export type TrustedIssuerSetting =
       readonly issuer: string;
       readonly audience: string;
       readonly jwks: JSONWebKeySet;
-    };
+    }
+) & {
+  readonly claims?: ClaimMapping;
+  /** Whose tokens the issuer mints: people's (the default) or a game backend's own credential. */
+  readonly callerKind?: "person" | "service";
+};
+
+/** An issuer's check with the claim mapping that turns its verified claims into engine facts. */
+export type TrustedIssuerPort = IssuerPort & {
+  readonly claims?: ClaimMapping;
+  readonly callerKind?: "service";
+};
+
+interface IssuerIdentity {
+  readonly issuer: string;
+  readonly audience: string;
+  readonly claims?: ClaimMapping | undefined;
+  readonly callerKind?: "person" | "service" | undefined;
+}
+
+/** A verified token, marked when it came from a service issuer. */
+export type IssuedToken = VerifiedToken & { readonly callerKind?: "service" };
 
 /** Engineering bound: far above any real JWT, refused unread above it. */
 export const MAX_TOKEN_BYTES = 8 * 1024;
@@ -108,13 +136,15 @@ function refusal(error: unknown): TokenRefusalReason {
 
 /** One issuer's check: jose verifies; the result keeps only what the engine reads. */
 function issuerPort(
-  setting: Pick<TrustedIssuerSetting, "issuer" | "audience">,
+  setting: IssuerIdentity,
   key: () => Promise<JWTVerifyGetKey | Uint8Array>,
   algorithms: readonly string[],
   now: () => number,
-): IssuerPort {
+): TrustedIssuerPort {
   return {
     issuer: setting.issuer,
+    ...(setting.claims === undefined ? {} : { claims: setting.claims }),
+    ...(setting.callerKind === "service" ? { callerKind: "service" as const } : {}),
     async verify(token: string): Promise<VerifiedToken> {
       try {
         if (claimedIssuer(token) !== setting.issuer) throw new TokenRefusedError("unknown-issuer");
@@ -200,9 +230,9 @@ function isKeySelectionError(error: unknown): boolean {
 
 /** An OpenID Connect issuer: keys from its discovery document's `jwks_uri`; rotation is refetched. */
 export function oidcIssuer(
-  setting: { readonly issuer: string; readonly audience: string },
+  setting: IssuerIdentity,
   options: IssuerOptions = {},
-): IssuerPort {
+): TrustedIssuerPort {
   const fetcher = options.fetch ?? fetch;
   const now = options.now ?? runtimeNow;
   let keys: Promise<JWTVerifyGetKey> | undefined;
@@ -279,19 +309,19 @@ export function oidcIssuer(
 
 /** A game backend's shared key: it mints short-lived HS256 world tokens for its players. */
 export function sharedKeyIssuer(
-  setting: { readonly issuer: string; readonly audience: string },
+  setting: IssuerIdentity,
   key: Uint8Array,
   options: IssuerOptions = {},
-): IssuerPort {
+): TrustedIssuerPort {
   if (key.byteLength < MIN_SHARED_KEY_BYTES) throw new TypeError("shared issuer key too short");
   return issuerPort(setting, async () => key, SHARED_KEY_ALGORITHMS, options.now ?? runtimeNow);
 }
 
 /** The built-in test issuer's verifying half: its public key set, inline, with no network. */
 export function testIssuer(
-  setting: { readonly issuer: string; readonly audience: string; readonly jwks: JSONWebKeySet },
+  setting: IssuerIdentity & { readonly jwks: JSONWebKeySet },
   options: IssuerOptions = {},
-): IssuerPort {
+): TrustedIssuerPort {
   const keys = createLocalJWKSet(setting.jwks);
   return issuerPort(setting, async () => keys, ASYMMETRIC_ALGORITHMS, options.now ?? runtimeNow);
 }
@@ -306,7 +336,7 @@ export function trustedIssuersFromSettings(
   keys: string | undefined,
   environment: string | undefined,
   options: IssuerOptions = {},
-): readonly IssuerPort[] {
+): readonly TrustedIssuerPort[] {
   const cached = composedIssuers;
   if (
     cached !== undefined &&
@@ -334,7 +364,7 @@ let composedIssuers:
       readonly environment: string | undefined;
       readonly fetch?: typeof fetch | undefined;
       readonly now?: (() => number) | undefined;
-      readonly issuers: readonly IssuerPort[];
+      readonly issuers: readonly TrustedIssuerPort[];
     }
   | undefined;
 
@@ -343,7 +373,7 @@ function buildTrustedIssuers(
   keys: string | undefined,
   environment: string | undefined,
   options: IssuerOptions,
-): IssuerPort[] {
+): TrustedIssuerPort[] {
   if (settings === undefined || settings.trim() === "") return [];
   const list: unknown = JSON.parse(settings);
   const secrets: unknown = keys === undefined || keys.trim() === "" ? {} : JSON.parse(keys);
@@ -358,7 +388,14 @@ function buildTrustedIssuers(
   return list.map((entry: unknown) => {
     if (entry === null || typeof entry !== "object" || Array.isArray(entry))
       throw new TypeError("invalid trusted issuer");
-    const { kind, issuer, audience, jwks } = entry as Record<string, unknown>;
+    const {
+      kind,
+      issuer,
+      audience,
+      jwks,
+      claims: mapping,
+      callerKind,
+    } = entry as Record<string, unknown>;
     if (
       typeof issuer !== "string" ||
       issuer.trim() !== issuer ||
@@ -370,24 +407,87 @@ function buildTrustedIssuers(
     )
       throw new TypeError("invalid trusted issuer");
     seen.add(issuer);
+    const claims = claimMapping(mapping);
+    if (callerKind !== undefined && callerKind !== "person" && callerKind !== "service")
+      throw new TypeError("invalid caller kind");
     if (kind === "oidc") {
       if (new URL(issuer).protocol !== "https:") throw new TypeError("OIDC issuer must be https");
-      return oidcIssuer({ issuer, audience }, options);
+      return oidcIssuer({ issuer, audience, claims, callerKind }, options);
     }
     if (kind === "shared-key") {
       const key = (secrets as Record<string, unknown>)[issuer];
       if (typeof key !== "string") throw new TypeError("shared issuer key missing");
-      return sharedKeyIssuer({ issuer, audience }, sharedKey(key), options);
+      return sharedKeyIssuer({ issuer, audience, claims, callerKind }, sharedKey(key), options);
     }
     if (kind === "test") {
       if (!TEST_ENVIRONMENTS.has(environment ?? ""))
         throw new TypeError("the test issuer is trusted only in local and ci");
       if (jwks === null || typeof jwks !== "object" || !Array.isArray((jwks as JSONWebKeySet).keys))
         throw new TypeError("invalid test issuer keys");
-      return testIssuer({ issuer, audience, jwks: jwks as JSONWebKeySet }, options);
+      return testIssuer(
+        { issuer, audience, claims, callerKind, jwks: jwks as JSONWebKeySet },
+        options,
+      );
     }
     throw new TypeError("unknown trusted issuer kind");
   });
+}
+
+/** An entry's `claims`: engine fact names only, each naming a claim. */
+function claimMapping(value: unknown): ClaimMapping | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    throw new TypeError("invalid claim mapping");
+  for (const [fact, claim] of Object.entries(value))
+    if (
+      !(ENGINE_FACT_NAMES as readonly string[]).includes(fact) ||
+      typeof claim !== "string" ||
+      claim === ""
+    )
+      throw new TypeError("invalid claim mapping");
+  return Object.freeze({ ...value }) as ClaimMapping;
+}
+
+/** The engine facts a verified token's mapped claims carry; a missing or mistyped claim is no fact. */
+function engineFacts(
+  claims: VerifiedToken["claims"],
+  mapping: ClaimMapping | undefined,
+): EngineFacts {
+  if (mapping === undefined) return Object.freeze({});
+  const read = (fact: keyof EngineFacts) => {
+    const name = mapping[fact];
+    return name === undefined || !Object.hasOwn(claims, name) ? undefined : claims[name];
+  };
+  const ageVerified = read("ageVerified");
+  const role = read("role");
+  const region = read("region");
+  return Object.freeze({
+    ...(typeof role === "string" && role !== "" ? { role } : {}),
+    ...(typeof ageVerified === "boolean" ? { ageVerified } : {}),
+    ...(typeof region === "string" && region !== "" ? { region } : {}),
+  });
+}
+
+/**
+ * The OpenID Connect issuers the world trusts, from the same validated settings as the runtime's
+ * provider: none when any entry is invalid, since the world then trusts no issuer at all.
+ */
+export function oidcIssuers(env: {
+  readonly TRUSTED_ISSUERS?: string | undefined;
+  readonly TRUSTED_ISSUER_KEYS?: string | undefined;
+  readonly PROVIDER_ENVIRONMENT?: string | undefined;
+}): readonly string[] {
+  try {
+    trustedIssuersFromSettings(
+      env.TRUSTED_ISSUERS,
+      env.TRUSTED_ISSUER_KEYS,
+      env.PROVIDER_ENVIRONMENT,
+    );
+    const list = JSON.parse(env.TRUSTED_ISSUERS ?? "[]") as readonly TrustedIssuerSetting[];
+    return list.flatMap((entry) => (entry.kind === "oidc" ? [entry.issuer] : []));
+  } catch {
+    return [];
+  }
 }
 
 /** A shared key's secret value: unpadded base64url only, decoded by jose. */
@@ -400,11 +500,11 @@ function sharedKey(value: string): Uint8Array {
  * The runtime's authentication provider: the token's issuer must be one the world trusts, and the
  * verified (issuer, subject) must be linked to a Management identity. Refusals name their reason.
  */
-export class TrustedIssuers implements AuthProviderPort {
-  private readonly byIssuer: ReadonlyMap<string, IssuerPort>;
+export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
+  private readonly byIssuer: ReadonlyMap<string, TrustedIssuerPort>;
 
   constructor(
-    issuers: readonly IssuerPort[],
+    issuers: readonly TrustedIssuerPort[],
     private readonly resolveIdentity: (
       issuer: string,
       subject: string,
@@ -413,10 +513,21 @@ export class TrustedIssuers implements AuthProviderPort {
     this.byIssuer = new Map(issuers.map((issuer) => [issuer.issuer, issuer]));
   }
 
-  async authenticate(credential: string): Promise<VerifiedExternalIdentity> {
+  async verifyToken(credential: string): Promise<IssuedToken> {
+    const { issuer, token } = await this.verified(credential);
+    return issuer.callerKind === "service"
+      ? Object.freeze({ ...token, callerKind: "service" })
+      : token;
+  }
+
+  private async verified(credential: string) {
     const issuer = this.byIssuer.get(claimedIssuer(credential));
     if (issuer === undefined) throw new TokenRefusedError("unknown-issuer");
-    const token = await issuer.verify(credential);
+    return { issuer, token: await issuer.verify(credential) };
+  }
+
+  async authenticate(credential: string): Promise<VerifiedExternalIdentity> {
+    const { issuer, token } = await this.verified(credential);
     let externalIdentityId: ExternalIdentityId | undefined;
     try {
       externalIdentityId = await this.resolveIdentity(token.issuer, token.subject);
@@ -431,6 +542,8 @@ export class TrustedIssuers implements AuthProviderPort {
         authenticatedAt: token.issuedAt,
         expiresAt: token.expiresAt,
       }),
+      facts: engineFacts(token.claims, issuer.claims),
+      ...(issuer.callerKind === "service" ? { callerKind: "service" as const } : {}),
     });
   }
 }
@@ -441,8 +554,19 @@ export type IdentityLinkResolver = (
   subject: string,
 ) => Promise<ExternalIdentityId | undefined>;
 
-export const refusingAuthenticationProvider: AuthProviderPort = {
+/**
+ * A token's signature, issuer, audience and expiry checked by the world's trusted issuers, with no
+ * identity link required: the second token of an identity link names an identity not yet linked.
+ */
+export interface TokenVerifierPort {
+  verifyToken(credential: string): Promise<IssuedToken>;
+}
+
+export const refusingAuthenticationProvider: AuthProviderPort & TokenVerifierPort = {
   async authenticate() {
+    throw new TokenRefusedError("unknown-issuer");
+  },
+  async verifyToken() {
     throw new TokenRefusedError("unknown-issuer");
   },
 };
@@ -459,7 +583,7 @@ export function composeTrustedIssuers(
   },
   identityLinks: IdentityLinkResolver | undefined,
   options: IssuerOptions = {},
-): AuthProviderPort {
+): AuthProviderPort & TokenVerifierPort {
   try {
     const issuers = trustedIssuersFromSettings(
       env.TRUSTED_ISSUERS,

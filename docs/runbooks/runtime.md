@@ -78,11 +78,52 @@ With no issuer configured, or any entry invalid, the world trusts nobody and ref
 
 **What a token must carry.** `iss` naming a configured issuer, `aud` equal to its `audience`, `sub`, and `exp` in the future (no clock tolerance). The token must be signed; `alg: none` is refused. At most 8 KiB.
 
-**Who the token is.** The pair (issuer, subject) is looked up in Management's identity links (`clockgrove_management.identity_links`). An unlinked pair is refused; a linked one resolves to the principal, whose world membership, persona, roles and grants come from the engine's own records, never from the token. Linking a second (issuer, subject) to an existing principal keeps one person across providers.
+**Who the token is.** The pair (issuer, subject) is looked up in Management's identity links (`clockgrove_management.identity_links`). An unlinked pair is refused; a linked one resolves to the principal, whose world membership, persona, roles and grants come from the engine's own records, never from the token.
 
-**Pass a token.** HTTP requests send `Authorization: Bearer <token>`. The scene stream (`GET /v1/projection`, a WebSocket) carries it in the `clockgrove.bearer.<token>` subprotocol next to `clockgrove.scene.v1`, because browsers cannot set headers on a WebSocket.
+**Link a further identity.** A game that changes or adds a provider keeps its people by linking the new (issuer, subject) to the existing principal: `POST /v1/identity-links` with `Authorization: Bearer <a token of the identity already linked>` and the body `{ "tenantId", "worldId", "timelineId", "spaceId", "token": "<a token of the new identity>" }`. Linking is the game's authority, not every player's: the bearer's membership of the named world must hold the `runtime:identity-link` grant, which no role (owners included) holds by default, so a game gives it only to the memberships that may link, and the new identity always joins the bearer's own principal (no body field names another, and a game's service credential is not a way to link a player); without it the route answers 403 `{ "error": "authorization_refused" }`, and a banned membership 401 `membership-banned`. Both tokens must come from trusted issuers and pass every check above; the second needs no link yet. The runtime links the second token's (issuer, subject) to the first's principal, records who linked it (the bearer's issuer and subject, `linked_by_issuer` and `linked_by_subject`) and when (`linked_at`), and answers 201 `{ "linked": true }`; a pair already linked, to anyone and even if revoked, answers 409 `{ "error": "identity_already_linked" }`, and a refused second token 401 `{ "error": "link_token_refused", "reason": ... }`. Nothing re-points an existing link; revoking one sets its `revoked_at`, as for any identity link.
 
-**Refusals.** A refused token answers 401 `{ "error": "authentication_refused", "reason": ... }` with one of `malformed-token`, `unsigned-token`, `unknown-issuer`, `invalid-signature`, `wrong-audience`, `token-expired`, `token-not-yet-valid`, `unmapped-identity` or `issuer-unavailable`. The token itself is never logged, stored or echoed.
+**Service callers.** A game's backend calls the engine with its own service credential, never a player's token. It is a token from an issuer the world's settings mark `"callerKind": "service"` (default `"person"`), so the kind is the deployment's decision and no token claim can change it:
+
+```json
+{ "kind": "shared-key", "issuer": "https://backend.example-game.com", "audience": "my-world", "callerKind": "service" }
+```
+
+Every token that issuer vouches for authenticates a Caller of kind `service`, and a person issuer's token is never a service. A game that mints both its players' tokens and its own with its backend names two issuers, each with its own key. A service is identified like a person: its (issuer, subject) is linked to its own principal, and its world membership's grants say what it may do; its authority decisions record `callerKind: "service"`. Safety rules read the same engine facts for a service as for a person. A service cannot link identities: `POST /v1/identity-links` answers 403 `{ "error": "authorization_refused" }` to a service bearer, and 403 `{ "error": "identity_link_service_token" }` when the token to link comes from a service issuer.
+
+**Tokens are never kept.** The runtime stores, journals and logs no token and no connection ticket: the journal, the authority decisions and identity links hold ids, issuers, subjects and times only, and request logs hold ids and outcomes. `apps/runtime/test/token-secrecy.postgres.test.ts` searches every table of the database and every console line of a run for its tokens and ticket.
+
+**Roles.** A Caller is a world's `owner` when its membership holds `owner` (the world's owner list) or when its token's `role` fact, mapped from the issuer's `claims.role`, is `owner`; it is a `player` when that fact is `player`. The owner list wins over a `player` claim, an actor membership takes no role from a claim, and any other value is ignored. A claim names a role only: grants stay the membership's, and a feature the database also guards on a stored `owner` role (purchases, usage webhooks, MCP installations) still needs `owner` in the membership.
+
+**Bans.** A ban is world state: a membership whose `banned_at` is set (a ban is also a revocation, enforced by the `world_memberships_ban_revokes` CHECK). The world reader still returns a banned row, but as a ban alone, with no roles, grants, persona or ceiling, so every caller that resolves world authority (requests, the ticket exchange, the join, each scene delivery, tool completions and research resumes) must rule the ban out before it can read a grant. A banned membership is refused whatever token arrives, from any linked identity and whatever its claims, with 401 `{ "error": "authentication_refused", "reason": "membership-banned" }` on every request and ticket exchange; a scene stream opened before the ban is closed with `disconnect/unauthorized` at its next delivery. The SDK treats `membership-banned` as final. Tokens are short-lived and the engine holds no session, so a ban or a sign-out takes effect without one.
+
+**The Caller.** Past the edge nothing sees the token. Authorization, commands and the attribution envelope receive an engine-owned Caller (`Caller` in `@clockgrove/contracts`, which `ExecutionContext` extends): the principal, external identity, workspace and world membership, persona, roles, grants and privacy ceiling; the verified engine facts; how and when it was authenticated (`{ "method": "issuer-token", "issuer", "authenticatedAt", "expiresAt" }`, or `{ "method": "system" }` for work the engine starts itself); and its kind, `person`, `service` or `system`. Each authority decision made for a Caller records its kind and authentication, never its facts or its token: the persistence authority built from a request's context carries them (world commands, owner no-ops, MCP installations and bindings, ingestion, timeline forks). Work the engine starts itself records kind `system` with `{ "method": "system" }` (a world's reaction sweep), and a decision made where no Caller is reachable (provisioning, a research resume) records neither. A scene connection carries the joining Caller's kind and authentication, signed into the join and kept with the socket, so its reads act for that Caller, not as engine work; a tool completion arriving from the queue after the request ended acts as `system` for the same principal.
+
+**Claim mapping.** A trusted issuer's entry may map provider claims to engine facts with `claims`, from the engine fact to the claim's name in that issuer's tokens:
+
+```json
+{
+  "kind": "oidc",
+  "issuer": "https://login.example-game.com",
+  "audience": "my-world",
+  "claims": { "ageVerified": "age_verified", "region": "country", "role": "game_role" }
+}
+```
+
+The engine facts are `ageVerified` (a boolean claim), `region` and `role` (non-empty string claims). A fact is verified only when the mapped claim is present with that type; otherwise the Caller lacks it. Safety rules and every other engine rule read only these facts, never a provider's claim names, so changing provider changes only the mapping.
+
+**Safety rules require claims.** A world enables safety rules in `SAFETY_RULES`, a JSON list of rule names; hosted environments declare it as `authentication.safetyRules`, which deploy writes to the Worker, and `pnpm dev:world` takes `--safety-rule <name>`, once per rule. A request a rule covers is refused unless its Caller carries every fact the rule needs, with 403 `{ "error": "safety_claim_missing", "rule": <rule>, "claim": <fact> }`. An unknown or repeated rule name, or a setting that is not a JSON list, refuses every request a rule could cover with 503 `{ "error": "safety_rules_invalid" }`, since the world asked for a rule it cannot apply. The rules and the claims each needs:
+
+| Rule | Covers | Needs |
+| --- | --- | --- |
+| `adults-only-free-text-chat` | free text a player sends: Say (`/v1/runtime/say`), Talk (`/v1/runtime/talk`) and opening a chat (`/v1/runtime/conversations/create`). A player without the claim keeps their own sessions: list, read, title, archive, delete, turn status and cancel, and offers send no free text and stay open. The interaction card's Talk is disabled (`conversation_not_permitted`) for that player. | `ageVerified` true |
+
+Later safety work (#268, #269, #272) adds its rules to this table with the facts they need; a rule never reads a provider claim directly.
+
+**Pass a token.** HTTP requests send `Authorization: Bearer <token>`. Browsers cannot set headers on a WebSocket, so for the scene stream (`GET /v1/projection`) a client first sends its token to `POST /v1/connection-tickets` with the scope (`tenantId`, `worldId`, `timelineId`, `spaceId`) as the body. Under `runtime:world-observe` in that scope it answers 200 `{ "ticket", "expiresAt", "expiresInMs", "authenticationExpiresInMs" }` (`cache-control: no-store`): a ticket for that scope alone, lasting 30 s and never past the token's expiry, and how long the token's authentication had left. The client opens the stream with the subprotocols `clockgrove.scene.v1` and `clockgrove.ticket.<ticket>`. Native clients use the same path. Tickets are signed, not stored. An open stream lives no longer than the token it was opened with: once that token has expired, the stream's next delivery is replaced by `disconnect/authentication_expired` (close 1008). The SDK reconnects with a fresh token 5 s before then, and at once on that disconnect.
+
+**Client origins.** A browser client may be served from any origin the deployment names in `CLIENT_ORIGINS`, a JSON list of exact origins (`https://play.game.example`); hosted environments declare it as `authentication.clientOrigins` (each an https origin, or http on localhost), which deploy writes to the Worker; a local world started by `pnpm dev:world` takes them as `--client-origin <origin>`, once per origin. The runtime answers those origins' CORS preflights (methods `GET, POST, OPTIONS`; headers `authorization, content-type, x-correlation-id` and MCP's `mcp-protocol-version`, `mcp-session-id` and `last-event-id`; cached 600 s) and lets their pages read its answers. It never allows credentials: tokens travel in headers, and no route a configured origin may call reads a cookie. A request with no Origin (a native client such as a Godot game) or from another origin is answered on its token alone, without CORS headers. The world MCP endpoint admits a browser only from its own origin or a configured one, as MCP's Origin check requires.
+
+**Refusals.** A refused token answers 401 `{ "error": "authentication_refused", "reason": ... }` with one of `malformed-token`, `unsigned-token`, `unknown-issuer`, `invalid-signature`, `wrong-audience`, `token-expired`, `token-not-yet-valid`, `unmapped-identity`, `issuer-unavailable` or `membership-banned`; the scene stream refuses a missing, foreign-scope or invalid ticket as `invalid-ticket`, a lapsed one as `ticket-expired`, and one whose identity link was revoked after it was issued as `unmapped-identity`. The token and the ticket are never logged, stored or echoed.
 
 **Local worlds and tests.** `pnpm dev:world` and the engine's tests use the built-in test issuer (`apps/runtime/local/test-issuer.ts`); the ready line's owner and player credentials are tokens it minted, lasting the session.
 
@@ -1417,7 +1458,7 @@ exclude PostgreSQL journeys. The root-pinned Wrangler bundles the production ent
 the Miniflare and workerd it resolves from the lockfile, with `nodejs_compat`.
 The host Vitest alias is never passed to Wrangler. The test-only inspection entry delegates
 ordinary no-op requests directly to the production Worker; inspection authenticates through the
-same default stored-session and least-privilege authority readers before initializing the three
+same default trusted-issuer and least-privilege authority readers before initializing the three
 production owner classes. Controlled disposable rows prove reader behavior, not enrollment.
 
 The journey initializes all three native owners, commits one ordinary no-op, closes workerd,
@@ -1427,13 +1468,13 @@ before creating a replacement runtime. Read-only initialization rehydrates all t
 A separate stopped-runtime fault edits only those native KV values to stale placement, epochs,
 fidelity and projection metadata, then proves reconciliation. Runtime incarnation UUIDs change;
 canonical opaque route identities, partition placement and the Wave 0 shared epoch fence remain.
-Stale routing/authority requests and invalid stored sessions refuse without canonical mutation. A
+Stale routing/authority requests and invalid tokens refuse without canonical mutation. A
 request for a non-ready world of the tenant is an authorization refusal: it records exactly one
 rejected receipt and deny decision and changes no other row, and its exact retry returns the stored
 403 after the world is ready again. Exact command retries retain the original response, correlation identity and
 one receipt/event/dispatch intent. A dispatch intent does not prove a successful Queue effect.
 
-Complete comparisons include every row in `clockgrove`, `clockgrove_auth` and
+Complete comparisons include every row in `clockgrove` and
 `clockgrove_management`, ordered by table and exact PostgreSQL JSONB row representation. Only
 comparison hashes enter retained evidence. The parent owns PostgreSQL, bridge and storage;
 a separate bounded Vitest child owns Miniflare/workerd. After seventy seconds, or cancellation,
@@ -2116,6 +2157,19 @@ An owner's own Talk turn cannot call a remote tool in a local world: research ad
 `apps/runtime/test/dev-world-scenarios.journey.postgres.test.ts` (per PR, in `test:db`) starts each fixture scenario through the command, reads its state through `@clockgrove/client`, revokes the `grants` scenario's grant; reads the `approvals` state twice 2.5 s apart (the same both times), approves its pending call and finds the call run and the turn answered, marks its uncertain one done, then configures one more heartbeat call through the protocol and denies it; and starts `conversations` twice with one seed to compare the state.
 
 
+## Local world clock
+
+A world `pnpm dev:world` starts (issue 679) is born with its clock paused: the timeline's clock policy is `running: false` until a `ResumeWorld`, and the fixture pack decides once a simulated day at 1x, so on its own the world does not change. The ready line says so, `"clock": { "running": false, "advance": "<origin>/v1/runtime/clock/advance" }`, and a client's tests move it on command.
+
+`POST {origin}/v1/runtime/clock/advance` takes the owner credential as a bearer (grant `runtime:world-clock`) and a JSON body `{ "tenantId", "worldId", "timelineId", "spaceId" }` (the ready line's `scope`) with exactly one of `spanMs`, a positive integer of simulated milliseconds past the space's current time, or `throughMs`, the absolute simulation time to reach. It moves that one space's partition through the clock's own path: the trusted due-work `world.advance` steps through the alarm runs due before the target, one deadline per transaction, then settles lazily to the target (`PostgreSqlCommandOwner.advanceBy`, `apps/runtime/src/world-commands.ts`). Each space has its own partition and simulation time, so the other spaces of the world stay where they were; a client advances each entry of the ready line's `spaces` it watches. The route is `apps/runtime/src/local-clock.ts`; it runs in the space owner (`SpaceDO.advanceLocalClock`) as one mailbox entry. So it writes the same journaled events the running clock would, and each step reaches the scene fanout as it commits, as in the alarm's activation; nothing writes to the database directly.
+
+It answers 200 `{ "simulationTime": "<decimal>", "revision": "<decimal>", "commands": <n>, "complete": true | false }`. One request runs at most 32 due-work commands (`LOCAL_ADVANCE_MAX_COMMANDS`, a decision: an advance of 16 inputs, the most one step takes, measured a median of 350 to 363 ms in [Runtime budgets and load curves](#runtime-budgets-and-load-curves), so 32 take about 12 s, well within the space mailbox's 30 s request deadline); `"complete": false` means the span held more work, so advance again. It refuses `400 invalid_clock_advance` (a body it cannot read, neither or both of `spanMs` and `throughMs`, or one that is not a positive integer), 401 for the credential, `403 authorization_refused` for a principal without the clock grant (the player), `404 space_not_found`, and the owner mailbox's 503 codes with `retry-after`. A 503 `owner_mailbox_timeout` does not mean nothing moved: the entry runs on and may still commit. Repeating a `spanMs` advance after it moves the space twice; repeating a `throughMs` advance is safe, since a space already at its target answers `"commands": 0`. A world whose `PROVIDER_ENVIRONMENT` is not `local`, that is every deployed world, answers `404 local_clock_unavailable`; the Worker entry checks it before anything is composed and the space owner checks it again.
+
+Advancing is deterministic: the same pack, `--seed`, scenario and advances give the same revisions and simulation times, as long as the clock stays paused. `ResumeWorld` and `SetClockPolicy` (through `/v1/runtime/commands`, with the owner's clock grant) still run the clock at a rate on wall time, which is not repeatable.
+
+`apps/runtime/test/dev-world.journey.postgres.test.ts` (per PR, in `test:db`) starts the world twice with one seed, connects `SceneProjectionClient` with the player credential, advances one simulated day with the owner credential, receives the patches and compares the two runs' revisions; the player is refused the advance. `apps/runtime/test/cloudflare-entry.test.ts` checks that a production environment answers `404 local_clock_unavailable`.
+
+
 ## Proactive delivery configuration
 
 The existing authenticated activation configure route accepts optional
@@ -2283,123 +2337,76 @@ Do not reset an uncertain attempt, replace its identity manually or redeliver it
 ## First-party world MCP connection
 
 The first-party `/mcp` endpoint uses the member's existing world authority. It is
-separate from the outbound remote installation procedure above. Both OAuth PKCE
-and member API tokens are supported; Talk stays on the ordinary session path.
+separate from the outbound remote installation procedure above. It authenticates by a
+token from one of the world's trusted issuers, like every other request (see
+[Trusted issuers](#trusted-token-issuers) above); the engine issues no MCP credential and
+shows no consent screen. Talk stays on the ordinary session path.
 
 ### Configure the service
 
-1. Retain the existing read-only `AUTH_DATABASE_URL`, Management/world readers,
-   `HYPERDRIVE`, `AUTH_ORIGIN` and `BETTER_AUTH_SECRET` configuration. Apply all
-   migrations, including 0063. `AUTH_ORIGIN` is the HTTPS origin serving the browser
-   and runtime API. Route `/mcp`, `/api/auth/oauth2/*`, `/api/auth/api-key/*` and OAuth
-   discovery paths to the runtime; route `/sign-in`, `/mcp/consent` and `/mcp/tokens`
-   to the web application. Do not forward the MCP URL to an outbound installation.
-2. Explicitly activate the existing least-privilege `clockgrove_mcp_auth_writer`
-   role through an authorized PostgreSQL administrator. It starts as `NOLOGIN`.
-   In an interactive `psql` session, run `ALTER ROLE clockgrove_mcp_auth_writer LOGIN;`
-   and then `\password clockgrove_mcp_auth_writer` to set its password through the
-   secure prompt. Do not place a password in command arguments, a SQL file or logs.
-   Ordinary provisioning deliberately normalizes this optional role back to
-   `NOLOGIN`; reactivate it explicitly when enabling the service after provisioning.
-3. Set the optional secret binding `MCP_AUTH_DATABASE_URL` to that writer's
-   connection on the **same PostgreSQL database** as the existing auth verifier and
-   canonical readers. Non-local direct connections require `sslmode=verify-full`.
-   Never substitute the runtime, migrator or existing read-only verifier connection.
-   No configuration adds a member, identity link, world persona or grant.
-   Missing/invalid MCP configuration leaves its routes unavailable and does not
-   change ordinary web authentication.
+1. Configure the world's trusted issuers (`TRUSTED_ISSUERS`) and identity links as for
+   any client. An MCP client's token must carry an audience the issuer is trusted for.
+2. Deploy sets `RUNTIME_ORIGIN` to `https://<domains.runtime>`; the MCP resource is
+   `RUNTIME_ORIGIN` + `/mcp`. Without it, `/mcp` answers 503 `mcp_unavailable`. A local
+   world binds none, so its `/mcp` answers 503; `pnpm dev:world` relays no MCP. Route `/mcp` and `/.well-known/oauth-protected-resource[/mcp]`
+   to the runtime. Do not forward the MCP URL to an outbound installation.
 
-The optional binding is supplied explicitly by the local/deployment operator;
-this change does not create or deploy a credential. The existing linked member
+No configuration adds a member, identity link, world persona or grant. The linked member
 must already hold each observe, inspect, command, clock or operator grant needed.
 
-### Connect with OAuth
+### Connect
 
 Point a current stateless MCP client at `https://YOUR_ORIGIN/mcp`. An unauthenticated
 request returns a Bearer challenge naming
-`https://YOUR_ORIGIN/.well-known/oauth-protected-resource/mcp`. That document
-advertises `https://YOUR_ORIGIN/api/auth` as authorization server; RFC 8414 metadata
-is available at `/.well-known/oauth-authorization-server/api/auth` and the root alias.
-
-The client registers its public redirect URI through the advertised registration
-endpoint, requests `clockgrove:mcp`, uses authorization code with PKCE S256 and
-sets `resource` to the exact MCP URL. HTTPS redirect URIs and exact HTTP loopback
-callbacks are supported. Registration is bounded and creates no world authority.
-Sign in using an existing member browser session, or enter an existing member
-session credential at the local sign-in handoff. This is the repository's existing
-session flow; it does not enroll an account or create a password login. On consent,
-check the displayed client identifier and requested scope, then choose Allow or Deny.
-The client exchanges the code and sends the resulting opaque bearer on every MCP
-request. OAuth access expires after one hour. Consent can be revoked on `/mcp/tokens`;
-revoking the token or its authorizing web session also stops it on the next request.
-
-### Connect with a member token
-
-Open `https://YOUR_ORIGIN/mcp/tokens`, authorize with the existing member session,
-enter a token name and select Create token. Copy the newly displayed value directly
-into the MCP client's secret/header configuration and then hide it. It is shown once,
-stored hashed by the server, and never put in browser persistent storage. Tokens
-expire after thirty days. The same screen lists tokens and revokes them immediately.
-Do not put a token into a URL, tool argument, connection transcript or committed file.
-
-A client supporting explicit bearer authentication sends
-`Authorization: Bearer <member-token>` on every exchange to `/mcp`. For a programmatic
-client using the repository's current SDK, the equivalent setup is:
+`https://YOUR_ORIGIN/.well-known/oauth-protected-resource/mcp`. That document lists the
+world's trusted OIDC issuers as `authorization_servers`; a client that runs OAuth signs in
+there (the issuer's own sign-in and consent, outside the engine) and sends the resulting
+access token. A client supporting explicit bearer authentication sends
+`Authorization: Bearer <token>` on every exchange, where the token comes from the game's
+or the world's identity provider. Tokens are short-lived; the client fetches a fresh one
+when it expires. Do not put a token into a URL, tool argument, connection transcript or
+committed file. For a programmatic client using the repository's current SDK:
 
 ```ts
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 const client = new Client({ name: "owner-client", version: "1.0.0" });
 await client.connect(new StreamableHTTPClientTransport(new URL(resourceURL), {
-  authProvider: { token: async () => memberToken },
+  authProvider: { token: async () => game.token() },
 }));
 const tools = await client.listTools();
 await client.callTool({ name: "world_directory", arguments: { version: 1 } });
 await client.close();
 ```
 
-`resourceURL` and `memberToken` above come from the operator's configuration and
-secret store; the example deliberately prints neither credential nor private results.
 A current client negotiates the SDK's stateless protocol (`2026-07-28`); a 2025-era
 client (`2025-11-25`) is served statelessly too, with no session id, so it must not rely
 on a retained session, the GET stream or server-to-client requests. Tool calls need strict application envelopes, and `command_submit`
 uses the canonical typed command envelope documented in
-[world commands](../protocols/runtime-world-commands.md). Why shows the credential-derived
-MCP channel; inspector grants still govern command and run receipts.
+[world commands](../protocols/runtime-world-commands.md). Why shows the MCP channel,
+named by the verifying issuer; inspector grants still govern command and run receipts.
 
-### Limits and credential administration
+### Limits and revocation
 
 Principal-wide limits are 60 MCP exchanges and 240 input-work units per database UTC
-minute, across credentials/connections/worlds. A request reserves one unit plus one
+minute, across tokens/connections/worlds. A request reserves one unit plus one
 per started 4 KiB; raw requests cap at 128 KiB, arguments at 64 KiB. These engineering
 bounds cover request work. The exposed physical/control commands invoke no model;
 there is no Talk or newly billable remote operation. Future billable tools require
 separate worst-case monetary reservation before dispatch.
 
-Credential issuance additionally serializes successful inserts and caps them at
-240 rows per database minute. Live storage caps are 16 member keys and 64 OAuth
-access tokens/consents per auth subject, with installation ceilings and a 1,024-client
-registration cap. See the [credential retention inventory](../protocols/mcp.md#credential-record-retention)
-for every table and its lifecycle. Expired/revoked rows and registrations/consents
-older than thirty days become eligible for retirement on the next successful issuance.
-No cleanup runs on the authentication read path; native expiry/revocation checks
-remain authoritative even without cleanup traffic.
-
-For immediate housekeeping, run
-`SELECT clockgrove_auth.retire_mcp_credentials();` through an authorized admin or
-MCP auth writer connection. Members revoke their keys or consents through the web
-controls; administrators may delete a compromised OAuth client in provider storage
-which cascades its credentials. To disable new MCP exchanges entirely, remove the
-optional writer binding and disable the writer login. Already accepted commands
-retain their ordinary committed receipts; revocation does not undo history.
+The engine stores no MCP credential. To stop a member's access, revoke the principal,
+membership or identity link, which refuses the next exchange, or stop the issuer from
+issuing tokens; a token already issued stops at its expiry. To disable `/mcp` entirely,
+remove `RUNTIME_ORIGIN`. Already accepted commands retain their ordinary committed
+receipts; revocation does not undo history.
 
 ### Local proof
 
-The focused `world-mcp-public.postgres.test.ts` drives issued OAuth/member credentials
-through the production Worker and native owners with PostgreSQL and a real SDK
-client. It includes foreign-scope/private-data attacks, current grants, trusted
-persona/channel/root attribution, Why and revocation. The existing browser MCP
-journey covers the token controls against that runtime storage. These are fixture-only
-local proofs; hosted deployment and published-head quality remain separate evidence.
+The focused `world-mcp-public.postgres.test.ts` drives test-issuer tokens through the
+production Worker and native owners with PostgreSQL and a real SDK client. It includes
+foreign-scope/private-data attacks, current grants, trusted persona/channel/root
+attribution, Why and revocation. These are fixture-only local proofs; hosted deployment
+and published-head quality remain separate evidence.
 
 ### Human effect controls (issue 166, part 5)
 

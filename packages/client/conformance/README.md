@@ -24,7 +24,7 @@ The TypeScript SDK passes every scenario in the per-PR tier: `packages/client/te
 
 `scenarios.json` holds:
 
-- `origin` and `credential`: what the runner tells the client to use.
+- `origin` and `credential`: what the runner tells the client to use. The credential is a token string; an adapter whose client takes a credential provider (as this SDK does) wraps it in one.
 - `frames`: named server text frames. They are the recorded frames verbatim, plus three derived ones that `source` describes.
 - `scenarios`: each has a `name`, a `claim`, the `scope` (tenant, world, timeline and space) and ordered `steps`.
 

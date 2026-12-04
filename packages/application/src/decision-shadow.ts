@@ -22,7 +22,7 @@ import {
   UTILITY_FEATURE_SCALES,
   utilityFeatureBand,
 } from "@clockgrove/kernel";
-import { allowDecision, TRUSTED_ID_PREFIX } from "./authority-decision.js";
+import { allowDecision, callerDecisionInputs, TRUSTED_ID_PREFIX } from "./authority-decision.js";
 import { DECISION_SHADOW_RECORDED } from "./event-registry.js";
 import {
   type Journal,
@@ -710,6 +710,7 @@ export async function journalDecisionShadow(
       roles: [],
       grants: [],
       privacyCeiling: scope.authorization.privacyCeiling,
+      ...callerDecisionInputs(scope.authorization),
     },
   });
   const eventId = decodeOpaqueId(
@@ -807,6 +808,7 @@ export async function journalWakeTriage(
       roles: [],
       grants: [],
       privacyCeiling: scope.authorization.privacyCeiling,
+      ...callerDecisionInputs(scope.authorization),
     },
   });
   const eventId = decodeOpaqueId(
@@ -911,6 +913,7 @@ export async function journalModerationShadow(
       roles: [],
       grants: [],
       privacyCeiling: scope.authorization.privacyCeiling,
+      ...callerDecisionInputs(scope.authorization),
     },
   });
   const eventId = decodeOpaqueId(

@@ -26,10 +26,14 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: daily
     cooldown:
       default-days: 7
+      exclude: ["clockgrove/pendulum"]
     groups:
+      pendulum:
+        applies-to: version-updates
+        patterns: ["clockgrove/pendulum"]
       minor-and-patch:
         applies-to: version-updates
         patterns: ["*"]
@@ -41,8 +45,6 @@ updates:
       github-actions-security:
         applies-to: security-updates
         patterns: ["*"]
-    ignore:
-      - dependency-name: clockgrove/pendulum
   - package-ecosystem: github-actions
     directory: /.github/actions/toolchain
     schedule:
@@ -61,5 +63,3 @@ updates:
       github-actions-security:
         applies-to: security-updates
         patterns: ["*"]
-    ignore:
-      - dependency-name: clockgrove/pendulum

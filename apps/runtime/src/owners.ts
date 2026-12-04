@@ -203,6 +203,8 @@ export class SpaceDO extends RuntimeOwner {
         roles: context.roles,
         grants: context.grants,
         privacyCeiling: context.privacyCeiling,
+        callerKind: context.callerKind,
+        authentication: context.authentication,
       },
     });
     const noOpPayload = {};
@@ -216,6 +218,8 @@ export class SpaceDO extends RuntimeOwner {
         tenantId: context.tenantId,
         principalId: context.principalId,
         privacyCeiling: context.privacyCeiling,
+        callerKind: context.callerKind,
+        authentication: context.authentication,
       },
       command,
       commandBytes: encodeCommand(command),

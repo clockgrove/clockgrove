@@ -24,7 +24,8 @@ it(`plans ${target} reproducibly with no pending change`, async () => {
 }, 600_000);
 
 describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
-  const origin = config.authentication.origin;
+  // The runtime's own origin, as the deploy derives `RUNTIME_ORIGIN`.
+  const origin = `https://${config.domains.runtime}`;
   it("serves the web shell over HTTPS", async () => {
     const response = await fetch(origin, { signal: AbortSignal.timeout(30_000) });
     expect(response.status).toBe(200);

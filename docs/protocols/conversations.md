@@ -102,6 +102,18 @@ world's data key ([database runbook](../runbooks/database.md#artifact-store)). A
 artifact through a foreign key that pins the class. The runtime binds the `ARTIFACT_KEYRING`
 secret. Without it, every conversation route fails closed with `503 conversation_unavailable`.
 
+## Safety rules
+
+A world may enable safety rules (`SAFETY_RULES`, [runtime runbook](../runbooks/runtime.md#trusted-token-issuers)). A
+free-text rule such as `adults-only-free-text-chat` covers Say, Talk and `conversations/create`. When
+the caller's token lacks a claim the rule needs, those routes answer
+`403 { "error": "safety_claim_missing", "rule": <rule>, "claim": <engine fact> }` (`SafetyRefusal`
+in the OpenAPI document), and `@clockgrove/client` returns it as
+`{ refused: "safety_claim_missing", safety: { rule, claim } }`. A `SAFETY_RULES` setting the world
+cannot apply answers `503 safety_rules_invalid` on the same routes. The other conversation routes
+send no free text and are not gated: a player keeps reading, archiving and deleting their own
+sessions and cancelling their own turns.
+
 Decided limits:
 
 | Limit | Value |

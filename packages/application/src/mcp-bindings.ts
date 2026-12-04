@@ -6,7 +6,7 @@ import {
   decodeOpaqueId,
 } from "@clockgrove/contracts";
 import { simulationTimeMs } from "@clockgrove/kernel";
-import { allowDecision } from "./authority-decision.js";
+import { allowDecision, callerDecisionInputs } from "./authority-decision.js";
 import type { JournalExecuteRequest } from "./journal.js";
 import { computePayloadHash } from "./journal-verification.js";
 import type {
@@ -110,6 +110,7 @@ export function mcpBindingRequest(
       roles: authority.roles.map((x) => decodeOpaqueId(x, "RoleId")),
       grants: authority.grants.map((x) => decodeOpaqueId(x, "GrantRef")),
       privacyCeiling: authorization.privacyCeiling,
+      ...callerDecisionInputs(authorization),
     },
   });
   return {

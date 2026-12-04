@@ -200,6 +200,13 @@ it.each(["decided", "undecided"])(
             roles: [],
             grants: ["runtime:no-op"],
             privacyCeiling: context.privacyCeiling,
+            callerKind: "person",
+            authentication: {
+              method: "issuer-token",
+              issuer: "test-auth",
+              authenticatedAt: 100,
+              expiresAt: 200,
+            },
           },
         },
       );

@@ -15,7 +15,7 @@ const credential = "ghp_" + "a".repeat(36);
 describe("repository secret-value guard", () => {
   it("classifies pinned scoped dependency versions without hiding credential bindings", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "clockgrove-dependency-regression-"));
-    const packageName = ["@better-auth", "api-key"].join("/");
+    const packageName = ["@example", "api-key"].join("/");
     const credentialField = ["pass", "word"].join("");
     const manifest = path.join(root, "package.json");
     try {
@@ -117,7 +117,7 @@ describe("derived values", () => {
 });
 
 describe("error-code catalogs", () => {
-  // better-auth's API-key plugin bundles a catalog like this one into the worker (issue 167). Entries are
+  // A bundled dependency's API-key error catalog has this shape (issue 167). Entries are
   // built here, so this file never holds the scanned shape itself.
   const entry = (name, text) => `  ${name}: ${JSON.stringify(text)},`;
   const catalog = (...entries) =>

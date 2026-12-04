@@ -44,6 +44,7 @@ export * from "./partition-state.js";
 export * from "./persistence.js";
 export * from "./replay.js";
 export * from "./replay-bundle.js";
+export * from "./safety-rules.js";
 export * from "./snapshot-maintenance.js";
 export * from "./snapshots.js";
 export * from "./timeline-clock.js";

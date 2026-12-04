@@ -1,13 +1,15 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
 import {
+  CONNECTION_TICKET_ROUTE,
   ContractDecodeError,
+  decodeConnectionTicket,
   decodeObserverSceneMessage,
   decodeSceneConnectionControl,
   encodeSceneConnectionControl,
   NO_SCENE_INTEREST,
   parseSceneClientControl,
-  SCENE_CREDENTIAL_PREFIX,
   SCENE_PROTOCOL,
+  SCENE_TICKET_PREFIX,
   SceneCompatibilityError,
 } from "@clockgrove/contracts";
 import { describe, expect, it, vi } from "vitest";
@@ -110,40 +112,56 @@ describe("native authenticated hibernatable scene admission", () => {
         }
         const query = new URLSearchParams(owner.scope).toString();
         const route = `/v1/projection?${query}`;
-        const carrier = {
-          "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_CREDENTIAL_PREFIX}local-reader-session`,
+        // The member's token exchanged for a ticket to `scope`, as every client opens the stream.
+        const exchange = (scope: Readonly<Record<string, string>>, credential?: string) =>
+          owner.request(CONNECTION_TICKET_ROUTE, scope, credential);
+        const ticket = async () => {
+          const exchanged = await exchange(owner.scope);
+          expect(exchanged.status).toBe(200);
+          return `${SCENE_TICKET_PREFIX}${decodeConnectionTicket(exchanged.body).ticket}`;
         };
+        const carrier = async () => ({
+          "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${await ticket()}`,
+        });
         const attachments = async () => (await owner.upgrade(`/scene/attachments?${query}`)).json();
         const refuse = async (
           url: string,
           headers: Readonly<Record<string, string>>,
           status: number,
           error: string,
+          reason?: string,
         ) => {
           const response = await owner.upgrade(url, headers);
           expect([response.status, response.webSocket, await response.json()]).toEqual([
             status,
             null,
-            { error },
+            reason === undefined ? { error } : { error, reason },
           ]);
           expect(await attachments()).toEqual([]);
         };
-        await refuse(route, {}, 401, "authentication_refused");
+        await refuse(route, {}, 401, "authentication_refused", "invalid-ticket");
+        const heldTicket = await carrier();
         await owner.sql(
           "UPDATE clockgrove.world_memberships SET grants=array_remove(array_append(grants,'runtime:world-inspect'),'runtime:world-observe')",
         );
-        await refuse(route, carrier, 403, "authorization_refused");
+        // Without the observe grant no ticket is issued, and one issued before is refused at the join.
+        expect(await exchange(owner.scope)).toEqual({
+          status: 403,
+          body: { error: "authorization_refused" },
+        });
+        await refuse(route, heldTicket, 403, "authorization_refused");
         await owner.sql(
           "UPDATE clockgrove.world_memberships SET grants=array_remove(array_append(grants,'runtime:world-observe'),'runtime:world-inspect')",
         );
         await refuse(
           route,
           {
-            cookie: "better-auth.session_token=local-reader-session",
+            cookie: "session=local-reader-session",
             "sec-websocket-protocol": SCENE_PROTOCOL,
           },
           401,
           "authentication_refused",
+          "invalid-ticket",
         );
         await refuse(
           `${route}&token=local-reader-session`,
@@ -154,32 +172,29 @@ describe("native authenticated hibernatable scene admission", () => {
         await refuse(
           route,
           {
-            "sec-websocket-protocol": `clockgrove.scene.v0, ${SCENE_CREDENTIAL_PREFIX}local-reader-session`,
+            "sec-websocket-protocol": `clockgrove.scene.v0, ${await ticket()}`,
           },
           426,
           "unsupported_protocol",
         );
-        await refuse(
-          route,
-          {
-            "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_CREDENTIAL_PREFIX}outsider-session-token`,
-          },
-          403,
-          "authorization_refused",
-        );
+        expect(await exchange(owner.scope, "outsider-session-token")).toEqual({
+          status: 403,
+          body: { error: "authorization_refused" },
+        });
         for (const [field, value] of [
           ["worldId", "world-unapproved"],
           ["timelineId", "timeline-unapproved"],
           ["spaceId", "space-unapproved"],
-        ] as const) {
-          const unapproved = new URLSearchParams(owner.scope);
-          unapproved.set(field, value);
-          await refuse(`/v1/projection?${unapproved}`, carrier, 403, "authorization_refused");
-        }
+        ] as const)
+          expect(await exchange({ ...owner.scope, [field]: value })).toEqual({
+            status: 403,
+            body: { error: "authorization_refused" },
+          });
+        const ceilingTicket = await carrier();
         await owner.sql(
           `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["operator_evidence"]}'`,
         );
-        await refuse(route, carrier, 403, "authorization_refused");
+        await refuse(route, ceilingTicket, 403, "authorization_refused");
         await owner.sql(
           `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence"]}'`,
         );
@@ -218,7 +233,7 @@ describe("native authenticated hibernatable scene admission", () => {
             expect(
               await owner.submit(advanceCommand(owner.world, "scene-mailbox-full", 120_000n, null)),
             ).toEqual({ status: 503, body: { error: "owner_mailbox_full", retryAfterSeconds: 1 } });
-            await refuse(route, carrier, 503, "owner_mailbox_full");
+            await refuse(route, await carrier(), 503, "owner_mailbox_full");
           } finally {
             await client.query("COMMIT");
             expect((await pending).status).toBe(200);
@@ -235,7 +250,7 @@ describe("native authenticated hibernatable scene admission", () => {
         // §16 stale join assertion: one signed under the stale epoch 1 is refused and admits
         // nothing; the next join is signed under the current epoch 7 and admitted.
         await refuse(`/scene/internal?${query}`, {}, 409, "stale_authority_epoch");
-        const admitted = await owner.upgrade(route, carrier);
+        const admitted = await owner.upgrade(route, await carrier());
         expect([admitted.status, admitted.headers.get("sec-websocket-protocol")]).toEqual([
           101,
           SCENE_PROTOCOL,
@@ -296,27 +311,37 @@ describe("native authenticated hibernatable scene admission", () => {
               },
               acknowledgedRevision: null,
               connectionVersion: 1,
+              // The join carries the ticket's Caller: a person, authenticated by an issuer's token.
+              callerKind: "person",
+              authentication: {
+                method: "issuer-token",
+                issuer: expect.any(String),
+                authenticatedAt: expect.any(Number),
+                expiresAt: expect.any(Number),
+              },
             },
           ]);
-          // The member's token is refused once it expires, and any token once its link is revoked.
+          // The member's token earns no ticket once it expires, nor any token once its link is revoked.
           const expiredToken = await (await fixtureIssuer()).mint("local-subject", {
             issuedAt: Math.floor(owner.clock.now() / 1000) - 3600,
             expiresIn: 3599,
           });
-          const expired = await owner.upgrade(route, {
-            "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_CREDENTIAL_PREFIX}${expiredToken}`,
+          expect(await exchange(owner.scope, expiredToken)).toEqual({
+            status: 401,
+            body: { error: "authentication_refused", reason: "token-expired" },
           });
-          expect([expired.status, expired.webSocket, await expired.json()]).toEqual([
-            401,
-            null,
-            { error: "authentication_refused", reason: "token-expired" },
-          ]);
           const link = `issuer='${TEST_ISSUER}' AND subject='local-subject'`;
+          const ticketBeforeRevocation = await carrier();
           await owner.sql(
             `UPDATE clockgrove_management.identity_links SET revoked_at=now() WHERE ${link}`,
           );
-          const revoked = await owner.upgrade(route, carrier);
-          expect([revoked.status, revoked.webSocket, await revoked.json()]).toEqual([
+          expect(await exchange(owner.scope)).toEqual({
+            status: 401,
+            body: { error: "authentication_refused", reason: "unmapped-identity" },
+          });
+          // A ticket issued before the revocation is refused at the join: it re-maps the identity.
+          const revokedJoin = await owner.upgrade(route, ticketBeforeRevocation);
+          expect([revokedJoin.status, revokedJoin.webSocket, await revokedJoin.json()]).toEqual([
             401,
             null,
             { error: "authentication_refused", reason: "unmapped-identity" },
@@ -369,7 +394,7 @@ describe("native authenticated hibernatable scene admission", () => {
             "unsupported_protocol",
           ],
         ] as const) {
-          const response = await owner.upgrade(route, carrier);
+          const response = await owner.upgrade(route, await carrier());
           expect(response.status).toBe(101);
           const invalid = response.webSocket;
           if (invalid === null) throw new Error("native scene upgrade returned no socket");
@@ -387,6 +412,89 @@ describe("native authenticated hibernatable scene admission", () => {
           }
           await expect.poll(attachments).toEqual([]);
         }
+
+        // A socket is delivered to until its token expires, then closed at its next delivery.
+        const tokenExpiresAt = (Math.floor(owner.clock.now() / 1000) + 20) * 1000;
+        const shortToken = await (await fixtureIssuer()).mint("local-subject", {
+          issuedAt: tokenExpiresAt / 1000 - 20,
+          expiresIn: 20,
+        });
+        const short = await exchange(owner.scope, shortToken);
+        expect(short.status).toBe(200);
+        const shortTicket = decodeConnectionTicket(short.body);
+        // The token expires inside the ticket's 30 s, so both are measured to the same instant.
+        expect(shortTicket.expiresAt).toBe(tokenExpiresAt);
+        expect(shortTicket.authenticationExpiresInMs).toBe(shortTicket.expiresInMs);
+        expect(shortTicket.authenticationExpiresInMs).toBeGreaterThan(0);
+        expect(shortTicket.authenticationExpiresInMs).toBeLessThanOrEqual(20_000);
+        const expiring = await owner.upgrade(route, {
+          "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_TICKET_PREFIX}${shortTicket.ticket}`,
+        });
+        expect(expiring.status).toBe(101);
+        const expiringSocket = expiring.webSocket;
+        if (expiringSocket === null) throw new Error("native scene upgrade returned no socket");
+        const frames: unknown[] = [];
+        const closed = new Promise<[number | undefined, string | undefined]>((resolve) =>
+          expiringSocket.addEventListener("close", ({ code, reason }) => resolve([code, reason]), {
+            once: true,
+          }),
+        );
+        expiringSocket.addEventListener("message", ({ data }) => frames.push(data));
+        expiringSocket.accept();
+        expiringSocket.send(encodeSceneConnectionControl(resume));
+        await expect.poll(() => frames.length).toBe(2);
+        expect(frames[0]).toBe(
+          '{"protocolVersion":1,"type":"recovery","reason":"snapshot_required"}',
+        );
+        expect(decodeObserverSceneMessage(JSON.parse(String(frames[1]))).type).toBe("snapshot");
+        await owner.clock.set(tokenExpiresAt);
+        // The epoch moved above, so no command commits here: a resume is the next delivery.
+        expiringSocket.send(encodeSceneConnectionControl(resume));
+        expect(await closed).toEqual([1008, "authentication_expired"]);
+        expect(frames.slice(2)).toEqual([
+          '{"protocolVersion":1,"type":"disconnect","reason":"authentication_expired"}',
+        ]);
+
+        // A ban is world state: an open socket on a live token is closed at its next delivery, as the
+        // membership read finds the banned row. A ban is also a revocation (world_memberships_ban_revokes).
+        const liveToken = await (await fixtureIssuer()).mint("local-subject", {
+          issuedAt: Math.floor(owner.clock.now() / 1000),
+          expiresIn: 3600,
+        });
+        const live = await exchange(owner.scope, liveToken);
+        expect(live.status).toBe(200);
+        const banning = await owner.upgrade(route, {
+          "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_TICKET_PREFIX}${decodeConnectionTicket(live.body).ticket}`,
+        });
+        expect(banning.status).toBe(101);
+        const bannedSocket = banning.webSocket;
+        if (bannedSocket === null) throw new Error("native scene upgrade returned no socket");
+        const bannedFrames: unknown[] = [];
+        const bannedClosed = new Promise<[number | undefined, string | undefined]>((resolve) =>
+          bannedSocket.addEventListener("close", ({ code, reason }) => resolve([code, reason]), {
+            once: true,
+          }),
+        );
+        bannedSocket.addEventListener("message", ({ data }) => bannedFrames.push(data));
+        bannedSocket.accept();
+        bannedSocket.send(encodeSceneConnectionControl(resume));
+        await expect.poll(() => bannedFrames.length).toBe(2);
+        expect(decodeObserverSceneMessage(JSON.parse(String(bannedFrames[1]))).type).toBe(
+          "snapshot",
+        );
+        await owner.sql(
+          "UPDATE clockgrove.world_memberships SET banned_at=now(), revoked_at=now() WHERE principal_id='principal-runtime'",
+        );
+        bannedSocket.send(encodeSceneConnectionControl(resume));
+        expect(await bannedClosed).toEqual([1008, "unauthorized"]);
+        expect(bannedFrames.slice(2)).toEqual([
+          '{"protocolVersion":1,"type":"disconnect","reason":"unauthorized"}',
+        ]);
+        // The same live token earns no ticket either, whatever it carries.
+        expect(await exchange(owner.scope, liveToken)).toEqual({
+          status: 401,
+          body: { error: "authentication_refused", reason: "membership-banned" },
+        });
       });
     },
     120_000,

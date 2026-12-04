@@ -268,7 +268,7 @@ describe("native Durable Object PostgreSQL recovery journey", () => {
                   await psqlQuery(
                     tools,
                     environment,
-                    "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('clockgrove_runtime','clockgrove_auth_verifier','clockgrove_management_reader','clockgrove_world_reader')",
+                    "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('clockgrove_runtime','clockgrove_management_reader','clockgrove_world_reader')",
                   )
                 ).trim(),
               ).toBe("0");
@@ -288,7 +288,7 @@ describe("native Durable Object PostgreSQL recovery journey", () => {
                     await readFile(new URL("../../../pnpm-lock.yaml", import.meta.url)),
                   ),
                   bundleDigest: digest(await readFile(path.join(output, entries[0]!))),
-                  schemas: ["clockgrove", "clockgrove_auth", "clockgrove_management"],
+                  schemas: ["clockgrove", "clockgrove_management"],
                   tools: {
                     pnpm: execFileSync("pnpm", ["--version"], { encoding: "utf8" }).trim(),
                     pgvector: (
@@ -315,7 +315,7 @@ describe("native Durable Object PostgreSQL recovery journey", () => {
                     removedFiles: files.length,
                     absentBeforeRestart: true,
                   },
-                  comparison: "exact-all-world-auth-management-rows",
+                  comparison: "exact-all-world-management-rows",
                   beforeDigest: digest(before),
                   afterDigest: digest(after),
                   canonicalPreserved: true,

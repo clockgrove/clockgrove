@@ -19,6 +19,14 @@ const context = (overrides: Record<string, unknown> = {}) => ({
   requestId: "request-1",
   codeVersion: "git:abc123",
   protocolVersion: 1,
+  callerKind: "person",
+  facts: { ageVerified: true },
+  authentication: {
+    method: "issuer-token",
+    issuer: "https://issuer.test",
+    authenticatedAt: 1_700_000_000_000,
+    expiresAt: 1_700_000_600_000,
+  },
   ...overrides,
 });
 
@@ -31,6 +39,10 @@ it("refuses raw provider identity, unknown fields and a persona without world me
   ).toThrow("unknown field");
   const { worldMembershipId: _membership, ...withoutMembership } = context();
   expect(() => decodeExecutionContext(withoutMembership)).toThrow("required by personaId");
+  const { callerKind: _kind, ...withoutKind } = context();
+  expect(() => decodeExecutionContext(withoutKind)).toThrow(
+    "executionContext.callerKind: missing field",
+  );
 });
 
 it("refuses unknown and duplicate privacy categories", () => {
@@ -55,6 +67,7 @@ it("refuses every authority broadening and accepts a strict trusted-context narr
       { principalId: "principal-blair" },
       "executionContextNarrowing.principalId: immutable field changed",
     ],
+    [{ callerKind: "system" }, "executionContextNarrowing.callerKind: immutable field changed"],
     [{ worldId: "world-b" }, "executionContextNarrowing.worldId: cannot change or add scope"],
     [{ spaceId: "space-hall" }, "executionContextNarrowing.spaceId: cannot change or add scope"],
     [

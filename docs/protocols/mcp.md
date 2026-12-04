@@ -3,9 +3,13 @@
 ## First-party server readiness
 
 The first-party server is a stateless authenticated surface over the ordinary runtime
-application APIs. Configure the separate MCP authentication writer as described in the
+application APIs. It authenticates by the same tokens as every other request: a bearer
+token from one of the world's trusted issuers (issue 669), described in the
 [runtime runbook](../runbooks/runtime.md#first-party-world-mcp-connection). The endpoint
-is `/mcp` on `AUTH_ORIGIN`; without its explicit writer configuration it fails closed.
+is `/mcp` on `RUNTIME_ORIGIN`; without that origin it answers 503 `mcp_unavailable`.
+The engine issues no MCP credential, runs no OAuth authorization server and shows no
+consent screen: an MCP client gets its token from the game's or the world's identity
+provider, and a consent screen, where one is wanted, lives downstream (the owner console).
 This service is distinct from outbound remote MCP installations below.
 
 `apps/runtime/src/world-mcp-endpoint.ts` composes fresh credential verification,
@@ -17,7 +21,7 @@ The current SDK stateless protocol (`2026-07-28`) returns finite JSON. A 2025-er
 client (`2025-11-25`) is served through the SDK's stateless legacy lane: each exchange
 authenticates anew, gets the same tools, grants and envelopes, returns one finite JSON
 message and no `mcp-session-id`, and server-to-client requests and the GET stream are
-refused; no legacy session is retained. OAuth protocol records are durable credential state, not MCP connection memory.
+refused; no legacy session is retained. The engine keeps no credential records for it.
 
 | Tool | Ordinary use case and authority |
 | --- | --- |
@@ -52,10 +56,12 @@ including canonical-node typed command bytes and routing/authority epochs. It re
 the ordinary canonical receipt for a committed, kernel-refused or authorized-denied
 command. Boundary failures use fixed public error categories. A retry preserves
 accepted bytes; command identity includes the verified MCP client identity, so a
-second credential cannot silently adopt an earlier credential's receipt identity.
+token from another client cannot silently adopt an earlier client's receipt identity.
 
-The endpoint obtains client identity from fresh Better Auth storage verification:
-`member-key:<keyId>` or `oauth:<clientId>`. An internal worker method carries that
+The endpoint obtains client identity from token verification: the issuer that verified
+the token, joined as `<issuer>#<client>` by the token's OAuth client (`azp`, else
+`client_id`) when it names a printable one of at most 128 characters. Two tokens of one
+person from one client share it, as they share the principal. An internal worker method carries that
 identity to the ordinary command owner, which seals `channel: mcp:<clientIdentity>`
 and the authorized member's world persona as initiator and effective actor. Caller
 attribution, headers and MCP initialization metadata cannot select these fields.
@@ -86,76 +92,42 @@ reservations. No Talk or arbitrary remote tool execution is exposed. A future bi
 MCP operation must reserve worst-case monetary capacity before dispatch; request units
 cannot substitute for that reservation.
 
-## Internal member credential composition (issue 167, part 5)
+## Token authentication (issue 669)
 
-The credential foundation from part 5 is now integrated into the endpoint.
-`composeWorldMcpAuthentication` confines Better Auth OAuth-provider/API-key SDKs
-to the auth adapter. The existing read-only session verifier is unchanged; the
-separately configured `clockgrove_mcp_auth_writer` cannot mutate world history,
-Management identity links, existing users or web sessions. Issuing a credential
-never enrolls a member, links an identity or creates a grant.
+`/mcp` reads `Authorization: Bearer <token>` and verifies it through the runtime's
+trusted-issuer provider (`apps/runtime/src/trusted-issuers.ts`): issuer, audience,
+expiry and signature, exactly as for `/v1/*`. The verified (issuer, subject) maps to
+an existing identity link; nothing here enrolls a member, links an identity or creates
+a grant. A missing or refused token answers 401 with
+`WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`.
 
-Both owner-required credential modes are available. OAuth authorization code uses
-PKCE S256, explicit member consent, fixed `clockgrove:mcp` scope and exact resource
-audience. Discovery supplies protected-resource and authorization-server metadata;
-bounded public dynamic registration admits public clients only. Unauthenticated
-authorization redirects to the existing member-session sign-in handoff. Member API
-tokens are created/listed/revoked through `/mcp/tokens`; `/mcp/consent` approves or
-denies OAuth, and token management also lists/revokes existing consents. Browser
-credentials stay in component memory; a newly issued token is shown once.
+The protected-resource metadata (RFC 9728) at `/.well-known/oauth-protected-resource/mcp`
+and `/.well-known/oauth-protected-resource` names the resource (`RUNTIME_ORIGIN` + `/mcp`)
+and, as `authorization_servers`, the world's trusted OIDC issuers; an MCP client runs its
+OAuth flow against one of them. A shared-key or test issuer publishes no authorization
+server and is not listed. The engine checks no OAuth scope: past the edge it applies
+its own authorization to the mapped principal.
 
-Opaque OAuth tokens and member keys use fresh provider storage verification on every
-exchange and resolve an existing environment/subject identity link. OAuth access
-lasts one hour and member keys thirty days, engineering exposure bounds. Revocation,
-expired credentials, deleted authorizing OAuth sessions, revoked identity links or
-revoked principals refuse the next exchange. Member keys are independent of web
-session lifetime and remain subject to their own revocation/expiry and live mapping.
+Tokens are short-lived and never stored; there is no MCP credential record, session or
+revocation list in the engine. Ending access means the issuer stops issuing tokens, or
+the principal, membership or identity link is revoked, which refuses the next exchange.
 
-Auth bodies/queries are bounded at 16 KiB UTF-8, credentials at 16,384 UTF-16 code
-units and key names/identifiers at 128 characters, engineering metadata limits.
-Registration refuses remote key-discovery fields, secret-bearing client modes and
-unapproved scopes/grants. Endpoint origins must match the configured service origin;
-there is no cross-origin ambient-cookie authority.
-
-### Credential record retention
-
-Migration 0063 serializes successful credential insertion with a database lock and
-caps public issuance at 240 credential rows per database minute. This includes
-dependent rows, so a complete OAuth flow consumes more than one unit. Failed
-transactions do not retain reservations or credentials. These are engineering
-storage/issuance bounds, separate from principal MCP execution admission.
-
-| Table | Capacity and retirement |
-| --- | --- |
-| `clockgrove_auth.apikey` | 16 live keys per subject, 16,384 globally; expiry/disabled cleanup, member deletion or auth-user cascade. |
-| `clockgrove_auth.oauthClient` | 1,024 global registrations; retire after thirty days or explicit client deletion. Cascades resources, consents and credentials. |
-| `clockgrove_auth.oauthResource` | One seeded row per configured resource URL; explicit operator deletion. |
-| `clockgrove_auth.oauthClientResource` | Unique client/resource pair, bounded by registered clients and configured resource; parent cascade. |
-| `clockgrove_auth.oauthAccessToken` | 64 per subject, 65,536 global; one-hour expiry, immediate revocation and expiry/revocation cleanup. Client/user/session deletion cascades. |
-| `clockgrove_auth.oauthConsent` | 64 per subject, 65,536 global; retire after thirty days without update or member revocation. Deletion revokes corresponding credentials. |
-| `clockgrove_auth.verification` | At most 2,048 live public-issuance records; expired records removed. |
-| `clockgrove_auth.oauthRefreshToken` | Refresh grant/offline access disabled; expired/revoked compatibility rows cleaned. |
-| `clockgrove_auth.oauthClientAssertion` | Assertion client modes not exposed; expired compatibility rows cleaned. |
-| `clockgrove_auth.mcp_issuance_budget` | One mutable singleton counter, replaced in place each database-minute window. |
-
-These mutable provider records are separate from append-only world history.
-`clockgrove_auth.retire_mcp_credentials()` runs before credential insertion and is
-available for explicit administration; it never makes an expired credential valid.
-The caps bound abandoned issuance even when there is no scheduled cleanup. Operators
-can run retirement without an MCP connection; see the runbook procedure.
+A browser page is admitted only from the runtime's own origin or a configured client
+origin (`CLIENT_ORIGINS`), the MCP transport's Origin check against DNS rebinding; a
+native client sending no Origin is admitted on its token.
 
 ### Real path and attacks
 
 `apps/runtime/test/world-mcp-public.postgres.test.ts` drives the production Worker,
-native owners and PostgreSQL through a real SDK client using issued OAuth and member
-credentials. It proves trusted Journal attribution, Why channel, private payload
-redaction, foreign tenant/world/timeline refusal and immediate credential/grant/link
-revocation. The focused command, auth, endpoint, operation, transport and admission
+native owners and PostgreSQL through a real SDK client using test-issuer tokens. It
+proves trusted Journal attribution, Why channel, private payload redaction, foreign
+tenant/world/timeline refusal and immediate grant/link revocation.
+`apps/runtime/test/trusted-issuers.journey.test.ts` proves the token check, the
+challenge and the metadata through the Worker. The focused command, endpoint, operation, transport and admission
 PostgreSQL proofs cover their own boundaries. `tests/database/authorization.sql` retains
 the canonical RLS/privilege attack inventory, including the inaccessible principal-budget
 table; public MCP attacks exercise those existing use cases rather than a separate SQL path.
-The existing browser MCP journey additionally creates and revokes a member key through
-the web controls against native runtime auth storage. Every proof uses the fixture world.
+Every proof uses the fixture world.
 Local proof does not establish a hosted deployment or hosted egress qualification.
 
 ## Remote MCP installation

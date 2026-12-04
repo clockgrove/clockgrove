@@ -13,9 +13,11 @@ import {
   withNativeWorldOwner,
 } from "../apps/runtime/test/world-owner/native-harness.ts";
 import {
+  CONNECTION_TICKET_ROUTE,
+  decodeConnectionTicket,
   encodeSceneConnectionControl,
-  SCENE_CREDENTIAL_PREFIX,
   SCENE_PROTOCOL,
+  SCENE_TICKET_PREFIX,
 } from "../packages/contracts/src/index.ts";
 
 const SESSION = "scripts/record-scene-messages.session.mjs";
@@ -56,8 +58,11 @@ it("records scene messages", async () => {
   }
   await withNativeWorldOwner(async (owner) => {
     const route = `/v1/projection?${new URLSearchParams(owner.scope)}`;
-    const carrier = {
-      "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_CREDENTIAL_PREFIX}local-reader-session`,
+    /** The reader's token exchanged for a connection ticket to the scope, as a client does. */
+    const carrier = async () => {
+      const exchanged = await owner.request(CONNECTION_TICKET_ROUTE, owner.scope);
+      const { ticket } = decodeConnectionTicket(exchanged.body);
+      return { "sec-websocket-protocol": `${SCENE_PROTOCOL}, ${SCENE_TICKET_PREFIX}${ticket}` };
     };
     const revision = async () =>
       BigInt(await owner.sql("SELECT revision::text FROM clockgrove.partition_states"));
@@ -70,7 +75,7 @@ it("records scene messages", async () => {
     };
     /** Opens a socket, sends one resume and records the frames up to the projection at `head`. */
     const connect = async (lastAppliedRevision) => {
-      const upgraded = await owner.upgrade(route, carrier);
+      const upgraded = await owner.upgrade(route, await carrier());
       expect(upgraded.status).toBe(101);
       const socket = upgraded.webSocket;
       if (socket === null) throw new Error("native scene socket missing");

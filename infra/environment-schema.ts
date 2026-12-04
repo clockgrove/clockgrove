@@ -42,7 +42,6 @@ export const environmentSchema = z
           runtime: z.literal("clockgrove_runtime"),
           support: z.literal("clockgrove_support"),
           backup: z.literal("clockgrove_backup"),
-          authentication: z.literal("clockgrove_auth_verifier"),
           management: z.literal("clockgrove_management_reader"),
           worldAuthorization: z.literal("clockgrove_world_reader"),
         }),
@@ -50,20 +49,46 @@ export const environmentSchema = z
       }),
     }),
     authentication: z.strictObject({
-      origin: safe.pipe(z.url({ protocol: /^https$/ })),
       providerEnvironment: z.enum(environments),
-      transport: z.literal("direct-postgresql"),
       /** The token issuers the world trusts (issue 669); a shared key's value is a secret. */
       trustedIssuers: z.array(
         z.strictObject({
           kind: z.enum(["oidc", "shared-key"]),
           issuer: safe.pipe(z.url({ protocol: /^https$/ })),
           audience: safe,
+          /** Engine fact → the claim's name in this issuer's tokens. */
+          claims: z
+            .strictObject({ role: safe.optional(), ageVerified: safe.optional(), region: safe.optional() })
+            .optional(),
+          /** `service` when the issuer mints a game backend's own credential; a person's by default. */
+          callerKind: z.enum(["person", "service"]).optional(),
         }),
       )
         // The runtime refuses a list naming one issuer twice, and then trusts no issuer at all.
         .refine((list) => new Set(list.map(({ issuer }) => issuer)).size === list.length, {
           message: "each trusted issuer is named once",
+        }),
+      /**
+       * The browser origins whose pages may read the runtime's answers (CORS); a native client needs
+       * none. Each is an exact origin, as the runtime compares it, or the runtime trusts none.
+       */
+      clientOrigins: z.array(
+        safe.refine(
+          (value) =>
+            URL.canParse(value) &&
+            new URL(value).origin === value &&
+            (value.startsWith("https://") || /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(value)),
+          { message: "an exact https origin, or http on localhost" },
+        ),
+      ),
+      /**
+       * The safety rules the world enables (`SAFETY_RULES`); the names are `SAFETY_RULES` in
+       * `packages/application/src/safety-rules.ts`. An unknown name refuses what a rule covers.
+       */
+      safetyRules: z
+        .array(z.enum(["adults-only-free-text-chat"]))
+        .refine((list) => new Set(list).size === list.length, {
+          message: "each safety rule is named once",
         }),
     }),
     domains: z.strictObject({ runtime: domain, dnsTarget: domain }),
@@ -93,11 +118,8 @@ export const environmentSchema = z
     }),
   })
   .superRefine((manifest, context) => {
-    if (
-      manifest.authentication.providerEnvironment !== manifest.environment ||
-      manifest.authentication.origin !== `https://${manifest.domains.runtime}`
-    )
-      context.addIssue({ code: "custom", message: "authentication origin/environment mismatch" });
+    if (manifest.authentication.providerEnvironment !== manifest.environment)
+      context.addIssue({ code: "custom", message: "authentication environment mismatch" });
     const names = Object.values(manifest.resources.queues).flatMap((queue) => [
       queue.name,
       queue.deadLetter,
@@ -138,8 +160,7 @@ export const secretSchema = z.strictObject({
           "MIGRATION_DATABASE_URL",
           "SUPPORT_DATABASE_URL",
           "BACKUP_DATABASE_URL",
-          "BETTER_AUTH_SECRET",
-          "AUTH_DATABASE_URL",
+          "RUNTIME_SIGNING_SECRET",
           "MANAGEMENT_DATABASE_URL",
           "WORLD_AUTHORIZATION_DATABASE_URL",
           "MODEL_PROVIDER_API_KEY",
@@ -156,8 +177,7 @@ export const secretSchema = z.strictObject({
           "database/migrations",
           "database/support",
           "database/backup-verification",
-          "runtime/authentication",
-          "runtime/session-verification",
+          "runtime/signing",
           "runtime/management-readers",
           "runtime/world-authorization",
           "ai-gateway/provider",

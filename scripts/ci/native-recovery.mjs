@@ -49,12 +49,12 @@ export function validateNativeRecoveryProof(
   assert.equal(proof.lockfileDigest, lockfileDigest, "native recovery lockfile mismatch");
   assert.deepEqual(
     proof.schemas,
-    ["clockgrove", "clockgrove_auth", "clockgrove_management"],
+    ["clockgrove", "clockgrove_management"],
     "complete canonical authority comparison required",
   );
   assert.equal(
     proof.comparison,
-    "exact-all-world-auth-management-rows",
+    "exact-all-world-management-rows",
     "native recovery comparison scope mismatch",
   );
   for (const key of ["beforeDigest", "afterDigest", "bundleDigest"])

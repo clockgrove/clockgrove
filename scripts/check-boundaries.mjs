@@ -26,7 +26,6 @@ import { checkFaultMatrix } from "./check-fault-matrix.mjs";
 import { checkRetention } from "./check-retention.mjs";
 import { checkRuntimeClock } from "./check-runtime-clock.mjs";
 import { checkRuntimeCommands } from "./check-runtime-commands.mjs";
-import { checkSceneSpec } from "./check-scene-spec.mjs";
 import { checkRepositorySecrets } from "./check-secrets.mjs";
 import { checkTaskInputs } from "./check-task-inputs.mjs";
 import { checkTestBudget } from "./check-test-budget.mjs";
@@ -501,47 +500,40 @@ async function sourceFiles(directory) {
 }
 
 async function assertAuthenticationBoundaries() {
-  const sdkModules = /^(?:better-auth|@better-auth\/[^/]+|kysely|kysely-postgres-js)(?:\/|$)/u;
-  const adapterLocation = "apps/runtime/src/better-auth-adapter.ts";
-  function assertReferenceAdapterBoundary(source, location) {
-    if (location === adapterLocation) return;
+  // The engine verifies tokens from trusted issuers and runs no account system (issue 669), so no
+  // file anywhere imports Better Auth.
+  const sdkModules = /^(?:better-auth|@better-auth\/[^/]+)(?:\/|$)/u;
+  function assertNoAuthenticationSdk(source, location) {
     const file = ts.createSourceFile(location, source, ts.ScriptTarget.Latest, true);
     for (const reference of [...file.typeReferenceDirectives, ...file.referencedFiles]) {
       if (sdkModules.test(reference.fileName))
-        throw new Error(`${location}: authentication SDK reference outside adapter`);
+        throw new Error(`${location}: authentication SDK reference`);
     }
     function visit(node) {
-      if (
-        (ts.isStringLiteralLike(node) && sdkModules.test(node.text)) ||
-        (ts.isIdentifier(node) &&
-          /^(?:BetterAuth\w*|DBAdapter|PostgresDialect|PostgresJSDialect)$/u.test(node.text))
-      )
-        throw new Error(`${location}: authentication SDK type or import outside adapter`);
-      if (
-        ts.isExportDeclaration(node) &&
-        node.moduleSpecifier &&
-        ts.isStringLiteralLike(node.moduleSpecifier) &&
-        /(?:^|\/)better-auth-adapter(?:\.[cm]?[jt]s)?$/u.test(node.moduleSpecifier.text)
-      )
-        throw new Error(`${location}: authentication adapter re-export outside composition root`);
+      if (ts.isStringLiteralLike(node) && sdkModules.test(node.text))
+        throw new Error(`${location}: authentication SDK import`);
       ts.forEachChild(node, visit);
     }
     visit(file);
   }
-  for (const directory of ["apps/runtime/src", "packages"]) {
+  for (const directory of ["apps", "packages", "scripts", "tests", "db", "infra"]) {
     for (const sourcePath of await sourceFiles(path.join(repositoryRoot, directory))) {
-      assertReferenceAdapterBoundary(
+      assertNoAuthenticationSdk(
         await readFile(sourcePath, "utf8"),
         path.relative(repositoryRoot, sourcePath),
       );
     }
   }
-  for (const manifestPath of await collectPackageManifests(path.join(repositoryRoot, "packages"))) {
+  for (const manifestPath of [
+    path.join(repositoryRoot, "package.json"),
+    ...(await collectPackageManifests(path.join(repositoryRoot, "apps"))),
+    ...(await collectPackageManifests(path.join(repositoryRoot, "packages"))),
+  ]) {
     const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
     for (const field of dependencyFields) {
       for (const [name, version] of Object.entries(manifest[field] ?? {})) {
-        if (sdkModules.test(name) || /^npm:(?:better-auth|@better-auth\/|kysely)/u.test(version))
-          throw new Error(`${manifestPath}: authentication SDK dependency outside runtime adapter`);
+        if (sdkModules.test(name) || /^npm:(?:better-auth|@better-auth\/)/u.test(version))
+          throw new Error(`${manifestPath}: authentication SDK dependency`);
       }
     }
   }
@@ -551,18 +543,16 @@ async function assertAuthenticationBoundaries() {
     'const provider = await import("better-auth/minimal");',
     'const provider = require("@better-auth/core");',
     'import Renamed = require("better-auth");',
-    'export * from "./better-auth-adapter.js";',
+    'export * from "@better-auth/api-key";',
     '/// <reference types="better-auth" />',
-    "type Renamed = BetterAuthOptions;",
   ]) {
     let rejected = false;
     try {
-      assertReferenceAdapterBoundary(source, "packages/contracts/src/negative.ts");
+      assertNoAuthenticationSdk(source, "apps/runtime/src/negative.ts");
     } catch {
       rejected = true;
     }
     if (!rejected) throw new Error("authentication SDK negative boundary fixture was accepted");
-    assertReferenceAdapterBoundary(source, adapterLocation);
   }
   for (const packageName of ["contracts", "domain", "kernel"]) {
     for (const sourcePath of await sourceFiles(
@@ -787,7 +777,6 @@ const postgresModules = /^(?:pg|postgres)(?:\/|$)|(?:^|\/)hyperdrive-postgres(?:
 const postgresLocations = new Set([
   "apps/runtime/src/hyperdrive-postgres.ts",
   "apps/runtime/src/cloudflare-entry.ts",
-  "apps/runtime/src/better-auth-adapter.ts",
 ]);
 
 function assertPostgresBoundary(source, location) {
@@ -1037,7 +1026,7 @@ function assertEnvironmentExampleFixturesAreRejected() {
           "",
           "| Variable | Meaning |",
           "| --- | --- |",
-          "| `AUTH_ORIGIN` | Origin. |",
+          "| `RUNTIME_ORIGIN` | Origin. |",
         ].join("\n"),
       ),
     ],
@@ -1111,7 +1100,6 @@ await checkDependencyPolicy(repositoryRoot);
 await checkContractDrift(repositoryRoot);
 await checkContractVocabulary(repositoryRoot);
 await assertNoRendererLibrariesInEngine();
-await checkSceneSpec(repositoryRoot);
 await checkInfrastructure(repositoryRoot);
 await checkTestBudget(repositoryRoot);
 await checkTaskInputs(repositoryRoot);

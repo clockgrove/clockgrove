@@ -97,9 +97,16 @@ The disposable cluster and a hosted deploy use these roles:
 - `clockgrove_migrator` owns the database schema and applies the baseline;
 - `clockgrove_runtime` is the ordinary login used by canonical application traffic;
 - `clockgrove_support` and `clockgrove_backup` retain their read-only deployment obligations;
-- `clockgrove_auth_verifier` can read only Better Auth user/session storage;
-- `clockgrove_management_reader` reads scoped Management identity/principal and optional workspace facts;
-- `clockgrove_world_reader` reads only exact scoped committed World participation through forced RLS.
+- `clockgrove_management_reader` reads scoped Management identity/principal and optional workspace
+  facts, and makes one write: it executes `clockgrove_management.link_identity`, a `SECURITY DEFINER`
+  function that inserts a new identity link (never an update or delete, never a re-pointed pair) to a
+  live principal and records who linked it (`linked_by_issuer`, `linked_by_subject`) and when
+  (`linked_at`). It holds no direct `INSERT`, `UPDATE` or `DELETE` on `identity_links`;
+- `clockgrove_world_reader` reads only exact scoped committed World participation through forced RLS:
+  live memberships, and revoked ones only when they are banned (`banned_at` set), so the runtime can
+  refuse a ban as a ban. A ban is also a revocation: the `world_memberships_ban_revokes` CHECK refuses
+  a `banned_at` without a `revoked_at`. The runtime's reader returns a banned row without its roles
+  or grants.
 
 `applyMigrations(tools, environment)` in `scripts/database/lib.mjs` creates the schema. It checks the
 available pgvector version, refuses a database that already holds the `clockgrove` schema, creates
@@ -135,8 +142,8 @@ or the server log. The disposable fixture takes extra server settings through
 
 ### Authentication, Management and World participation
 
-Migrator-owned `clockgrove_auth` contains the Better Auth 1.7.7 user/session/account/verification
-schema, and migrator-owned `clockgrove_management` holds provider-environment/subject links to opaque
+The engine stores no sign-in, session or credential (issue 669): it verifies tokens from the
+world's trusted issuers. Migrator-owned `clockgrove_management` holds (issuer, subject) links to opaque
 identities, principals and administrative workspace membership (`db/schema/02_authority.sql`).
 The runtime uses it for verification only, with no provider write or enrollment connection.
 Runtime-owned `clockgrove.world_memberships` (`db/schema/01_tenancy.sql`) records already committed
@@ -179,11 +186,7 @@ only while it closes, after every read. Serialized JSON strings and `Uint8Array`
 bytes retain their existing meanings. In `socket` mode the disposable test encodes a NUL-prefixed
 full abstract socket address in the URL's `host` parameter; the adapter uses pg's declared
 `stream` configuration and a real Node socket for that address. Ordinary Hyperdrive URLs, and
-`loopback` mode's `127.0.0.1` URLs with their per-run password, retain default transport. Better Auth
-uses Kysely's built-in `PostgresDialect` with a separate request-owned pg `Pool` limited
-to one connection, destroyed in `finally`, and its own least-privilege session-storage role.
-Pool and borrowed-client errors refuse authentication, including errors observed while
-identity mapping or cleanup is pending.
+`loopback` mode's `127.0.0.1` URLs with their per-run password, retain default transport.
 
 ## Transaction-local runtime authorization
 
@@ -241,7 +244,7 @@ tenants plus the hostile-looking tenants in `hostile-fixture.sql`. It proves tha
 
 The attack suite covers every RLS table. It carries its own explicit list of exercised tables
 (`attack_surface`), and each attack block iterates that list. A completeness check compares the list
-with every RLS-enabled table in the `clockgrove`, `clockgrove_auth`, `clockgrove_management` and
+with every RLS-enabled table in the `clockgrove`, `clockgrove_management` and
 `clockgrove_birth` schemas and fails, naming the table, on any RLS table the suite does not exercise.
 `pnpm run test:db` also runs the suite against a disposable database holding an extra RLS table the
 suite does not exercise, and fails unless the suite fails there and names that table. A new RLS
