@@ -29,7 +29,7 @@ updates:
       interval: daily
     cooldown:
       default-days: 7
-      exclude: ["clockgrove/pendulum"]
+      exclude: ["clockgrove/pendulum"] # a Pendulum release is picked up on the next daily run
     groups:
       pendulum:
         applies-to: version-updates
