@@ -14,12 +14,14 @@ on:
       harness: { description: "Override PENDULUM_HARNESS for this run (claude | codex | copilot)", required: false }
       wake: { description: "Set by a wake job only (the deadline it slept to); leave empty", required: false }
   issues: # a new Objective dispatches at once (labelled at creation, or labelled later); pendulum:objective removed: the dispatcher leaves a stopped Objective's PR a draft; pendulum:restart: the dispatcher restarts it; pendulum:draft applied: a stop, removed: a start; closed: an Objective blocked by that issue is ready now
-    types: [opened, labeled, unlabeled, closed]
+    types: [opened, labeled, unlabeled, closed] # a pendulum:account:<name> label put on or taken off ends an account wait
   pull_request: # fires because the App (not the job token) applies pendulum:review, a human marks a Question draft ready (the App's own ready mark starts no job), a Pendulum PR merged (siblings may be stale now), or the merge queue dropped one (the dispatcher re-enqueues it once, then Blocks)
     types: [labeled, ready_for_review, closed, dequeued]
+  issue_comment: # a maintainer's comment on an Objective: the answer to its Question
+    types: [created]
   pull_request_review: # an App's review of a Pendulum PR (a third-party reviewer's): the dispatcher puts back the review label a stage waiting for it took off
     types: [submitted]
-  check_suite: # CI from a GitHub App outside Actions finished on a pendulum/ branch: a stage waiting on it resumes, or the dispatcher's merge pass runs
+  check_suite: # CI from a GitHub App outside Actions finished on a pendulum/ branch (a stage waiting on it resumes, or the dispatcher's merge pass runs), or on the default branch or a merge-group ref (a stage waiting for the default branch to pass resumes in that tick)
     types: [completed]
   workflow_run: # CI on Actions finished (GitHub sends no check_suite event for a suite Actions made)
     workflows:
@@ -41,7 +43,6 @@ env:
   PENDULUM_MAX_OBJECTIVE_USD: "" # one Objective's dollars across all its stages and parts; empty: no cap
   PENDULUM_TIMEOUT_MINUTES: 300 # under 360 on hosted runners; mirrored in timeout-minutes below
   PENDULUM_AUTO_MERGE: "true"
-  PENDULUM_REVIEW_POLICY: safety-only # one review round; only security, data-safety and state-safety findings hold a merge, the rest go to a follow-up issue (owner, 2026-12-01)
   PENDULUM_PUBLISH_TRANSCRIPTS: "false" # true: on a public repository the usage artifacts carry the agent's event stream and sessions readable by anyone signed in to GitHub; false seals them (docs/PRIVACY.md)
   PENDULUM_NOTIFY: kirkmarple-clockgrove#318831919 # login#id: the id pins the account (setup writes it)
   PENDULUM_SETUP: corepack enable && scripts/ci/toolchain.sh postgresql pgvector
@@ -51,10 +52,11 @@ env:
   PENDULUM_VALIDATION: "pnpm check, parallel: pnpm test, parallel: pnpm run test:db, parallel: pnpm run test:runtime, parallel: pnpm run db:verify, parallel: pnpm run verify:docs"
   PENDULUM_BUDGET_COMMAND: node scripts/check-test-budget.mjs
   PENDULUM_REGENERATE: pnpm run goldens:regenerate && node scripts/contract-drift.mjs . --generate # writes the paths .gitattributes marks pendulum-generated, in place (docs/INSTALL.md, Generated files); empty: none
-  PENDULUM_PROTECTED_PATHS: scripts/test-budget.json, scripts/ci/toolchain.sh, scripts/ci/browser-toolchain.mjs
+  PENDULUM_PROTECTED_PATHS: scripts/test-budget.json, scripts/ci/toolchain.sh
   PENDULUM_CI_CHECKS: quality
   PENDULUM_NODE_VERSION: 24.21.0 # the Node.js your CI uses
   PENDULUM_TIME_ZONE: "" # the IANA zone visible times are written in (America/Los_Angeles); empty: the machine's own in local mode, UTC on Actions and in the cloud sandbox
+  PENDULUM_REVIEW_POLICY: safety-only # one review round; only security, data-safety and state-safety findings hold a merge, the rest go to a follow-up issue (owner, 2026-12-01)
   # Local mode (factory serve): the database and runtime suites start Postgres on a unix socket, which no
   # local sandbox may create, so locally Pendulum runs these; the required quality check runs the full set.
   PENDULUM_LOCAL_VALIDATION: 'pnpm check, parallel: pnpm test, parallel: pnpm run verify:docs'
@@ -67,19 +69,24 @@ jobs:
   dispatch:
     # Ticks: the */10 cron only (a backstop: GitHub fires schedules late or not at all; other schedules are other
     # jobs'), a manual run, a new Objective's label or its removal (a stop), a restart's label, a draft's label applied or removed (a stop, a start), any issue closing (it may block an Objective), Pendulum's own jobs'
-    # last steps (a slot freed, a failed or requeued start), a merged Pendulum PR, the merge queue dropping one
+    # last steps (a slot freed, a failed or requeued start), a pendulum:account label, a merged Pendulum PR, any PR merged into the default branch and CI finishing on it or on a merge-group ref (a wait for the default branch ends in that tick), the merge queue dropping one
     # (only GitHub and people with write access dequeue), an App's review on a Pendulum PR that is not Pendulum's own (a
     # third-party reviewer's: a review stage may wait for it; a person's review ticks nothing), the queue watch, and, without a sandbox, CI finishing on a
     # pendulum/ branch (the merge pass merges a PR whose checks just went green; with a sandbox the gate job takes those
     # events and ticks this job itself).
     if: >-
       (github.event_name == 'schedule' && github.event.schedule == '*/10 * * * *') || github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'issues' && (github.event.action == 'closed' || github.event.label.name == 'pendulum:objective' || github.event.label.name == 'pendulum:draft' || (github.event.action == 'labeled' && github.event.label.name == 'pendulum:restart') || (github.event.action == 'opened' && contains(join(github.event.issue.labels.*.name, ','), 'pendulum:objective')))) ||
-      (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && startsWith(github.head_ref, 'pendulum/')) ||
+      (github.event_name == 'issues' && (github.event.action == 'closed' || github.event.label.name == 'pendulum:objective' || github.event.label.name == 'pendulum:draft' || startsWith(github.event.label.name, 'pendulum:account:') || (github.event.action == 'labeled' && github.event.label.name == 'pendulum:restart') || (github.event.action == 'opened' && contains(join(github.event.issue.labels.*.name, ','), 'pendulum:objective')))) ||
+      (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && (startsWith(github.head_ref, 'pendulum/') || github.base_ref == github.event.repository.default_branch)) ||
       (github.event_name == 'pull_request' && github.event.action == 'dequeued' && startsWith(github.head_ref, 'pendulum/') && github.event.pull_request.head.repo.full_name == github.repository) ||
-      (github.event_name == 'pull_request_review' && github.event.review.user.type == 'Bot' && startsWith(github.event.pull_request.head.ref, 'pendulum/') && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.event.review.body, '<!-- pendulum:'))
+      (github.event_name == 'pull_request_review' && github.event.review.user.type == 'Bot' && startsWith(github.event.pull_request.head.ref, 'pendulum/') && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.event.review.body, '<!-- pendulum:')) ||
+      (github.event_name == 'check_suite' && (github.event.check_suite.head_branch == github.event.repository.default_branch || startsWith(github.event.check_suite.head_branch, 'gh-readonly-queue/'))) ||
+      (github.event_name == 'workflow_run' && (github.event.workflow_run.head_branch == github.event.repository.default_branch || startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/')) && github.event.workflow_run.head_repository.full_name == github.repository)
       || (github.event_name == 'check_suite' && startsWith(github.event.check_suite.head_branch, 'pendulum/')) ||
-      (github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_branch, 'pendulum/') && github.event.workflow_run.head_repository.full_name == github.repository)
+      (github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_branch, 'pendulum/') && github.event.workflow_run.head_repository.full_name == github.repository) ||
+      (github.event_name == 'issue_comment' && github.event.comment.user.type != 'Bot' &&
+       (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) || contains(fromJSON('[318831919]'), github.event.comment.user.id)) &&
+       !startsWith(github.event.comment.body, '<!-- pendulum:') && contains(join(github.event.issue.labels.*.name, ','), 'pendulum:objective'))
     concurrency: { group: pendulum-dispatch, cancel-in-progress: false } # ticks run one at a time
     runs-on: ubuntu-latest
     timeout-minutes: 15 # a tick takes seconds; a hung one would hold every later tick for the runner's six hours
@@ -90,7 +97,7 @@ jobs:
       wake_at: "${{ steps.f.outputs.wake_at }}"
       wake_kind: "${{ steps.f.outputs.wake_kind }}"
     steps:
-      - uses: clockgrove/pendulum@v0.10.39
+      - uses: clockgrove/pendulum@v0.10.41
         id: f
         with: { mode: dispatch, issue: "${{ inputs.issue }}", app_id: "${{ secrets.PENDULUM_APP_ID }}", app_private_key: "${{ secrets.PENDULUM_APP_PRIVATE_KEY }}", vars: "${{ toJSON(vars) }}" }
   queue-watch:
@@ -110,7 +117,7 @@ jobs:
     permissions: { contents: read, actions: write } # actions: write only for the dispatcher tick
     concurrency: { group: pendulum-queue-watch, cancel-in-progress: false }
     steps:
-      - uses: clockgrove/pendulum@v0.10.39
+      - uses: clockgrove/pendulum@v0.10.41
         id: w
         with: { mode: watch, pr: "${{ needs.dispatch.outputs.queue_watch }}", app_id: "${{ secrets.PENDULUM_APP_ID }}", app_private_key: "${{ secrets.PENDULUM_APP_PRIVATE_KEY }}", vars: "${{ toJSON(vars) }}" }
       - name: Dispatch tick (a watched PR left the queue or stalled there, or the watch's time is up)
@@ -155,15 +162,15 @@ jobs:
     timeout-minutes: 300
     strategy: { fail-fast: false, matrix: { issue: "${{ fromJSON(needs.dispatch.outputs.issues) }}" } } # the dispatcher picks at most max_concurrent less the ones running, a repository variable's included
     permissions: { contents: read, issues: write, actions: write } # actions: write for the tick at the end, triage's rerun of failed CI jobs and cross-OS CI's dispatch
-    concurrency: { group: "pendulum-${{ matrix.issue }}", cancel-in-progress: false } # one job per issue; a repeat waits, siblings keep running
+    concurrency: { group: "pendulum-pendulum/${{ matrix.issue }}", cancel-in-progress: false } # one job per Objective, with its review job (which merges): a repeat waits, siblings keep running
     steps:
-      - uses: clockgrove/pendulum@v0.10.39
+      - uses: clockgrove/pendulum@v0.10.41
         id: account # several accounts (PENDULUM_ACCOUNTS): the one this stage runs on, so the step below gets only its secrets
         if: env.PENDULUM_ACCOUNTS != ''
         with: { mode: account, rendered_accounts: "", issue: "${{ matrix.issue }}", harness: "${{ inputs.harness }}", app_id: "${{ secrets.PENDULUM_APP_ID }}", app_private_key: "${{ secrets.PENDULUM_APP_PRIVATE_KEY }}", vars: "${{ toJSON(vars) }}" }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
-      - uses: clockgrove/pendulum@v0.10.39
+      - uses: clockgrove/pendulum@v0.10.41
         id: f
         with:
           vars: ${{ toJSON(vars) }} # the repository's variables: each PENDULUM_<NAME> one sets that setting over the env block (docs/INSTALL.md, Settings in layers)
@@ -177,7 +184,7 @@ jobs:
           codex_api_key: ${{ secrets.CODEX_API_KEY }} # Codex; reaches the harness step only
           codex_gateway_key: ${{ secrets.PENDULUM_CODEX_GATEWAY_KEY }} # Codex through the Vercel AI Gateway; wins over CODEX_API_KEY when set
           copilot_github_token: ${{ secrets.COPILOT_GITHUB_TOKEN }} # Copilot; a token with only the Copilot Requests permission (required)
-          ai_gateway_api_key: ${{ secrets.AI_GATEWAY_API_KEY }} # optional: the gateway's decision models answer red-check triage, the drift advisory, the answer gate, the finding check, the rebase check, the answer check, the fix-progress check and the edit check; empty, the stage's own harness answers them (decision_route)
+          ai_gateway_api_key: ${{ secrets.AI_GATEWAY_API_KEY }} # optional: the gateway's decision models answer red-check triage, the drift advisory, the answer gate, the rebase check, the answer check, the fix-progress check and the edit check; empty, the stage's own harness answers them (decision_route)
           worker_secret_values: ${{ secrets.PENDULUM_WORKER_SECRET_VALUES }} # optional, with PENDULUM_WORKER_SECRETS in the env block: SOURCE=value lines for the worker's shell only; a dedicated key with a gateway-side budget (docs/PLAN.md, Worker secrets)
           # anthropic_oidc_exchange_url: ${{ vars.ANTHROPIC_OIDC_EXCHANGE_URL }} # Claude federation (with id-token: write above)
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }} # credential: plan only; your own repository only
@@ -196,15 +203,15 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 300
     permissions: { contents: read, issues: write, actions: write } # actions: write here, for the tick below and triage's rerun of failed CI jobs
-    concurrency: { group: "pendulum-review-${{ github.event.pull_request.number }}", cancel-in-progress: false }
+    concurrency: { group: "pendulum-${{ github.head_ref }}", cancel-in-progress: false } # the Objective's one group, with its work job (pendulum/<issue>)
     steps:
-      - uses: clockgrove/pendulum@v0.10.39
+      - uses: clockgrove/pendulum@v0.10.41
         id: account # several accounts (PENDULUM_ACCOUNTS): the one this stage runs on, so the step below gets only its secrets
         if: env.PENDULUM_ACCOUNTS != ''
         with: { mode: account, rendered_accounts: "", harness: "${{ inputs.harness }}", app_id: "${{ secrets.PENDULUM_APP_ID }}", app_private_key: "${{ secrets.PENDULUM_APP_PRIVATE_KEY }}", vars: "${{ toJSON(vars) }}" }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
-      - uses: clockgrove/pendulum@v0.10.39
+      - uses: clockgrove/pendulum@v0.10.41
         id: f
         with:
           vars: ${{ toJSON(vars) }}
