@@ -2,7 +2,7 @@ name: Qualification
 
 # The full gate, on a daily schedule and on manual dispatch; never a required pull-request check,
 # and nothing releases or deploys after it. It runs every canonical command (test:runtime among
-# them), the browser journeys, pnpm test:long-run and Wave 0 recovery and reproduction
+# them), pnpm test:long-run and Wave 0 recovery and reproduction
 # qualification, and, in parallel jobs, the Wave 1 30-day and one-year runs on Node and workerd and
 # the Wave 3 load curves. A failed scheduled run opens a P0 issue. Evidence manifests for closed
 # waves are built when a release is cut, not here (owner decision, 2026-12-01).
@@ -79,12 +79,6 @@ jobs:
 
       - name: Bootstrap
         run: node scripts/bootstrap.mjs "$CI_EVIDENCE_DIR"
-
-      - name: Install pinned real browser
-        run: pnpm exec playwright install --with-deps chromium
-
-      - name: Browser smoke and accessibility journey
-        run: node scripts/ci/evidence.mjs run "$CI_EVIDENCE_DIR" browser node node_modules/vitest/vitest.mjs run --config tests/ci/vitest.browser.config.ts
 
       - name: Build immutable candidate artifacts
         if: ${{ always() && !cancelled() }}
@@ -209,7 +203,7 @@ jobs:
 
   # A failed nightly run opens one P0 issue, or comments on the open one, so a red night is never
   # silent (owner decision 2026-12-01: per-PR CI runs only the fast checks, so this run is the only
-  # one that runs test:runtime, the browser journeys and the long runs).
+  # one that runs test:runtime and the long runs).
   report:
     needs: [qualification, wave1-long-runs, wave3-load-curves]
     if: ${{ failure() && github.event_name == 'schedule' }}
@@ -229,5 +223,5 @@ jobs:
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --label qualification-red --label P0 \
               --title "Nightly Qualification failed" \
-              --body "The scheduled Qualification run failed on $GITHUB_SHA: $RUN_URL. It is the only run of test:runtime, the browser journeys and the long runs, so fix it before merging more work."
+              --body "The scheduled Qualification run failed on $GITHUB_SHA: $RUN_URL. It is the only run of test:runtime and the long runs, so fix it before merging more work."
           fi

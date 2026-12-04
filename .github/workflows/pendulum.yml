@@ -44,24 +44,20 @@ env:
   PENDULUM_REVIEW_POLICY: safety-only # one review round; only security, data-safety and state-safety findings hold a merge, the rest go to a follow-up issue (owner, 2026-12-01)
   PENDULUM_PUBLISH_TRANSCRIPTS: "false" # true: on a public repository the usage artifacts carry the agent's event stream and sessions readable by anyone signed in to GitHub; false seals them (docs/PRIVACY.md)
   PENDULUM_NOTIFY: kirkmarple-clockgrove#318831919 # login#id: the id pins the account (setup writes it)
-  PENDULUM_SETUP: corepack enable && scripts/ci/toolchain.sh postgresql pgvector browser-deps
-  # No browser here: only the browser suite needs one, and it fetches it itself (owner, 2026-12-02). Its download hosts are
-  # allowed repo-wide (PENDULUM_LOCAL_DOMAINS and PENDULUM_ALLOWED_DOMAINS below); allowing a host downloads nothing.
+  PENDULUM_SETUP: corepack enable && scripts/ci/toolchain.sh postgresql pgvector
+  # No browser anywhere: the engine runs none (issue 665); browser journeys belong to the clients that use Clockgrove.
   PENDULUM_INSTALL: pnpm install --frozen-lockfile --ignore-scripts # auto (from the lockfile), none, or your own command
   # pnpm check runs alone first (pnpm test reruns its turbo check tasks); the rest are independent and run together in local mode.
-  PENDULUM_VALIDATION: "pnpm check, parallel: pnpm test, parallel: pnpm run test:db, parallel: pnpm run test:runtime, parallel: pnpm run db:verify, parallel: pnpm run verify:docs, parallel: scripts/ci/toolchain.sh browser && env CI=true node node_modules/vitest/vitest.mjs run --config tests/ci/vitest.browser.config.ts"
+  PENDULUM_VALIDATION: "pnpm check, parallel: pnpm test, parallel: pnpm run test:db, parallel: pnpm run test:runtime, parallel: pnpm run db:verify, parallel: pnpm run verify:docs"
   PENDULUM_BUDGET_COMMAND: node scripts/check-test-budget.mjs
   PENDULUM_REGENERATE: pnpm run goldens:regenerate && node scripts/contract-drift.mjs . --generate # writes the paths .gitattributes marks pendulum-generated, in place (docs/INSTALL.md, Generated files); empty: none
   PENDULUM_PROTECTED_PATHS: scripts/test-budget.json, scripts/ci/toolchain.sh, scripts/ci/browser-toolchain.mjs
   PENDULUM_CI_CHECKS: quality
   PENDULUM_NODE_VERSION: 24.21.0 # the Node.js your CI uses
   PENDULUM_TIME_ZONE: "" # the IANA zone visible times are written in (America/Los_Angeles); empty: the machine's own in local mode, UTC on Actions and in the cloud sandbox
-  # Local mode (factory serve): the database, runtime and browser suites start Postgres on a unix socket, which no
+  # Local mode (factory serve): the database and runtime suites start Postgres on a unix socket, which no
   # local sandbox may create, so locally Pendulum runs these; the required quality check runs the full set.
   PENDULUM_LOCAL_VALIDATION: 'pnpm check, parallel: pnpm test, parallel: pnpm run verify:docs'
-  # Playwright's pinned Chromium: the CDN 307-redirects every download to the Microsoft mirror (owner, 2026-12-02).
-  PENDULUM_LOCAL_DOMAINS: cdn.playwright.dev playwright.download.prss.microsoft.com
-  PENDULUM_ALLOWED_DOMAINS: cdn.playwright.dev playwright.download.prss.microsoft.com # the same, for every step on Actions and in a cloud sandbox
 permissions: # the job token reads code and Actions; every write goes through the App's token
   contents: read
   actions: read # the dispatcher sums today's usage artifacts; doctor lists the CI workflow's triggers
