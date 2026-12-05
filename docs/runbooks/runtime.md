@@ -1524,12 +1524,13 @@ current grants, attribution, Why and revocation.
 `/v1/runtime/effects/<action>` (`effect-endpoint.ts`) takes POST actions `approvals`, `approval`,
 `decide`, `revoke`, `uncertain`, `resolve` and `retry`. Identity comes only from the verified token.
 Each action rebuilds scope from canonical records and checks current grants. `resolve`, `retry` and
-`uncertain` without a `sessionId` need `runtime:world-operate`; the rest need `runtime:world-observe`.
+`uncertain` without a `sessionId` need `runtime:world-operate`; the rest need `runtime:world-observe`
+or `runtime:world-operate`.
 
 - Inspect the exact arguments before `decide` (`approved` or `denied`) or `revoke`. Missing artifacts
   or mismatched hashes refuse approval; denial and revocation still work.
-- `resolve` takes full scope, effect and attempt IDs, `done` or `failed`, and a command ID. It never
-  resends the call.
+- `resolve` takes full scope, effect and attempt IDs, and `done` or `failed`. It never resends the
+  call.
 - `retry` needs declared idempotency and a fresh exact approval under new identities
   ([governed writes](../protocols/mcp.md#governed-writes-and-human-controls-issue-166-final-integration)).
 
