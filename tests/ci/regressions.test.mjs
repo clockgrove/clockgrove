@@ -642,3 +642,17 @@ it("native recovery expects the runtime tools the lockfile installs, not an earl
     "native recovery unsupported runtime/tool identity",
   );
 });
+
+// Word budgets (scripts/doc-word-budgets.json): each listed doc stays within its `wc -w` count.
+it("every listed doc stays within its word budget", async () => {
+  const budgets = JSON.parse(
+    await readFile(path.join(root, "scripts/doc-word-budgets.json"), "utf8"),
+  );
+  const over = [];
+  for (const [file, budget] of Object.entries(budgets)) {
+    const text = await readFile(path.join(root, file), "utf8");
+    const words = text.split(/[ \t\n\r\f\v]+/u).filter(Boolean).length;
+    if (words > budget) over.push(`${file}: ${words} words, budget ${budget}`);
+  }
+  expect(over).toEqual([]);
+});
