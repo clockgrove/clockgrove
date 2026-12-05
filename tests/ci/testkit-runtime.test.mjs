@@ -1,5 +1,5 @@
 import { access } from "node:fs/promises";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import setup, {
   abandonSharedRuntime,
   createWorldClock,
@@ -30,6 +30,7 @@ const world = (operation, settings = {}) =>
   withRuntimeWorld({ Miniflare: FakeMiniflare, options, ...settings }, operation);
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await abandonSharedRuntime();
   FakeMiniflare.made = [];
 });
@@ -111,14 +112,19 @@ describe("@clockgrove/testkit/runtime", () => {
   });
 
   it("gives each world its own clock, which only advances", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(10_000);
     const applied = [];
     const clock = createWorldClock(async (offsetMs, shiftMs) => {
       applied.push([offsetMs, shiftMs]);
     });
     await clock.advance(1_000);
     await clock.set(clock.now() + 500);
-    expect(clock.offsetMs).toBeGreaterThanOrEqual(1_500);
-    expect(applied[0]).toEqual([1_000, 1_000]);
+    expect(clock.offsetMs).toBe(1_500);
+    expect(clock.now()).toBe(11_500);
+    expect(applied).toEqual([
+      [1_000, 1_000],
+      [1_500, 500],
+    ]);
     await expect(clock.advance(-1)).rejects.toThrow(RangeError);
     expect(createWorldClock(async () => undefined).offsetMs).toBe(0);
   });
