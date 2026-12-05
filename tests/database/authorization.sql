@@ -3196,7 +3196,7 @@ BEGIN
         event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
         principal_id, command_id, authority_decision_id)
       VALUES (CASE attempt.label WHEN 'foreign tenant' THEN 'tenant-b' ELSE 'tenant-a' END,
-        'world-a', 'timeline-a', 'actor-a', 4, 'cognitive-new', 'PerceptionRecorded', 1, 3,
+        'world-a', 'timeline-a', 'actor-a', 4, 'cognitive-new', 'PerceptionRecorded', 2, 3,
         attempt.class, attempt.payload, 'hash-new',
         CASE attempt.label WHEN 'forged principal' THEN 'principal-b' ELSE 'principal-a' END,
         'command-a',
