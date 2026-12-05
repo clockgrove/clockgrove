@@ -292,7 +292,7 @@ Requirements:
 
 “Dreaming” is a product label for bounded consolidation/reflection, not permission to invent canonical events.
 
-Amended (2026-11-07): under the [actor decision ladder](../adr/clockgrove-adr-actor-decision-ladder.md) (§6), most consolidation steps are policy-declared decision points answered by a bounded decision model: episode keep or decay (Score), clustering (Choice of theme), evidence against a belief (Choice of supports, contradicts or unrelated, with the belief-update maths staying deterministic), relationship shift (Choice of warmer, cooler or unchanged, applied by deterministic policy), surprise or unresolved goal (Boolean or Score) and whether a repeated behaviour is worth a skill (Boolean). The LLM writes only summaries and `SKILL.md` drafts and repairs genuinely contradictory memories, following the PRD §10.4 routing rule (cheapest qualified route for low-consequence classification, salience and memory-candidate selection; no routing LLM). Dreaming is also where journaled decision-model choices are distilled into compiled policy (§12.2 amendment). Each decision point has a deterministic fallback, its answer is journaled like every other output, the scripted-model re-run and recorded-output replay above still hold, and the requirements above are unchanged.
+Amended (2026-11-07): under the [actor decision ladder](../adr/clockgrove-adr-actor-decision-ladder.md) (§6), most consolidation steps are policy-declared decision points answered by a bounded decision model: episode keep or decay (Score), clustering (Choice of theme), evidence against a belief (Choice of supports, contradicts or unrelated, with the belief-update maths staying deterministic), relationship shift (Choice of warmer, cooler or unchanged, applied by deterministic policy), surprise or unresolved goal (Boolean or Score) and whether a repeated behaviour is worth a skill (Boolean). The LLM writes only summaries and `SKILL.md` drafts and repairs genuinely contradictory memories, following the model routing rule (cheapest qualified route for low-consequence classification, salience and memory-candidate selection; no routing LLM). Dreaming is also where journaled decision-model choices are distilled into compiled policy (§12.2 amendment). Each decision point has a deterministic fallback, its answer is journaled like every other output, the scripted-model re-run and recorded-output replay above still hold, and the requirements above are unchanged.
 
 ---
 
@@ -321,7 +321,7 @@ Each action resolves physical presence/channel, audience, communication success,
 
 Wave 6 must produce an actor-authored, versioned `SKILL.md` through the Wave 5 governed document/change-set path. Retain trigger, preconditions, steps/capabilities, evidence, confidence, owner/scope, safety class, validation and source-document versions. Deterministic workspace linting and source-preserving health checks precede any proposed repair.
 
-Implement the PRD Section 7.5 bounded policy contract:
+Implement the bounded policy contract. A compiled policy evaluates familiar inputs deterministically into typed proposals and returns novel, ambiguous, stale or out-of-envelope situations to fresh cognition. The contract needs:
 
 - a total, typed, versioned AST/DSL with bounded evaluation; no arbitrary generated code, network, mutation, or new authority;
 - an immutable `CompiledPolicyArtifact` and a scope-specific binding that cites source documents/runs, confidence, validity and lifecycle;
@@ -413,7 +413,7 @@ Implement event-time audience evidence, sensory fragments, attention/salience, p
 
 Exit: observation, hearsay, and inference remain distinguishable through replay.
 
-Amended (2026-10-27): RW-0605 inherits from Wave 1 (Wave 1 §5.6) the audience resolver's attention factor, which Wave 1 did not build, and with it the inattentive outcome of the `differential-perception` scenario (parent §7.13 scenario 9).
+Amended (2026-10-27): RW-0605 inherits from Wave 1 (Wave 1 §5.6) the audience resolver's attention factor, which Wave 1 did not build, and with it the inattentive outcome of the `differential-perception` scenario. In that scenario, one event produces different authorized perceptions for nearby, sheltered, inattentive and absent actors.
 
 ### RW-0606 — Belief domain
 

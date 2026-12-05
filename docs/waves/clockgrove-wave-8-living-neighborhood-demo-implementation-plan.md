@@ -383,7 +383,7 @@ Implement gestation/birth/stages/growth/aging/death/successor semantics, parenta
 
 Exit: birth/death scenarios survive every failure path with stable identity and comprehensible history.
 
-Amended (2026-10-27): RW-0802 inherits from Wave 1 (Wave 1 §9.2; parent §7.13 scenario 7) the session, private-memory, relationship and knowledge-access policy at death (§5.1, "Death"), which Wave 1 did not build.
+Amended (2026-10-27): RW-0802 inherits from Wave 1 (Wave 1 §9.2) the session, private-memory, relationship and knowledge-access policy at death (§5.1, "Death"), which Wave 1 did not build.
 
 ### RW-0803 — Household and social routines
 
