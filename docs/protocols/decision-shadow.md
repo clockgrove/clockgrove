@@ -23,8 +23,8 @@ Sampling and classification are separate:
   sampled. An optional `novelty` declaration is tried when neither raises a request.
 - **Classification.** A record is within the margin when its top-two score gap is at most
   `cohortMargin`, else outside. `cohortMargin` is a raw gap (bigint) or `{maxMarginBp}`, basis points
-  of the record's best score. Without it, the ambiguity's score-margin bound classifies. With neither,
-  records are unclassified. `utilityMargin.maxMargin` is the bound applied to that record.
+  of the record's best score. Without it, `samplingMargin` classifies when given, else the
+  ambiguity's score-margin bound. With none of them, records are unclassified. `utilityMargin.maxMargin` is the bound applied to that record.
 
 ## Run
 

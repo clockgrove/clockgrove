@@ -207,8 +207,8 @@ export interface DecisionShadowDeclarations {
   /**
    * Classifies, apart from sampling: a record is within the margin when its top-two score gap is
    * at most this bound, else outside it. A bigint is a raw gap; `{maxMarginBp}` is basis points of
-   * the record's best score. Absent, the `ambiguity` score-margin `maxMarginBp` is used; null (or no
-   * score-margin condition) leaves every record unclassified.
+   * the record's best score. Absent, `samplingMargin` is used when given, else the `ambiguity`
+   * score-margin `maxMarginBp`; null (or neither) leaves every record unclassified.
    */
   readonly cohortMargin?: CohortMargin | null;
 }
@@ -518,9 +518,11 @@ export async function runDecisionShadow(input: {
   const cohortMargin: CohortMargin | null =
     declarations.cohortMargin !== undefined
       ? declarations.cohortMargin
-      : declared === undefined
-        ? null
-        : { maxMarginBp: declared.maxMarginBp };
+      : declarations.samplingMargin !== undefined
+        ? declarations.samplingMargin
+        : declared === undefined
+          ? null
+          : { maxMarginBp: declared.maxMarginBp };
   for (const subject of input.subjects) {
     const selection = selectSubject(subject, declarations);
     if (selection.kind === "skipped") continue;
