@@ -58,6 +58,12 @@ Name the package and give the path relative to it: `pnpm --filter @clockgrove/ru
 
 Run a runtime Postgres file through the root runtime config: `pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts`. That config starts one PostgreSQL server per run and gives each test a fresh copy of the baseline. Files run in parallel on half the machine's CPUs, after its `alone` project runs the files near 60 s one at a time. A file that stops the server or asserts on server-wide state calls `needsOwnDatabaseServer("<why>")` ([database runbook](database.md#one-shared-server-per-test-run)).
 
+## The native runtime
+
+The runtime config's global setup bundles the native world owner's Worker once per run (`@clockgrove/testkit/runtime`). Every file and its nested child run use that bundle. A config without that setup, such as the nightly long runs, bundles the Worker per file.
+
+The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@cloudflare/vitest-plugin`). A run of that integration on issue 723 (version 1.10.3, Vitest 5.1.2) hosted the bundled `WorldDO` and started a `WorldReadinessWorkflow` instance. It also refused `child_process.spawnSync` with `ERR_METHOD_NOT_IMPLEMENTED`. The integration runs each test file inside workerd, and the native files and the shared database fixture run Node-side: they start `psql` and copy templates on the run's PostgreSQL server.
+
 ## Reused results
 
 `pnpm check` and `pnpm test` run package tasks through Turborepo, which replays a task's earlier result when the hash of everything it reads is unchanged. A wrong reuse would hide a failure, so `turbo.json` declares reads broadly: when in doubt, a path is a global input (owner decision, 2026-12-01).
