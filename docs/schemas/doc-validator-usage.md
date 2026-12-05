@@ -11,7 +11,7 @@ The document starts with a level-1 title, then `**Field:** value` lines, ended b
 | Title starts with | `# ADR:` or `# Clockgrove Architecture Decision:` | `# Clockgrove Wave ` |
 | `Status` | `Accepted`, `Proposed`, `Draft` or `Superseded` | one of `WAVE_ALLOWED_STATUSES` in the script |
 | Required | `Status`; `Date` or `Decision date`; `Applies to` or `Accepted baseline` | `Status`, `Version`, `Date`, `Wave` |
-| Optional | `Version`, `Scope`, `Supersedes` | `Assumption`, `Assumptions`, `Decision source`, `Parent plan`, `Product source`, `Development tooling`, `Pendulum execution`, `Filename note`, `Visual reference` |
+| Optional | `Version`, `Scope`, `Supersedes` | `Assumption`, `Assumptions`, `Decision source`, `Development tooling`, `Pendulum execution`, `Filename note`, `Visual reference` |
 
 An ADR's `Applies to` or `Accepted baseline` must name the waves it applies to. A wave plan's `Decision source` must name a `clockgrove-adr-*.md` file. Each error message names the rule it broke.
 
