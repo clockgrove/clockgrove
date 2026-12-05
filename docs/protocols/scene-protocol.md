@@ -12,12 +12,8 @@ messages and controls, a scene client's HTTP commands, and every refusal.
 ## Overview
 
 A world projects one space of one timeline to a client as a **scene**: a snapshot, then ordered
-patches. The world decides what the client sees; nothing the client sends grants more. A client:
-
-1. opens a WebSocket to `/v1/projection` for one scope;
-2. sends `resume` and receives a snapshot;
-3. applies patches in order, sending `ack` for each applied revision;
-4. sends commands (Say, Influence, viewed space) over HTTP.
+patches. The world decides what the client sees; nothing the client sends grants more. Commands
+(Say, Influence, viewed space) go over HTTP.
 
 Frames are UTF-8 JSON text; a binary frame is an error.
 
@@ -634,16 +630,13 @@ The server answers with a notice and a snapshot at revision 0 (payload shortened
 {"tenantId":"tenantid_ef523c7b1b6c76e7","worldId":"worldid_cfbf5baf6ec5dba3","timelineId":"timelineid_fc67e3c3c701016c","spaceId":"beacon.hall","protocolVersion":1,"messageId":"881ae9d8-d9b3-47f7-ae0a-ac4dec61314f","sentAt":"2026-12-02T09:20:45.918Z","projectionRevision":"0","lane":"projection","type":"snapshot","payload":{"...":"..."}}
 ```
 
-The client sends `{"protocolVersion":1,"type":"ack","revision":"0","connectionVersion":1}`, then
-applies and acknowledges a patch 0→25, and after a reconnect resumes with
-`"lastAppliedRevision":"25"`. Full frames, and frames beyond 2^53, are in the fixture and in
+Full frames, including patches and frames beyond 2^53, are in the fixture and in
 [realtime projection](realtime-projection.md#executable-wire-examples).
 
 ## Pinned contracts
 
 [`scripts/contracts.generated.json`](../../scripts/contracts.generated.json) records under
 `sceneSpecification` a digest of each source this document describes and of this document.
-`pnpm check` fails when one changes without regeneration. For a protocol change, update this
-document, then run `node scripts/contract-drift.mjs . --generate`. It refuses a changed source while
-this document is unchanged, and an inventory that does not parse or lacks `sceneSpecification`;
-take the default branch's inventory first.
+For a protocol change, update this document, then run
+`node scripts/contract-drift.mjs . --generate`; it refuses a changed source while this document is
+unchanged. See [contract inventory version](shared-contracts.md#contract-inventory-version).

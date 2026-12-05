@@ -174,8 +174,9 @@ domain identity.
 
 Unknown, non-integer or malformed versions are rejected. `upcastEventBytes` decodes event bytes
 with no I/O: version 1's `policyVersion` becomes version 2's `policyVersions.default`, and nothing
-else changes. Golden fixtures in `packages/contracts/test/fixtures/` cover both event versions. A
-semantic or required-field change needs a new schema version and golden.
+else changes. Golden fixtures in `packages/contracts/test/fixtures/` cover both event versions.
+Pre-release, schemas change in place and the same change updates every caller and golden
+([AGENTS.md](../../AGENTS.md)).
 
 ## Authority decisions, command receipts, and the event type registry
 
@@ -228,8 +229,7 @@ Goldens for an allow decision, a deny decision, a committed receipt and a reject
 
 The HTTP `ObservationRequest` and `LivingScene` vocabulary, versioned separately, is in
 [living-yard observation](living-yard-observation.md). It carries only enumerated `public_scene`
-data. An observation request carries no command or authority decision ID. The diagnostic
-`DiagnosticSceneProjection` and `ProjectionMessage` are separate again.
+data. An observation request carries no command or authority decision ID.
 
 ## Successor realtime scene vocabulary
 
