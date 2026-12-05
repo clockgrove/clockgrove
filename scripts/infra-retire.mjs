@@ -1,0 +1,449 @@
+// `pnpm infra:retire <environment> <commit> [--delete]`: retires the deployment a hosted environment
+// got from <commit>, the runbook's "Moving a deployment to the Clockgrove names" steps 1 to 5
+// (docs/runbooks/infrastructure.md). Runs in the environment's GitHub job (.github/workflows/retire.yml)
+// with CLOUDFLARE_API_TOKEN, NEON_API_KEY, the INFRA_STATE_* settings, GITHUB_TOKEN and
+// GITHUB_REPOSITORY. Without --delete it is a dry run: it lists everything it would delete and
+// changes nothing. It never writes the OpenTofu state bucket itself (OpenTofu updates state while it
+// destroys) and never changes anything on GitHub.
+//
+//   1. refuses while a Guarded release run is queued, waiting or running, or the state is locked;
+//   2. records the newest state backup key;
+//   3. deletes the commit's Worker (`wrangler delete`) and any of its Workflows left;
+//   4. empties the commit's three buckets and applies a reviewed `tofu plan -destroy` made in a copy
+//      of the commit's infra/ with the `prevent_destroy` lines removed;
+//   5. checks that no name from the commit but the metrics dataset remains in Cloudflare or Neon.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { tofuDiagnostics, tofuLimits } from "./ci/deploy.mjs";
+import { hostedTofuEnv, stateBackend, stateSecrets } from "./ci/deployment-authority.mjs";
+import { root } from "./ci/evidence.mjs";
+import { assertRoutingMetadata } from "./ci/routing-metadata.mjs";
+import { describeLock, isBackupKey, readLock, stateKeys, stateStore } from "./ci/state-store.mjs";
+import { ownedSubprocess } from "./lib/subprocess.mjs";
+import { withProviderIpc } from "./provider-ipc.mjs";
+
+const usage = "infra:retire <development|staging> <40-character commit> [--delete]";
+// The environments with OpenTofu state in R2, as for infra:state; production is disabled.
+const retirable = ["development", "staging"];
+// Release runs in these states may still deploy (GitHub's run statuses that are not completed).
+const liveRunStatuses = ["queued", "waiting", "requested", "pending", "in_progress"];
+const requestTimeout = () => AbortSignal.timeout(30_000);
+
+// The commit's infra/ in a new temporary directory, from the repository's object store.
+function extractInfra(repository, commit, directory) {
+  const tar = execFileSync("git", ["-C", repository, "archive", "--format=tar", commit, "infra"], {
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  execFileSync("tar", ["-x", "-C", directory], { input: tar });
+}
+
+// Every name the commit gave the environment: its manifest's resource names (but the metrics
+// dataset, which only ages out), its Worker and Workflow names, and the names main.tf builds from
+// the environment (the zone rulesets).
+export function commitNames(config, wrangler, mainTf, target) {
+  const { analytics: _metrics, database, queues, buckets, ...single } = config.resources;
+  const templated = [...mainTf.matchAll(/\bname\s*=\s*"([^"]*)"/gu)]
+    .map(([, name]) => name)
+    .filter((name) => /\$\{var\.environment\}/u.test(name))
+    .map((name) => name.replaceAll(/\$\{var\.environment\}/gu, target))
+    .filter((name) => !name.includes("${"));
+  return [
+    ...new Set([
+      ...Object.values(single),
+      ...Object.values(queues).flatMap(({ name, deadLetter }) => [name, deadLetter]),
+      ...Object.values(buckets),
+      database.project,
+      wrangler.name,
+      ...(wrangler.workflows ?? []).map(({ name }) => name),
+      ...templated,
+    ]),
+  ].sort();
+}
+
+// The names a planned delete carries in its prior state: a resource's name, a queue's or a
+// bucket lifecycle's bucket name, a Worker route's script, an AI Gateway's id (its name).
+export function plannedNames({ type, change }) {
+  const before = change.before ?? {};
+  const fields = ["name", "queue_name", "bucket_name", "script"];
+  if (type === "cloudflare_ai_gateway") fields.push("id");
+  return fields.map((field) => before[field]).filter((name) => typeof name === "string");
+}
+
+// The Cloudflare API with the environment's token: one result, every page of a list, or a delete.
+// A refusal names the endpoint and Cloudflare's error codes, never the request.
+function cloudflareApi(token, request) {
+  const base = "https://api.cloudflare.com/client/v4/";
+  const call = async (suffix, method = "GET") => {
+    const response = await request(`${base}${suffix}`, {
+      method,
+      headers: { authorization: `Bearer ${token}` },
+      signal: requestTimeout(),
+    });
+    const body = await response.json().catch(() => null);
+    if (method === "DELETE" && response.status === 404) return null;
+    const codes = (body?.errors ?? []).map((error) => error.code).join(", ");
+    assert(
+      response.ok && body?.success,
+      `Cloudflare ${method} ${suffix.replace(/^(?:accounts|zones)\/[^/]+\//u, "").split("?")[0]} refused (HTTP ${response.status}${codes ? `, codes ${codes}` : ""})`,
+    );
+    return body;
+  };
+  return {
+    delete: (suffix) => call(suffix, "DELETE"),
+    // Page-numbered lists; R2's lists are cursor-paged and return `{ buckets }` for buckets.
+    async list(suffix, { cursor = false } = {}) {
+      const items = [];
+      const separator = suffix.includes("?") ? "&" : "?";
+      for (let page = 1, next = ""; ; page++) {
+        const body = await call(
+          cursor
+            ? `${suffix}${separator}per_page=1000${next ? `&cursor=${encodeURIComponent(next)}` : ""}`
+            : `${suffix}${separator}page=${page}&per_page=50`,
+        );
+        const result = Array.isArray(body.result) ? body.result : (body.result?.buckets ?? []);
+        items.push(...result);
+        if (cursor) {
+          next = body.result_info?.cursor ?? "";
+          if (!next || body.result_info?.is_truncated === false) return items;
+        } else if (
+          result.length === 0 ||
+          items.length >= (body.result_info?.total_count ?? items.length)
+        )
+          return items;
+      }
+    },
+  };
+}
+
+// Release runs that may still deploy. A dispatched run waiting for approval counts.
+async function liveReleaseRuns(env, request) {
+  assert(env.GITHUB_TOKEN?.trim() && env.GITHUB_REPOSITORY?.trim(), "missing GITHUB_TOKEN");
+  const api = env.GITHUB_API_URL || "https://api.github.com";
+  const runs = [];
+  for (const status of liveRunStatuses) {
+    const response = await request(
+      `${api}/repos/${env.GITHUB_REPOSITORY}/actions/workflows/release.yml/runs?status=${status}&per_page=100`,
+      {
+        headers: {
+          authorization: `Bearer ${env.GITHUB_TOKEN}`,
+          accept: "application/vnd.github+json",
+        },
+        signal: requestTimeout(),
+      },
+    );
+    assert(response.ok, `GitHub release run listing unavailable (HTTP ${response.status})`);
+    const { workflow_runs: found } = await response.json();
+    assert(Array.isArray(found), "GitHub release run listing malformed");
+    runs.push(...found.map((run) => `${run.id} (${run.status})`));
+  }
+  return runs;
+}
+
+// Names from `names` still present in the environment's Cloudflare account and zone, and the Neon
+// project `project` if it still exists.
+async function remainingNames(names, project, config, env, cloudflare, request) {
+  const wanted = new Set(names);
+  const account = `accounts/${config.safeIds.cloudflareAccountId}`;
+  const zone = `zones/${config.safeIds.cloudflareZoneId}`;
+  const found = [];
+  for (const [kind, suffix, field, options] of [
+    ["Worker", `${account}/workers/scripts`, "id"],
+    ["Workflow", `${account}/workflows`, "name"],
+    ["Durable Object namespace of", `${account}/workers/durable_objects/namespaces`, "script"],
+    ["queue", `${account}/queues`, "queue_name"],
+    ["R2 bucket", `${account}/r2/buckets`, "name", { cursor: true }],
+    ["Hyperdrive", `${account}/hyperdrive/configs`, "name"],
+    ["AI Gateway", `${account}/ai-gateway/gateways`, "id"],
+    ["Turnstile widget", `${account}/challenges/widgets`, "name"],
+    ["Access service token", `${account}/access/service_tokens`, "name"],
+    ["zone ruleset", `${zone}/rulesets`, "name"],
+    ["Worker route to", `${zone}/workers/routes`, "script"],
+  ])
+    for (const item of await cloudflare.list(suffix, options))
+      if (wanted.has(item[field])) found.push(`${kind} ${item[field]}`);
+  const response = await request(
+    `https://console.neon.tech/api/v2/projects?search=${encodeURIComponent(project)}&limit=400`,
+    {
+      headers: {
+        authorization: `Bearer ${env.NEON_API_KEY}`,
+        accept: "application/json",
+      },
+      signal: requestTimeout(),
+    },
+  );
+  assert(response.ok, `Neon project listing unavailable (HTTP ${response.status})`);
+  const { projects } = await response.json();
+  assert(Array.isArray(projects) && projects.length < 400, "Neon project listing incomplete");
+  for (const { name, id } of projects)
+    if (name === project) found.push(`Neon project ${name} (${id})`);
+  return [...new Set(found)].sort();
+}
+
+// One OpenTofu or Wrangler call, bounded like the deploy's (scripts/ci/deploy.mjs, tofuLimits).
+// Output is withheld on failure but for OpenTofu's reduced diagnostics.
+async function step(run, label, executable, args, options) {
+  const apply = args[0] === "apply";
+  const result = await run(executable, args, {
+    encoding: "utf8",
+    maxBuffer: 32 * 1024 * 1024,
+    timeoutMs: (apply ? tofuLimits.applySeconds : tofuLimits.callSeconds) * 1000,
+    killGraceMs: tofuLimits.graceSeconds * 1000,
+    stopSignal: "SIGINT",
+    ...options,
+  });
+  if (result.status !== 0 || result.timedOut) {
+    const why = executable === "tofu" ? tofuDiagnostics(result.stdout) : "";
+    assert.fail(
+      `${label} ${result.timedOut ? "stopped at its time limit" : "failed"}${why ? `; ${why}` : ""}; other output withheld${executable === "tofu" ? "; the state lock may be held (pnpm infra:state lock)" : ""}`,
+    );
+  }
+  console.log(`${label}: done`);
+  return result.stdout;
+}
+
+// Retires what `commit` deployed to `target`. Returns the report's lines; throws on a refusal.
+// `request` (fetch), `run` (a subprocess) and `repository` are replaced only by the test.
+export async function retire(target, commit, options = {}) {
+  const {
+    remove = false,
+    env = process.env,
+    request = fetch,
+    run = ownedSubprocess,
+    repository = root,
+    log = (line) => console.log(line),
+  } = options;
+  const current = path.join(root, `infra/environments/${target}.json`);
+  assert(
+    retirable.includes(target) && existsSync(current),
+    `${usage}: ${target} is not a hosted environment with OpenTofu state in infra/environments/`,
+  );
+  assert(/^[0-9a-f]{40}$/u.test(commit ?? ""), usage);
+  for (const name of ["CLOUDFLARE_API_TOKEN", "NEON_API_KEY", ...stateSecrets])
+    assert(env[name]?.trim(), `missing ${name}`);
+  const config = JSON.parse(await readFile(current, "utf8"));
+  assertRoutingMetadata(config, target);
+  const temporary = await mkdtemp(path.join(os.tmpdir(), `clockgrove-retire-${target}-`));
+  try {
+    try {
+      extractInfra(repository, commit, temporary);
+    } catch {
+      assert.fail(`commit ${commit} or its infra/ is not in this checkout`);
+    }
+    const infra = path.join(temporary, "infra");
+    const read = async (file) => {
+      assert(existsSync(path.join(infra, file)), `commit ${commit} has no infra/${file}`);
+      return readFile(path.join(infra, file), "utf8");
+    };
+    const old = JSON.parse(await read(`environments/${target}.json`));
+    const wranglerFile = path.join(infra, `wrangler/${target}.json`);
+    const wrangler = JSON.parse(await read(`wrangler/${target}.json`));
+    const mainTf = await read("opentofu/main.tf");
+    for (const id of ["cloudflareAccountId", "cloudflareZoneId"])
+      assert.equal(
+        old.safeIds?.[id],
+        config.safeIds[id],
+        `commit ${commit} names a different Cloudflare ${id === "cloudflareAccountId" ? "account" : "zone"} for ${target} than infra/environments/${target}.json; refused`,
+      );
+    const buckets = Object.values(old.resources.buckets);
+    assert(
+      !buckets.includes(env.INFRA_STATE_BUCKET),
+      "the OpenTofu state bucket is one of the environment's buckets; refused",
+    );
+    const names = commitNames(old, wrangler, mainTf, target);
+    // The names a destroy plan may delete: the commit's own names and those of the resources inside
+    // its Neon project and zone (branch, database, roles, the runtime DNS record).
+    const { database } = old.resources;
+    const ownNames = new Set([
+      ...names,
+      database.branch,
+      database.database,
+      ...Object.values(database.roles ?? {}),
+      old.domains?.runtime,
+    ]);
+    const backend = stateBackend(target, config, env.INFRA_STATE_BUCKET);
+    const store = stateStore(
+      backend.terraform.backend.s3,
+      {
+        accessKeyId: env.INFRA_STATE_ACCESS_KEY_ID,
+        secretAccessKey: env.INFRA_STATE_SECRET_ACCESS_KEY,
+      },
+      request,
+    );
+    const cloudflare = cloudflareApi(env.CLOUDFLARE_API_TOKEN, request);
+    const account = `accounts/${config.safeIds.cloudflareAccountId}`;
+
+    // Step 1: hold deploys.
+    const runs = await liveReleaseRuns(env, request);
+    assert(
+      runs.length === 0,
+      `a Guarded release run may deploy (${runs.join(", ")}); retire once it has finished`,
+    );
+    const lock = await readLock(store, target);
+    assert(!lock, lock && `${describeLock(target, store, lock)}; nothing retired`);
+
+    // Step 2: the newest state backup.
+    const backups = (await store.list(stateKeys(target).backups)).filter((key) =>
+      isBackupKey(target, key),
+    );
+    const backup = backups.at(-1);
+    log(`newest state backup: ${backup ? `${store.bucket}/${backup}` : "none"}`);
+    if (env.GITHUB_STEP_SUMMARY)
+      await writeFile(env.GITHUB_STEP_SUMMARY, `Newest state backup: \`${backup ?? "none"}\`\n`, {
+        flag: "a",
+      });
+
+    // What steps 3 and 4 delete.
+    const scripts = new Set((await cloudflare.list(`${account}/workers/scripts`)).map((s) => s.id));
+    const workerExists = scripts.has(wrangler.name);
+    const workflowNames = new Set((wrangler.workflows ?? []).map(({ name }) => name));
+    const workflows = (await cloudflare.list(`${account}/workflows`))
+      .map(({ name }) => name)
+      .filter((name) => workflowNames.has(name));
+    const existingBuckets = new Set(
+      (await cloudflare.list(`${account}/r2/buckets`, { cursor: true })).map(({ name }) => name),
+    );
+    const objects = {};
+    for (const bucket of buckets.filter((name) => existingBuckets.has(name)))
+      objects[bucket] = (
+        await cloudflare.list(`${account}/r2/buckets/${bucket}/objects`, {
+          cursor: true,
+        })
+      ).map(({ key }) => key);
+    log(`Worker: ${workerExists ? wrangler.name : `${wrangler.name} (already gone)`}`);
+    for (const name of workflows) log(`Workflow: ${name}`);
+    for (const [bucket, keys] of Object.entries(objects)) {
+      log(`bucket ${bucket}: ${keys.length} objects`);
+      for (const key of keys) log(`  object ${bucket}/${key}`);
+    }
+
+    // The OpenTofu destroy, planned in the commit's own infra/ with its guards lifted only there.
+    const work = path.join(infra, "opentofu");
+    await writeFile(
+      path.join(work, "main.tf"),
+      mainTf.replace(/^.*\bprevent_destroy\s*=\s*true.*\n/gmu, ""),
+    );
+    await writeFile(path.join(work, "backend.tf.json"), JSON.stringify(backend));
+    await withProviderIpc(work, async (ipc, anchor) => {
+      const tofuEnv = hostedTofuEnv(env, ipc, anchor);
+      const tofu = (label, args) => step(run, label, "tofu", args, { cwd: anchor, env: tofuEnv });
+      await tofu("OpenTofu initialization", ["init", "-input=false", "-lockfile=readonly"]);
+      const plan = path.join(anchor, "retire.tfplan");
+      await tofu("OpenTofu destroy plan", [
+        "plan",
+        "-destroy",
+        "-input=false",
+        `-var=environment=${target}`,
+        "-var=activation_stage=routing",
+        "-var=preserve_bindings=true",
+        "-var=preserve_public_activation=true",
+        `-out=${plan}`,
+      ]);
+      const proposed = JSON.parse(await tofu("OpenTofu destroy review", ["show", "-json", plan]));
+      // The state holds whatever was last deployed, not necessarily `commit`'s deployment: every
+      // named delete must carry one of the commit's names, or the plan destroys another deployment.
+      const destroyed = [];
+      for (const change of proposed.resource_changes ?? []) {
+        assert(
+          change.change.actions.every((action) => ["delete", "read", "no-op"].includes(action)),
+          `the destroy plan would ${change.change.actions.join("+")} ${change.address}; refused`,
+        );
+        if (!change.change.actions.includes("delete")) continue;
+        const named = plannedNames(change);
+        const foreign = named.filter((name) => !ownNames.has(name));
+        assert(
+          foreign.length === 0,
+          `the destroy plan would delete ${change.address} named ${foreign.join(", ")}, which commit ${commit} did not deploy; the state holds another deployment; refused`,
+        );
+        destroyed.push(`${change.address}${named.length ? ` (${named.join(", ")})` : ""}`);
+      }
+      for (const address of destroyed) log(`OpenTofu destroys: ${address}`);
+      if (!remove) {
+        log(`dry run: nothing deleted; dispatch again with dry_run off to delete the above`);
+        return;
+      }
+
+      // Step 3: the Worker, then any of its Workflows Wrangler leaves.
+      if (workerExists)
+        await step(
+          run,
+          `Wrangler delete ${wrangler.name}`,
+          path.join(root, "node_modules/.bin/wrangler"),
+          ["delete", "--config", wranglerFile, "--force"],
+          {
+            cwd: temporary,
+            env: {
+              ...env,
+              CLOUDFLARE_ACCOUNT_ID: config.safeIds.cloudflareAccountId,
+            },
+          },
+        );
+      for (const { name } of await cloudflare.list(`${account}/workflows`))
+        if (workflowNames.has(name)) {
+          await cloudflare.delete(`${account}/workflows/${encodeURIComponent(name)}`);
+          log(`deleted Workflow ${name}`);
+        }
+
+      // Step 4: empty the buckets, then destroy exactly the reviewed plan.
+      // A key listed again after its delete stops the retire rather than looping.
+      for (const bucket of Object.keys(objects)) {
+        const deleted = new Set();
+        for (;;) {
+          const keys = (
+            await cloudflare.list(`${account}/r2/buckets/${bucket}/objects`, {
+              cursor: true,
+            })
+          ).map(({ key }) => key);
+          if (keys.length === 0) break;
+          for (const key of keys) {
+            assert(
+              !deleted.has(key),
+              `R2 object ${bucket}/${key} is still listed after its delete`,
+            );
+            await cloudflare.delete(
+              `${account}/r2/buckets/${bucket}/objects/${key.split("/").map(encodeURIComponent).join("/")}`,
+            );
+            deleted.add(key);
+          }
+        }
+        log(`emptied bucket ${bucket} (${deleted.size} objects)`);
+      }
+      await tofu("OpenTofu destroy apply", ["apply", "-input=false", "-json", plan]);
+    });
+    if (!remove) return;
+
+    // Step 5: nothing of the commit's names is left.
+    const left = await remainingNames(
+      names,
+      old.resources.database.project,
+      config,
+      env,
+      cloudflare,
+      request,
+    );
+    assert(left.length === 0, `still present after the retire: ${left.join(", ")}`);
+    log(
+      `retired ${target} from ${commit}: no name from it remains but the metrics dataset ${old.resources.analytics}`,
+    );
+  } finally {
+    // Saved plans hold sensitive values.
+    await rm(temporary, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [target, commit, flag, ...rest] = process.argv.slice(2);
+  try {
+    assert(rest.length === 0 && (flag === undefined || flag === "--delete"), usage);
+    await retire(target, commit, { remove: flag === "--delete" });
+  } catch (error) {
+    console.error(
+      `infra:retire: ${error instanceof assert.AssertionError ? error.message.split("\n")[0] : error.message}`,
+    );
+    process.exitCode = 1;
+  }
+}
