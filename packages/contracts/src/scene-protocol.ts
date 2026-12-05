@@ -35,13 +35,8 @@ import {
 
 /** Successor freeze versions are independent of diagnostic v1 and HTTP LivingScene v1. */
 export const SCENE_PROTOCOL_VERSION = 1;
-/**
- * Projection version 2 adds `SceneProjection.effects` and the `set_effects` patch operation, which
- * strict version-1 decoders reject. Decoders accept the current version and the one prior version;
- * a version-1 projection carries neither.
- */
+/** The one projection version. Decoders accept it alone; any other is `unsupported_projection_version`. */
 export const SCENE_PROJECTION_VERSION = 2;
-export const SCENE_PRIOR_PROJECTION_VERSION = 1;
 export const SCENE_CLIENT_VERSION = 1;
 export type SceneLane = "projection" | "transient" | "operator";
 export interface SceneEnvelope<T> extends BrowserScope {
@@ -55,9 +50,7 @@ export interface SceneEnvelope<T> extends BrowserScope {
   readonly payload: T;
 }
 export interface SceneCompatibility {
-  readonly projectionVersion:
-    | typeof SCENE_PRIOR_PROJECTION_VERSION
-    | typeof SCENE_PROJECTION_VERSION;
+  readonly projectionVersion: typeof SCENE_PROJECTION_VERSION;
   readonly clientVersion: 1;
 }
 export type SceneCompatibilityCode =
@@ -86,11 +79,7 @@ export function decodeSceneCompatibility(
   // Versions are checked before shape, so a newer peer that also adds or drops fields still
   // receives its stable compatibility code. An absent version is malformed, not newer, and
   // falls through to the generic missing-field error.
-  if (
-    "projectionVersion" in v &&
-    v.projectionVersion !== SCENE_PROJECTION_VERSION &&
-    v.projectionVersion !== SCENE_PRIOR_PROJECTION_VERSION
-  )
+  if ("projectionVersion" in v && v.projectionVersion !== SCENE_PROJECTION_VERSION)
     throw new SceneCompatibilityError(
       "unsupported_projection_version",
       v.projectionVersion,
@@ -106,7 +95,7 @@ export function decodeSceneCompatibility(
     );
   exactKeys(v, ["projectionVersion", "clientVersion"], [], path);
   return {
-    projectionVersion: v.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION ? 1 : 2,
+    projectionVersion: SCENE_PROJECTION_VERSION,
     clientVersion: 1,
   };
 }
@@ -361,25 +350,6 @@ export function decodeSceneProjection(value: unknown, path = "projection"): Scen
     ["privateCognition", "pack", "routes", "movements", "activities", "surfaces"],
     path,
   );
-  if (compatibility.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION && v.pack !== undefined)
-    throw new ContractDecodeError(`${path}.pack`, "absent from projection version 1");
-  if (compatibility.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION && v.routes !== undefined)
-    throw new ContractDecodeError(`${path}.routes`, "absent from projection version 1");
-  if (
-    compatibility.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION &&
-    v.movements !== undefined
-  )
-    throw new ContractDecodeError(`${path}.movements`, "absent from projection version 1");
-  if (
-    compatibility.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION &&
-    v.surfaces !== undefined
-  )
-    throw new ContractDecodeError(`${path}.surfaces`, "absent from projection version 1");
-  if (
-    compatibility.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION &&
-    v.activities !== undefined
-  )
-    throw new ContractDecodeError(`${path}.activities`, "absent from projection version 1");
   const revision = unsignedDecimal(v.revision, `${path}.revision`);
   const simulationTime = unsignedDecimal(v.simulationTime, `${path}.simulationTime`);
   const living = decodeLivingScene({
@@ -598,27 +568,6 @@ export function decodeScenePatch(value: unknown, path = "patch"): ScenePatch {
   if (toRevision <= fromRevision)
     throw new ContractDecodeError(`${path}.toRevision`, "revision must advance");
   const operations = array(v.operations, `${path}.operations`, decodeScenePatchOperation);
-  // A patch built for projection version 1 cannot carry version 2's operations.
-  if (
-    operations.some(
-      (operation) =>
-        operation.op === "set_compatibility" &&
-        operation.compatibility.projectionVersion === SCENE_PRIOR_PROJECTION_VERSION,
-    )
-  )
-    operations.forEach((operation, index) => {
-      if (
-        operation.op === "set_pack" ||
-        operation.op === "set_routes" ||
-        operation.op === "set_movements" ||
-        operation.op === "set_activities" ||
-        operation.op === "set_surfaces"
-      )
-        throw new ContractDecodeError(
-          `${path}.operations[${index}].op`,
-          "absent from projection version 1",
-        );
-    });
   return {
     fromRevision,
     toRevision,
