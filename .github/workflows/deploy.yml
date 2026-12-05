@@ -107,6 +107,9 @@ jobs:
           # Optional: shared keys of the game backends a world trusts (issue 669); deploy stops when a
           # shared-key issuer in the environment's trustedIssuers has none.
           TRUSTED_ISSUER_KEYS: ${{ secrets.TRUSTED_ISSUER_KEYS }}
+          # Optional: the artifact encryption keyring private conversations need (issue 736); the
+          # deploy publishes it with the other Worker secrets and stops on one the runtime refuses.
+          ARTIFACT_KEYRING: ${{ secrets.ARTIFACT_KEYRING }}
           INFRA_STATE_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
           INFRA_STATE_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
         run: node scripts/ci/deploy.mjs
