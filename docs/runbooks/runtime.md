@@ -857,23 +857,22 @@ end (`deleted`, `superseded`, `retired`) and erases tombstoned bucket objects. I
 
 ## Failure and recovery matrix
 
-`scripts/ci/fault-matrix.json` lists the faults to inject under `faults`. Under `rows` it maps each
-fault to cases, each with its `row`, `case` and `disposition`:
+[Wave 3 plan §17](../waves/clockgrove-wave-3-actor-fabric-implementation-plan.md#17-failure-and-recovery-matrix)
+lists the faults to inject. `scripts/ci/wave3-fault-matrix.json` maps each §17 row to cases, each with
+its `row`, `case` and `disposition`:
 
 | Disposition | Fields |
 | --- | --- |
 | `tested` | `file`, exact `test` title and the `command` that runs it (`test`, `test:db` or `test:runtime`) |
-| `deferred` | `to`: the ActorAgentDO row to Wave 5; the transfer row to `post-GA` (cross-space transfer is not built) |
+| `deferred` | `wave`: the ActorAgentDO row to Wave 5, the transfer row to Wave 11 |
 | `pending` | `issue`: hosted behavior (eviction, deployment, Hyperdrive, route-name change, Workflow deployment) on issue 3 |
 
 `test` is the title as written, not Vitest's full name; an `it.each` title keeps its `%s`.
 Native-harness tests run in a child process, so a Vitest report shows only the parent test.
 
-`pnpm check` runs `scripts/check-fault-matrix.mjs`. It fails when:
-
-- a fault has no case, or a case names an unlisted fault;
-- a cited file or test no longer exists outside comments;
-- a case's command does not run its file.
+`pnpm check` runs `scripts/check-fault-matrix.mjs`. It fails when a row has no case, a case names a
+non-§17 row, a cited file or test no longer exists outside comments, or a case's command does not run
+its file.
 
 ### Canonical-database outage
 

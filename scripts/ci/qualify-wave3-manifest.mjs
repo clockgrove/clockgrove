@@ -19,7 +19,7 @@ import { worldPackDirectories } from "./world-packs.mjs";
 export { RECEIPTS };
 export const MANIFEST_FILE = "wave3-evidence-manifest.json";
 export const PLAN = "docs/waves/clockgrove-wave-3-actor-fabric-implementation-plan.md";
-export const FAULT_MATRIX = "scripts/ci/fault-matrix.json";
+export const FAULT_MATRIX = "scripts/ci/wave3-fault-matrix.json";
 /**
  * The wave3-load-curves job's receipt; its one further argument is the directory, inside that job's
  * evidence directory, that the result is written to.
@@ -49,13 +49,13 @@ export const HOSTED = {
     issues: [2],
   },
 };
-/** Scope the plan's dated amendments moved out of Wave 3, with what owns it now. */
+/** Scope the plan's dated amendments moved out of Wave 3, with the wave that owns it. */
 export const DEFERRED = {
   actorAgent: { scope: "the ActorAgentDO foundation (RW-0307)", owner: "Wave 5 (plan §9.3)" },
-  transfer: { scope: "cross-space transfer (RW-0308)", owner: "post-GA (not built)" },
+  transfer: { scope: "cross-space transfer (RW-0308)", owner: "Wave 11 (plan §13)" },
   fidelity: {
     scope: "hot/warm/dormant tiers and runtime cells; Wave 3 fidelity is awake/asleep",
-    owner: "post-GA (not built)",
+    owner: "Wave 11 (plan §10.2)",
   },
 };
 
@@ -601,7 +601,7 @@ export async function validateWave3Manifest(manifest, root) {
     faults(await readFile(path.join(root, FAULT_MATRIX)), manifest.tests),
     "§17 fault cases do not follow the fault matrix and their receipts",
   );
-  assert.deepEqual(manifest.runtimeCommands, await runtimeCommands(root), "runtime commands");
+  assert.deepEqual(manifest.runtimeCommands, await runtimeCommands(root), "§18.1 commands");
   for (const budget of manifest.loadCurves.budgets ?? [])
     assert.deepEqual(budget.disposition, budgetDisposition(budget), `${budget.name} disposition`);
   if (manifest.loadCurves.status === "passed")
