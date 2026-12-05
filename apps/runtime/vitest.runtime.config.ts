@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { configDefaults, defineConfig } from "vitest/config";
 
@@ -22,7 +22,29 @@ const workers = Math.max(1, Math.floor(availableParallelism() / 2));
 // loopback-mode machine), so any neighbour pushes it past 60 s.
 const alone = ["test/native.postgres.test.ts"];
 
-const project = (name: string, groupOrder: number, maxWorkers: number, include: string[]) => ({
+// The native files run their child tests in the parent's process (issue 723), so their files share
+// a test process and its one runtime: no isolation between them. A file that declares
+// `needsOwnDatabaseServer` stays isolated, since that declaration is module state the next file
+// in a shared process would inherit.
+const native = readdirSync(new URL("test", import.meta.url), { recursive: true, encoding: "utf8" })
+  .map((file) => `test/${file.replaceAll("\\", "/")}`)
+  .filter((file) => file.endsWith(".test.ts") && !file.endsWith(".long-run.test.ts"))
+  .filter((file) => !alone.includes(file))
+  .filter((file) => {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    return (
+      source.includes("runNativeWorldOwnerProcess(") && !source.includes("needsOwnDatabaseServer")
+    );
+  });
+if (native.length === 0) throw new Error("apps/runtime/test has no native world owner file");
+
+const project = (
+  name: string,
+  groupOrder: number,
+  maxWorkers: number,
+  include: string[],
+  { isolate = true, exclude = [] as string[] } = {},
+) => ({
   root: import.meta.dirname,
   resolve: {
     alias: {
@@ -54,12 +76,14 @@ const project = (name: string, groupOrder: number, maxWorkers: number, include: 
       },
     },
     environment: "node" as const,
+    isolate,
     include,
     exclude: [
       ...configDefaults.exclude,
       "test/**/*.long-run.test.ts",
       ...(namesFiles ? [] : databaseOwned),
       ...(include === alone ? [] : alone),
+      ...exclude,
     ],
     maxWorkers,
     sequence: { groupOrder },
@@ -73,7 +97,9 @@ export default defineConfig({
     expect: { poll: { timeout: 30_000 } },
     projects: [
       project("alone", 0, 1, alone),
-      project("parallel", 1, workers, ["test/**/*.test.ts"]),
+      // One group with one worker bound: a native file and an isolated file run side by side.
+      project("native", 1, workers, native, { isolate: false }),
+      project("parallel", 1, workers, ["test/**/*.test.ts"], { exclude: native }),
     ],
   },
 });
