@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { appendFile, readFile } from "node:fs/promises";
+import { assertCommitOnMain } from "./candidate-on-main.mjs";
 import { missingRoutingMetadata } from "./routing-metadata.mjs";
 
 // Runs only in the trusted release workflow, never in PR jobs.
@@ -138,6 +139,7 @@ assert.equal(
 assert.equal(run.conclusion, "success", "candidate Quality run did not pass");
 assert.equal(run.status, "completed", "candidate Quality run incomplete");
 assert(/^[a-f0-9]{40}$/u.test(run.head_sha), "invalid candidate commit");
+await assertCommitOnMain(api, run.head_sha);
 if (!automatic)
   assert.equal(
     event.inputs.candidate,

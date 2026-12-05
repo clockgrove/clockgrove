@@ -358,6 +358,9 @@ export async function lockedComponents(
 // that changes the lockfile (scripts/ci/change-checks.mjs) run "all".
 export const supplyChainScopes = {
   all: ["tree", "licenses", "advisories"],
+  // The working-tree checks alone: the committed Quality workflow's pull-request share still sets it
+  // until the issue 725 workflow hand-over lands, so it stays accepted.
+  tree: ["tree"],
   licenses: ["tree", "licenses"],
   advisories: ["advisories"],
 };
@@ -365,9 +368,12 @@ export async function verifySupplyChain(
   directory = root,
   output = process.env.CI_EVIDENCE_DIR,
   scope = process.env.CLOCKGROVE_SUPPLY_CHAIN_SCOPE || "all",
+  { registryUrl = "https://registry.npmjs.org", delayMs } = {},
 ) {
   assert(Object.hasOwn(supplyChainScopes, scope), `unknown supply-chain scope: ${scope}`);
   const parts = supplyChainScopes[scope];
+  // Every scope writes supply-chain.json, so the evidence directory is made here, not by one check.
+  if (output) await mkdir(output, { recursive: true });
   const failures = [];
   const run = async (name, operation) => {
     try {
@@ -390,14 +396,12 @@ export async function verifySupplyChain(
     if (!parts.includes(part)) console.log(`${skipped}: skipped (${scope} scope)`);
   if (parts.includes("licenses") || parts.includes("advisories"))
     await run("locked components", async () => {
-      const components = await lockedComponents(directory);
+      const components = await lockedComponents(directory, { registryUrl, delayMs });
       if (parts.includes("licenses"))
         await run("license allowlist and SBOM", async () => {
           const sbom = { bomFormat: "CycloneDX", specVersion: "1.6", version: 1, components };
-          if (output) {
-            await mkdir(output, { recursive: true });
+          if (output)
             await writeFile(path.join(output, "sbom.json"), JSON.stringify(sbom, null, 2));
-          }
           await run("license allowlist", async () => {
             const errors = [];
             for (const component of components) {
@@ -423,9 +427,10 @@ export async function verifySupplyChain(
             versions[name].push(version);
           }
           const advisories = await readRegistry(
-            "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+            `${registryUrl}/-/npm/v1/security/advisories/bulk`,
             {
               subject: "the bulk advisory lookup",
+              delayMs,
               input: JSON.stringify(versions),
               curlOptions: [
                 ...registryCurlOptions,
