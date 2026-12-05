@@ -294,7 +294,7 @@ export async function validateEvidence(manifest) {
     );
   } else
     assert(!manifest.extensions.nativeRecoveryProof, "unsupported positive native recovery proof");
-  await validateChecklist(manifest, root);
+  await validateChecklist(manifest);
   return manifest;
 }
 // A command log is held to what recordCommand masks (secret values, not secret-shaped test

@@ -1,0 +1,74 @@
+{
+  "wave": 0,
+  "note": "The Wave 0 exit checklist, each item with the work packet that owns its proof. Frozen when Wave 0 closed and its plan left docs/ (issue 706); scripts/ci/checklist.mjs records exactly one disposition per item.",
+  "items": [
+    {
+      "item": "Repository layout and dependency rules are enforced.",
+      "owner": "W0-001"
+    },
+    {
+      "item": "Toolchain and lockfile are reproducible from a clean checkout.",
+      "owner": "W0-001"
+    },
+    {
+      "item": "Canonical commands are documented and noninteractive in CI.",
+      "owner": "W0-001"
+    },
+    {
+      "item": "Branded IDs, execution context, command/event/attribution contracts are golden-tested.",
+      "owner": "W0-002"
+    },
+    {
+      "item": "Kernel seam rejects ambient I/O/time/randomness.",
+      "owner": "W0-002"
+    },
+    {
+      "item": "3D spatial and durable-ActorProcess pressure fixtures compile and validate.",
+      "owner": "W0-002"
+    },
+    {
+      "item": "PostgreSQL migrations and command/event transaction skeleton pass duplicate/restart tests.",
+      "owner": "W0-003"
+    },
+    {
+      "item": "Tenant isolation and provider-neutral authentication tests pass.",
+      "owner": "W0-005"
+    },
+    {
+      "item": "Worker/DO composition route is deployed and correlated.",
+      "owner": "W0-004"
+    },
+    {
+      "item": "Runtime-local state can be destroyed and rehydrated without changing canonical truth.",
+      "owner": "W0-010"
+    },
+    {
+      "item": "Model/MCP/tool ports have deterministic test adapters and no mutation authority.",
+      "owner": "W0-006"
+    },
+    {
+      "item": "Browser diagnostic shell has readiness, reconnect, renderer-neutral projection and text fallback.",
+      "owner": "W0-007"
+    },
+    {
+      "item": "CI checks types, boundaries, contracts, migrations, security, supply chain and browser smoke tests.",
+      "owner": "W0-009"
+    },
+    {
+      "item": "No secret/private deployment material exists in repository source.",
+      "owner": "W0-009"
+    },
+    {
+      "item": "Development/staging/production environment and release-manifest contracts are defined.",
+      "owner": "W0-008"
+    },
+    {
+      "item": "Clean Linux bootstrap and recovery qualification pass.",
+      "owner": "W0-010"
+    },
+    {
+      "item": "Wave 0 evidence manifest is accepted before Wave 1 product work begins.",
+      "owner": "W0-010"
+    }
+  ]
+}

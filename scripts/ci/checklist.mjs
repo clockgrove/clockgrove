@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
+import { readFileSync } from "node:fs";
 import {
   assertPassingReceiptFacts,
   localRecoveryCommand,
@@ -9,44 +8,12 @@ import {
 
 import { nativeRecoveryReceipt } from "./native-recovery.mjs";
 
-export const checklistItems = [
-  "Repository layout and dependency rules are enforced.",
-  "Toolchain and lockfile are reproducible from a clean checkout.",
-  "Canonical commands are documented and noninteractive in CI.",
-  "Branded IDs, execution context, command/event/attribution contracts are golden-tested.",
-  "Kernel seam rejects ambient I/O/time/randomness.",
-  "3D spatial and durable-ActorProcess pressure fixtures compile and validate.",
-  "PostgreSQL migrations and command/event transaction skeleton pass duplicate/restart tests.",
-  "Tenant isolation and provider-neutral authentication tests pass.",
-  "Worker/DO composition route is deployed and correlated.",
-  "Runtime-local state can be destroyed and rehydrated without changing canonical truth.",
-  "Model/MCP/tool ports have deterministic test adapters and no mutation authority.",
-  "Browser diagnostic shell has readiness, reconnect, renderer-neutral projection and text fallback.",
-  "CI checks types, boundaries, contracts, migrations, security, supply chain and browser smoke tests.",
-  "No secret/private deployment material exists in repository source.",
-  "Development/staging/production environment and release-manifest contracts are defined.",
-  "Clean Linux bootstrap and recovery qualification pass.",
-  "Wave 0 evidence manifest is accepted before Wave 1 product work begins.",
-];
-const owners = [
-  "W0-001",
-  "W0-001",
-  "W0-001",
-  "W0-002",
-  "W0-002",
-  "W0-002",
-  "W0-003",
-  "W0-005",
-  "W0-004",
-  "W0-010",
-  "W0-006",
-  "W0-007",
-  "W0-009",
-  "W0-009",
-  "W0-008",
-  "W0-010",
-  "W0-010",
-];
+/** The Wave 0 exit checklist, each item with the work packet that owns its proof. */
+const exitChecklist = JSON.parse(
+  readFileSync(new URL("./wave0-exit-checklist.json", import.meta.url), "utf8"),
+).items;
+export const checklistItems = exitChecklist.map(({ item }) => item);
+const owners = exitChecklist.map(({ owner }) => owner);
 export function checklist(candidate, execution, artifacts, results) {
   return checklistItems
     .map((item, index) => ({
@@ -118,17 +85,8 @@ export function checklist(candidate, execution, artifacts, results) {
       };
     });
 }
-export async function validateChecklist(manifest, root) {
-  const plan = await readFile(
-    path.join(root, "docs/waves/clockgrove-wave-0-project-foundation-implementation-plan.md"),
-    "utf8",
-  );
-  const literal = plan
-    .split("## 20. Exit checklist\n")[1]
-    .split("\n---")[0]
-    .match(/^- \[ \] (.+)$/gmu)
-    .map((line) => line.slice(6));
-  assert.deepEqual(literal, checklistItems, "literal section 20 checklist changed");
+export async function validateChecklist(manifest) {
+  assert(checklistItems.length > 0, "the Wave 0 exit checklist lists no items");
   assert.deepEqual(
     manifest.wave0Checklist.map((entry) => entry.item),
     checklistItems,
