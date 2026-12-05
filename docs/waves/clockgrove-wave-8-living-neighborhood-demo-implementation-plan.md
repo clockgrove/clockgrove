@@ -3,10 +3,8 @@
 **Status:** Coding-agent implementation specification  
 **Version:** 1.6  
 **Date:** October 01, 2026
-**Parent plan:** `clockgrove-cloudflare-implementation-plan.md` v3.10  
-**Product source:** `clockgrove-prd-v0.5.md` v0.5.9  
 **Visual reference:** `6897ED26-A7B5-4F5E-8D90-B6524B538626.jpeg`  
-**Wave:** 8 of 13  
+**Wave:** 8 of 10  
 **Assumptions:** Waves 0–7 are qualified; all platform subsystems exist behind production contracts  
 **Development tooling:** external tools such as `clockgrove/pendulum` may execute and verify this wave through replaceable browser-capable execution environments. No specific workstation, operating system, or tool state is a product/runtime dependency.
 
@@ -383,7 +381,7 @@ Implement gestation/birth/stages/growth/aging/death/successor semantics, parenta
 
 Exit: birth/death scenarios survive every failure path with stable identity and comprehensible history.
 
-Amended (2026-10-27): RW-0802 inherits from Wave 1 (Wave 1 §9.2; parent §7.13 scenario 7) the session, private-memory, relationship and knowledge-access policy at death (§5.1, "Death"), which Wave 1 did not build.
+Amended (2026-10-27): RW-0802 inherits from Wave 1 (Wave 1 §9.2) the session, private-memory, relationship and knowledge-access policy at death (§5.1, "Death"), which Wave 1 did not build.
 
 ### RW-0803 — Household and social routines
 

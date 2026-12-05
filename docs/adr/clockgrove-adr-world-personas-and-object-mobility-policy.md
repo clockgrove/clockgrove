@@ -2,8 +2,7 @@
 
 **Status:** Accepted  
 **Decision date:** August 16, 2026  
-**Applies to:** PRD v0.5.3, implementation plan v3.4, and Waves 0–12 where identity, attribution, containment, timelines, UI, or billing consume these contracts  
-**Supersedes:** Wave 11 cross-world portable-object and federation design  
+**Accepted baseline:** Waves 0–9 where identity, attribution, containment, timelines, UI, or billing consume these contracts  
 
 ---
 
@@ -216,7 +215,7 @@ Persona inventories and object containment are canonical world/timeline state:
 - World owners can establish defaults and add sparse restrictions.
 - The same model supports an unrendered caretaker and later embodied visitors.
 - Inventory, movement, use, and attribution remain deterministic and inspectable.
-- Removing federation and cross-world custody materially reduces Wave 11 scope and security risk.
+- Removing federation and cross-world custody materially reduces scope and security risk.
 
 ### Costs and constraints
 
@@ -230,9 +229,7 @@ Persona inventories and object containment are canonical world/timeline state:
 
 ## 11. Required document changes
 
-- **PRD v0.5:** add the world-persona model, world-local inventory, mobility terminology, inherited policy, and no-cross-world-portability decision.
 - **Wave 1:** make mobility scope, containment, inventory, and policy-resolution inputs foundational kernel contracts.
 - **Wave 2:** record attribution and `AuthorityDecision` evidence with movement commands/events.
 - **Wave 4:** expose policy-aware disabled actions and understandable denial reasons.
-- **Wave 10:** provision world personas through world membership, not authentication-provider organizations.
-- **Wave 11:** remove federation/passports/cross-world custody and implement personas, inherited mobility, room handoff, world-local inventory, concurrency, moderation, and the local axe demonstration.
+- **Out of scope:** provisioning world personas through world membership, room handoff, multiuser concurrency and moderation.
