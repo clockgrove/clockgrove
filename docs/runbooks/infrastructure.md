@@ -66,7 +66,7 @@ Each `infra/environments/<environment>.json` holds resource names, domains, `clo
 | `TURNSTILE_SECRET_KEY` | Public abuse verification consumer, once composed. |
 | `CF_ACCESS_CLIENT_SECRET` | Operations Access service-token consumer. |
 | `SENTRY_OTLP_TOKEN` | Observability exporter, once composed. |
-| `ARTIFACT_KEYRING` | Artifact encryption KEKs, consumed by private conversations only: `{"version":1,"current":"<kekId>","keys":{"<kekId>":"<base64url 32 bytes>"}}`. Rotate per [database.md](database.md#artifact-key-rotation). Without it, [conversations](../protocols/conversations.md) answer `503 conversation_unavailable`. The deploy does not push it; tracked in issue 3. |
+| `ARTIFACT_KEYRING` | Artifact encryption KEKs, consumed by private conversations only: `{"version":1,"current":"<kekId>","keys":{"<kekId>":"<base64url 32 bytes>"}}`. Rotate per [database.md](database.md#artifact-key-rotation). Without it, [conversations](../protocols/conversations.md) answer `503 conversation_unavailable`. The deploy pushes it and refuses a malformed one. |
 
 `scripts/check-env-examples.mjs` generates [`.dev.vars.example`](../../.dev.vars.example) (the four Worker secret bindings) and [`.env.example`](../../.env.example) (operator and tooling names) from `requiredSecrets` in [`infra/check-configuration.mjs`](../../infra/check-configuration.mjs) and the first clause of each row above. `pnpm check` refuses drift; `--write` regenerates them.
 
@@ -110,7 +110,7 @@ Do these in order for a new `staging` or `development` environment. The first de
 
 5. **OpenTofu state bucket.** Create an R2 bucket in the same account and an R2 API token with Object Read & Write on that bucket only. Its key ID and secret become `INFRA_STATE_ACCESS_KEY_ID` and `INFRA_STATE_SECRET_ACCESS_KEY`.
 6. **Neon.** Create an organization API key (`NEON_API_KEY`). On Neon Free, keep retention at the Free maximum and compute within 2 CU. The config sets no suspend timeout, because Free refuses one.
-7. **GitHub environment.** Create the environment with a required reviewer ([Staging sign-off](#staging-sign-off)). Add the secrets `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space), `INFRA_STATE_ACCESS_KEY_ID` and `INFRA_STATE_SECRET_ACCESS_KEY`. Add the variables `INFRA_STATE_BUCKET`, `OWNER_SETUP_READY=true` and `ACTIVATION_PREREQUISITES_READY=true`. Set the repository variable `REPOSITORY_DEPLOYMENT_ENABLED=true` last.
+7. **GitHub environment.** Create the environment with a required reviewer ([Staging sign-off](#staging-sign-off)). Add the secrets `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space), `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY` and `ARTIFACT_KEYRING`. Add the variables `INFRA_STATE_BUCKET`, `OWNER_SETUP_READY=true` and `ACTIVATION_PREREQUISITES_READY=true`. Set the repository variable `REPOSITORY_DEPLOYMENT_ENABLED=true` last.
 8. **First deploy.** Run the **Guarded release** workflow by hand with `candidate` (a main commit) and `quality_run_id` (its successful main Quality run). Approve the waiting `staging` job. The deploy ends with `pnpm infra:plan` and `pnpm test:cloud` against what it published.
 
 ### When a deploy fails
