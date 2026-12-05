@@ -15,7 +15,8 @@ import { type DatabaseFixture, truthOf, withClient } from "./world-fixture.js";
 // Privacy and authority: the directory lists only the principal's own committed, unrevoked
 // runtime:world-observe memberships in ready worlds, read as the world reader through 0032.
 // "Den" sorts before "attic" in byte order, which the directory uses whatever the collation.
-// Each space of a world is listed once: the oldest live timeline's membership (issue 671).
+// Each space of a world is listed once, per space: the membership on the oldest live timeline
+// that holds one for that space (issue 671).
 it("lists exactly the authenticated principal's observable scopes in byte order, after authentication only", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
