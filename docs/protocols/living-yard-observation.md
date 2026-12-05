@@ -32,14 +32,13 @@ non-public classes, ambiguous decimals, duplicate IDs and poses that do not matc
 `{"version":1}` (`WorldDirectoryRequest`) and names no scope. The Worker authenticates the bearer
 session first (`TrustedRuntimeRequestAuthenticator.authenticatePrincipal`), without reading the body.
 
-The world reader calls `clockgrove.observable_world_scopes`. It returns the caller's own memberships
-that are unrevoked, committed, hold `runtime:world-observe` and belong to a `ready` world. It returns
-scope columns only.
+The world reader calls `clockgrove.observable_world_scopes`: per space of a `ready` world, the
+caller's unrevoked, committed `runtime:world-observe` membership on its oldest such live timeline.
 
 `WorldDirectory` is `{ version: 1, entries }`. Each entry has the four scope IDs, `worldLabel` and
 `spaceLabel`; each label is currently its ID. Entries are in byte order of tenant, world, timeline
-and space. An empty list means nothing is observable. `decodeWorldDirectory` and
-`decodeWorldDirectoryRequest` reject unknown and missing fields.
+and space, one per space. An empty list means nothing is observable. `decodeWorldDirectory` and
+`decodeWorldDirectoryRequest` reject unknown and missing fields; the former, a `duplicate space`.
 
 | Status | Code | When |
 | --- | --- | --- |

@@ -529,8 +529,8 @@ anything else is an error code. Routes under `/v1/runtime/`:
 Bodies are `{version: 1, tenantId, worldId, timelineId, spaceId, ...}`. Refuse an answer about
 another scope, entity or entry than asked. Shapes are in
 [living-yard observation](living-yard-observation.md). Routes under `/v1/runtime/`:
-`world-directory` (body `{version: 1}` only), `world-readiness`, `world-status`, `entity`, `why`,
-`flashback`, `flashback/marks` and `view-trace`.
+`world-directory` (body `{version: 1}`; one per space), `world-readiness`, `world-status`,
+`entity`, `why`, `flashback`, `flashback/marks` and `view-trace`.
 
 ## Refusals and errors
 
