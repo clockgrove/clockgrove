@@ -40,7 +40,19 @@ const project = (name: string, groupOrder: number, maxWorkers: number, include: 
     expect: { poll: { timeout: 30_000 } },
     setupFiles: [`${import.meta.dirname}/../../scripts/test-file-limit.mjs`],
     // The first project's setup starts the run's server; the next finds it and reuses it.
-    globalSetup: [`${import.meta.dirname}/../../packages/testkit/src/postgres.mjs`],
+    // The same for the native world owner's Worker bundle (issue 723).
+    globalSetup: [
+      `${import.meta.dirname}/../../packages/testkit/src/postgres.mjs`,
+      `${import.meta.dirname}/../../packages/testkit/src/runtime.mjs`,
+    ],
+    provide: {
+      runtimeWorker: {
+        name: "world-owner",
+        main: `${import.meta.dirname}/test/world-owner/native.worker.ts`,
+        compatibilityDate: "2026-10-01",
+        compatibilityFlags: ["nodejs_compat"],
+      },
+    },
     environment: "node" as const,
     include,
     exclude: [
