@@ -2,11 +2,19 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { afterEach, describe, expect, it } from "vitest";
 import { outputsDirectory, packOutputsDirectory } from "../../cli/reference.js";
+import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
+import { advance, SECTION_EPOCH } from "../scenario/harness.js";
 import { checkScenarioGoldenLayout } from "./checks.js";
 import { ConformanceFailure } from "./failure.js";
-import { FIXTURE_SCENARIO, type FixturePackOptions, writeFixturePack } from "./fixture-pack.js";
+import {
+  FIXTURE_SCENARIO,
+  type FixturePackOptions,
+  fixtureScenario,
+  writeFixturePack,
+} from "./fixture-pack.js";
 import { checkEngineNeutrality } from "./neutrality.js";
 import { type LoadedPack, loadPack } from "./pack-source.js";
 import { ResourceLedger } from "./runtime.js";
@@ -65,6 +73,45 @@ describe("conformance negative controls", () => {
       expect(existsSync(output!)).toBe(true);
       const committed = await readFile(join(pack.directory, "goldens", `${FIXTURE_SCENARIO}.json`));
       expect(Array.from(committed)).toEqual(Array.from(pack.goldens[0]!.bytes));
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "names the first differing event, with and without the expected output on the machine",
+    async () => {
+      const pack = await packWith("first-event-pack", { golden: "mismatch" });
+      const document = join(pack.directory, "scenarios", `${FIXTURE_SCENARIO}.json`);
+      const actualDocument = await readFile(document);
+      const failure = await failureOf(() => nodeOnly(pack));
+      const blind = /first differing event: runs\[main\]\.events\[(\d+)\]: actual #\1 /u;
+      const index = Number(blind.exec(failure.message)?.[1]);
+      // The reference's own scenario (fixture-pack's "mismatch" document) runs clean and keeps its output.
+      const expected = {
+        ...fixtureScenario(),
+        steps: [advance("span", SECTION_EPOCH + 120000n, "live", 60000n)],
+      };
+      await writeFile(document, encodeResource(expected));
+      await nodeOnly(await loadPack(pack.directory));
+      await writeFile(document, actualDocument);
+      const exact = await failureOf(async () => nodeOnly(await loadPack(pack.directory)));
+      const named = new RegExp(
+        `events\\[${index}\\]: expected (no event #${index}|#${index} .*), actual #${index} `,
+      );
+      expect(exact.message).toMatch(named);
+      // Independently: the decoded event lists of both kept outputs first differ at that index.
+      const kept = [...exact.message.matchAll(/(?:expected|actual) (\/\S+\.json)/gu)];
+      const [left, right] = await Promise.all(
+        kept.map(async ([, path]) => {
+          const decoded = decodeCanonicalBytes(await readFile(path!));
+          return (decoded.ok ? (decoded.value as { runs: { events: unknown[] }[] }) : null)!
+            .runs[0]!.events;
+        }),
+      );
+      const text = (value: unknown) =>
+        JSON.stringify(value, (_key, item) => (typeof item === "bigint" ? `${item}n` : item));
+      const firstDiffering = left!.findIndex((event, at) => text(event) !== text(right![at]));
+      expect(firstDiffering === -1 ? left!.length : firstDiffering).toBe(index);
     },
     TIMEOUT,
   );

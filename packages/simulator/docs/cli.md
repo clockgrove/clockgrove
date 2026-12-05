@@ -165,7 +165,7 @@ A difference that names no single part appears unprefixed in `paths`:
 | `runs (<expected names> != <actual names>)` | The runs differ in name or order. |
 | `<reference is not a reference file>` | The file is not a reference; `fields` holds the same value. |
 | `<canonical encoding>` | The bundle SHA-256 differs although every part matches; `fields` is empty. |
-| `<reference file contents>` | Only a copied value (`bundleHash`, a run's `finalStateHash`, `parity`) or the layout differs; `fields` is empty. |
+| `<reference file contents>` | Only a copied value (`bundleHash`, a run's `finalStateHash`, `parity`, `eventBlocks`) or the layout differs; `fields` is empty. |
 
 The runtime appears only in `observations.runtime`: `node/<version>`, or `Cloudflare-Workers (workerd)`
 with `peakMemoryBytes` null and a stated `peakMemoryNullReason`. So `result` is byte-identical between
