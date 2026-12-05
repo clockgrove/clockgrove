@@ -2,1005 +2,551 @@
 
 ## First-party server readiness
 
-The first-party server is a stateless authenticated surface over the ordinary runtime
-application APIs. It authenticates by the same tokens as every other request: a bearer
-token from one of the world's trusted issuers (issue 669), described in the
-[runtime runbook](../runbooks/runtime.md#first-party-world-mcp-connection). The endpoint
-is `/mcp` on `RUNTIME_ORIGIN`; without that origin it answers 503 `mcp_unavailable`.
-The engine issues no MCP credential, runs no OAuth authorization server and shows no
-consent screen: an MCP client gets its token from the game's or the world's identity
-provider, and a consent screen, where one is wanted, lives downstream (the owner console).
-This service is distinct from outbound remote MCP installations below.
+The endpoint is `/mcp` on `RUNTIME_ORIGIN`; without that origin it answers 503 `mcp_unavailable`.
+It is stateless over the runtime application APIs and takes a bearer token from a trusted issuer
+([runtime runbook](../runbooks/runtime.md#first-party-world-mcp-connection)). The engine issues no
+MCP credential, runs no OAuth authorization server and shows no consent screen.
 
-`apps/runtime/src/world-mcp-endpoint.ts` composes fresh credential verification,
-durable principal admission and ordinary `RuntimeWorker` application dispatch.
-`world-mcp-server.ts` uses the current Agents `createMcpHandler` from
-`agents/mcp/server`, constructing a fresh MCP server for every request. No actor
-memory, conversation, credential cache, subscription or MCP session is retained.
-The current SDK stateless protocol (`2026-07-28`) returns finite JSON. A 2025-era
-client (`2025-11-25`) is served through the SDK's stateless legacy lane: each exchange
-authenticates anew, gets the same tools, grants and envelopes, returns one finite JSON
-message and no `mcp-session-id`, and server-to-client requests and the GET stream are
-refused; no legacy session is retained. The engine keeps no credential records for it.
+`apps/runtime/src/world-mcp-endpoint.ts` composes credential verification, durable principal
+admission and `RuntimeWorker` dispatch. `world-mcp-server.ts` builds a fresh server per request with
+`createMcpHandler` from `agents/mcp/server`. Nothing is retained between requests: no session,
+credential cache, subscription or actor memory.
 
-| Tool | Ordinary use case and authority |
+| Protocol | Behavior |
 | --- | --- |
-| `world_directory` | Lists the member's observable world/timeline/space scopes, using current membership and `runtime:world-observe`. |
-| `world_status`, `entity_inspect` | Existing authorized observation and entity inspection, scoped to tenant/world/timeline/space. |
-| `command_receipt` | Existing causal inspector, `runtime:world-inspect` and privacy ceiling. |
-| `run_receipt`, `run_search` | Existing [run inspector](runs.md#inspector-api), including participant-only payload access, audit and rate limits. |
-| `world_journal` | Existing journal inspection, `runtime:world-inspect` and the `operator_evidence` privacy ceiling, with audit and rate limits. |
-| `event_why` | Existing Recorded Why for an event, command or schedule; public decision evidence only. |
-| `command_submit` | Typed ordinary [world commands](runtime-world-commands.md), validator and Journal. Requires `runtime:world-command`, or the distinct clock grant for clock controls. |
-| `runtime_state` | Existing runtime inspector under `runtime:world-inspect`, including privacy redaction and RLS. |
-| `runtime_action` | Ordinary `repair-publication` and `replay-message`, requiring scoped `runtime:world-operate`, audit and operator limits. |
-| `changeset_prepare`, `changeset_apply` | Declared Wave 7 placeholders. Strict versioned scope only; always `changesets_unavailable_until_wave_7`, without mutation. |
+| `2026-07-28` (current stateless) | Finite JSON answers. |
+| `2025-11-25` | The SDK's stateless legacy lane: same tools, grants and envelopes; one finite JSON message; no `mcp-session-id`; server-to-client requests and the GET stream are refused. |
 
-Debugger links: a successful read of a single world carries a `debugger` field, a path
-into the owner-only world debugger on the origin serving this endpoint; it opens after
-signing in. It is `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}` plus `?debugger`
-(`world_status`), `?debugger=journal` (`world_journal`, `command_receipt`, `event_why`,
-adding `&event=<eventId>` for an event), `?debugger=actors&actor=<objectId>`
-(`entity_inspect`) or `?debugger=runs` (`run_search`, `run_receipt`, adding `&run=<runId>`).
-`world_directory` and refusals carry none.
+| Tool | Use and authority |
+| --- | --- |
+| `world_directory` | Lists the member's observable world/timeline/space scopes; current membership and `runtime:world-observe`. |
+| `world_status`, `entity_inspect` | Authorized observation and entity inspection, scoped to tenant/world/timeline/space. |
+| `command_receipt` | Causal inspector; `runtime:world-inspect` and privacy ceiling. |
+| `run_receipt`, `run_search` | The [run inspector](runs.md#inspector-api), with participant-only payloads, audit and rate limits. |
+| `world_journal` | Journal inspection; `runtime:world-inspect` and the `operator_evidence` ceiling, with audit and rate limits. |
+| `event_why` | Recorded Why for an event, command or schedule; public decision evidence only. |
+| `command_submit` | Typed [world commands](runtime-world-commands.md). Needs `runtime:world-command`, or the clock grant for clock controls. |
+| `runtime_state` | Runtime inspector under `runtime:world-inspect`, with privacy redaction and RLS. |
+| `runtime_action` | `repair-publication` and `replay-message`; needs scoped `runtime:world-operate`, with audit and operator limits. |
+| `changeset_prepare`, `changeset_apply` | Placeholders; always answer `changesets_unavailable_until_wave_7` without mutation. |
 
-There is no Talk tool. Conversation remains on the channel-neutral session path.
-MCP adapters issue no SQL and supply no grants. Each exchange authenticates anew;
-application dispatch verifies current identity, membership, grant and privacy rules
-again. Tenant/world/timeline identifiers are untrusted scope, never authority.
+A successful read of one world carries `debugger`, a path into the owner-only world debugger on the
+same origin. The base is `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`:
+
+| Tool | Query |
+| --- | --- |
+| `world_status` | `?debugger` |
+| `world_journal`, `command_receipt`, `event_why` | `?debugger=journal`, plus `&event=<eventId>` for an event |
+| `entity_inspect` | `?debugger=actors&actor=<objectId>` |
+| `run_search`, `run_receipt` | `?debugger=runs`, plus `&run=<runId>` |
+
+`world_directory` and refusals carry no `debugger`.
+
+There is no Talk tool; conversation stays on the session path. MCP adapters issue no SQL and supply
+no grants. Each exchange authenticates anew, and dispatch rechecks identity, membership, grants and
+privacy. Tenant/world/timeline identifiers are untrusted scope, never authority.
 
 ### Command attribution and receipts
 
-`command_submit` accepts the same strict version-1 envelope as `/v1/runtime/commands`,
-including canonical-node typed command bytes and routing/authority epochs. It returns
-the ordinary canonical receipt for a committed, kernel-refused or authorized-denied
-command. Boundary failures use fixed public error categories. A retry preserves
-accepted bytes; command identity includes the verified MCP client identity, so a
-token from another client cannot silently adopt an earlier client's receipt identity.
+`command_submit` takes the same strict version-1 envelope as `/v1/runtime/commands` and returns
+the ordinary receipt (committed, kernel-refused or denied). Boundary failures use fixed error
+categories. Command identity includes the MCP client identity, so another client's token cannot
+adopt an earlier receipt.
 
-The endpoint obtains client identity from token verification: the issuer that verified
-the token, joined as `<issuer>#<client>` by the token's OAuth client (`azp`, else
-`client_id`) when it names a printable one of at most 128 characters. Two tokens of one
-person from one client share it, as they share the principal. An internal worker method carries that
-identity to the ordinary command owner, which seals `channel: mcp:<clientIdentity>`
-and the authorized member's world persona as initiator and effective actor. Caller
-attribution, headers and MCP initialization metadata cannot select these fields.
-The presented causal root is retained. A successful command requires a world persona.
-Why projects the recorded nonsecret channel alongside the command receipt; full
-command and run receipts retain inspector authorization.
+Client identity is `<issuer>#<client>`: the verifying issuer, joined with the token's `azp` (else
+`client_id`) when that is 1 to 128 printable characters. The command owner seals
+`channel: mcp:<clientIdentity>` and the member's world persona as initiator and effective actor.
+Headers and MCP initialization metadata cannot set these. A command needs a world persona. Why shows
+the recorded channel next to the command receipt.
 
 ### Input and principal limits
 
-Published tools use strict application envelopes; application decoders remain
-authoritative. Arguments are limited to 64 KiB UTF-8 JSON and raw requests to
-128 KiB before parsing. These engineering bounds allow command metadata without
-unbounded parsing. Errors expose fixed categories, never exceptions, credentials
-or application response text.
+| Limit | Value |
+| --- | --- |
+| Tool arguments | 64 KiB UTF-8 JSON |
+| Raw request | 128 KiB (`WORLD_MCP_MAX_REQUEST_BYTES`), checked before parsing |
+| Exchanges per principal | 60 per UTC database minute |
+| Input work per principal | 240 units per minute: 1 per exchange plus 1 per started 4 KiB of body |
 
-Every authenticated protocol exchange, including initialization, listing and refused
-calls, reserves durable capacity against the canonical principal across credentials,
-worlds and connections. Policy is 60 exchanges and 240 input-work units per fixed
-UTC database minute: one initial unit plus one per started 4 KiB. Reservation precedes
-body reading, and body-work admission precedes parsing/dispatch. Invalid/oversized
-bodies charge the maximum 32 body units. Failed downstream work is not refunded;
-storage failure refuses execution. One mutable row follows each principal's lifetime.
+Every authenticated exchange counts, including initialization, listing and refused calls. The
+budget is per canonical principal, across credentials, worlds and connections
+(`clockgrove.reserve_world_mcp_request`, `db/schema/12_mcp.sql`). Reservation precedes body reading.
+An invalid or oversized body charges the maximum 32 body units. Failed work is not refunded. A
+storage failure refuses the exchange. Errors expose fixed categories, never exceptions, credentials
+or response text.
 
-These units bound local request work, not currency. The exposed command path performs
-physical/control kernel work and invokes no model or newly billable remote action.
-Operator repair/replay retains ordinary application admission and existing effect
-reservations. No Talk or arbitrary remote tool execution is exposed. A future billable
-MCP operation must reserve worst-case monetary capacity before dispatch; request units
-cannot substitute for that reservation.
+These units bound request work, not money; no exposed tool calls a model or a billable action.
 
 ## Token authentication (issue 669)
 
-`/mcp` reads `Authorization: Bearer <token>` and verifies it through the runtime's
-trusted-issuer provider (`apps/runtime/src/trusted-issuers.ts`): issuer, audience,
-expiry and signature, exactly as for `/v1/*`. The verified (issuer, subject) maps to
-an existing identity link; nothing here enrolls a member, links an identity or creates
-a grant. A missing or refused token answers 401 with
+`/mcp` reads `Authorization: Bearer <token>` and verifies issuer, audience, expiry and signature
+through `apps/runtime/src/trusted-issuers.ts`, as `/v1/*` does. The verified (issuer, subject) must
+map to an existing identity link; nothing here enrolls, links or grants. A missing or refused token
+answers 401 with
 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`.
 
-The protected-resource metadata (RFC 9728) at `/.well-known/oauth-protected-resource/mcp`
-and `/.well-known/oauth-protected-resource` names the resource (`RUNTIME_ORIGIN` + `/mcp`)
-and, as `authorization_servers`, the world's trusted OIDC issuers; an MCP client runs its
-OAuth flow against one of them. A shared-key or test issuer publishes no authorization
-server and is not listed. The engine checks no OAuth scope: past the edge it applies
-its own authorization to the mapped principal.
+Protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-protected-resource/mcp` and
+`/.well-known/oauth-protected-resource`. It names the resource (`RUNTIME_ORIGIN` + `/mcp`) and the
+world's trusted OIDC issuers as `authorization_servers`. A shared-key or test issuer is not listed.
+The engine checks no OAuth scope; it authorizes the mapped principal itself.
 
-Tokens are short-lived and never stored; there is no MCP credential record, session or
-revocation list in the engine. Ending access means the issuer stops issuing tokens, or
-the principal, membership or identity link is revoked, which refuses the next exchange.
+Tokens are never stored. To end access, the issuer stops issuing tokens, or the principal,
+membership or identity link is revoked; the next exchange is refused.
 
-A browser page is admitted only from the runtime's own origin or a configured client
-origin (`CLIENT_ORIGINS`), the MCP transport's Origin check against DNS rebinding; a
-native client sending no Origin is admitted on its token.
+A browser request is admitted only from the runtime's own origin or a `CLIENT_ORIGINS` entry. A
+native client that sends no `Origin` is admitted on its token.
 
 ### Real path and attacks
 
-`apps/runtime/test/world-mcp-public.postgres.test.ts` drives the production Worker,
-native owners and PostgreSQL through a real SDK client using test-issuer tokens. It
-proves trusted Journal attribution, Why channel, private payload redaction, foreign
-tenant/world/timeline refusal and immediate grant/link revocation.
-`apps/runtime/test/trusted-issuers.journey.test.ts` proves the token check, the
-challenge and the metadata through the Worker. The focused command, endpoint, operation, transport and admission
-PostgreSQL proofs cover their own boundaries. `tests/database/authorization.sql` retains
-the canonical RLS/privilege attack inventory, including the inaccessible principal-budget
-table; public MCP attacks exercise those existing use cases rather than a separate SQL path.
-Every proof uses the fixture world.
-Local proof does not establish a hosted deployment or hosted egress qualification.
+| Proof | Covers |
+| --- | --- |
+| `apps/runtime/test/world-mcp-public.postgres.test.ts` | Production Worker, PostgreSQL and a real SDK client: Journal attribution, Why channel, private payload redaction, foreign-scope refusal, immediate grant and link revocation. |
+| `apps/runtime/test/trusted-issuers.journey.test.ts` | Token check, challenge and metadata through the Worker. |
+| `tests/database/authorization.sql` | RLS and privilege attacks, including the principal-budget table. |
 
 ## Remote MCP installation
 
-Issue 164 provides local authenticated installation routes, a capabilities screen, isolated PostgreSQL
-credentials, canonical installation/review/binding governance and actor revision integration.
-The [local runtime composition](#local-runtime-composition) and
-[operator procedure](../runbooks/runtime.md#local-operator-lifecycle) describe the current path.
-Production remote MCP remains guarded off pending issue 3's hosted egress receipt after issue 2's
-first validation deployment. Remote execution belongs to RW-0508. Earlier delivery-part sections below
-record the foundation boundaries; the final local integration supersedes their pending local work.
+An operator installs a remote MCP server, reviews its tools and binds them to actors. The local
+path is in [local runtime composition](#local-runtime-composition) and the
+[operator procedure](../runbooks/runtime.md#local-operator-lifecycle). Hosted composition is off:
+`apps/runtime/src/mcp-composition.ts` throws until issue 3's hosted egress check passes.
 
 ## Transport and untrusted discovery
 
-`packages/application/src/mcp-network.ts` owns `SafeMcpHttpClient`. A trusted `McpNetworkPort`
-resolves addresses and connects only to the admitted addresses while verifying the original HTTPS
-hostname. There is deliberately no default global-fetch adapter: supplying DNS results alongside
-an ordinary fetch does not pin its independently resolved destination. There is no production
-loopback setting. Tests map public fixture URLs to an actual local HTTP server in a test-owned
-adapter, outside the production policy.
+`SafeMcpHttpClient` (`packages/application/src/mcp-network.ts`) connects through a trusted
+`McpNetworkPort`. The port resolves addresses and connects only to admitted ones, verifying the
+original HTTPS hostname. There is no global-fetch adapter and no production loopback setting.
 
-Only HTTPS URLs without user information, fragments or query strings are accepted. Literal and
-resolved private, loopback, link-local, metadata and special-purpose addresses fail with fixed
-refusal codes. Each hop checks DNS before and after the request. Redirects must preserve the
-origin and method (307/308); credentials never cross origins. The adapter contract pins the
-admitted addresses, so a resolver changing its answer between checks cannot change the connected
-destination. Resolver/request failures are sanitized; remote error text is never an error message.
+- Only HTTPS URLs without user info, fragment or query are accepted.
+- Private, loopback, link-local, metadata and special-purpose addresses are refused, literal or
+  resolved, with fixed codes.
+- DNS is checked before and after each hop; the connection is pinned to the admitted addresses.
+- Redirects must keep origin and method (307/308). Credentials never cross origins.
+- A URL that contains the bearer, raw or decoded, is refused before any request
+  (`credential_url_refused`).
+- Remote error text never becomes an error message.
 
-The engineering bounds are three redirects, a 15-second deadline per HTTP request and 1 MiB of
-response bytes. Discovery further bounds candidate count, page count, nesting, nodes and text.
-These are conservative installation limits, not MCP protocol requirements. Discovery allows 256 candidates,
-16 pages per listing, nesting depth 16, 16,384 nodes per value and 16,384 characters per string.
-Four listing methods and initialization bound a discovery to 66 requests (at most 16.5 minutes
-at the request deadline). A refused server
-needs an explicit implementation change and review rather than a server-supplied override.
+`MCP_HTTP_LIMITS`: 3 redirects, 15 seconds and 1 MiB per request.
 
-`packages/application/src/mcp-http.ts` owns `RemoteHttpMcpDiscovery`, a discovery-only client.
-It explicitly supports and pins the **2025-11-25** Streamable HTTP protocol. This is a compatibility
-choice, not a claim to support the latest protocol. It initializes a connection, handles JSON or
-bounded, finite SSE responses, and lists tools, resources (including templates) and prompts with
-pagination. Persistent SSE streams exceed the request deadline and fail closed. See the pinned
-[transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) and
-[lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) specifications. It retains server
-identity and advertised protocol capabilities as untrusted metadata. The server's initialization
-instructions never enter policy. This discovery class has no tools/call or resources/read
-execution method. The separate internal read-execution adapter described below does not
-change discovery authority.
+`RemoteHttpMcpDiscovery` (`packages/application/src/mcp-http.ts`) pins MCP protocol **2025-11-25**
+([transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports),
+[lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)). It
+initializes, accepts JSON or finite SSE, and lists tools, resources (with templates) and prompts
+with pagination. A persistent SSE stream hits the deadline and fails. Server identity, capabilities
+and instructions are untrusted metadata. Discovery has no
+`tools/call` or `resources/read`.
 
-Every returned candidate has `enabled: false` and `effectClass: external-write`, regardless of
-server hints. Tool schemas use a bounded subset refusing remote references and executable/regex
-keywords; unsupported schemas fail discovery without returning a partial snapshot. Hashes are
-SHA-256 over deterministic JSON with sorted object keys; tool hashes include input and optional
-output schemas. Resources and prompts hash their candidate metadata. These hashes are discovery
-evidence; the internal governance service records pins and disables drift, while actor capability
-version integration remains pending.
+| Discovery limit | Value |
+| --- | --- |
+| Candidates | 256 |
+| Pages per listing | 16 |
+| Nesting depth | 16 |
+| Nodes per value | 16,384 |
+| Characters per string | 16,384 |
 
-The existing `McpTransportPort` stays compatible. The foundation does not bypass it to expose
-remote tools to an actor; future adapters must implement that port behind installation authority.
+Four listings plus initialization cap a discovery at 66 requests. A server that exceeds a limit
+needs a code change, never a server-supplied override.
+
+Every candidate starts `enabled: false` with `effectClass: external-write`, whatever the server
+hints. Tool schemas must use a bounded subset; remote references and executable or regex keywords
+fail the whole discovery. Hashes are SHA-256 over JSON with sorted keys. Tool hashes cover input and
+output schemas.
 
 ## Credential boundary
 
-`packages/application/src/mcp-credentials.ts` owns the isolated credential provider. A credential
-is owned by the installing operator and bound to the complete tenant/world/timeline/installation
-scope. Canonical records may contain its opaque reference only. The dedicated credential keyring
-has versioned keys separate from artifact encryption. Stored token material and OAuth state use
-AES-GCM envelope encryption with scope-bound authenticated data; storage adapters see ciphertext.
+`packages/application/src/mcp-credentials.ts` owns the credential provider (`McpCredentialVault`).
+A credential belongs to the installing operator and the full tenant/world/timeline/installation
+scope. Canonical records hold only its opaque reference. Tokens and OAuth state are AES-GCM envelope
+encrypted with scope-bound authenticated data, under a keyring separate from artifact keys.
 
-OAuth supports explicitly registered **public clients**, not dynamic registration or client-secret
-authentication. Scopes are explicitly supplied by the trusted operator configuration, never selected
-from server hints. The browser authorization endpoint must share the registered issuer origin,
-and all discovered endpoints pass DNS admission before the connect URL is returned. OAuth uses
-protected-resource/authorization-server metadata, authorization
-code with S256 PKCE, issuer binding and single-use state. Static tokens are also supported. Access
-and refresh tokens stay in the provider. Refresh and revocation must durably block use before a
-remote operation whose result can be uncertain. Revocation first authenticates ownership and then
-sets an irreversible shared storage fence, observing the latest credential even if refresh changed
-it since the ownership check. New use observes the fence; compare-and-swap cannot restore an
-active credential after it. Errors never include provider response bodies, caller inputs or causes.
+- OAuth supports registered **public clients** only: no dynamic registration, no client secret.
+- Scopes come from operator configuration, never server hints.
+- The authorization endpoint must share the registered issuer's origin. Discovered endpoints pass
+  DNS admission before the connect URL is returned.
+- The flow is authorization code with S256 PKCE, issuer binding and single-use state. State expires
+  after ten minutes.
+- Static tokens are also supported.
+- Revocation sets an irreversible storage fence. A later compare-and-swap cannot reactivate it.
+- Errors never include provider bodies, caller inputs or causes.
 
-The encrypted storage port requires linearizable reads, atomic durable compare-and-swap and an
-irreversible revocation fence. An uncertain fence outcome must make future reads unavailable until
-reconciled; an adapter that simply throws and later returns the old unfenced row is invalid. The fixture HTTP journeys prove the OAuth lifecycle. The PostgreSQL secret-provider journey separately proves encrypted persistence and secret isolation; canonical attribution, actor integration and deployed durability remain unproved.
-OAuth state expires after ten minutes (an engineering limit). Secret-provider retention must preserve irreversible revocation fences; it must never delete a tombstone and permit the same reference to become active again. Keys must remain available for referenced older key
-versions until those rows have been retired or re-encrypted. Do not compose a memory store in
-production. Do not place plaintext in events, run evidence,
-logs, traces, prompts, R2 keys or Durable Object names.
+The storage port needs linearizable reads, atomic durable compare-and-swap and the irreversible
+fence. An adapter must never delete a tombstone or let a reference become active again. Keep older
+key versions until rows using them are retired or re-encrypted. Never compose a memory store in
+production. Never put plaintext in events, run evidence, logs, traces, prompts, R2 keys or Durable
+Object names.
 
 ## PostgreSQL secret provider
 
-`packages/persistence/src/postgres-mcp-secrets.ts` implements the encrypted storage port in a
-separate PostgreSQL schema. The non-login `clockgrove_mcp_secrets` role has access only to that
-provider. The ordinary runtime role has no access. Forced RLS binds each operation to the complete
-tenant, world, timeline, installation and installing-owner scope. Envelope state and revision form
-encryption authenticated data, so fencing preserves them and sets a separate irreversible bit.
-SQL guards prevent clearing that bit, changing scope, deleting tombstones or reusing a revision.
-The vault continues to own the separate versioned credential keyring; the adapter receives only
-sealed envelopes and opaque references. Nothing is appended to the Journal by this provider.
+`packages/persistence/src/postgres-mcp-secrets.ts` implements the storage port in its own schema.
+Only the non-login `clockgrove_mcp_secrets` role can reach it; the runtime role cannot. Forced RLS
+binds each operation to tenant, world, timeline, installation and installing owner. SQL guards block
+clearing a fence, changing scope, deleting tombstones and reusing a revision. The adapter sees only
+sealed envelopes and opaque references and writes nothing to the Journal.
 
-Decision: this adapter sacrifices credential availability on provider restart to preserve the
-storage port's fail-closed uncertainty guarantee. It owns a dedicated, pinned PostgreSQL session
-and an exclusive scope lock. Opening a provider fences all existing references in that scope
-before permitting operations. A competing provider fails closed while the first session owns the
-lock. A connection error makes the provider unusable; no transparent reconnect is allowed.
-After session loss, a successor must acquire the lock and fence the old references before it can
-serve reads. Thus even a revocation request that never committed cannot expose an old active
-credential through a fresh provider. Operators must reconnect credentials after provider takeover,
-including a graceful restart. This adapter is not composed into the Worker or a connection pool.
-
-The [database runbook](../runbooks/database.md#mcp-secret-provider-prerequisite) records role
-provisioning. Future installation composition must supply the privileged pinned connection,
-coordinate provider ownership, and expose reconnect through the operator flow. Do not use a
-per-request provider: opening it deliberately invalidates all older scoped credentials.
-
-## Cloudflare composition prerequisite
-
-The owner's decision is DNS preflight plus verified platform private-egress blocking, with the
-residual risk documented at the first deployed consumer. This part does not assert that ordinary
-Workers fetch satisfies the pinning port. Before composing it, verify hosted behavior and enable
-[`global_fetch_strictly_public`](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public)
-to prevent own-zone fetch shortcuts to origins. The
-[workerd network configuration](https://github.com/cloudflare/workerd/blob/main/src/workerd/server/workerd.capnp)
-describes a default public-only network, but that alone is not hosted Cloudflare evidence. If the
-verified hosted adapter leaves an actual rebinding hole, use an egress adapter that pins addresses.
-
-## Acceptance boundary
-
-The foundation is a sequential delivery part, not acceptance of issue 164 as a whole.
-In particular, address admission is not hosted installation safety; a discovery snapshot alone is
-not a canonical installation or registry version; ciphertext owner binding alone is not
-installation authorization; and credential fencing is not actor grant
-revocation. The PostgreSQL secret journey establishes secret persistence and isolation only; it does not establish the complete PostgreSQL/runtime/browser installation path. No operator installation procedure is available yet.
-The internal governance service below supplies canonical installation records and reviews; all
-remaining composition obligations must be delivered before deployment.
-
-## Remaining acceptance by delivery part
-
-The PostgreSQL provider (part 2) and internal governance (part 3) are independently
-reviewable under the Pendulum `implement-split` sequential-delivery rule. Their passing
-proofs do not complete the following installation acceptance entries. The remaining work stays in issue
-164; these are prerequisites for remote actor access, not optional follow-ups.
-
-| Issue acceptance | Required integration and real-path proof |
-| --- | --- |
-| 2: Network safety at install | Authenticated installation endpoint and production outbound adapter; readable sanitized refusals and malicious-schema, redirect, SSRF and rebinding installation journeys. Hosted egress verification precedes exposure. |
-| 3: Discovery recorded | Internal attributed snapshots are persisted in part 3. Remaining: compose admitted discovery into installations and register disabled tools in the one capability registry. |
-| 5: Pinning and drift | Internal refresh drops changed-schema and protocol-drift reviews in part 3. Remaining: connection/operator refresh composition and PostgreSQL/runtime proof for callable registry versions. |
-| 6: Bindings and grants | Scoped bindings and grants narrowing inputs, destinations, call counts, effects, budget and expiry; most-specific deny and session approval resolution through the actor runtime. |
-| 7: Immediate revocation | Canonical installation, binding and capability disable/revoke operations notify the actor capability revision hook and fence new use without cognition. Credential fencing alone is insufficient. |
-| 8: Operator authority | The separate owner-defaulted installation grant governs internal changes in part 3. Remaining: authenticated install, enable, bind and revoke routes; actors cannot install, supply credentials or grant access. The secret-provider database role supplies no operator authority. |
-| 9: Canonical isolation | Installation/review Journal records, scoped RLS and retention ship in part 3. Binding/grant events and full composed isolation proof remain. Secret envelopes remain outside the Journal. |
-| 10: Credential exclusion | Composed authenticated OAuth/static-token installation, refresh, failure and revoke journey through PostgreSQL, with canary exclusion checked in Journal, runtime evidence, logs, traces, prompts, errors, R2 keys and Durable Object names. Memory OAuth tests alone are insufficient. |
-| 11: Real-path experience | Deterministic fixture installation through PostgreSQL and actor grants/runtime, plus the operator capabilities-screen browser journey for connect, inspect, review, bind, refresh and revoke. |
-
-Internal canonical governance is available in part 3. Authenticated credential composition
-precedes registry and runtime integration; the operator screen and complete canary/browser proof finish
-the Objective. No installation endpoint or callable remote actor capability is
-exposed by this part.
-
-The remaining delivery groups are ordered within issue 164:
-
-- Part 4 adds the internal authorized discovery-to-Journal coordinator described below.
-  It is proved against actual HTTP fixtures and PostgreSQL, without exposing a deployed route.
-- Part 5 supplies internal owned static/OAuth discovery, reviewed-version registry snapshots
-  and canonical scoped binding policy, as detailed below. Production provider/reference ownership,
-  verified hosted egress, authenticated routes and actor revision wiring remain final-part work.
-- Part 6 adds the operator capabilities screen and completes the composed
-  PostgreSQL, deterministic-server, actor-runtime and browser proofs (entry 11),
-  including the full credential-canary surfaces in entry 10. The final operator
-  runbook must describe those proven operations before Objective completion.
-
-These assignments preserve the full OAuth decision and every acceptance entry;
-they do not authorize production remote access or count pending proofs as passed.
-
-## Canonical integration still required
-
-Installation and review changes are now attributed Journal events; binding and grant changes
-must follow that path. All are backed by
-PostgreSQL with tenant/world/timeline RLS and retention entries. Only the separate installation
-grant, held by world owners by default, may install, enable, bind or revoke. Actors and decision
-models cannot supply credentials, authorize operations or grant themselves access.
-
-A single installation serves multiple scoped bindings. Most-specific deny precedes narrowing
-grants, then session approval. Grants must constrain inputs, destinations, calls, effects, budget
-and expiry. Connection listings and operator refresh compare pinned protocol/schema versions;
-only affected versions disable on drift. Revocation invalidates new use through the actor
-capability revision hook immediately, without waiting for cognition.
-
-The remaining proof is PostgreSQL plus actor-runtime fixture journeys, the isolation attack
-suite and a real operator browser journey for connect, inspect, review, bind, refresh and revoke.
-Resources stay disabled until Wave 6 ingestion; provider prompts remain untrusted candidates.
-The [runtime runbook](../runbooks/runtime.md#remote-mcp-installation-readiness) records this
-readiness boundary rather than presenting future procedures as available commands.
+The provider holds one pinned session and an exclusive scope lock. Opening it fences every existing
+reference in that scope, so operators reconnect credentials after any restart. Never open one per
+request. A competing provider fails while the lock is held. A connection error makes it unusable. Role
+provisioning is in the [database runbook](../runbooks/database.md#mcp-secret-provider-prerequisite).
 
 ## Canonical installation governance
 
-Part 3 adds `PostgreSqlMcpInstallations` in
-`packages/persistence/src/postgres-mcp-installations.ts`, backed by migration 0046. It records an admitted discovery
-snapshot and its installation scope, installing operator, remote endpoint, server identity,
-protocol metadata and schema hashes. Credential-reference attachment remains part of trusted
-credential composition. This service is not an HTTP
-installation endpoint: trusted composition must first perform network admission and discovery
-through the transport port. It accepts no credential plaintext and makes no remote calls.
+`PostgreSqlMcpInstallations` (`packages/persistence/src/postgres-mcp-installations.ts`, schema in
+`db/schema/12_mcp.sql`) records an admitted discovery snapshot with scope, installing operator,
+endpoint, server identity, protocol and schema hashes. It accepts no credential and makes no remote
+call.
 
-The separate `runtime:mcp-install` grant governs installation changes; world owners hold it by
-default. An actor, a model and a principal holding only `runtime:world-operate` cannot authorize
-these changes. Authorization uses canonical membership and grants inside the database
-transaction, rather than accepting server assertions or a caller-supplied grant list.
+Only `runtime:mcp-install` may install, review, enable, bind, refresh or revoke; world owners hold it
+by default. Actors, models and `runtime:world-operate` alone cannot. Authority is checked from
+canonical membership inside the database transaction.
 
-Discovery starts with every candidate disabled and classified `external-write`. An operator
-reviews an exact tool schema hash and assigns one of `read`, `world-write`, `external-write`,
-`destructive`, `network` or `cost`. Resources and prompts remain disabled untrusted records;
-none of their text becomes policy. Refresh compares the admitted snapshot with recorded pins.
-Changed or removed tools lose enablement; unchanged tool reviews survive. Current changed tools
-are recorded in the `drifted` list until exact-pin review clears them. A protocol change
-requires renewed review of tools. Revocation is terminal for the installation.
+An operator reviews an exact tool schema hash and assigns one effect class: `read`, `world-write`,
+`external-write`, `destructive`, `network` or `cost`. Resources and prompts stay disabled. Refresh
+compares the new snapshot with the pins:
 
-Installation, refresh, review and revocation write attributed canonical Journal events in the
-same transaction as their state changes. The event payload stores deterministic `operationJson`
-text so arbitrary finite schema numbers survive the Journal's integer-only canonical payload
-encoding; the database parses that same operation into structured installation state. Scoped RLS
-protects the records, and their retention
-entries describe installation-lifetime state. Encrypted credential material remains exclusively
-in the isolated secret provider. The PostgreSQL governance journey proves this internal path,
-not authenticated OAuth composition or actor revocation.
+- unchanged tools keep their reviews;
+- changed or removed tools lose enablement and are listed in `drifted` until re-reviewed;
+- a protocol change requires review of every tool.
 
-Part 3 alone does not grant actor access. Part 5 below adds reviewed-version admission snapshots,
-scoped binding policy and owned credential-backed discovery. Deployed actor revision notification
-and authenticated network/credential composition remain final integration work.
-The capabilities screen and complete PostgreSQL/runtime/browser canary journey finish the
-Objective. Until those are delivered there is no operator installation procedure to run.
+Revocation is terminal. Each change writes an attributed Journal event in the same transaction. The
+payload stores `operationJson` text so arbitrary schema numbers survive the Journal's integer-only
+encoding.
 
 ## Authorized discovery composition
 
-Part 4 adds the internal `McpInstallationService` in
-`packages/application/src/mcp-installation-service.ts`. Its trusted composition supplies the
-PostgreSQL governance adapter, network port and authenticated principal context; it adds no
-operator route, credential input or actor invocation.
+`McpInstallationService` (`packages/application/src/mcp-installation-service.ts`) checks
+`runtime:mcp-install` before any DNS or HTTP, then runs discovery through `SafeMcpHttpClient`. The
+caller supplies an installation ID and endpoint, never a snapshot. Authority is checked again in the
+Journal transaction, so a grant revoked during discovery cannot commit. No transaction spans a
+remote request.
 
-Install checks canonical `runtime:mcp-install` authority before DNS or HTTP, then uses
-`RemoteHttpMcpDiscovery` through `SafeMcpHttpClient` to obtain the snapshot. The caller supplies
-only an installation identifier and endpoint, never a discovery snapshot. The governance adapter
-checks authority again in the Journal transaction, so authority revoked during discovery cannot
-commit an installation. Remote claims do not authorize any operation.
-
-Refresh reads the endpoint and space from canonical storage, refuses inactive installations,
-and performs the same admitted discovery before committing drift. If discovery fails or the refresh commit is rejected, refresh
-commits a whole-installation disable that clears reviews before returning the refusal. This
-safety invalidation uses its own command ID so retrying an earlier successful refresh cannot
-collide with that refresh receipt and prevent disabling. This includes a valid changed-schema
-listing whose command ID replays an earlier successful refresh: rejected changed bytes must
-not leave the previous enabled reviews active. If that
-commit is uncertain, it returns `installation_change_failed`, never success; trusted callers must
-treat the installation as unavailable until canonical state is reconciled. A disabled installation
-is not refreshed or reactivated by this service; reconnect requires a new installation. Successful
-complete discovery still preserves unchanged tool reviews. Exact-pin review, disable and
-revoke use the existing Journal operations. A caller cannot use the coordinator's change surface
-to submit an install/refresh snapshot, even by bypassing TypeScript. Fixed refusal codes hide
-storage/transport exception text; network policy refusals remain readable codes. No transaction
-is held across remote requests.
-
-The PostgreSQL/HTTP journey proves this internal composition, including unauthorized requests
-without outbound work, refused server attempts without persisted installations, per-tool drift,
-and terminal installation revocation. It does not establish hosted egress, credential
-composition, registry callability, runtime invalidation or the operator browser experience.
-Those remain mandatory before production exposure and Objective completion.
+Refresh reads endpoint and space from canonical storage and refuses inactive installations. If
+discovery fails or the commit is rejected, refresh disables the whole installation and clears its
+reviews, under its own command ID. If that disable is uncertain, it returns
+`installation_change_failed`; treat the installation as unavailable. A disabled installation is
+never reactivated: reconnect means a new installation. Network policy refusals stay readable codes;
+other failures are fixed codes.
 
 ## Scoped binding policy and registry admission
 
-Part 5 adds `McpBinding`, `PostgreSqlMcpBindings` and migration 0050. An operator holding
-`runtime:mcp-install` changes policy through an attributed `McpBindingChanged` Journal event in
-the same transaction as its row. The database rechecks canonical membership, refuses actor
-identities, rejects direct writes, and serializes policy changes with installation review/refresh/
-revocation. Binding changes increment the installation revision. Rows and reads remain isolated
-to their full tenant/world/timeline and installation; each new table has a retention entry.
+`McpBinding` and `PostgreSqlMcpBindings` store binding policy. A change needs `runtime:mcp-install`
+and writes a `McpBindingChanged` Journal event with its row. The database rechecks membership,
+refuses actor identities and direct writes, and increments the installation revision.
 
 A binding names an exact tool/protocol/schema pin, one tenant/world/timeline/actor/session scope,
-and an enabled allow or deny. Broad scope IDs must match the canonical installation scope;
-session IDs must name a live session there. Actor IDs are exact opaque identities, since the
-base has no independent actor table. Binding policy supports top-level input-field allowlists,
-exact destination allowlists, call limits, allowed effect classes, microdollar budgets and UTC
-expiry. Empty field/destination lists allow none. A zero-call grant grants no use. Counts and
-budgets are operator-provided nonnegative safe integers, not provider hints. Policy sizes reuse
-the existing bounded installation limits, with explicit engineering decisions in migration 0050.
+and an enabled allow or deny. Policy fields:
 
-`resolveMcpCapabilityRegistry` builds a snapshot in the existing `CapabilityRegistry`, preserving
-its internal definitions and default grants. Remote names include installation ID, tool ID,
-protocol version and schema hash. Server descriptions never become registry instructions. Tools
-remain ungranted unless the installation is active, an exact current review enables the pin,
-the tool is not drifted, and matching scoped policy allows it. Resources and prompts never
-become registry definitions. Unsupported schema vocabulary fails closed rather than dropping a
-constraint. The supported typed subset handles properties, required fields, additional-property
-refusal, arrays, scalar types, enums/constants and numeric/string/array bounds.
+| Field | Meaning |
+| --- | --- |
+| Input fields | Top-level argument allowlist; empty allows none. |
+| Destinations | Exact allowlist; empty allows none. |
+| Calls | Limit; zero grants no use. |
+| Effect classes | Allowed classes. |
+| Budget | Microdollars. |
+| Expiry | UTC; rechecked at authorization. |
+| `idempotency` | `none` (default), `application` or `provider`; see [governed writes](#governed-writes-and-human-controls-issue-166-final-integration). |
 
-Any enabled matching deny blocks admission, including an ancestor deny and a deny for an older
-pin. Denies remain until explicitly disabled; grant expiry does not silently expire a deny.
-Otherwise the most-specific matching allow wins, with intersected constraints when multiple
-allows share that specificity. A trusted session approval can only narrow these grants.
-Destination and cost bounds require trusted execution metadata; missing values refuse use.
-Expiry is checked again when authorizing, not only at snapshot construction. Call/spend values
-are trusted inputs to admission, not durable reservations or a remote executor.
+`resolveMcpCapabilityRegistry` adds remote tools to the existing `CapabilityRegistry`. A remote name
+includes installation ID, tool ID, protocol version and schema hash. A tool is granted only if the
+installation is active, a current review enables the exact pin, the tool is not drifted, and a
+matching binding allows it. Server descriptions never become instructions. Unsupported schema
+keywords fail closed.
 
-Canonical state must be loaded before new use and invalidated through the actor revision hook.
-This part proves rebuilt admission from PostgreSQL (including drift of one of two HTTP-discovered
-tools); it does not wire that loader or hook into deployed actors. A retained admission snapshot
-cannot establish immediate revocation by itself. Runtime wiring, atomic execution reservations,
-approval persistence and the complete actor/browser proof remain final-part work.
+Resolution order:
+
+1. Any enabled matching deny blocks, including an ancestor deny or one on an older pin. Denies never
+   expire.
+2. Otherwise the most specific allow wins; equally specific allows intersect.
+3. A trusted session approval can only narrow.
+
+Missing destination or cost metadata refuses use.
 
 ## Owned credential-backed discovery
 
-`McpCredentialInstallation` owns one new installation attempt and one isolated credential
-provider. It checks canonical installation authority before opening that provider, fixes the
-operator and complete scope before asynchronous work, and retains only an opaque reference.
-The provider stays open across OAuth begin/callback, token refresh and discovery. The
-`McpInstallationService` optional trusted authorization callback passes the bearer directly to
-discovery inside `McpCredentialVault.use`, preserving raw and decoded credential-echo refusal.
-No bearer is sent to OAuth metadata endpoints. A static token uses the same discovery path.
+`McpCredentialInstallation` owns one installation attempt and one credential provider. It checks
+installation authority before opening the provider and fixes operator and scope first. The provider
+stays open across OAuth begin/callback, refresh and discovery. The bearer reaches discovery only
+inside `McpCredentialVault.use`. OAuth metadata endpoints never receive it. Raw and decoded
+credential echoes are refused.
 
-Installation is committed only after credential connection and safe discovery. Failed or
-uncertain install closes the provider. OAuth refresh failure disables the installation through
-the Journal and closes the provider; discovery refresh failure does likewise. Revocation commits
-canonical revocation before contacting the remote OAuth revocation endpoint, so an uncertain
-remote response cannot restore canonical enablement. Authorized cleanup also accepts an externally
-disabled or already revoked installation, preserving owner/endpoint/space checks and skipping
-a redundant canonical revoke. A failed cleanup preflight still closes the owned provider without
-making an unauthorized remote request. Credential failures contain no remote text.
-Credential-backed discovery preserves only enumerated network-policy refusal codes, reconstructed
-as fixed errors without the original message or cause, so an operator can distinguish a private
-target, unsafe redirect or DNS change. Unknown refusal codes and credential/provider failures
-remain the generic credential-unavailable error. Explicit close terminates the provider; the PostgreSQL adapter's existing takeover fence
-requires reconnect rather than silently reopening an old reference.
-
-The handle is internal and session-owned. It is not a durable directory of installation-to-secret
-references or an authenticated HTTP route. Production must supply a dedicated provider owner,
-durable reference linkage, callback routing and cleanup/reconnect procedures before activation.
-The real PostgreSQL/HTTP journey proves static/OAuth connection, refresh, failure, echo refusal
-and revoke at this boundary. Whole-runtime canary exclusion (logs, traces, prompts, evidence,
-R2 keys and Durable Object names) and the operator browser journey remain pending.
-
-Hosted egress is still uncomposed. Cloudflare's [strict public fetch documentation](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public)
-and [request routing documentation](https://developers.cloudflare.com/workers/runtime-apis/request/)
-were checked on 2026-11-10: public routing is a platform boundary, while DNS preflight alone
-cannot pin an independently resolved connection. No global-fetch adapter or production network
-switch is introduced here. The final consumer must verify and prove the owner-decided hosted
-private-egress protection and document residual rebinding behavior before exposing endpoints.
-
-## Hosted evidence ownership
-
-Owner amendment (2026-11-10, issue 164): the hosted private-egress verification belongs to
-issue 3 and runs on the validation deployment after issue 2's first successful deployment. Local operator,
-credential and actor integration does not wait for that receipt. Production remote MCP
-composition remains disabled until that candidate-bound hosted receipt exists; local fixture
-results do not substitute for it. The required checks include private/metadata destinations,
-redirect admission and DNS rebinding with the platform's public-egress boundary. Any residual
-hole still requires pinned egress under the original decision.
-
-Bearer-bearing endpoint or redirect URLs are refused, including decoded URL matches, before
-outbound requests. This keeps credentials out of URL-derived evidence as well as response data;
-operators receive the fixed `credential_url_refused` code.
+- Installation commits only after credential connection and safe discovery.
+- A failed install, or a failed OAuth or discovery refresh, disables the installation and closes the
+  provider.
+- Revocation commits canonically before calling the remote OAuth revocation endpoint.
+- Cleanup accepts an installation already disabled or revoked.
+- Known network-policy refusal codes (private target, unsafe redirect, DNS change) pass through.
+  Other failures become a generic credential-unavailable error with no remote text.
 
 ## Local runtime composition
 
-`McpRuntimeOperator` retains isolated provider ownership across authenticated operator requests,
-including OAuth begin/callback, refresh and revoke. It performs canonical installation-authority
-checks before outbound work and Journal commits. Anonymous discovery uses the same safe HTTP
-policy. Static/OAuth bearer values are supplied only inside the vault callback. The browser sees
-sanitized fixed refusal codes, discovery data and canonical policy state, never a credential
-reference or provider exception text. Listing returns tool/resource/prompt candidates; review
-and binding changes use exact pins and the attributed Journal path.
+`McpRuntimeOperator` keeps provider ownership across authenticated operator requests: OAuth
+begin/callback, refresh and revoke. It checks installation authority before outbound work and
+Journal commits. The browser sees fixed refusal codes, discovery data and policy state, never a
+credential reference.
 
 `pnpm dev:world` composes it in `apps/runtime/local/world-entry.ts` with a per-run keyring, the
-`clockgrove_mcp_secrets` connection and a network port that answers only its in-process
-deterministic server (`apps/runtime/local/mcp-fixture.ts`, a reserved `.test` origin); that port is
-local test composition, not a production loopback setting. The same entry composes governed research over that operator (`researchConfiguration`), so a local world's actors call bound tools through the external-effects queue and its approvals ([local world scenarios](../runbooks/runtime.md#local-world-scenarios)).
+`clockgrove_mcp_secrets` connection and a network port that answers only the in-process fixture
+server (`apps/runtime/local/mcp-fixture.ts`, a reserved `.test` origin). The same entry composes
+governed research (`researchConfiguration`), so local actors call bound tools through the
+external-effects queue ([local world scenarios](../runbooks/runtime.md#local-world-scenarios)).
 
-`composeMcpOperator` requires a separate direct secret database connection, a dedicated versioned
-keyring and trusted network/OAuth configuration. Local Workers forward authenticated operator
-requests over the internal `MCP_OPERATOR_DO` binding to `McpOperatorDO`. This Durable Object owns
-the retained sockets, so OAuth callbacks and refreshes may use them from later requests. One
-local owner preserves the configured installation capacity across all scoped installations;
-its fixed non-secret name contains no credential, endpoint or installation data. It writes no
-Durable Object storage; PostgreSQL remains canonical. The runtime retains its owner across requests;
-provider close disables credential installations. Lost owners cannot be transparently recreated
-from a pooled connection: refresh fails closed and reconnect uses a new installation identifier.
-These are local composition boundaries, not permission to expose a production network adapter.
-`RuntimeComposition.mcpConfiguration` wires local owner lifetime and actor revision notification;
-non-local composition is guarded off pending the hosted receipt owned by issue 3.
+`composeMcpOperator` needs a direct secret database connection, a dedicated keyring and network/OAuth
+configuration. Workers forward operator requests over `MCP_OPERATOR_DO` to `McpOperatorDO`, one
+Durable Object that holds the sockets so callbacks and refreshes work across requests. Its name holds
+no credential, endpoint or installation data, and it writes no Durable Object storage. Closing the
+provider disables credential installations; a lost owner is never recreated from a pool.
+`RuntimeComposition.mcpConfiguration` wires owner lifetime and actor revision notification.
 
-`actor_mcp_admission` reads the canonical live participant and membership before returning a scoped
-registry snapshot without endpoint, owner or secret metadata. Installation and binding scope is
-tenant/world/timeline, so admission and revision notifications span spaces within that scope;
-the participant still needs live membership in the session's own space. Actor owners reload before claim,
-model context and proposal and reconcile the revision hook. Revocation therefore stops new
-admission without cognition, including after a missed notification. RW-0508 now connects local
-read execution and canonical call/spend reservations through the governed research composition below. The
-[runtime runbook](../runbooks/runtime.md#local-operator-lifecycle) describes install, review, bind,
-refresh, reconnect and revoke.
+`actor_mcp_admission` reads the live participant and membership and returns a scoped registry
+snapshot without endpoint, owner or secret data. Admission spans spaces in the tenant/world/timeline
+scope; the participant still needs membership in the session's space. Actor owners reload admission
+before claim, model context and proposal, so revocation stops new use even after a missed
+notification.
 
 ## Effect ledger foundation (issue 165, part 1)
 
-Migration `0056_effect_ledger.sql` introduces canonical `effect_intents` and `effect_attempts`.
-This is the first delivery part of read-only research, not a callable MCP execution path.
-The ordinary runtime can read ledger metadata only with current scoped MCP installation
-authority and an operator-evidence privacy ceiling. It cannot insert, update or delete ledger
-rows. A later part must supply the governed reservation and execution port before any
-actor can use these records. Installation and binding authority alone never authorizes a call.
+`effect_intents` and `effect_attempts` (`db/schema/11_effects.sql`) record every remote call. The
+runtime role may read ledger metadata only with scoped MCP installation authority and the
+`operator_evidence` ceiling; it cannot write. Installation and binding authority alone never
+authorizes a call.
 
-Intent identity and the scoped idempotency key survive for world lifetime. Each intent permits
-one attempt: an interrupted read cannot be resent automatically under that identity. Attempts
-retain an explicit terminal disposition, including uncertainty; an uncertain remote outcome is never
-guessed into success or failure. A terminal attempt may precede settlement of its started
-intent; recovery must read that attempt and settle the matching intent without another call.
-A successful attempt requires a recorded encrypted result. Unknown cost remains distinct from a
-known zero. Arguments and results belong in encrypted artifacts, rather than plaintext ledger
-payloads. The
-[database runbook](../runbooks/database.md#preview-effect-policy) describes the unchanged
-`external-effects` dispatch gate: non-live timelines cannot enqueue external calls.
-
-Remaining delivery parts supply atomic grant and budget reservation, Queue execution and
-dead-letter handling, immediate global/world/installation kill switches, durable
-`tool_waiting`/`tool_completed` recovery, the bounded model loop, safe MCP execution and result
-sanitization, citations and the scripted browser journey. Historical replay must consume the
-recorded result without contacting a server. Preview work must remain blocked or simulated.
-None of those execution guarantees is established by the schema foundation alone.
+- Intent identity and its idempotency key last for the world's lifetime.
+- Each intent allows one attempt. An interrupted call is never resent under that identity.
+- Attempts end in an explicit disposition, including uncertain; uncertainty is never guessed.
+- Success requires an encrypted result. Arguments and results live in encrypted artifacts.
+- Unknown cost stays distinct from zero.
+- Non-live timelines cannot enqueue external calls
+  ([preview effect policy](../runbooks/database.md#preview-effect-policy)).
 
 ### Internal attempt persistence (delivery part 2)
 
-`PostgreSqlEffects` in `packages/persistence/src/postgres-effects.ts` provides the internal
-attempt lifecycle on an existing intent. Its client must already possess trusted ledger-write
-authority. These lifecycle methods operate on existing intents; the part 3 `reserve` method
-described below creates already-admitted intents atomically with their outbox rows. The adapter
-is not composed into the actor runtime, does not enforce turn budgets and grants no SQL
-permissions. The ordinary runtime role still cannot write the ledger.
-Future Queue composition must complete installation, binding, member-grant, argument, network
-and budget admission before invoking this adapter.
+`PostgreSqlEffects` (`packages/persistence/src/postgres-effects.ts`) runs the attempt lifecycle. Its
+client needs ledger-write authority. Claiming locks the full effect identity. Only the transaction
+that moves an intent from pending to started gets the attempt; duplicates read state. A started
+attempt stays started until an outcome is written. Completion records the attempt and settles the
+intent together. Recovery settles a started intent from its terminal attempt. Accounting counts
+known cost and unknown-cost attempts separately.
 
-Claiming locks the complete tenant/world/timeline/effect identity. Only the transaction that
-moves a pending intent to started may begin its one attempt. Duplicate deliveries read the
-existing state and receive no execution claim. A started attempt remains in flight until an
-explicit outcome is recorded; elapsed time alone does not turn it into failure or permit retry.
-Completion records the attempt and settles the intent in one transaction. Recovery can also
-settle a started intent from its previously recorded terminal attempt, preserving its exact
-outcome and timestamp. An uncertain outcome stays terminal. An operator's retry of an uncertain
-effect opens a new session in the voice of the session the effect came from, which opened in the
-voice its actor declares (`clockgrove.conversation-mode`, issue 354); an effect whose run has no
-session for its actor (its run is optional) is retried in the `cognitive` voice, as before. Scoped reads return encrypted
-result references for future replay consumers; they never contact a server. Accounting keeps
-known cost and the number of terminal attempts with unknown cost separate.
-
-These PostgreSQL guarantees do not yet establish Queue delivery, actor recovery, admission,
-remote execution, result screening or browser research acceptance. Those remain later parts.
+An operator retry of an uncertain effect opens a new session in the voice of the effect's session
+(`clockgrove.conversation-mode`). An effect with no session for its actor retries in the `cognitive`
+voice.
 
 ### Internal read-execution transport (delivery part 2)
 
-Issue 165's second delivery part adds an internal HTTP execution boundary in
-`packages/application/src/mcp-execution.ts`. It is a prerequisite for governed Queue
-execution, not an actor-callable capability or a deployed service. Trusted composition
-must resolve the enabled installation, exact binding and member grant, validate the pinned
-schema and normalized arguments, apply policy, reserve budgets and create the intent before
-using it. Server read-only hints do not supply authority. The existing `McpTransportPort`
-and discovery API stay compatible.
+`RemoteHttpMcpReadAdapter` (`packages/application/src/mcp-execution.ts`) initializes, acknowledges
+and sends one `tools/call`, with no retry. It refuses every redirect on `tools/call` and records
+uncertainty. It gets the credential through the vault callback; callers pass only the opaque
+reference. It returns `McpReadEvidence` with `trust: untrusted_evidence`, a success or tool-error
+status, text and unknown cost. `McpReadFailure` codes are `not_sent`, `uncertain` and
+`result_refused`; none means a resend is safe.
 
-The adapter reuses `SafeMcpHttpClient` and the pinned 2025-11-25 initialization lifecycle.
-It initializes a connection, acknowledges initialization and issues one `tools/call` request,
-without retries. Execution refuses every tools/call redirect, including same-origin 307/308,
-and records uncertainty without sending to the redirect target. Discovery retains its existing
-safe-redirect policy. The credential is obtained inside the adapter through the vault callback;
-callers provide only the scoped opaque credential reference. The network policy still
-requires HTTPS, admitted public addresses, pinned connections, safe redirects, bounded
-responses and DNS checks. Test-owned public-name mappings to a loopback HTTP fixture
-prove adapter behavior, not hosted egress safety.
+| Limit (`MCP_READ_LIMITS`) | Value |
+| --- | --- |
+| Normalized arguments | 64 KiB |
+| Output text | 64 KiB (configurable lower) |
+| Text blocks | 32 |
+| Nesting depth | 16 |
+| JSON nodes | 16,384 |
 
-`RemoteHttpMcpReadAdapter` accepts an explicitly admitted read request and returns
-`McpReadEvidence` with `trust: untrusted_evidence`, a success or tool-error status,
-text content and unknown cost. Fixed `McpReadFailure` codes distinguish `not_sent`,
-`uncertain` and `result_refused`; none means that an interrupted call is safe to resend.
-
-Engineering limits are 64 KiB of normalized argument JSON, 64 KiB of output text
-(configurable downward), 32 text blocks, nesting depth 16 and 16,384 JSON nodes. These
-are conservative memory/context bounds, not MCP protocol requirements or turn budgets.
-The existing HTTP layer independently allows at most 1 MiB and 15 seconds per request.
-
-Only bounded text evidence may cross the result boundary. Results remain explicitly
-untrusted evidence, never facts or capability proposals. Embedded instructions have no
-policy, catalog or grant dispatch path. Control and bidirectional override characters are
-replaced and the resulting text is size-checked again; metadata and annotations are discarded. Unsupported content and
-malformed/oversized results are refused before model inclusion; server error text and
-credential echoes are never exposed as diagnostics. Echo screening uses the normalized
-Authorization header token actually transmitted, including when the stored credential is padded. Tool cost remains unknown rather than inferred as zero.
-The owner-deferred shadow judge is not added here.
-
-The transport alone supplies neither tenant/grant admission nor a crash-safe call.
-The final local composition below adds ledger admission, Queue/DLQ, kill switches,
-durable waits, model steps, replay, citations and browser research. It claims the durable
-attempt before invocation and records explicit uncertainty after interrupted transport,
-with no automatic resend.
+Only bounded text crosses the boundary: control and bidirectional override characters are replaced,
+and metadata and annotations are dropped. Unsupported, malformed or oversized
+results are refused before the model sees them. Echo screening uses the exact Authorization token
+sent. Results are untrusted evidence and never reach policy, catalog or grants.
 
 ### Internal intent and outbox persistence (delivery part 3)
 
-`PostgreSqlEffects` can atomically persist already-admitted effect metadata and its
-`external-effects` outbox row. This remains an internal privileged storage boundary;
-ordinary runtime SQL permissions are unchanged. It does not resolve grants, enforce turn
-budgets, expose a capability or invoke the MCP transport. Trusted admission must still
-perform the preceding execution-order checks before using it.
+`PostgreSqlEffects.reserve` writes an admitted intent and its `external-effects` outbox row
+atomically. An executable intent needs a conversation event in the exact scope; the dispatch
+partition comes from that event. The outbox allows one dispatch per event, so each call has its own
+event. Blocked, simulated and refused intents record a reason and no outbox row.
 
-An executable intent requires an existing conversation event in the exact tenant, world,
-timeline and space. The adapter derives the dispatch partition from that event, and writes
-only the effect identifier into the conversation-class payload. The existing outbox permits
-one external-effects dispatch per event, so each admitted call needs its own canonical event.
-Intent and dispatch either both commit or neither does. The preview dispatch gate remains
-unchanged. Blocked, simulated and refused intents record their reason without an outbox row.
-
-An identical retry returns the recorded effect, including a completed attempt. A changed
-argument hash, identity, attribution, reservation or dispatch reference fails closed, preserving
-the first record. An existing intent with a missing or inconsistent dispatch is not repaired:
-that could enqueue historical work again. Callers must reconcile such inconsistencies rather
-than retry execution. Argument content remains in encrypted scoped artifacts; credential
-values and remote error bodies have no place in the reservation metadata or queue payload.
-
-This persistence API does not establish atomic policy/budget admission or Queue execution.
-The real consumer, kill switches, durable actor waits, tool loop and integrated research
-experience remain subsequent delivery parts of issue 165.
+An identical retry returns the recorded effect. A changed argument hash, identity, attribution,
+reservation or dispatch fails closed. A missing or inconsistent dispatch is never repaired, since
+that could enqueue old work again.
 
 ### Internal Queue execution boundary (delivery part 4)
 
-`apps/runtime/src/external-effects.ts` supplies an internal `external-effects`
-consumer using `TypedQueueConsumer`. It accepts an identity-only queue payload,
-then verifies the dispatch against canonical PostgreSQL event and intent metadata.
-Tenant, world, timeline, source event, correlation, space, partition and conversation
-privacy must agree. A transport attempt hint is not an execution fence. Queue
-payloads never supply endpoint, arguments, grant, policy or credential authority.
-The admitted request is cloned and its argument hash checked again before adapter use.
-Argument identity is the lowercase SHA-256 of UTF-8 JSON with recursively sorted
-object keys and preserved array order; finite decimal values remain valid.
-Non-JSON values are refused rather than silently changed by serialization.
+`apps/runtime/src/external-effects.ts` consumes `external-effects` with `TypedQueueConsumer`. The
+payload carries identity only; the consumer checks it against canonical event and intent metadata.
+Scope, source event, correlation, partition and privacy must agree. The argument hash is
+rechecked: lowercase SHA-256 of UTF-8 JSON with recursively sorted keys. Non-JSON values are refused.
 
-Trusted composition must supply fresh admission and request loading, the read
-adapter, and encrypted result-artifact persistence. These are required internal
-ports, not optional bypasses. This boundary does not implement canonical grant or
-budget admission itself. The final local composition connects these ports to canonical
-admission and the existing Queue factory. Hosted composition remains disabled.
-
-The consumer claims the ledger attempt before calling its adapter. Only the winner
-may execute. Terminal duplicates reconcile and return without another adapter call;
-a duplicate of a started attempt fails visibly rather than acknowledging unfinished
-work or resending. Successful evidence must be saved as an encrypted scoped artifact
-before the attempt can succeed. Tool failures and interrupted execution record fixed
-outcome codes, never exception text. Unknown cost remains null and is counted by the
-ledger's accounting query. A storage failure is retried as recovery, never as a second
-remote call under the same identity.
-
-The retained PostgreSQL proof exercises the typed consumer with a deterministic fake
-adapter. It does not establish hosted Queue delivery, DLQ routing or an actor turn.
-Parts 5–6 add canonical admission and kill switches, local publication/Queue/DLQ composition,
-turn waits, the model loop, citations and native/browser proofs. External-effect dead-letter
-and exhausted-publication diagnostics now settle unsent effects visibly and resume waiting
-turns; the provider Queue retry policy is unchanged.
-
+The consumer claims the attempt before calling the adapter; only the winner executes. A terminal
+duplicate reconciles without a call. A duplicate of a started attempt fails visibly. Results are
+saved as encrypted artifacts before success is recorded. Failures record fixed codes. A storage
+failure retries recovery, never the remote call. Dead-letter and exhausted-publication diagnostics
+settle unsent effects and resume waiting turns.
 
 ### Internal canonical read admission (delivery part 5)
 
-`PostgreSqlMcpReadAdmission` supplies a privileged persistence boundary before the
-internal Queue consumer. It is not an actor-callable tool and adds no runtime SQL
-privilege. Admission reloads the canonical installation and exact reviewed read pin,
-resolves matching binding policy through the capability registry, and normalizes the
-arguments through that pin's schema. A member turn additionally needs the exact
-version-specific MCP capability name in its current world membership grants. The
-binding alone cannot supply that member grant. Proactive admission uses the canonical
-installation owner's current installation authority. No model or tool result can
-select authority, change policy or alter the catalog.
+`PostgreSqlMcpReadAdmission` (`packages/persistence/src/postgres-mcp-read-admission.ts`) reloads the
+installation and exact reviewed read pin, resolves bindings through the capability registry, and
+normalizes arguments through the pin's schema. A member turn also needs the exact versioned MCP
+capability in its current membership grants; a binding cannot supply it. A proactive turn uses the
+installing owner's current authority.
 
-Capacity belongs to the canonical turn, across retries and run segments. A serialized
-transaction records call, time, output and conservative cost reservations together
-with the intent and its conversation outbox. Identical retries consume no additional
-capacity; conflicting identities fail closed. A separate immutable retry-refusal receipt
-records the presented identity hash and `arguments_changed` or `retry_conflict`,
-without storing the presented arguments. The refusal commits before the caller receives
-the fixed error; it neither replaces the original effect nor adds dispatch or capacity.
-Identical conflicting retries reuse that receipt. Reservations are retained, including
-when actual cost is unknown. Actual cost still comes from the attempt ledger and
-remains NULL when unknown; reserved money is not a price observation. The owner's
-defaults are three tool calls, four model steps and a separately configured 250000
-microusd tool-turn envelope (2026-11-09). The internal reservation uses the full transport maxima: 45 seconds for initialize,
-notification and call (three 15-second HTTP deadlines) and 64 KiB of result text per
-call. The default turn therefore reserves at most 135 seconds and 192 KiB. Smaller
-remaining capacity refuses a new call rather than weakening the adapter limit.
-The final research loop reserves model steps before cognition and includes their capacity
-in the same envelope, pinned to the turn across recovery.
+Capacity belongs to the turn across retries and run segments. One transaction records the call,
+time, output and cost reservations with the intent and outbox. Identical retries reserve nothing
+more. A conflicting retry writes an immutable refusal receipt (`arguments_changed` or
+`retry_conflict`) without the presented arguments. Reservations are kept even when actual cost is
+unknown. Reserved money is not a price observation.
 
-Global, world and installation kill switches are checked during reservation and
-fresh pre-execution admission. The latter reloads persisted identity and current
-canonical grants, pins and bindings. A committed revocation or disabled switch
-refuses the next admission without actor cognition. It does not pretend to cancel
-an already-sent call: the one-attempt ledger must retain its result or explicit
-uncertainty. Switch administration requires a privileged operator connection;
-there is no actor capability or HTTP switch endpoint.
+`MCP_READ_TURN_DEFAULTS` (`packages/persistence/src/postgres-mcp-admission.ts`):
 
-The admission class alone does not activate a Queue handler. The trusted final composition
-applies network admission before reservation, loads and verifies encrypted arguments,
-enforces time/output bounds, resolves credentials only through the retained installation
-provider inside the adapter, and saves encrypted results.
-Canonical installation rows do not yet contain a credential-reference directory;
-this admission API never accepts a credential supplied by a queue message or model.
-It does not establish authenticated remote execution by itself. The final delivery part
-below connects local Queue publication/DLQ, durable actor waits and bounded model loop,
-run evidence/citations, malicious fixtures and the scripted browser research proof. Hosted remote activation retains issue 3's egress gate.
+| Bound | Default |
+| --- | --- |
+| Tool calls | 3 |
+| Model steps | 4 |
+| Cost | 250,000 microusd |
+| Time | 135 s (45 s a call: three 15-second requests) |
+| Output | 192 KiB (64 KiB a call) |
+
+Less remaining capacity refuses a new call. Global, world and installation kill switches are checked
+at reservation and again before execution. A revocation or switch refuses the next admission; it
+never cancels a call already sent. Switches need a privileged operator connection; there is no actor
+capability or HTTP endpoint for them.
 
 ## Local governed research (issue 165, final integration)
 
-`apps/runtime/src/research.ts` composes the merged admission, effect ledger, encrypted artifact
-store and typed Queue consumer. This local path supersedes the pending local-integration notes
-in delivery parts 1–5 above. Hosted MCP stays disabled pending issue 3's accepted egress receipt;
-local fixture routing is not evidence of hosted SSRF or DNS-pinning safety.
+`apps/runtime/src/research.ts` composes admission, the effect ledger, encrypted artifacts and the
+queue consumer. Order for each call:
 
-Every call resolves the current installation, reviewed pin, binding and member grant (or the
-canonical installing owner for an admitted proactive turn). Normalized arguments and network
-preflight precede durable capacity reservation. The canonical effect has a stable call/idempotency
-identity, argument hash and encrypted argument artifact. Its conversation event/outbox publishes
-only an effect reference on `external-effects`, using the ordinary publication/retry/DLQ path.
-Fresh pre-execution admission checks revocation and global/world/installation fences again.
-The adapter resolves credentials through the retained installation owner; no queue field supplies
-a credential, endpoint, grant or execution authority.
+1. Resolve installation, reviewed pin, binding and member grant (or the installing owner for a
+   proactive turn).
+2. Normalize arguments and run network preflight.
+3. Reserve capacity and write the effect with its encrypted argument artifact. The outbox publishes
+   only an effect reference on `external-effects`.
+4. Before execution, recheck revocation and kill switches.
+5. The adapter resolves credentials through the installation owner.
 
-Only one attempt may send. Sanitized text evidence is encrypted before a terminal success is
-recorded. Queue redelivery reads that result without contacting the MCP server. A started attempt
-is never reset to pending. Its executor writes the attempt's heartbeat every 15 seconds until the
-completion is written; only when neither its last heartbeat nor, if it never beat, its start is
-within 60 seconds is its executor gone, and reconciliation then uses an already sealed result or
-records explicit uncertainty. That terminal write rechecks the lease under the intent lock that
-a heartbeat also takes, so a beat committed in between keeps the attempt started. A slow write
-that is still beating completes as it ran.
-Late or duplicated completion cannot overwrite an earlier terminal disposition. A completed
-call wakes the same turn through `tool_completed`, rather than opening another conversation.
+Only one attempt sends. Queue redelivery reads the stored result without contacting the server. The
+executor writes a heartbeat every 15 seconds. An attempt whose last heartbeat (or start) is over 60
+seconds old is lost; reconciliation uses a sealed result or records uncertainty. That write rechecks
+the lease under the intent lock, so a concurrent heartbeat keeps the attempt started. A late
+completion cannot overwrite a terminal disposition. A completed call wakes the same turn through
+`tool_completed`.
 
-The policy configures calls, model steps, cost and conservative per-call/model reservations.
-Owner defaults are three calls, four model steps and 250000 microusd per tool-using turn.
-Reservations are capacity, not observed prices; unknown actual cost remains null and counted.
-Model retries retain earlier capacity. Internal `inspect` and `why` use this loop too, under
-ordinary current member authority. Bounds, revoked grants, changed arguments, unsafe targets,
-preview blocks and unavailable dependencies are recorded rather than treated as actor behavior.
-
-Tool results remain untrusted evidence. The transport refuses malformed/oversized content,
-unsafe redirects, SSRF and DNS changes; a tool cannot widen policy or the catalog. A bounded,
-labelled excerpt enters model context; the complete sanitized result remains protected.
-`[tool:<callId>]` citations and structured run-step evidence join message, turn, run, call, grant,
-effect and result. See [turn recovery](conversation-fibers.md#governed-research-turns-issue-165),
+A labelled, bounded
+excerpt enters model context; the full sanitized result stays protected. `[tool:<callId>]` citations
+and run steps link message, turn, run, call, grant, effect and result. See
+[turn recovery](conversation-fibers.md#governed-research-turns-issue-165),
 [run evidence](runs.md#research-evidence-issue-165) and the
-[operator procedure](../runbooks/runtime.md#internal-external-effects-recovery).
-
-A real-model run against the fixture remains a maintainer action when a key is available.
-CI and the default local proofs use deterministic scripted models; they never call a real provider.
-The tool-result shadow judge remains the owner's separate follow-up to issue 162.
+[operator procedure](../runbooks/runtime.md#internal-external-effects-recovery). CI and local proofs
+use scripted models only.
 
 ## Internal approval ledger (issue 166, part 1)
 
-The first delivery part adds canonical approval persistence as a prerequisite for
-protected writes. It does not activate MCP writes, expose an approval endpoint or
-change the actor's existing read-only research path. The actor wait, person/operator
-controls, dispatch integration, uncertainty resolution and browser journey remain
-subsequent parts of issue 166.
+`PostgreSqlEffectApprovals` stores one `effect_approvals` row per scoped approval ID. The immutable
+binding holds the proposed effect ID, space, requesting and designated principals, argument and
+effect hashes, an optional encrypted argument-artifact reference, lifetime and database expiry.
+Arguments never go in approval metadata. The default lifetime is 600 seconds. Repeating a request
+keeps its expiry; a changed binding conflicts. Expiry uses the database clock after locking the row.
 
-The privileged persistence boundary stores exact scoped approval identities and
-argument/effect hashes. Argument content belongs in encrypted conversation artifacts,
-never approval metadata. Trusted application composition must normalize arguments,
-compute the binding and authenticate the designated person before recording a decision;
-a model proposal, tool result or claimed principal identifier cannot establish that
-authority. Runtime SQL receives no approval mutation privilege.
+- Only the designated principal may decide or revoke. Approve and deny are final; pending or
+  approved requests may be revoked.
+- Consumption needs an approved, unexpired, exact binding on a live timeline, and succeeds once.
+  `consumeInTransaction` joins it to intent creation.
+- Denied, expired, revoked and consumed rows never become approved.
+- RLS is operator-only; the runtime role is read-only.
 
-Approval consumption must share the future dispatch admission transaction: spending
-an approval separately from creating the intent/outbox cannot prove approval before
-dispatch. That composition must also reload current grants, revocations, kill switches
-and budgets, and preserve the live-timeline preview gate. A stored approval alone is
-not a capability grant or permission to invoke the transport. Existing effect attempts
-remain single-use and terminal uncertainty is never reset by approval persistence.
-
-`PostgreSqlEffectApprovals` uses one `effect_approvals` row per scoped approval ID.
-Its immutable binding includes the proposed effect ID, space, requesting and designated
-approver principals, argument/effect hashes, optional encrypted argument-artifact
-reference, configured lifetime and exact database expiry. Repeating a request preserves
-its original expiry; changed bindings conflict. The default lifetime is 600 seconds,
-from the owner's ten-minute decision. Expiry is checked with the database wall clock
-after locking the row, including when another transaction delayed the caller.
-
-Only the designated principal may decide or revoke through this privileged adapter.
-Approval and denial are immutable decisions; revocation or consumption retains their
-original attribution. Pending or approved requests may be revoked. Consumption requires
-an approved, unexpired, exact binding on a live timeline and succeeds once; the
-`consumeInTransaction` method allows later composition with intent/outbox creation.
-Denied, expired, revoked and consumed rows cannot become approved again. Operator-only
-RLS and runtime read-only privileges follow the existing effect-ledger inspection policy;
-member-facing projections are not provided by this foundation.
-
-`apps/runtime/test/effect-approvals.postgres.test.ts` exercises real PostgreSQL, independent
-connections, request/decision deduplication, binding conflicts, rollback, reconnect,
-expiry during a lock wait, preview refusal and encrypted artifact scope. It also runs
-`tests/database/effect-approvals.sql` for scope/privacy and runtime mutation attacks.
-These are storage proofs; they do not establish actor execution or a browser journey.
-
+A stored approval is not a grant; the trusted caller must authenticate the person. Proofs: `apps/runtime/test/effect-approvals.postgres.test.ts`
+and `tests/database/effect-approvals.sql`.
 
 ## Atomic approved-effect reservation (issue 166, part 2)
 
-The internal `PostgreSqlApprovedEffects` composition joins exact approval consumption
-and the existing effect intent/outbox reservation in one PostgreSQL transaction. A
-failed reservation rolls back both. This remains privileged persistence: it supplies
-no human authentication, grants, current-policy admission, model tool or transport
-activation. MCP research remains read-only. Actor waits and person/operator controls
-are still pending.
+`PostgreSqlApprovedEffects` consumes the exact approval and reserves the effect and outbox in one
+transaction; a failure rolls back both. A versioned effect hash binds all intent and dispatch
+metadata. The argument digest is recomputed from the normalized arguments. Scope, principal,
+artifact and expiry must match. `approvedEffectIdempotencyKey` hashes the approval address and is the
+ledger key.
 
-A versioned effect hash binds all intent metadata and dispatch/event identity. The
-argument digest is recomputed from the supplied normalized arguments with the existing
-canonical JSON hashing rules; approval scope, principal, artifact and expiry must also
-match. The normalized arguments must come from trusted schema/grant admission, not a
-model's assertion that its input is approved. Argument content is not stored by this
-composition. `approvedEffectIdempotencyKey` hashes the versioned approval address;
-the new port requires that value as the immutable ledger key, durably associating
-recovery with the original approval. Existing read and generic effect keys are unchanged.
-
-Reservation serializes on the scoped effect identity before spending approval. An
-identical retry using the consumed approval returns the existing ledger outcome and
-validates the original outbox identity. It cannot consume another approval for an
-existing effect, reset a terminal outcome or create another dispatch. This is recovery
-of a reservation, not retry of an uncertain remote write. The caller-owned transaction
-entry point lets later admission reserve budgets and recheck current authority in the
-same transaction. Its caller must propagate every error and roll back the entire
-transaction; the convenience `reserve` method owns that rollback. A future explicitly
-approved safe retry needs fresh approval, effect and call identities; it cannot reset
-the old uncertain record. That integration must use a consistent lock order, recheck authority
-before transport, and preserve the existing preview/replay fences.
-
-The real PostgreSQL proof is `apps/runtime/test/approved-effects.postgres.test.ts`.
-It establishes atomic storage reservation and recovery, not actor execution, a remote
-write or a browser approval journey.
-
+An identical retry returns the existing outcome; it never consumes another approval, resets an
+outcome or adds a dispatch. Callers
+of the in-transaction entry point must propagate every error and roll back; `reserve` does this
+itself. Proof: `apps/runtime/test/approved-effects.postgres.test.ts`.
 
 ## Internal protected-write admission (issue 166, part 3)
 
-The privileged persistence admission boundary now joins current MCP policy checks with
-exact approval consumption and effect/outbox reservation. It remains an internal
-prerequisite: the actor research loop still executes reads only. Human approval
-routes, durable actor approval waits, operator resolution and the browser approval
-journey remain subsequent parts; no external write transport is activated here.
+Protected-write admission (`packages/persistence/src/postgres-mcp-write-admission.ts`) reloads the
+installation, reviewed schema and effect pin, binding and session member grant. It validates
+normalized arguments and the encrypted argument reference. Then, in one transaction, it consumes the
+approval, reserves capacity and creates the effect and outbox. Writes share the read kill switches,
+turn budgets and live-timeline fence.
 
-Protected-write admission reloads the canonical installation, reviewed schema/effect
-pin, scoped binding and current session member grant. It validates normalized arguments
-and the encrypted argument-artifact reference, then consumes the exact approval in
-the same transaction that reserves capacity and creates the effect/outbox. The
-existing global/world/installation fences and conservative turn budgets are shared
-with reads, so changing call class does not create another spending envelope.
-The live-timeline fence continues to refuse preview writes.
+Every call needs its own approval:
 
-The internal write port requires a separate approval for every call. Its initial
-session path accepts the session person as designated approver within their current
-grants, as does an operator's retry of their own uncertain call. Proactive (actor-initiated)
-approvals route to the world's named approver (`WORLD_APPROVER`,
-[runtime runbook](../runbooks/runtime.md)), refused `approver_unconfigured` when none is named. A
-trusted human-authenticated boundary must record decisions; model output and tool
-results have no decision authority. This storage API does not authenticate a person.
+| Proposal | Approver |
+| --- | --- |
+| Session turn | The session person, within their grants |
+| Operator retry of their own uncertain call | That operator |
+| Proactive (actor-initiated) | `WORLD_APPROVER` ([runtime runbook](../runbooks/runtime.md)); refused `approver_unconfigured` when unset |
 
-Admission identity retains the approval binding and call mode, never plaintext
-arguments or credentials. Identical reservation recovery returns the recorded
-outcome without consuming approval again, reserving capacity again or adding an
-outbox entry. A fresh pre-execution check reloads policy and fences; it does not
-reset a started or uncertain attempt. The read adapter cannot execute the write
-admission result. These records reuse the existing admission/budget families and
-their RLS and retention; no runtime SQL mutation privilege is added.
-
-The focused PostgreSQL proof is
-`apps/runtime/test/mcp-write-admission.postgres.test.ts`; it proves the internal
-admission prerequisite, not actor execution, remote fixture effects or browser controls.
-
+Recovery returns the recorded outcome without consuming approval, capacity or outbox again. The
+read adapter cannot execute a write admission. Proof:
+`apps/runtime/test/mcp-write-admission.postgres.test.ts`.
 
 ## Internal uncertainty resolution (issue 166, part 4)
 
-`PostgreSqlEffectResolutions` records an operator's finding after checking the provider:
-`done` or `failed`. It is a privileged persistence port, not an authenticated operator
-API or model tool. Trusted composition must authenticate the operator and check current
-scoped authority before calling it. The ordinary runtime SQL role can only inspect
-records through the existing operator RLS policy. Human controls and actor/browser
-integration remain subsequent parts; external writes remain disabled.
+`PostgreSqlEffectResolutions` records an operator's finding, `done` or `failed`, after they check the
+provider. The caller must authenticate the operator and check scoped authority. A resolution binds
+the full effect address, space, the uncertain attempt and the resolver. Only a settled uncertain
+intent with its terminal uncertain attempt qualifies. The database sets the timestamp. Metadata
+holds no response, arguments, free text or credentials.
 
-A resolution binds the complete tenant/world/timeline/effect address, canonical space,
-exact uncertain attempt and resolving principal. Only a settled uncertain intent and
-its terminal uncertain attempt qualify. Reconcile an already terminal attempt into its
-intent before resolution. The database supplies the timestamp. Metadata contains no
-provider response, plaintext arguments, free text or credentials.
-
-There is at most one immutable resolution per effect, retained for world lifetime with
-its intent and attempt. Identical concurrent or restarted requests return the same
-record; a changed finding, resolver or attempt conflicts. Foreign scopes cannot select
-the record. A resolution leaves the original attempt and intent uncertain, preserves
-unknown costs and creates no effect, attempt or outbox entry. It is a finding about an
-external result, not evidence that execution can safely run again.
-
-No retry is provided by this port. Later retry composition must verify declared safe
-idempotency and require a fresh exact approval with new effect and call identities;
-it must keep the original uncertain attempt and its resolution intact.
-
-`apps/runtime/test/effect-resolutions.postgres.test.ts` proves this storage boundary
-through real PostgreSQL and runs `tests/database/effect-resolutions.sql` for scope,
-privacy, immutability and runtime mutation attacks. The database authorization inventory
-also includes the table. These proofs do not establish an actor or browser journey.
+There is at most one immutable resolution per effect, kept for the world's lifetime. Identical
+requests return it; a changed finding, resolver or attempt conflicts. The intent and attempt stay
+uncertain, unknown cost is kept, and nothing is retried or enqueued. Proofs:
+`apps/runtime/test/effect-resolutions.postgres.test.ts` and `tests/database/effect-resolutions.sql`.
 
 ## Human control and durable wait boundary (issue 166, part 5)
 
-The actor can checkpoint an existing research call in `approval_waiting` through an
-optional trusted host hook. The checkpoint preserves the encrypted proposal and stable
-call/effect identity. Recovery consults approval state before execution, without asking
-another model to authorize the call. Denied, expired and revoked decisions become
-recorded tool refusals. A missing approval dependency during a wait fails closed.
-Ordinary read hosts that do not install the hook retain their existing behavior.
+With the trusted host hook installed, the actor checkpoints a call in `approval_waiting`, keeping the
+encrypted proposal and call/effect identity. Recovery reads approval state; no model authorizes the
+call. Denied, expired and revoked approvals become recorded tool refusals. A missing approval
+dependency fails closed.
 
-`apps/runtime/src/effect-controls.ts` provides an internal human control boundary over
-the approval and uncertainty ledgers. Its authentication callback is supplied by trusted
-server composition; request fields, model output and tool results cannot select the
-human principal. Every operation reloads canonical scoped authority. Exact argument
-previews come from encrypted conversation artifacts and must match the immutable
-argument hash. Operator resolution records `done` or `failed`, retaining the original
-uncertain outcome and attribution. It schedules no retry and never contacts a provider.
-
-The final local integration now connects these reusable boundaries to protected-class
-policy and exact per-call approval creation, operator/proactive routing, authenticated HTTP,
-conversation/operator UI, and safe idempotency with fresh approval for retries. Native
-phase-injected write-fixture and scripted browser journeys exercise this composition.
-The owner decisions in §11.2 remain binding; local evidence does not establish hosted
-egress safety. The current behavior is described below.
-
+`apps/runtime/src/effect-controls.ts` is the human control layer over both ledgers. Trusted
+composition supplies authentication, and every operation reloads scoped authority. Argument previews
+come from encrypted artifacts and must match the argument hash.
 
 ## Governed writes and human controls (issue 166, final integration)
 
-Local research now creates an exact-call approval before reserving a protected external
-effect. `external-write`, `destructive` and `cost` always require approval; `network`
-follows the binding's approval policy, and `read` remains approval-free. Human approval
-never creates a missing capability grant. The session person approves within their own
-grants; proactive or operator-routed proposals go to the world operator. Approvals bind
-normalized argument and effect hashes, scope, principal and database wall-clock expiry
-(default ten minutes, owner decision 2026-11-09). There are no standing approvals.
+| Effect class | Approval |
+| --- | --- |
+| `read` | None |
+| `network` | Per the binding's approval policy |
+| `external-write`, `destructive`, `cost` | Always |
 
-The actor checkpoints `approval_waiting` with the original proposal and call identity.
-Recovery reloads canonical approval state without asking a model to authorize it. Changed
-arguments require a different approval. Denied, expired and revoked calls become recorded
-refusals. Current membership, schema pin, binding, kill switch, budget and live timeline
-are checked again at reservation and dispatch. Approval consumption and the effect/outbox
-reservation commit atomically. Browser state and repeated clicks cannot authorize another
-attempt.
+Approval never creates a missing grant, and there are no standing approvals. Changed arguments need
+a new approval. Membership, pin, binding, kill switch, budget and live timeline are rechecked at
+reservation and dispatch. Repeated clicks cannot authorize another attempt.
 
-The authenticated local `/v1/runtime/effects/` POST surface provides `approvals`, `approval`,
-`decide`, `revoke`, `uncertain`, `resolve` and `retry`. Requests carry the complete scope and a command
-identity; human identity comes only from the verified bearer session. Their request and
-answer shapes and decoders, and those of `/v1/runtime/mcp/`, are the contracts' owner controls
-(`packages/contracts/src/owner-controls.ts`), which `@clockgrove/client` publishes. The designated
-approver can inspect the exact encrypted argument preview and decide approved or denied.
-Session uncertainty reads require current membership, conversation privacy and participation
-in the exact scoped session; only that session’s canonical proposal events are included.
-Unscoped uncertainty listings and all resolution/retry controls require current
-`runtime:world-operate` and conversation privacy. Cross-origin browser calls are refused.
-No route is installed as a model tool.
+`/v1/runtime/effects/` takes authenticated POSTs. Each carries the full scope and a command identity;
+the human comes only from the verified bearer. Cross-origin browser calls are refused. None is a
+model tool. Shapes and decoders, with those of `/v1/runtime/mcp/`, are in
+`packages/contracts/src/owner-controls.ts`, published by `@clockgrove/client`.
 
-`RemoteHttpMcpWriteAdapter` shares the confined credential and bounded HTTP lifecycle with
-reads. It sends one `tools/call`, with no automatic retry. A failure before transmission
-is failed; a missing, malformed, rejected or unpersisted reply after possible transmission
-is uncertain. The canonical attempt is claimed before adapter invocation. Queue redelivery,
-preview and replay reconcile recorded outcomes and never resend that attempt. Credential
-canaries are screened before evidence becomes an encrypted result or model context.
+| Action | Who |
+| --- | --- |
+| `approvals`, `approval` | The designated approver; `approval` returns the exact argument preview |
+| `decide` (approved or denied), `revoke` | The designated approver |
+| `uncertain` with `sessionId` | A current session participant with conversation privacy; that session's proposals only |
+| `uncertain` without `sessionId`, `resolve`, `retry` | `runtime:world-operate` and conversation privacy |
 
-An operator checks the provider before recording an immutable `done` or `failed` finding.
-The original uncertain attempt, unknown cost and reservation remain intact. Safe retry is
-a separate call with fresh approval and current-policy admission. A capability's trusted
-binding declares `none` (default), `application` (same normalized arguments are safe) or
-`provider` (the provider honors a stable `Idempotency-Key` on `tools/call`). This header is
-an explicit provider integration contract, not an MCP protocol guarantee. A declaration
-of `none` never permits retrying an uncertain write. Models and tool results cannot set
-these declarations or decide approval/resolution.
+`RemoteHttpMcpWriteAdapter` shares the read adapter's credential handling and HTTP bounds and sends
+one `tools/call` with no retry. A failure before sending is `failed`. A missing, malformed, rejected
+or unpersisted reply after a possible send is `uncertain`. Queue redelivery, preview and replay never
+resend. Credential canaries are screened before a result is stored or shown to a model.
 
-The conversation exposes pending approval with its authorized argument preview and its
-session’s unresolved canonical uncertainty, even if model continuation fails. The operator view exposes routed approvals and unresolved uncertainty.
-The actor’s recorded reply cites its tool call, including an explicit uncertain outcome.
-The local integration does not activate hosted egress or change the hosted enrollment boundary.
+Retry of an uncertain write is a new call with fresh approval and admission; the old record stays.
+The binding's `idempotency` decides whether retry is allowed:
+
+| Value | Meaning |
+| --- | --- |
+| `none` (default) | Never retry an uncertain write. |
+| `application` | The same normalized arguments are safe to repeat. |
+| `provider` | The provider honors a stable `Idempotency-Key` header on `tools/call` (a provider contract, not MCP). |
+
+Models and tool results cannot set this or decide approval or resolution. The conversation shows
+pending approvals with their preview and the session's unresolved uncertainty, even if the model
+fails. The operator view shows routed approvals and unresolved uncertainty. The actor's reply cites
+its tool call, including an uncertain outcome.
