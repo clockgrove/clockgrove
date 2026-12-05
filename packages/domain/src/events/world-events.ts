@@ -42,8 +42,7 @@ function declare(
 /**
  * The world event vocabulary. Exhaustive by construction: adding a WorldEvent type without its
  * declaration here fails to compile. Each version is the type's current version, the only one the
- * reducers accept; a historic version reaches them through `upcastWorldEvent`. Every check that asks
- * who acted, what was acted on or whether an event is bookkeeping reads this table.
+ * reducers accept. Every check that asks who acted, what was acted on or whether an event is bookkeeping reads this table.
  */
 const WORLD_EVENT_VOCABULARY: Readonly<
   Record<WorldEvent["type"], Omit<WorldEventDeclaration, "type">>
@@ -210,64 +209,11 @@ export function isWorldDecisionEvent(type: string): boolean {
   return (WORLD_DECISION_EVENTS as ReadonlySet<string>).has(type);
 }
 
-/** An event as the upcast sees it: any record with a type, a schema version and a payload. */
-export interface VersionedEventRecord {
-  readonly type: string;
-  readonly schemaVersion: number;
-  readonly payload: unknown;
-}
-
-/**
- * The one upcast table: per event type, per historic version, the payload at the type's current
- * version. The target version is always `WORLD_EVENT_VERSIONS[type]`, so a version change here
- * cannot disagree with it. `routine.selected@1` keeps its payload as `@2`.
- */
-const WORLD_EVENT_UPCASTS: Readonly<
-  Partial<Record<WorldEvent["type"], Readonly<Record<number, (payload: unknown) => unknown>>>>
-> = {
-  "routine.selected": { 1: (payload) => payload },
-};
-
-function historicUpcast(
-  type: string,
-  version: number,
-): ((payload: unknown) => unknown) | undefined {
-  if (!Object.hasOwn(WORLD_EVENT_UPCASTS, type)) return undefined;
-  const byVersion = WORLD_EVENT_UPCASTS[type as WorldEvent["type"]];
-  return byVersion !== undefined && Object.hasOwn(byVersion, version)
-    ? byVersion[version]
-    : undefined;
-}
-
 /** The current schema version of a world event type, or `undefined` for an unknown type. */
 export function worldEventVersion(type: string): number | undefined {
   return Object.hasOwn(WORLD_EVENT_VERSIONS, type)
     ? WORLD_EVENT_VERSIONS[type as WorldEvent["type"]]
     : undefined;
-}
-
-/**
- * The current version an event `type@version` reads as: the version itself when current, the
- * current version when `version` is a historic version that upcasts to it, else `undefined`.
- */
-export function currentWorldEventVersion(type: string, version: number): number | undefined {
-  const current = worldEventVersion(type);
-  if (current === undefined) return undefined;
-  if (version === current) return current;
-  return historicUpcast(type, version) === undefined ? undefined : current;
-}
-
-/**
- * Reads an event at its current version through the upcast table: a historic version of a known
- * type is rewritten, anything else (current, unknown type or unsupported version) is returned as it
- * is. Replay and rule evaluation both read events through this, so they cannot disagree.
- */
-export function upcastEventRecord<E extends VersionedEventRecord>(event: E): E {
-  const upcast = historicUpcast(event.type, event.schemaVersion);
-  const current = worldEventVersion(event.type);
-  if (upcast === undefined || current === undefined || event.schemaVersion === current)
-    return event;
-  return { ...event, schemaVersion: current, payload: upcast(event.payload) };
 }
 
 /** Registered semantic world events at their current schema versions. */

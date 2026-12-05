@@ -347,7 +347,7 @@ export function decodeQueueEnvelope<T>(
     ["worldId", "timelineId", "sourceEventId", "effectId", "causationId", "availableAt"],
     path,
   );
-  const schemaVersion = supportedVersion(input.schemaVersion, [1, 2], `${path}.schemaVersion`);
+  const schemaVersion = supportedVersion(input.schemaVersion, [2], `${path}.schemaVersion`);
   if (
     typeof input.channel !== "string" ||
     !(QUEUE_CHANNELS as readonly string[]).includes(input.channel)

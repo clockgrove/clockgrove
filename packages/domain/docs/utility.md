@@ -45,10 +45,8 @@ Without a lifecycle policy nobody dies.
 - `needs.relieved` `{objectId, need, sourceObjectId, quantity, value, planId}` sets the named need.
 
 `routine.selected` is version 2; the kernel emits it only for a material decision.
-`reduceWorldEvent` accepts each event type only at `worldEventVersion(type)`. `upcastWorldEvent` reads
-`routine.selected@1` as version 2 with the same payload, and `replayWorldEvents` upcasts every event
-it reduces. `upcastEventRecord` is the same read for rule evaluation.
-`currentWorldEventVersion(type, version)` names the version a historic event reads as.
+`reduceWorldEvent` accepts each event type only at `worldEventVersion(type)`, its one version, and
+refuses any other. `replayWorldEvents` reduces each event as journaled; nothing converts a version.
 
 ## Ambiguity declaration
 

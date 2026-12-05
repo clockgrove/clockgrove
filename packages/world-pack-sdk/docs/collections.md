@@ -39,9 +39,9 @@ A resource listed in `manifest.rules`: a domain `RuleDefinition`, checked by
 definitions sorted by id then version; `ruleEntries` holds their resource entries.
 
 `lintWorldPack(validated)` returns advisory `{ code, path, message }` findings that never refuse a
-pack. `SUPERSEDED_EVENT_VERSION` at `<resource path>#rule.trigger.eventVersion` flags an event
-trigger naming a historic event version, such as `routine.selected@1`. The rule still fires; name
-the current version in the rule's next version.
+pack. `UNKNOWN_EVENT_VERSION` at `<resource path>#rule.trigger.eventVersion` flags an event trigger
+on a world event type at a version other than its one version, such as `routine.selected@1`. Such a
+rule never fires.
 
 ## Capabilities
 

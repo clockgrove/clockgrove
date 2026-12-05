@@ -36,7 +36,6 @@ import {
   type WorldPackArtifactRef,
   type WorldPackPorts,
 } from "../manifest/types.js";
-import { upcastWorldPackManifest } from "../manifest/upcast.js";
 import { checkMigrationChains, parseMigration } from "../migrations.js";
 import {
   catalogOf,
@@ -91,8 +90,6 @@ const MANIFEST_FIELDS = [
   "migrations",
   "expectedSeedProjectionHash",
 ];
-/** Schema 1 predates these collections; they must be declared as empty lists. */
-const SCHEMA_1_EMPTY = ["spaces", "rules", "capabilities", "seedCommands", "migrations"];
 const ARTIFACT_FIELDS = [
   "packId",
   "version",
@@ -541,10 +538,9 @@ export async function validateWorldPackSource(
     resources.set(name, bytes);
   }
 
-  const original = exact(top.manifest, MANIFEST_FIELDS, [], "manifest");
-  if (original.schemaVersion !== 1 && original.schemaVersion !== WORLD_PACK_SCHEMA_VERSION)
-    fail("UNSUPPORTED_SCHEMA_VERSION", "manifest.schemaVersion", "only schema versions 1 and 2");
-  const manifest = upcastWorldPackManifest(original);
+  const manifest = exact(top.manifest, MANIFEST_FIELDS, [], "manifest");
+  if (manifest.schemaVersion !== WORLD_PACK_SCHEMA_VERSION)
+    fail("UNSUPPORTED_SCHEMA_VERSION", "manifest.schemaVersion", "only schema version 2");
   const id = identity(manifest.id, "manifest.id");
   const version = text(manifest.version, "manifest.version", "INVALID_VERSION");
   semver(version, "manifest.version");
@@ -605,16 +601,6 @@ export async function validateWorldPackSource(
   });
   components.sort((left, right) => compareText(left.type, right.type));
 
-  if (original.schemaVersion === 1)
-    for (const field of SCHEMA_1_EMPTY) {
-      const items = array(manifest[field], `manifest.${field}`);
-      if (items.length > 0)
-        fail(
-          "UNSUPPORTED_CAPABILITY",
-          `manifest.${field}[0]`,
-          "not implemented by this checkpoint",
-        );
-    }
   const catalog = catalogOf(ports);
   const capabilities = parseCapabilities(manifest.capabilities, catalog, limits);
   const capabilityKeys = new Set(capabilities.map((item) => commandKey(item.id, item.version)));

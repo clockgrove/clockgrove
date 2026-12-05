@@ -51,7 +51,7 @@ describe("pack validate", () => {
       result: {
         packId: "clockgrove.test-world",
         version: "1.2.0",
-        findings: [{ code: "SUPERSEDED_EVENT_VERSION" }],
+        findings: [],
       },
     });
   });

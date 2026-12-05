@@ -26,7 +26,7 @@ function rule(id: string, trigger: Loose, payload: Loose, budget: Loose = {}): L
   };
 }
 
-const selected = { kind: "event", eventType: "routine.selected", eventVersion: 1 };
+const selected = { kind: "event", eventType: "routine.selected", eventVersion: 2 };
 const who = { op: "field", name: "objectId", type: "string" };
 const at = { op: "variable", name: "at" };
 const RULES = [

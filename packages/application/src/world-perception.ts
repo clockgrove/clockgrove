@@ -1,6 +1,6 @@
 import type { CognitiveEventDraft } from "@clockgrove/contracts";
 import { decodeEpisodeRecorded } from "@clockgrove/contracts";
-import type { HistoricWorldEvent } from "@clockgrove/domain";
+import type { WorldEvent } from "@clockgrove/domain";
 import {
   type BeliefHistoryRevision,
   type BeliefPolicy,
@@ -195,7 +195,7 @@ function kernelSources(
       commandId: event.commandId,
       kernelEvent: plainValue(
         decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),
-      ) as HistoricWorldEvent,
+      ) as WorldEvent,
     }));
 }
 

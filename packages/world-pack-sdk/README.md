@@ -18,7 +18,7 @@ escapes.
 
 ## Subsystem contracts
 
-- [Source and compatibility](docs/source-and-compatibility.md): source shape, resource encoding, compatibility rules and schema upcasting.
+- [Source and compatibility](docs/source-and-compatibility.md): source shape, resource encoding, compatibility rules and the one manifest schema version.
 - [Collections](docs/collections.md): spaces, rules, capabilities and seed commands.
 - [Migrations](docs/migrations.md): migration documents, chain rules and planning.
 - [Hashing and output](docs/hashing-and-output.md): hash inputs and the immutable build output.

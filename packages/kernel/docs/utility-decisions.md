@@ -185,10 +185,8 @@ event. A repeat with an event-free plan emits nothing: no `needs.changed`, `well
   `integratedAt`.
 
 **`routine.selected@2`.** Emitted once per material decision, payload `{objectId, action}`; the
-reducer sets `selectedAction`. Only version 2 is registered. `upcastWorldEvent` (domain) reads a
-version-1 event as version 2, and `replayWorldEvents` upcasts every event
-(`test/event-fixtures/routine-selected-v1-stream.json`). Rule evaluation reads through the same
-table (`upcastEventRecord`), so a trigger on `@1` or `@2` matches both.
+reducer sets `selectedAction`. Version 2 is its one version: replay and rule evaluation read events
+as journaled and refuse or skip any other version.
 
 ## Same-time order
 

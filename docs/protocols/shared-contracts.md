@@ -6,9 +6,9 @@ vocabulary.
 | Version | Value |
 | --- | --- |
 | Protocol | 1 |
-| Command schema | 2 current; 1 also accepted |
-| Event schema | 2 (version 1 only through `upcastEventBytes`) |
-| Queue schema | 2 current; 1 also accepted |
+| Command schema | 1 (client world commands) and 2 (system commands), both current |
+| Event schema | 2 |
+| Queue schema | 2 |
 
 ## Purpose and boundary
 
@@ -170,13 +170,14 @@ Delivery attempts are not actions. `queueSemanticDeduplicationKey` returns the a
 `ActionId` and ignores `messageId` and `attemptHint`. A provider receipt or retry ID never becomes
 domain identity.
 
-## Versions, upcasting, and goldens
+## Versions and goldens
 
-Unknown, non-integer or malformed versions are rejected. `upcastEventBytes` decodes event bytes
-with no I/O: version 1's `policyVersion` becomes version 2's `policyVersions.default`, and nothing
-else changes. Golden fixtures in `packages/contracts/test/fixtures/` cover both event versions.
-Pre-release, schemas change in place and the same change updates every caller and golden
-([AGENTS.md](../../AGENTS.md)).
+Each contract has one schema version, its current one, and no upcaster. Command envelopes are
+written at two current versions, neither converted to the other. Unknown, non-integer or malformed
+versions are rejected. `decodeEventBytes` decodes event bytes with no I/O, and
+`events_schema_version_check` admits only version 2. Golden fixtures in
+`packages/contracts/test/fixtures/` hold the current envelope. Pre-release, schemas change in place
+and the same change updates every caller and golden ([AGENTS.md](../../AGENTS.md)).
 
 ## Authority decisions, command receipts, and the event type registry
 

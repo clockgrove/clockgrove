@@ -7,8 +7,8 @@ import {
   type PerceptionRecordedPayload,
 } from "@clockgrove/contracts";
 import {
-  type HistoricWorldEvent,
   replayWorldEvents,
+  type WorldEvent,
   type WorldState,
   worldEventRole,
 } from "@clockgrove/domain";
@@ -92,7 +92,7 @@ export function perceptionPolicyOf(
 export interface PerceptionSourceEvent {
   readonly eventId: string;
   readonly commandId: string;
-  readonly kernelEvent: HistoricWorldEvent;
+  readonly kernelEvent: WorldEvent;
 }
 
 /**

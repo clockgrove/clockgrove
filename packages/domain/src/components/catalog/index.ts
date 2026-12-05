@@ -340,8 +340,6 @@ function registration<T>(
   wireSchema: z.ZodType<T>,
   invariants: (value: T, context: ComponentValidationContext) => DomainIssue[],
 ) {
-  const upcasters: never[] = [];
-  Object.freeze(upcasters);
   const encode = (value: T): string =>
     JSON.stringify({ type, version: 1, state: schema.parse(value) }, (_key, item: unknown) =>
       typeof item === "bigint" ? item.toString() : item,
@@ -387,8 +385,6 @@ function registration<T>(
         ? schema.parse(value)
         : null;
     },
-    // Version one has no predecessors. No migration compatibility is implied.
-    upcasters,
   });
 }
 

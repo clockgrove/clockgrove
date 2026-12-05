@@ -47,7 +47,7 @@ export async function hall(options: HallOptions = {}) {
       if (options.rules === true) {
         context.docs["rules/on-routine.json"] = rule(
           "hall.on-routine",
-          { kind: "event", eventType: "routine.selected", eventVersion: 1 },
+          { kind: "event", eventType: "routine.selected", eventVersion: 2 },
           1000n,
         );
         context.docs["rules/every-two.json"] = rule(

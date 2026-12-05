@@ -48,7 +48,7 @@ import {
 import type { ContainmentEventData } from "./events/containment-events.js";
 import type { MovementEventData } from "./events/movement-events.js";
 import type { PortalEventData } from "./events/portal-events.js";
-import { upcastEventRecord, worldEventVersion } from "./events/world-events.js";
+import { worldEventVersion } from "./events/world-events.js";
 import {
   findLifecycleLife,
   LIFECYCLE_MAX_ENTRIES,
@@ -296,25 +296,6 @@ export type WorldEvent = WorldEventScope &
         ))
     | (Readonly<{ schemaVersion: 2 }> & RoutineSelectedData)
   );
-
-/**
- * A journaled world event at any supported version: a current `WorldEvent` or a historic
- * `routine.selected@1` (emitted for every decision, changed or not), which `upcastWorldEvent` reads.
- */
-export type HistoricWorldEvent =
-  | WorldEvent
-  | (WorldEventScope & Readonly<{ schemaVersion: 1 }> & RoutineSelectedData);
-
-/**
- * The pure upcast from a supported historic event to its current version. `routine.selected@1`
- * becomes `@2` with the same payload: a version 1 stream also holds the unchanged re-selections
- * that version 2 omits, and each of those sets the action the actor already has, so the reduced
- * state differs only in `revision`. Current events are returned as they are. It reads the same
- * table (`upcastEventRecord`) that rule evaluation does.
- */
-export function upcastWorldEvent(event: HistoricWorldEvent): WorldEvent {
-  return upcastEventRecord(event) as WorldEvent;
-}
 
 const MAX_SIM_TIME = (1n << 63n) - 1n;
 
@@ -1560,15 +1541,9 @@ function requireEnvironment(state: WorldState): EnvironmentState {
   return state.environment;
 }
 
-/** Reduces a journaled stream, upcasting each historic event to its current version first. */
-export function replayWorldEvents(
-  state: WorldState,
-  events: readonly HistoricWorldEvent[],
-): WorldState {
-  return events.reduce(
-    (reduced, event) => reduceWorldEvent(reduced, upcastWorldEvent(event)),
-    createWorldState(state),
-  );
+/** Reduces a journaled stream of world events, in order, from `state`. */
+export function replayWorldEvents(state: WorldState, events: readonly WorldEvent[]): WorldState {
+  return events.reduce(reduceWorldEvent, createWorldState(state));
 }
 
 function requireEntity(state: WorldState, objectId: ObjectId): WorldEntity {

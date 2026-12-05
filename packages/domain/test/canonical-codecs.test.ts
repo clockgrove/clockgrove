@@ -31,7 +31,6 @@ const registration: ComponentRegistration<z.infer<typeof schema>> = {
   canonicalCodec: createCanonicalCodec("Test", 1, schema),
   validateState: () => [],
   redact: (value) => value,
-  upcasters: [],
 };
 const snapshot = { type: "Test", version: 1, state: { count: 2n, label: "old" } };
 

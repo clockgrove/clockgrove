@@ -9,7 +9,6 @@ import {
   exactKeys,
   freeze,
   record,
-  string,
 } from "./validation.js";
 
 export class CommandIdempotencyInvariantError extends Error {
@@ -143,7 +142,7 @@ export function queueSemanticDeduplicationKey<T>(
   return semanticActionId;
 }
 
-export function upcastEventBytes(
+export function decodeEventBytes(
   bytes: Uint8Array | string,
   options: EventDecodeOptions = {},
 ): EventEnvelope<string, unknown> {
@@ -156,52 +155,10 @@ export function upcastEventBytes(
     throw new ContractDecodeError("eventBytes", `invalid JSON: ${errorMessage(error)}`);
   }
   const input = record(parsed, "event");
-  if (input.schemaVersion === 1) return upcastVersion1(input, options);
-  if (input.schemaVersion === 2) return decodeEventEnvelope(input, (payload) => payload, options);
-  throw new ContractDecodeError("event.schemaVersion", "unsupported schema version");
-}
-
-function upcastVersion1(
-  input: Record<string, unknown>,
-  options: EventDecodeOptions,
-): EventEnvelope<string, unknown> {
-  exactKeys(
-    input,
-    [
-      "schemaVersion",
-      "eventId",
-      "type",
-      "tenantId",
-      "worldId",
-      "timelineId",
-      "partitionId",
-      "streamId",
-      "streamSequence",
-      "partitionSequence",
-      "journalPosition",
-      "simulationTime",
-      "recordedAt",
-      "commandId",
-      "correlationId",
-      "attribution",
-      "policyVersion",
-      "privacyClass",
-      "payloadHash",
-      "payload",
-    ],
-    ["causationId", "actor", "principalId", "decisionTraceId", "ruleFiringId"],
-    "event",
-  );
-  const { policyVersion, ...rest } = input;
-  return decodeEventEnvelope(
-    {
-      ...rest,
-      schemaVersion: 2,
-      policyVersions: { default: string(policyVersion, "event.policyVersion") },
-    },
-    (payload) => payload,
-    options,
-  );
+  if (input.schemaVersion !== 2) {
+    throw new ContractDecodeError("event.schemaVersion", "unsupported schema version");
+  }
+  return decodeEventEnvelope(input, (payload) => payload, options);
 }
 
 function equalBytes(left: Uint8Array, right: Uint8Array): boolean {

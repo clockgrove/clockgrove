@@ -32,7 +32,6 @@ function counterRegistration(version = 1): ComponentRegistration<Counter> {
         ? [{ code: "INVALID_STATE", path: "time", message: "must not be in the future" }]
         : [],
     redact: (value, access) => (access.allowedCategories.includes("public_scene") ? value : null),
-    upcasters: [],
   };
 }
 function snapshot(count: number, version = 1): ComponentSnapshot<Counter> {

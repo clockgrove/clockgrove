@@ -42,11 +42,6 @@ export interface CanonicalCodec<T> {
   encode(value: T): string;
   decode(canonical: string): T;
 }
-export interface ComponentUpcaster {
-  readonly fromVersion: number;
-  readonly toVersion: number;
-  upcast(value: unknown): unknown;
-}
 export interface ComponentRegistration<T> {
   readonly type: string;
   readonly version: number;
@@ -54,7 +49,6 @@ export interface ComponentRegistration<T> {
   readonly canonicalCodec: CanonicalCodec<T>;
   validateState(value: T, context: ComponentValidationContext): DomainIssue[];
   redact(value: T, access: AccessPolicy): unknown;
-  readonly upcasters: readonly ComponentUpcaster[];
 }
 export class CompositionError extends DomainValidationError {
   constructor(
@@ -210,21 +204,20 @@ export function createCanonicalCodec<T>(
 }
 
 export function createComponentRegistry(initial: readonly ComponentRegistration<unknown>[] = []) {
-  const entries = new Map<string, Map<number, ComponentRegistration<unknown>>>();
+  const entries = new Map<string, ComponentRegistration<unknown>>();
   function lookup(
     type: string,
     version: number,
     path = "component",
   ): ComponentRegistration<unknown> {
-    const versions = entries.get(type);
-    if (!versions)
+    const registration = entries.get(type);
+    if (!registration)
       throw new CompositionError(
         "UNKNOWN_COMPONENT_TYPE",
         `${path}.type`,
         "unknown component type",
       );
-    const registration = versions.get(version);
-    if (!registration)
+    if (registration.version !== version)
       throw new CompositionError(
         "UNKNOWN_COMPONENT_VERSION",
         `${path}.version`,
@@ -241,45 +234,25 @@ export function createComponentRegistry(initial: readonly ComponentRegistration<
       registration.version < 1
     )
       fail("registration", "explicit type and positive version required");
-    const versions = entries.get(registration.type) ?? new Map();
-    if (versions.has(registration.version))
+    const existing = entries.get(registration.type);
+    if (existing)
       throw new CompositionError(
         "DUPLICATE_REGISTRATION",
-        "registration.version",
-        "duplicate component registration",
+        existing.version === registration.version ? "registration.version" : "registration.type",
+        existing.version === registration.version
+          ? "duplicate component registration"
+          : "component type is already registered at another version",
       );
-    const edges = registration.upcasters.map((edge) => {
-      if (
-        !Number.isSafeInteger(edge.fromVersion) ||
-        edge.fromVersion < 1 ||
-        edge.toVersion !== registration.version ||
-        edge.fromVersion >= edge.toVersion
-      )
-        throw new CompositionError(
-          "UNSUPPORTED_UPCAST",
-          "registration.upcasters",
-          "invalid directed upcaster",
-        );
-      return Object.freeze({ ...edge });
-    });
-    if (new Set(edges.map((edge) => edge.fromVersion)).size !== edges.length)
-      throw new CompositionError(
-        "UNSUPPORTED_UPCAST",
-        "registration.upcasters",
-        "duplicate upcaster edge",
-      );
-    versions.set(
-      registration.version,
+    entries.set(
+      registration.type,
       Object.freeze({
         ...registration,
         canonicalCodec: Object.freeze({
           encode: registration.canonicalCodec.encode.bind(registration.canonicalCodec),
           decode: registration.canonicalCodec.decode.bind(registration.canonicalCodec),
         }),
-        upcasters: Object.freeze(edges),
       }) as unknown as ComponentRegistration<unknown>,
     );
-    entries.set(registration.type, versions);
   }
   function validate(
     snapshot: ComponentSnapshot,
@@ -379,47 +352,6 @@ export function createComponentRegistry(initial: readonly ComponentRegistration<
       fail(`${path}.state`, "canonical state cannot require schema transformation");
     return valid;
   }
-  function upcast(
-    snapshot: ComponentSnapshot,
-    targetVersion: number,
-    context: ComponentValidationContext,
-    path = "component",
-  ): ComponentSnapshot {
-    let current = validate(snapshot, context, path);
-    lookup(current.type, targetVersion, path);
-    const search = (version: number, visited: Set<number>): ComponentUpcaster[] | undefined => {
-      if (version === targetVersion) return [];
-      if (visited.has(version)) return undefined;
-      visited.add(version);
-      const destinations = [...entries.get(current.type)!.values()]
-        .filter((reg) => reg.version <= targetVersion)
-        .sort((a, b) => a.version - b.version);
-      for (const reg of destinations)
-        for (const edge of reg.upcasters)
-          if (edge.fromVersion === version) {
-            const tail = search(edge.toVersion, new Set(visited));
-            if (tail) return [edge, ...tail];
-          }
-      return undefined;
-    };
-    const route = search(current.version, new Set());
-    if (!route)
-      throw new CompositionError(
-        "UNSUPPORTED_UPCAST",
-        `${path}.version`,
-        "no declared migration path",
-      );
-    for (const edge of route) {
-      let state: unknown;
-      try {
-        state = edge.upcast(immutableCopy(current.state));
-      } catch {
-        return fail(`${path}.state`, "upcaster failed");
-      }
-      current = validate({ type: current.type, version: edge.toVersion, state }, context, path);
-    }
-    return current;
-  }
   function redact(
     snapshot: ComponentSnapshot,
     context: ComponentValidationContext,
@@ -436,6 +368,6 @@ export function createComponentRegistry(initial: readonly ComponentRegistration<
     }
   }
   for (const registration of initial) register(registration);
-  return Object.freeze({ register, lookup, validate, encode, decode, upcast, redact });
+  return Object.freeze({ register, lookup, validate, encode, decode, redact });
 }
 export type ComponentRegistry = ReturnType<typeof createComponentRegistry>;

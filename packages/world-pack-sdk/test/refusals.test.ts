@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 import {
   buildWorldPack,
   encodeResource,
+  lintWorldPack,
   NAMED_RANDOM_ALGORITHM,
+  validateWorldPack,
   type WorldPackPorts,
 } from "../src/index.js";
 
@@ -698,5 +700,31 @@ describe("artifact identity", () => {
       ({ manifest }) => (manifest.assets[0].id = "unit.banner"),
     ];
     for (const edit of edits) expect((await built(edit)).artifact.contentHash).not.toBe(base);
+  });
+});
+
+describe("pack lint", () => {
+  it("flags an event trigger on a world event version that is not the type's one version", async () => {
+    const lint = async (eventVersion: number) => {
+      const source = await build(
+        (c) =>
+          (doc(c, "rules/chime.json").trigger = {
+            kind: "event",
+            eventType: "routine.selected",
+            eventVersion,
+          }),
+      );
+      const result = await validateWorldPack(source, ports);
+      if (!result.ok) throw new Error(`${result.error.code} ${result.error.path}`);
+      return lintWorldPack(result.value);
+    };
+    expect(await lint(2)).toEqual([]);
+    expect(await lint(1)).toEqual([
+      {
+        code: "UNKNOWN_EVENT_VERSION",
+        path: "rules/chime.json#rule.trigger.eventVersion",
+        message: expect.any(String),
+      },
+    ]);
   });
 });

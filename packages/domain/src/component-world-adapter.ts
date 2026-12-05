@@ -37,7 +37,6 @@ function registration<T>(descriptor: {
   readonly canonicalCodec: CanonicalCodec<T>;
   validateState(value: T, context: CatalogContext): DomainIssue[];
   redact(value: T, access: CatalogAccessPolicy): unknown;
-  readonly upcasters: readonly never[];
 }): ComponentRegistration<T> {
   return {
     ...descriptor,
