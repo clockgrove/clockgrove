@@ -135,12 +135,12 @@ Resources are named `clockgrove-<environment>-<resource>`; before issue 709 they
 
 **What it loses:** Durable Objects and running Workflows; queued messages; R2 objects not copied out; the Neon database and its restore window; metrics history (the old dataset ages out); generated role passwords, Turnstile keys and the Access service token; Worker secrets set by hand; availability from step 3 to step 6. The state bucket, GitHub environment, secrets and variables are kept.
 
-The hand-dispatched **Retire a deployment** workflow (`.github/workflows/retire.yml`) does steps 1 to 5. Give it `environment`, the last-deployed `commit` and `dry_run`. It waits for the environment's required reviewer. It runs `pnpm infra:retire <environment> <commit> [--delete]`, which a shell with its secrets, `GITHUB_TOKEN` and `GITHUB_REPOSITORY` can run.
+The hand-dispatched **Retire a deployment** workflow (`.github/workflows/retire.yml`) does steps 1 to 5. Give it `environment`, the last-deployed `commit` and `dry_run`; it waits for the environment's required reviewer and runs `pnpm infra:retire <environment> <commit> [--delete]`.
 
 1. **Hold deploys.** It refuses a live Guarded release run or held lock.
 2. **Back up.** It prints the newest state backup key.
 3. **Delete the old Worker** and its Workflows.
-4. **Destroy the old resources.** It empties the three buckets and applies a reviewed `tofu plan -destroy` without `prevent_destroy`. It refuses a plan that deletes a name the commit did not deploy, as when the state already holds a newer deployment.
+4. **Destroy the old resources.** It empties the three buckets and applies a reviewed `tofu plan -destroy` without `prevent_destroy`. It refuses a plan deleting a name the commit did not deploy.
 5. **Check.** No old name but the metrics dataset remains in Cloudflare or Neon.
 
 A dry run only lists; review it, then dispatch with `dry_run` off. Stopped midway, dispatch again. See [Held lock](#held-lock) and [Lost state](#lost-state).
