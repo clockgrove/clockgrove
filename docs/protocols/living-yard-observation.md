@@ -32,9 +32,8 @@ non-public classes, ambiguous decimals, duplicate IDs and poses that do not matc
 `{"version":1}` (`WorldDirectoryRequest`) and names no scope. The Worker authenticates the bearer
 session first (`TrustedRuntimeRequestAuthenticator.authenticatePrincipal`), without reading the body.
 
-The world reader calls `clockgrove.observable_world_scopes`: the scope columns of the caller's
-unrevoked, committed memberships holding `runtime:world-observe` on a `ready` world's live timelines
-(branches lack routes), one row per space: the oldest live timeline on which the caller holds one.
+The world reader calls `clockgrove.observable_world_scopes`: per space of a `ready` world, the
+caller's unrevoked, committed `runtime:world-observe` membership on its oldest such live timeline.
 
 `WorldDirectory` is `{ version: 1, entries }`. Each entry has the four scope IDs, `worldLabel` and
 `spaceLabel`; each label is currently its ID. Entries are in byte order of tenant, world, timeline
