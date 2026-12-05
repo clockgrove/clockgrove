@@ -11,15 +11,15 @@ Clockgrove should feel like **a world worth caring about**, not an AI demo weari
 
 These win over this page.
 
-- `docs/clockgrove-prd-v0.5.md`: vision (§3), users and chat modes (§5), timelines (§16), natural-language authoring (§17).
 - `BRAND.md`: brand pillars (§4), dynamic-world storytelling (§8), brand test (§11).
 - `docs/protocols/scene-protocol.md` and `docs/protocols/realtime-projection.md`: what a client may show.
+- `docs/protocols/conversations.md` and `docs/protocols/timelines.md`: Talk, Say, voice modes and preview timelines.
 - `docs/policy/ai-content-disclosure.md`: how model-made content is disclosed to players.
 - `docs/adr/clockgrove-adr-world-personas-and-object-mobility-policy.md`: human participation.
 
 ## Keep the operations distinct
 
-Each has its own audience and authority (PRD §5.2):
+Each has its own audience and authority:
 
 | Operation | What it is |
 | --- | --- |

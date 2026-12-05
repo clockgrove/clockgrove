@@ -14,8 +14,8 @@ Start from the Documentation map in `AGENTS.md` and read only the subsystem you 
 - `packages/kernel/docs/`: executor, random streams, scheduler, containment, spatial movement, perception, environment, ecology, wellbeing, utility decisions, lifecycle, rules.
 - `packages/domain/docs/`: the matching domain contracts and the component catalog.
 - `packages/simulator/docs/`: genesis, scenarios, verification, pack conformance, CLI.
-- Cross-wave authority: `docs/clockgrove-cloudflare-implementation-plan.md`, the Wave 1 plan, and `docs/adr/clockgrove-adr-actor-decision-ladder.md`.
-- The closed-world decision: `docs/clockgrove-documentation-index.md`, "Closed-world resource decision".
+- `docs/adr/clockgrove-adr-actor-decision-ladder.md`: the decision tiers.
+- The closed world: `packages/kernel/docs/ecology.md`, "Closed world".
 
 ## Rules
 

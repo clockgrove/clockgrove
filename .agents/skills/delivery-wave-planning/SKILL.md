@@ -12,13 +12,13 @@ Clockgrove builds one cumulative path. No competing architectures or "try both" 
 These win over this page.
 
 - `docs/adr/clockgrove-adr-incremental-wave-delivery-and-evidence.md`: waves, Objectives, checkpoints, readiness versus qualification, evidence comparison.
-- `docs/clockgrove-documentation-index.md` §5 (wave table), §6 (tracks), §10 (baseline revision rule).
+- `docs/clockgrove-documentation-index.md`: "Document map" (waves) and "Changing a decision".
 - The wave plans in `docs/waves/`, validated by `pnpm run verify:docs`.
 - `AGENTS.md`, Delivery record and Validation and completion.
 
 ## The model
 
-- **Tracks:** Waves 0–9 are the open-source track to GA. Waves 10–12 are parked: Clockgrove is an engine developers deploy themselves, not a hosted service.
+- **Track:** Waves 6–9 are the active plans; Wave 9 is the open-source GA release. Clockgrove is an engine developers run themselves, never a hosted service.
 - **A wave** is a substantial, mostly sequential workstream with many Objectives and full exit obligations. It is a qualification boundary, not a sprint.
 - **An Objective** is one complete, testable capability with one owner and a declared acceptance surface. The `pendulum:objective` label goes only on new product work from a wave plan. Gaps, regressions, maintenance, amendments and re-qualification are plain `Bug`, `Task` or `Feature` issues.
 - **Work packets** (`RW-xxxx` in each plan) describe responsibility and dependencies. They feed Objective planning; they are not one Objective each.
@@ -59,8 +59,8 @@ Never exit on merged code or closed child issues. Use the plan's exit checklist 
 ## Changing the plan
 
 1. Decide whether product intent changed or only ordering.
-2. If semantics changed, update the controlling ADR, PRD or architecture first.
-3. Update every affected wave plan and the index version table (index §10).
+2. If semantics changed, update the controlling ADR first.
+3. Update every affected wave plan and contract (index, "Changing a decision").
 4. A wave plan never silently overrides an accepted cross-cutting ADR.
 
 ## Anti-patterns

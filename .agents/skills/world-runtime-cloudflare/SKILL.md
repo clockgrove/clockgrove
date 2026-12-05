@@ -13,8 +13,8 @@ These win over this page.
 
 - `apps/runtime/README.md` and `docs/runbooks/runtime.md`: the endpoint, owners, Queue lifecycle, provisioning, recovery matrix and budgets.
 - `docs/runbooks/development.md`, "Runtime composition": the Cloudflare entry, portable shells and the binding manifest.
-- `docs/clockgrove-cloudflare-implementation-plan.md`: §3 invariants, §4 placement and owner classes, §9 PostgreSQL authority.
-- `docs/waves/clockgrove-wave-3-actor-fabric-implementation-plan.md` and `docs/adr/clockgrove-adr-management-plane-world-runtime-plane-and-shared-wallet.md`.
+- `docs/runbooks/database.md`: PostgreSQL roles and runtime authorization.
+- `docs/clockgrove-documentation-index.md`, "Fixed decisions".
 - `docs/protocols/runtime-world-commands.md` and `docs/protocols/realtime-projection.md`: the wire surfaces.
 
 ## Owners
@@ -25,7 +25,7 @@ These win over this page.
 | SpaceDO | tenant, world, timeline, space | serialized physical commands, active projection, due-work draining, scene WebSockets, interest filtering, presence | |
 | ActorAgentDO | tenant, world, timeline, subject | cognition, conversation sessions, turn fibers, context assembly, model and tool calls | position, inventory, world mutation |
 
-These are execution owners of the World Runtime Plane. The Management Plane (identity, tenancy, provisioning, money) is separate.
+These are Runtime execution owners. Management authority (identity links, provisioning) is separate.
 
 ## Rules
 
@@ -38,7 +38,7 @@ These are execution owners of the World Runtime Plane. The Management Plane (ide
 - **Sockets are revisioned.** Scene streams recover gaps from the last acknowledged revision; client presentation events never mutate canon.
 - **The spatial index is rebuildable.** Loose-quadtree cells are epoch-scoped references behind `SpatialIndexPort`. Promote hot regions to their own partitions only after measured pressure.
 - **Cross-space moves are sagas.** Prepare, accept, release and complete idempotently, with the same identity, expected revisions and attribution. A crash at any step neither duplicates nor loses the object.
-- **Runtime never holds money.** It may know execution mode, entitlement epoch and a bounded credit lease, never payment details, invoices, provider customer IDs, tax or dispute state.
+- **The engine never handles money.** No price, cost, currency, balance, payment provider or account enters it; a developer's server reports purchases (`docs/protocols/usage.md`).
 - **Contain the provider.** Cloudflare types stay in `apps/runtime/src/cloudflare-entry.ts`, `cloudflare-adapters.ts`, `cloudflare-adapter-types.d.ts` and `cloudflare-metrics.ts`. `scripts/cloudflare-boundaries.mjs`, run by `pnpm check`, refuses them elsewhere. Missing composition fails closed.
 - **Authenticate before routing.** The Worker authenticates, then passes trusted context only over internal DO RPC. Unnamed routes fail closed.
 

@@ -6,7 +6,7 @@ Clockgrove is an open-source platform for persistent worlds: places that keep ti
 
 A world's physical facts (weather, food, movement, growth) come from a deterministic simulation and are stored as a journal of events. Its inhabitants perceive, decide and, in later work, converse. Language models may reason and propose, but they never decide what is physically true.
 
-Clockgrove is the platform, not a particular world. [Raccoon World](https://github.com/clockgrove/raccoon-world), the first reference world, lives in its own repository; this one carries only a plain fixture world for testing.
+Clockgrove is the platform, not a particular world. Each world lives in its own repository; this one carries only its own test worlds, `worlds/fixture` and `worlds/playground`.
 
 Clockgrove is an engine you deploy yourself, not a hosted service. The unit of deployment is a world: your world pack plus a pinned Clockgrove, deployed into your own cloud account. Nobody signs in to Clockgrove itself. It has two kinds of user:
 
@@ -32,9 +32,9 @@ Clockgrove is an engine you deploy yourself, not a hosted service. The unit of d
 | Run a world on the actor runtime (Cloudflare Workers; workerd locally) | `apps/runtime` | Built locally; hosted qualification pending |
 | Run a local world for any client, and watch it with the plain-text client | `pnpm dev:world`, `packages/client` | Wave 4, underway |
 | Talk with inhabitants and connect tools over MCP | `apps/runtime`, `packages/model-gateway` | Wave 5, in progress; not in the local world below |
-| Memory and learning, authoring through preview timelines, the Raccoon World demo, hosted and shared worlds | See the wave plans | Planned, Waves 6 to 12 |
+| Memory and learning, authoring through preview timelines, a complete demo world, the open-source GA release | See the wave plans | Planned, Waves 6 to 9 |
 
-A *wave* is one large, mostly sequential stage of the delivery plan. There are thirteen, numbered 0 to 12, and each has a plan in [`docs/waves/`](docs/waves/).
+A *wave* is one large, mostly sequential stage of the delivery plan. There are ten, numbered 0 to 9; the plans for Waves 6 to 9 are in [`docs/waves/`](docs/waves/).
 
 ## Quick start
 
@@ -157,8 +157,7 @@ A few boundaries are intentionally strong:
 
 ### Related repositories
 
-- [`clockgrove/raccoon-world`](https://github.com/clockgrove/raccoon-world): Raccoon World, the first reference world. It holds its own pack, art and style bible, and builds against a pinned Clockgrove commit through the [external-world commands](docs/protocols/world-presentation.md#external-local-session).
-- [`clockgrove/pendulum`](https://github.com/clockgrove/pendulum): Clockgrove Pendulum, formerly Pendulum, the agent tooling used to develop Clockgrove through GitHub Issues, pull requests and checks. This repository's `.github/workflows/pendulum.yml` still runs it under its old name, `clockgrove/pendulum@v0.9.37`. Clockgrove does not need it to build or run. Agent skills for working in this repository live in `.agents/skills/`, with `.claude/skills/` linking to them.
+- [`clockgrove/pendulum`](https://github.com/clockgrove/pendulum): the agent tooling used to develop Clockgrove through GitHub Issues, pull requests and checks. `.github/workflows/pendulum.yml` runs it. Clockgrove does not need it to build or run. Agent skills for working in this repository live in `.agents/skills/`, with `.claude/skills/` linking to them.
 - `clockgrove/.github`: the organization profile and shared GitHub metadata.
 
 ## Accounts and secrets
@@ -184,8 +183,7 @@ Start with the [documentation index](docs/clockgrove-documentation-index.md). It
 
 | To | Read |
 | --- | --- |
-| Understand the product and its scope | [PRD v0.5.10](docs/clockgrove-prd-v0.5.md) |
-| Understand the architecture | [Implementation plan v3.12](docs/clockgrove-cloudflare-implementation-plan.md), [accepted ADRs](docs/adr/) |
+| Understand the architecture | [Fixed decisions](docs/clockgrove-documentation-index.md#fixed-decisions), [accepted ADRs](docs/adr/) |
 | See what each wave delivers | [`docs/waves/`](docs/waves/), [incremental-delivery ADR](docs/adr/clockgrove-adr-incremental-wave-delivery-and-evidence.md) |
 | Drive the simulator from the command line | [CLI reference](packages/simulator/docs/cli.md), [scenarios](packages/simulator/docs/scenarios.md) |
 | Write a world pack | [Source and compatibility](packages/world-pack-sdk/docs/source-and-compatibility.md), [pack conformance](packages/simulator/docs/conformance.md) |

@@ -1,6 +1,6 @@
 # Clockgrove development instructions
 
-Start from the Documentation map and read only the contract for the package or subsystem you touch. For product and runtime authority, read `README.md` and `docs/clockgrove-documentation-index.md`. Resolve conflicts in the order the index's §2 gives; never pick the convenient document.
+Start from the Documentation map and read only the contract for the package or subsystem you touch. For product and runtime authority, read `README.md` and `docs/clockgrove-documentation-index.md`. Resolve conflicts in the index's authority order; never pick the convenient document.
 
 ## Documentation map
 

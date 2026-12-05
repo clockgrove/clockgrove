@@ -14,7 +14,7 @@ These win over this page.
 - `packages/world-pack-sdk/docs/`: source and compatibility, collections, migrations, hashing and output, refusal codes, fixtures.
 - `packages/simulator/docs/genesis.md`, `conformance.md` and `cli.md`: seeding, the conformance suite, reference review, the `clockgrove pack` commands.
 - `docs/protocols/world-presentation.md`: the world inputs a pack supplies and its asset ids.
-- `docs/runbooks/runtime.md`, "Durable world provisioning and readiness", and `docs/clockgrove-cloudflare-implementation-plan.md` §8.
+- `docs/runbooks/runtime.md`, "Durable world provisioning and readiness".
 - `worlds/fixture/README.md`: the fixture packs.
 
 ## World-agnostic engine

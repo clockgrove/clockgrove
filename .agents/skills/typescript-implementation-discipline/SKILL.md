@@ -11,7 +11,6 @@ Make the right path easy and a boundary violation obvious.
 
 These win over this page.
 
-- `docs/clockgrove-cloudflare-implementation-plan.md` §5.2 dependency direction, §5.3 ports, §5.4 coding conventions, §6 IDs and envelopes.
 - `dependency-cruiser.config.mjs` and `scripts/check-boundaries.mjs`: the enforced package rules (`pnpm check`).
 - `AGENTS.md`, Dependencies: an existing SDK or library before your own; exceptions get an ADR.
 - `docs/runbooks/development.md`, `testing.md` and `design-checklist.md`.

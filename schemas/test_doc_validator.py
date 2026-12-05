@@ -80,7 +80,6 @@ Amended (2026-11-01): the observer is Claude Code, the agent the maintainer orch
 **Status:** Coding-agent implementation specification
 **Version:** 1.0
 **Date:** August 18, 2026
-**Parent plan:** `clockgrove-cloudflare-implementation-plan.md` v3.8
 
 ---
 """
@@ -93,7 +92,7 @@ Amended (2026-11-01): the observer is Claude Code, the agent the maintainer orch
 
 **Status:** Current
 **Date:** August 18, 2026
-**Accepted baseline:** `other-prd.md` v1.0; `other-plan.md` v2.0
+**Accepted baseline:** implementation Waves 6–9
 
 ---
 """

@@ -9,7 +9,7 @@ Try to break the proposal while change is cheap. Attack assumptions, not style.
 
 ## Inputs
 
-Read the proposal, the documents it claims to follow (ADRs, PRD and architecture sections, wave plan, and the package contract from the Documentation map in `AGENTS.md`), and `architecture-guardian`. Check every claim against those documents, not memory. Supporting reviews are rationale, not authority (`docs/clockgrove-documentation-index.md` §2).
+Read the proposal, the documents it claims to follow (ADRs, protocol contracts, wave plan, and the package contract from the Documentation map in `AGENTS.md`), and `architecture-guardian`. Check every claim against those documents, not memory. Resolve conflicts with `docs/clockgrove-documentation-index.md`, "Authority order".
 
 Start with:
 
@@ -28,7 +28,7 @@ Run the ones that apply.
 4. **Durability.** What lives only in memory or on local disk? Can a blank process rebuild? Are durable IDs independent of runtime instances?
 5. **Scale.** Logical versus active population, hot partitions, fan-out. Can a broad event avoid one write per dormant actor? Where is global coordination hidden? What measured threshold triggers partitioning?
 6. **Framework or provider.** What does it delete? Does it add a second state machine or retry model? Are its durability semantics compatible? Can it sit behind a project-owned adapter? Is it backed by current primary documentation? What is the way out?
-7. **Data model.** Keep the index §9 terms distinct: workspace versus world membership, principal versus persona versus presence, mobility versus use, attribution versus sponsorship, event versus projection, logical actor versus runtime process, world time versus wall time, desired versus applied lifecycle.
+7. **Data model.** Keep the index's "Terms" distinct: workspace versus world membership, principal versus persona versus presence, mobility versus use, event versus projection, logical actor versus runtime process, world time versus wall time, desired versus applied lifecycle.
 8. **Security and privacy.** Who can forge each identity or permission field? Are trusted fields resolved server-side? Can projection leak private cognition (only `public_scene` enters shared projection)? Can guessed IDs cross a world or tenant? Does an admin or provider role grant in-world power? Is a denial safe for the caller?
 9. **Replay and timelines.** Which nondeterministic inputs are recorded? Does replay resend external effects? Can a preview branch leak into live state? Are corrections append-only?
 10. **Simplicity.** Propose at least one smaller alternative: a logical boundary before a service, an adapter with a fake before a provider, a project-owned state machine before a framework. If nothing important is lost, prefer it.

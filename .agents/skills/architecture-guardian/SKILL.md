@@ -9,7 +9,7 @@ Architecture keeps semantics intact under failure, scale and provider replacemen
 
 ## Read the owning authority first
 
-Resolve authority in the order of `docs/clockgrove-documentation-index.md` §2: accepted ADRs in `docs/adr/`, the PRD (`docs/clockgrove-prd-v0.5.md`), the architecture plan (`docs/clockgrove-cloudflare-implementation-plan.md`), then the current wave plan in `docs/waves/`. Then read the package contract from the Documentation map in `AGENTS.md`. Those documents win over this skill. If they conflict with each other, surface the conflict.
+Resolve authority in the order of `docs/clockgrove-documentation-index.md`, "Authority order": accepted ADRs in `docs/adr/`, protocol and package contracts, runbooks, then the active wave plan in `docs/waves/`. Read the package contract from the Documentation map in `AGENTS.md`. Those documents win over this skill. If they conflict with each other, surface the conflict.
 
 ## Start with authority, not technology
 
@@ -25,11 +25,11 @@ Two systems that can each claim a fact will eventually disagree.
 
 ## Boundaries to preserve
 
-The full list is index §7. The ones most often broken:
+The full list is the index's "Fixed decisions". The ones most often broken:
 
 - **Models and tools propose; typed authorized application paths mutate.**
 - **PostgreSQL is canonical world history.** Durable Objects, queues, workflows, caches, indexes and client state are execution or rebuildable projection.
-- **Management Plane and World Runtime Plane stay separate**, even in one deployable. Management never writes world truth; Runtime never holds payment-provider state (Management/Runtime ADR).
+- **Management and Runtime authority stay separate** inside one deployment. Management owns identity links and provisioning and never writes world truth. The engine never handles money (`docs/protocols/usage.md`).
 - **Logical identity is not placement.** An actor or object implies no resident process, model call or Durable Object. A runtime instance ID is diagnostic only.
 - **Provider identity is not domain identity.** Provider SDK types stay behind project-owned adapters and composition roots (`AGENTS.md`, Product and capability boundaries).
 - **The engine is world-agnostic.** Platform code names no world except `worlds/fixture` and `worlds/playground`; `scripts/world-boundaries.json` lists the refused identifiers and `pnpm check` enforces them.
@@ -72,7 +72,7 @@ Work scales with activity, not population: dormant logical actors, sparse schedu
 
 Every change answers the six questions in `docs/runbooks/design-checklist.md` before code and again at handoff.
 
-Write an ADR in `docs/adr/` (validated by `pnpm run verify:docs`) when a change alters authoritative ownership, durable identity, the Management/Runtime split, replay or memory semantics, provider dependency posture, consistency or fencing, recovery, public compatibility, or another index §7 invariant. Follow the index §10 baseline revision rule so affected documents move together. Local implementation choices need no ADR.
+Write an ADR in `docs/adr/` (validated by `pnpm run verify:docs`) when a change alters authoritative ownership, durable identity, the Management/Runtime split, replay or memory semantics, provider dependency posture, consistency or fencing, recovery, public compatibility, or another fixed decision in the index. Follow the index's "Changing a decision" so affected documents move together. Local implementation choices need no ADR.
 
 ## Output
 

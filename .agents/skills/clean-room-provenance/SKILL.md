@@ -40,7 +40,7 @@ Never commit API keys, tokens, private keys, credentials, customer identifiers o
 
 ## Migrating documents
 
-Never present a truncated or reconstructed source as canonical. If an artifact cannot be retrieved whole, do not fill gaps from memory and do not commit an excerpt under the canonical name; say what is missing. Label format transformations (for example DOCX to Markdown). Private working history stays out of the repository (index §8).
+Never present a truncated or reconstructed source as canonical. If an artifact cannot be retrieved whole, do not fill gaps from memory and do not commit an excerpt under the canonical name; say what is missing. Label format transformations (for example DOCX to Markdown). Private working history stays out of the repository.
 
 ## Review questions
 

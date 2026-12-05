@@ -239,11 +239,8 @@ def _optional_version(metadata: dict[str, str], errors: list[str]) -> None:
 
 
 def _validate_adr_applies_to(value: str, errors: list[str]) -> None:
-    lowered = value.lower()
-    if "prd" not in lowered:
-        errors.append("ADR 'Applies to' must reference the PRD baseline")
-    if "implementation plan" not in lowered and "wave" not in lowered:
-        errors.append("ADR 'Applies to' must reference an implementation plan or wave authority")
+    if "wave" not in value.lower():
+        errors.append("ADR 'Applies to' must reference the applicable waves")
 
 
 def _validate_adr_accepted_baseline(value: str, errors: list[str]) -> None:
