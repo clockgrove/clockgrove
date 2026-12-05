@@ -1,4 +1,8 @@
-import type { LearnedCognition, LearnedEntry } from "@clockgrove/domain";
+import {
+  type LearnedCognition,
+  type LearnedEntry,
+  validateUtilityPolicy,
+} from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import type { PlanningRequest } from "../src/systems/utility/ambiguity.js";
 import { DEFAULT_UTILITY, food, SNACK_SPEC, utilityWorld, WITH } from "./decisions.scenario.js";
@@ -68,8 +72,8 @@ it("keeps advancing a rule-based policy once a shelter an actor selected is reti
   expect(sheltered).toEqual([]);
 });
 
-// Issue 523: version 2 escalates on real novelty (no evidence at all) and on close calls in basis
-// points of the best score; version 1 keeps its recorded rules for journals made before it.
+// Issue 523: the declaration escalates on real novelty (no evidence at all) and on close calls in
+// basis points of the best score.
 const requestsOf = (run: ReturnType<typeof runChain>, at?: bigint) =>
   run.calls.flatMap((call) =>
     call.outcome.ok
@@ -83,12 +87,12 @@ const requestsOf = (run: ReturnType<typeof runChain>, at?: bigint) =>
 
 it("raises a novelty request only for a target the actor holds no evidence about", async () => {
   const NOVELTY = [{ kind: "unperceived-target" }];
-  const den = async (version: 1 | 2, kind: "memory" | "belief" | "learned" | "none") => {
+  const den = async (kind: "memory" | "belief" | "learned" | "none") => {
     const world = await utilityWorld({
       ...SNACK_SPEC,
       // Hungry enough that the den outscores staying on need alone, with nothing believed of it.
       hunger: 9000,
-      ambiguity: { schemaVersion: version, conditions: NOVELTY },
+      ambiguity: { schemaVersion: 2, conditions: NOVELTY },
       // Beyond the 3000 perception range: only cognition makes the den a candidate.
       items: [food("den", [8000, 0], 6)],
       scripted:
@@ -125,12 +129,26 @@ it("raises a novelty request only for a target the actor holds no evidence about
     return requestsOf(runChain({ ...world, template }, kind, 500n));
   };
   const novel = { kind: "unperceived-target", targetObjectId: "den" };
-  expect(await den(2, "memory")).toEqual([]);
-  expect(await den(2, "learned")).toEqual([]);
-  expect(await den(2, "belief")).toEqual([]);
-  expect(await den(2, "none")).toEqual([[2, novel]]);
-  // A journal recorded under version 1 replays with the request it recorded on a belief.
-  expect(await den(1, "learned")).toEqual([[1, novel]]);
+  expect(await den("memory")).toEqual([]);
+  expect(await den("learned")).toEqual([]);
+  expect(await den("belief")).toEqual([]);
+  expect(await den("none")).toEqual([[2, novel]]);
+});
+
+it("refuses an ambiguity declaration of version 1 at its schemaVersion", async () => {
+  const { utility, wellbeing } = (await utilityWorld(SNACK_SPEC)).template.pack.pack.policy;
+  const v1 = { schemaVersion: 1, conditions: [{ kind: "score-margin", maxMargin: 50000n }] };
+  let refused: unknown;
+  try {
+    validateUtilityPolicy({ ...utility, ambiguity: v1 }, wellbeing);
+  } catch (error) {
+    refused = error;
+  }
+  expect(refused).toMatchObject({
+    name: "UtilityValidationError",
+    path: "policy.utility.ambiguity.schemaVersion",
+    message: "policy.utility.ambiguity.schemaVersion: unsupported ambiguity schema version",
+  });
 });
 
 it("judges a close call in basis points of the best score, whatever the actor's hunger", async () => {
@@ -173,10 +191,6 @@ it("judges a close call in basis points of the best score, whatever the actor's 
     ]);
     expect(await verdicts(v2(1111), hunger)).toEqual([]);
   }
-  // The raw version-1 margin that holds at hunger 500 does not at 9000.
-  const raw = { schemaVersion: 1, conditions: [{ kind: "score-margin", maxMargin: "50000" }] };
-  expect(await verdicts(raw, 500)).toHaveLength(1);
-  expect(await verdicts(raw, 9000)).toEqual([]);
   // An exact tie still holds at 0 basis points.
   expect(await verdicts(v2(0), 9000, 10000)).toEqual([
     [2, { kind: "score-margin", maxMarginBp: 0, margin: 0n }],

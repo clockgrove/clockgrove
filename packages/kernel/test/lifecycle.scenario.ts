@@ -3,7 +3,7 @@ import {
   createWorldState,
   decodeWorldScenario,
   deriveEnvironmentState,
-  type LifecyclePolicyV1,
+  type LifecyclePolicy,
   type NamedRandomState,
   replayWorldEvents,
   type WorldState,
@@ -273,38 +273,49 @@ export function applyLifecycle(
   actorIds: readonly string[],
 ): Loose {
   const values = part.lifecycle;
+  const archetypes = (sample.initialState.entities as Loose[])
+    .filter((entity) => entity.needs !== undefined)
+    .map((entity) => String(entity.archetypeId));
   sample.pack.policy.lifecycle = {
-    schemaVersion: 1,
-    stages: values.stages.map(([name, startsAtAgeMs]) => ({
-      name,
-      startsAtAgeMs: String(startsAtAgeMs),
-    })),
-    lifespanMs: String(values.lifespanMs),
-    deathHealth: values.deathHealth,
-    reproduction: {
-      fertileStages: [...values.fertileStages],
-      conceptionIntervalMs: String(values.conceptionIntervalMs),
-      conceptionChance: values.conceptionChance,
-      coParent: values.coParent,
-      gestationMs: String(values.gestationMs),
-      gestationMilestones: values.milestones.map(([name, atMs]) => ({ name, atMs: String(atMs) })),
-      cooldownMs: String(values.cooldownMs),
-      maxPopulation: values.maxPopulation,
-    },
-    successorRule: values.successorRule,
-    ...(values.seasonal === undefined
-      ? {}
-      : {
-          seasonal: {
-            schemaVersion: 1,
-            yearLengthMs: String(values.seasonal.yearLengthMs),
-            seasons: values.seasonal.seasons.map(([name, startMs]) => ({
-              name,
-              startMs: String(startMs),
-            })),
-            conceptionSeasons: [...values.seasonal.conceptionSeasons],
-          },
-        }),
+    schemaVersion: 2,
+    kinds: [
+      {
+        archetypes: [...new Set(archetypes)].sort(compare),
+        stages: values.stages.map(([name, startsAtAgeMs]) => ({
+          name,
+          startsAtAgeMs: String(startsAtAgeMs),
+        })),
+        lifespanMs: String(values.lifespanMs),
+        deathHealth: values.deathHealth,
+        reproduction: {
+          fertileStages: [...values.fertileStages],
+          conceptionIntervalMs: String(values.conceptionIntervalMs),
+          conceptionChance: values.conceptionChance,
+          coParent: values.coParent,
+          gestationMs: String(values.gestationMs),
+          gestationMilestones: values.milestones.map(([name, atMs]) => ({
+            name,
+            atMs: String(atMs),
+          })),
+          cooldownMs: String(values.cooldownMs),
+          maxPopulation: values.maxPopulation,
+        },
+        successorRule: values.successorRule,
+        ...(values.seasonal === undefined
+          ? {}
+          : {
+              seasonal: {
+                schemaVersion: 1,
+                yearLengthMs: String(values.seasonal.yearLengthMs),
+                seasons: values.seasonal.seasons.map(([name, startMs]) => ({
+                  name,
+                  startMs: String(startMs),
+                })),
+                conceptionSeasons: [...values.seasonal.conceptionSeasons],
+              },
+            }),
+      },
+    ],
   };
   const ids = [...actorIds].sort(compare);
   const households = new Set<string>();
@@ -967,8 +978,8 @@ export interface LongRun {
 /** Advances the long-run fixture through `days` environment days in calls of `stepDays` days. */
 export async function lifeLongRun(name: string, days: number, stepDays: number): Promise<LongRun> {
   const start = await lifeWorld(LONG_SPEC);
-  const lifecycle = start.template.pack.pack.policy.lifecycle as LifecyclePolicyV1;
-  const maxPopulation = lifecycle.reproduction.maxPopulation;
+  const lifecycle = start.template.pack.pack.policy.lifecycle as LifecyclePolicy;
+  const maxPopulation = lifecycle.kinds[0]!.reproduction.maxPopulation;
   const problems = new Set<string>();
   const flag = (what: string, bad: boolean): void => {
     if (bad) problems.add(what);

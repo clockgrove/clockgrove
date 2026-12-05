@@ -12,7 +12,7 @@
     "Pack installation/genesis/readiness records survive every crash window; retry never duplicates seed state, cognition, schedules, membership, persona, or inventory.",
     "Snapshot plus suffix replay equals full replay and live state.",
     "Corrupt snapshot/event/bundle causes explicit verified failure.",
-    "Replay/rebuild/upcasters pass every supported historic fixture.",
+    "Replay and rebuild pass every supported fixture.",
     "Export bundle verifies offline.",
     "Inspector traverses a complete causal chain with authorization.",
     "Main remains deployable and local bootstrap remains one-command reproducible."

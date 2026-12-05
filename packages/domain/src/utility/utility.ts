@@ -13,7 +13,7 @@ export const SCRIPTED_REF_PREFIX = "scripted:";
 export const MAX_SCRIPTED_ENTRIES = 64;
 export const LEARNED_COGNITION_VERSION = 1;
 export const LEARNED_REF_PREFIX = "learned:";
-/** The current ambiguity declaration version; version 1 is still read, for recorded worlds. */
+/** The only admitted ambiguity declaration version. */
 export const AMBIGUITY_DECLARATION_VERSION = 2;
 /** The closed set of ambiguity conditions, in their canonical (sorted) order. */
 export const AMBIGUITY_CONDITION_KINDS = Object.freeze([
@@ -36,45 +36,24 @@ const MAX_SIM_TIME = (1n << 63n) - 1n;
 export type AmbiguityConditionKind = (typeof AMBIGUITY_CONDITION_KINDS)[number];
 
 /**
- * One version-1 ambiguity condition, kept so worlds and journals recorded under it replay as
- * recorded: `score-margin` holds when the two best eligible candidates' scores differ by at most
- * the raw `maxMargin`; `unperceived-target` holds when the selected seek's target is unperceived
- * and not fully remembered (`remembered !== 10000`), so a believed target counts as novel.
- */
-export type AmbiguityConditionV1 =
-  | Readonly<{ kind: "score-margin"; maxMargin: bigint }>
-  | Readonly<{ kind: "unperceived-target" }>;
-
-/**
- * One version-2 ambiguity condition. `score-margin` holds when `best - second <= best *
- * maxMarginBp / 10000`: the margin is basis points (0..10000) of the best candidate's score, so
- * the same near-tie holds at any need level, and `maxMarginBp: 0` holds on exact ties only.
+ * One ambiguity condition. `score-margin` holds when `best - second <= best * maxMarginBp /
+ * 10000`: the margin is basis points (0..10000) of the best candidate's score, so the same
+ * near-tie holds at any need level, and `maxMarginBp: 0` holds on exact ties only.
  * `unperceived-target` (novelty) holds only when the actor has no evidence about the selected
  * seek's target: its `perceived`, `remembered` and `expectation` features are all zero, scripted
  * and learned entries alike. A remembered or believed target out of view, such as the actor's own
  * den, is not novel.
  */
-export type AmbiguityConditionV2 =
+export type AmbiguityCondition =
   | Readonly<{ kind: "score-margin"; maxMarginBp: number }>
   | Readonly<{ kind: "unperceived-target" }>;
 
-export type AmbiguityCondition = AmbiguityConditionV1 | AmbiguityConditionV2;
-
-/**
- * Versioned, bounded declaration of the routine choices a later planner may take up. A world
- * keeps the version it was built with, so its planning requests replay under that version.
- */
-export type AmbiguityDeclaration =
-  | Readonly<{
-      schemaVersion: 1;
-      /** One condition per kind at most, sorted by kind. */
-      conditions: readonly AmbiguityConditionV1[];
-    }>
-  | Readonly<{
-      schemaVersion: 2;
-      /** One condition per kind at most, sorted by kind. */
-      conditions: readonly AmbiguityConditionV2[];
-    }>;
+/** Versioned, bounded declaration of the routine choices a later planner may take up. */
+export type AmbiguityDeclaration = Readonly<{
+  schemaVersion: 2;
+  /** One condition per kind at most, sorted by kind. */
+  conditions: readonly AmbiguityCondition[];
+}>;
 
 /**
  * When a decision point fires on a planning request: `score-margin` when the request's margin is
@@ -477,9 +456,8 @@ function validateDecisionPoints(value: unknown, path: string): void {
 /** Validates an untrusted ambiguity declaration; throws `UtilityValidationError`. */
 function validateAmbiguityDeclaration(value: unknown, path: string): void {
   const root = exactObject(value, ["schemaVersion", "conditions"], path);
-  if (root.schemaVersion !== 1 && root.schemaVersion !== AMBIGUITY_DECLARATION_VERSION)
+  if (root.schemaVersion !== AMBIGUITY_DECLARATION_VERSION)
     fail(`${path}.schemaVersion`, "unsupported ambiguity schema version");
-  const marginField = root.schemaVersion === 1 ? "maxMargin" : "maxMarginBp";
   const conditions = root.conditions;
   if (!Array.isArray(conditions) || Object.getPrototypeOf(conditions) !== Array.prototype)
     return fail(`${path}.conditions`, "expected an array");
@@ -500,17 +478,10 @@ function validateAmbiguityDeclaration(value: unknown, path: string): void {
     previous = order;
     const record = exactObject(
       condition,
-      kind === "score-margin" ? ["kind", marginField] : ["kind"],
+      kind === "score-margin" ? ["kind", "maxMarginBp"] : ["kind"],
       at,
     );
-    if (kind === "score-margin" && marginField === "maxMarginBp")
-      basisPoints(record.maxMarginBp, `${at}.maxMarginBp`, 0);
-    else if (kind === "score-margin") {
-      const margin = record.maxMargin;
-      // Decision: the same bound every fixed-point policy bigint carries (FIXED_POINT_LIMIT).
-      if (typeof margin !== "bigint" || margin < 0n || margin > FIXED_POINT_LIMIT)
-        fail(`${at}.maxMargin`, "expected a nonnegative fixed-point bigint");
-    }
+    if (kind === "score-margin") basisPoints(record.maxMarginBp, `${at}.maxMarginBp`, 0);
   }
 }
 

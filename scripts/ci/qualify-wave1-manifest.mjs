@@ -341,7 +341,7 @@ export function exitChecklist(manifest, items) {
     },
     {
       evidence: receipts("test"),
-      pending: `${REVIEW}: which passing tests prove the historic upcasts`,
+      pending: `${REVIEW}: which passing tests prove each format is admitted at its one current version`,
     },
     {
       evidence: receipts("check", "test"),

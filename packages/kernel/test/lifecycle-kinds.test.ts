@@ -1,4 +1,5 @@
 // Lifecycle per kind and the mate rule (#355), short enough for `pnpm test`.
+import { validateLifecyclePolicy } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import {
   conceptionDecisions,
@@ -21,16 +22,12 @@ describe("kinds and mates", () => {
         ["b-dog", null],
       ],
     });
-    const { schemaVersion: _, ...kind } = sample.pack.policy.lifecycle;
-    sample.pack.policy.lifecycle = {
-      schemaVersion: 2,
-      kinds: [{ archetypes: ["reference.weather@1"], ...kind }],
-    };
+    expect(sample.pack.policy.lifecycle.kinds[0].archetypes).toEqual(["reference.weather@1"]);
     sample.pack.archetypes.push("reference.dog@1");
     sample.initialState.entities.find(
       (entity: { objectId: string }) => entity.objectId === "b-dog",
     ).archetypeId = "reference.dog@1";
-    // The declared adult founder, born at -2000 with a 12000 ms lifespan, dies at 10000; a v1 dog born at 0 would die at 12000.
+    // The declared adult founder, born at -2000 with a 12000 ms lifespan, dies at 10000; a declared dog born at 0 would die at 12000.
     const run = lifeChain(await lifeWorldFromSample(sample), "kinds", 13000n);
     expect(
       eventsOf(run.events, "lifecycle.died").map((e) => [payloadOf(e).objectId, timeOf(e)]),
@@ -51,6 +48,23 @@ describe("kinds and mates", () => {
       conceptions: 0,
       gestation: null,
       death: null,
+    });
+  });
+
+  it("refuses a single-kind lifecycle policy of version 1 at its schemaVersion", async () => {
+    const world = await lifeWorldFromSample(lifecycleSample(SURE_SPEC));
+    const { lifecycle, wellbeing } = world.template.pack.pack.policy;
+    const { archetypes: _, ...kind } = lifecycle!.kinds[0]!;
+    let refused: unknown;
+    try {
+      validateLifecyclePolicy({ schemaVersion: 1, ...kind }, wellbeing);
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toMatchObject({
+      name: "LifecycleValidationError",
+      path: "policy.lifecycle.schemaVersion",
+      message: "policy.lifecycle.schemaVersion: unsupported lifecycle schema version",
     });
   });
 
@@ -92,11 +106,7 @@ describe("kinds and mates", () => {
 
   it("refuses a co-parent of another archetype, even one the same kind declares", async () => {
     const sample = lifecycleSample(PAIR_SPEC);
-    const { schemaVersion: _, ...kind } = sample.pack.policy.lifecycle;
-    sample.pack.policy.lifecycle = {
-      schemaVersion: 2,
-      kinds: [{ archetypes: ["reference.dog@1", "reference.weather@1"], ...kind }],
-    };
+    sample.pack.policy.lifecycle.kinds[0].archetypes = ["reference.dog@1", "reference.weather@1"];
     sample.pack.archetypes.push("reference.dog@1");
     sample.initialState.entities.find(
       (entity: { objectId: string }) => entity.objectId === "b-resident",

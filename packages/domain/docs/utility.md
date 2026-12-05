@@ -52,29 +52,24 @@ refuses any other. `replayWorldEvents` reduces each event as journaled; nothing 
 
 `UtilityPolicy.ambiguity` (`AmbiguityDeclaration`) is optional. Without it no planning request is
 produced. It is `{schemaVersion, conditions}`: one or two conditions from `AMBIGUITY_CONDITION_KINDS`,
-at most one per kind, sorted by kind. `AMBIGUITY_DECLARATION_VERSION` is 2.
+at most one per kind, sorted by kind. `AMBIGUITY_DECLARATION_VERSION` is 2, the only version admitted.
 
 | Condition | Ambiguous when |
 | --- | --- |
 | `{kind: "score-margin", maxMarginBp}` | `best - second <= best * maxMarginBp / 10000` (bigint division) over the two best eligible candidates. `maxMarginBp` is 0 to 10000; `0` makes only exact ties ambiguous |
 | `{kind: "unperceived-target"}` | the selected seek's target has zero `perceived`, `remembered` and `expectation` features, scripted and learned alike. A remembered or believed target is not novel |
 
-Validation also accepts `schemaVersion: 1`, whose `score-margin` is `{maxMargin}` (a raw bigint gap,
-0 to `FIXED_POINT_LIMIT`) and whose `unperceived-target` holds when `remembered !== 10000`. Packs
-cannot declare version 1 ([refusal codes](../../world-pack-sdk/docs/refusal-codes.md)).
-
 `validateUtilityPolicy` refuses at `policy.utility.ambiguity` or below:
 
-- a missing or extra field, or a `schemaVersion` other than 1 or 2;
+- a missing or extra field, or a `schemaVersion` other than 2;
 - empty, sparse or too long `conditions` (`...conditions`);
 - a condition that is not an object (`...conditions[i]`);
 - an unknown, repeated or out-of-order kind (`...conditions[i].kind`);
-- a version-2 `maxMarginBp` that is missing or not an integer 0 to 10000
-  (`...conditions[i].maxMarginBp`; `maxMargin` there is an extra field);
-- a version-1 `maxMargin` that is missing, not a bigint or out of range (`...conditions[i].maxMargin`).
+- a `maxMarginBp` that is missing or not an integer 0 to 10000 (`...conditions[i].maxMarginBp`;
+  any other condition field, such as `maxMargin`, is an extra field at its name).
 
 The kernel reports these as `invalid-input` under `pack.pack.`. `decodeWorldScenario` reads
-`maxMargin` as a decimal string and `maxMarginBp` as a number. The kernel owns the planning request
+`maxMarginBp` as a number. The kernel owns the planning request
 ([utility decisions](../../kernel/docs/utility-decisions.md)).
 
 ## Decision points

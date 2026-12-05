@@ -106,10 +106,9 @@ function topTwoGaps(subjects) {
  * else the pack's own decision points under its own ambiguity declaration; else, by default,
  * every utility decision (the margin is the span's largest top-two gap). Classification: the
  * operator's cohort margin when stated, else the pack's declared score-margin, else none.
- * The operator's margins are raw top-two gaps, so they sample through a version-1 declaration;
- * a version-1 pack's novelty condition rides in it, and a version-2 pack's (no evidence at all)
- * samples beside it as its own version-2 declaration (`novelty`). A version-2 pack's own margin is
- * basis points of each decision's best score (`marginBp`).
+ * The operator's margins are raw top-two gaps (`samplingMargin`, in place of an ambiguity
+ * declaration); the pack's novelty condition samples beside it (`novelty`). The pack's own margin
+ * is basis points of each decision's best score (`marginBp`).
  */
 export function shadowMargins(simulation, margin, cohortMargin) {
   const utility = simulation.pack.behaviorPolicy?.utility;
@@ -120,18 +119,9 @@ export function shadowMargins(simulation, margin, cohortMargin) {
   const packNovelty = (utility.ambiguity?.conditions ?? []).filter(
     (condition) => condition.kind !== "score-margin",
   );
-  const versionOne = utility.ambiguity?.schemaVersion === 1;
-  const novelty = versionOne ? packNovelty : [];
   const beside =
-    versionOne || packNovelty.length === 0
-      ? {}
-      : { novelty: { schemaVersion: 2, conditions: packNovelty } };
-  const packMargin =
-    declared === undefined
-      ? null
-      : "maxMarginBp" in declared
-        ? { maxMarginBp: declared.maxMarginBp }
-        : declared.maxMargin;
+    packNovelty.length === 0 ? {} : { novelty: { schemaVersion: 2, conditions: packNovelty } };
+  const packMargin = declared === undefined ? null : { maxMarginBp: declared.maxMarginBp };
   const cohort =
     cohortMargin !== undefined
       ? { margin: cohortMargin, source: "operator" }
@@ -141,10 +131,7 @@ export function shadowMargins(simulation, margin, cohortMargin) {
   if (margin !== undefined)
     return {
       sampling: { rule: "operator-margin", margin },
-      ambiguity: {
-        schemaVersion: 1,
-        conditions: [{ kind: "score-margin", maxMargin: margin }, ...novelty],
-      },
+      samplingMargin: margin,
       ...beside,
       cohort,
     };
@@ -160,10 +147,7 @@ export function shadowMargins(simulation, margin, cohortMargin) {
   );
   return {
     sampling: { rule: "every-decision", margin: widest },
-    ambiguity: {
-      schemaVersion: 1,
-      conditions: [{ kind: "score-margin", maxMargin: widest }, ...novelty],
-    },
+    samplingMargin: widest,
     ...beside,
     cohort,
   };
@@ -201,7 +185,8 @@ export function declarations(simulation, alias, margins, maxCalls, spend) {
     fallback: "utility-top-pick",
   };
   return {
-    ambiguity: margins.ambiguity,
+    ...(margins.ambiguity === undefined ? {} : { ambiguity: margins.ambiguity }),
+    ...(margins.samplingMargin === undefined ? {} : { samplingMargin: margins.samplingMargin }),
     ...(margins.novelty === undefined ? {} : { novelty: margins.novelty }),
     cohortMargin: margins.cohort.margin,
     decisionPoints: {
@@ -417,10 +402,8 @@ export async function runShadowDay(config, adapter) {
       subjects: [entry.subject],
       decider,
       declarations: {
-        ambiguity: {
-          schemaVersion: 1,
-          conditions: [{ kind: "score-margin", maxMargin: BigInt(entry.margin) }],
-        },
+        samplingMargin: BigInt(entry.margin),
+        cohortMargin: BigInt(entry.margin),
         decisionPoints: {
           schemaVersion: 1,
           points: [

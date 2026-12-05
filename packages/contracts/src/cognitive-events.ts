@@ -19,13 +19,13 @@ import {
  */
 export const COGNITIVE_EVENT_SCHEMA_VERSION = 1;
 
-/** `PerceptionRecorded` carries a body from version 2. */
+/** `PerceptionRecorded` is registered at version 2, with its body. */
 export const PERCEPTION_RECORDED_SCHEMA_VERSION = 2;
 
-/** `EpisodeRecorded` carries a body from version 2. */
+/** `EpisodeRecorded` is registered at version 2, with its body. */
 export const EPISODE_RECORDED_SCHEMA_VERSION = 2;
 
-/** `BeliefRevised` carries a body from version 2. */
+/** `BeliefRevised` is registered at version 2, with its body. */
 export const BELIEF_REVISED_SCHEMA_VERSION = 2;
 
 /** `RelationshipRevised` is registered at version 1, with its body (`docs/protocols/cognitive-events.md`). */
@@ -614,43 +614,38 @@ export function decodeRelationshipRevised(
   });
 }
 
-export type CognitiveEventProblem = "cognitive-privacy-class" | "cognitive-provenance-missing";
+export type CognitiveEventProblem =
+  | "cognitive-privacy-class"
+  | "cognitive-schema-version"
+  | "cognitive-provenance-missing";
 
 /**
  * The first contract rule a cognitive event breaks, or `undefined`: its class must be
- * `private_cognition`, and its payload must carry the type's subject ID and decodable provenance
- * owned by `actorId`. A version-2 `PerceptionRecorded`, `EpisodeRecorded` or `BeliefRevised` must
- * also decode as its body, as must a version-1 `RelationshipRevised`; a version-1 `BeliefRevised`
- * needs only the subject and provenance.
+ * `private_cognition`, its schema version must be the one its type is registered at
+ * (`cognitiveEventSchemaVersion`), and its payload must carry the type's subject ID and decodable
+ * provenance owned by `actorId`. A `PerceptionRecorded`, `EpisodeRecorded`, `BeliefRevised` or
+ * `RelationshipRevised` must also decode as its body.
  */
 export function cognitiveEventProblem(event: {
   readonly type: CognitiveEventType;
   readonly privacyClass: string;
   readonly actorId?: string;
-  readonly schemaVersion?: number;
+  readonly schemaVersion: number;
   readonly payload: unknown;
 }): CognitiveEventProblem | undefined {
   if (event.privacyClass !== COGNITIVE_PRIVACY_CLASS) return "cognitive-privacy-class";
+  if (event.schemaVersion !== cognitiveEventSchemaVersion(event.type))
+    return "cognitive-schema-version";
   try {
     const payload = record(event.payload, "payload");
     string(payload[COGNITIVE_EVENT_SUBJECTS[event.type]], "payload.subject");
     const provenance = decodeCognitiveProvenance(payload.provenance);
     if (event.actorId !== undefined && provenance.ownerActorId !== event.actorId)
       return "cognitive-provenance-missing";
-    if (
-      event.type === "PerceptionRecorded" &&
-      event.schemaVersion === PERCEPTION_RECORDED_SCHEMA_VERSION
-    )
-      decodePerceptionRecorded(payload);
-    if (event.type === "EpisodeRecorded" && event.schemaVersion === EPISODE_RECORDED_SCHEMA_VERSION)
-      decodeEpisodeRecorded(payload);
-    if (event.type === "BeliefRevised" && event.schemaVersion === BELIEF_REVISED_SCHEMA_VERSION)
-      decodeBeliefRevised(payload);
-    if (
-      event.type === "RelationshipRevised" &&
-      event.schemaVersion === RELATIONSHIP_REVISED_SCHEMA_VERSION
-    )
-      decodeRelationshipRevised(payload);
+    if (event.type === "PerceptionRecorded") decodePerceptionRecorded(payload);
+    if (event.type === "EpisodeRecorded") decodeEpisodeRecorded(payload);
+    if (event.type === "BeliefRevised") decodeBeliefRevised(payload);
+    if (event.type === "RelationshipRevised") decodeRelationshipRevised(payload);
   } catch (error) {
     if (error instanceof ContractDecodeError) return "cognitive-provenance-missing";
     throw error;

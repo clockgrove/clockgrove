@@ -156,7 +156,7 @@ export const LEARNED_READ_LIMIT = MAX_SCRIPTED_ENTRIES;
  * the command's transaction: each actor's held beliefs (its current-belief rows, `active` or
  * `weakened`, most confident first) and its `direct` episodes (by episode ID), at most
  * `LEARNED_READ_LIMIT` of each per actor, the most a decision can read. A world with no rows reads
- * none; a version-1 `BeliefRevised` row is never read.
+ * none.
  */
 export interface StoredLearnedCognition {
   readonly beliefs: readonly BeliefRevisedPayload[];

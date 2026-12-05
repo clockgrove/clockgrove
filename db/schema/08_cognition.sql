@@ -725,7 +725,7 @@ CREATE TABLE clockgrove.cognitive_events (
     CONSTRAINT cognitive_events_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
     CONSTRAINT cognitive_events_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text)),
     CONSTRAINT cognitive_events_provenance CHECK (clockgrove.cognitive_event_payload_valid(event_type, actor_id, payload)),
-    CONSTRAINT cognitive_events_schema_version_check CHECK (((schema_version = 1) OR ((event_type = ANY (ARRAY['PerceptionRecorded'::text, 'EpisodeRecorded'::text, 'BeliefRevised'::text])) AND (schema_version = 2))))
+    CONSTRAINT cognitive_events_schema_version_check CHECK ((((event_type = ANY (ARRAY['BeliefRevised'::text, 'EpisodeRecorded'::text, 'PerceptionRecorded'::text])) AND (schema_version = 2)) OR ((event_type <> ALL (ARRAY['BeliefRevised'::text, 'EpisodeRecorded'::text, 'PerceptionRecorded'::text])) AND (schema_version = 1))))
 );
 
 ALTER TABLE ONLY clockgrove.cognitive_events FORCE ROW LEVEL SECURITY;

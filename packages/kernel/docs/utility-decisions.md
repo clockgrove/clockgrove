@@ -99,15 +99,12 @@ novelty. Under `policy.utility.ambiguity` (see the
 `utility`-tier decision is checked after its trace is final; a `reflex` decision never is. Declared
 conditions are tried in kind order and the first that holds is recorded.
 
-Declaration version 2:
+Declaration version 2, the only one admitted:
 
 - `score-margin`: at least two eligible candidates, and best minus second best (selection order) is
   at most `best * maxMarginBp / 10000` (bigint division). `maxMarginBp: 0` holds on exact ties.
 - `unperceived-target`: the selected seek's target has `perceived`, `remembered` and `expectation`
   all 0. A remembered or believed target out of view is not novel.
-
-Version 1 is also accepted: `score-margin` compares the raw gap with `maxMargin`, and
-`unperceived-target` holds when `perceived` is 0 and `remembered` is not 10000.
 
 The decision then pushes a second draft, kind `planning-request`, right after its `routine` draft:
 
@@ -116,10 +113,9 @@ policyVersion, ambiguityVersion, condition, candidates, fallbackAction}`
 
 - `commandId` is the dispatched `world.decision` command; `requestId` is `planning_<fnv1a64>` of
   `["clockgrove-planning-request-v1", commandId]`.
-- `ambiguityVersion` is the declaration's `schemaVersion`.
-- `condition` is `{kind: "score-margin", maxMarginBp, margin}` (v2), `{kind: "score-margin",
-  maxMargin, margin}` (v1) or `{kind: "unperceived-target", targetObjectId}`; `margin` is the raw
-  top-two gap.
+- `ambiguityVersion` is the declaration's `schemaVersion` (2).
+- `condition` is `{kind: "score-margin", maxMarginBp, margin}` or `{kind: "unperceived-target",
+  targetObjectId}`; `margin` is the raw top-two gap.
 - `candidates` are the trace's eligible candidates in order, with features and scores;
   `fallbackAction` is the trace's `selectedAction`.
 
@@ -247,7 +243,7 @@ Frozen, returned, never thrown.
 | Code | Path | Check |
 | --- | --- | --- |
 | `invalid-input` | `pack.pack.policy.utility` or below (wrong type, missing or extra field, unknown `schemaVersion`, `scorer` or `scorerVersion`, no `wellbeing`, weight outside 0 to 10000, non-positive `unitsPerSecond` or `biteQuantity`, negative `perceptionRange`, relief outside 1 to 10000) | - |
-| `invalid-input` | `pack.pack.policy.utility.ambiguity` or below (not an object; missing or extra field; unknown `schemaVersion`; `conditions` empty, too long or sparse; at `conditions[i].kind` an unknown, out-of-order or repeated kind; `conditions[i].maxMarginBp` not an integer 0 to 10000; `conditions[i].maxMargin` not a bigint 0 to `FIXED_POINT_LIMIT`; an extra condition field at its name) | - |
+| `invalid-input` | `pack.pack.policy.utility.ambiguity` or below (not an object; missing or extra field; a `schemaVersion` other than 2; `conditions` empty, too long or sparse; at `conditions[i].kind` an unknown, out-of-order or repeated kind; `conditions[i].maxMarginBp` not an integer 0 to 10000; an extra condition field at its name) | - |
 | `invalid-input` | `partition.state.scriptedCognition` or below (wrong shape, unknown `schemaVersion`, `source` not `scripted`, more than 64 entries, bad or unordered `ref`, unsupported `kind`, value outside 0 to 10000, negative `effectiveAt`, no `utility` policy, `actorId` unknown, without needs or retired, `targetObjectId` not an active holder or shelter). A dead actor's entry is kept, not refused. | - |
 | `invalid-input` | `learnedCognition` (wrong shape, unknown `schemaVersion`, `source` not `learned`, `ref` without `learned:`, longer than 512, unordered or duplicated, unsupported `kind`, value outside 0 to 10000, `effectiveAt` not a non-negative signed 64-bit value, more than 64 entries for one actor) | - |
 | `invalid-input` | `payload.maxEvents` | - |

@@ -36,8 +36,7 @@ Paths locate the cause, for example `manifest.actors[0].archetype` or
 | `INVALID_SEED_COMMAND` | `manifest.seedCommands[i].payload` | a seed command that offers unbacked material or creates an object with positive inventory; declare initial inventory in actor resource components |
 | `SURFACE_BUDGET_EXCEEDED` | `manifest.policies[i]#policy.surfaces.zones` or `...zones[j].markCapacity` | more zones than `budgets.zones`, or a `markCapacity` above `budgets.marksPerZone` (domain check `surface.budget@1`, [surfaces](../../domain/docs/surfaces.md)); nothing is dropped |
 | `INVALID_POLICY` | the surface path | a malformed surface declaration |
-| `INVALID_POLICY` | `manifest.policies[i]#policy.utility.ambiguity.conditions[j].maxMargin` | a raw `maxMargin`; the message names its replacement, `maxMarginBp` (0..10000 basis points of the best score) ([utility](../../domain/docs/utility.md)) |
-| `INVALID_POLICY` | `manifest.policies[i]#policy.utility.ambiguity.schemaVersion` | ambiguity `schemaVersion: 1` |
+| `INVALID_POLICY` | `manifest.policies[i]#policy.utility.ambiguity.schemaVersion` or `#policy.lifecycle.schemaVersion` | any version but 2 ([utility](../../domain/docs/utility.md), [lifecycle](../../domain/docs/lifecycle.md)) |
 
 At run time, an unbacked offer or a positive-inventory object creation is a kernel
 `precondition-failed` refusal with check `resource.closed-world@1`

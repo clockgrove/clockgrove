@@ -89,6 +89,21 @@ function fixture(traits: readonly TraitDefinition[] = []) {
 
 // The goldens compose every committed object; this keeps the hostile-input, conflict, cycle and ordering properties no pack reaches.
 describe("object composition", () => {
+  it("refuses a component type registered again at another version", () => {
+    expect(() =>
+      createComponentRegistry([
+        counterRegistration(1),
+        counterRegistration(2) as ComponentRegistration<unknown>,
+      ]),
+    ).toThrow(
+      expect.objectContaining({
+        code: "DUPLICATE_REGISTRATION",
+        path: "registration.type",
+        message: "component type is already registered at another version",
+      }),
+    );
+  });
+
   it("maps noncanonical override data to INVALID_OVERRIDE without accessing or freezing it", () => {
     const f = fixture();
     let invoked = false;

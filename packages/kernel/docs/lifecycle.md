@@ -6,8 +6,8 @@ The lifecycle layer is active exactly when `policy.lifecycle` is present, which 
 
 ## Policy and state
 
-`LifecyclePolicy` is `schemaVersion` 1 (one lifecycle for every Needs actor) or 2 (`kinds`, each
-listing the pinned archetype ids `id@version` that follow it). A kind (`LifecycleKind`) holds:
+`LifecyclePolicy` is `schemaVersion` 2, the only version admitted: `kinds`, each listing the
+pinned archetype ids `id@version` that follow it. A kind (`LifecycleKind`) holds:
 
 | Field | Rule |
 | --- | --- |
@@ -113,7 +113,7 @@ Frozen, returned, never thrown.
 
 | Code | Path | Check |
 | --- | --- | --- |
-| `invalid-input` | `pack.pack.policy.lifecycle` or below (wrong shape, unknown `schemaVersion`, no `wellbeing`, number where a bigint is required, stage count outside 2 to 16, first stage not `0n`, stages not increasing or duplicated, bad `lifespanMs`, `deathHealth` out of range or not below `criticalHealth`, `conceptionChance` outside 0 to 10000, `maxPopulation` outside 1 to 128, empty or unknown `fertileStages`, milestones at `0n` or `gestationMs`, bad `coParent`, seasonal hook or `successorRule`) | - |
+| `invalid-input` | `pack.pack.policy.lifecycle` or below (wrong shape, a `schemaVersion` other than 2, no `wellbeing`, number where a bigint is required, stage count outside 2 to 16, first stage not `0n`, stages not increasing or duplicated, bad `lifespanMs`, `deathHealth` out of range or not below `criticalHealth`, `conceptionChance` outside 0 to 10000, `maxPopulation` outside 1 to 128, empty or unknown `fertileStages`, milestones at `0n` or `gestationMs`, bad `coParent`, seasonal hook or `successorRule`) | - |
 | `invalid-input` | `partition.state.lifecycle` or below (wrong shape, entries out of order or duplicated) | - |
 | `invalid-input` | `randomState.lifecycle` (policy without the stream) | - |
 | `invalid-input` | `continuation` (lifecycle stream position differs) | - |

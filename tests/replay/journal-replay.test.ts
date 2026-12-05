@@ -40,6 +40,13 @@ describe("journal replay", () => {
     });
   });
 
+  it("refuses event bytes at envelope schema version 1", async () => {
+    const v2 = JSON.parse(await readFile(new URL("event-v2.json", fixtureDirectory), "utf8"));
+    expect(() => decodeEventBytes(JSON.stringify({ ...v2, schemaVersion: 1 }))).toThrow(
+      "event.schemaVersion: unsupported schema version",
+    );
+  });
+
   it("rejects a reader that violates canonical ingestion order", async () => {
     const v2 = await readFile(new URL("event-v2.json", fixtureDirectory));
     const reader = {

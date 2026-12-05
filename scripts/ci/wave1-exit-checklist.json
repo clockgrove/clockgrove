@@ -8,7 +8,7 @@
     "30-day and one-year runs pass deterministic long-run invariants.",
     "Small-step and aggregate progression meet declared equivalence.",
     "Node and Workers outputs are byte/hash equivalent.",
-    "Historic pack/component/event fixtures upcast deterministically.",
+    "Each pack, component and event format is admitted at its one current version.",
     "No forbidden imports or nondeterministic APIs enter domain/kernel packages.",
     "Decision traces and perception evidence are inspectable from the CLI.",
     "Event volume scales with semantic changes, not render/tick frequency.",

@@ -358,6 +358,11 @@ const cases: Case[] = [
     "manifest.schemaVersion",
     ({ manifest }) => (manifest.schemaVersion = 99),
   ],
+  [
+    "UNSUPPORTED_SCHEMA_VERSION",
+    "manifest.schemaVersion",
+    ({ manifest }) => (manifest.schemaVersion = 1),
+  ],
   ["MALFORMED_RESOURCE", "manifest.actors[0].archetype", (c) => (actor(c).archetype = null)],
   [
     "MALFORMED_RESOURCE",
@@ -574,42 +579,6 @@ const cases: Case[] = [
 describe("world pack refusals", () => {
   it.each(cases)("refuses %s at %s", async (code, path, edit) => {
     expect(await buildWorldPack(await build(edit), ports)).toEqual(refusal(code, path));
-  });
-
-  it("refuses a raw ambiguity maxMargin, naming its replacement maxMarginBp", async () => {
-    const result = await buildWorldPack(
-      await build((c) => {
-        behaviorPolicy(c).utility = {
-          ambiguity: {
-            schemaVersion: 1,
-            conditions: [{ kind: "score-margin", maxMargin: 0n }, { kind: "unperceived-target" }],
-          },
-        };
-      }),
-      ports,
-    );
-    expect(result).toEqual(
-      refusal(
-        "INVALID_POLICY",
-        "manifest.policies[1]#policy.utility.ambiguity.conditions[0].maxMargin",
-      ),
-    );
-    expect(result.ok ? "" : result.error.message).toMatch(/maxMargin is replaced by maxMarginBp/);
-  });
-
-  it("refuses an ambiguity declaration of version 1, whose novelty rule counts a believed target", async () => {
-    const result = await buildWorldPack(
-      await build((c) => {
-        behaviorPolicy(c).utility = {
-          ambiguity: { schemaVersion: 1, conditions: [{ kind: "unperceived-target" }] },
-        };
-      }),
-      ports,
-    );
-    expect(result).toEqual(
-      refusal("INVALID_POLICY", "manifest.policies[1]#policy.utility.ambiguity.schemaVersion"),
-    );
-    expect(result.ok ? "" : result.error.message).toMatch(/a pack declares version 2/);
   });
 
   it("states the declared and actual hash of a tampered resource", async () => {

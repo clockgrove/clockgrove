@@ -77,6 +77,26 @@ it("refuses unbacked runtime inventory and legacy source packs", async () => {
   });
 });
 
+it("refuses a routine.selected event at schema version 1", async () => {
+  const world = await containmentFixture();
+  const created = executeWorldKernel(
+    containmentInput(
+      world,
+      "object.create",
+      fixturePayload(world, "empty", { kind: "food", quantity: 0 }),
+    ),
+    { mode: "test" },
+  );
+  if (!created.ok) throw new Error(created.error.code);
+  const event = { ...created.result.events[0]!, type: "routine.selected", schemaVersion: 1 };
+  expect(() => reduceWorldEvent(world.partition.state, event as never)).toThrow(
+    expect.objectContaining({
+      path: "event.schemaVersion",
+      message: "event.schemaVersion: unsupported schema version",
+    }),
+  );
+});
+
 it("grants a purchase once under its own command ID and records a refund as a bounded removal", async () => {
   const world = withFixtureInventory(await containmentFixture(), [
     { objectId: "store", kind: "food", quantity: 3 },
