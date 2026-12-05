@@ -1,5 +1,5 @@
-// The Wave 2 evidence manifest (plan §19): built from one Qualification run's receipts and the
-// journal long-run results, and validated by recomputing every disposition from those facts. An
+// The Wave 2 evidence manifest (its items in wave2-exit-checklist.json): built from one
+// Qualification run's receipts and the journal long-run results, and validated by recomputing every disposition from those facts. An
 // item whose proof needs judgement names its review and stays `review`; scope the maintainer moved to a later
 // wave is `deferred` with its issue, as is an item whose remaining proof passed but whose retired
 // evidence (the prior-release fixtures, issue 584) can no longer run. The manifest never claims more
@@ -14,7 +14,7 @@ import { worldPackDirectories } from "./world-packs.mjs";
 
 export { RECEIPTS };
 export const MANIFEST_FILE = "wave2-evidence-manifest.json";
-export const PLAN = "docs/waves/clockgrove-wave-2-journal-replay-implementation-plan.md";
+export const CHECKLIST = "scripts/ci/wave2-exit-checklist.json";
 // The Wave 2 evidence directory: written only in Qualification, which names it in
 // CLOCKGROVE_WAVE2_EVIDENCE, outside CI_EVIDENCE_DIR, so the Wave 0 evidence manifest is unchanged.
 /** Written by the journal parity long runs (apps/runtime/test/journal-long-runs.ts). */
@@ -85,14 +85,9 @@ export const DEFERRED = {
   },
 };
 
-/** The literal §19 checklist items of the Wave 2 plan. */
+/** The literal §19 checklist items of the Wave 2 plan, as frozen in CHECKLIST. */
 export async function literalChecklist(root) {
-  const plan = await readFile(path.join(root, PLAN), "utf8");
-  return plan
-    .split("## 19. Exit evidence checklist\n")[1]
-    .split("\n---")[0]
-    .match(/^- \[ \] (.+)$/gmu)
-    .map((line) => line.slice(6));
+  return JSON.parse(await readFile(path.join(root, CHECKLIST), "utf8")).items;
 }
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/u;

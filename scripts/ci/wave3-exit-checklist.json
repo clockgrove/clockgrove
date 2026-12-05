@@ -1,0 +1,35 @@
+{
+  "wave": 3,
+  "note": "Wave 3's exit-evidence items (items) and its staging cloud qualification items (hosted), frozen when the wave closed and its plan left docs/ (issue 706).",
+  "items": [
+    "RW-0301 through RW-0310 merged with frozen contracts.",
+    "Worker verifies/authorizes before actor routing; no production bypass exists.",
+    "DO names and routing vectors are deterministic and PII-free.",
+    "WorldDO policy/directory/routing epoch survives eviction and deploy.",
+    "Logical world/space identity survives runtime-cell migration and disposable-instance replacement.",
+    "Stale runtime instances are fenced by authority epoch before mutation.",
+    "Hot/warm/dormant fidelity transitions preserve material equivalence and bounded wake latency.",
+    "SpaceDO command path acknowledges only after Journal commit.",
+    "Cache mismatch always resolves in favor of PostgreSQL.",
+    "Mailbox interleaving and timeout matrix passes.",
+    "One-alarm scheduling, pause/speed changes, retry, and catch-up pass.",
+    "Queue duplicate/poison/DLQ/reconciliation suite passes.",
+    "Workflow retry/cancel/deploy/reconciliation suite passes.",
+    "ActorAgentDO session/perception skeleton preserves privacy and independent ordering.",
+    "Cross-space transfer has one owner in every crash state.",
+    "Live/sleep/restart/deploy execution matches headless semantic hashes.",
+    "Runtime inspector diagnoses every injected failure with causal links.",
+    "Local and real Cloudflare qualification passes.",
+    "Main remains deployable and local development remains reproducible."
+  ],
+  "hosted": [
+    "DO placement, eviction/restart, deployment, and hibernation metadata",
+    "Workers RPC and namespace migration behavior",
+    "Hyperdrive interruptions/pooling",
+    "alarm delivery/limits",
+    "Queue redelivery, delay, and DLQ",
+    "Workflow replay/wait/cancel/deployment compatibility",
+    "OTel trace propagation/export",
+    "bundle size, CPU, memory, subrequest, and wall-time limits"
+  ]
+}
