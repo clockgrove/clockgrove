@@ -11,7 +11,7 @@ Actors act on what they perceived, remember, believe and learned. Cognition stay
 
 These documents win over this page.
 
-- Boundaries: Wave 5 §3 and Wave 6 §3 in `docs/waves/`.
+- Boundaries: Wave 6 §3 in `docs/waves/`.
 - Decision tiers: `docs/adr/clockgrove-adr-actor-decision-ladder.md`.
 - Field guides and counterfactual Why: `docs/adr/clockgrove-adr-field-guides-and-counterfactual-why.md`.
 - Contracts: `docs/protocols/` (`conversations.md`, `conversation-fibers.md`, `runs.md`, `context-assembly.md`, `capabilities.md`, `mcp.md`, `decision-shadow.md`), `packages/model-gateway/docs/model-gateway.md`, `packages/kernel/docs/perception.md` and `utility-decisions.md`.
