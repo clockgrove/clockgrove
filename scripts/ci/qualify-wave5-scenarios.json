@@ -1,5 +1,17 @@
 {
-  "source": "docs/waves/clockgrove-wave-5-conversations-models-capabilities-mcp-implementation-plan.md §17, §18, §20",
+  "source": "Wave 5 §17, §18, §20 (the plan left docs/ when the wave closed, issue 706); this file is the record",
+  "commands": [
+    "test:conversations",
+    "test:cognition:fibers",
+    "test:model-gateway",
+    "test:capabilities",
+    "test:mcp",
+    "test:channels",
+    "test:security:mcp",
+    "test:e2e:chat",
+    "test:e2e:approvals",
+    "qualify:wave5:staging"
+  ],
   "note": "Each row maps one Wave 5 item to the literal markers of the tests that prove it; qualify:wave5 re-checks every marker in its file and takes the row's result from the suites that run that file. coverage is the reviewer's claim: full, partial (deviation names what is not proven) or gap. Eviction at a terminal fiber phase has nothing left to recover, so the crash matrix covers the in-flight phases and lists the terminal ones. The engine has no user interface: the §17 browser suites are listed in notEngineSuites and not run, a row whose claim is only what a person sees is notApplicable with its reason, and every other row is proven by the engine evidence it cites.",
   "suites": [
     {

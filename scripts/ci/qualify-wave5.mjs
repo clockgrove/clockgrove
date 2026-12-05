@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds the Wave 5 qualification manifest (plan §20, RW-0510) on one frozen candidate.
+// Builds the Wave 5 qualification manifest (Wave 5 §20, RW-0510) on one frozen candidate.
 // Usage: pnpm run qualify:wave5 [--out <dir>]
 // Records the declared comparison domains first, then runs the §17 local suites and the database
 // attack suite on this checkout with CLOCKGROVE_WAVE5_EVIDENCE set, so the native world-owner
@@ -18,15 +18,13 @@ import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { digest, root } from "./evidence.mjs";
 
 const MANIFEST_FILE = "wave5-manifest.json";
-const PLAN =
-  "docs/waves/clockgrove-wave-5-conversations-models-capabilities-mcp-implementation-plan.md";
 const MATRIX = "scripts/ci/qualify-wave5-scenarios.json";
 const COMPARISON = "scripts/ci/qualify-wave5-comparison.json";
 /** Hosted qualification of Waves 2-5 (owner decision 2a, issue 169), blocked on staging and deploy. */
 const HOSTED = { ownerIssue: 3, blockedOn: [1, 2] };
 const json = async (file) => JSON.parse(await readFile(file, "utf8"));
 /**
- * The §17 local suites in plan order, then the database attack suite, with the files each runs
+ * The §17 local suites in the matrix's order, then the database attack suite, with the files each runs
  * (package.json names the same files; tests/ci/qualify-wave5.test.mjs checks they agree).
  * Decision: 15 minutes per suite, except test:db, which runs every PostgreSQL attack file: 60 minutes.
  * The §17 browser suites (the matrix's notEngineSuites) are not the engine's and are not run.
@@ -630,7 +628,7 @@ const blockers = [
 ];
 const manifest = {
   kind: "clockgrove.wave5-qualification",
-  plan: `${PLAN}#20-exit-evidence-checklist`,
+  plan: MATRIX,
   generatedAt: new Date().toISOString(),
   execution: {
     provider: process.env.GITHUB_ACTIONS ? "github-actions" : "local",

@@ -17,6 +17,8 @@ const suites = matrix.suites.map((suite) => ({
   ...suite,
   patterns: suite.files.map((pattern) => new RegExp(pattern, "u")),
 }));
+/** §17 lists 16 scenarios; pinned so a dropped scenario row fails. */
+const SCENARIOS = 16;
 const rows = [
   ...matrix.scenarios,
   ...matrix.crashMatrix,
@@ -72,11 +74,7 @@ it("runs exactly the files each suite's package.json command names", () => {
 });
 
 it("maps every §17 suite and scenario, fiber phase, wake kind and security fixture", () => {
-  const plan = read(
-    "docs/waves/clockgrove-wave-5-conversations-models-capabilities-mcp-implementation-plan.md",
-  );
-  const section = plan.slice(plan.indexOf("## 17."), plan.indexOf("## 18."));
-  const required = [...section.matchAll(/^pnpm (\S+)$/gmu)].map((match) => match[1]);
+  const required = matrix.commands;
   // The browser suites are not the engine's: the engine has no user interface.
   const pending = matrix.notEngineSuites;
   expect(pending).toEqual(["test:e2e:chat", "test:e2e:approvals"]);
@@ -84,9 +82,8 @@ it("maps every §17 suite and scenario, fiber phase, wake kind and security fixt
     ...required.filter((name) => name !== "qualify:wave5:staging" && !pending.includes(name)),
     "test:db",
   ]);
-  const scenarios = [...section.matchAll(/^- (.+);?$/gmu)].length;
   expect(matrix.scenarios.map(({ id }) => id)).toEqual(
-    Array.from({ length: scenarios }, (_, index) => `S${index + 1}`),
+    Array.from({ length: SCENARIOS }, (_, index) => `S${index + 1}`),
   );
   const phases = [
     ...read("packages/contracts/src/turn-fibers.ts")
