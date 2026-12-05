@@ -1,8 +1,8 @@
 # Runtime world commands
 
-`POST /v1/runtime/commands` submits one bounded world command through the authenticated Worker,
-native WorldDO coordinator and the world's single partition SpaceDO. PostgreSQL owns physical
-commit authority. Native memory and SQLite hold only recoverable projection state.
+`POST /v1/runtime/commands` submits one bounded world command through the authenticated Worker, the
+WorldDO coordinator and the world's single partition SpaceDO. PostgreSQL owns commit authority.
+Native memory and SQLite hold only recoverable projection state.
 
 ## Request
 
@@ -15,43 +15,36 @@ Send a Bearer session credential and a strict JSON envelope:
 | `routingEpoch`, `authorityEpoch` | Nonnegative decimal strings |
 | `command` | `encodeCanonicalNode(CommandEnvelope)` |
 
-The command targets the outer world scope. The gateway uses the shared canonical-node and command
-decoders; unknown fields refuse. Caller attribution and context are data, never authority. Public
-commands cannot use the reserved `trusted:` command-ID namespace.
+The command targets the outer world scope. Unknown fields are refused. Caller attribution and
+context are data, never authority. Public commands cannot use the reserved `trusted:` command-ID
+namespace.
 
 ## Route names and epochs
 
-For an undecided command, `routingEpoch` and `authorityEpoch` must both equal the partition's single
-durable `routing_epoch`. By design the authority epoch is the routing epoch (2026-10-27): that one epoch fences routes and writers, and no separate authority epoch is planned. Stale
-runtime incarnations are fenced by owner generation ([Autonomous alarm
-bounds](#autonomous-alarm-bounds)).
+For an undecided command, `routingEpoch` and `authorityEpoch` must both equal the partition's durable
+`routing_epoch`; that one epoch fences routes and writers. Stale runtime incarnations are fenced by
+owner generation ([autonomous alarm bounds](#autonomous-alarm-bounds)).
 
-The Worker routes to Durable Objects named by `stableRuntimeRouteName`: `v1-<kind>-<SHA-256 hex>`
-over `ROUTE_VERSION` (`clockgrove-route-v1`), the kind and the length-framed opaque IDs. Clients
-never see or supply these names. `ROUTE_VERSION` versions the derivation, and the `v1-` prefix
-versions the name format. The [runtime runbook](../runbooks/runtime.md#route-name-version-policy)
-holds the full policy:
+Durable Objects are named by `stableRuntimeRouteName`: `v1-<kind>-<SHA-256 hex>` over
+`ROUTE_VERSION` (`clockgrove-route-v1`), the kind and the length-framed IDs. Clients never see or
+supply these names. Every call site names its object through `runtimeRouteName`, and golden route
+vectors pin the derivation. Full policy: [runtime runbook](../runbooks/runtime.md#route-name-version-policy).
 
-- Changing either renames every Durable Object, and changing a kind's ID tuple renames every
-  object of that kind. New instances rehydrate from PostgreSQL; storage under the old names is only
-  rebuildable runtime state (Wave 3 plan §7.2).
-- Under the new code, every owner entry point that can claim or commit recomputes its own name and
-  refuses a mismatch (`RuntimeRouteKeyMismatchError`), so an old-name instance does no work, even
-  when its leftover native alarm fires.
-- If old and new code overlap (a gradual deployment or a rollback), owner generation lets at most
-  one SpaceDO incarnation of either name commit at a time; it does not stop an old-name
-  incarnation that claims later. A version bump deploys as one non-gradual deployment.
-- After a rename, a running world's clock advances again only when its new-name SpaceDO is next
-  reached by a world command or an open catch-up. The bump either wakes every ready partition or
-  records the maintainer's acceptance of that stall.
-- A version bump is a reviewed change that updates the literal golden route vectors in the same
-  change. Every call site names its object through one per-kind function, `runtimeRouteName`, so
-  the vectors pin the derivation and every kind's ID tuple.
+- Changing `ROUTE_VERSION`, the `v1-` prefix or a kind's ID tuple renames objects. New instances
+  rehydrate from PostgreSQL; old-name storage is rebuildable state.
+- Every owner entry point that can claim or commit recomputes its name and refuses a mismatch
+  (`RuntimeRouteKeyMismatchError`), even from a leftover alarm.
+- Owner generation lets at most one SpaceDO incarnation of either name commit at a time. Deploy a
+  version bump as one non-gradual deployment.
+- After a rename, a running world's clock advances only when its new SpaceDO is next reached by a
+  command or catch-up. The bump must wake every ready partition or record the maintainer's
+  acceptance of that stall.
+- A version bump is a reviewed change that updates the golden route vectors.
 
 ## Timeline clock controls
 
-The same `CommandEnvelope` transport accepts these command types and payloads; the complete
-command, including bigint payload values, is encoded with `encodeCanonicalNode`:
+These command types use the same `CommandEnvelope` transport, encoded with `encodeCanonicalNode`
+(bigints included):
 
 | Command type | Payload |
 | --- | --- |
@@ -59,111 +52,93 @@ command, including bigint payload values, is encoded with `encodeCanonicalNode`:
 | `ResumeWorld` | `{ schemaVersion: 1 }` |
 | `SetClockPolicy` | `{ schemaVersion: 1, simulationMillisecondsPerWallMillisecond, catchUpCapMs, forkPauseBoundMs? }` |
 
-`simulationMillisecondsPerWallMillisecond` is an integer from 1 through 1000000.
-`catchUpCapMs` is a positive signed-64-bit bigint in simulation milliseconds (maximum
-9223372036854775807). The optional `forkPauseBoundMs` is an integer from 1 through 2000. Invalid payloads receive `400 invalid_world_command`. A committed
-`WorldCommandResult` includes the committed `clockPolicy` in `value`, with its monotonic version,
-running state, simulation/wall mapping, speed and activation cap. These controls use the same
-readiness, epoch fencing and command-ID retry rules as physical commands. They require committed
-world participation and their own grant, `runtime:world-clock`; `runtime:world-command` alone is
-refused with reason `runtime-grant-missing`, so pausing or re-speeding a world is a separate right.
+| Field | Range |
+| --- | --- |
+| `simulationMillisecondsPerWallMillisecond` | Integer, 1 to 1,000,000 |
+| `catchUpCapMs` | Positive signed-64-bit bigint, simulation ms (max 9223372036854775807) |
+| `forkPauseBoundMs` | Optional integer, 1 to 2,000: the longest a fork barrier may pause this timeline ([timelines](timelines.md)). Absent means 2,000; a later `SetClockPolicy` without it keeps the current bound. |
 
-A ready world starts paused. Its speed comes from its installed `GenesisClockPolicy`, and its
-initial activation cap is 86400000 simulation milliseconds. The first `ResumeWorld` anchors current
-canonical simulation time to trusted server wall time; it does not accrue time since the pack's
-`wallEpoch`. While running, elapsed trusted wall time earns simulation time at the committed speed.
-`PauseWorld` retains earned time and pending work, excludes paused wall time, and stops further
-autonomous advancement after already admitted physical work finishes. `ResumeWorld` continues that
-mapping without losing backlog. `SetClockPolicy` preserves time earned at the old speed before
-anchoring the new speed, so changing speed neither rewinds time nor creates a discontinuity.
-Each activation durably admits at most `catchUpCapMs` of previously unadmitted earned simulation
-horizon. Admission does not mutate physical state or its revision. Unused admitted horizon and
-remaining earned backlog survive sleep, restart, compatible replacement and runtime-local loss.
-The cap does not bound the committed physical `simulationTime` delta. Viewer presence does not
-change speed.
+Invalid payloads get `400 invalid_world_command`. A committed `WorldCommandResult` carries the
+committed `clockPolicy` in `value`. Clock controls follow the same readiness, epoch and retry rules
+as physical commands. They need committed world participation and `runtime:world-clock`;
+`runtime:world-command` alone is refused `runtime-grant-missing`.
 
-The policy fields are `schemaVersion`, `version`, `running`, `simulationAnchor`, `wallAnchor`,
-`simulationMillisecondsPerWallMillisecond`, `catchUpCapMs` and the optional `forkPauseBoundMs`
-(an integer from 1 through 2,000: the longest a fork's barrier may pause this timeline,
-[timelines](timelines.md); absent means 2,000). `SetClockPolicy` may carry `forkPauseBoundMs` to
-declare it; without it the policy keeps the bound it holds. Anchors and cap use bigint
-milliseconds; `wallAnchor` is server Unix time. The uncapped earned target while running is
-`simulationAnchor + max(0, now - wallAnchor) * simulationMillisecondsPerWallMillisecond`.
-An autonomous activation accumulates admission up to that earned target. New physical commands
-use durable schedule boundaries, independently of the cap and alarm delivery time. A paused policy
-admits no horizon and runs no autonomous physical commands.
+The policy (`TimelineClockPolicy`) has `schemaVersion`, `version`, `running`, `simulationAnchor`,
+`wallAnchor` (server Unix time), `simulationMillisecondsPerWallMillisecond`, `catchUpCapMs` and
+optional `forkPauseBoundMs`. Anchors and cap are bigint milliseconds. While running, the earned
+target is `simulationAnchor + max(0, now - wallAnchor) * simulationMillisecondsPerWallMillisecond`.
 
-**Client commands run at earned time.** On a running clock the owner first runs the overdue
-due work (due at or before earned time), one deadline per transaction through the due-work path,
-exactly as the alarm would. The command then runs at earned time in its own transaction. Canonical
-time moves with the command's own events (a time-only move): no needs, wellbeing or plant
-integration is written, because those are stored lazily with an `integratedAt`. Environment
-boundaries (phase and weather changes, deliveries, spoilage, growth stages, threshold crossings)
-are state changes only an advance emits and are not in the alarm plan. When a pure lazy probe in
-the command's transaction finds boundaries at or before earned time (or cannot complete within its
-event budget), catch-up first commits one trusted lazy advance through them (boundary events only,
-no per-actor integration) and the command then runs at earned time: it never stops short. Time
-never moves backwards. A paused
-clock earns nothing: the command runs at the current time and no catch-up runs. Normally nothing is
-overdue because the alarm keeps up; the fast path is one owner read, with no extra transaction.
-More than 8 steps in all (due deadlines, continuation chunks and boundary advances) refuse the
-command with a retryable 503 `world_catching_up` and `Retry-After`, with nothing of it recorded;
-a refused or incomplete boundary advance refuses the same way. The alarm and catch-up path drain
-the rest. Progress by a concurrent alarm counts, and a pause between steps is
-re-read. If catch-up changed the state a client relied on, `expected.partitionRevision` conflicts
-as it does after an alarm: nothing is rebased. Catch-up and the command carry the alarm's owner
-generation and policy version, so a superseded incarnation is fenced before it writes.
+- A ready world starts paused, with the speed of its `GenesisClockPolicy` and a cap of 86,400,000
+  simulation ms.
+- The first `ResumeWorld` anchors current simulation time to server wall time; it does not accrue
+  time since the pack's `wallEpoch`.
+- `PauseWorld` keeps earned time and pending work, and stops autonomous advance once admitted work
+  finishes. `ResumeWorld` continues the mapping without losing backlog.
+- `SetClockPolicy` keeps time earned at the old speed before anchoring the new one.
+- Each activation admits at most `catchUpCapMs` of new earned horizon. Admission does not change
+  physical state or its revision. Unused horizon and backlog survive sleep, restart and local loss.
+  The cap does not bound the committed `simulationTime` delta.
+- A paused policy admits nothing. Viewer presence never changes speed.
 
-Reads return the stored state unchanged plus a derived, non-canonical `earned` view
-(`canonical: false`): needs, wellbeing and plant growth integrated to earned time by the kernel's
-lazy integration, computed on read and never written.
+`ResumeWorld` changes the clock's running state; it is not the continuation-resume operation, which
+runs another chunk of an accepted command.
 
-`world.weather.set` v2 has the payload `{ schemaVersion: 2, rainIntensity }` and applies at the
-command's own time. v1 is retired: replay is event-sourced and never re-executes commands, so new
-commands (client or rule) at v1 are refused with `unknown-command-version`. `world.advance` accepts
-an optional `lazy: true` that moves time without integrating every actor and plant at the target.
+Clock commands atomically commit a receipt, authority decision, `ClockPolicyChanged` event and the
+new policy. They leave the world hash, kernel revision, schedule queue and random state unchanged. An
+exact retry returns the stored result. The policy version fences autonomous commits, so a superseded
+version cannot commit. Corrupt stored policy is `durable_state_corrupt`.
 
-Clock commands atomically commit a receipt, authority decision, `ClockPolicyChanged` event and
-resulting timeline policy. They preserve the physical world hash, kernel revision, schedule queue
-and named random state. An exact retry returns the stored result without another policy change.
-The committed policy version fences trusted autonomous physical commits: a superseded version
-cannot commit after a clock change. Runtime-local loss reconstructs policy and version from
-canonical history; corrupt stored policy is `durable_state_corrupt`, never a client-input refusal.
-`TimelineClockPolicy` is the provider-neutral application contract consumed by runtime owners.
-Trusted advancement uses that committed policy within its ready tenant/world/timeline scope and
-requires no live browser session or retained session credential. It acts as the world's system
-principal `system:world:<worldId>`, created with the world row and never a member: its authority
-decisions record that principal with no roles, grants, World membership or persona, and its
-commands keep the `clockgrove:due-work` effective actor. Adding or removing members never changes
-it. A successful resume reconciles
-the single native SpaceDO alarm; WorldDO routes to that partition owner.
+Autonomous advance needs no live client session. It acts as the world's system principal
+`system:world:<worldId>`, created with the world and never a member, with no roles, grants or
+persona. Its commands keep the `clockgrove:due-work` effective actor. A successful resume reconciles
+the SpaceDO alarm.
 
-`ResumeWorld` changes the timeline clock's running state. The existing continuation-resume
-operation executes another bounded chunk of an already accepted physical command; it does not
-resume a paused clock.
+### Client commands run at earned time
+
+On a running clock, the owner first runs overdue due work (due at or before earned time), one
+deadline per transaction, as the alarm would. The command then runs at earned time in its own
+transaction, moving time with its own events only. Needs, wellbeing and plants are stored lazily
+with an `integratedAt`, so nothing is integrated.
+
+Environment boundaries (phase and weather changes, deliveries, spoilage, growth stages, threshold
+crossings) are emitted only by an advance. If a lazy probe finds boundaries at or before earned time,
+or cannot finish within its event budget, catch-up first commits one lazy advance through them
+(boundary events only). The command then runs at earned time. Time never moves backwards. A paused
+clock earns nothing; the command runs at the current time.
+
+More than 8 steps (due deadlines, continuation chunks, boundary advances), or a refused boundary
+advance, refuses the command with a retryable `503 world_catching_up` and `Retry-After`; nothing is
+recorded. A concurrent alarm's progress counts. If catch-up changed state the client relied on,
+`expected.partitionRevision` conflicts; nothing is rebased. Catch-up and the command carry the
+owner generation and policy version.
+
+Reads return stored state plus a derived `earned` view (`canonical: false`): needs, wellbeing and
+plant growth integrated to earned time, never written.
+
+`world.weather.set` v2 takes `{ schemaVersion: 2, rainIntensity }` at the command's own time; v1 is
+refused `unknown-command-version`. `world.advance` takes optional `lazy: true` to move time without
+integrating every actor and plant.
 
 ## Authority and readiness
 
-Execution requires committed participation in the requested world and `runtime:world-command`;
-clock controls require `runtime:world-clock` instead, and an owner's surface repair
-(`surface.repair`) `runtime:world-repair`. A purchase's `purchase.grant` and `purchase.refund`
-are built only by `POST /v1/runtime/purchases` under `runtime:world-purchase` (a world's owner
-holds it by default and may delegate it); this route refuses
-both types and the `purchase:` and `purchase-refund:` command IDs ([purchase
-grants](usage.md#purchase-grants)). No one of these grants implies another.
-Workspace administration, workspace grants and `runtime:no-op` never grant physical mutation.
-Authentication failures return HTTP 401. Principals outside the named tenant receive no world data
-or readiness disclosure. An authenticated tenant member receives HTTP 409 with
-`{"error":"world_not_ready"}` before world readiness, without a projection or physical execution.
-The existing `/v1/runtime/no-op` authorization and retry contract remains separate.
+| Command | Grant |
+| --- | --- |
+| Physical commands | `runtime:world-command` |
+| Clock controls | `runtime:world-clock` |
+| `surface.repair` | `runtime:world-repair` |
+| `purchase.grant`, `purchase.refund` | Built only by `POST /v1/runtime/purchases` under `runtime:world-purchase` ([purchase grants](usage.md#purchase-grants)) |
+
+All need committed participation in the world. No grant implies another. This route refuses both
+purchase types and the `purchase:` and `purchase-refund:` command IDs. Workspace administration,
+workspace grants and `runtime:no-op` never grant physical mutation.
+
+Principals outside the named tenant get no world data or readiness. A tenant member gets
+`409 {"error":"world_not_ready"}` before the world is ready.
 
 ## Result and retry identity
 
-Results are `encodeCanonicalNode(WorldCommandResult)`, preserving `commandId`, `outcome`, `value`
-and `events`. Committed results use HTTP 200; kernel refusals use 409; authorization refusals use
-403; authentication refusals use 401. Boundary conflicts use stable JSON `error` codes.
-
-Boundary failures return JSON `{"error": code}` with a stable code, never an exception name:
+Results are `encodeCanonicalNode(WorldCommandResult)` with `commandId`, `outcome`, `value` and
+`events`. Committed: 200. Kernel refusal: 409. Other failures return JSON `{"error": code}`:
 
 | HTTP | `error` | Meaning |
 | --- | --- | --- |
@@ -175,131 +150,87 @@ Boundary failures return JSON `{"error": code}` with a stable code, never an exc
 | 409 | `world_command_conflict` (+ `kind`) | Stale epoch or revision; nothing written |
 | 409 | `command_id_reused` | Same command ID with different accepted bytes |
 | 409 | `world_continuation_pending` | The partition's open continuation runs first |
-| 409 | `world_mode_refused` (+ `mode`, `reason`) | The developer's server set the space `read_only` or `paused` ([usage protocol](usage.md#world-modes)); nothing ran. Clock controls are admitted in every mode |
-| 503 | `world_catching_up` | More than 8 catch-up steps (or a boundary advance over budget); retry after `Retry-After` |
+| 409 | `world_mode_refused` (+ `mode`, `reason`) | The space is `read_only` or `paused` ([world modes](usage.md#world-modes)); nothing ran. Clock controls are admitted in every mode |
+| 503 | `world_catching_up` | More than 8 catch-up steps; retry after `Retry-After` |
 | 500 | `durable_state_corrupt` | Stored state failed decoding or verification |
 | 500 | `world_command_failed` | Server failure; the commit outcome may be unknown |
-| 503 | `owner_unavailable` | The owner could not be reached; the commit outcome may be unknown |
-| 503 | `owner_mailbox_full` (+ `retryAfterSeconds`) | The space owner's mailbox is at its depth bound; refused before enqueue, nothing ran |
-| 503 | `owner_mailbox_expired` (+ `retryAfterSeconds`) | The request's deadline passed while it waited; dropped unstarted, nothing ran |
+| 503 | `owner_unavailable` | Owner unreachable; the commit outcome may be unknown |
+| 503 | `owner_mailbox_full` (+ `retryAfterSeconds`) | The owner's mailbox is full; nothing ran |
+| 503 | `owner_mailbox_expired` (+ `retryAfterSeconds`) | The deadline passed while waiting; nothing ran |
 | 503 | `owner_mailbox_timeout` (+ `retryAfterSeconds`) | The deadline passed after the command started; it may still commit |
 
-The three `owner_mailbox_*` answers carry `Retry-After` and the same hint in `retryAfterSeconds`.
-None reports failure: retry with the same accepted bytes after the hint, and a command that
-committed meanwhile returns its stored outcome.
+The `owner_mailbox_*` answers also carry `Retry-After`. On any 5xx, retry with the same accepted
+bytes and authenticated metadata: a committed command returns its stored outcome, even if the epoch
+has since changed, with no new decision or effect. A caller without world authority who names an
+unknown space gets the same denial as for a known one.
 
-On a 5xx, retry with the same accepted bytes: a committed command returns its stored outcome. A
-caller without world authority who names an unknown space receives the same denial result as for
-a known one, so placement is not disclosed.
-
-A successful response follows the PostgreSQL commit of the receipt, authority decision, events,
-partition state and schedule changes. SpaceDO serializes admitted physical work through one FIFO
-mailbox, after authorization; its order is admission order only, and PostgreSQL assigns canonical
-order at commit. Its bounds and answers are in the
-[runtime runbook](../runbooks/runtime.md#physical-owner-mailbox). Receipt identity
-includes the accepted command and both epoch preconditions. Preserve the accepted bytes and
-authenticated request metadata for an exact retry after response loss. Such a retry returns the
-stored result after authentication and scope verification even if the durable epoch has changed,
-without another authority decision, kernel call or durable effect. Reusing the command ID with
-different accepted bytes refuses.
-
-Both epoch preconditions fence undecided commands transactionally against the currently shared
-durable epoch, including canonical placement changes after hydration. Each command-owner
-persistence invocation owns one runtime PostgreSQL connection for reads and journal work. Concurrent
-invocations share neither transactions nor transaction-local authority; cleanup releases the
-connection on success, failure and cancellation.
+A success follows the PostgreSQL commit of receipt, authority decision, events, partition state and
+schedule changes. Receipt identity includes the command and both epoch preconditions. The SpaceDO
+runs admitted work through one FIFO mailbox
+([physical owner mailbox](../runbooks/runtime.md#physical-owner-mailbox)); PostgreSQL assigns
+canonical order at commit. Each persistence invocation owns one PostgreSQL connection and releases it
+on success, failure and cancellation.
 
 ## Autonomous alarm bounds
 
-Each SpaceDO owns at most one physical alarm. WorldDO coordinates routing and does not advance
-partition-local physical state. One activation starts at most four command attempts, and starts no
-further attempt after 250 milliseconds of elapsed activation time. Each trusted kernel call retains
-`DUE_WORK_ADVANCE_BUDGET` (16 inputs and 4096 events). These limits also apply to continuation chunks.
-An accepted continuation runs first through `continueWorldCommand`/`advanceDueWork`, retaining its
-origin attribution, random state, durable cursor and immutable target. Its completion may exceed
-the admission cap, including after a reduction to 1 ms.
+Each SpaceDO owns at most one alarm; WorldDO only routes.
 
-Admission is a policy-version-fenced PostgreSQL transaction with an activation receipt. Duplicate
-admission returns the same horizon; retries of physical commands and chunks use existing journal
-identities and revision checks. Pause, resume and policy changes supersede local alarm intent;
-obsolete handlers cannot admit or commit under a superseded policy. Each native incarnation claims
-one durable owner generation, held in place on the partition row. Every claim attempt of an
-incarnation carries the generation it observed before its first attempt: a response-loss retry
-recovers its own claim, and an incarnation that a newer one claimed after supersedes is refused at
-any retry delay, never stealing the newer owner's authority. A fenced owner never claims again.
-Admission and physical commits fence that generation; local storage transactions guard alarm
-reconciliation and cleanup against a newer generation. A native owner keeps one activation in flight
-and replays only that one, so each new admission deletes every other receipt of the partition.
+| Bound | Value |
+| --- | --- |
+| Command attempts per activation | 4 |
+| No new attempt after | 250 ms |
+| Per kernel call (`DUE_WORK_ADVANCE_BUDGET`) | 16 inputs, 4096 events |
 
-Runnable work leaves one near-term continuation alarm. Otherwise the alarm maps the next durable
-simulation deadline under the committed speed. Paused or exhausted owners retain no polling alarm.
-A recovery alarm is installed before canonical operations; a failure or interruption between journal
-commit and reconciliation retries from committed admission, schedules and continuation state.
-Database failure never rolls back an earlier committed chunk or admission.
+These bounds apply to continuation chunks too. An accepted continuation runs first
+(`continueWorldCommand`/`advanceDueWork`), keeping its attribution, random state, cursor and target;
+it may exceed the admission cap.
 
-Excess earned due backlog after the bounded ordinary activation escalates to
-`WORLD_CATCH_UP_WORKFLOW` (`WorldCatchUpWorkflow`) without further client traffic. Its strict
-version-1 `CatchUpWorkflowEnvelope` is `{ version: 1, tenantId, worldId, timelineId, spaceId,
-applicationRunId }`. PostgreSQL binds the accepted run to its scope and fixed trusted wall-time
-target. The reference carries no physical state, caller authority or continuation. Catch-up invokes
-the same physical owner and world system principal; every activation retains the bounds above.
-Admission caps bound new horizon, never backlog retention or physical integration boundaries.
-Policy and owner-generation fences also protect late results, failures and alarm cleanup.
+Admission is a policy-version-fenced PostgreSQL transaction with an activation receipt; a duplicate
+returns the same horizon. Pause, resume and policy changes supersede local alarm intent. Each native
+incarnation claims one durable owner generation on the partition row. Retries carry the generation
+observed before the first attempt, so a response-loss retry recovers its own claim and a superseded
+incarnation is refused. A fenced owner never claims again. A native owner keeps one activation in
+flight; each new admission deletes the partition's other receipts.
 
-The per-partition operational link is tenant-isolated and updated in place, including completion and
-supersession; retries do not append operational history. Scheduled reconciliation recovers eligible
-accepted operations independently of native execution status, including after exhausted native
-retries once infrastructure returns. Failed candidates are isolated from other catch-up and
-provisioning/readiness candidates. See the [runtime runbook](../runbooks/runtime.md#durable-sleeping-world-catch-up)
-for durable identity, retirement and local-versus-hosted qualification boundaries.
+Runnable work leaves one near-term alarm; otherwise the alarm maps the next simulation deadline at
+the committed speed. Paused or exhausted owners keep no polling alarm. A recovery alarm is installed
+before canonical work, so an interruption after commit retries from committed state. A database
+failure never rolls back an earlier committed chunk or admission.
+
+Backlog beyond one activation escalates to `WORLD_CATCH_UP_WORKFLOW` (`WorldCatchUpWorkflow`)
+without client traffic. Its envelope is
+`{ version: 1, tenantId, worldId, timelineId, spaceId, applicationRunId }`; PostgreSQL binds the run
+to its scope and wall-time target. It runs the same owner under the system principal, with the same
+bounds and fences. The per-partition link is updated in place. Scheduled reconciliation recovers
+accepted runs even after native retries are exhausted
+([durable catch-up](../runbooks/runtime.md#durable-sleeping-world-catch-up)).
 
 ## Continuation and recovery
 
-A committed `value.complete: false` is the existing application's bounded continuation result.
-The public operation does not promise completion of the whole chain. Trusted owner work resumes
-the stored continuation through the same physical owner using application-minted chunk IDs.
-Clients cannot supply trusted chunk IDs or inject continuation state.
+A committed `value.complete: false` is a bounded continuation result; the chain may need more
+chunks. Trusted owner work resumes it with application-minted chunk IDs. Clients cannot supply chunk
+IDs or continuation state.
 
-Native restart and local-storage loss hydrate the journal-backed partition state, schedules and
-named random state. PostgreSQL supersedes stale runtime-local projection state. Hash verification
-fails closed on corrupt durable state; corruption is a server integrity failure rather than
-malformed client input.
+Native restart and local-storage loss rehydrate partition state, schedules and random state from the
+journal. Hash verification fails closed; corruption is a server integrity failure.
 
 ## Local qualification
 
-Finite native tests exercise the production Worker, native Durable Object adapters, installed
-immutable pack behavior, stored-session authentication and real disposable PostgreSQL. The reusable
-test surface supports authenticated submission, trusted continuation, runtime replacement and
-durable-state comparison, with owned subprocess/database cleanup and `TMPDIR` support.
+`apps/runtime/test/world-owner/native-harness.ts` runs the production Worker, native Durable Object
+adapters, installed packs, session authentication and a disposable PostgreSQL. The parent owns the
+database, bundle, loopback bridge and child process. The child uses `withNativeWorldOwner` to submit
+authenticated requests, call the trusted continuation route, inspect hydrated state and replace the
+runtime with kept or discarded local storage.
 
-`apps/runtime/test/world-owner/native-harness.ts` packages that local surface for dependent native suites.
-The parent owns the disposable database, bundle, loopback bridge and bounded child process. The
-child uses `withNativeWorldOwner` to submit authenticated HTTP requests, invoke the test entry's
-trusted continuation route, inspect hydrated state and replace the native runtime with retained
-or discarded local storage. Its ordinary command requests delegate to the production Worker.
+Autonomous parity runs every scenario and variant in `SCENARIOS` under headless `advanceClock`,
+frequent alarms, bounded catch-up after sleep, `workflow-catch-up`, redelivery, restarts and runtime
+replacement. Each run must end with no open continuation and is compared:
 
-Native autonomous parity runs every scenario and variant in `SCENARIOS` under continuous headless
-application execution (`advanceClock` under the same autonomous policy and inputs), frequent alarms,
-bounded catch-up after sleep, durable `workflow-catch-up`, redelivery, restart between batches and
-compatible runtime replacement.
-Each run must finish without an open continuation. It is compared in three ways:
-- with the headless run on the full `worldStateHash`, the named random state and the schedule queue
-  hash, which is rebuilt from the stored schedule rows;
-- with an independent reference, the pure kernel advancing each scenario step through its due
-  deadlines only (no runtime code), on the same hashes without revision. Revision counts transport
-  commands, which the reference chunks differently. Every mode is checked, headless included.
-- with the journal on revision: the stored revision must equal the birth revision plus the
-  partition's journaled world kernel events, since each applied event increments it once.
+| Against | On |
+| --- | --- |
+| The headless run | `worldStateHash`, named random state, schedule queue hash (rebuilt from rows), command outcomes and event envelopes (ignoring `recordedAt`) |
+| The pure kernel advancing through due deadlines only | The same hashes, without revision |
+| The journal | Revision = birth revision + journaled kernel events |
 
-Reports print pack/scenario/run/mode identities and both pairs of hashes. Scenario command outcomes
-and semantic event envelopes also match the headless run; incidental journal `recordedAt` timestamps
-are excluded from that response comparison. That comparison is relative: headless shares the client
-command path with every mode, so a response defect common to that path passes it. A shared defect
-that changes state still fails the independent reference. Generated partition revision guards
-preserve their live/stale relationship to the scenario's command history. Existing command-path
-golden parity remains a separate comparison.
-Ordinary runtime validation exercises a representative alarm safety matrix; `test:long-run` runs
-the complete autonomous matrix using bounded native processes and disposable PostgreSQL.
-
-This is local evidence. Hosted deployment and hosted alarm delivery/limits, Queue delivery,
-cross-space transfer and complete Wave 3 qualification remain outside this capability's claim.
+Ordinary validation runs a representative alarm matrix; `pnpm test:long-run` runs the full matrix.
+Hosted alarm delivery, queue delivery and cross-space transfer are not covered.
