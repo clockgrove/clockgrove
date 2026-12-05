@@ -1,10 +1,11 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { afterEach, describe, expect, it } from "vitest";
-import { outputsDirectory, packOutputsDirectory } from "../../cli/reference.js";
+import { OUTPUTS_ROOT, outputsDirectory, packOutputsDirectory } from "../../cli/reference.js";
+import { REPO_ROOT } from "../../cli/repo.js";
 import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
 import { advance, SECTION_EPOCH } from "../scenario/harness.js";
 import { checkScenarioGoldenLayout } from "./checks.js";
@@ -112,6 +113,32 @@ describe("conformance negative controls", () => {
         JSON.stringify(value, (_key, item) => (typeof item === "bigint" ? `${item}n` : item));
       const firstDiffering = left!.findIndex((event, at) => text(event) !== text(right![at]));
       expect(firstDiffering === -1 ? left!.length : firstDiffering).toBe(index);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "writes the full output of a miss in a checkout pack under .scenario-outputs/, the directory CI uploads",
+    async () => {
+      // The uploaded path is `.scenario-outputs/` at the checkout root (the hand-over's upload step).
+      expect(relative(REPO_ROOT, OUTPUTS_ROOT)).toBe(".scenario-outputs");
+      // A pack inside the checkout, in the git-ignored outputs root so no pack discovery sees it.
+      const holder = join(OUTPUTS_ROOT, ".control-packs");
+      await mkdir(holder, { recursive: true });
+      const root = await mkdtemp(join(holder, "pack-"));
+      temporary.push(root);
+      const pack = await loadPack(
+        await writeFixturePack(root, "uploaded-pack", { golden: "mismatch" }),
+      );
+      temporary.push(packOutputsDirectory(pack.directory));
+      const failure = await failureOf(() => nodeOnly(pack));
+      expect(failure.message).toMatch(/first differing event: runs\[main\]\.events\[\d+\]/u);
+      const output = /actual (\S+\.json);/u.exec(failure.message)?.[1];
+      expect(output?.startsWith(join(OUTPUTS_ROOT, relative(REPO_ROOT, pack.directory)))).toBe(
+        true,
+      );
+      const decoded = decodeCanonicalBytes(await readFile(output!));
+      expect(decoded.ok).toBe(true);
     },
     TIMEOUT,
   );
