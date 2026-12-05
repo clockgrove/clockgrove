@@ -1,83 +1,85 @@
-# Perception and audiences (RW-0105b)
+# Perception and audiences
 
-`resolveAudience(event, sourceState, policy, options?)` is a pure, versioned function (resolver
-version `clockgrove-audience-resolver@3`, exported from the kernel index). It returns
-`{ok:true, value}` or `{ok:false, error}` and never throws, including when an injected
-`spatialIndexFactory` (never hashed) throws. The `event` has exactly the keys `version` (1),
-`type` (a perceivable movement, containment, object or resource event), `eventId`, `modality`
-(`sight`, `sound`, `smell`, `touch`, `social`, `system`, `interpreted`), `sourceRevision`
-(bigint), `spaceId`, `actorId`, `targetId` (at least one set) and `regionIds`. The `policy` has
-exactly `version` (3), `modalities` (declared integer ranges), `occlusions`, `attention`, `access`
-(`deny` or `reduce` per observer), `subscribers` and `viewers`. Policy version 1 also carried `spaces`, parent
-links the policy author declared; version 2 drops them because ancestor places now come from the
-state's declared semantic hierarchy, and a version 1 policy is `unknown-event-version`. Version 3
-(Wave 6 RW-0605) adds `attention`; a version 2 policy, which has no `attention` member, is still read,
-as one that declares no attention. Only the
-state at the event's `sourceRevision` is read; any other revision is a `revision-conflict`.
+`resolveAudience(event, sourceState, policy, options?)` is pure and versioned (resolver
+`clockgrove-audience-resolver@3`). It returns `{ok: true, value}` or `{ok: false, error}` and never
+throws, even when an injected `spatialIndexFactory` (never hashed) throws. It reads only the state
+at the event's `sourceRevision`; any other revision is `revision-conflict`.
 
-The value holds `perceptions` (one per included world observer, each with a SHA-256
-`hash` of the canonical resolver version, event identity, observer, modality, detail level and
-reason), `reasons` (one record per candidate: outcome, a single reason code, every naming source,
-detail level and reduction) and `clientInterest` (inputs for subscribed viewers plus a hash).
-All lists are sorted by observer id and the value is deep-frozen with byte-identical canonical
-output for identical input.
+## Inputs
 
-Candidate sources, each also the inclusion reason code: `direct-target`, `event-actor`,
-`containing-space` (the container of the actor, else target), `space-contents` (active entities
-in the event space), `nearby-peer` (entities inside the event's regions, by exact region
-membership via the spatial index), `ancestor-space` (entities standing in an ancestor place of the
-subject's place in the state's semantic hierarchy, see below) and `explicit-subscriber`. Exclusion
-codes: `modality-range` (a non-participant outside the declared range, or with no declared range;
-the range applies to every observer named only by `space-contents`, `nearby-peer` or
-`ancestor-space`, the sources that depend on where it stands), `declared-occlusion` (observer and modality),
-`inattentive` (observer and modality, below), `privacy-excluded` (`deny` access) and `viewer-unsubscribed`. Access `reduce` keeps the observer
-included at detail level `reduced` with reduction code `privacy-reduced`. Inactive (dead or
-retired) entities are never candidates.
+| Input | Exact keys |
+| --- | --- |
+| `event` | `version` (1), `type` (a perceivable movement, containment, object or resource event), `eventId`, `modality`, `sourceRevision` (bigint), `spaceId`, `actorId`, `targetId` (at least one of the two set), `regionIds` |
+| `policy` | `version` (3), `modalities` (declared integer ranges), `occlusions`, `attention`, `access` (`deny` or `reduce` per observer), `subscribers`, `viewers` |
 
-Attention (Wave 6 §8.1, the factor Wave 1 §5.6 deferred to RW-0605): each `attention` entry
-`{observerId, modality}` declares an observer whose attention is elsewhere for that modality. Such an
-observer is excluded with `inattentive` at detail level `none`: it was there and in range, and missed
-the event. Attention filters only observers who are not part of the event: a participant (the event's
-`direct-target` or `event-actor`) always perceives it, even when declared inattentive, so `inattentive`
-is only ever a non-participant's code (owner decision on issue 484, 2026-11-30). Exclusions apply in the order range,
-occlusion, attention, access, so an occluded observer stays `declared-occlusion`. Entries are unique per observer and modality, and an
-entry naming no observer of the state is `precondition-failed` at `policy.attention`. In the reference
-`differential-perception` scenario, `fixture.trash-can` is inattentive to sight and misses the visitor's
-arrival, yet still perceives, as their `direct-target`, the transfer and consumption of the food it holds.
+Modalities: `sight`, `sound`, `smell`, `touch`, `social`, `system`, `interpreted`. A version-2
+policy, without `attention`, is also accepted.
 
-Ancestor places use graph 5, the semantic hierarchy the state's regions declare through their
-`parent` references ([spatial contracts](../../domain/docs/spatial.md#semantic-hierarchy-and-dwell)).
-The subject (the actor, else the target) stands in `placeOf` its pose; its ancestor places are that
-place's `regionAncestors`. An observer is an `ancestor-space` candidate when the place it stands in is
-one of them: in the reference fixture, an observer in the neighbourhood outside the living hall, for an
-event in the living hall. A source state whose hierarchy has an unknown parent or a cycle is
-`invalid-input` at `sourceState.spatialRegions[i].parent...`.
+## Output
 
-A viewer is not a world observer: viewers produce only client-interest inputs and never
-perceptions, and an unsubscribed viewer is excluded with `viewer-unsubscribed`.
+- `perceptions`: one per included world observer, each with a SHA-256 `hash` of the canonical
+  resolver version, event identity, observer, modality, detail level and reason.
+- `reasons`: one per candidate: outcome, one reason code, every naming source, detail level and
+  reduction.
+- `clientInterest`: inputs for subscribed viewers, plus a hash.
 
-Refusals (frozen `{code, path, check?}`, never thrown):
+Lists are sorted by observer id. The value is deep-frozen and canonically identical for identical
+input.
+
+## Candidates
+
+Each source is also the inclusion reason code:
+
+| Source | Who |
+| --- | --- |
+| `direct-target` | The event's target |
+| `event-actor` | The event's actor |
+| `containing-space` | The container of the actor, else of the target |
+| `space-contents` | Active entities in the event space |
+| `nearby-peer` | Entities inside the event's regions (exact membership via the spatial index) |
+| `ancestor-space` | Entities standing in an ancestor place of the subject's place |
+| `explicit-subscriber` | Declared subscribers |
+
+Dead or retired entities are never candidates.
+
+**Ancestor places.** The state's regions declare a semantic hierarchy through `parent` references
+([spatial contracts](../../domain/docs/spatial.md#semantic-hierarchy-and-dwell)). The subject (actor,
+else target) stands in `placeOf` its pose; its ancestor places are that place's `regionAncestors`.
+An unknown parent or a cycle is `invalid-input` at `sourceState.spatialRegions[i].parent...`.
+
+## Exclusions
+
+Exclusions apply in this order; the first that applies is recorded.
+
+| Code | Rule |
+| --- | --- |
+| `modality-range` | Outside the declared range, or no range declared. Applies only to observers named solely by `space-contents`, `nearby-peer` or `ancestor-space`. |
+| `declared-occlusion` | An occlusion names the observer and modality. |
+| `inattentive` | An `attention` entry `{observerId, modality}` names the observer; detail level `none`. |
+| `privacy-excluded` | Access `deny`. |
+| `viewer-unsubscribed` | An unsubscribed viewer. |
+
+- Access `reduce` keeps the observer at detail level `reduced`, with reduction `privacy-reduced`.
+- Attention never excludes a participant (`direct-target` or `event-actor`).
+- Attention entries are unique per observer and modality.
+- Viewers produce only client-interest inputs, never perceptions. The scene stream decides each
+  socket's audience through the viewer path (see
+  [server-decided audiences](../../../docs/protocols/realtime-projection.md#server-decided-audiences)).
+
+## Refusals
+
+Frozen `{code, path, check?}`, never thrown.
 
 | Code | Path | Check |
 | --- | --- | --- |
-| `invalid-input` | `event`, `sourceState`, `policy` or the offending field path | none |
+| `invalid-input` | `event`, `sourceState`, `policy` or the offending field | none |
 | `unsupported-input` | `event.type`, `event.modality`, `policy.modalities[i].modality`, `policy.occlusions[i].modality`, `policy.attention[i].modality` | none |
 | `unknown-event-version` | `event.version`, `policy.version` | none |
 | `revision-conflict` | `event.sourceRevision` | `perception.source-revision@1` |
-| `precondition-failed` | `event.actorId`, `event.targetId`, `policy.subscribers[i].observerId`, `policy.occlusions` (an occlusion names an unknown observer), `policy.attention` (an attention entry names an unknown observer), `policy.access` (an access entry names an unknown observer) | `perception.observer@1` |
-| `precondition-failed` | `event.spaceId` (no entity of the state is in that space) | `perception.space@1` |
+| `precondition-failed` | `event.actorId`, `event.targetId`, `policy.subscribers[i].observerId`, `policy.occlusions`, `policy.attention`, `policy.access` (names an unknown observer) | `perception.observer@1` |
+| `precondition-failed` | `event.spaceId` (no entity is in that space) | `perception.space@1` |
 | `precondition-failed` | `event.regionIds[i]` | `perception.region@1` |
 | `handler-failed` | `resolver` (any non-refusal exception) | `perception.resolver@1` |
 
-The shared `fullRuntimeEvidence` adds a `perception` section built from the named `perception`
-random stream (seed `perception-audience-v1`), identical in Node and Workers, with a bounded
-`comparison` summary, all in `perception.json` and validated by `test/spatial-evidence.ts`; see
-[Evidence report files](evidence.md#evidence-report-files).
-
-Consumer: the scene stream decides each socket's audience through the viewer path (issue 810, see
-[server-decided audiences](../../../docs/protocols/realtime-projection.md#server-decided-audiences)).
-
-Deferred (not part of RW-0105b): client delivery and networking (Wave 4 RW-0402, "Space WebSocket
-runtime"); cognition and memory (Wave 6 RW-0605 and RW-0606); rule dispatch (Wave 7 RW-0702,
-"Durable rule reactions"); rendering (Wave 4 RW-0405, "Three.js isometric scene"). The attention factor
-above is Wave 6 RW-0605's; partition mapping belongs to Wave 11's per-space state split.
+The `perception` section of the [evidence reports](evidence.md#evidence-report-files) uses the
+named stream `perception` (seed `perception-audience-v1`).
