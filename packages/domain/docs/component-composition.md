@@ -1,37 +1,21 @@
 # Versioned components and pinned composition
 
-This is the component/object foundation checkpoint of RW-0102. The production
-implementation is pure domain code: it performs no I/O, reads no ambient clock,
-and does not mutate a physical world. Registrations supply validation contracts;
-the deterministic simulation and typed application paths continue to own
-canonical physical mutation.
-
-The module entrypoints are `src/components/registry/index.ts` and
-`src/archetypes/index.ts`. They expose `createComponentRegistry`,
-`createDefinitionRegistry`, `resolveEffectiveObject`, and
-`serializeEffectiveObject`, together with the supporting types. Package-root
-re-exports and the scenario adapter belong to the downstream integration item.
+Pure domain code: no I/O, no ambient clock, no mutation of a physical world. Entry points are
+`src/components/registry/index.ts` and `src/archetypes/index.ts`. They export
+`createComponentRegistry`, `createCanonicalCodec`, `createDefinitionRegistry`,
+`resolveEffectiveObject` and `serializeEffectiveObject`.
 
 ## Registration
 
-A `ComponentSnapshot<T>` is readonly `{ type, version, state }`.
-`ComponentMap` is a record keyed by component type; its values are snapshots and
-each key must equal the corresponding snapshot's type. Versions are positive
-safe integers. Type names and definition identities are nonempty strings without
-outer whitespace. Each lookup requires both type and version; there is no latest
-version lookup.
-
-`ComponentRegistration<T>` retains the wave-plan contract: `type`, `version`,
-`schema: ZodType<T>`, `canonicalCodec: CanonicalCodec<T>`,
-`validateState(value, context): DomainIssue[]`, `redact(value, access): unknown`,
-and `upcasters`. `CanonicalCodec<T>` has `encode(value: T): string` and
-`decode(canonical: string): T`. A registration must use a strict, versioned,
-lossless canonical JSON codec. `createCanonicalCodec(type, version, schema)`
-provides one such codec. Schemas validate state without coercion, defaults,
-stripping, or transformation. Registration callbacks must be pure.
-
-For example, a test or extension author can provide a registration independent
-of the initial catalog:
+- `ComponentSnapshot<T>` is readonly `{ type, version, state }`. `ComponentMap` is a record keyed by
+  component type; each key equals its snapshot's type.
+- Versions are positive safe integers. Type names and definition IDs are nonempty, with no outer
+  whitespace. Every lookup names type and version; there is no "latest".
+- `ComponentRegistration<T>` is `type`, `version`, `schema: ZodType<T>`,
+  `canonicalCodec: CanonicalCodec<T>`, `validateState(value, context): DomainIssue[]`,
+  `redact(value, access): unknown` and `upcasters`. Callbacks must be pure.
+- Schemas validate without coercion, defaults, stripping or transforms.
+  `createCanonicalCodec(type, version, schema)` builds a strict, lossless codec.
 
 ```ts
 const schema = z.strictObject({ amount: z.bigint().nonnegative() });
@@ -48,128 +32,90 @@ registry.register({
 });
 ```
 
-The validation context explicitly carries tenant, world, timeline, object,
-simulation time, semantic spatial frames, the expected archetype pin, and all
-expected transitive trait pins. Component invariant validators check their own
-identity, spatial, time, and quantity semantics against that context. The resolver
-also checks object/world/timeline consistency and exact expected definition pins.
-Simulation time is nonnegative signed-64-bit bigint milliseconds; timeline
-revision is a nonnegative bigint. `AccessPolicy` is the existing `PrivacyCeiling`.
-Each registration declares its redaction behavior; the public scene example
-returns null when `public_scene` is disallowed. Redaction is an explicit registry
-operation, separate from canonical effective-object serialization.
+The validation context carries tenant, world, timeline, object, simulation time, spatial frames, the
+expected archetype pin and every transitive expected trait pin. Simulation time is a nonnegative
+signed 64-bit bigint of milliseconds; timeline revision is a nonnegative bigint. `AccessPolicy` is
+`PrivacyCeiling`.
 
-Registry methods are `register`, `lookup`, `validate`, `encode`, `decode`,
-`upcast`, and `redact`. State, context, and access values supplied to callbacks
-are owned immutable copies. Codec encoding verifies exact state round-trip and
-re-encoding; decoding refuses alternative representations. Errors expose `code`,
-`path`, and `message` through `CompositionError`, a `DomainValidationError`
-subclass. Schema failures use `INVALID_STATE`; invariant failures retain the
-declared `DomainIssue.code`, with the component-state path prefixed. When several
-issues exist, the first is selected by UTF-16 path, code, and message order.
+The registry's methods are `register`, `lookup`, `validate`, `encode`, `decode`, `upcast` and
+`redact`. Callbacks receive owned immutable copies. Encoding checks an exact round trip; decoding
+refuses any other representation. Errors are `CompositionError` (a `DomainValidationError`) with
+`code`, `path` and `message`. Schema failures use `INVALID_STATE`; invariant failures keep the
+`DomainIssue.code` with the component-state path prefixed. Of several issues, the first by UTF-16
+path, code and message is reported.
 
-Each destination registration declares upcasters as
-`{ fromVersion, toVersion, upcast(value) }`, with `toVersion` equal to that
-registration's version and `fromVersion < toVersion`. Duplicate edges are refused.
-`upcast` requires an explicit target version and registered source and target.
-It searches only declared increasing edges, trying destination versions in
-ascending numeric order, and validates every intermediate result. Unsupported
-routes and downgrades refuse. Composition never invokes upcasting automatically.
+Upcasters are `{ fromVersion, toVersion, upcast(value) }` on the destination registration, with
+`toVersion` equal to its version and `fromVersion < toVersion`. Duplicate edges refuse. `upcast`
+needs an explicit target, follows only declared increasing edges (lowest destination first) and
+validates every intermediate result. Downgrades and missing routes refuse with `UNSUPPORTED_UPCAST`.
+Composition never upcasts.
 
 ## Canonical representation and ownership
 
-The domain encoding is independent of the kernel's historical serializer. The
-encoding envelope is `{ "version": 1, "value": <tagged node> }`. A scalar node
-is `["string", text]`, `["boolean", boolean]`, `["number", integer]`,
-`["bigint", canonicalDecimalText]`, or `["null"]`. Arrays are
-`["array", nodes]`; records are `["object", [[key, node], ...]]`, ordered by
-explicit UTF-16 code units. Numbers must be safe integers excluding negative
-zero. Bigint text is `0` or a signed nonzero decimal without leading zeroes;
-ordinary decimal strings retain the string tag.
+The envelope is `{ "version": 1, "value": <tagged node> }`:
 
-The helper codec encodes a tagged `{ type, version, state }` snapshot inside
-that envelope. It refuses whitespace variations, alternative decimal forms,
-duplicate record keys, incorrect type/version pins, and other noncanonical
-encodings. Plain records and dense arrays are supported; cyclic values,
-accessors, symbol keys, undefined, nonenumerable properties, and exotic objects
-are refused. Input accessors are never invoked.
+| Value | Node |
+| --- | --- |
+| string, boolean | `["string", text]`, `["boolean", b]` |
+| number (safe integer, not `-0`) | `["number", n]` |
+| bigint | `["bigint", "0" or signed decimal without leading zeros]` |
+| null | `["null"]` |
+| array | `["array", nodes]` |
+| record | `["object", [[key, node], ...]]`, keys in UTF-16 order |
 
-`serializeEffectiveObject` encodes
-`{ type: "clockgrove.effective-object", version: 1, object }` with this same
-domain representation. The effective object includes tenant, simulation time,
-the normalized logical definition, every resolved trait pin, and the timeline
-state with its final component map. Definition pins, component versions,
-lifecycle status, space/container identity, and revision remain explicit.
-Output values are recursively copied, sorted, and frozen; caller-owned objects
-are neither modified nor frozen. Definition registration also owns a copy, so
-later edits to an author's source definition cannot reinterpret existing pins.
+`createCanonicalCodec` encodes a `{ type, version, state }` snapshot in this envelope. It refuses
+whitespace variants, other decimal forms, duplicate keys, wrong type or version pins, cycles,
+accessors (never invoked), symbol keys, `undefined`, non-enumerable properties and exotic objects.
+
+`serializeEffectiveObject` encodes `{ type: "clockgrove.effective-object", version: 1, object }` the
+same way. The object holds tenant, simulation time, the normalized definition, every resolved trait
+pin and the timeline state with its final component map. Output is copied, sorted and frozen;
+inputs are never modified. Definition registration copies its input, so later edits to a source
+definition cannot change an existing pin.
 
 ## Composition and conflict resolution
 
-Definitions use pinned `{ id, version }` identities. Archetypes contain
-`traits` and default `components`; traits contain recursively pinned `traits`
-and their own component writes. Register them through `registerArchetype` and
-`registerTrait`, or initialize `createDefinitionRegistry({ archetypes, traits })`.
-Separate archetype and trait namespaces permit the same text identity in each;
-duplicates within a namespace and version refuse. Forward trait references can
-be registered, but every reachable pin must exist when resolving. Cycles refuse
-before component resolution. A shared trait in a diamond graph contributes once.
+Definitions use pinned `{ id, version }` identities. Archetypes hold `traits` and default
+`components`; traits hold pinned `traits` and their own component writes. Register them with
+`registerArchetype` and `registerTrait`, or pass `createDefinitionRegistry({ archetypes, traits })`.
+Archetypes and traits have separate namespaces. A duplicate ID and version within one refuses.
+Forward references may be registered, but every reachable pin must exist at resolution. Cycles
+refuse. A trait reached twice contributes once.
 
-Call `resolveEffectiveObject({ components, definitions, definition, state,
-context })`. `WorldObjectDefinition` preserves `id`, `worldId`, `archetype`,
-`traits`, `overrides`, optional `owner`, and `capabilities`.
-`TimelineObjectState` preserves `worldId`, `timelineId`, `objectId`, `spaceId`,
-optional `containerId`, `components`, `lifecycleStatus`, and `revision`.
-Capabilities are bounded durable declarations `{ id, capabilityId, version }`;
-this checkpoint does not install or execute them.
+Call `resolveEffectiveObject({ components, definitions, definition, state, context })`.
 
-The precedence is:
+- `WorldObjectDefinition`: `id`, `worldId`, `archetype`, `traits`, `overrides`, optional `owner`,
+  `capabilities` (`{ id, capabilityId, version }`, declared only).
+- `TimelineObjectState`: `worldId`, `timelineId`, `objectId`, `spaceId`, optional `containerId`,
+  `components`, `lifecycleStatus`, `revision`.
+
+Precedence, lowest first:
 
 1. Pinned archetype component defaults.
-2. All recursively composed pinned trait writes, including archetype and object traits.
-3. Validated instance whole-component replacements (`TypedComponentPatch` snapshots).
-4. Explicit timeline component state, validated using the same registrations.
+2. Recursively composed trait writes, from archetype and object traits.
+3. Instance whole-component replacements (`TypedComponentPatch` snapshots).
+4. Timeline component state.
 
-Distinct traits writing one component conflict unless their component versions
-and codec canonical values are identical. Trait traversal order cannot select
-a winner. Archetypes and object definitions can declare
-`conflictResolutions: { [componentType]: { id, version } }`. Every resolution
-must name a participating trait that actually writes that component at the
-declared pin. An object declaration cannot contradict an archetype declaration.
-Unknown components, nonwriters, and wrong writer versions refuse. Even later
-instance or timeline replacements cannot hide an unresolved trait conflict.
-Duplicate instance replacements refuse; replacements contain a complete state,
-never a partial object or arbitrary JSON Patch. A valid replacement may add a
-registered component. Omitted timeline components inherit the composed value.
+Two traits writing one component conflict unless version and canonical value are identical;
+traversal order never picks a winner. Archetypes and object definitions may declare
+`conflictResolutions: { [componentType]: { id, version } }`, naming a participating trait that
+writes that component at that pin. An object resolution cannot contradict its archetype's. Later
+replacements cannot hide an unresolved conflict. Replacements are complete states, never partial
+patches; duplicates refuse; one may add a registered component. Omitted timeline components inherit
+the composed value.
 
-Trait pins, object trait references, overrides, capability bindings, component
-maps, and record keys are normalized deterministically. Collections use explicit
-UTF-16 ordering, with numeric version as the secondary definition key. Expected
-trait pins include the transitive closure, once each. Registering newer component,
-archetype, or trait versions never changes an older pinned interpretation.
-Branch state may preserve logical object IDs with a different explicit timeline
-and matching context, without rewriting source definitions.
+Pins, overrides, capability bindings and component maps are normalized in UTF-16 order, then
+version. Expected trait pins are the transitive closure, once each. Registering newer versions never
+changes an older pinned result.
 
-Stable boundary codes include `DUPLICATE_REGISTRATION`, `UNKNOWN_COMPONENT_TYPE`,
-`UNKNOWN_COMPONENT_VERSION`, `INVALID_STATE`, `UNSUPPORTED_UPCAST`,
-`DUPLICATE_DEFINITION`, `MISSING_DEFINITION`, `DEFINITION_CYCLE`,
-`TRAIT_CONFLICT`, `INVALID_OVERRIDE`, and `IDENTITY_SCOPE_MISMATCH`.
-Invalid instance replacements use `INVALID_OVERRIDE` while retaining the failing
-state path. Paths identify pinned traits and quoted component keys; malformed
-values fail before participating in composition.
+Refusal codes: `DUPLICATE_REGISTRATION`, `UNKNOWN_COMPONENT_TYPE`, `UNKNOWN_COMPONENT_VERSION`,
+`INVALID_STATE`, `UNSUPPORTED_UPCAST`, `DUPLICATE_DEFINITION`, `MISSING_DEFINITION`,
+`DEFINITION_CYCLE`, `TRAIT_CONFLICT`, `INVALID_OVERRIDE` (also for invalid replacements, with the
+state path) and `IDENTITY_SCOPE_MISMATCH`. Paths name pinned traits and quoted component keys.
 
-## Bounded evidence
+## Tests
 
-Pack conformance composes every object of the committed packs end to end. The unit
-tests (`test/archetypes/`, `test/canonical-codecs.test.ts`) keep only what no pack
-reaches: hostile override data, trait conflicts and cycles, prototype-named keys,
-UTF-16 ordering, and the canonical codec bytes and refusals.
-
-Composition covers definitions and component state only. The catalog is
-[component catalog](component-catalog.md); pack artifacts and genesis are the
-world-pack SDK's and the simulator's; containment, capacity and conservation are the
-kernel's [containment](../../kernel/docs/containment.md) checks; movement is
-[spatial movement](../../kernel/docs/spatial-movement.md). Cognition is deferred to
-Wave 6 RW-0605 to RW-0607 (Wave 1 plan §5.2). Local self-containment is refused here;
-broader physical invariants belong to those systems. Historical behavior-pack encodings
-and kernel semantics are unchanged.
+Pack conformance composes every object of the committed packs. `test/archetypes/` and
+`test/canonical-codecs.test.ts` cover what no pack reaches: hostile override data, trait conflicts
+and cycles, prototype-named keys, UTF-16 ordering, and codec bytes and refusals. Containment,
+capacity and conservation are the kernel's [containment](../../kernel/docs/containment.md) checks.

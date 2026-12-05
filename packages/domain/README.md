@@ -1,7 +1,7 @@
 # Domain seams
 
-This package contains provider-neutral domain vocabulary only. It performs no I/O and owns no
-simulation, scheduling, route search, placement, persistence, rendering, or process execution.
+Provider-neutral domain vocabulary. It performs no I/O and owns no simulation, scheduling, route
+search, persistence, rendering or process execution.
 
 ## Subsystem contracts
 
