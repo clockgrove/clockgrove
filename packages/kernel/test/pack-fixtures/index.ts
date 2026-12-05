@@ -147,7 +147,7 @@ export async function buildFixtureSource(
   });
   const randomStreams = randomStreamSeeds(spec.seed);
   const manifest: Json = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     id: options.packId ?? spec.packId,
     version: options.version ?? "1.0.0",
     engineCompatibility: ">=1.0.0 <2.0.0",

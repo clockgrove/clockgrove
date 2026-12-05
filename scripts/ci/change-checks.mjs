@@ -1,0 +1,114 @@
+// Quality's change checks (issue 725): what a pull request or a main push runs, chosen from the files
+// it changes, recording no receipts. Receipts, the evidence manifest and the immutable candidate are
+// built only when a release candidate is cut (a dispatched Quality run) and nightly in Qualification,
+// both through scripts/bootstrap.mjs. Imports nothing outside Node, so it runs before the install.
+//
+//   node scripts/ci/change-checks.mjs scope <base>         prints the scope; writes infrastructure=
+//                                                          to GITHUB_OUTPUT when set
+//   node scripts/ci/change-checks.mjs run <share> <base>   runs the share's commands
+import { spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { canonicalCommands } from "./canonical-commands.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+// The commands the infrastructure checks run; every repository file they import counts as
+// infrastructure, so the list follows the import graph instead of drifting from it.
+export const infrastructureScripts = [
+  "scripts/infra-validate.mjs",
+  "scripts/infra-plan.mjs",
+  "scripts/test-cloud.mjs",
+];
+const infrastructurePaths =
+  /^(?:infra|tests\/infra|tests\/cloud)\/|^\.github\/workflows\/(?:deploy|release)\.yml$|^scripts\/ci\/toolchain\.sh$/u;
+// The full supply-chain check reads the lockfile and the registry: it runs when either it or the
+// checker itself changes. `pnpm check` already runs its working-tree checks on every change.
+const dependencyPaths = /^pnpm-lock\.yaml$|^scripts\/supply-chain\.mjs$/u;
+const relativeImport =
+  /(?:\bfrom|\bimport)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']|new URL\(\s*["'](\.{1,2}\/[^"']+)["']/gu;
+
+export function importClosure(directory, entries) {
+  const seen = new Set();
+  const pending = [...entries];
+  while (pending.length) {
+    const file = pending.pop();
+    if (seen.has(file) || !existsSync(path.join(directory, file))) continue;
+    seen.add(file);
+    for (const [, specifier, url] of readFileSync(path.join(directory, file), "utf8").matchAll(
+      relativeImport,
+    ))
+      pending.push(
+        path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier ?? url)),
+      );
+  }
+  return seen;
+}
+
+// `changed` undefined (no usable base, such as a new branch) runs everything.
+export function changeScope(changed, directory = root) {
+  if (!changed) return { supplyChain: true, infrastructure: true };
+  const closure = importClosure(directory, infrastructureScripts);
+  return {
+    supplyChain: changed.some((file) => dependencyPaths.test(file)),
+    infrastructure: changed.some((file) => infrastructurePaths.test(file) || closure.has(file)),
+  };
+}
+
+const command = (name) => canonicalCommands.find(([canonical]) => canonical === name);
+export function shareCommands(share, scope) {
+  const commands = {
+    checks: [
+      command("check"),
+      command("verify-docs"),
+      ...(scope.supplyChain ? [command("supply-chain")] : []),
+      ...(scope.infrastructure
+        ? [
+            command("infra-validate"),
+            ["infra-plan", ["pnpm", "run", "infra:plan", "ci"]],
+            ["test-cloud", ["pnpm", "run", "test:cloud", "ci"]],
+          ]
+        : []),
+    ],
+    tests: [command("test")],
+    database: [command("test-db"), command("test-replay"), command("db-verify")],
+  }[share];
+  if (!commands) throw new Error(`unknown share: ${share}`);
+  return commands;
+}
+
+export function changedFiles(base, directory = root) {
+  if (!/^[0-9a-f]{40}$/u.test(base ?? "") || /^0+$/u.test(base)) return undefined;
+  const result = spawnSync("git", ["diff", "--name-only", "--no-renames", base, "HEAD"], {
+    cwd: directory,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return result.status === 0 ? result.stdout.split("\n").filter(Boolean) : undefined;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [mode, ...rest] = process.argv.slice(2);
+  const base = rest.at(-1);
+  const scope = changeScope(changedFiles(base));
+  console.log(
+    `change scope against ${base || "no base"}: supply chain ${scope.supplyChain ? "full" : "skipped"}, infrastructure ${scope.infrastructure ? "runs" : "skipped"}`,
+  );
+  if (mode === "scope") {
+    if (process.env.GITHUB_OUTPUT)
+      appendFileSync(process.env.GITHUB_OUTPUT, `infrastructure=${scope.infrastructure}\n`);
+  } else if (mode === "run") {
+    const failed = [];
+    for (const [name, argv] of shareCommands(rest[0], scope)) {
+      const started = performance.now();
+      const result = spawnSync(argv[0], argv.slice(1), { cwd: root, stdio: "inherit" });
+      const seconds = ((performance.now() - started) / 1000).toFixed(1);
+      console.log(`${name}: ${result.status === 0 ? "passed" : "failed"} in ${seconds} s`);
+      if (result.status !== 0) failed.push(name);
+    }
+    if (failed.length) {
+      console.error(`failed: ${failed.join(", ")}`);
+      process.exitCode = 1;
+    }
+  } else throw new Error("usage: change-checks.mjs scope <base> | run <share> <base>");
+}
