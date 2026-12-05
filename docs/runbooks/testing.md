@@ -31,11 +31,11 @@ Vitest timeouts have a 30 s floor. Vitest's 5 s test and 1 s `expect.poll` defau
 
 ## No test file runs longer than 60 s
 
-No test file runs longer than 60 s (owner decision, 2026-12-01, issue 578). The goal is less total test time, so a slow file is cut, never split, sharded or given a longer deadline.
+No test file runs longer than 60 s (owner decision). The goal is less total test time, so a slow file is cut, never split, sharded or given a longer deadline.
 
 - Every test config loads `scripts/test-file-limit.mjs` as a setup file. That includes the root, workspace, package and app configs, `apps/runtime/vitest.runtime.config.ts`, and the nightly long-run and load-curve configs.
 - It times each file from its first `beforeAll` to its last `afterAll` (the run time Vitest reports, import excluded). It fails a file over `limitSeconds` in `scripts/test-file-limit.json`.
-- `*.long-run.test.*` files are exempt as a class (issue 580). Their own budgets and config timeouts bound them.
+- `*.long-run.test.*` files are exempt as a class. Their own budgets and config timeouts bound them.
 - The `scripts/*.vitest.config.ts` session and evaluation configs are outside the limit; no CI test run uses them. `pnpm run goldens:regenerate` runs `packages/simulator/test/conformance/conformance.test.ts` through `scripts/goldens-regenerate.vitest.config.ts` over every scenario (about 130 s). Every CI run of that file uses `packages/simulator/vitest.config.ts` and is held to 60 s.
 
 No file is exempt by name. `scripts/check-test-file-limit.mjs`, run by `pnpm check`, refuses a raised limit and any test config that does not load the setup file.

@@ -269,7 +269,7 @@ trusted actor host hook. Recovery retains the original call and encrypted propos
 consults approval state before execution, and records denied/expired/revoked calls
 as refusals without another decision model. Existing read hosts remain compatible.
 The final local integration supplies public approval routing and wake/expiry recovery; see
-[approval checkpoints](../protocols/conversation-fibers.md#approval-wait-checkpoints-issue-166-part-5).
+[approval checkpoints](../protocols/conversation-fibers.md#approval-wait-checkpoints).
 
 ### 7.2 Recovery
 
@@ -392,19 +392,19 @@ Issue 166 part 1 adds the privileged canonical approval ledger only, with exact
 hash/scope/principal binding, wall-clock expiry, attributed decisions, revocation and
 single consumption. Runtime roles cannot mutate it. It does not yet authorize a
 transport call: trusted human authorization, atomic dispatch admission, durable actor
-waits and approval UI are subsequent parts. See the [current MCP boundary](../protocols/mcp.md#internal-approval-ledger-issue-166-part-1).
+waits and approval UI are subsequent parts. See the [current MCP boundary](../protocols/mcp.md#approval-ledger).
 
 Part 2 adds an internal atomic approved-effect/outbox reservation with a recomputed
 versioned exact-call hash and identical-retry recovery. It does not activate writes
 or implement policy admission, actor waits or approval controls; see the
-[atomic reservation boundary](../protocols/mcp.md#atomic-approved-effect-reservation-issue-166-part-2).
+[atomic reservation boundary](../protocols/mcp.md#atomic-approved-effect-reservation).
 
 Part 3 joins current canonical session/member/binding policy and shared read/write
 turn budgets to exact approval consumption and effect/outbox reservation. The internal
 write port uses per-call session-person approvals; it does not activate transport,
 authenticate human decisions or provide operator/proactive routing. Read admission
 remains approval-free. Actor waits and human controls remain subsequent parts; see
-the [protected-write admission boundary](../protocols/mcp.md#internal-protected-write-admission-issue-166-part-3).
+the [protected-write admission boundary](../protocols/mcp.md#protected-write-admission).
 
 The owner decisions (2026-11-09) require approval for `external-write`, `destructive`
 and `cost`, and for `network` according to the grant; `read` never needs it. There are
@@ -418,7 +418,7 @@ Part 5 adds an internal human control boundary with trusted authentication, fres
 scoped authority, exact encrypted preview verification and attributed ledger decisions.
 It also adds the optional durable actor wait hook. These are reusable boundaries, not
 the complete public composition. The final local integration connects protected-class policy, operator routing and safe freshly approved retry. See the
-[current controls](../protocols/mcp.md#human-control-and-durable-wait-boundary-issue-166-part-5).
+[current controls](../protocols/mcp.md#governed-writes-and-human-controls).
 
 ### 11.3 Guide and counterfactual consumers
 
@@ -514,7 +514,7 @@ attempt. A privileged operator composition can record `done` or `failed` after c
 the provider; the original uncertain attempt and costs remain unchanged. A resolution
 creates no dispatch and permits no retry. Authenticated human controls, actor waits,
 safe freshly approved retry and the browser/write-fixture journey are connected by the final local integration.
-See the [current resolution boundary](../protocols/mcp.md#internal-uncertainty-resolution-issue-166-part-4).
+See the [current resolution boundary](../protocols/mcp.md#uncertainty-resolution).
 
 Part 5 adds internal human-authenticated uncertainty inspection/resolution controls
 over that ledger. The operator must retain current scoped authority; resolution keeps
@@ -799,7 +799,7 @@ Wave 6 replaces the shallow Wave 5 context placeholders with provenance-bearing 
 
 The local actor research path now composes the approval/reservation ledgers, protected
 class policy, authenticated human controls and one-attempt write transport described in
-[governed writes](../protocols/mcp.md#governed-writes-and-human-controls-issue-166-final-integration).
+[governed writes](../protocols/mcp.md#governed-writes-and-human-controls).
 This is the current implementation boundary for §7.1, §11.2, §12.2 and §14, superseding
 the prerequisite-only descriptions of issue 166's earlier delivery parts above.
 

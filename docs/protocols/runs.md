@@ -128,7 +128,7 @@ An inspect grant for one space walks only runs of sessions opened in that space.
 A Talk past the run limit answers `409 conversation_full`. Runs and steps retire with their
 session's conversation data (`db/retention.json`).
 
-## Research evidence (issue 165)
+## Research evidence
 
 A research run can hold several `model_attempt` steps around `tool_proposal` and `tool_execution`.
 Tool steps carry optional `toolEvidence`: `callId`, `effectId`, `grantId`, the result artifact
@@ -156,7 +156,7 @@ Call, model-step and spend reservations survive attempts; a lost owner cannot re
 research service failure ends the run `failed`, keeps the output message and releases the turn.
 Empty, non-printable or oversized capability names are rejected before a tool wait.
 
-## Approval checkpoint evidence (issue 166, part 5)
+## Approval checkpoint evidence
 
 The approval hook checkpoints the tool call in `approval_waiting` and records an `approval` step
 linking the same call and effect as the proposal. Argument bytes stay in encrypted artifacts.

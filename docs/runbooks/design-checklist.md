@@ -10,7 +10,7 @@ Every change answers six questions, whoever writes it.
 ## The questions
 
 1. **Authority.** Who may trigger each new action or state change, through which grant? Is it the narrowest grant that fits?
-   - Reason: a new power on a broad existing grant gives every holder of that grant the new power (issue 725).
+   - Reason: a new power on a broad existing grant gives every holder of that grant the new power.
    - Good: "clock control needs `runtime:world-clock`, not the broad `runtime:world-command`; checked in `x.ts:42`."
 2. **Growth and retention.** Does any new table, row set, key or queue grow with time or traffic? What bounds or retires it?
    - Reason: append-only storage grows for the life of a world unless something bounds it.
@@ -22,7 +22,7 @@ Every change answers six questions, whoever writes it.
    - Reason: a per-request cost multiplies by all traffic and is invisible in single-run tests.
    - Good: "one indexed read inside the existing command transaction; no new round trip."
 5. **Test independence.** Could the same bug pass the test because the expected side uses the code under test?
-   - Reason: a reference that shares the implementation agrees with it by construction (issue 728).
+   - Reason: a reference that shares the implementation agrees with it by construction.
    - Good: the expected side comes from an independent source: the pure simulator, a committed golden, literal values.
 6. **Sourced numbers.** Does every limit, budget, retry count or timeout cite its source, or state an explicit decision with its reason?
    - Reason: invented numbers look authoritative and get copied as requirements.

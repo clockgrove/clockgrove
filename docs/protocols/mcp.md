@@ -77,7 +77,7 @@ or response text.
 
 These units bound request work, not money; no exposed tool calls a model or a billable action.
 
-## Token authentication (issue 669)
+## Token authentication
 
 `/mcp` reads `Authorization: Bearer <token>` and verifies issuer, audience, expiry and signature
 through `apps/runtime/src/trusted-issuers.ts`, as `/v1/*` does. The verified (issuer, subject) must
@@ -108,8 +108,9 @@ native client that sends no `Origin` is admitted on its token.
 
 An operator installs a remote MCP server, reviews its tools and binds them to actors. The local
 path is in [local runtime composition](#local-runtime-composition) and the
-[operator procedure](../runbooks/runtime.md#local-operator-lifecycle). Hosted composition is off:
-`apps/runtime/src/mcp-composition.ts` throws until issue 3's hosted egress check passes.
+[operator procedure](../runbooks/runtime.md#local-operator-lifecycle). Hosted composition is not
+built; tracked in issue 3. `apps/runtime/src/mcp-composition.ts` throws until a hosted egress check
+passes.
 
 To enable it, turn on the Workers
 [`global_fetch_strictly_public`](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public)
@@ -248,7 +249,7 @@ and an enabled allow or deny. Policy fields:
 | Effect classes | Allowed classes. |
 | Budget | Microdollars. |
 | Expiry | UTC; rechecked at authorization. |
-| `idempotency` | `none` (default), `application` or `provider`; see [governed writes](#governed-writes-and-human-controls-issue-166-final-integration). |
+| `idempotency` | `none` (default), `application` or `provider`; see [governed writes](#governed-writes-and-human-controls). |
 
 `resolveMcpCapabilityRegistry` adds remote tools to the existing `CapabilityRegistry`. A remote name
 includes installation ID, tool ID, protocol version and schema hash. A tool is granted only if the
@@ -307,7 +308,7 @@ scope; the participant still needs membership in the session's space. Actor owne
 before claim, model context and proposal, so revocation stops new use even after a missed
 notification.
 
-## Effect ledger foundation (issue 165, part 1)
+## Effect ledger
 
 `effect_intents` and `effect_attempts` (`db/schema/11_effects.sql`) record every remote call. The
 runtime role may read ledger metadata only with scoped MCP installation authority and the
@@ -322,7 +323,7 @@ authorizes a call.
 - Non-live timelines cannot enqueue external calls
   ([preview effect policy](../runbooks/database.md#preview-effect-policy)).
 
-### Internal attempt persistence (delivery part 2)
+### Attempt persistence
 
 `PostgreSqlEffects` (`packages/persistence/src/postgres-effects.ts`) runs the attempt lifecycle. Its
 client needs ledger-write authority. Claiming locks the full effect identity. Only the transaction
@@ -335,7 +336,7 @@ An operator retry of an uncertain effect opens a new session in the voice of the
 (`clockgrove.conversation-mode`). An effect with no session for its actor retries in the `cognitive`
 voice.
 
-### Internal read-execution transport (delivery part 2)
+### Read-execution transport
 
 `RemoteHttpMcpReadAdapter` (`packages/application/src/mcp-execution.ts`) initializes, acknowledges
 and sends one `tools/call`, with no retry. It refuses every redirect on `tools/call` and records
@@ -357,7 +358,7 @@ and metadata and annotations are dropped. Unsupported, malformed or oversized
 results are refused before the model sees them. Echo screening uses the exact Authorization token
 sent. Results are untrusted evidence and never reach policy, catalog or grants.
 
-### Internal intent and outbox persistence (delivery part 3)
+### Intent and outbox persistence
 
 `PostgreSqlEffects.reserve` writes an admitted intent and its `external-effects` outbox row
 atomically. An executable intent needs a conversation event in the exact scope; the dispatch
@@ -368,7 +369,7 @@ An identical retry returns the recorded effect. A changed argument hash, identit
 reservation or dispatch fails closed. A missing or inconsistent dispatch is never repaired, since
 that could enqueue old work again.
 
-### Internal Queue execution boundary (delivery part 4)
+### Queue execution boundary
 
 `apps/runtime/src/external-effects.ts` consumes `external-effects` with `TypedQueueConsumer`. The
 payload carries identity only; the consumer checks it against canonical event and intent metadata.
@@ -381,7 +382,7 @@ saved as encrypted artifacts before success is recorded. Failures record fixed c
 failure retries recovery, never the remote call. Dead-letter and exhausted-publication diagnostics
 settle unsent effects and resume waiting turns.
 
-### Internal canonical read admission (delivery part 5)
+### Canonical read admission
 
 `PostgreSqlMcpReadAdmission` (`packages/persistence/src/postgres-mcp-read-admission.ts`) reloads the
 installation and exact reviewed read pin, resolves bindings through the capability registry, and
@@ -410,7 +411,7 @@ at reservation and again before execution. A revocation or switch refuses the ne
 never cancels a call already sent. Switches need a privileged operator connection; there is no actor
 capability or HTTP endpoint for them.
 
-## Local governed research (issue 165, final integration)
+## Governed research
 
 `apps/runtime/src/research.ts` composes admission, the effect ledger, encrypted artifacts and the
 queue consumer. Order for each call:
@@ -433,12 +434,12 @@ completion cannot overwrite a terminal disposition. A completed call wakes the s
 A labelled, bounded
 excerpt enters model context; the full sanitized result stays protected. `[tool:<callId>]` citations
 and run steps link message, turn, run, call, grant, effect and result. See
-[turn recovery](conversation-fibers.md#governed-research-turns-issue-165),
-[run evidence](runs.md#research-evidence-issue-165) and the
-[operator procedure](../runbooks/runtime.md#internal-external-effects-recovery). CI and local proofs
+[turn recovery](conversation-fibers.md#governed-research-turns),
+[run evidence](runs.md#research-evidence) and the
+[operator procedure](../runbooks/runtime.md#external-effects-recovery). CI and local proofs
 use scripted models only.
 
-## Internal approval ledger (issue 166, part 1)
+## Approval ledger
 
 `PostgreSqlEffectApprovals` stores one `effect_approvals` row per scoped approval ID. The immutable
 binding holds the proposed effect ID, space, requesting and designated principals, argument and
@@ -456,7 +457,7 @@ keeps its expiry; a changed binding conflicts. Expiry uses the database clock af
 A stored approval is not a grant; the trusted caller must authenticate the person. Proofs: `apps/runtime/test/effect-approvals.postgres.test.ts`
 and `tests/database/effect-approvals.sql`.
 
-## Atomic approved-effect reservation (issue 166, part 2)
+## Atomic approved-effect reservation
 
 `PostgreSqlApprovedEffects` consumes the exact approval and reserves the effect and outbox in one
 transaction; a failure rolls back both. A versioned effect hash binds all intent and dispatch
@@ -469,7 +470,7 @@ outcome or adds a dispatch. Callers
 of the in-transaction entry point must propagate every error and roll back; `reserve` does this
 itself. Proof: `apps/runtime/test/approved-effects.postgres.test.ts`.
 
-## Internal protected-write admission (issue 166, part 3)
+## Protected-write admission
 
 Protected-write admission (`packages/persistence/src/postgres-mcp-write-admission.ts`) reloads the
 installation, reviewed schema and effect pin, binding and session member grant. It validates
@@ -489,7 +490,7 @@ Recovery returns the recorded outcome without consuming approval, capacity or ou
 read adapter cannot execute a write admission. Proof:
 `apps/runtime/test/mcp-write-admission.postgres.test.ts`.
 
-## Internal uncertainty resolution (issue 166, part 4)
+## Uncertainty resolution
 
 `PostgreSqlEffectResolutions` records an operator's finding, `done` or `failed`, after they check the
 provider. The caller must authenticate the operator and check scoped authority. A resolution binds
@@ -502,18 +503,7 @@ requests return it; a changed finding, resolver or attempt conflicts. The intent
 uncertain, unknown cost is kept, and nothing is retried or enqueued. Proofs:
 `apps/runtime/test/effect-resolutions.postgres.test.ts` and `tests/database/effect-resolutions.sql`.
 
-## Human control and durable wait boundary (issue 166, part 5)
-
-With the trusted host hook installed, the actor checkpoints a call in `approval_waiting`, keeping the
-encrypted proposal and call/effect identity. Recovery reads approval state; no model authorizes the
-call. Denied, expired and revoked approvals become recorded tool refusals. A missing approval
-dependency fails closed.
-
-`apps/runtime/src/effect-controls.ts` is the human control layer over both ledgers. Trusted
-composition supplies authentication, and every operation reloads scoped authority. Argument previews
-come from encrypted artifacts and must match the argument hash.
-
-## Governed writes and human controls (issue 166, final integration)
+## Governed writes and human controls
 
 | Effect class | Approval |
 | --- | --- |
@@ -524,6 +514,15 @@ come from encrypted artifacts and must match the argument hash.
 Approval never creates a missing grant, and there are no standing approvals. Changed arguments need
 a new approval. Membership, pin, binding, kill switch, budget and live timeline are rechecked at
 reservation and dispatch. Repeated clicks cannot authorize another attempt.
+
+With the trusted host hook installed, the actor checkpoints a call in `approval_waiting`, keeping the
+encrypted proposal and call/effect identity. Recovery reads approval state; no model authorizes the
+call. Denied, expired and revoked approvals become recorded tool refusals. A missing approval
+dependency fails closed.
+
+`apps/runtime/src/effect-controls.ts` is the human control layer over both ledgers. Trusted
+composition supplies authentication, and every operation reloads scoped authority. Argument previews
+come from encrypted artifacts and must match the argument hash.
 
 `/v1/runtime/effects/` takes authenticated POSTs. Each carries the full scope and a command identity;
 the human comes only from the verified bearer. Cross-origin browser calls are refused. None is a

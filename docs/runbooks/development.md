@@ -79,8 +79,8 @@ Extend what the canonical scripts already run:
 Focused suites rerun files the canonical commands already run:
 
 - Runtime: `test:runtime:interleaving`, `test:runtime:alarms`, `test:runtime:queues`, `test:runtime:workflows`, `test:runtime:recovery`, `verify:runtime-scenario-parity`. `scripts/check-runtime-commands.mjs` (in `pnpm check`) owns this list. It refuses a listed command with no script, a script naming no test file, and a file named by two scripts.
-- Wave 4: `test:projection`, `test:realtime`, `test:realtime:load`.
-- Wave 5 §17: `test:conversations`, `test:cognition:fibers`, `test:model-gateway`, `test:capabilities`, `test:mcp`, `test:channels`, `test:security:mcp`, whose files `scripts/ci/qualify-wave5-scenarios.json` lists.
+- Projection and realtime: `test:projection`, `test:realtime`, `test:realtime:load`.
+- Conversations, models, capabilities and MCP: `test:conversations`, `test:cognition:fibers`, `test:model-gateway`, `test:capabilities`, `test:mcp`, `test:channels`, `test:security:mcp`, whose files `scripts/ci/qualify-wave5-scenarios.json` lists.
 
 `test:db` runs the runtime `*.postgres.test.ts` files that `scripts/database/test.mjs` names. A bare `test:runtime` excludes exactly those files. A run that names its files excludes nothing.
 
@@ -186,7 +186,7 @@ Contract drift: `scripts/contracts.generated.json` holds one digest per contract
 - The world-reactions consumer verifies committed batches durably. Cognitive-indexing and external-effects consumers refuse.
 - The post-commit notifier and the scheduled handler run the dispatch sweep through `WORLD_REACTIONS_QUEUE`. The notifier also hints actors subscribed to the committed events ([proactive activation](../protocols/conversation-fibers.md#proactive-activation)).
 - The scheduled handler also runs the snapshot sweep (verification replay, then a snapshot) over the artifact store `composeArtifactStore` builds on `ARTIFACTS_BUCKET`, with no keyring.
-- Scene admission and bounded projection delivery work locally ([realtime projection](../protocols/realtime-projection.md#bounded-native-delivery-and-recovery)). Hosted hibernation and redeploy qualification are pending on issue 881.
+- Scene admission and bounded projection delivery work locally ([realtime projection](../protocols/realtime-projection.md#bounded-native-delivery-and-recovery)). Hosted hibernation and redeploy are not qualified; tracked in issue 3.
 - Default metadata uses the decoded command ID as its logical request ID. Clients keep `x-correlation-id` when retrying the exact command bytes; otherwise each invocation gets a new one.
 - The gateway answers an authentication refusal with 401, an authorization refusal with 403 and other request conflicts with 409. Clients rely on the distinction.
 
@@ -292,4 +292,4 @@ pnpm run qualify:wave0
 - Without `CI_EVIDENCE_DIR`, it creates and prints an owned evidence directory and runs the portable runtime journey over restored PostgreSQL history. Missing bootstrap, disposal and CI facts stay pending; it never reruns canonical gates or invents receipts.
 - With hydrated LFS inputs, it builds two separate local clones with frozen, script-disabled installs and compares their build inventories exactly. Unhydrated pointers leave the comparison pending.
 - In GitHub Actions it requires every canonical receipt, the run and candidate identities and the full build inventory; both clone builds must equal the CI build.
-- Items that need independent review, hosted deployment or owner setup (issues 1 and 2) stay pending. No local manifest supplies them.
+- Items that need independent review, hosted deployment or owner setup stay pending; tracked in issue 2. No local manifest supplies them.

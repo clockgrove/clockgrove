@@ -1,6 +1,6 @@
 # Releasing `@clockgrove/client`
 
-`@clockgrove/client` is the one Clockgrove package published to npm (issue 668). Every other workspace package stays `private`. It carries the client SDK with the client-facing protocol (`packages/contracts/src/client.ts`) compiled in, and has no dependencies; see the [client README](../../packages/client/README.md#published-package).
+`@clockgrove/client` is the one Clockgrove package published to npm. Every other workspace package stays `private`. It carries the client SDK with the client-facing protocol (`packages/contracts/src/client.ts`) compiled in, and has no dependencies; see the [client README](../../packages/client/README.md#published-package).
 
 The `Client release` workflow (`.github/workflows/client-release.yml`) publishes it with npm trusted publishing. No npm token is stored anywhere. Each version carries npm provenance naming the workflow run and commit.
 

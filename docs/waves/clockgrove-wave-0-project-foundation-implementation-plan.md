@@ -567,7 +567,7 @@ Amended (2026-11-09): development deploys only once its environment is configure
 
 A release candidate deploys through a protected environment and runs production-shaped qualification.
 
-Amended (2026-11-09): the owner's required-reviewer approval on the protected `staging` environment is the only sign-off for the validation deployment. It needs no independent reviewer, signed review or recovery evidence, acceptance key or configuration digest. The deploy runs on a GitHub-hosted runner, a fresh VM per job, and keeps OpenTofu state in a Cloudflare R2 bucket with no OpenTofu state encryption: R2 encrypts at rest and a bucket-scoped token limits access. The zone stays on Cloudflare's Free plan, so its rate-limit rule matches paths with 10-second periods. [Infrastructure](../runbooks/infrastructure.md#w0-009-protected-deployment-and-recovery) has the details.
+Amended (2026-11-09): the owner's required-reviewer approval on the protected `staging` environment is the only sign-off for the validation deployment. It needs no independent reviewer, signed review or recovery evidence, acceptance key or configuration digest. The deploy runs on a GitHub-hosted runner, a fresh VM per job, and keeps OpenTofu state in a Cloudflare R2 bucket with no OpenTofu state encryption: R2 encrypts at rest and a bucket-scoped token limits access. The zone stays on Cloudflare's Free plan, so its rate-limit rule matches paths with 10-second periods. [Infrastructure](../runbooks/infrastructure.md#protected-deployment-and-recovery) has the details.
 
 ### Production
 

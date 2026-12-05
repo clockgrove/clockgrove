@@ -148,7 +148,7 @@ one world share a belief ID but differ in revision event IDs.
 
 `decodeBeliefRevised` decodes it; a malformed body is refused as `cognitive-provenance-missing`.
 
-### Recording revisions (issue 498)
+### Recording revisions
 
 After a command commits, the world's perception pass revises the beliefs its episodes bear on
 (`reviseWorldBeliefs`, [beliefs](../../packages/kernel/docs/beliefs.md#the-fold)). It revises
@@ -172,7 +172,7 @@ its own revision, in the same transaction, from the same principal. A trigger ke
 and lets the revision only move forward. No row is deleted. Taking each belief's highest revision
 from the journal rebuilds it.
 
-### The search projection (issue 486)
+### The search projection
 
 The same pass writes one `clockgrove.cognitive_search` row for each version-2 `BeliefRevised` and
 `EpisodeRecorded` it inserts. A row is class `private_cognition`, scoped by tenant, world, timeline
@@ -318,7 +318,7 @@ Each committed routine decision that read a belief or memory has one row in
 - Read and write need `runtime_can_access(tenant, privacy_class)`. A write must name the session
   principal and the command's allowing decision.
 
-### Learned beliefs at command start (issue 498)
+### Learned beliefs at command start
 
 In a world whose actors learn, a kernel command reads learned cognition once, after `begin_command`
 takes the partition's locks. One statement reads, for each learning actor with a pending
@@ -342,7 +342,7 @@ that command's decisions with no learned cognition. The command still commits an
 The physical replay reads no decision record and no cognition row. A principal without
 `private_cognition` replays such a world to its live state hash.
 
-### Following a decision back (issue 499)
+### Following a decision back
 
 `POST /v1/runtime/decision-cognition` follows one routine decision back to what its actor perceived.
 `/v1/runtime/why`, `/v1/runtime/causal-chain` and their MCP tools never name a belief, episode or

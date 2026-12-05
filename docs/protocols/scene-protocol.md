@@ -241,7 +241,7 @@ distinct by `zoneId` (trimmed, non-empty):
   `null`; `at` is simulation time; `intensity` 1 to 10000; `point` `{u, v}`, each 0 to 10000.
 
 Labels, band treatments, decal budgets and text descriptions are the client's to derive
-([surface state in the scene](world-presentation.md#surface-state-in-the-scene-267)).
+([surface state in the scene](world-presentation.md#surface-state-in-the-scene)).
 
 ## Patch
 

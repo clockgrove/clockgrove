@@ -80,7 +80,7 @@
   },
 
   "sceneSpecification": {
-    "document": "048ea367505e1035eceadb5c548a4b28cee0752f2a16fe3414ab28c35a6f680b",
+    "document": "8193d9fed5f1d819ff93101be141ac5f8af1d8d461b3af008aab6b41693951c8",
 
     "sources": {
       "packages/contracts/src/scene-protocol.ts": "396797e3f55163fcab3431cb6820484bb4d74559fc205e99a399191fbeff3b77",

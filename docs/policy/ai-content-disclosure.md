@@ -7,7 +7,7 @@ How Clockgrove tells players which content AI made. It uses Steam's two categori
 Assets made with AI before shipping: sprites, art, audio, text.
 
 - **Who discloses.** The engine refers to assets by id only and holds no asset files, provenance or review. The client that draws the world owns its assets, so it discloses its AI-made ones.
-- **Per asset.** An asset records how it was made as an [IPTC Digital Source Type](https://cv.iptc.org/newscodes/digitalsourcetype/) (`trainedAlgorithmicMedia`, `compositeWithTrainedAlgorithmicMedia` or `digitalCreation`), in its provenance record and embedded in the file's XMP, so any tool or store can read it. Assetgrove writes it ([clockgrove/assetgrove#29](https://github.com/clockgrove/assetgrove/issues/29)).
+- **Per asset.** An asset records how it was made as an [IPTC Digital Source Type](https://cv.iptc.org/newscodes/digitalsourcetype/) (`trainedAlgorithmicMedia`, `compositeWithTrainedAlgorithmicMedia` or `digitalCreation`), in its provenance record and embedded in the file's XMP, so any tool or store can read it. Assetgrove writes it.
 - **Review.** AI-made assets go through the same human review as any other asset: a named reviewer approves each one before it ships. Assetgrove never approves an asset.
 
 ## Live-generated content
@@ -20,7 +20,7 @@ Model output players see at runtime: actor conversations, actor speech, interpre
 
 ### Guardrails
 
-- **Grants.** Models propose; they never mutate the world directly. An actor's proposal runs only under capability grants no wider than the member it talks with ([capabilities](../protocols/capabilities.md#grants-budgets-and-revocation)). An effectful MCP call needs an approval from the designated principal ([MCP](../protocols/mcp.md#internal-approval-ledger-issue-166-part-1)).
+- **Grants.** Models propose; they never mutate the world directly. An actor's proposal runs only under capability grants no wider than the member it talks with ([capabilities](../protocols/capabilities.md#grants-budgets-and-revocation)). An effectful MCP call needs an approval from the designated principal ([MCP](../protocols/mcp.md#approval-ledger)).
 - **Privacy.** Tenant, timeline and session privacy is enforced in SQL and application paths. Credentials are their own privacy category and never reach a model ([shared contracts](../protocols/shared-contracts.md), [database runbook](../runbooks/database.md)).
 - **Moderation.** A moderation judge can attach a disposition to an inbound message ([decision shadow](../protocols/decision-shadow.md#moderation-and-prompt-injection)). Operator mute and capability revocation act without waiting for the model ([channels](../protocols/channels.md), [capabilities](../protocols/capabilities.md#grants-budgets-and-revocation)).
 

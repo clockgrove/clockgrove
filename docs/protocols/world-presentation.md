@@ -45,7 +45,7 @@ Inside a Clockgrove checkout the command is `pnpm dev:world`.
 
 This is a development session, not a production deployment.
 
-## Surface state in the scene (#267)
+## Surface state in the scene
 
 A world keeps what its actors do to it as graded surface state: pack-declared zones whose channels
 (wear, mud, depth…) sit in named, overlapping bands and keep a short ring of recent marks

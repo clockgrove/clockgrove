@@ -129,4 +129,4 @@ provenance sources, with `acquisition` `direct-perception`, `epistemic` `direct`
 - The scenario runner uses both after every kernel call
   ([scenarios](../../simulator/docs/scenarios.md#cognition)). The native owner runs them in its
   post-commit perception pass
-  ([cognitive events](../../../docs/protocols/cognitive-events.md#recording-revisions-issue-498)).
+  ([cognitive events](../../../docs/protocols/cognitive-events.md#recording-revisions)).

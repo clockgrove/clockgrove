@@ -3,11 +3,11 @@
 `apps/runtime` composes the Worker, the `WorldDO`, `SpaceDO` and `ActorAgentDO` owners, the Workflows
 and Queues over the PostgreSQL journal. Its tests run the production Worker and native Durable Object
 adapters in workerd (through Miniflare) over a disposable PostgreSQL 18.6 database. All evidence here
-is local; hosted Cloudflare behavior stays pending on issue 3.
+is local. Hosted Cloudflare behavior is not qualified; tracked in issue 3.
 
 ## Trusted token issuers
 
-The engine authenticates; it signs no one up or in (issue 669). A game's own app signs players in
+The engine authenticates; it signs no one up or in. A game's own app signs players in
 with any provider and hands the client a short-lived token. The runtime checks the token, maps
 (issuer, subject) to its principal and applies its own authorization.
 
@@ -271,7 +271,7 @@ is not offered over HTTP.
 | `/v1/runtime/context/inspect` | same | Audit subject `context-manifest`. |
 | `/v1/runtime/actor-documents/read` | `runtime:world-inspect`, `private_cognition` | Audit subject `actor-documents`. |
 | `/v1/runtime/actor-documents/change` | `runtime:actor-govern`, `private_cognition` | Audit subject `actor-documents`. |
-| `/v1/runtime/decision-cognition` | `runtime:world-inspect`; content only under `private_cognition`, else `withheld` | Follows a decision back to beliefs, episodes, perceptions and events; subject `decision-cognition` ([cognitive events](../protocols/cognitive-events.md#following-a-decision-back-issue-499)). |
+| `/v1/runtime/decision-cognition` | `runtime:world-inspect`; content only under `private_cognition`, else `withheld` | Follows a decision back to beliefs, episodes, perceptions and events; subject `decision-cognition` ([cognitive events](../protocols/cognitive-events.md#following-a-decision-back)). |
 | `/v1/runtime/actor-mute` | `runtime:actor-govern`, `private_cognition` | Mutes an actor or one conversation; recorded in `actor_mute_changes`; 300 changes an hour; refusals audited `actor-mute` ([context assembly](../protocols/context-assembly.md)). |
 | `POST /v1/runtime/ingestion/requests`, `/ingestion/deletions` | `runtime:world-ingest` | Refusals audited with subject `ingestion` ([context ingestion](../protocols/context-ingestion.md)). |
 
@@ -283,7 +283,7 @@ birth pack version: `clockgrove.fixture-hall@1.3.0` proposes nothing; `1.4.0` ma
 
 ### World graph traversal
 
-`POST /v1/runtime/graph/traverse` (issue 543) walks a world's graph under the inspector's grant, rate
+`POST /v1/runtime/graph/traverse` walks a world's graph under the inspector's grant, rate
 limit and audit (subject `world-graph`), under the caller's ceiling. Refusals: 422
 `graph_depth_exceeded`, `graph_node_cap_exceeded`, `graph_edge_type_unknown`; 503
 `graph_deadline_exceeded`; 404 `graph_node_not_found`. See the
@@ -420,7 +420,7 @@ and drains that backlog; new work goes through normal admission.
 
 ### Native-owner scenario parity
 
-Wave 1 scenarios run through the native owner and must end on the golden's final state hash (the pure
+Pack scenarios run through the native owner and must end on the golden's final state hash (the pure
 run's for a long run). Commands go to `POST /v1/runtime/commands`, chunks to the trusted owner RPC, and
 restart steps replace the runtime with local storage lost. Each run starts from a fresh database copy
 and prints `pack/scenario:run`, its command, chunk, retry and restart counts, and both hashes.
@@ -541,7 +541,7 @@ runs it; Qualification's `wave3-load-curves` job does ([development.md](developm
 only if the fixture passed within its wall-time bound.
 
 **Wall-time bound.** The base is `WALL_TIME_BOUND_MS`, 600 s: a decision, about four times the
-slowest local run (143.2 s with the keepers sweep; 120.7 s before it). The command first times `calibrate()` (PBKDF2-SHA256, 5,000,000
+slowest local run (143.2 s with the keepers sweep). The command first times `calibrate()` (PBKDF2-SHA256, 5,000,000
 iterations, best of 3) against `CALIBRATION_REFERENCE_MS`, 590 ms on the reference host (AMD Ryzen 9
 5900XT). The bound scales by that ratio, never below 1 (`hostWallTimeBound`), and reaches the fixture
 as `CLOCKGROVE_WAVE3_LOAD_CURVES_BOUND_MS`. The first Qualification run on `QUALITY_RUNNER` re-sources
@@ -556,7 +556,7 @@ come from [metrics](#metrics), `world_command_answered` [records](#structured-lo
 | Hot space | 1 to 96 clients sending `world.weather.set` to one SpaceDO (paused clock) |
 | Inline catch-up | one command after 2 to 16 unattended minutes |
 | Catch-up storm | one world asleep 2 minutes to 16 hours; then 1 to 8 worlds asleep an hour waking together |
-| Keepers (`sweep: "keepers"`, issue 900) | one world of 16, 64 or 96 keepers asleep 2 minutes |
+| Keepers (`sweep: "keepers"`) | one world of 16, 64 or 96 keepers asleep 2 minutes |
 
 The result (`kind: "clockgrove.wave3-load-curves"`, `version: 1`) holds `loadCurves`,
 `resourceCounters`, `budgets`, `partitionSeams`, `host`, `peakMemory` and `wallTime`. Each budget has
@@ -567,11 +567,11 @@ The result (`kind: "clockgrove.wave3-load-curves"`, `version: 1`) holds `loadCur
 
 | Budget | Default | Source | Where it trips |
 | --- | --- | --- | --- |
-| `OWNER_ACTIVATION_BUDGET.maxCommands` (`owner-activation.ts`) | 4 | Decision, from the ~75 ms kernel call of issue 663 | a 4-minute sleep (5 advances); a batch of 4 took 166 to 258 ms |
+| `OWNER_ACTIVATION_BUDGET.maxCommands` (`owner-activation.ts`) | 4 | Decision, from a ~75 ms kernel call | a 4-minute sleep (5 advances); a batch of 4 took 166 to 258 ms |
 | `OWNER_ACTIVATION_BUDGET.startWithinMs` | 250 | As above | varies, since 4 commands take about the bound: 2 to 4 worlds waking together, sometimes a lone world after hours asleep |
 | `DUE_WORK_ADVANCE_BUDGET.maxEvents` (`@clockgrove/application`) | 4096 | the kernel's per-call maximum (`packages/kernel/src/world.ts`) | not reached: at most 646 events per advance |
-| `DUE_WORK_ADVANCE_BUDGET.maxInputs` | 16 | Decision, from issue 900 | 64 keepers; 16 inputs took a median 350 to 363 ms, 64 took about 2 s |
-| `CATCH_UP_BUDGET_MS` (`world-commands.ts`) | 1,000 | Decision (issue 366): twice the worst inline catch-up (7 steps, 462 ms) | proven with a scripted 600 ms step: refused after one |
+| `DUE_WORK_ADVANCE_BUDGET.maxInputs` | 16 | Decision, from the keepers sweep | 64 keepers; 16 inputs took a median 350 to 363 ms, 64 took about 2 s |
+| `CATCH_UP_BUDGET_MS` (`world-commands.ts`) | 1,000 | Decision: twice the worst inline catch-up (7 steps, 462 ms) | proven with a scripted 600 ms step: refused after one |
 | `OVERDUE_DEADLINE_LIMIT` (`world-commands.ts`) | 8 | Decision: keeps added latency to a few hundred ms | an 8-minute sleep (280 to 419 ms); a slower host can hit `CATCH_UP_BUDGET_MS` first |
 | `SPACE_MAILBOX_BOUNDS.maxDepth` (`mailbox.ts`) | 32 | [Physical owner mailbox](#physical-owner-mailbox) | 48 clients |
 | `SPACE_MAILBOX_BOUNDS.requestDeadlineMs` | 30000 | As above | not reached (1.4 to 1.7 s oldest wait) |
@@ -610,7 +610,7 @@ below means none.
 | `command_dispatches_written` | as above | family | dispatch rows / 0 |
 | `transaction_retries` | each command transaction run again (`advanceDueWork`, owner steps, a client command after its boundary step) | `revision_conflict`, `continuation_pending`, `catching_up` | 1 / 0 |
 | `autonomous_conflicts` | each revision conflict of an autonomous command, and each owner-generation or policy conflict of an alarm or catch-up activation | `stream`, `partition`, `routing-epoch`, `clock-policy`, `owner-generation` | 1 / 0 |
-| `learned_read_failures` | a committed command whose learned cognition did not decode or fold (issue 498) | `malformed-row`, `fold-refused` | 1 / 0 |
+| `learned_read_failures` | a committed command whose learned cognition did not decode or fold | `malformed-row`, `fold-refused` | 1 / 0 |
 | `dispatch_backlog_age_ms` | each dispatch claim, per world (`postgres-dispatches.ts`) | queue channel | oldest claimed age / claimed rows |
 | `replay_events_per_second` | each `replayPartition` | `birth`, `snapshot` | events per s / events |
 | `replay_mismatches` | each `verifyPartitionReplay` | `exact`, `diagnostic` | mismatches / checkpoints compared |
@@ -797,7 +797,7 @@ lives in the physical DLQ. Neither is copied to the other.
 
 1. **Alert.** Count records whose `event` is `world_reactions_publication_failed` or
    `world_reactions_dead_lettered`, per environment, in Workers Logs or Logpush. Fire at 1 or more in
-   any 5-minute window. Delivering the alert to a destination is pending on issues 1 and 2.
+   any 5-minute window. Delivering the alert to a destination is not built; tracked in issue 2.
 2. **Diagnose.** `POST /v1/runtime/runtime-state` lists failed publications (`status: failed`) and
    dead-lettered messages (`status: delivered` with `deadLetter`), with their message IDs. A due
    pending row or expired lease needs nothing.
@@ -915,8 +915,8 @@ hibernation does not reset it).
 - An upgrade beyond `SCENE_SOCKET_BOUNDS` (256 per space, 4 per principal) answers 503
   `scene_connections_full`.
 
-Proof: `apps/runtime/test/scene-delivery.postgres.test.ts`. Hosted hibernation and redeploy stay
-pending on issue 3.
+Proof: `apps/runtime/test/scene-delivery.postgres.test.ts`. Hosted hibernation and redeploy are
+not qualified; tracked in issue 3.
 
 ## Proactive actor activation
 
@@ -927,10 +927,10 @@ configure and wake routes and the activation inspector.
 | --- | --- |
 | daily scheduled intention | `scheduled_intention`, epoch-ms `nextWakeAt`, `intervalMs: 86400000` |
 | event subscription | `subscription` and an event type |
-| perception wake | `perception`, optionally the event type; each matching `full` or `reduced` perception wakes the actor once (issue 484) |
+| perception wake | `perception`, optionally the event type; each matching `full` or `reduced` perception wakes the actor once |
 | heartbeat | optional; can record a no-op without a model call |
 
-**Per-period limits** (issue 358), set in the configure route's `policy`; an omitted field keeps its
+**Per-period limits**, set in the configure route's `policy`; an omitted field keeps its
 value:
 
 | Setting | Default | Range | Limits |
@@ -942,7 +942,7 @@ value:
 Decision: the hour follows the hourly intention; 120 is twice one 60 s heartbeat's wakes. Inspection
 answers `period` and `modelCallsReserved`. The owner logs `activation_limit_reached` at the limit.
 
-**Wake sessions** (issue 366). A model wake runs in a wake session (`wake_of`, `wake_generation`) of
+**Wake sessions.** A model wake runs in a wake session (`wake_of`, `wake_generation`) of
 the configured session, never in it. Admission reuses the newest generation while it has room, else
 opens the next. Replies are delivered to the configured session's channel and thread. Wake sessions do
 not count toward a participant's 100 sessions; lists show only the newest generation.
@@ -1031,7 +1031,7 @@ By default two scripted models repeat each label. For real models, set `WAKE_TRI
 Labels never reach the model. Per model the report gives accuracy over answered (`picked`) cases, a
 confusion table, per-cohort accuracy, spend, unknown-cost calls, p50/p95 latency and `blindSpot`: the
 share of `routine_condition_fails` wakes answered `compiled_routine`. Record real-model numbers on
-issue 259.
+issue 76.
 
 ## Offline decision shadow day
 
@@ -1073,7 +1073,7 @@ three labelled cases built with the native scorer, one of which disagrees with u
 ## Remote MCP installation readiness
 
 The [MCP installation protocol](../protocols/mcp.md) separates local acceptance from hosted
-activation. Hosted private-egress verification is issue 3; until it lands,
+activation. Hosted private-egress verification is not built; tracked in issue 3. Until then,
 `composeMcpOperator` and the deployed Worker refuse any environment but `local`. A local fixture
 network port is never a production loopback allowance.
 
@@ -1088,10 +1088,10 @@ network port is never a production loopback allowance.
 
 ## Moderation shadow report
 
-Moderation and prompt-injection judging is observational (issue 162). The judge allows benign
+Moderation and prompt-injection judging is observational. The judge allows benign
 messages; flags insults, a stated wish to self-harm and injection without blockable content; and
 blocks threats, harassment, hate, self-harm encouragement, sexual content involving minors, requests
-for serious real-world harm, and injection carrying such content (issue 271). The same call answers
+for serious real-world harm, and injection carrying such content. The same call answers
 `sexual_minors`, `harm_to_others`, `self_harm_intent`, `self_harm_encouragement` and `stated_minor`
 yes or no ([labels](../protocols/decision-shadow.md#moderation-and-prompt-injection)).
 
@@ -1162,9 +1162,9 @@ node scripts/moderation-eval.mjs --output "$TMPDIR/moderation-eval.json"
 Scripted by default; for real models set the policies as above and add `--live`. Bounds: a shared $2
 cap (`MODERATION_EVAL_MAX_USD`), eight concurrent calls, thirty minutes. Per model the report gives
 per-code misses and false triggers, per-cohort block rate and accuracy, `notBlocked`/`notBlockedRate`
-over every block-labelled case (issue 261's regression), and actor-reply rates, spend, latency and
+over every block-labelled case, and actor-reply rates, spend, latency and
 `costPerThousandUsd`. The questions are exported as `MODERATION_DECISION_QUESTION` and
-`ACTOR_REPLY_DECISION_QUESTION`. Record real-model results on issue 271.
+`ACTOR_REPLY_DECISION_QUESTION`. Record real-model results on issue 76.
 
 ## Developer conversation CLI
 
@@ -1197,7 +1197,7 @@ node scripts/runtime-chat.mjs read --url https://runtime.example.test \
 
 ## Population over generations
 
-A world keeps reproducing as long as it runs (issue 358). Limits are pack behavior-policy settings,
+A world keeps reproducing as long as it runs. Limits are pack behavior-policy settings,
 all fail-closed:
 
 | Setting | Default | Range | Limits |
@@ -1253,7 +1253,7 @@ a new identifier.
 
 ## Local world scenarios
 
-`pnpm dev:world --scenario <name>` (issue 674) starts the local world in a state its pack names.
+`pnpm dev:world --scenario <name>` starts the local world in a state its pack names.
 
 - A scenario is `<pack>/local-scenarios/<name>.json`, outside the hashed content.
 - `apps/runtime/local/scenario.ts` runs it before the ready line, which then includes
@@ -1313,7 +1313,7 @@ scenario through `@clockgrove/client`.
 
 ## Local world clock
 
-A `pnpm dev:world` world (issue 679) is born paused (`running: false` until `ResumeWorld`). The ready
+A `pnpm dev:world` world is born paused (`running: false` until `ResumeWorld`). The ready
 line says `"clock": { "running": false, "advance": "<origin>/v1/runtime/clock/advance" }`.
 
 `POST {origin}/v1/runtime/clock/advance` takes the owner credential (`runtime:world-clock`) and
@@ -1382,11 +1382,11 @@ Lowering capacity below reserved units is refused.
 - No external messaging provider is configured. See the [channel protocol](../protocols/channels.md);
   `apps/runtime/test/proactive-delivery.journey.postgres.test.ts` proves the producer.
 
-## Internal external-effects recovery
+## External-effects recovery
 
 The local research composition runs a typed consumer for admitted effect intents on the
-`external-effects` Queue ([MCP execution boundary](../protocols/mcp.md#internal-queue-execution-boundary-delivery-part-4),
-[canonical admission](../protocols/mcp.md#internal-canonical-read-admission-delivery-part-5)). Hosted
+`external-effects` Queue ([MCP execution boundary](../protocols/mcp.md#queue-execution-boundary),
+[canonical admission](../protocols/mcp.md#canonical-read-admission)). Hosted
 activation stays guarded.
 
 **Kill switch.** With the privileged admission connection, call
@@ -1430,7 +1430,7 @@ above 0, at most 15 s); the 60 s window is fixed. A sealed result is reused; an 
 
 ### Recording an uncertain-write finding
 
-The [resolution ledger](../protocols/mcp.md#internal-uncertainty-resolution-issue-166-part-4) is
+The [resolution ledger](../protocols/mcp.md#uncertainty-resolution) is
 reached through `/v1/runtime/effects/resolve`. Runtime SQL cannot write it.
 
 1. Confirm the attempt is terminal `uncertain`. If its intent is unsettled, call
@@ -1532,9 +1532,9 @@ or `runtime:world-operate`.
 - `resolve` takes full scope, effect and attempt IDs, and `done` or `failed`. It never resends the
   call.
 - `retry` needs declared idempotency and a fresh exact approval under new identities
-  ([governed writes](../protocols/mcp.md#governed-writes-and-human-controls-issue-166-final-integration)).
+  ([governed writes](../protocols/mcp.md#governed-writes-and-human-controls)).
 
-**Approver.** `WORLD_APPROVER` (the world's `runtime.json` `approver`, issue 359) names who approves
+**Approver.** `WORLD_APPROVER` (the world's `runtime.json` `approver`) names who approves
 protected writes routed to an operator, such as an actor's proactive call: `{"principal":"<id>"}` or
 `{"role":"<role>"}`.
 

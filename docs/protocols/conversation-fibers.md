@@ -274,7 +274,7 @@ wake arms its principal's recovery alarm before admission. Another principal's w
 `activation_not_found`, and its alarm clears. Deferred evidence keeps its causal identity and resumes
 when an operator changes the policy or allowance.
 
-### The actor's own subscriptions and intentions (issue 322)
+### The actor's own subscriptions and intentions
 
 An actor configures its own attention through capabilities
 ([capabilities](capabilities.md#self-capabilities)):
@@ -325,7 +325,7 @@ Recovery reuses the activation's delivery key and receipt, so nothing is sent or
 mandatory. Quiet-hour delays are resumed by actor activation alarms
 ([channels](channels.md#governed-outbound-delivery)).
 
-## Governed research turns (issue 165)
+## Governed research turns
 
 Research adds a bounded tool loop to the same fiber. A model proposal is checkpointed before
 `tool_waiting` and never streamed as an answer. Admission creates the scoped effect and outbox; the
@@ -369,7 +369,7 @@ resumption under the keep-alive and returns, without holding the Queue acknowled
 model can queue another read on the same serial consumer without deadlock. Terminal-wait recovery
 and SDK ownership are the backstops.
 
-## Approval wait checkpoints (issue 166, part 5)
+## Approval wait checkpoints
 
 A trusted research host can require approval before a tool call executes. `approval_waiting` is a
 durable, cancellable phase with the same call identity and encrypted proposal as `tool_waiting`.
@@ -389,4 +389,4 @@ durable, cancellable phase with the same call identity and encrypted proposal as
 - Proactive activations stay pending while approval or tool work waits.
 - Participants can read their session's uncertainty; resolution is operator-only.
 
-See [governed writes](mcp.md#governed-writes-and-human-controls-issue-166-final-integration).
+See [governed writes](mcp.md#governed-writes-and-human-controls).

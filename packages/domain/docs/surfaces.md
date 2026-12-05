@@ -8,7 +8,7 @@ barrier and invariants are in [kernel surfaces](../../kernel/docs/surfaces.md).
 Only material state is stored: state an actor could notice later or a human could ask about. A
 renderer's derived look and ephemeral reactions are never stored. The model names no species or
 world. The client turns state into a look from the facts the scene projects
-([surface state in the scene](../../../docs/protocols/world-presentation.md#surface-state-in-the-scene-267)).
+([surface state in the scene](../../../docs/protocols/world-presentation.md#surface-state-in-the-scene)).
 Owner repair and the "why" walk are the runtime's
 ([kernel surfaces](../../kernel/docs/surfaces.md#owner-repair-and-the-why-walk)).
 

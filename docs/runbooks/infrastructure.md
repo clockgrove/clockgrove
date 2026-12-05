@@ -66,7 +66,7 @@ Each `infra/environments/<environment>.json` holds resource names, domains, `clo
 | `TURNSTILE_SECRET_KEY` | Public abuse verification consumer, once composed. |
 | `CF_ACCESS_CLIENT_SECRET` | Operations Access service-token consumer. |
 | `SENTRY_OTLP_TOKEN` | Observability exporter, once composed. |
-| `ARTIFACT_KEYRING` | Artifact encryption KEKs, consumed by private conversations only: `{"version":1,"current":"<kekId>","keys":{"<kekId>":"<base64url 32 bytes>"}}`. Rotate per [database.md](database.md#artifact-key-rotation). Without it, [conversations](../protocols/conversations.md) answer `503 conversation_unavailable`. The deploy does not push it yet (issue 3). |
+| `ARTIFACT_KEYRING` | Artifact encryption KEKs, consumed by private conversations only: `{"version":1,"current":"<kekId>","keys":{"<kekId>":"<base64url 32 bytes>"}}`. Rotate per [database.md](database.md#artifact-key-rotation). Without it, [conversations](../protocols/conversations.md) answer `503 conversation_unavailable`. The deploy does not push it; tracked in issue 3. |
 
 `scripts/check-env-examples.mjs` generates [`.dev.vars.example`](../../.dev.vars.example) (the four Worker secret bindings) and [`.env.example`](../../.env.example) (operator and tooling names) from `requiredSecrets` in [`infra/check-configuration.mjs`](../../infra/check-configuration.mjs) and the first clause of each row above. `pnpm check` refuses drift; `--write` regenerates them.
 
@@ -129,7 +129,7 @@ The deploy withholds output that may hold secrets. What it prints names the caus
 | `database migrations` fails with `the database already holds the clockgrove schema; …` | The environment was deployed before; a database is recreated from the baseline, never changed ([database runbook](database.md)) | Delete the Neon database (its data is lost), then dispatch again |
 | No main commit has a successful main Quality run | Quality has not finished | Wait; pushes to main never cancel it |
 
-## W0-009 protected deployment and recovery
+## Protected deployment and recovery
 
 - The release selector and the deploy's admission job both require the repository variable `REPOSITORY_DEPLOYMENT_ENABLED` to equal `true`. Neither job declares an environment, so an environment variable cannot supply it.
 - Both read the target with the [get-an-environment API](https://docs.github.com/en/rest/deployments/environments#get-an-environment); `staging` must have exactly one required-reviewers rule. A missing environment fails rather than being created unprotected.
@@ -172,7 +172,7 @@ The deploy runs on a fresh GitHub-hosted `ubuntu-26.04` VM, with a 45-minute tim
 
 #### A removed database role
 
-A deploy refuses a plan that deletes an owned resource. Issue 669 removed `clockgrove_auth_verifier` (key `authentication`), whose password stays in state. Before the next deploy, from a copy of `infra/opentofu` with the generated backend, run once:
+A deploy refuses a plan that deletes an owned resource. The plan holds no `clockgrove_auth_verifier` role (key `authentication`), but an environment deployed with one keeps its password in state. Before the next deploy, from a copy of `infra/opentofu` with the generated backend, run once:
 
 ```bash
 tofu state rm 'random_password.database["authentication"]'

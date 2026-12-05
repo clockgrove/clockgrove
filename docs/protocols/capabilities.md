@@ -25,7 +25,7 @@ one exact input shape.
 
 `actor-write` writes only the actor's own attention or cognition, never the world or an outside
 system. Like `read`, it needs no per-call approval. `inspect` and `why` run through the governed
-research loop ([MCP](mcp.md#local-governed-research-issue-165-final-integration)); without research
+research loop ([MCP](mcp.md#governed-research)); without research
 composition they are refused `not_executable`. A registered capability alone never activates an
 adapter.
 
@@ -49,7 +49,7 @@ builds its one-call grant.
 - `grants.revoke(name)` returns grants without that capability; its proposals are refused `revoked`.
 - Revocation is per actor: the activation policy's `revokedCapabilities`, set by the policy owner
   through `/v1/runtime/activations/configure`
-  ([conversation fibers](conversation-fibers.md#the-actors-own-subscriptions-and-intentions-issue-322)),
+  ([conversation fibers](conversation-fibers.md#the-actors-own-subscriptions-and-intentions)),
   applies whichever member talks with the actor. Live members of the policy's space read it through
   `clockgrove.actor_capability_policy` (`db/schema/07_actors.sql`), which returns only the list and
   whether the caller owns the policy.
@@ -116,7 +116,7 @@ The actor's owner runs the self capabilities (`SELF_CAPABILITIES`) through the t
 
 - `subscription.create`, `subscription.revoke`, `intention.schedule` and `intention.cancel` write the
   actor's own activation configurations under the operator's budgets, coalescing and quiet hours
-  ([conversation fibers](conversation-fibers.md#the-actors-own-subscriptions-and-intentions-issue-322)).
+  ([conversation fibers](conversation-fibers.md#the-actors-own-subscriptions-and-intentions)).
   The result names `subscriptionId` and `eventType`, or `intentionId` and `dueAt`.
   - An `eventType` not in `JOURNAL_EVENT_TYPES` is refused `unknown_event_type` with
     `{refused, eventType, validEventTypes}` (UTF-16 order).
@@ -157,7 +157,7 @@ Local actors reload admission through `actor_mcp_admission` before claim, model 
 proposal. Installation and binding changes announce their revision through `reconcileCapabilities`;
 a missed notification cannot keep a stale grant. Hosted remote admission is off; internal
 definitions still work there. Protected writes need an exact per-call approval
-([governed writes](mcp.md#governed-writes-and-human-controls-issue-166-final-integration)).
+([governed writes](mcp.md#governed-writes-and-human-controls)).
 
 ## Proactive delivery producer
 

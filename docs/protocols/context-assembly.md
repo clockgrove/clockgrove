@@ -147,7 +147,7 @@ authorization.
      history window. The turn's input is a candidate too.
    - Memories: the session actor's current belief revisions and `direct` episodes that match any
      lexeme of the input, on its timeline and fork ancestry (`actor_memory_candidates`,
-     [cognitive events](cognitive-events.md#the-search-projection-issue-486)). At most 20, in search
+     [cognitive events](cognitive-events.md#the-search-projection)). At most 20, in search
      order, metadata only (kind, ID, revision, hash, byte length, rank). Another actor's or world's
      cognition is never returned or ranked.
    - The search runs in a savepoint under the runtime's statement bound
