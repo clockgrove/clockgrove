@@ -97,7 +97,10 @@ Optional `ecology.waterHolders` entries are `{objectId, capacity, catchment, eva
   shared instant, collection comes first.
 - Integer remainders keep live steps and one aggregate advance identical. Every advance settles all
   holders to the returned time.
-- A weather override applies until the next authored boundary.
+- A `world.weather.set` override settles every holder under the previous rain first; the held
+  intensity then applies until the next weather boundary.
+- A resource command settles holders to its instant, so the next advance starts from the changed
+  inventory.
 
 `resource.weather-integrated@1` carries `{objectId, collected, evaporated, collectionRemainder,
 evaporationRemainder, integratedAt}`. Its reducer credits, debits and records integration

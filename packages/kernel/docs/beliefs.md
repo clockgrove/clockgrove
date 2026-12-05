@@ -119,7 +119,7 @@ provenance sources, with `acquisition` `direct-perception`, `epistemic` `direct`
 | --- | --- | --- |
 | `perceiveWorldCognition(stateBefore, events, perceptionPolicy)` | yes | Gives the drafts of `foldWorldPerceptions`, each episode with the holder it is evidence about |
 | `reviseWorldBeliefs(perceived, {policy, scope, history})` | no | Revises against `history`, placing each event's revisions after its episodes |
-| `foldWorldCognition(stateBefore, events, perceptionPolicy, {policy, scope, history}, relationships?)` | yes | Both steps in one call; returns `perceptions` (drafts in record order), `revisions` and `state` |
+| `foldWorldCognition(stateBefore, events, perceptionPolicy, {policy, scope, history}, relationships?)` | yes | Both steps in one call; returns `perceptions` (drafts in record order), `revisions`, `relationships` (empty without the argument; see [relationships](relationships.md#the-fold)) and `state` |
 | `worldLearnedCognition(actorIds, beliefs, episodes, policy)` | no | Union of each actor's `learnedCognition`, sorted by ref |
 
 - Each episode is read as evidence against the holder as the world stands after its event.
