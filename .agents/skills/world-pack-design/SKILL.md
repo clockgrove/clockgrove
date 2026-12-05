@@ -1,6 +1,6 @@
 ---
 name: world-pack-design
-description: Rules for designing Clockgrove world packs. Use when creating or changing a pack under worlds/, the world-pack SDK, archetypes, traits, components, spaces, rules, capabilities, seed commands, genesis, migrations, pack assets and presentation bindings, conformance goldens, world provisioning, or natural-language authoring that produces pack changes.
+description: Rules for designing Clockgrove world packs. Use when creating or changing a pack under worlds/, the world-pack SDK, archetypes, traits, components, spaces, rules, capabilities, seed commands, genesis, migrations, pack asset ids and presentation bindings, conformance goldens, world provisioning, or natural-language authoring that produces pack changes.
 ---
 
 # World pack design
@@ -9,36 +9,36 @@ Packs make worlds expressive without leaking any one world into the engine or tu
 
 ## Read first
 
-These are the authority; where this page and they differ, they win.
+These win over this page.
 
-- `packages/world-pack-sdk/docs/`: source and compatibility, collections (spaces, rules, capabilities, seed commands, closed-world authoring), migrations, hashing and output, refusal codes.
-- `packages/simulator/docs/genesis.md`, `conformance.md` and `cli.md`: seeding, the conformance suite, golden review, the `clockgrove pack` commands.
+- `packages/world-pack-sdk/docs/`: source and compatibility, collections, migrations, hashing and output, refusal codes, fixtures.
+- `packages/simulator/docs/genesis.md`, `conformance.md` and `cli.md`: seeding, the conformance suite, reference review, the `clockgrove pack` commands.
 - `docs/protocols/world-presentation.md`: the world inputs a pack supplies and its asset ids.
-- `docs/runbooks/runtime.md` (Durable world provisioning and readiness) and `docs/clockgrove-cloudflare-implementation-plan.md` §8.
+- `docs/runbooks/runtime.md`, "Durable world provisioning and readiness", and `docs/clockgrove-cloudflare-implementation-plan.md` §8.
 - `worlds/fixture/README.md`: the fixture packs.
 
-## World-agnostic platform
+## World-agnostic engine
 
-Clockgrove is a platform for any world. Platform code imports no world except `worlds/fixture` and names no world's content; `pnpm check` fails otherwise. A real world's pack, art, style bible, theme and goldens live in that world's repository and run against a pinned Clockgrove commit (`scripts/check-world-pack.mjs`).
+Platform code imports no world except `worlds/fixture` and names no world's content; `pnpm check` fails otherwise. A real world's pack, art, style bible and goldens live in that world's own repository, built against a pinned Clockgrove commit; `node scripts/check-world-pack.mjs --pack <dir>` checks such a pack.
 
-When adding a concept, ask: is it intrinsic to every world, or only to one? Could the fixture express the same engine contract with different nouns? The `beacon.` test world exists to catch engine code that depends on reference-world names.
+When adding a concept, ask whether every world needs it or only one, and whether the fixture could express the same contract with different nouns. The fixture's `beacon.` test world catches engine code that depends on reference-world names.
 
 ## Rules
 
-- **Source builds one immutable artifact.** `buildWorldPack` turns source into a content-addressed `WorldPackArtifact`; installation pins it. Never install a mutable "latest". Reason: every world derives its identity from the artifact hash.
-- **Closed world.** No resource appears by magic. Food and water come only from declared genesis inventory, rain collection, finite plant-stage yield, transfers from existing holders or declared finite boundary exchanges. Ecology `sources` are refused; off-screen agents are declared world processes using ordinary validated commands.
-- **Genesis is deterministic.** Pin the clock policy, named random streams, seed commands and their order, schedules, cognitive seeds and `expectedSeedProjectionHash`. Reason: replay, goldens and Why all rely on a reproducible start.
-- **Birth is idempotent.** Provisioning installs the pinned artifact, commits genesis and seed commands through the journal and verifies the seed projection; only runtime-committed `WorldReady` makes a world routable. A retry reuses the same case and never seeds twice. Never insert seed rows directly.
-- **Content change, version bump.** Changing committed pack content raises the minor version, re-records `expectedSeedProjectionHash`, updates the pack version in its scenario and long-run documents, and regenerates goldens through the golden review workflow. The `@1` major pin stays.
-- **Archetypes for shape, instances for identity.** Archetypes and traits declare reusable defaults and ceilings; instances hold identity, containment, condition and exceptional restrictions. Mobility narrows world to space to role to archetype to instance, deny wins.
-- **Bounded behaviour.** Use declarative rules, known component operations and declared capabilities. No arbitrary code uploaded into a live world.
-- **Assets are ids, not files.** A pack's `assets` entry is exactly `{ "id": "<identity>" }`; the engine refers to an asset only by that id. Its files, style, licence and review belong to the client that draws the world, never to the pack or the engine.
-- **Upgrades are not reinterpretation.** Migrations are validated and planned by the SDK; applying them to installed worlds is later-wave work (Wave 7). History stays inspectable under the version it was made with.
-- **Authoring produces typed changes.** Natural-language authoring compiles to a validated changeset applied to a preview timeline, then promoted as fresh intent (Wave 7 plan). Exporting live changes into reusable pack source is a separate, deliberate step.
+- **Source builds one immutable artifact.** `buildWorldPack` turns source into a content-addressed `WorldPackArtifact`; installation pins it. Never install a mutable "latest".
+- **Closed world.** Food and water come only from declared genesis inventory, rain collection, finite plant-stage yield, transfers from existing holders or declared finite boundary exchanges. Ecology `sources` are refused. Off-screen agents are declared world processes issuing ordinary validated commands.
+- **Genesis is deterministic.** Pin the clock policy, named random streams, seed commands and their order, schedules, cognitive seeds and `expectedSeedProjectionHash`; seeding refuses a different hash.
+- **Birth is idempotent.** Provisioning installs the pinned artifact, commits genesis and seed commands through the journal and verifies the seed projection. Only runtime-committed `WorldReady` makes a world routable. A retry never seeds twice. Never insert seed rows directly.
+- **Content change, version bump.** Changing committed pack content raises the minor version, re-records `expectedSeedProjectionHash`, updates the pack version in its scenario and long-run documents, and regenerates goldens for review. The `@1` major pin stays.
+- **Archetypes for shape, instances for identity.** Archetypes and traits declare defaults and ceilings; instances hold identity, containment, condition and exceptional restrictions. Mobility narrows world, space, role, archetype, instance; deny wins.
+- **Bounded behaviour.** Declarative rules, known component operations and declared capabilities only. No code uploaded into a live world.
+- **Assets are ids, not files.** A pack's `assets` entry is exactly `{ "id": "<identity>" }`. Asset files, style, licence and review belong to the client that draws the world.
+- **Migrations are validated and planned by the SDK.** Applying them to installed worlds is Wave 7 work.
+- **Authoring produces typed changes.** Natural-language authoring compiles to a validated changeset on a preview timeline, promoted as fresh intent (Wave 7). Exporting live changes into pack source is a separate, deliberate step.
 
 ## Proving a pack
 
-The shared conformance suite (`packages/simulator/test/conformance/`) runs under `pnpm test`: validation and build, reproducibility, immutability, seeding and golden match. Get the values to commit from the failure output (see "Authoring values from failures" in `conformance.md`); goldens are reviewed, never written by the suite.
+The shared conformance suite (`packages/simulator/test/conformance/`) runs under `pnpm test`: validation and build, reproducibility, immutability, seeding and golden match. Take the values to commit from the failure output (`conformance.md`, "Authoring values from failures"). The suite never writes goldens.
 
 ## Reject
 
