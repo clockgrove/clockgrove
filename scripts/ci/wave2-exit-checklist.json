@@ -1,0 +1,20 @@
+{
+  "wave": 2,
+  "note": "Wave 2's exit-evidence items, frozen when the wave closed and its plan left docs/ (issue 706).",
+  "items": [
+    "RW-0201 through RW-0210 merged in dependency order.",
+    "All migrations pass empty/current/prior fixture matrices.",
+    "Runtime role and RLS attack suite pass under pooled connections.",
+    "Pure Wave 1 scenarios and Journal-backed scenarios have identical semantic/final hashes.",
+    "Complete command receipt and expected-revision matrix passes.",
+    "Crash-window matrix proves no lost or duplicate acknowledged mutation.",
+    "Event, projection, schedule, dispatch, and effect-intent atomicity is proven.",
+    "Pack installation/genesis/readiness records survive every crash window; retry never duplicates seed state, cognition, schedules, membership, persona, or inventory.",
+    "Snapshot plus suffix replay equals full replay and live state.",
+    "Corrupt snapshot/event/bundle causes explicit verified failure.",
+    "Replay/rebuild/upcasters pass every supported historic fixture.",
+    "Export bundle verifies offline.",
+    "Inspector traverses a complete causal chain with authorization.",
+    "Main remains deployable and local bootstrap remains one-command reproducible."
+  ]
+}

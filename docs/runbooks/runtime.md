@@ -857,9 +857,8 @@ end (`deleted`, `superseded`, `retired`) and erases tombstoned bucket objects. I
 
 ## Failure and recovery matrix
 
-[Wave 3 plan §17](../waves/clockgrove-wave-3-actor-fabric-implementation-plan.md#17-failure-and-recovery-matrix)
-lists the faults to inject. `scripts/ci/wave3-fault-matrix.json` maps each §17 row to cases, each with
-its `row`, `case` and `disposition`:
+[`scripts/ci/wave3-fault-matrix.json`](../../scripts/ci/wave3-fault-matrix.json) lists the faults to
+inject in `faults` and maps each row to cases, each with its `row`, `case` and `disposition`:
 
 | Disposition | Fields |
 | --- | --- |

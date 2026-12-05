@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { decodeLivingScene } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
@@ -23,14 +22,6 @@ it.skipIf(isNativeWorldOwnerChild())(
 it.skipIf(!isNativeWorldOwnerChild())(
   "separates observation, inspection and mutation at HTTP boundaries",
   async () => {
-    const plan = await readFile(
-      "docs/waves/clockgrove-wave-4-visual-projection-web-client-implementation-plan.md",
-      "utf8",
-    );
-    expect(plan).toContain("Amended (2026-10-30)");
-    expect(plan).toContain(
-      "does not imply observation: operators need both grants to observe and inspect.",
-    );
     await withNativeWorldOwner(async (owner) => {
       const scope = { version: 1, ...owner.scope };
       const refused = { status: 403, body: { error: "authorization_refused" } };

@@ -1,0 +1,19 @@
+{
+  "wave": 1,
+  "note": "Wave 1's exit-evidence items, frozen when the wave closed and its plan left docs/ (issue 706).",
+  "items": [
+    "RW-0101 through RW-0110 merged in dependency order.",
+    "`green-lake-yard@1` and `test-world@1` validate and hash reproducibly.",
+    "All named scenarios pass with committed golden bundles.",
+    "30-day and one-year runs pass deterministic long-run invariants.",
+    "Small-step and aggregate progression meet declared equivalence.",
+    "Node and Workers outputs are byte/hash equivalent.",
+    "Historic pack/component/event fixtures upcast deterministically.",
+    "No forbidden imports or nondeterministic APIs enter domain/kernel packages.",
+    "Decision traces and perception evidence are inspectable from the CLI.",
+    "Event volume scales with semantic changes, not render/tick frequency.",
+    "The second, world-neutral pack requires zero engine source changes.",
+    "Package READMEs, protocol docs, and any ADRs are current.",
+    "Main is deployable even though Wave 1 itself is headless."
+  ]
+}

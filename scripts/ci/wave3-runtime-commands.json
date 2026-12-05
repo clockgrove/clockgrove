@@ -1,0 +1,24 @@
+{
+  "commands": [
+    "check",
+    "test:runtime",
+    "test:runtime:actors",
+    "test:runtime:interleaving",
+    "test:runtime:alarms",
+    "test:runtime:queues",
+    "test:runtime:workflows",
+    "test:runtime:transfers",
+    "test:runtime:recovery",
+    "verify:runtime-scenario-parity"
+  ],
+  "removed": [
+    {
+      "command": "test:runtime:actors",
+      "reason": "Removed 2026-10-28: the ActorAgentDO foundation (RW-0307) moved to Wave 5, so no Wave 3 test has its subject."
+    },
+    {
+      "command": "test:runtime:transfers",
+      "reason": "Removed 2026-10-28: cross-space transfer (RW-0308) moved to Wave 11, so no Wave 3 test has its subject."
+    }
+  ]
+}

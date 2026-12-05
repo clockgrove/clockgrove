@@ -1,5 +1,5 @@
-// The Wave 3 evidence manifest (plan §23): built from one Qualification run's receipts and its load
-// curves, and validated by recomputing every disposition from those facts. An item passes only from
+// The Wave 3 evidence manifest (its items in wave3-exit-checklist.json): built from one Qualification
+// run's receipts and its load curves, and validated by recomputing every disposition from those facts. An item passes only from
 // receipts and evidence bound to the candidate. An item whose proof needs judgement names its review;
 // scope a dated plan amendment moved out of Wave 3 is deferred to its wave; an item that needs real
 // Cloudflare stays pending on the issue that owns the hosted evidence, and nothing here
@@ -18,7 +18,7 @@ import { worldPackDirectories } from "./world-packs.mjs";
 
 export { RECEIPTS };
 export const MANIFEST_FILE = "wave3-evidence-manifest.json";
-export const PLAN = "docs/waves/clockgrove-wave-3-actor-fabric-implementation-plan.md";
+export const CHECKLIST = "scripts/ci/wave3-exit-checklist.json";
 export const FAULT_MATRIX = "scripts/ci/wave3-fault-matrix.json";
 /**
  * The wave3-load-curves job's receipt; its one further argument is the directory, inside that job's
@@ -59,22 +59,10 @@ export const DEFERRED = {
   },
 };
 
-const section = (plan, heading, end) => plan.split(`${heading}\n`)[1]?.split(end)[0] ?? "";
-
-/** The literal §23 checklist items and §18.2 hosted items of the Wave 3 plan. */
+/** The literal §23 checklist items and §18.2 hosted items of the Wave 3 plan, as frozen in CHECKLIST. */
 export async function literalItems(root) {
-  const plan = await readFile(path.join(root, PLAN), "utf8");
-  const bullets = (text, pattern) => [...text.matchAll(pattern)].map((match) => match[1]);
-  return {
-    checklist: bullets(
-      section(plan, "## 23. Exit evidence checklist", "\n---"),
-      /^- \[ \] (.+)$/gmu,
-    ),
-    hosted: bullets(
-      section(plan, "### 18.2 Staging cloud qualification", "\n### "),
-      /^- (.+);?$/gmu,
-    ).map((item) => item.replace(/[;.]$/u, "")),
-  };
+  const { items, hosted } = JSON.parse(await readFile(path.join(root, CHECKLIST), "utf8"));
+  return { checklist: items, hosted };
 }
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/u;

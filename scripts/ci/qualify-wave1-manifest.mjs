@@ -1,5 +1,5 @@
-// The Wave 1 evidence manifest (plan §13): built only from receipts this run can authenticate, and
-// validated by recomputing every disposition from those receipts. An exit item that needs
+// The Wave 1 evidence manifest (its items in wave1-exit-checklist.json): built only from receipts
+// this run can authenticate, and validated by recomputing every disposition from those receipts. An exit item that needs
 // independent review stays pending; the manifest never claims more than its receipts show.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -20,7 +20,7 @@ import {
 import { worldPackDirectories } from "./world-packs.mjs";
 
 export const MANIFEST_FILE = "wave1-evidence-manifest.json";
-export const PLAN = "docs/waves/clockgrove-wave-1-world-kernel-implementation-plan.md";
+export const CHECKLIST = "scripts/ci/wave1-exit-checklist.json";
 /** The qualification run's receipts this manifest reads, by evidence name. */
 export const RECEIPTS = [
   ...canonicalCommands,
@@ -29,14 +29,9 @@ export const RECEIPTS = [
 ];
 const REVIEW = "independent review of the exact candidate";
 
-/** The literal §13 checklist items of the Wave 1 plan. */
+/** The literal §13 checklist items of the Wave 1 plan, as frozen in CHECKLIST. */
 export async function literalChecklist(root) {
-  const plan = await readFile(path.join(root, PLAN), "utf8");
-  return plan
-    .split("## 13. Exit evidence checklist\n")[1]
-    .split("\n---")[0]
-    .match(/^- \[ \] (.+)$/gmu)
-    .map((line) => line.slice(6));
+  return JSON.parse(await readFile(path.join(root, CHECKLIST), "utf8")).items;
 }
 
 /** Reads `<name>.result.json` and its log; a passing receipt must match the candidate exactly. */
