@@ -9,7 +9,7 @@ byte-exact.
 | Per PR (`conformance.test.ts`) | `SMALL_PACKS` (the fixture pack) | every scenario, in Node and workerd |
 | Per PR | every other pack | the `PR_SCENARIOS` set in Node, covering every step kind |
 | Nightly (`conformance.long-run.test.ts`) | every other pack | every scenario in Node, one test each; the `WORKERD_SCENARIOS` set in workerd |
-| Nightly (`qualify:wave1:long-runs`) | fixture packs | the `long-runs/` 30-day and one-year runs in Node and workerd, against their references |
+| Nightly (`qualify:wave1:long-runs`) | fixture packs | `long-runs/` in Node and workerd |
 | `pnpm run goldens:regenerate` | every pack | every scenario and long run in Node |
 
 Every other check runs on every pack per PR. Long-horizon Node/workerd identity is proven by
@@ -66,12 +66,9 @@ worlds/<dir>/README.md
 ```
 
 `long-runs/` holds summarised 30-day and one-year scenarios that `pnpm run qualify:wave1:long-runs`
-runs nightly in Qualification, against their references in `long-runs/goldens/<scenario-name>.json`
-(the same format). The suite and the CLI never read them, and they are not in the artifact.
-`pnpm run goldens:regenerate` rewrites those references too.
-
-All committed references together stay under 1 MiB; the suite fails otherwise, and fails any file under
-a `goldens/` directory that is not a reference.
+runs nightly against their references in `long-runs/goldens/`. The suite and the CLI never read them;
+they are not in the artifact. The suite fails a `goldens/` file that is not a reference, and committed
+references totalling 1 MiB or more.
 
 `manifest.json` and scenario files use SDK resource JSON (`encodeResource`/`decodeResource`: key-sorted
 JSON, bigints as `{"$bigint":"n"}`). Resource files are the bytes the manifest `sha256` values cover.
@@ -93,11 +90,8 @@ A part's hash is the SHA-256 of that field's canonical node as JSON text. A run 
 committed file is byte for byte the reference of its bundle; `sha256` covers the whole bundle. The field
 and part hashes only name what differs.
 
-`eventBlocks` cuts the run's events into blocks of `size` events. `hashes` concatenates the first 8 hex
-characters of each block's SHA-256 (each event's canonical node as JSON text, prefixed by its length).
-`size` is 1 up to 4096 events and doubles until a run has at most 4096 blocks. Every committed run is
-under that, so each block is one event. The hashes only locate a difference: a mismatch names the first
-differing event without the expected output.
+`hashes` concatenates 8 hex characters of each block's SHA-256 (its events' canonical nodes, each
+length-prefixed). `size` is 1, doubling while a run has over 4096 blocks.
 
 `parity` is what the runtime's journal parity (`apps/runtime/test/journal-parity.ts`) compares a Journal
 run with, so it needs no kernel run of its own:
@@ -151,11 +145,9 @@ ran on this machine, and the newest other one.
 
 On a mismatch, `golden-match` names the scenario, each differing part (a top-level field such as
 `assertions`, or a run part such as `runs[main].events`), the first differing event of each run and the
-outputs directory with the expected and actual outputs. The first differing event reads
-`runs[main].events[69]: actual #69 needs.changed at 240000` (index, type and simulation time). When the
-expected output is on this machine it adds `expected #69 ...` (or `expected no event #69` when the
-expected run is shorter). A run with blocks of more than one event names the first differing block,
-`runs[main].events[64..127]`, unless the expected output is on this machine. The expected output exists only if this machine ran the scenario on the commit that wrote
+outputs directory with the expected and actual outputs. The event reads `runs[main].events[69]: actual
+#69 needs.changed at 240000`, with `expected #69 ...` when the expected output is here; blocks over one
+event name a range. The expected output exists only if this machine ran the scenario on the commit that wrote
 the reference; otherwise the message says it is not on this machine, as on every CI runner. The actual
 reference is written as `goldens/<scenario-name>.actual.json`. These files are git-ignored, never loaded
 as references, and removed by the next run where that reference matches.
@@ -166,11 +158,10 @@ and names the differing parts, or says the difference is in what the database ho
 
 ### Golden review workflow
 
-1. Optionally, before the change, run `pnpm run goldens:regenerate` once on the base commit. It changes
-   nothing there but keeps every scenario's expected output under `.scenario-outputs/`, so failures also
-   print the expected event and `simulate diff` can compare whole outputs. `pnpm test` covers only some
-   scenarios. When CI's tests fail, it uploads `.scenario-outputs/` and every `goldens/*.actual.json` as
-   the run's `scenario-outputs` artifact (14 days); neither is ever committed. Only two outputs are kept per scenario, so the base output
+1. Before the change, run `pnpm run goldens:regenerate` once on the base commit. It changes nothing
+   there but keeps every scenario's expected output under `.scenario-outputs/`. `pnpm test` covers only
+   some scenarios. Failing CI tests upload `.scenario-outputs/` and `goldens/*.actual.json` as the
+   `scenario-outputs` artifact, never committed. Only two outputs are kept per scenario, so the base output
    survives one regeneration; repeat this step to diff against the base again.
 2. After the change, run `pnpm run goldens:regenerate` from the repository root. It runs
    `conformance.test.ts` over every scenario, moves each `*.actual.json` a `golden-match` failure names
@@ -183,9 +174,8 @@ and names the differing parts, or says the difference is in what the database ho
 4. To look closer, diff the two outputs the failure names with `simulate diff <expected> <actual>`
    ([CLI](cli.md#simulate-diff-a-b)).
 
-Each scenario has its own reference, so branches that change different scenarios merge cleanly
-(`merge.journey.test.ts`); only branches that change the same scenario conflict. Resolve such a
-conflict the same way: take either side and regenerate.
+Only branches changing the same scenario conflict (`merge.journey.test.ts`); resolve that the same way:
+take either side and regenerate.
 `goldens:regenerate` ignores `CLOCKGROVE_CONFORMANCE_WORLDS` (which points the suite at another worlds
 root) and always uses `worlds/`, unless given `--worlds=<dir>`, which only its journey test passes.
 
