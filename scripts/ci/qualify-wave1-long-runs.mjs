@@ -5,7 +5,9 @@
 // It checks the long-run invariants and the declared small-step versus aggregate equivalence,
 // requires byte-identical Node and workerd bundles and records each run's wall time and peak
 // memory per runtime in wave1-long-runs.json, outside the compared bundles, beside the declared
-// budget they must stay within. Exit 0 only if all pass.
+// budget they must stay within, and compares each bundle with its committed hash reference,
+// worlds/<pack>/long-runs/goldens/<scenario>.json (rewritten by `pnpm run goldens:regenerate`); a
+// mismatched or missing reference's actual bytes go to <evidence-dir>/references/. Exit 0 only if all pass.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -27,6 +29,7 @@ const longRun = (pack, scenario, days) => ({
   packDirectory: path.join(root, "worlds", pack),
   scenarioFile: path.join(root, "worlds", pack, "long-runs", `${scenario}.json`),
   horizonMs: BigInt(days) * DAY_MS,
+  referenceFile: path.join(root, "worlds", pack, "long-runs", "goldens", `${scenario}.json`),
 });
 /** Longest first, so the one-year test-world runs start together and bound the wall time. */
 export const WAVE1_LONG_RUNS = [
@@ -75,6 +78,23 @@ export function longRunBudget(budget, observation) {
     else if (measured > limit) problems.push(`${counter} ${measured} above ${limit}`);
   }
   return { ...budget, status: problems.length ? "exceeded" : "within", problems };
+}
+
+/**
+ * A long run's bundle against its committed reference bytes (null when none is committed):
+ * `match`, `mismatch` with the differing parts, or `missing`, with the actual reference bytes.
+ */
+export async function checkLongRunReference(referenceFile, bundleBytes) {
+  const { compareWithReference, referenceBytes, scenarioReference } = await import(
+    "../../packages/simulator/cli/reference.ts"
+  );
+  const output = new Uint8Array(bundleBytes);
+  const actualBytes = referenceBytes(scenarioReference(output));
+  if (referenceFile === null) return { status: "missing", parts: [], actualBytes };
+  const comparison = compareWithReference(new Uint8Array(referenceFile), output);
+  return comparison.match
+    ? { status: "match", parts: [], actualBytes }
+    : { status: "mismatch", parts: comparison.parts, actualBytes };
 }
 
 /** SDK resource JSON with `{"$bigint":"n"}` values revived. */
@@ -236,6 +256,9 @@ export async function qualifyLongRuns({
     let checks = [];
     let hashes = null;
     let counts = null;
+    const item = plan[index];
+    // A plan item without a committed reference file (a test's cut document) is not compared.
+    let reference = null;
     if (produced.length) {
       const decoded = decodeCanonicalBytes(new Uint8Array(bytes[produced[0]]));
       assert(decoded.ok, "a scenario bundle is not canonical bytes");
@@ -243,6 +266,25 @@ export async function qualifyLongRuns({
       for (const runtime of produced) perRuntime[runtime].bundle.bundleHash = bundle.bundleHash;
       checks = checkLongRunBundle(bundle, { maxPopulation });
       hashes = summaryHashes(bundle);
+      if (item.referenceFile) {
+        const committed = await readFile(item.referenceFile).catch((error) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        });
+        const check = await checkLongRunReference(committed, bytes[produced[0]]);
+        let actual = null;
+        if (check.status !== "match") {
+          actual = `references/${name(item)}.json`;
+          await mkdir(path.join(directory, "references"), { recursive: true });
+          await writeFile(path.join(directory, actual), check.actualBytes);
+        }
+        reference = {
+          file: path.relative(root, item.referenceFile),
+          status: check.status,
+          parts: check.parts,
+          actual,
+        };
+      }
       counts = Object.fromEntries(
         bundle.runs.map((run) => [
           run.name,
@@ -265,6 +307,7 @@ export async function qualifyLongRuns({
     const status =
       identical &&
       withinBudgets &&
+      (reference === null || reference.status === "match") &&
       checks.length &&
       checks.every((check) => check.status !== "failed")
         ? "passed"
@@ -276,6 +319,7 @@ export async function qualifyLongRuns({
       status,
       identical,
       withinBudgets,
+      reference,
       runtimes: perRuntime,
       checks,
       summaryHashes: hashes,
@@ -337,11 +381,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const run of result.runs) {
     const failed = run.checks.filter((check) => check.status === "failed");
     process.stdout.write(
-      `${run.status} ${run.pack} ${run.scenario}: identical=${run.identical} withinBudgets=${run.withinBudgets}${failed.length ? ` failed=${failed.map((check) => check.id).join(",")}` : ""}\n`,
+      `${run.status} ${run.pack} ${run.scenario}: identical=${run.identical} withinBudgets=${run.withinBudgets} reference=${run.reference?.status ?? "none"}${failed.length ? ` failed=${failed.map((check) => check.id).join(",")}` : ""}\n`,
     );
     for (const [runtime, { budget }] of Object.entries(run.runtimes))
       if (budget.status !== "within")
         process.stdout.write(`  ${runtime} over budget: ${budget.problems.join("; ")}\n`);
+    if (run.reference && run.reference.status !== "match")
+      process.stdout.write(
+        `  reference ${run.reference.file} ${run.reference.status}${run.reference.parts.length ? `: ${run.reference.parts.join(", ")}` : ""}; actual ${path.join(directory, run.reference.actual)}\n`,
+      );
   }
   process.stdout.write(`Wave 1 long-run evidence: ${path.join(directory, RESULT_FILE)}\n`);
   process.exitCode = result.status === "passed" ? 0 : 1;

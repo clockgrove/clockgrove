@@ -20,13 +20,17 @@ import {
   SMALL_STEP_RUN,
   summaryHashes,
 } from "../../scripts/ci/qualify-wave1-long-run-checks.mjs";
-import { qualifyLongRuns } from "../../scripts/ci/qualify-wave1-long-runs.mjs";
+import {
+  checkLongRunReference,
+  qualifyLongRuns,
+} from "../../scripts/ci/qualify-wave1-long-runs.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const HOUR = 3_600_000n;
 let directory;
 let result;
 let bundle;
+let bundleBytes;
 
 /** A committed long-run document cut to `hours` after the pack epoch, written to the temp dir. */
 async function shortRun(pack, epoch, hours, stepMs) {
@@ -66,6 +70,7 @@ beforeAll(async () => {
   const bytes = await readFile(
     path.join(directory, "evidence", residents.runtimes.node.bundle.path),
   );
+  bundleBytes = bytes;
   bundle = decodeCanonicalBytes(new Uint8Array(bytes)).value;
 }, 120_000);
 afterAll(async () => {
@@ -113,6 +118,20 @@ it("short horizons pass every observable check with identical Node and workerd b
     "failed",
   ]);
 }, 30_000);
+
+it("compares a long-run bundle with its hash reference", async () => {
+  expect(result.runs[0].reference).toBe(null);
+  const own = await checkLongRunReference(null, bundleBytes);
+  expect(own.status).toBe("missing");
+  expect((await checkLongRunReference(own.actualBytes, bundleBytes)).status).toBe("match");
+  const changed = JSON.parse(new TextDecoder().decode(own.actualBytes));
+  changed.runs[0].parts.events = "0".repeat(64);
+  const mismatch = await checkLongRunReference(
+    new TextEncoder().encode(JSON.stringify(changed)),
+    bundleBytes,
+  );
+  expect([mismatch.status, mismatch.parts]).toEqual(["mismatch", ["runs[main].events"]]);
+});
 
 const failing = (mutate) => {
   const copy = structuredClone(bundle);

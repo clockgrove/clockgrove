@@ -2,10 +2,22 @@
 // pnpm run goldens:regenerate: accepts the scenario references (goldens/<scenario>.json, a file of
 // hashes) the conformance suite reports as mismatches. It runs the suite, moves each
 // goldens/<scenario>.actual.json reference the suite wrote over the committed one, and runs the suite
-// again; any other failure leaves the references exactly as they were. The full outputs of both runs
-// stay under the checkout's .scenario-outputs/<pack path>/<scenario>/, git-ignored, for review.
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+// again. Then it runs each Wave 1 long run (scripts/ci/qualify-wave1-long-runs.mjs) found under the
+// worlds root once in Node, a few minutes in all, and rewrites its long-runs/goldens/<scenario>.json
+// reference when the bytes differ. Any other failure, or a refused or crashed long run, leaves every
+// reference exactly as it was. The full outputs of the conformance runs stay under the checkout's
+// .scenario-outputs/<pack path>/<scenario>/, git-ignored, for review.
+import { execFile, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
@@ -179,16 +191,85 @@ function restore() {
   for (const [path, bytes] of before) writeFileSync(path, bytes);
 }
 
+const LONG_RUN_CONCURRENCY = 2;
+
+/** Rewrites each long-run reference whose bytes differ; returns how many changed, or throws. */
+async function regenerateLongRuns() {
+  await import("../packages/simulator/cli/typescript-hooks.mjs");
+  const { WAVE1_LONG_RUNS } = await import("./ci/qualify-wave1-long-runs.mjs");
+  const { referenceBytes, scenarioReference } = await import(
+    "../packages/simulator/cli/reference.ts"
+  );
+  const checkoutWorlds = join(REPO_ROOT, "worlds");
+  // The plan's runs, moved onto the worlds root; a worlds root without long-runs/ has none.
+  const plan = WAVE1_LONG_RUNS.map((item) => {
+    const at = (file) => join(WORLDS, relative(checkoutWorlds, file));
+    return {
+      packDirectory: at(item.packDirectory),
+      scenarioFile: at(item.scenarioFile),
+      referenceFile: at(item.referenceFile),
+    };
+  }).filter((item) => existsSync(item.scenarioFile));
+  const child = join(REPO_ROOT, "scripts", "ci", "qualify-wave1-long-run-child.mjs");
+  const runOne = async (item) => {
+    const bundle = join(reportDirectory, `long-run-${plan.indexOf(item)}.bin`);
+    const label = relative(WORLDS, item.scenarioFile);
+    console.info(`goldens:regenerate: long run ${label} in Node`);
+    const report = await new Promise((done, failed) =>
+      execFile(
+        process.execPath,
+        ["--no-warnings", child, item.packDirectory, item.scenarioFile, "node", bundle],
+        { cwd: REPO_ROOT, maxBuffer: 64 * 2 ** 20 },
+        (error, stdout, stderr) =>
+          error
+            ? failed(new Error(`long run ${label} crashed: ${error.message}\n${stderr}`))
+            : done(stdout),
+      ),
+    );
+    const result = JSON.parse(report.trim().split("\n").at(-1));
+    if (!result.ok)
+      throw new Error(`long run ${label} was refused: ${JSON.stringify(result.refusal)}`);
+    return referenceBytes(scenarioReference(new Uint8Array(readFileSync(bundle))));
+  };
+  const references = new Array(plan.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < plan.length) {
+      const index = next++;
+      references[index] = await runOne(plan[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(LONG_RUN_CONCURRENCY, plan.length) }, worker));
+  let changed = 0;
+  for (const [index, item] of plan.entries()) {
+    let bytes = null;
+    try {
+      bytes = readFileSync(item.referenceFile);
+    } catch {}
+    if (bytes !== null && Buffer.compare(bytes, references[index]) === 0) continue;
+    if (!goldens.has(item.referenceFile)) goldens.set(item.referenceFile, bytes);
+    mkdirSync(dirname(item.referenceFile), { recursive: true });
+    writeFileSync(item.referenceFile, references[index]);
+    changed += 1;
+    console.info(`goldens:regenerate: accepted ${relative(process.cwd(), item.referenceFile)}`);
+  }
+  return changed;
+}
+
 function fail(message) {
   restore();
   console.error(`goldens:regenerate: ${message}\nNo file under ${WORLDS} was changed.`);
   process.exitCode = 1;
 }
 
+let suitePassed = false;
 try {
   const first = runSuite(1);
   if (first === null) {
-    console.info("goldens:regenerate: every reference already matches; nothing was changed.");
+    suitePassed = true;
+    console.info(
+      "goldens:regenerate: every conformance reference already matches; none was changed.",
+    );
   } else if (!onlyGoldenMismatches(first)) {
     fail(
       `the conformance suite failed for a reason other than a golden mismatch:\n${summary(first)}`,
@@ -211,6 +292,7 @@ try {
       }
       const second = runSuite(2);
       if (second === null) {
+        suitePassed = true;
         for (const path of actualFiles().keys()) rmSync(path, { force: true });
         console.info(
           `goldens:regenerate: ${actuals.length} reference(s) rewritten; their diff shows which parts changed, and the failures above name both full outputs.`,
@@ -221,6 +303,10 @@ try {
         );
       }
     }
+  }
+  if (suitePassed) {
+    const changed = await regenerateLongRuns();
+    console.info(`goldens:regenerate: ${changed} long-run reference(s) rewritten.`);
   }
 } catch (error) {
   fail(error instanceof Error ? (error.stack ?? error.message) : String(error));
