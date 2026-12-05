@@ -66,7 +66,7 @@ Each `infra/environments/<environment>.json` holds resource names, domains, `clo
 | `TURNSTILE_SECRET_KEY` | Public abuse verification consumer, once composed. |
 | `CF_ACCESS_CLIENT_SECRET` | Operations Access service-token consumer. |
 | `SENTRY_OTLP_TOKEN` | Observability exporter, once composed. |
-| `ARTIFACT_KEYRING` | Artifact encryption KEKs, consumed by private conversations only: `{"version":1,"current":"<kekId>","keys":{"<kekId>":"<base64url 32 bytes>"}}`. Rotate per [database.md](database.md#artifact-key-rotation). Without it, [conversations](../protocols/conversations.md) answer `503 conversation_unavailable`. The deploy does not push it; tracked in issue 3. |
+| `ARTIFACT_KEYRING` | Artifact encryption KEKs, consumed by private conversations only: `{"version":1,"current":"<kekId>","keys":{"<kekId>":"<base64url 32 bytes>"}}`. Rotate per [database.md](database.md#artifact-key-rotation). Without it, [conversations](../protocols/conversations.md) answer `503 conversation_unavailable`. The deploy pushes it and refuses a malformed one. |
 
 `scripts/check-env-examples.mjs` generates [`.dev.vars.example`](../../.dev.vars.example) (the four Worker secret bindings) and [`.env.example`](../../.env.example) (operator and tooling names) from `requiredSecrets` in [`infra/check-configuration.mjs`](../../infra/check-configuration.mjs) and the first clause of each row above. `pnpm check` refuses drift; `--write` regenerates them.
 
@@ -110,7 +110,7 @@ Do these in order for a new `staging` or `development` environment. The first de
 
 5. **OpenTofu state bucket.** Create an R2 bucket in the same account and an R2 API token with Object Read & Write on that bucket only. Its key ID and secret become `INFRA_STATE_ACCESS_KEY_ID` and `INFRA_STATE_SECRET_ACCESS_KEY`.
 6. **Neon.** Create an organization API key (`NEON_API_KEY`). On Neon Free, keep retention at the Free maximum and compute within 2 CU. The config sets no suspend timeout, because Free refuses one.
-7. **GitHub environment.** Create the environment with a required reviewer ([Staging sign-off](#staging-sign-off)). Add the secrets `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space), `INFRA_STATE_ACCESS_KEY_ID` and `INFRA_STATE_SECRET_ACCESS_KEY`. Add the variables `INFRA_STATE_BUCKET`, `OWNER_SETUP_READY=true` and `ACTIVATION_PREREQUISITES_READY=true`. Set the repository variable `REPOSITORY_DEPLOYMENT_ENABLED=true` last.
+7. **GitHub environment.** Create the environment with a required reviewer ([Staging sign-off](#staging-sign-off)). Add the secrets `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space), `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY` and `ARTIFACT_KEYRING`. Add the variables `INFRA_STATE_BUCKET`, `OWNER_SETUP_READY=true` and `ACTIVATION_PREREQUISITES_READY=true`. Set the repository variable `REPOSITORY_DEPLOYMENT_ENABLED=true` last.
 8. **First deploy.** Run the **Guarded release** workflow by hand with `candidate` (a main commit) and `quality_run_id` (its successful main Quality run). Approve the waiting `staging` job. The deploy ends with `pnpm infra:plan` and `pnpm test:cloud` against what it published.
 
 ### When a deploy fails
@@ -135,13 +135,16 @@ Resources are named `clockgrove-<environment>-<resource>`; before issue 709 they
 
 **What it loses:** Durable Objects and running Workflows; queued messages; R2 objects not copied out; the Neon database and its restore window; metrics history (the old dataset ages out); generated role passwords, Turnstile keys and the Access service token; Worker secrets set by hand; availability from step 3 to step 6. The state bucket, GitHub environment, secrets and variables are kept.
 
-With the environment's credentials and [OpenTofu state](#opentofu-state) settings in the shell:
+The hand-dispatched **Retire a deployment** workflow (`.github/workflows/retire.yml`) does steps 1 to 5. Give it `environment`, the last-deployed `commit` and `dry_run`; it waits for the environment's required reviewer and runs `pnpm infra:retire <environment> <commit> [--delete]`.
 
-1. **Hold deploys.** None running or dispatched; `pnpm infra:state lock staging` reports no lock.
-2. **Back up.** Note the newest `pnpm infra:state backups staging` key.
-3. **Delete the old Worker.** From the last-deployed commit, `pnpm exec wrangler delete --config infra/wrangler/staging.json`.
-4. **Destroy the old resources.** In a copy of that commit's `infra/`, set up as under [A removed database role](#a-removed-database-role), delete the two `prevent_destroy` lines and empty the three buckets. Run `tofu destroy -var=environment=staging -var=activation_stage=routing -var=preserve_bindings=true -var=preserve_public_activation=true`, review, apply, then delete the copy.
+1. **Hold deploys.** It refuses a live Guarded release run or held lock.
+2. **Back up.** It prints the newest state backup key.
+3. **Delete the old Worker** and its Workflows.
+4. **Destroy the old resources.** It empties the three buckets and applies a reviewed `tofu plan -destroy` without `prevent_destroy`. It refuses a plan deleting a name the commit did not deploy.
 5. **Check.** No old name but the metrics dataset remains in Cloudflare or Neon.
+
+A dry run only lists; review it, then dispatch with `dry_run` off. Stopped midway, dispatch again. See [Held lock](#held-lock) and [Lost state](#lost-state).
+
 6. **Deploy** as in [Setting up a hosted environment](#setting-up-a-hosted-environment), step 8; set hand-set secrets again.
 7. **Verify.** `pnpm infra:plan staging` shows no change; `pnpm test:cloud staging` passes.
 

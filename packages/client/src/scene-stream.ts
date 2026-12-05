@@ -5,7 +5,7 @@ import {
   decodeSceneServerControl,
   encodeSceneConnectionControl,
   type LivingScene,
-  SCENE_PRIOR_PROJECTION_VERSION,
+  SCENE_PROJECTION_VERSION,
   SCENE_PROTOCOL,
   SCENE_PROTOCOL_VERSION,
   type SceneCompatibilityCode,
@@ -321,7 +321,7 @@ export class SceneProjectionClient {
         code === "unsupported_protocol_version"
           ? SCENE_PROTOCOL_VERSION
           : code === "unsupported_projection_version"
-            ? SCENE_PRIOR_PROJECTION_VERSION
+            ? SCENE_PROJECTION_VERSION
             : undefined;
       if (lowest === undefined || typeof actual !== "number" || actual >= lowest) {
         this.fail(code);

@@ -7,6 +7,7 @@ import { deploymentSurface, readJson, verifyWrangler } from "../../infra/check-c
 import { environmentSchema } from "../../infra/environment-schema.ts";
 import {
   applyStage,
+  artifactKeyring,
   boundedDeploymentPhase,
   deploymentBounds,
   failedDeploymentStatus,
@@ -17,6 +18,7 @@ import {
   tofuDiagnostics,
   tofuLimits,
   trustedIssuerKeys,
+  workerSecrets,
 } from "../../scripts/ci/deploy.mjs";
 import {
   assertWorkersDevSubdomain,
@@ -589,6 +591,74 @@ describe("trusted issuer keys", () => {
     expect(trustedIssuerKeys([shared, oidc], keys)).toBe(keys);
     expect(trustedIssuerKeys([oidc], undefined)).toBeUndefined();
     expect(trustedIssuerKeys([], "")).toBeUndefined();
+  });
+});
+
+describe("artifact keyring", () => {
+  // Built at run time so the repository's secret scan never sees a key-shaped literal.
+  const key = "k".repeat(43);
+  const other = "q".repeat(43);
+  const ring = (fields: Record<string, unknown>) =>
+    JSON.stringify({
+      version: 1,
+      current: "kek-a",
+      keys: { "kek-a": key, "kek-b": other },
+      ...fields,
+    });
+
+  it("publishes a keyring the runtime accepts with the other Worker secrets, and nothing when it is absent or blank", () => {
+    const valid = ring({ current: "kek-b" });
+    const signing = "s".repeat(32);
+    const url = (host: string) => `postgres://${host}.example.test/db`;
+    const connections = {
+      MANAGEMENT_DATABASE_URL: url("management"),
+      WORLD_AUTHORIZATION_DATABASE_URL: url("world"),
+    };
+    expect(workerSecrets(signing, connections, undefined, artifactKeyring(valid))).toEqual({
+      RUNTIME_SIGNING_SECRET: signing,
+      ...connections,
+      ARTIFACT_KEYRING: valid,
+    });
+    for (const blank of [undefined, "", "  "])
+      expect(workerSecrets(signing, connections, undefined, artifactKeyring(blank))).toEqual({
+        RUNTIME_SIGNING_SECRET: signing,
+        ...connections,
+      });
+  });
+
+  it("stops a deploy whose keyring the runtime would refuse, naming the rule and never a key or key ID", () => {
+    const cases: [string, RegExp][] = [
+      [`not json ${key}`, /^ARTIFACT_KEYRING is not JSON$/u],
+      [ring({ extra: key }), /^ARTIFACT_KEYRING must have exactly version, current and keys$/u],
+      [ring({ version: 2 }), /^ARTIFACT_KEYRING version must be 1$/u],
+      [ring({ keys: [key] }), /^ARTIFACT_KEYRING keys must be an object$/u],
+      [
+        ring({ keys: { Bad_ID: key }, current: "Bad_ID" }),
+        /^ARTIFACT_KEYRING has a key ID that does not match \^\[a-z0-9-\]\{1,64\}\$$/u,
+      ],
+      [
+        ring({ keys: { "kek-a": "k".repeat(42) } }),
+        /^ARTIFACT_KEYRING has a key that is not 32 bytes of unpadded base64url$/u,
+      ],
+      [
+        ring({ keys: { "kek-a": `${"k".repeat(42)}=` } }),
+        /^ARTIFACT_KEYRING has a key that is not 32 bytes of unpadded base64url$/u,
+      ],
+      [ring({ current: "kek-missing" }), /^ARTIFACT_KEYRING current does not name a key in keys$/u],
+    ];
+    for (const [value, message] of cases) {
+      let thrown: unknown;
+      try {
+        artifactKeyring(value);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(Error);
+      const said = (thrown as Error).message;
+      expect(said).toMatch(message);
+      for (const secret of [key, other, "k".repeat(42), "kek-a", "kek-b", "kek-missing", "Bad_ID"])
+        expect(said).not.toContain(secret);
+    }
   });
 });
 

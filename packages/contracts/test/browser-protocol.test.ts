@@ -24,7 +24,7 @@ it("refuses authority fields and ambiguous epochs in the public no-op request", 
   expect(() => decodeRuntimeNoOpRequest({ ...request, routingEpoch: "07" })).toThrow();
 });
 
-it("decodes the observer world directory and refuses unknown or missing fields at each level", async () => {
+it("decodes the observer world directory and refuses unknown or missing fields at each level and a space listed twice", async () => {
   const { decodeWorldDirectory, decodeWorldDirectoryRequest } = await import("../src/index.js");
   const entry = { ...scope, worldLabel: "world", spaceLabel: "space" };
   const directory = { version: 1, entries: [entry] };
@@ -39,6 +39,10 @@ it("decodes the observer world directory and refuses unknown or missing fields a
       "directory.entries[0].grants: unknown field",
     ],
     [{ version: 1, entries: [unlabelled] }, "directory.entries[0].spaceLabel: missing field"],
+    [
+      { version: 1, entries: [entry, { ...entry, timelineId: "branch" }] },
+      "directory.entries: duplicate space",
+    ],
   ] as const)
     expect(() => decodeWorldDirectory(value)).toThrow(message);
   expect(() => decodeWorldDirectoryRequest({ version: 1, ...scope })).toThrow(

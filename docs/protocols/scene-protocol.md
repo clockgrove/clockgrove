@@ -38,9 +38,9 @@ strings, and a client should too.
 ## Versions and compatibility
 
 - **Protocol** `1`: `protocolVersion` of every envelope and control.
-- **Projection** `2`, and the prior `1`: a snapshot's `compatibility.projectionVersion`, a patch's
-  `set_compatibility`. Version 1 has no `pack`, `routes`, `movements`, `activities`, `surfaces` or
-  their `set_*` operations.
+- **Projection** `2`, the one version: decoders accept no other. A client learns it from every
+  snapshot's `compatibility.projectionVersion` and from a patch's `set_compatibility`, and checks it
+  before applying the frame.
 - **Client** `1`: `compatibility.clientVersion`.
 
 Optional fields and operations may be added within a projection version; an older client sees a
@@ -48,7 +48,7 @@ decode error. Decoders check a present version before shape, so a peer changing 
 stable code; an absent version is a missing field. The codes:
 
 - `unsupported_protocol_version`: `protocolVersion` is not 1.
-- `unsupported_projection_version`: `projectionVersion` is neither 1 nor 2.
+- `unsupported_projection_version`: `projectionVersion` is not 2.
 - `unsupported_client_version`: `clientVersion` is not 1.
 
 What a client does is in [Reconnect and recovery](#reconnect-and-recovery).
@@ -135,7 +135,7 @@ whose `toRevision` differs. Server controls have no `lane`; tell them apart by `
 - `feedCursor`: opaque material-feed position.
 - `audienceHash`: opaque identity of the audience decision; grants nothing.
 - `privateCognition` (optional): only for an audience allowed `private_cognition`.
-- Optional, version 2: `pack`, `routes`, `movements`, `activities`, `surfaces`.
+- Optional: `pack`, `routes`, `movements`, `activities`, `surfaces`.
 
 A snapshot is consistent. Frame and entity IDs are distinct. Each pose names a supplied frame at
 its version, with one coordinate per dimension. Interactions, movements, activities, private
@@ -263,12 +263,11 @@ An operation has `op` and exactly its listed field:
 | `set_clock`, `set_weather`, `set_feed_cursor` | `simulationTime`, `weather`, `feedCursor` | Replace. |
 | `set_compatibility` | `compatibility` | Replace, and declare the patch's versions. |
 | `set_private_cognition` | `entries` | Replace the list. |
-| `set_pack` (v2) | `pack` | Replace. |
-| `set_routes`, `set_movements`, `set_activities` (v2) | `routes`, `movements`, `activities` | Replace the list. |
-| `set_surfaces` (v2) | `surfaces`, or `null` | Replace; `null` removes. |
+| `set_pack` | `pack` | Replace. |
+| `set_routes`, `set_movements`, `set_activities` | `routes`, `movements`, `activities` | Replace the list. |
+| `set_surfaces` | `surfaces`, or `null` | Replace; `null` removes. |
 
-Another `op` is a decode error. A patch declaring projection version 1 carries no version-2
-operation. Every `set_compatibility` is checked before the patch's shape.
+Another `op` is a decode error. Every `set_compatibility` is checked before the patch's shape.
 
 Apply a patch to a copy, never in place. Set `revision` to `toRevision`, then for entities no
 longer projected: drop their private cognition, movements and activities (dropping an emptied
@@ -398,7 +397,7 @@ Reconnect after a socket close or error, before or after opening; a socket not o
 On a compatibility code:
 
 - **Older server:** `unsupported_protocol_version` or `unsupported_projection_version` naming a
-  version below the lowest accepted, as in a deployment swap. Discard the projection and reconnect
+  version below the client's one version, as in a deployment swap. Discard the projection and reconnect
   without an attempt limit, delays capped at `SCENE_OLDER_SERVER_MAX_DELAY_MS` (16000), until a
   compatible snapshot arrives.
 - **Newer server or another code:** discard and stop; offer a refresh.
@@ -530,8 +529,8 @@ anything else is an error code. Routes under `/v1/runtime/`:
 Bodies are `{version: 1, tenantId, worldId, timelineId, spaceId, ...}`. Refuse an answer about
 another scope, entity or entry than asked. Shapes are in
 [living-yard observation](living-yard-observation.md). Routes under `/v1/runtime/`:
-`world-directory` (body `{version: 1}` only), `world-readiness`, `world-status`, `entity`, `why`,
-`flashback`, `flashback/marks` and `view-trace`.
+`world-directory` (body `{version: 1}`; one per space), `world-readiness`, `world-status`,
+`entity`, `why`, `flashback`, `flashback/marks` and `view-trace`.
 
 ## Refusals and errors
 

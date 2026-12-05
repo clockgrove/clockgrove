@@ -15,6 +15,8 @@ import { type DatabaseFixture, truthOf, withClient } from "./world-fixture.js";
 // Privacy and authority: the directory lists only the principal's own committed, unrevoked
 // runtime:world-observe memberships in ready worlds, read as the world reader through 0032.
 // "Den" sorts before "attic" in byte order, which the directory uses whatever the collation.
+// Each space of a world is listed once, per space: the membership on the oldest live timeline
+// that holds one for that space (issue 671).
 it("lists exactly the authenticated principal's observable scopes in byte order, after authentication only", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
@@ -31,12 +33,20 @@ it("lists exactly the authenticated principal's observable scopes in byte order,
                 ('tenant-d', 'world-c', 'provisioning');
        INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id)
          VALUES ('tenant-d', 'world-a', 'timeline-a'), ('tenant-d', 'world-b', 'timeline-b'), ('tenant-d', 'world-c', 'timeline-c');
+       INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind)
+         VALUES ('tenant-d', 'world-a', 'branch-a', 'branch');
+       INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, created_at)
+         VALUES ('tenant-d', 'world-a', 'timeline-a2', now() + interval '1 second');
        INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id,
          principal_id, membership_id, persona_id, roles, grants, privacy_ceiling, committed_at, revoked_at)
        VALUES ${[
          membership("'world-b', 'timeline-b', 'hall'", observer, "runtime:world-observe"),
          membership("'world-a', 'timeline-a', 'attic'", observer, "runtime:world-observe"),
          membership("'world-a', 'timeline-a', 'Den'", observer, "runtime:world-observe"),
+         // Issue 671: a branch shares the live timeline's space IDs but has no route.
+         membership("'world-a', 'branch-a', 'attic'", observer, "runtime:world-observe"),
+         // The schema does not enforce one live timeline per world: a second one lists no space twice.
+         membership("'world-a', 'timeline-a2', 'attic'", observer, "runtime:world-observe"),
          membership(
            "'world-a', 'timeline-a', 'revoked'",
            observer,
@@ -129,17 +139,17 @@ it("lists exactly the authenticated principal's observable scopes in byte order,
     });
 
     // Authentication reads no body: the refusal wins over an unparsable one.
-    for (const [authorization, target] of [
+    for (const [authorization, target, reason] of [
       [undefined, worker],
       ["Basic local-observer", worker],
       ["Bearer", worker],
       ["Bearer expired-or-unknown", worker],
-      ["Bearer local-observer", unmapped],
+      ["Bearer local-observer", unmapped, ',"reason":"unmapped-identity"'],
     ] as const) {
       const refused = await read(authorization, "not json", target);
       expect([refused.status, await refused.text()]).toEqual([
         401,
-        '{"error":"authentication_refused"}',
+        `{"error":"authentication_refused"${reason ?? ""}}`,
       ]);
     }
     for (const body of ["not json", '{"version":1,"tenantId":"tenant-d"}', "{}"]) {
