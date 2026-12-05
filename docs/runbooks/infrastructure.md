@@ -135,13 +135,16 @@ Resources are named `clockgrove-<environment>-<resource>`; before issue 709 they
 
 **What it loses:** Durable Objects and running Workflows; queued messages; R2 objects not copied out; the Neon database and its restore window; metrics history (the old dataset ages out); generated role passwords, Turnstile keys and the Access service token; Worker secrets set by hand; availability from step 3 to step 6. The state bucket, GitHub environment, secrets and variables are kept.
 
-With the environment's credentials and [OpenTofu state](#opentofu-state) settings in the shell:
+The hand-dispatched **Retire a deployment** workflow (`.github/workflows/retire.yml`) does steps 1 to 5. Give it `environment`, the last-deployed `commit` and `dry_run`. It waits for the environment's required reviewer. It runs `pnpm infra:retire <environment> <commit> [--delete]`, which a shell with its secrets, `GITHUB_TOKEN` and `GITHUB_REPOSITORY` can run.
 
-1. **Hold deploys.** None running or dispatched; `pnpm infra:state lock staging` reports no lock.
-2. **Back up.** Note the newest `pnpm infra:state backups staging` key.
-3. **Delete the old Worker.** From the last-deployed commit, `pnpm exec wrangler delete --config infra/wrangler/staging.json`.
-4. **Destroy the old resources.** In a copy of that commit's `infra/`, set up as under [A removed database role](#a-removed-database-role), delete the two `prevent_destroy` lines and empty the three buckets. Run `tofu destroy -var=environment=staging -var=activation_stage=routing -var=preserve_bindings=true -var=preserve_public_activation=true`, review, apply, then delete the copy.
+1. **Hold deploys.** It refuses a live Guarded release run or held lock.
+2. **Back up.** It prints the newest state backup key.
+3. **Delete the old Worker** and its Workflows.
+4. **Destroy the old resources.** It empties the three buckets and applies a reviewed `tofu plan -destroy` without `prevent_destroy`.
 5. **Check.** No old name but the metrics dataset remains in Cloudflare or Neon.
+
+A dry run only lists; review it, then dispatch with `dry_run` off. Stopped midway, dispatch again. See [Held lock](#held-lock) and [Lost state](#lost-state).
+
 6. **Deploy** as in [Setting up a hosted environment](#setting-up-a-hosted-environment), step 8; set hand-set secrets again.
 7. **Verify.** `pnpm infra:plan staging` shows no change; `pnpm test:cloud staging` passes.
 

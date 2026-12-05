@@ -1,0 +1,267 @@
+// `pnpm infra:retire` against a fake Cloudflare, Neon, state bucket and GitHub, with fake `tofu` and
+// `wrangler` processes, retiring staging as a commit with the old `rw-` names deployed it.
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { root } from "../../scripts/ci/evidence.mjs";
+import { retire } from "../../scripts/infra-retire.mjs";
+
+const current = JSON.parse(
+  await readFile(path.join(root, "infra/environments/staging.json"), "utf8"),
+);
+const account = current.safeIds.cloudflareAccountId;
+const backup = "staging/backups/2026-11-11T08-00-00-000Z-routing-659aa0e00000.tfstate";
+// Credentials are placeholders the fakes accept; only the state bucket's name is read back.
+const env = {
+  PATH: process.env.PATH,
+  ...Object.fromEntries(
+    [
+      "CLOUDFLARE_API_TOKEN",
+      "NEON_API_KEY",
+      "INFRA_STATE_ACCESS_KEY_ID",
+      "INFRA_STATE_SECRET_ACCESS_KEY",
+      "GITHUB_TOKEN",
+    ].map((name) => [name, "placeholder"]),
+  ),
+  INFRA_STATE_BUCKET: "clockgrove-staging-state",
+  GITHUB_REPOSITORY: "owner/clockgrove",
+};
+let repository;
+let oldCommit;
+let otherAccountCommit;
+
+// A repository whose commits hold today's staging infra/ under the old names, then another account.
+beforeAll(async () => {
+  repository = await mkdtemp(path.join(os.tmpdir(), "clockgrove-retire-test-"));
+  const git = (...args) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.org", ...args], {
+      cwd: repository,
+      encoding: "utf8",
+    }).trim();
+  git("init", "-q");
+  const old = (file) =>
+    readFile(path.join(root, file), "utf8").then((text) =>
+      text.replaceAll("clockgrove-staging-", "rw-staging-").replaceAll("clockgrove-${", "rw-${"),
+    );
+  for (const directory of ["environments", "wrangler", "opentofu"])
+    await mkdir(path.join(repository, "infra", directory), { recursive: true });
+  for (const file of [
+    "infra/environments/staging.json",
+    "infra/wrangler/staging.json",
+    "infra/opentofu/main.tf",
+  ])
+    await writeFile(path.join(repository, file), await old(file));
+  git("add", ".");
+  git("commit", "-qm", "old names");
+  oldCommit = git("rev-parse", "HEAD");
+  const manifest = path.join(repository, "infra/environments/staging.json");
+  await writeFile(manifest, (await readFile(manifest, "utf8")).replace(account, "1".repeat(32)));
+  git("commit", "-qam", "another account");
+  otherAccountCommit = git("rev-parse", "HEAD");
+});
+afterAll(() => rm(repository, { recursive: true, force: true }));
+
+// The old deployment, as the two providers and the state bucket hold it, and every change made.
+function fakeWorld() {
+  const world = {
+    scripts: new Set(["rw-staging-runtime", "another-worker"]),
+    workflows: new Set(["rw-staging-ingestion-workflow", "rw-staging-agent-job-workflow"]),
+    buckets: new Map([
+      ["rw-staging-artifacts", new Set(["runs/1.json", "runs/2.json"])],
+      ["rw-staging-assets", new Set(["pack/map.png"])],
+      ["rw-staging-backups", new Set()],
+      ["clockgrove-staging-state", new Set()],
+    ]),
+    // What OpenTofu owns, by address and name.
+    tofu: new Map([
+      ['cloudflare_queue.runtime["worldReactions"]', ["queue", "rw-staging-world-reactions"]],
+      ['cloudflare_r2_bucket.artifacts["artifacts"]', ["bucket", "rw-staging-artifacts"]],
+      ['cloudflare_r2_bucket.artifacts["assets"]', ["bucket", "rw-staging-assets"]],
+      ['cloudflare_r2_bucket.artifacts["backups"]', ["bucket", "rw-staging-backups"]],
+      ["cloudflare_hyperdrive_config.world[0]", ["hyperdrive", "rw-staging-postgres"]],
+      ["cloudflare_ruleset.waf[0]", ["ruleset", "rw-staging-waf"]],
+      ["cloudflare_workers_route.runtime[0]", ["route", "rw-staging-runtime"]],
+      ["neon_project.world[0]", ["neon", "rw-staging-postgres"]],
+    ]),
+    state: new Map([
+      ["staging/terraform.tfstate", "{}"],
+      ["staging/backups/2026-11-10T08-00-00-000Z-routing-0aa0e0000000.tfstate", "{}"],
+      [backup, "{}"],
+    ]),
+    runs: [],
+    requests: 0,
+    changes: [],
+    lifted: undefined,
+  };
+  const owned = (kind) =>
+    [...world.tofu.values()].filter(([type]) => type === kind).map(([, name]) => name);
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
+  const listed = (result) =>
+    json({ success: true, result, result_info: { total_count: result.length, cursor: "" } });
+  world.fetch = async (input, init = {}) => {
+    world.requests++;
+    const url = new URL(input);
+    const method = init.method ?? "GET";
+    if (url.host === "api.github.com")
+      return json({
+        workflow_runs: world.runs.filter((run) => run.status === url.searchParams.get("status")),
+      });
+    if (url.host === `${account}.r2.cloudflarestorage.com`) {
+      expect(method).toBe("GET");
+      const key = url.pathname.split("/").slice(2).join("/");
+      if (key) return world.state.has(key) ? new Response(world.state.get(key)) : json({}, 404);
+      const prefix = url.searchParams.get("prefix");
+      const keys = [...world.state.keys()].filter((name) => name.startsWith(prefix));
+      return new Response(
+        `<ListBucketResult>${keys.map((name) => `<Key>${name}</Key>`).join("")}<IsTruncated>false</IsTruncated></ListBucketResult>`,
+      );
+    }
+    if (url.host === "console.neon.tech")
+      return json({ projects: owned("neon").map((name) => ({ id: "neon-1", name })) });
+    expect(url.host).toBe("api.cloudflare.com");
+    const route = url.pathname.replace(/^\/client\/v4\/(?:accounts|zones)\/[^/]+\//u, "");
+    if (Number(url.searchParams.get("page") ?? 1) > 1) return listed([]);
+    const objects = /^r2\/buckets\/([^/]+)\/objects\/?(.*)$/u.exec(route);
+    if (method === "DELETE") {
+      const [, bucket, key] = objects ?? [];
+      if (objects) world.buckets.get(bucket).delete(decodeURIComponent(key));
+      else world.workflows.delete(route.replace("workflows/", ""));
+      world.changes.push(objects ? `empty ${bucket}/${decodeURIComponent(key)}` : route);
+      return json({ success: true, result: null });
+    }
+    if (objects) return listed([...world.buckets.get(objects[1])].map((key) => ({ key })));
+    const names = {
+      "workers/scripts": [...world.scripts].map((id) => ({ id })),
+      workflows: [...world.workflows].map((name) => ({ name })),
+      "workers/durable_objects/namespaces": [...world.scripts].map((script) => ({ script })),
+      queues: owned("queue").map((queue_name) => ({ queue_name })),
+      "hyperdrive/configs": owned("hyperdrive").map((name) => ({ name })),
+      "ai-gateway/gateways": [],
+      "challenges/widgets": [],
+      "access/service_tokens": [],
+      rulesets: owned("ruleset").map((name) => ({ name })),
+      "workers/routes": owned("route").map((script) => ({ script })),
+    };
+    if (route === "r2/buckets")
+      return json({
+        success: true,
+        result: { buckets: [...world.buckets.keys()].map((name) => ({ name })) },
+      });
+    expect(names).toHaveProperty([route]);
+    return listed(names[route]);
+  };
+  // `tofu` and `wrangler`: a destroy fails, as the providers do, on a bucket still holding objects
+  // or a queue the Worker still consumes.
+  world.run = async (executable, args, { cwd }) => {
+    const done = (stdout = "") => ({ status: 0, signal: null, stdout, stderr: "" });
+    if (path.basename(executable) === "wrangler") {
+      const config = JSON.parse(await readFile(args[args.indexOf("--config") + 1], "utf8"));
+      world.scripts.delete(config.name);
+      world.changes.push(`wrangler delete ${config.name}`);
+      return done();
+    }
+    const [command] = args;
+    if (command === "plan") {
+      const main = await readFile(path.join(cwd, "main.tf"), "utf8");
+      const backend = JSON.parse(await readFile(path.join(cwd, "backend.tf.json"), "utf8"));
+      world.lifted = !main.includes("prevent_destroy") && backend.terraform.backend.s3.bucket;
+    }
+    if (command === "show")
+      return done(
+        JSON.stringify({
+          resource_changes: [...world.tofu.keys()].map((address) => ({
+            address,
+            change: { actions: ["delete"] },
+          })),
+        }),
+      );
+    if (command === "apply") {
+      if (
+        world.scripts.has("rw-staging-runtime") ||
+        owned("bucket").some((name) => world.buckets.get(name).size)
+      )
+        return { ...done(), status: 1 };
+      for (const name of owned("bucket")) world.buckets.delete(name);
+      world.tofu.clear();
+      world.changes.push("tofu destroy");
+    }
+    return done();
+  };
+  return world;
+}
+
+const retireWith = (world, commit, remove) => {
+  const lines = [];
+  const run = retire("staging", commit, {
+    remove,
+    env,
+    request: world.fetch,
+    run: world.run,
+    repository,
+    log: (line) => lines.push(line),
+  });
+  return run.then(() => lines);
+};
+
+it("lists everything a dry run would delete and deletes nothing", async () => {
+  const world = fakeWorld();
+  const lines = await retireWith(world, oldCommit, false);
+  expect(lines).toEqual([
+    `newest state backup: clockgrove-staging-state/${backup}`,
+    "Worker: rw-staging-runtime",
+    "Workflow: rw-staging-ingestion-workflow",
+    "Workflow: rw-staging-agent-job-workflow",
+    "bucket rw-staging-artifacts: 2 objects",
+    "  object rw-staging-artifacts/runs/1.json",
+    "  object rw-staging-artifacts/runs/2.json",
+    "bucket rw-staging-assets: 1 objects",
+    "  object rw-staging-assets/pack/map.png",
+    "bucket rw-staging-backups: 0 objects",
+    ...[...world.tofu.keys()].map((address) => `OpenTofu destroys: ${address}`),
+    "dry run: nothing deleted; dispatch again with dry_run off to delete the above",
+  ]);
+  expect(world.changes).toEqual([]);
+  expect(world.lifted).toBe("clockgrove-staging-state");
+  expect(world.tofu.size).toBe(8);
+});
+
+it("deletes in the runbook's order and leaves no old name", async () => {
+  const world = fakeWorld();
+  const lines = await retireWith(world, oldCommit, true);
+  expect(world.changes).toEqual([
+    "wrangler delete rw-staging-runtime",
+    "workflows/rw-staging-ingestion-workflow",
+    "workflows/rw-staging-agent-job-workflow",
+    "empty rw-staging-artifacts/runs/1.json",
+    "empty rw-staging-artifacts/runs/2.json",
+    "empty rw-staging-assets/pack/map.png",
+    "tofu destroy",
+  ]);
+  expect([...world.scripts]).toEqual(["another-worker"]);
+  expect([...world.buckets.keys()]).toEqual(["clockgrove-staging-state"]);
+  expect([...world.state.keys()]).toContain(backup);
+  expect(lines.at(-1)).toBe(
+    `retired staging from ${oldCommit}: no name from it remains but the metrics dataset rw-staging-metrics`,
+  );
+});
+
+it("refuses another account, an unknown environment, a held lock and a running deploy", async () => {
+  const world = fakeWorld();
+  await expect(retireWith(world, otherAccountCommit, true)).rejects.toThrow(
+    `commit ${otherAccountCommit} names a different Cloudflare account for staging`,
+  );
+  expect(world.requests).toBe(0);
+  await expect(
+    retire("preview", oldCommit, { env, request: world.fetch, run: world.run, repository }),
+  ).rejects.toThrow("preview is not a hosted environment");
+  world.runs.push({ id: 7, status: "waiting" });
+  await expect(retireWith(world, oldCommit, true)).rejects.toThrow(
+    "a Guarded release run may deploy (7 (waiting))",
+  );
+  world.runs.length = 0;
+  world.state.set("staging/terraform.tfstate.tflock", JSON.stringify({ ID: "lock-1", Who: "ci" }));
+  await expect(retireWith(world, oldCommit, true)).rejects.toThrow(/held by ci .*nothing retired/u);
+  expect(world.changes).toEqual([]);
+});
