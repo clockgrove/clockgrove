@@ -10,6 +10,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, it } from "vitest";
+import { assertCommitOnMain } from "../../scripts/ci/candidate-on-main.mjs";
+import { changeScope, shareCommands } from "../../scripts/ci/change-checks.mjs";
 import { checklist, validateExitChecklist } from "../../scripts/ci/checklist.mjs";
 import {
   collectEvidence,
@@ -40,6 +42,7 @@ import {
   componentLicenses,
   lockedComponents,
   openAdvisories,
+  verifySupplyChain,
 } from "../../scripts/supply-chain.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -344,6 +347,23 @@ it(
     }),
   60_000,
 );
+// Issue 725: a pull request runs the advisory lookup only when it changes the lockfile, and the
+// infrastructure checks only when it changes infrastructure, a script they import included.
+it("a change runs the supply-chain and infrastructure checks only when it touches them", () => {
+  const names = (files) => shareCommands("checks", changeScope(files)).map(([name]) => name);
+  expect(names(["README.md", "packages/kernel/src/index.ts"])).toEqual(["check", "verify-docs"]);
+  expect(names(["pnpm-lock.yaml"])).toEqual(["check", "verify-docs", "supply-chain"]);
+  for (const file of ["infra/main.tf", "tests/cloud/a.test.mjs", "scripts/lib/opentofu.mjs"])
+    expect(names([file])).toEqual([
+      "check",
+      "verify-docs",
+      "infra-validate",
+      "infra-plan",
+      "test-cloud",
+    ]);
+  expect(names(undefined)).toHaveLength(6);
+  expect(shareCommands("tests", changeScope([]))).toEqual([["test", ["pnpm", "test"]]]);
+});
 it("Quality measures a pull request against the main its merge commit was built on, not the event's base.sha", () =>
   inTemporary("clockgrove-contract-base-", async (directory) => {
     const quality = await readFile(path.join(root, ".github/workflows/quality.yml"), "utf8");
@@ -499,6 +519,71 @@ it("registry reads retry transport failures and truncated bodies, then report th
       await new Promise((resolve) => server.close(resolve));
     }
   }));
+it("the nightly scopes write their evidence into a directory that does not exist yet", () =>
+  inTemporary("clockgrove-scopes-", async (directory) => {
+    await writeFile(
+      path.join(directory, "pnpm-lock.yaml"),
+      "lockfileVersion: '9.0'\n\npackages:\n\n  left-pad@1.3.0:\n    resolution: {integrity: sha512-x}\n\nsnapshots:\n\n  left-pad@1.3.0: {}\n",
+    );
+    const server = createServer((request, response) =>
+      response
+        .writeHead(200, { "content-type": "application/json" })
+        .end(
+          request.method === "POST"
+            ? "{}"
+            : '{"name":"left-pad","version":"1.3.0","license":"MIT"}',
+        ),
+    );
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const registryUrl = `http://127.0.0.1:${server.address().port}`;
+    try {
+      for (const [scope, files] of [
+        ["advisories", ["supply-chain.json", "vulnerabilities.json"]],
+        ["licenses", ["licenses.json", "sbom.json", "supply-chain.json"]],
+      ]) {
+        const output = path.join(directory, scope, "evidence");
+        // licenses also runs the working-tree checks, which this directory (no git, no workspace)
+        // fails; the registry parts and their evidence are what this test reads.
+        const failure = await verifySupplyChain(directory, output, scope, {
+          registryUrl,
+          delayMs: 1,
+        }).then(
+          () => "",
+          (error) => error.message.split("\n")[0],
+        );
+        expect(failure).toBe(
+          scope === "licenses"
+            ? "supply-chain failures: dependency policy, complete-tree secrets, provenance inventory"
+            : "",
+        );
+        expect((await readdir(output)).sort()).toEqual(files);
+      }
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }));
+it("a release candidate's commit must be on main, not only a run on a ref named main", async () => {
+  const [tip, landed, elsewhere, beyond] = ["a", "b", "c", "d"].map((digit) => digit.repeat(40));
+  // compare/<candidate>...<main head> as GitHub answers it; `beyond` is a commit ahead of main's
+  // head (a branch off main), so main's head is behind it.
+  const comparisons = {
+    [landed]: { status: "ahead", merge_base_commit: { sha: landed } },
+    [tip]: { status: "identical", merge_base_commit: { sha: tip } },
+    [elsewhere]: { status: "diverged", merge_base_commit: { sha: landed } },
+    [beyond]: { status: "behind", merge_base_commit: { sha: tip } },
+  };
+  const api = async (suffix) =>
+    suffix === "branches/main"
+      ? { commit: { sha: tip } }
+      : comparisons[suffix.match(/^compare\/([a-f0-9]{40})\.\.\./u)[1]];
+  await assertCommitOnMain(api, tip);
+  await assertCommitOnMain(api, landed);
+  for (const refused of [elsewhere, beyond]) {
+    await expect(assertCommitOnMain(api, refused)).rejects.toThrow(
+      "candidate commit is not on main",
+    );
+  }
+});
 // #367: a legacy list names every licence the package is under, so each must be allowed.
 it("license check reads npm's legacy licenses array and verified records for the exact version only", () => {
   const verified = new Map([["verified@0.4.0", { license: "Apache-2.0", evidence: "x" }]]);
