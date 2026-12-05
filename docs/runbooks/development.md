@@ -103,16 +103,16 @@ Each manifest gives every exit item one disposition; validation recomputes each 
 
 | Workflow | When | What |
 | --- | --- | --- |
-| Quality (`.github/workflows/quality.yml`, required check `quality`) | Every PR and main push | Shares `checks`, `tests`, `database` and `build` run in parallel, each recording receipts with `node scripts/bootstrap.mjs <dir> --only <names>`. `quality` passes when every share passed. |
-| Qualification (`.github/workflows/qualification.yml`) | Daily 03:17 UTC and dispatch; never required | Every canonical command including `test:runtime`, `test:long-run`, `qualify:wave0`, the Wave 1 long runs and Wave 3 load curves. Keeps evidence 90 days. |
+| Quality (`.github/workflows/quality.yml`, required check `quality`) | PRs, main pushes; dispatch [cuts a candidate](release.md#release-candidates) | Shares `checks`, `tests`, `database` run `node scripts/ci/change-checks.mjs run <share> <base>`. A candidate adds `build` and records receipts (`node scripts/bootstrap.mjs <dir> --only <names>`) into an evidence manifest. `quality` passes when every share passed. |
+| Qualification (`.github/workflows/qualification.yml`) | Daily 03:17 UTC and dispatch; never required | Every canonical command, `test:long-run`, `qualify:wave0`, the evidence manifest, Wave 1 long runs, Wave 3 load curves, advisory scan. Keeps evidence 90 days. |
 | REUSE (`.github/workflows/reuse.yml`) | PRs, merge queue, main | `reuse lint`. |
 
 - No per-PR job runs 10 minutes or more, so Quality does not run `test:runtime`.
 - No engine job installs or launches a browser. `scripts/check-browser-tests.mjs` (in `pnpm check`) refuses a Playwright or `@vitest/browser` import or a browser launch in engine source ([testing.md](testing.md#lasting-tests)).
-- A PR runs the licence, SBOM and advisory checks only when it touches a dependency manifest; otherwise `CLOCKGROVE_SUPPLY_CHAIN_SCOPE=tree` keeps the dependency-policy, secret and provenance checks.
-- A PR runs `infra:validate`, `infra:plan` and `test:cloud` only when it touches `infra/`, `tests/infra/`, `tests/cloud/`, `scripts/`, `.github/` or a dependency manifest.
-- A main push runs everything and merges the receipts into one evidence manifest; it fails unless `extensions.missingCommands` holds nothing but `test:runtime`.
-- Both run on the `QUALITY_RUNNER` repository variable, default `ubuntu-26.04`. `node scripts/ci/evidence.mjs run` stops a command after 30 minutes.
+- A change runs `verify:supply-chain` only when it touches `pnpm-lock.yaml` or `scripts/supply-chain.mjs`, and the infrastructure checks only when it touches `infra/`, `tests/infra/`, `tests/cloud/`, deploy workflows or a file their scripts import.
+- A cut candidate fails unless `extensions.missingCommands` holds nothing but `test:runtime`.
+- The advisory scan files `advisories` or `advisory-scan-incomplete`, one issue each, then passes.
+- Both use `QUALITY_RUNNER`, default `ubuntu-26.04`. `node scripts/ci/evidence.mjs run` stops a command after 30 minutes.
 - A scheduled Qualification run skips a main head it already passed. A failed scheduled run opens, or comments on, one `qualification-red` P0 issue.
 - Wave manifests are built when a release is cut, from a dispatched run's retained receipts.
 
@@ -157,7 +157,7 @@ Details are in [infrastructure.md](infrastructure.md).
 
 ## Supply chain and contract drift
 
-`pnpm run verify:supply-chain` (`scripts/supply-chain.mjs`) runs in Quality, not in offline agent or Pendulum validation; do not list it as a Work Item validation command. It:
+`pnpm run verify:supply-chain` (`scripts/supply-chain.mjs`) runs in CI, not in offline agent or Pendulum validation; do not list it as a Work Item validation command. `CLOCKGROVE_SUPPLY_CHAIN_SCOPE` is `all` (default), `licenses` (no advisories) or `advisories`. It:
 
 - enforces the licence allowlist;
 - writes a CycloneDX SBOM of the full lockfile;

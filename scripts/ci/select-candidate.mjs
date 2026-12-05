@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { appendFile, readFile } from "node:fs/promises";
+import { assertCommitOnMain } from "./candidate-on-main.mjs";
 import { missingRoutingMetadata } from "./routing-metadata.mjs";
 
 // Runs only in the trusted release workflow, never in PR jobs.
@@ -93,7 +94,7 @@ if (process.argv[2] === "--admit-environment") {
 }
 const event = JSON.parse(await readFile(environment.GITHUB_EVENT_PATH, "utf8"));
 const automatic = environment.GITHUB_EVENT_NAME === "workflow_run";
-// A main push deploys to development only once infra/environments/development.json carries
+// A cut release candidate deploys to development only once infra/environments/development.json carries
 // development's own routing metadata. Until then the run names no environment, so no development
 // deploy is queued.
 if (automatic) {
@@ -122,7 +123,13 @@ const api = async (suffix) => {
 };
 const run = await api(`actions/runs/${runId}`);
 assert.equal(run.path, ".github/workflows/quality.yml", "candidate must come from Quality");
-assert.equal(run.event, "push", "candidate requires credential-free main push qualification");
+// A release candidate is cut by dispatching Quality on main; only that run builds the receipts, the
+// evidence manifest and the immutable candidate (issue 725). Pushes and pull requests build none.
+assert.equal(
+  run.event,
+  "workflow_dispatch",
+  "candidate requires a cut release candidate: a dispatched Quality run on main",
+);
 assert.equal(run.head_branch, "main", "candidate requires main qualification");
 assert.equal(
   run.head_repository.full_name,
@@ -132,6 +139,7 @@ assert.equal(
 assert.equal(run.conclusion, "success", "candidate Quality run did not pass");
 assert.equal(run.status, "completed", "candidate Quality run incomplete");
 assert(/^[a-f0-9]{40}$/u.test(run.head_sha), "invalid candidate commit");
+await assertCommitOnMain(api, run.head_sha);
 if (!automatic)
   assert.equal(
     event.inputs.candidate,
