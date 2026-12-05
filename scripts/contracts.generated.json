@@ -56,7 +56,7 @@
 
     "scene-interactions.ts": "1eaac54c8cec6f8401a207cc76d672e447547979f0d17c1cfd676adc3bcfa84b",
 
-    "scene-protocol.ts": "396797e3f55163fcab3431cb6820484bb4d74559fc205e99a399191fbeff3b77",
+    "scene-protocol.ts": "31819b7544b730bc46d51560afee434fb8271b63e774e52649fb78602814e758",
 
     "scene-surfaces.ts": "2ee3526f0b23f9b9bcb7bfb58a2a26810a04e56fe8798cd2eb594b7dd5d022f6",
 
@@ -80,10 +80,10 @@
   },
 
   "sceneSpecification": {
-    "document": "8193d9fed5f1d819ff93101be141ac5f8af1d8d461b3af008aab6b41693951c8",
+    "document": "ddf7d928853a444f559fe9209f8aac26f114ed94780918e4703f73fa35fc4b44",
 
     "sources": {
-      "packages/contracts/src/scene-protocol.ts": "396797e3f55163fcab3431cb6820484bb4d74559fc205e99a399191fbeff3b77",
+      "packages/contracts/src/scene-protocol.ts": "31819b7544b730bc46d51560afee434fb8271b63e774e52649fb78602814e758",
 
       "packages/contracts/src/scene-connection.ts": "300dbe43580066e53a3fbe29ca92f93b41b90afeb78a868ce4a47f88b36c7956",
 
@@ -97,11 +97,11 @@
 
       "packages/contracts/src/spatial-units.ts": "09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248",
 
-      "packages/client/src/scene-stream.ts": "d514d4d038447470fa00a25ae2134222ad609945b2f8a61766dbfccbe228ba99",
+      "packages/client/src/scene-stream.ts": "130d4e0fe7d4985f45ec12e7028c8e6b17b6b25e15eaafbb3998f8288792e01b",
 
       "packages/client/src/world-client.ts": "091eb48888c5f515e797b15e99c72196ae6be26514081abbd4332c13ecf3b1d3"
     }
   },
 
-  "successorVocabulary": "48247ed8f354d3d145baada6570cd7de1aec3f3bb632d66d1a44637c295c3692"
+  "successorVocabulary": "f754a2ea9e13b0f821a4cf6029e49f8eb0639422abbff27386fdb9b59cb3d20d"
 }

@@ -83,8 +83,12 @@ it("rejects incompatible serialized protocol, projection and client versions wit
       JSON.parse(JSON.stringify({ ...snapshot, protocolVersion: undefined })),
     ),
   ).toThrow("message.protocolVersion: missing field");
-  expect(() => decodeSceneCompatibility({ projectionVersion: 1 })).toThrow(
+  expect(() => decodeSceneCompatibility({ projectionVersion: 2 })).toThrow(
     "compatibility.clientVersion: missing field",
+  );
+  // Version 1 left the protocol (#727): it is refused like any other version but the current one.
+  expect(() => decodeSceneCompatibility({ projectionVersion: 1, clientVersion: 1 })).toThrow(
+    "unsupported_projection_version; actual=1; expected=2",
   );
 });
 
@@ -108,52 +112,6 @@ it("refuses a patch declaring a newer projection version with its stable code, w
     expect(() => decodeObserverSceneMessage({ ...patch, payload })).toThrow(
       /\.compatibility\.projectionVersion: unsupported_projection_version; actual=9; expected=2$/u,
     );
-});
-
-it("accepts the prior projection version 1 only without version 2's pack, routes and activities", async () => {
-  const [snapshot, patch] = await Promise.all(
-    ["snapshot", "patch"].map(async (name) =>
-      JSON.parse(
-        await readFile(
-          new URL(`./fixtures/realtime-projection/${name}.golden.json`, import.meta.url),
-          "utf8",
-        ),
-      ),
-    ),
-  );
-  const v1 = { projectionVersion: 1, clientVersion: 1 };
-  const { pack: _pack, routes: _routes, activities: _activities, ...prior } = snapshot.payload;
-  const decoded = decodeObserverSceneMessage({
-    ...snapshot,
-    payload: { ...prior, compatibility: v1 },
-  });
-  expect(decoded.type === "snapshot" && decoded.payload.compatibility).toEqual(v1);
-  expect(decoded.type === "snapshot" && decoded.payload.routes).toBeUndefined();
-  expect(() =>
-    decodeObserverSceneMessage({
-      ...snapshot,
-      payload: { ...snapshot.payload, compatibility: v1 },
-    }),
-  ).toThrow("projection.pack: absent from projection version 1");
-  const priorOperations = patch.payload.operations.map((operation: { op: string }) =>
-    operation.op === "set_compatibility" ? { ...operation, compatibility: v1 } : operation,
-  );
-  expect(() =>
-    decodeObserverSceneMessage({
-      ...patch,
-      payload: { ...patch.payload, operations: priorOperations },
-    }),
-  ).toThrow(/operations\[\d+\]\.op: absent from projection version 1$/u);
-  const withoutEffects = priorOperations.filter(
-    (operation: { op: string }) =>
-      !["set_pack", "set_routes", "set_activities"].includes(operation.op),
-  );
-  expect(
-    decodeObserverSceneMessage({
-      ...patch,
-      payload: { ...patch.payload, operations: withoutEffects },
-    }).type,
-  ).toBe("patch");
 });
 
 it("freezes a strict audience", () => {
