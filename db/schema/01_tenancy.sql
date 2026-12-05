@@ -62,15 +62,21 @@ CREATE FUNCTION clockgrove.observable_world_scopes() RETURNS TABLE(tenant_id tex
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
-  SELECT membership.tenant_id, membership.world_id, membership.timeline_id, membership.space_id
+  SELECT DISTINCT ON (membership.tenant_id, membership.world_id, membership.space_id)
+         membership.tenant_id, membership.world_id, membership.timeline_id, membership.space_id
     FROM clockgrove.world_memberships AS membership
     JOIN clockgrove.worlds AS world
       ON world.tenant_id = membership.tenant_id AND world.world_id = membership.world_id
+    JOIN clockgrove.timelines AS timeline
+      ON timeline.tenant_id = membership.tenant_id AND timeline.timeline_id = membership.timeline_id
    WHERE membership.principal_id = current_setting('app.principal_id', true)
      AND membership.revoked_at IS NULL
      AND membership.committed_at <= statement_timestamp()
      AND 'runtime:world-observe' = ANY (membership.grants)
-     AND world.lifecycle_status = 'ready';
+     AND world.lifecycle_status = 'ready'
+     AND timeline.kind = 'live'
+   ORDER BY membership.tenant_id, membership.world_id, membership.space_id,
+            timeline.created_at, membership.timeline_id;
 $$;
 
 CREATE FUNCTION clockgrove.privacy_allows(category text) RETURNS boolean

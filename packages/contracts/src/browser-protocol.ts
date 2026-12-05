@@ -166,28 +166,30 @@ export function decodeWorldDirectory(value: unknown): WorldDirectory {
   const v = record(value, "directory");
   exactKeys(v, ["version", "entries"], [], "directory");
   literalVersion(v.version, 1, "directory.version");
-  return {
-    version: 1,
-    entries: array(v.entries, "directory.entries", (item, path) => {
-      const e = record(item, path);
-      exactKeys(
-        e,
-        ["tenantId", "worldId", "timelineId", "spaceId", "worldLabel", "spaceLabel"],
-        [],
-        path,
-      );
-      return {
-        ...decodeBrowserScope({
-          tenantId: e.tenantId,
-          worldId: e.worldId,
-          timelineId: e.timelineId,
-          spaceId: e.spaceId,
-        }),
-        worldLabel: string(e.worldLabel, `${path}.worldLabel`),
-        spaceLabel: string(e.spaceLabel, `${path}.spaceLabel`),
-      };
-    }),
-  };
+  const entries = array(v.entries, "directory.entries", (item, path) => {
+    const e = record(item, path);
+    exactKeys(
+      e,
+      ["tenantId", "worldId", "timelineId", "spaceId", "worldLabel", "spaceLabel"],
+      [],
+      path,
+    );
+    return {
+      ...decodeBrowserScope({
+        tenantId: e.tenantId,
+        worldId: e.worldId,
+        timelineId: e.timelineId,
+        spaceId: e.spaceId,
+      }),
+      worldLabel: string(e.worldLabel, `${path}.worldLabel`),
+      spaceLabel: string(e.spaceLabel, `${path}.spaceLabel`),
+    };
+  });
+  // Each space of a world appears once: the directory lists only live timelines (issue 671).
+  const spaces = entries.map((e) => JSON.stringify([e.tenantId, e.worldId, e.spaceId]));
+  if (new Set(spaces).size !== spaces.length)
+    throw new ContractDecodeError("directory.entries", "duplicate space");
+  return { version: 1, entries };
 }
 /** A world's arrival readiness for an observer (`POST /v1/runtime/world-readiness`). */
 export type WorldReadiness =
