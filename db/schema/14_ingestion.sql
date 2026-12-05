@@ -332,7 +332,7 @@ CREATE TABLE clockgrove.context_manifests (
     entries jsonb NOT NULL,
     privacy_class text DEFAULT 'conversation'::text NOT NULL,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
-    CONSTRAINT context_manifests_entries_check CHECK (((jsonb_typeof(entries) = 'array'::text) AND ((jsonb_array_length(entries) >= 1) AND (jsonb_array_length(entries) <= 294)))),
+    CONSTRAINT context_manifests_entries_check CHECK (((jsonb_typeof(entries) = 'array'::text) AND ((jsonb_array_length(entries) >= 1) AND (jsonb_array_length(entries) <= 341)))),
     CONSTRAINT context_manifests_input_revision_check CHECK ((input_revision >= 0)),
     CONSTRAINT context_manifests_manifest_hash_check CHECK ((manifest_hash ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT context_manifests_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),

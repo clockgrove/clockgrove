@@ -119,8 +119,8 @@ nearest in the actor's frame, then those in other frames, ties by object ID. At 
 
 ### Reading a document
 
-`POST /v1/runtime/actor-documents/read` takes `actorId`, `path` and an optional `version`. The
-envelope's own `version` key must be 1, so a read can only name document version 1 (a known defect).
+`POST /v1/runtime/actor-documents/read` takes `actorId`, `path` and an optional
+`documentVersion`, any stored version (default the head). The envelope's own `version` must be 1.
 
 - **Answer:** the version's text, its provenance (`changeSetId`, `proposer`, `principalId`, `runId`)
   and `retention`: `{ policy: "world_lifetime", maxVersions: 1000, maxDocumentBytes: 8192,
@@ -232,8 +232,11 @@ One immutable `context_manifests` row per run, written in the run's opening tran
 
 - `runId`, `sessionId`, `actorId`, `inputMessageId`, `inputRevision` (the message count read);
 - `tokenBudget`, `tokensUsed`, `manifestHash`;
-- `entries`, in candidate order. A database CHECK allows at most 294: 256 documents, 16 history
-  messages (the default window), the input, 20 memories and one unavailable marker.
+- `entries`, in candidate order. A database CHECK allows at most 341,
+  `CONTEXT_MANIFEST_MAX_ENTRIES` (`@clockgrove/application`): 256 documents, the largest history
+  window's 64 messages, the input and 20 memories, or the unavailable marker in their place.
+  `context-manifest-bound.postgres.test.ts` records a manifest of that size and has one more
+  refused, so the two cannot drift apart.
 
 Each entry has:
 

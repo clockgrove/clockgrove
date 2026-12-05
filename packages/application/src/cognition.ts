@@ -5,6 +5,7 @@ import {
   type DocumentKind,
   type DocumentOperation,
   type DocumentRefusalCode,
+  MAX_ACTOR_DOCUMENTS,
   MAX_DOCUMENT_OCTETS,
   resolveDocumentPath,
   type WriteClass,
@@ -25,6 +26,8 @@ export const CONTEXT_TOKEN_BUDGET = 4096;
  * reads a bounded number of protected messages however long its session grows.
  */
 export const CONTEXT_HISTORY_WINDOW = 16;
+/** Decision (issue 359): a world's history window is 1 to 64 messages, 4 times the default. */
+export const CONTEXT_HISTORY_WINDOW_RANGE = [1, 64] as const;
 /**
  * Decision (issue 359): whenever the session has history, actor-writable documents leave a quarter
  * of the budget to recent history, and every actor-writable document but the session's own summary
@@ -48,6 +51,16 @@ export const CONTEXT_PROMPT_VERSION = "context-prompt-v1";
  * reaches assembly, so a manifest holds at most 20 such entries (0099's entry bound).
  */
 export const RETRIEVAL_CANDIDATE_LIMIT = 20;
+/**
+ * The most entries one manifest can hold, as `assembleContext` builds it: one per document candidate
+ * (an actor holds at most `MAX_ACTOR_DOCUMENTS`), one per message of the largest history window, one
+ * for the input, and one per retrieved memory (at most `RETRIEVAL_CANDIDATE_LIMIT`). The `retrieval`
+ * unavailable marker takes the memories' place, never joins them, so it adds nothing beyond them.
+ * `context_manifests_entries_check` (`db/schema/14_ingestion.sql`) carries the same figure;
+ * `apps/runtime/test/context-manifest-bound.postgres.test.ts` pins the two together.
+ */
+export const CONTEXT_MANIFEST_MAX_ENTRIES =
+  MAX_ACTOR_DOCUMENTS + CONTEXT_HISTORY_WINDOW_RANGE[1] + 1 + RETRIEVAL_CANDIDATE_LIMIT;
 
 const encoder = new TextEncoder();
 

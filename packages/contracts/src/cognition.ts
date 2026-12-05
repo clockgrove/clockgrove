@@ -131,6 +131,7 @@ export interface DocumentReadRequest {
   readonly scope: BrowserScope;
   readonly actorId: ObjectId;
   readonly path: string;
+  /** From the wire key `documentVersion`; omitted reads the head. */
   readonly version?: number;
 }
 
@@ -309,12 +310,14 @@ export function decodeDocumentChangeRequest(value: unknown): DocumentChangeReque
 
 export function decodeDocumentReadRequest(value: unknown): DocumentReadRequest {
   const path = "readDocument";
-  const { v, scope } = scoped(value, path, ["actorId", "path"], ["version"]);
+  const { v, scope } = scoped(value, path, ["actorId", "path"], ["documentVersion"]);
   return freeze({
     scope,
     actorId: decodeOpaqueId(v.actorId, "ObjectId", `${path}.actorId`),
     path: boundedId(v.path, `${path}.path`, 512),
-    ...(v.version === undefined ? {} : { version: version(v.version, `${path}.version`) }),
+    ...(v.documentVersion === undefined
+      ? {}
+      : { version: version(v.documentVersion, `${path}.documentVersion`) }),
   });
 }
 

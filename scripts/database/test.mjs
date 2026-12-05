@@ -739,6 +739,7 @@ await runVitest(
     "apps/runtime/test/partition-snapshot.postgres.test.ts",
     "apps/runtime/test/causal-inspector.postgres.test.ts",
     "apps/runtime/test/mcp-installations.postgres.test.ts",
+    "apps/runtime/test/context-manifest-bound.postgres.test.ts",
     "apps/runtime/test/dev-world.journey.postgres.test.ts",
   ],
   writeReport ? wave2Report : null,

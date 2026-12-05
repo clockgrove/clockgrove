@@ -60,6 +60,7 @@ Extend what the canonical scripts already run:
 
 - `scripts/check-boundaries.mjs` (run by `pnpm check`): repository-wide rules, including the test budget of [testing.md](testing.md) and the retention registry `db/retention.json` of [design-checklist.md](design-checklist.md). Every table with a BEFORE DELETE or TRUNCATE trigger needs a registry entry.
 - `scripts/check-determinism.mjs`: the determinism boundary (below).
+- `scripts/check-script-test-files.mjs`: every test file a `package.json` script names must exist.
 - A package's own `check` and `test` scripts in its `package.json`; Turbo discovers them.
 - `vitest.workspace.ts` and `turbo.json`, for test discovery and task inputs. `pnpm check` names a missing `turbo.json` input ([Reused results](testing.md#reused-results)).
 
