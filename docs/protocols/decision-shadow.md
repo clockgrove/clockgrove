@@ -18,11 +18,13 @@ Decision points are pack data under `policy.utility.decisionPoints`
 
 Sampling and classification are separate:
 
-- **Sampling.** The `ambiguity` declaration decides where the kernel raises a planning request.
+- **Sampling.** The `ambiguity` declaration decides where the kernel raises a planning request. An
+  operator's raw `samplingMargin` replaces it: a decision whose top-two gap is at most it is
+  sampled. An optional `novelty` declaration is tried when neither raises a request.
 - **Classification.** A record is within the margin when its top-two score gap is at most
   `cohortMargin`, else outside. `cohortMargin` is a raw gap (bigint) or `{maxMarginBp}`, basis points
-  of the record's best score. Without it, the ambiguity's score-margin bound classifies. With neither,
-  records are unclassified. `utilityMargin.maxMargin` is the bound applied to that record.
+  of the record's best score. Without it, `samplingMargin` classifies when given, else the
+  ambiguity's score-margin bound. With none of them, records are unclassified. `utilityMargin.maxMargin` is the bound applied to that record.
 
 ## Run
 
@@ -30,7 +32,8 @@ Sampling and classification are separate:
 (`{commandId, trace}`) and returns `DecisionShadowRecord`s. It never writes the world.
 
 1. A decision that is not utility-tier, or has fewer than two eligible candidates, gets no record.
-   Otherwise `planningRequestFor` is re-derived from the trace; no request means no record.
+   Otherwise the request is re-derived from the trace (`planningRequestFor`, or the raw
+   `samplingMargin`); no request means no record.
 2. The first point whose actor or archetype scope matches and whose trigger holds is used.
    `score-margin` needs the request's top-two `margin` within the point's `maxMargin`;
    `declared-ambiguity` takes any request.

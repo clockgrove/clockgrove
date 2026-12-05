@@ -46,7 +46,6 @@ export {
   WORLD_PACK_ENGINE_VERSION,
   WORLD_PACK_SCHEMA_VERSION,
 } from "./manifest/types.js";
-export { upcastWorldPackManifest } from "./manifest/upcast.js";
 export type { MigrationPlanResult } from "./migrations.js";
 export { planWorldPackMigration } from "./migrations.js";
 export { lintWorldPack } from "./validation/lint.js";

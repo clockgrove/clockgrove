@@ -75,9 +75,8 @@ A frozen `heldGroup` is present exactly when `holdEnd` is `true` and `complete` 
 ## Firing semantics
 
 - **`event`**: one firing per transition event whose `type` equals `eventType` and `schemaVersion`
-  equals `eventVersion`, both read through the replay upcast (`upcastEventRecord`, domain). So
-  `routine.selected@1` and `@2` triggers match `@1` and `@2` events alike. Firings follow event
-  order. `at` and `firedAt` are the event's own `simulationTime`. The payload is available to
+  equals `eventVersion`, read as journaled. Each world event type has one version, so a trigger
+  on any other version never fires. Firings follow event order. `at` and `firedAt` are the event's own `simulationTime`. The payload is available to
   `field` nodes; a missing own property of the declared type gives `binding-failed`.
 - **`schedule`**: one firing per `offsetMs + k * everyMs` in `(from, to]` (an occurrence at `to`
   fires, one at `from` does not). `at` is the occurrence time; `occurrence` is `k`.

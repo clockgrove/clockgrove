@@ -20,9 +20,8 @@ returned, and its `check` field names it.
 ## World events
 
 - World reducers are registered in `src/reducers/world.ts` and equal `reduceWorldEvent`.
-- Each world event type is registered at its current version only: `routine.selected@2`, every
-  other type `@1`. `upcastWorldEvent` (domain) reads a `routine.selected@1` event as `@2` (see
-  [utility decisions](utility-decisions.md)).
+- Each world event type is registered at its one version: `routine.selected@2`, every other type
+  `@1`. Nothing reads another version (see [utility decisions](utility-decisions.md)).
 - `WORLD_EVENT_DECLARATIONS` in `@clockgrove/domain` declares each type's roles: `actor`, `target`
   (each a payload path or the attribution's effective actor) and `integration` (bookkeeping a run
   journals once per step, with the quantities that make it material when non-zero).

@@ -85,7 +85,7 @@ BEGIN
       authority_decision_id
     )
     SELECT tenant, world, timeline, 'actor-' || suffix, sequence, 'cognitive-' || suffix || '-' || sequence,
-           'PerceptionRecorded', CASE WHEN to_regclass('clockgrove.perception_cursors') IS NULL THEN 1 ELSE 2 END,
+           'PerceptionRecorded', 2,
            sequence, 'private_cognition',
            jsonb_build_object('perceptionId', 'perception-' || suffix || '-' || sequence,
              'sourceEventId', 'event-' || suffix || '-public', 'sourceEventType', 'PublicFixture',

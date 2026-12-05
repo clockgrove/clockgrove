@@ -1,5 +1,5 @@
 import type { EventEnvelope, TenantId, TimelineId } from "@clockgrove/contracts";
-import { decodeActorTargetBinding, upcastEventBytes } from "@clockgrove/contracts";
+import { decodeActorTargetBinding, decodeEventBytes } from "@clockgrove/contracts";
 
 export interface JournalReplayScope {
   readonly tenantId: TenantId;
@@ -28,7 +28,7 @@ export async function replayJournal<TState>(
   let eventCount = 0;
   let lastJournalPosition: bigint | undefined;
   for await (const bytes of reader.readEventBytes(scope)) {
-    const event = upcastEventBytes(bytes, actorDecodeOptions(bytes));
+    const event = decodeEventBytes(bytes, actorDecodeOptions(bytes));
     if (event.tenantId !== scope.tenantId || event.timelineId !== scope.timelineId) {
       throw new Error("journal reader returned an event outside the requested replay scope");
     }

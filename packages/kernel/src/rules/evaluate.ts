@@ -1,5 +1,4 @@
 import {
-  currentWorldEventVersion,
   DomainValidationError,
   parseSpatialRegion,
   type RuleCommandCatalogEntry,
@@ -8,7 +7,6 @@ import {
   RuleValidationError,
   regionContains,
   type SpatialRegion,
-  upcastEventRecord,
   validateRuleDefinition,
   type WorldState,
 } from "@clockgrove/domain";
@@ -631,13 +629,6 @@ function evaluateRule(
   intentsOut.push(...emitted);
 }
 
-function triggerVersion(trigger: {
-  readonly eventType: string;
-  readonly eventVersion: number;
-}): number {
-  return currentWorldEventVersion(trigger.eventType, trigger.eventVersion) ?? trigger.eventVersion;
-}
-
 function scheduleOccurrence(everyMs: bigint, offsetMs: bigint, after: bigint): bigint {
   const k = after < offsetMs ? 0n : (after - offsetMs) / everyMs + 1n;
   return offsetMs + k * everyMs;
@@ -655,8 +646,7 @@ function run(input: unknown): EvaluateRulesResult {
   const hold = p.holdEnd;
   const held = p.heldGroup;
   const eventsByTime = new Map<bigint, RuleTransitionEvent[]>();
-  // Events are read at their current version, as replay reads them; the transition keeps the originals.
-  for (const event of [...(held?.events ?? []), ...p.transition.events].map(upcastEventRecord)) {
+  for (const event of [...(held?.events ?? []), ...p.transition.events]) {
     const list = eventsByTime.get(event.simulationTime);
     if (list === undefined) eventsByTime.set(event.simulationTime, [event]);
     else list.push(event);
@@ -680,22 +670,17 @@ function run(input: unknown): EvaluateRulesResult {
     switch (trigger.kind) {
       case "event":
         if (hold && at === to) return [];
-        return (
-          (eventsByTime.get(at) ?? [])
-            // A trigger on a historic version names the current version it upcasts to.
-            .filter(
-              (e) => e.type === trigger.eventType && e.schemaVersion === triggerVersion(trigger),
-            )
-            .map((e, index) => ({
-              at,
-              triggerKey:
-                typeof e["eventId"] === "string"
-                  ? e["eventId"]
-                  : `${e.type}@${e.schemaVersion}/${at}/${index}`,
-              variables: new Map<string, RuleValue>([["at", at]]),
-              payload: e.payload,
-            }))
-        );
+        return (eventsByTime.get(at) ?? [])
+          .filter((e) => e.type === trigger.eventType && e.schemaVersion === trigger.eventVersion)
+          .map((e, index) => ({
+            at,
+            triggerKey:
+              typeof e["eventId"] === "string"
+                ? e["eventId"]
+                : `${e.type}@${e.schemaVersion}/${at}/${index}`,
+            variables: new Map<string, RuleValue>([["at", at]]),
+            payload: e.payload,
+          }));
       case "schedule": {
         const { everyMs, offsetMs } = trigger;
         if (hold && at === to) return [];

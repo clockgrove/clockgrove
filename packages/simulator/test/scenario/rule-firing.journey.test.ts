@@ -1,4 +1,3 @@
-import { copyFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   canonicalBytes,
@@ -8,11 +7,10 @@ import {
   type WorldKernelInput,
 } from "@clockgrove/kernel";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { createSimulatorPackPorts, runScenario } from "../../src/index.js";
 import { evaluateEquivalence } from "../../src/scenario/compare.js";
 import { SCENARIO_RULE_TREE_BUDGET } from "../../src/scenario/engine.js";
-import { invoke, REPO_ROOT, temporaryDirectory } from "../cli/helpers.js";
 import { loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
 import { ports, runOk } from "./harness.js";
 
@@ -25,7 +23,6 @@ type Rec = Record<string, any>;
 let bundle: Rec;
 let again: Rec;
 let input: { artifact: unknown; source: unknown; scenario: unknown };
-let scratch: Awaited<ReturnType<typeof temporaryDirectory>>;
 
 beforeAll(async () => {
   const pack = await loadPack(join(WORLDS_ROOT, "fixture"));
@@ -40,10 +37,7 @@ beforeAll(async () => {
   };
   bundle = (await runOk(input)).bundle as Rec;
   again = (await runOk(input)).bundle as Rec;
-  scratch = await temporaryDirectory();
 }, 120_000);
-
-afterAll(() => scratch?.dispose());
 
 const main = () => bundle.runs.find((run: Rec) => run.name === "main");
 
@@ -247,27 +241,6 @@ describe("rule firings in the scenario engine", () => {
       ["live-vs-fast-forward", true],
     ]);
   }, 120_000);
-
-  it("replays a journal recorded before rules ran with execution off, to its recorded hashes", async () => {
-    const journal = join(scratch.path, "pre-rule-execution-state.json");
-    await copyFile(
-      join(REPO_ROOT, "packages/simulator/test/fixtures/pre-rule-execution-state.json"),
-      journal,
-    );
-    const verified = await invoke(["simulate", "verify", "--bundle", journal]);
-    expect(verified.run.exitCode).toBe(0);
-    expect(verified.envelope.result).toEqual({
-      bundleHash: "ed6f6e27d5ae479c2764831a810dcaf29f7b49843cb5eaae63642a85979fea4b",
-      finalStateHash: "644a07de66e8ee1644d26862382950b05d145591cdd856be43391c52db066620",
-      steps: 2,
-    });
-    const extended = await invoke(["simulate", "advance", "--state", journal, "--to", "400000"]);
-    expect(extended.run.exitCode).toBe(0);
-    expect(extended.envelope.result).toMatchObject({
-      ruleDisposition: "recorded-not-executed",
-      ruleFirings: [],
-    });
-  });
 });
 
 describe("a firing's depth across advance cuts", () => {

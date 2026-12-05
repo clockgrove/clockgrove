@@ -159,7 +159,7 @@ Authorized export contains documented JSON/JSONL event/replay bundles, snapshots
 Amended (2026-10-27): exported event/replay bundles also carry what Wave 2 deferred from its unsigned bundle v1 (Wave 2 §11.2):
 
 - **a signed manifest.** The manifest names the key that signed it, records that key's provenance (the deployment and release that issued it and its validity period) and records the bundle's export time, all under the signature. The private key is a managed secret, rotated by the §9.1 procedures and never written to a bundle or backup. RW-0902 publishes the signing public keys, each with its validity period, with every release. An offline verifier checks the signature over the manifest bytes against the named published key, with no database and no production credentials, before it checks the section hashes and replays. A signature is expired when the recorded export time falls outside the named key's validity period, so a bundle exported before a later rotation still verifies. A missing, unknown, expired or mismatched signature refuses the bundle.
-- **the upcaster identifiers needed to replay the included event versions.** For each historic event type and version in the bundle, the manifest names the upcaster that reads it as its current version (Wave 2 §9.3). A verifier that lacks a named upcaster refuses the bundle instead of replaying it differently.
+- **the event versions it holds.** Each event type has one version, its current one (issue 708); a verifier refuses a bundle holding any other version instead of replaying it differently.
 
 Both change the bundle bytes, so they ship as a new bundle version; Wave 2's v1 and its golden are unchanged.
 
@@ -412,7 +412,7 @@ Implement data inventory, retention policies, export Workflow/formats/checksums,
 
 Exit: an authorized case can prove what was exported/deleted/retained and why.
 
-Amended (2026-10-27): RW-0902 also implements the §6.2 bundle manifest signing, with the signing key's provenance and the recorded export time; publishes the signing public keys and their validity periods with each release; and implements the offline verifier's signature check and the upcaster identifiers for the included event versions. Its exit adds: an exported bundle's signature verifies offline against the published key whose validity period contains the bundle's recorded export time, including after that key has rotated, and a bundle whose signature or named upcaster the verifier cannot check is refused.
+Amended (2026-10-27): RW-0902 also implements the §6.2 bundle manifest signing, with the signing key's provenance and the recorded export time; publishes the signing public keys and their validity periods with each release; and implements the offline verifier's signature check and its event-version check. Its exit adds: an exported bundle's signature verifies offline against the published key whose validity period contains the bundle's recorded export time, including after that key has rotated, and a bundle whose signature or event versions the verifier cannot check is refused.
 
 ### RW-0903 — Abuse, cost controls, and resource metering
 
@@ -518,7 +518,6 @@ Any zero-tolerance invariant failure blocks release regardless of demo quality.
 
 Amended (2026-11-07): the owner moves these Wave 1–3 hardening gaps here. Release also requires each, built and proven as its source amendment states:
 
-- Wave 1 §13: a historic component fixture at an earlier version upcasts through the registered chain to the current version deterministically, which tests the registry's upcast walk.
 - Wave 1 §13: current READMEs for `packages/contracts`, `packages/testkit`, `packages/application` and `packages/persistence`.
 - Wave 2 §5.2 and §19: provisioning seeds the initial membership, persona and inventory, preserves them for replay and offline verification, and a retry in any crash window never duplicates them.
 - Wave 2 RW-0202: the Raccoon World pack is interrupted and resumed at every seed/projection boundary and reconstructs with identical Wave 1 hashes. This runs in the reference world's repository against the release candidate's Clockgrove commit.
@@ -566,7 +565,7 @@ Wave 9 does not implement:
 - [ ] Raccoon World passes its own CI against the release commit from clockgrove/raccoon-world, and the platform release contains no reference-world content.
 - [ ] No unresolved zero-tolerance or release-blocking finding exists.
 
-Amended (2026-10-27): the checklist adds "Exported event/replay bundles carry a signed manifest and the upcaster identifiers for their event versions, and verify offline (§6.2, RW-0902)."
+Amended (2026-10-27): the checklist adds "Exported event/replay bundles carry a signed manifest naming their event versions, and verify offline (§6.2, RW-0902)."
 
 Amended (2026-11-07): the checklist adds "The Wave 1–3 hardening items moved here (§18) pass."
 

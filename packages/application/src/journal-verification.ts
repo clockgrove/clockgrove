@@ -21,6 +21,8 @@ export type JournalDraftRefusalReason =
   | "payload-not-json-stable"
   /** A cognitive event whose class is not `private_cognition`. */
   | "cognitive-privacy-class"
+  /** A cognitive event at a schema version other than the one its type is registered at. */
+  | "cognitive-schema-version"
   /** A cognitive event without its subject ID or complete provenance owned by its actor. */
   | "cognitive-provenance-missing"
   /** A valid cognitive event offered to the shared journal: it appends only to a cognitive stream. */
@@ -103,8 +105,9 @@ export function verifyJournalRequest(
 
 /**
  * The check of a batch of cognitive events before any is appended, with no side effects: each must
- * be a registered cognitive type and version, `private_cognition`, carry its subject ID and complete
- * provenance owned by its actor, and match its payload hash. It throws for the first refused draft.
+ * be a registered cognitive type at its one schema version, `private_cognition`, carry its subject
+ * ID and complete provenance owned by its actor, and match its payload hash. It throws for the first
+ * refused draft.
  */
 export function verifyCognitiveEvents(
   drafts: readonly CognitiveEventDraft[],

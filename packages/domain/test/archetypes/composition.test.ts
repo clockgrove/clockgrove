@@ -32,7 +32,6 @@ function counterRegistration(version = 1): ComponentRegistration<Counter> {
         ? [{ code: "INVALID_STATE", path: "time", message: "must not be in the future" }]
         : [],
     redact: (value, access) => (access.allowedCategories.includes("public_scene") ? value : null),
-    upcasters: [],
   };
 }
 function snapshot(count: number, version = 1): ComponentSnapshot<Counter> {
@@ -90,6 +89,21 @@ function fixture(traits: readonly TraitDefinition[] = []) {
 
 // The goldens compose every committed object; this keeps the hostile-input, conflict, cycle and ordering properties no pack reaches.
 describe("object composition", () => {
+  it("refuses a component type registered again at another version", () => {
+    expect(() =>
+      createComponentRegistry([
+        counterRegistration(1),
+        counterRegistration(2) as ComponentRegistration<unknown>,
+      ]),
+    ).toThrow(
+      expect.objectContaining({
+        code: "DUPLICATE_REGISTRATION",
+        path: "registration.type",
+        message: "component type is already registered at another version",
+      }),
+    );
+  });
+
   it("maps noncanonical override data to INVALID_OVERRIDE without accessing or freezing it", () => {
     const f = fixture();
     let invoked = false;

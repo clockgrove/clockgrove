@@ -96,24 +96,29 @@ const behavior = (): Json => ({
       thirstReliefPerUnit: 1000,
     },
     lifecycle: {
-      schemaVersion: 1,
-      stages: [
-        { name: "young", startsAtAgeMs: 0n },
-        { name: "adult", startsAtAgeMs: 10000n },
+      schemaVersion: 2,
+      kinds: [
+        {
+          archetypes: ["sec.keeper@1"],
+          stages: [
+            { name: "young", startsAtAgeMs: 0n },
+            { name: "adult", startsAtAgeMs: 10000n },
+          ],
+          lifespanMs: 10000000n,
+          deathHealth: 0,
+          reproduction: {
+            fertileStages: ["adult"],
+            conceptionIntervalMs: 600000n,
+            conceptionChance: 1000,
+            coParent: "none",
+            gestationMs: 300000n,
+            gestationMilestones: [{ name: "showing", atMs: 150000n }],
+            cooldownMs: 600000n,
+            maxPopulation: 8,
+          },
+          successorRule: null,
+        },
       ],
-      lifespanMs: 10000000n,
-      deathHealth: 0,
-      reproduction: {
-        fertileStages: ["adult"],
-        conceptionIntervalMs: 600000n,
-        conceptionChance: 1000,
-        coParent: "none",
-        gestationMs: 300000n,
-        gestationMilestones: [{ name: "showing", atMs: 150000n }],
-        cooldownMs: 600000n,
-        maxPopulation: 8,
-      },
-      successorRule: null,
     },
   },
 });

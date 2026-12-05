@@ -1517,7 +1517,8 @@ export interface RefusalCase {
   readonly input: unknown;
 }
 
-const MARGIN = { kind: "score-margin", maxMargin: 0n };
+const MARGIN = { kind: "score-margin", maxMarginBp: 0 };
+const RAW_MARGIN = { kind: "score-margin", maxMargin: 0n };
 const UNPERCEIVED = { kind: "unperceived-target" };
 const ambiguity = (schemaVersion: number, conditions: unknown[]) => ({ schemaVersion, conditions });
 
@@ -1574,26 +1575,27 @@ export function decisionsRefusalInputs(base: WorldKernelInput): RefusalCase[] {
     policy("thirst-relief-out-of-range", set("thirstReliefPerUnit", 10001)),
     policy("ambiguity-null", set("ambiguity", null)),
     policy("ambiguity-unknown-version", set("ambiguity", ambiguity(3, [MARGIN]))),
-    policy("ambiguity-no-conditions", set("ambiguity", ambiguity(1, []))),
-    policy("ambiguity-unknown-condition", set("ambiguity", ambiguity(1, [{ kind: "novel" }]))),
-    policy("ambiguity-out-of-order", set("ambiguity", ambiguity(1, [UNPERCEIVED, MARGIN]))),
-    policy("ambiguity-duplicate", set("ambiguity", ambiguity(1, [MARGIN, MARGIN]))),
+    policy("ambiguity-version-1", set("ambiguity", ambiguity(1, [RAW_MARGIN]))),
+    policy("ambiguity-no-conditions", set("ambiguity", ambiguity(2, []))),
+    policy("ambiguity-unknown-condition", set("ambiguity", ambiguity(2, [{ kind: "novel" }]))),
+    policy("ambiguity-out-of-order", set("ambiguity", ambiguity(2, [UNPERCEIVED, MARGIN]))),
+    policy("ambiguity-duplicate", set("ambiguity", ambiguity(2, [MARGIN, MARGIN]))),
     policy(
       "ambiguity-margin-negative",
-      set("ambiguity", ambiguity(1, [{ kind: "score-margin", maxMargin: -1n }])),
+      set("ambiguity", ambiguity(2, [{ kind: "score-margin", maxMarginBp: -1 }])),
     ),
     policy(
       "ambiguity-margin-wrong-type",
-      set("ambiguity", ambiguity(1, [{ kind: "score-margin", maxMargin: 5 }])),
+      set("ambiguity", ambiguity(2, [{ kind: "score-margin", maxMarginBp: 5n }])),
     ),
     policy(
       "ambiguity-margin-bp-out-of-range",
       set("ambiguity", ambiguity(2, [{ kind: "score-margin", maxMarginBp: 10001 }])),
     ),
-    policy("ambiguity-v2-raw-margin", set("ambiguity", ambiguity(2, [MARGIN]))),
+    policy("ambiguity-v2-raw-margin", set("ambiguity", ambiguity(2, [RAW_MARGIN]))),
     policy(
       "ambiguity-condition-extra-field",
-      set("ambiguity", ambiguity(1, [{ ...UNPERCEIVED, maxMargin: 0n }])),
+      set("ambiguity", ambiguity(2, [{ ...UNPERCEIVED, maxMarginBp: 0 }])),
     ),
     { name: "state-null", input: withScripted(base, null) },
     { name: "state-wrong-type", input: withScripted(base, "record") },

@@ -2,8 +2,7 @@
 
 `src/components/catalog/index.ts` exports `createInitialComponentCatalog()` and the production state
 schemas and types. The factory returns an immutable tuple of eleven descriptors, in table order.
-Each descriptor has `type`, `version`, `schema`, `canonicalCodec`, `validateState`, `redact` and
-`upcasters`, and imports no registry or resolver. Registry and composition are in
+Each descriptor has `type`, `version`, `schema`, `canonicalCodec`, `validateState` and `redact`, and imports no registry or resolver. Registry and composition are in
 [components](components.md) and [component composition](component-composition.md).
 
 | Type | Version | State |
@@ -84,7 +83,8 @@ Failures are `{code, path, message}` issues:
 
 Codec and schema parse failures throw. Every descriptor declares `privacyClass: public_scene`.
 `redact` returns a frozen copy when the access policy's `allowedCategories` includes `public_scene`,
-otherwise `null`; there is no field-level redaction. `upcasters` are empty and frozen.
+otherwise `null`; there is no field-level redaction. Each component has exactly one version, with no conversion from
+another.
 
 ## Containment and lifecycle
 

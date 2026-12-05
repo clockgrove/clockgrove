@@ -78,7 +78,7 @@ export const DEFERRED = {
   },
   priorRelease: {
     scope:
-      "RW-0209's prior-release fixture matrices: prior databases migrated to head and replayed, with their stored historic event versions upcast",
+      "RW-0209's prior-release fixture matrices: prior databases migrated to head and replayed",
     owner:
       "retired by issue 584: the schema is one db/schema baseline with no migration history, so no prior release migrates forward",
     issues: [584],

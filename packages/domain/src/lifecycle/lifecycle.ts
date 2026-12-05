@@ -61,25 +61,20 @@ export interface LifecycleKind {
   readonly seasonal?: LifecycleSeasonalHook;
 }
 
-/** The original single-kind form: its one lifecycle applies to every needs actor. */
-export interface LifecyclePolicyV1 extends LifecycleKind {
-  readonly schemaVersion: 1;
-}
-
 /** A lifecycle shared by the listed pinned archetypes (`id@version`), each in at most one kind. */
 export interface LifecycleKindPolicy extends LifecycleKind {
   readonly archetypes: readonly string[];
 }
 
-/** Per-kind form: an actor whose archetype is in no kind has no lifecycle. */
-export interface LifecyclePolicyV2 {
+/**
+ * Versioned, optional world-behavior policy record; it requires a `wellbeing` record. An actor
+ * whose archetype is in no kind has no lifecycle.
+ */
+export interface LifecyclePolicy {
   readonly schemaVersion: 2;
   /** 1..16 kinds. */
   readonly kinds: readonly LifecycleKindPolicy[];
 }
-
-/** Versioned, optional world-behavior policy record; it requires a `wellbeing` record. */
-export type LifecyclePolicy = LifecyclePolicyV1 | LifecyclePolicyV2;
 
 export interface LifecycleGestation {
   readonly conceivedAt: SimTimeMs;
@@ -168,7 +163,7 @@ export type LifecycleEventData =
       payload: Readonly<{ objectId: ObjectId; successorId: ObjectId; rule: string }>;
     }>;
 
-export const LIFECYCLE_POLICY_VERSION = 1;
+export const LIFECYCLE_POLICY_VERSION = 2;
 export const LIFECYCLE_MAX_STAGES = 16;
 export const LIFECYCLE_MAX_KINDS = 16;
 export const LIFECYCLE_MAX_ENTRIES = 128;
@@ -270,17 +265,13 @@ export function validateLifecyclePolicy(
   wellbeing: WellbeingPolicy | undefined,
   path = "policy.lifecycle",
 ): asserts value is LifecyclePolicy {
-  const declared =
-    value !== null && typeof value === "object"
-      ? (value as { schemaVersion?: unknown }).schemaVersion
-      : undefined;
-  if (declared !== 2) {
-    const root = exactObject(value, ["schemaVersion", ...KIND_KEYS], path, ["seasonal"]);
-    if (root.schemaVersion !== LIFECYCLE_POLICY_VERSION)
-      fail(`${path}.schemaVersion`, "unsupported lifecycle schema version");
-    validateKind(root, wellbeing, path);
-    return;
-  }
+  // The version is checked first, so a record of another version is refused for it, not its fields.
+  if (
+    value !== null &&
+    typeof value === "object" &&
+    (value as { schemaVersion?: unknown }).schemaVersion !== LIFECYCLE_POLICY_VERSION
+  )
+    fail(`${path}.schemaVersion`, "unsupported lifecycle schema version");
   const root = exactObject(value, ["schemaVersion", "kinds"], path);
   if (wellbeing === undefined) fail(path, "lifecycle requires a wellbeing record");
   const kinds = array(root.kinds, `${path}.kinds`, 1, LIFECYCLE_MAX_KINDS);
@@ -339,7 +330,6 @@ export function lifecycleForKind(
   policy: LifecyclePolicy,
   archetypeId: string,
 ): LifecycleKind | undefined {
-  if (policy.schemaVersion === 1) return policy;
   return policy.kinds.find((kind) => kind.archetypes.includes(archetypeId));
 }
 

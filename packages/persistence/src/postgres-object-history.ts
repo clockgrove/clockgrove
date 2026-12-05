@@ -6,7 +6,7 @@ import {
   type RuntimeAuthorizationContext,
   type StoredEvent,
 } from "@clockgrove/application";
-import { upcastEventBytes } from "@clockgrove/contracts";
+import { decodeEventBytes } from "@clockgrove/contracts";
 import { PostgreSqlJournalRangeSource } from "./postgres-journal-range.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
@@ -106,7 +106,7 @@ export class PostgreSqlObjectHistoryReader {
 
   private sequenceOf(bytes: Uint8Array): bigint {
     // Decode only to locate the visible singleton; verify() then checks it before any use.
-    return upcastEventBytes(bytes, actorDecodeOptions(bytes)).partitionSequence;
+    return decodeEventBytes(bytes, actorDecodeOptions(bytes)).partitionSequence;
   }
 
   private verify(

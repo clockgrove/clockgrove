@@ -1,13 +1,4 @@
-import { readFileSync } from "node:fs";
-import {
-  createWorldState,
-  decodeWorldScenario,
-  deriveEnvironmentState,
-  type HistoricWorldEvent,
-  reduceWorldEvent,
-  replayWorldEvents,
-  upcastWorldEvent,
-} from "@clockgrove/domain";
+import { createWorldState, decodeWorldScenario, deriveEnvironmentState } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import { canonicalSerialize } from "../src/canonical.js";
 import type { WorldSemanticEvent } from "../src/world.js";
@@ -193,37 +184,5 @@ describe("event volume follows semantic changes", () => {
     expect(incidentalCount(stepped.events)).toBeLessThanOrEqual(
       (times.size + stepped.calls.length) * (2 * ACTORS + PLANTS + 1),
     );
-  }, 300000);
-});
-
-describe("historic event replay", () => {
-  it("replays a historic routine.selected@1 stream to the state the current contract reaches", async () => {
-    const fixture = JSON.parse(
-      readFileSync(
-        new URL("./event-fixtures/routine-selected-v1-stream.json", import.meta.url),
-        "utf8",
-      ),
-      (_key, value) =>
-        value !== null && typeof value === "object" && Object.keys(value).join() === "$bigint"
-          ? BigInt(value.$bigint)
-          : value,
-    ) as { finalStateHash: string; events: HistoricWorldEvent[] };
-    const historic = fixture.events;
-    const world = await fixtureWorld(FIRST);
-    const current = runChain(world, "historic", 20000n, MAX_INPUTS, MAX_EVENTS);
-    const v1 = historic.filter((event) => event.type === "routine.selected");
-    expect(v1.length).toBeGreaterThan(0);
-    expect(v1.every((event) => event.schemaVersion === 1)).toBe(true);
-    // The historic stream replays, through the upcast, to exactly the state it once reduced to,
-    // which is the current run's state with revision set aside.
-    const replayed = replayWorldEvents(world.state, historic);
-    expect(await stateHash(replayed)).toBe(fixture.finalStateHash);
-    expect(canonicalSerialize({ ...replayed, revision: 0n })).toBe(
-      canonicalSerialize({ ...current.world.state, revision: 0n }),
-    );
-    // A historic event reaches the reducer only through the explicit upcast.
-    const first = v1[0]!;
-    expect(() => reduceWorldEvent(world.state, first as never)).toThrow(/schema version/);
-    expect(upcastWorldEvent(first)).toEqual({ ...first, schemaVersion: 2 });
   }, 300000);
 });

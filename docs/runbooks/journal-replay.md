@@ -127,13 +127,13 @@ Crash contract:
 
 ## Range reads
 
-`JournalRangeReader` serves `readStream({tenantId, timelineId, streamId}, range?)` and `readPartition({tenantId, timelineId, partitionId}, range?)`. `range` is an inclusive `{from?, to?}`, defaulting to 1 through the head. Events are upcast and checked against the registry and `computePayloadHash`. A read returns the whole range or throws `JournalReadIntegrityError` with `reason`:
+`JournalRangeReader` serves `readStream({tenantId, timelineId, streamId}, range?)` and `readPartition({tenantId, timelineId, partitionId}, range?)`. `range` is an inclusive `{from?, to?}`, defaulting to 1 through the head. Events are decoded and checked against the registry and `computePayloadHash`. A read returns the whole range or throws `JournalReadIntegrityError` with `reason`:
 
 | `reason` | Cause |
 | --- | --- |
 | `sequence-gap` | A sequence number is missing, duplicated or out of order, including a missing tail |
 | `payload-hash-mismatch` | A stored payload does not match its `payloadHash` |
-| `unknown-event-type`, `unknown-event-version` | The upcast event is not in the registry |
+| `unknown-event-type`, `unknown-event-version` | The event is not in the registry |
 | `malformed-event` | The bytes do not decode, or the event is outside the scope |
 
 `PostgreSqlJournalRangeSource` reads under RLS, so events hidden by the privacy ceiling make the range fail with `sequence-gap`.
@@ -164,7 +164,7 @@ The format is v1 (`packages/application/src/snapshots.ts`), pinned by the golden
 
 ## Replay and acceleration metadata
 
-Replay reads `event_bytes` in journal-position order through `upcastEventBytes`. Version 1's `policyVersion` becomes version 2's `policyVersions.default`.
+Replay reads `event_bytes` in journal-position order through `decodeEventBytes`, which admits only envelope version 2.
 
 A partition replays from its stored birth (`packages/application/src/partition-replay.ts`):
 

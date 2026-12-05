@@ -9,9 +9,9 @@ import {
 } from "@clockgrove/application";
 import {
   createEventTypeRegistry,
+  decodeEventBytes,
   decodeOpaqueId,
   decodePrivacyCeiling,
-  upcastEventBytes,
 } from "@clockgrove/contracts";
 import { PostgreSqlJournal, PostgreSqlJournalRangeSource } from "@clockgrove/persistence";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -81,7 +81,6 @@ async function insertGolden(
   commandId: string,
 ): Promise<void> {
   const golden = JSON.parse(text);
-  const policyVersions = golden.policyVersions ?? { default: golden.policyVersion };
   await psql(
     fixture.tools,
     fixture.environment,
@@ -100,7 +99,7 @@ async function insertGolden(
        'space-weather', 'stream-weather', ${golden.streamSequence}, ${golden.partitionSequence},
        ${literal(golden.type)}, ${golden.schemaVersion}, ${golden.simulationTime}, ${literal(commandId)},
        ${literal(golden.correlationId)}, ${literal(golden.privacyClass)}, ${literal(golden.payloadHash)},
-       ${literal(JSON.stringify(golden.attribution))}::jsonb, ${literal(JSON.stringify(policyVersions))}::jsonb,
+       ${literal(JSON.stringify(golden.attribution))}::jsonb, ${literal(JSON.stringify(golden.policyVersions))}::jsonb,
        ${literal(JSON.stringify(golden.payload))}::jsonb, convert_to(${literal(text)}, 'UTF8')
      );`,
   );
@@ -162,28 +161,23 @@ afterAll(async () => {
 });
 
 describe("journal range reads over real PostgreSQL", () => {
-  it("returns hash-correct v1 and v2 goldens byte-identically and upcast, and fails closed elsewhere", async () => {
-    const goldens = await Promise.all(
-      ["event-v1.json", "event-v2.json"].map((name) =>
-        readFile(new URL(name, GOLDEN_DIRECTORY), "utf8"),
-      ),
-    );
-    await insertGolden(fixture, goldens[0]!, "command-weather-1");
-    await insertGolden(fixture, goldens[1]!, "command-weather-2");
+  it("returns the hash-correct golden byte-identically and decoded, and fails closed elsewhere", async () => {
+    const golden = await readFile(new URL("event-v2.json", GOLDEN_DIRECTORY), "utf8");
+    await insertGolden(fixture, golden, "command-weather-2");
     const asOwner = authorization("tenant-a", "principal-a", ["public_scene"]);
     const source = new PostgreSqlJournalRangeSource(client, asOwner);
     const reader = new JournalRangeReader(source, WEATHER_REGISTRY);
-    const expected = goldens.map((text) => upcastEventBytes(text));
+    const expected = [decodeEventBytes(golden)];
 
-    const streamRange = { from: 7n, to: 8n };
-    const partitionRange = { from: 11n, to: 12n };
+    const streamRange = { from: 8n, to: 8n };
+    const partitionRange = { from: 12n, to: 12n };
     expect(await reader.readStream(GOLDEN_STREAM, streamRange)).toEqual(expected);
     expect(await reader.readPartition(GOLDEN_PARTITION, partitionRange)).toEqual(expected);
-    expect(await reader.readStream(GOLDEN_STREAM, { from: 8n })).toEqual([expected[1]]);
+    expect(await reader.readStream(GOLDEN_STREAM, { from: 8n })).toEqual(expected);
 
     const rows = await source.readStreamRows(GOLDEN_STREAM, streamRange);
     expect(rows.head).toBe(8n);
-    expect(rows.eventBytes.map((bytes) => Buffer.from(bytes).toString("utf8"))).toEqual(goldens);
+    expect(rows.eventBytes.map((bytes) => Buffer.from(bytes).toString("utf8"))).toEqual([golden]);
 
     // The whole stream starts at sequence 1, which these rows do not contain.
     expect(await refusalOf(reader.readStream(GOLDEN_STREAM))).toMatchObject({

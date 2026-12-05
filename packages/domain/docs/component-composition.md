@@ -10,10 +10,11 @@ Pure domain code: no I/O, no ambient clock, no mutation of a physical world. Ent
 - `ComponentSnapshot<T>` is readonly `{ type, version, state }`. `ComponentMap` is a record keyed by
   component type; each key equals its snapshot's type.
 - Versions are positive safe integers. Type names and definition IDs are nonempty, with no outer
-  whitespace. Every lookup names type and version; there is no "latest".
+  whitespace. A registry admits one version of each component type. Every lookup names type and
+  version; any other version is unknown, and there is no "latest".
 - `ComponentRegistration<T>` is `type`, `version`, `schema: ZodType<T>`,
   `canonicalCodec: CanonicalCodec<T>`, `validateState(value, context): DomainIssue[]`,
-  `redact(value, access): unknown` and `upcasters`. Callbacks must be pure.
+  and `redact(value, access): unknown`. Callbacks must be pure.
 - Schemas validate without coercion, defaults, stripping or transforms.
   `createCanonicalCodec(type, version, schema)` builds a strict, lossless codec.
 
@@ -28,7 +29,6 @@ registry.register({
   validateState: () => [],
   redact: (value, access) =>
     access.allowedCategories.includes("public_scene") ? value : null,
-  upcasters: [],
 });
 ```
 
@@ -37,18 +37,15 @@ expected archetype pin and every transitive expected trait pin. Simulation time 
 signed 64-bit bigint of milliseconds; timeline revision is a nonnegative bigint. `AccessPolicy` is
 `PrivacyCeiling`.
 
-The registry's methods are `register`, `lookup`, `validate`, `encode`, `decode`, `upcast` and
+The registry's methods are `register`, `lookup`, `validate`, `encode`, `decode` and
 `redact`. Callbacks receive owned immutable copies. Encoding checks an exact round trip; decoding
 refuses any other representation. Errors are `CompositionError` (a `DomainValidationError`) with
 `code`, `path` and `message`. Schema failures use `INVALID_STATE`; invariant failures keep the
 `DomainIssue.code` with the component-state path prefixed. Of several issues, the first by UTF-16
 path, code and message is reported.
 
-Upcasters are `{ fromVersion, toVersion, upcast(value) }` on the destination registration, with
-`toVersion` equal to its version and `fromVersion < toVersion`. Duplicate edges refuse. `upcast`
-needs an explicit target, follows only declared increasing edges (lowest destination first) and
-validates every intermediate result. Downgrades and missing routes refuse with `UNSUPPORTED_UPCAST`.
-Composition never upcasts.
+`register` refuses a second registration of a type with `DUPLICATE_REGISTRATION`. No component state
+is converted from one version to another.
 
 ## Canonical representation and ownership
 
@@ -105,11 +102,11 @@ patches; duplicates refuse; one may add a registered component. Omitted timeline
 the composed value.
 
 Pins, overrides, capability bindings and component maps are normalized in UTF-16 order, then
-version. Expected trait pins are the transitive closure, once each. Registering newer versions never
+version. Expected trait pins are the transitive closure, once each. Registering newer archetype or trait versions never
 changes an older pinned result.
 
 Refusal codes: `DUPLICATE_REGISTRATION`, `UNKNOWN_COMPONENT_TYPE`, `UNKNOWN_COMPONENT_VERSION`,
-`INVALID_STATE`, `UNSUPPORTED_UPCAST`, `DUPLICATE_DEFINITION`, `MISSING_DEFINITION`,
+`INVALID_STATE`, `DUPLICATE_DEFINITION`, `MISSING_DEFINITION`,
 `DEFINITION_CYCLE`, `TRAIT_CONFLICT`, `INVALID_OVERRIDE` (also for invalid replacements, with the
 state path) and `IDENTITY_SCOPE_MISMATCH`. Paths name pinned traits and quoted component keys.
 

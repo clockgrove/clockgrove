@@ -17,6 +17,7 @@ import {
   canonicalSerialize,
   type PlanningRequest,
   planningRequestFor,
+  planningRequestId,
   sha256Hex,
   UTILITY_ACTOR_FEATURES,
   UTILITY_FEATURE_SCALES,
@@ -189,25 +190,25 @@ export interface DecisionShadowRecord {
   readonly llm: Readonly<{ status: "not-run" }>;
 }
 
-/** A raw top-two gap, or basis points of the best score (ambiguity declaration version 2). */
+/** A raw top-two gap, or basis points of the best score (as an ambiguity declaration states it). */
 export type CohortMargin = bigint | Readonly<{ maxMarginBp: number }>;
 
 export interface DecisionShadowDeclarations {
   /** Samples: the kernel raises a planning request only where one of its conditions holds. */
-  readonly ambiguity: AmbiguityDeclaration;
+  readonly ambiguity?: AmbiguityDeclaration;
   /**
-   * Also samples, tried when `ambiguity` raises no request. An operator's raw sampling margin is a
-   * version-1 declaration, which cannot carry a version-2 pack's novelty rule (no evidence at all),
-   * so that rule samples through this one.
+   * An operator's raw sampling bound, in place of `ambiguity`: a decision is sampled when its
+   * top-two score gap is at most it. No ambiguity declaration states a raw gap.
    */
+  readonly samplingMargin?: bigint;
+  /** Also samples, tried when the sampling above raises no request. */
   readonly novelty?: AmbiguityDeclaration;
   readonly decisionPoints: DecisionPointsDeclaration;
   /**
    * Classifies, apart from sampling: a record is within the margin when its top-two score gap is
    * at most this bound, else outside it. A bigint is a raw gap; `{maxMarginBp}` is basis points of
-   * the record's best score. Absent, the `ambiguity` score-margin bound is used (`maxMargin` or
-   * `maxMarginBp`, by its version); null (or no score-margin condition) leaves every record
-   * unclassified.
+   * the record's best score. Absent, `samplingMargin` is used when given, else the `ambiguity`
+   * score-margin `maxMarginBp`; null (or neither) leaves every record unclassified.
    */
   readonly cohortMargin?: CohortMargin | null;
 }
@@ -236,7 +237,35 @@ function inPointScope(
   );
 }
 
-function triggerHolds(point: DecisionPointDeclaration, request: PlanningRequest): boolean {
+/** A sampled request: the kernel's planning request, or one an operator's raw margin raised. */
+export type ShadowRequest = Omit<PlanningRequest, "condition" | "ambiguityVersion"> &
+  Readonly<{
+    condition: PlanningRequest["condition"] | Readonly<{ kind: "score-margin"; margin: bigint }>;
+  }>;
+
+/** The request a raw `bound` raises: the trace's top-two eligible score gap is at most it. */
+function rawMarginRequest(subject: ShadowSubject, bound: bigint): ShadowRequest | undefined {
+  const { trace, commandId } = subject;
+  const eligible = trace.candidates.filter((candidate) => candidate.excludedReason === undefined);
+  const [best = 0n, second = 0n] = eligible
+    .map((candidate) => candidate.score)
+    .sort((a, b) => (a > b ? -1 : a < b ? 1 : 0));
+  if (best - second > bound) return undefined;
+  return {
+    schemaVersion: 1,
+    requestId: planningRequestId(commandId),
+    status: "recorded",
+    objectId: trace.objectId,
+    simulationTime: trace.simulationTime,
+    commandId,
+    policyVersion: trace.policyVersion,
+    condition: { kind: "score-margin", margin: best - second },
+    candidates: eligible,
+    fallbackAction: trace.selectedAction,
+  };
+}
+
+function triggerHolds(point: DecisionPointDeclaration, request: ShadowRequest): boolean {
   return (
     point.trigger.kind === "declared-ambiguity" ||
     (request.condition.kind === "score-margin" &&
@@ -246,7 +275,7 @@ function triggerHolds(point: DecisionPointDeclaration, request: PlanningRequest)
 
 /** The first point whose trigger the request meets, or undefined. */
 export function matchingDecisionPoint(
-  request: PlanningRequest,
+  request: ShadowRequest,
   declaration: DecisionPointsDeclaration,
   archetype?: string,
 ): DecisionPointDeclaration | undefined {
@@ -279,7 +308,7 @@ export interface DecisionShadowSkip {
 }
 
 type Selection =
-  | Readonly<{ kind: "sampled"; request: PlanningRequest; point: DecisionPointDeclaration }>
+  | Readonly<{ kind: "sampled"; request: ShadowRequest; point: DecisionPointDeclaration }>
   | Readonly<{ kind: "skipped"; reason: DecisionShadowSkipReason }>;
 
 function selectSubject(
@@ -293,8 +322,13 @@ function selectSubject(
     2
   )
     return { kind: "skipped", reason: "single-candidate" };
+  const { ambiguity, samplingMargin } = declarations;
   const request =
-    planningRequestFor(subject.trace, declarations.ambiguity, subject.commandId) ??
+    (samplingMargin !== undefined
+      ? rawMarginRequest(subject, samplingMargin)
+      : ambiguity === undefined
+        ? undefined
+        : planningRequestFor(subject.trace, ambiguity, subject.commandId)) ??
     (declarations.novelty === undefined
       ? undefined
       : planningRequestFor(subject.trace, declarations.novelty, subject.commandId));
@@ -478,17 +512,17 @@ export async function runDecisionShadow(input: {
   if (decider === undefined) return [];
   const used = new Map<string, { calls: number; microusd: number }>();
   const records: DecisionShadowRecord[] = [];
-  const declared = declarations.ambiguity.conditions.find(
+  const declared = declarations.ambiguity?.conditions.find(
     (condition) => condition.kind === "score-margin",
   );
   const cohortMargin: CohortMargin | null =
     declarations.cohortMargin !== undefined
       ? declarations.cohortMargin
-      : declared === undefined
-        ? null
-        : "maxMarginBp" in declared
-          ? { maxMarginBp: declared.maxMarginBp }
-          : declared.maxMargin;
+      : declarations.samplingMargin !== undefined
+        ? declarations.samplingMargin
+        : declared === undefined
+          ? null
+          : { maxMarginBp: declared.maxMarginBp };
   for (const subject of input.subjects) {
     const selection = selectSubject(subject, declarations);
     if (selection.kind === "skipped") continue;

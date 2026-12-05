@@ -7,9 +7,9 @@ import type {
   TimelineId,
 } from "@clockgrove/contracts";
 import {
+  decodeEventBytes,
   EventTypeResolutionError,
   resolveEventType,
-  upcastEventBytes,
 } from "@clockgrove/contracts";
 
 import { computePayloadHash } from "./journal-verification.js";
@@ -65,7 +65,7 @@ export class JournalReadIntegrityError extends Error {
   }
 }
 
-/** Range reads that return ordered, upcast, hash-verified events or fail closed. */
+/** Range reads that return ordered, decoded, hash-verified events or fail closed. */
 export class JournalRangeReader {
   constructor(
     private readonly source: JournalRangeSource,
@@ -136,7 +136,7 @@ export class JournalRangeReader {
     let event: StoredEvent;
     let hash: string;
     try {
-      event = upcastEventBytes(bytes, actorDecodeOptions(bytes));
+      event = decodeEventBytes(bytes, actorDecodeOptions(bytes));
       hash = computePayloadHash(event.payload);
     } catch (error) {
       if (error instanceof Error) {

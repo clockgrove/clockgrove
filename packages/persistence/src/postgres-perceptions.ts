@@ -69,7 +69,7 @@ export class PostgreSqlPerceptionStore {
    * The latest stored revision of each named belief on the scope's timeline, as the belief fold takes
    * its history (`BeliefHistoryRevision`): one row per belief, however many revisions it has, so the
    * read does not grow with the world's age. One statement, one index probe per belief
-   * (`cognitive_events_belief_history`, migration 0095); version-1 rows carry no body and are skipped.
+   * (`cognitive_events_belief_history`, migration 0095).
    */
   async beliefHistory(
     authorization: RuntimeAuthorizationContext,

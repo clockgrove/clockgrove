@@ -29,8 +29,8 @@ import {
 const FILE = "apps/runtime/test/decision-evidence/shadow.postgres.test.ts";
 
 const ambiguity = {
-  schemaVersion: 1,
-  conditions: [{ kind: "score-margin", maxMargin: 1_000_000_000_000n }],
+  schemaVersion: 2,
+  conditions: [{ kind: "score-margin", maxMarginBp: 10_000 }],
 } as const;
 const decisionPoints = {
   schemaVersion: 1,
@@ -58,8 +58,8 @@ function declaredFromPack(packPolicy: {
   const utility = { ...(packPolicy.utility as object), ambiguity, decisionPoints };
   validateUtilityPolicy(utility, packPolicy.wellbeing as never);
   const declared = decisionShadowDeclarations(utility);
-  if (declared === undefined) throw new Error("expected declarations");
-  return declared;
+  if (declared?.ambiguity === undefined) throw new Error("expected declarations");
+  return { ...declared, ambiguity: declared.ambiguity };
 }
 
 describe("decision-model shadow tier over PostgreSQL and the native owner", () => {
@@ -178,8 +178,12 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
         expect(JSON.stringify(sent?.question)).not.toContain("score");
         const options = sent?.question.type === "choice" ? Object.keys(sent.question.options) : [];
         expect(options).toEqual([...(keys[0] ?? [])].sort().concat("cant_tell"));
+        // 10000 basis points: the bound is the record's best score.
+        const best = (records[0]?.candidates ?? [])
+          .map((candidate) => BigInt(candidate.score))
+          .reduce((left, right) => (left > right ? left : right));
         expect(records[0]?.utilityMargin).toMatchObject({
-          maxMargin: "1000000000000",
+          maxMargin: String(best),
           withinDeclaredMargin: true,
         });
         expect(records.map((record) => record.shadow.status)).toEqual(["picked", "low-confidence"]);

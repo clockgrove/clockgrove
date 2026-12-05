@@ -958,7 +958,7 @@ CREATE TABLE clockgrove.events (
     transaction_id xid8 DEFAULT '0'::xid8 NOT NULL,
     CONSTRAINT events_partition_sequence_check CHECK ((partition_sequence > 0)),
     CONSTRAINT events_privacy_class_check CHECK ((privacy_class = ANY (ARRAY['public_scene'::text, 'private_cognition'::text, 'conversation'::text, 'credential'::text, 'operator_evidence'::text]))),
-    CONSTRAINT events_schema_version_check CHECK ((schema_version > 0)),
+    CONSTRAINT events_schema_version_check CHECK ((schema_version = 2)),
     CONSTRAINT events_stream_sequence_check CHECK ((stream_sequence > 0)),
     CONSTRAINT events_transaction_not_ahead CHECK ((transaction_id <= pg_current_xact_id()))
 );

@@ -5,7 +5,6 @@ import {
   verifyCognitiveEvents,
 } from "@clockgrove/application";
 import type { CognitiveEventDraft, CognitiveEventType } from "@clockgrove/contracts";
-import { EPISODE_RECORDED_SCHEMA_VERSION } from "@clockgrove/contracts";
 
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
@@ -116,11 +115,10 @@ export class PostgreSqlCognitiveJournal {
 
   /**
    * Appends the batch at each actor's next sequence, all or nothing; a refused batch opens no
-   * transaction. A version-2 `EpisodeRecorded` is refused here (`EpisodeRefusedError`, code
-   * `episode-route`): an episode is written only through `PostgreSqlPerceptionStore`, which validates
-   * it against the perceptions its actor holds and links a repeated experience to the first. A
-   * `BeliefRevised` of any version is refused too (`BeliefRouteError`), and so is a
-   * `RelationshipRevised` (`RelationshipRouteError`).
+   * transaction. An `EpisodeRecorded` is refused here (`EpisodeRefusedError`, code `episode-route`):
+   * an episode is written only through `PostgreSqlPerceptionStore`, which validates it against the
+   * perceptions its actor holds and links a repeated experience to the first. A `BeliefRevised` is
+   * refused too (`BeliefRouteError`), and so is a `RelationshipRevised` (`RelationshipRouteError`).
    */
   async append(
     authorization: RuntimeAuthorizationContext,
@@ -128,13 +126,7 @@ export class PostgreSqlCognitiveJournal {
     cause: CognitiveAppendCause,
     drafts: readonly CognitiveEventDraft[],
   ): Promise<readonly AppendedCognitiveEvent[]> {
-    if (
-      drafts.some(
-        (draft) =>
-          draft.type === "EpisodeRecorded" &&
-          draft.schemaVersion === EPISODE_RECORDED_SCHEMA_VERSION,
-      )
-    )
+    if (drafts.some((draft) => draft.type === "EpisodeRecorded"))
       throw new EpisodeRefusedError("episode-route");
     if (drafts.some((draft) => draft.type === "BeliefRevised")) throw new BeliefRouteError();
     if (drafts.some((draft) => draft.type === "RelationshipRevised"))

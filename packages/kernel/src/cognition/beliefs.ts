@@ -368,8 +368,7 @@ export function reviseBelief(
  * memory entry per other participant. An episode with several other participants gives one entry
  * each, its ref suffixed `#<participantId>` to keep refs unique. At most `MAX_SCRIPTED_ENTRIES` (64)
  * are kept, the highest value and then the ref, which is the decision's own bound (score.ts), so
- * the record does not grow with the actor's episodes. Only version-2 `BeliefRevised`
- * bodies are read; version-1 rows carry no body and are never passed here.
+ * the record does not grow with the actor's episodes. `BeliefRevised` is read at its one version.
  *
  * `beliefs` must be the revisions visible on one timeline: its own and those it inherits. A belief
  * ID is the same on every timeline of a world and a payload carries no timeline, so two revisions

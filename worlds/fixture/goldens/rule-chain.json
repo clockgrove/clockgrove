@@ -2,20 +2,20 @@
   "artifact": {
     "assetManifestHash": "b2777dc88e82fa7bf3ce0513c4eb3bcdfa9151c0ba90c288f32e6e51d3d5c3c6",
     "buildToolVersion": "clockgrove-world-pack-sdk@0.1.0",
-    "contentHash": "e2806e73ae784187f8aede2e51ed8b861a971b4a1360fd7123d95eb5dcd7b552",
+    "contentHash": "4863d734d30a455653ef36766e474bc29ccc997ae77078585c754bc3832a6557",
     "engineCompatibility": ">=1.0.0 <2.0.0",
     "migrationSetHash": "5a49b0e503fc168120bdc07d486689582e8a65170777aeb88405676b2ba64c34",
     "packId": "clockgrove.test-world",
-    "resourceManifestHash": "4a732e76b1a5f8af76845e363c689d7cb3c8aa6f70565bbb58bbdde819c8fd4b",
+    "resourceManifestHash": "536261c57dd337776b9d60038e66c3485435fc57d204f9cf1d062ae7673d6118",
     "version": "1.2.0"
   },
-  "bundleHash": "2884cce740a5dffcaee25153b8be47732b91680afaa28cebaeaeda31121c61e3",
+  "bundleHash": "f5a82dd5ce1864cb60a0338c51eafa4b94cb47094786b69af8e15e55c7a0539d",
   "fields": {
-    "artifact": "0f26859a02c676239e23cb69921080759409de12114137ef91749418f90dd1d9",
+    "artifact": "487affb31e244127e0f68ec0c293c15f214af604b1c3d611ec9bbe8e0fcb6bdc",
     "assertions": "56d2714e2fb259a4aed8a775662ff0c2db10919c7b61941c8db6c0e0bf065e87",
-    "bundleHash": "0c0f4222534622b7c8d60535ca081d285b4bdbe82417558c072e4b2caf2d0db6",
+    "bundleHash": "b684a13942ca8cdcc3265304e3f8dae7ad1e29c3fc818c0ce9b325b8e59b4f44",
     "equivalences": "377a0f672f66d9c1f778275404da357c06dc59f7c06c3f31d82b864cd366bdb8",
-    "genesis": "d2a151357658f51631cf0385b2f7a4d448e4867710bb67258a2cc8da82da7614",
+    "genesis": "f90f90a17e10846f9cf55ec09a59ab998c73b8cc5e44ebfd50609653dea29720",
     "kernel": "0b3c98722cc8c80127e46424dad83b202765d173e494117d578b49eee850caec",
     "kind": "368de4b2874c2e3b99acf87d23ae7731e8f02a473b15fa050450467a95a50d56",
     "pack": "829fbe6992f3d443a9051d7b0c2aed9a3a1128effad8e1d546a50d7717b67ffe",
@@ -109,7 +109,7 @@
       }
     }
   ],
-  "sha256": "f74e1bf0cccf353863c678ff388040fdb7be11d84638af6539c85d671167ad6d",
+  "sha256": "5422e5d04e565de645d706b960c2391f3b125abeb4509a271e6a7606b0becb0d",
   "size": 174397,
   "version": 1
 }

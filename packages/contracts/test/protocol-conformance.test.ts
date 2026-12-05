@@ -4,6 +4,7 @@ import {
   decodeActorTargetBinding,
   decodeCommandEnvelope,
   decodeEventEnvelope,
+  decodeQueueEnvelope,
 } from "../src/index.js";
 
 const binding = decodeActorTargetBinding({
@@ -16,7 +17,7 @@ const binding = decodeActorTargetBinding({
 const attribution = { effectiveActorId: "persona-caretaker", causalRootActionId: "action-1" };
 const identity = (payload: unknown) => payload;
 
-it("accepts the current and one prior command schema and refuses others", () => {
+it("accepts both command schemas in use and refuses others", () => {
   const command = {
     commandId: "command-1",
     type: "OpenObject",
@@ -30,6 +31,18 @@ it("accepts the current and one prior command schema and refuses others", () => 
   for (const schemaVersion of [1, 2])
     expect(decodeCommandEnvelope({ schemaVersion, ...command }, binding, identity)).toBeDefined();
   expect(() => decodeCommandEnvelope({ schemaVersion: 3, ...command }, binding, identity)).toThrow(
+    "unsupported schema version",
+  );
+  const message = {
+    messageId: "message-1",
+    channel: "world-reactions",
+    tenantId: "tenant-a",
+    correlationId: "correlation-1",
+    attemptHint: 0,
+    payload: {},
+  };
+  expect(decodeQueueEnvelope({ schemaVersion: 2, ...message }, identity)).toBeDefined();
+  expect(() => decodeQueueEnvelope({ schemaVersion: 1, ...message }, identity)).toThrow(
     "unsupported schema version",
   );
 });

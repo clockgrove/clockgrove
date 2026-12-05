@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 import {
   buildWorldPack,
   encodeResource,
+  lintWorldPack,
   NAMED_RANDOM_ALGORITHM,
+  validateWorldPack,
   type WorldPackPorts,
 } from "../src/index.js";
 
@@ -356,6 +358,11 @@ const cases: Case[] = [
     "manifest.schemaVersion",
     ({ manifest }) => (manifest.schemaVersion = 99),
   ],
+  [
+    "UNSUPPORTED_SCHEMA_VERSION",
+    "manifest.schemaVersion",
+    ({ manifest }) => (manifest.schemaVersion = 1),
+  ],
   ["MALFORMED_RESOURCE", "manifest.actors[0].archetype", (c) => (actor(c).archetype = null)],
   [
     "MALFORMED_RESOURCE",
@@ -574,42 +581,6 @@ describe("world pack refusals", () => {
     expect(await buildWorldPack(await build(edit), ports)).toEqual(refusal(code, path));
   });
 
-  it("refuses a raw ambiguity maxMargin, naming its replacement maxMarginBp", async () => {
-    const result = await buildWorldPack(
-      await build((c) => {
-        behaviorPolicy(c).utility = {
-          ambiguity: {
-            schemaVersion: 1,
-            conditions: [{ kind: "score-margin", maxMargin: 0n }, { kind: "unperceived-target" }],
-          },
-        };
-      }),
-      ports,
-    );
-    expect(result).toEqual(
-      refusal(
-        "INVALID_POLICY",
-        "manifest.policies[1]#policy.utility.ambiguity.conditions[0].maxMargin",
-      ),
-    );
-    expect(result.ok ? "" : result.error.message).toMatch(/maxMargin is replaced by maxMarginBp/);
-  });
-
-  it("refuses an ambiguity declaration of version 1, whose novelty rule counts a believed target", async () => {
-    const result = await buildWorldPack(
-      await build((c) => {
-        behaviorPolicy(c).utility = {
-          ambiguity: { schemaVersion: 1, conditions: [{ kind: "unperceived-target" }] },
-        };
-      }),
-      ports,
-    );
-    expect(result).toEqual(
-      refusal("INVALID_POLICY", "manifest.policies[1]#policy.utility.ambiguity.schemaVersion"),
-    );
-    expect(result.ok ? "" : result.error.message).toMatch(/a pack declares version 2/);
-  });
-
   it("states the declared and actual hash of a tampered resource", async () => {
     const source = await build();
     const bytes = source.resources["traits/needs.json"]!.slice();
@@ -698,5 +669,31 @@ describe("artifact identity", () => {
       ({ manifest }) => (manifest.assets[0].id = "unit.banner"),
     ];
     for (const edit of edits) expect((await built(edit)).artifact.contentHash).not.toBe(base);
+  });
+});
+
+describe("pack lint", () => {
+  it("flags an event trigger on a world event version that is not the type's one version", async () => {
+    const lint = async (eventVersion: number) => {
+      const source = await build(
+        (c) =>
+          (doc(c, "rules/chime.json").trigger = {
+            kind: "event",
+            eventType: "routine.selected",
+            eventVersion,
+          }),
+      );
+      const result = await validateWorldPack(source, ports);
+      if (!result.ok) throw new Error(`${result.error.code} ${result.error.path}`);
+      return lintWorldPack(result.value);
+    };
+    expect(await lint(2)).toEqual([]);
+    expect(await lint(1)).toEqual([
+      {
+        code: "UNKNOWN_EVENT_VERSION",
+        path: "rules/chime.json#rule.trigger.eventVersion",
+        message: expect.any(String),
+      },
+    ]);
   });
 });

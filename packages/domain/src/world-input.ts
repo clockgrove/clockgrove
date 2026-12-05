@@ -4,11 +4,12 @@ import { CONTAINMENT_PAYLOAD_SCHEMAS } from "./commands/containment-commands.js"
 import { containmentSchema, lifecycleSchema, resourceSchema } from "./components/catalog/index.js";
 import type { EcologyPolicy, EcologyState } from "./ecology/ecology.js";
 import type { EnvironmentPolicy, EnvironmentState } from "./environment/environment.js";
-import type {
-  LifecycleKind,
-  LifecyclePolicy,
-  LifecycleSeasonalHook,
-  LifecycleState,
+import {
+  LIFECYCLE_POLICY_VERSION,
+  type LifecycleKind,
+  type LifecyclePolicy,
+  type LifecycleSeasonalHook,
+  type LifecycleState,
 } from "./lifecycle/lifecycle.js";
 import {
   type FixedPointVector,
@@ -28,13 +29,14 @@ import {
   validateSurfacePolicy,
   validateSurfaceState,
 } from "./surface.js";
-import type {
-  AmbiguityCondition,
-  AmbiguityDeclaration,
-  DecisionPointDeclaration,
-  DecisionPointsDeclaration,
-  ScriptedCognitionState,
-  UtilityPolicy,
+import {
+  AMBIGUITY_DECLARATION_VERSION,
+  type AmbiguityCondition,
+  type AmbiguityDeclaration,
+  type DecisionPointDeclaration,
+  type DecisionPointsDeclaration,
+  type ScriptedCognitionState,
+  type UtilityPolicy,
 } from "./utility/utility.js";
 import type { WellbeingPolicy, WellbeingState } from "./wellbeing/wellbeing.js";
 import {
@@ -503,26 +505,21 @@ const LIFECYCLE_KIND_KEYS = [
 ];
 
 function lifecyclePolicy(input: unknown, path: string): LifecyclePolicy {
-  if (
-    input !== null &&
-    typeof input === "object" &&
-    (input as { schemaVersion?: unknown }).schemaVersion === 2
-  ) {
-    const raw = object(input, ["schemaVersion", "kinds"], path);
-    return {
-      schemaVersion: 2,
-      kinds: list(raw.kinds, `${path}.kinds`, (value, at) => {
-        const kind = object(value, [...LIFECYCLE_KIND_KEYS, "archetypes"], at, ["seasonal"]);
-        return {
-          archetypes: list(kind.archetypes, `${at}.archetypes`, text),
-          ...lifecycleKind(kind, at),
-        };
-      }),
-    };
-  }
-  const raw = object(input, ["schemaVersion", ...LIFECYCLE_KIND_KEYS], path, ["seasonal"]);
-  version(raw, path);
-  return { schemaVersion: 1, ...lifecycleKind(raw, path) };
+  // The version first: a retired single-kind record is refused for its version, not its fields.
+  const raw = object(input, ["schemaVersion"], path, ["kinds", ...LIFECYCLE_KIND_KEYS, "seasonal"]);
+  if (raw.schemaVersion !== LIFECYCLE_POLICY_VERSION)
+    fail(`${path}.schemaVersion`, "unsupported schema version");
+  object(input, ["schemaVersion", "kinds"], path);
+  return {
+    schemaVersion: LIFECYCLE_POLICY_VERSION,
+    kinds: list(raw.kinds, `${path}.kinds`, (value, at) => {
+      const kind = object(value, [...LIFECYCLE_KIND_KEYS, "archetypes"], at, ["seasonal"]);
+      return {
+        archetypes: list(kind.archetypes, `${at}.archetypes`, text),
+        ...lifecycleKind(kind, at),
+      };
+    }),
+  };
 }
 
 function lifecycleKind(raw: Record<string, unknown>, path: string): LifecycleKind {
@@ -966,19 +963,16 @@ function decisionPointsDeclaration(input: unknown, path: string): DecisionPoints
 /** Decodes the JSON shape; `validateUtilityPolicy` checks kinds, order and bounds. */
 function ambiguityDeclaration(input: unknown, path: string): AmbiguityDeclaration {
   const raw = object(input, ["schemaVersion", "conditions"], path);
-  if (raw.schemaVersion !== 1 && raw.schemaVersion !== 2)
+  if (raw.schemaVersion !== AMBIGUITY_DECLARATION_VERSION)
     fail(`${path}.schemaVersion`, "unsupported schema version");
   return {
-    schemaVersion: raw.schemaVersion,
-    conditions: list(raw.conditions, `${path}.conditions`, (value, at) => {
-      const condition = object(value, ["kind"], at, ["maxMargin", "maxMarginBp"]);
-      return (
-        condition.maxMargin !== undefined
-          ? { ...condition, maxMargin: decimal(condition.maxMargin, `${at}.maxMargin`) }
-          : { ...condition }
-      ) as AmbiguityCondition;
-    }),
-  } as AmbiguityDeclaration;
+    schemaVersion: AMBIGUITY_DECLARATION_VERSION,
+    conditions: list(
+      raw.conditions,
+      `${path}.conditions`,
+      (value, at) => ({ ...object(value, ["kind"], at, ["maxMarginBp"]) }) as AmbiguityCondition,
+    ),
+  };
 }
 
 function scriptedCognitionState(input: unknown, path: string): ScriptedCognitionState {

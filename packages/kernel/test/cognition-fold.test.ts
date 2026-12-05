@@ -1,5 +1,5 @@
 import type { EpisodeRecordedPayload, ObjectId, SimTimeMs } from "@clockgrove/contracts";
-import type { HistoricWorldEvent, WorldState } from "@clockgrove/domain";
+import type { WorldEvent, WorldState } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import {
   type BeliefPolicy,
@@ -76,7 +76,7 @@ async function meals(
         quantity: 1,
         consumerId: consumer as ObjectId,
       },
-    } as HistoricWorldEvent,
+    } as WorldEvent,
   });
   return { state, events: [meal(1), meal(2)] };
 }

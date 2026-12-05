@@ -257,7 +257,7 @@ it("classifies within and outside the pack's declared margin apart from sampling
   });
 });
 
-it("samples a version-2 pack's no-evidence target beside the operator's raw margin", async () => {
+it("samples the pack's no-evidence target beside the operator's raw margin", async () => {
   const { shadowMargins, declarations } = await import(runnerUrl);
   const { decisionShadowSkips } = await import(applicationUrl);
   const simulation = await simulateSpan();
@@ -303,7 +303,7 @@ it("charges an unknown cost against the point's spend budget and reports a share
   const simulation = await simulateSpan();
   const definition = decisionAlias(alias);
   const declarations = (maxMicrousd: number) => ({
-    ambiguity: { schemaVersion: 1, conditions: [{ kind: "score-margin", maxMargin: 10n ** 12n }] },
+    samplingMargin: 10n ** 12n,
     decisionPoints: {
       schemaVersion: 1,
       points: [
@@ -430,10 +430,7 @@ it("states every actor-level feature once and groups disagreements only within t
   const records = await runDecisionShadow({
     subjects: [withHunger(1000n), withHunger(2000n), withHunger(9000n)],
     declarations: {
-      ambiguity: {
-        schemaVersion: 1,
-        conditions: [{ kind: "score-margin", maxMargin: 10n ** 12n }],
-      },
+      samplingMargin: 10n ** 12n,
       decisionPoints: {
         schemaVersion: 1,
         points: [
@@ -474,6 +471,50 @@ it("states every actor-level feature once and groups disagreements only within t
     for (const name of UTILITY_ACTOR_FEATURES)
       expect(line.match(new RegExp(`(?<=: |, )${name} `, "g")), name).toHaveLength(1);
   }
+});
+
+it("classifies records by the operator's raw samplingMargin when no cohortMargin is given", async () => {
+  const { runDecisionShadow } = await import(applicationUrl);
+  const simulation = await simulateSpan();
+  const bound = 10n ** 12n;
+  const records = await runDecisionShadow({
+    subjects: simulation.subjects.slice(0, 1),
+    declarations: {
+      samplingMargin: bound,
+      decisionPoints: {
+        schemaVersion: 1,
+        points: [
+          {
+            id: "test.point",
+            trigger: { kind: "declared-ambiguity" },
+            candidates: "kernel-valid",
+            signatureScope: "actor",
+            marginBuckets: { noneMax: 0n, smallMax: 1n },
+            features: ["travelMs"],
+            modelAlias: "test.shadow",
+            confidenceThreshold: 0,
+            budget: { maxCalls: 100, maxMicrousd: 1_000_000 },
+            fallback: "utility-top-pick",
+          },
+        ],
+      },
+    },
+    decider: {
+      pick: async () => ({
+        status: "completed",
+        label: "cant_tell",
+        confidence: 0.9,
+        model: "m",
+        latencyMs: 1,
+        costMicrousd: 1,
+      }),
+    },
+  });
+  expect(records).toHaveLength(1);
+  expect(records[0].utilityMargin).toMatchObject({
+    maxMargin: String(bound),
+    withinDeclaredMargin: true,
+  });
 });
 
 /** A shadow decider (`ShadowDecider` of @clockgrove/application). */

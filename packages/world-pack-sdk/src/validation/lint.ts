@@ -1,12 +1,12 @@
-import { currentWorldEventVersion } from "@clockgrove/domain";
+import { worldEventVersion } from "@clockgrove/domain";
 import type { WorldPackIssue } from "../errors.js";
 import type { ValidatedWorldPack } from "../manifest/types.js";
 
 /**
  * Advisory findings on a validated pack; none refuses it or changes its artifact.
- * `SUPERSEDED_EVENT_VERSION`: an event trigger names a historic version of a world event. It still
- * fires (rule evaluation reads events at their current version) but should name the current one
- * at the rule's next version.
+ * `UNKNOWN_EVENT_VERSION`: an event trigger names a world event type at a version other than its one
+ * current version, so the rule never fires. Triggers on types outside the world vocabulary are not
+ * judged here.
  */
 export function lintWorldPack(
   pack: Pick<ValidatedWorldPack, "rules" | "ruleEntries">,
@@ -14,13 +14,13 @@ export function lintWorldPack(
   return pack.rules.flatMap((rule, index) => {
     const { trigger } = rule;
     if (trigger.kind !== "event") return [];
-    const current = currentWorldEventVersion(trigger.eventType, trigger.eventVersion);
+    const current = worldEventVersion(trigger.eventType);
     if (current === undefined || current === trigger.eventVersion) return [];
     return [
       {
-        code: "SUPERSEDED_EVENT_VERSION",
+        code: "UNKNOWN_EVENT_VERSION",
         path: `${pack.ruleEntries[index]?.path}#rule.trigger.eventVersion`,
-        message: `${trigger.eventType}@${trigger.eventVersion} is superseded by @${current}`,
+        message: `${trigger.eventType}@${trigger.eventVersion} is not a version of ${trigger.eventType}; its version is ${current}, so the rule never fires`,
       },
     ];
   });

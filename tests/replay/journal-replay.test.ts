@@ -1,25 +1,22 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { replayJournal } from "../../packages/application/src/index.js";
-import { decodeOpaqueId, upcastEventBytes } from "../../packages/contracts/src/index.js";
+import { decodeEventBytes, decodeOpaqueId } from "../../packages/contracts/src/index.js";
 
 const fixtureDirectory = new URL("../../packages/contracts/test/fixtures/", import.meta.url);
 
 describe("journal replay", () => {
-  it("uses the accepted v1-to-v2 upcaster and deterministically preserves WeatherChanged", async () => {
-    const v1 = await readFile(new URL("event-v1.json", fixtureDirectory));
+  it("decodes the current golden and deterministically preserves WeatherChanged", async () => {
     const v2 = await readFile(new URL("event-v2.json", fixtureDirectory));
-    const acceptedV1 = upcastEventBytes(v1);
-    expect(acceptedV1).toMatchObject({
+    expect(decodeEventBytes(v2)).toMatchObject({
       schemaVersion: 2,
       type: "WeatherChanged",
-      policyVersions: { default: "weather-policy@1" },
-      payload: { from: "clear", to: "rain" },
+      policyVersions: { weather: "weather-policy@2", world: "world-policy@4" },
+      payload: { from: "rain", to: "clear" },
     });
 
     const reader = {
       async *readEventBytes() {
-        yield new Uint8Array(v1);
         yield new Uint8Array(v2);
       },
     };
@@ -37,18 +34,25 @@ describe("journal replay", () => {
     expect(first).toEqual(second);
     expect(first).toEqual({
       state: { weather: "clear" },
-      eventCount: 2,
+      eventCount: 1,
       lastJournalPosition: 30n,
       serializedState: '{"weather":"clear"}',
     });
   });
 
+  it("refuses event bytes at envelope schema version 1", async () => {
+    const v2 = JSON.parse(await readFile(new URL("event-v2.json", fixtureDirectory), "utf8"));
+    expect(() => decodeEventBytes(JSON.stringify({ ...v2, schemaVersion: 1 }))).toThrow(
+      "event.schemaVersion: unsupported schema version",
+    );
+  });
+
   it("rejects a reader that violates canonical ingestion order", async () => {
-    const v1 = await readFile(new URL("event-v1.json", fixtureDirectory));
+    const v2 = await readFile(new URL("event-v2.json", fixtureDirectory));
     const reader = {
       async *readEventBytes() {
-        yield new Uint8Array(v1);
-        yield new Uint8Array(v1);
+        yield new Uint8Array(v2);
+        yield new Uint8Array(v2);
       },
     };
     await expect(

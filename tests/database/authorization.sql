@@ -583,6 +583,34 @@ BEGIN
 END;
 $$;
 
+-- One version each: a journal event the policy admits is refused at any version but 2, by
+-- events_schema_version_check.
+DO $$
+DECLARE
+  refused text;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["public_scene"]}');
+  BEGIN
+    INSERT INTO clockgrove.events (
+      event_id, tenant_id, world_id, timeline_id, partition_id, space_id, stream_id,
+      stream_sequence, partition_sequence, event_type, schema_version, simulation_time,
+      command_id, correlation_id, privacy_class, payload_hash, attribution, policy_versions,
+      payload, event_bytes
+    ) VALUES (
+      'event-version-1', 'tenant-a', 'world-a', 'timeline-a', 'partition-a', 'space-a',
+      'stream-a', 9, 9, 'X', 1, 0, 'command-a', 'c', 'public_scene', 'h', '{}', '{}', '{}',
+      '\x00'
+    );
+    RAISE EXCEPTION 'journal event at version 1 inserted' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN check_violation THEN
+    GET STACKED DIAGNOSTICS refused = CONSTRAINT_NAME;
+    IF refused <> 'events_schema_version_check' THEN
+      RAISE EXCEPTION 'journal event at version 1 refused by %, not its version check', refused;
+    END IF;
+  END;
+END;
+$$;
+
 -- Cross-tenant UPDATE and DELETE. Rows the policy hides match no statement; moving a row into
 -- another tenant is refused. Both are committed, then every tenant is proven byte-identical.
 BEGIN;
@@ -3196,7 +3224,7 @@ BEGIN
         event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
         principal_id, command_id, authority_decision_id)
       VALUES (CASE attempt.label WHEN 'foreign tenant' THEN 'tenant-b' ELSE 'tenant-a' END,
-        'world-a', 'timeline-a', 'actor-a', 4, 'cognitive-new', 'PerceptionRecorded', 1, 3,
+        'world-a', 'timeline-a', 'actor-a', 4, 'cognitive-new', 'PerceptionRecorded', 2, 3,
         attempt.class, attempt.payload, 'hash-new',
         CASE attempt.label WHEN 'forged principal' THEN 'principal-b' ELSE 'principal-a' END,
         'command-a',
@@ -3216,6 +3244,34 @@ BEGIN
         IF attempt.expected <> 'check_violation' THEN
           RAISE EXCEPTION 'cognitive insert % refused as check_violation', attempt.label;
         END IF;
+    END;
+  END LOOP;
+
+  -- One version each: a row the insert policies admit is refused at any version but its type's one
+  -- (2 for PerceptionRecorded, 1 for EvidenceReferenced), by cognitive_events_schema_version_check.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
+  FOR attempt IN SELECT * FROM (VALUES
+    ('PerceptionRecorded', 'perceptionId', 1),
+    ('EvidenceReferenced', 'evidenceId', 2)
+  ) AS t (event_type, subject, version) LOOP
+    DECLARE
+      refused text;
+    BEGIN
+      INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
+        event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
+        principal_id, command_id, authority_decision_id)
+      VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 4, 'cognitive-new', attempt.event_type,
+        attempt.version, 3, 'private_cognition',
+        (good - 'perceptionId') || jsonb_build_object(attempt.subject, 'subject-new'), 'hash-new',
+        'principal-a', 'command-a', 'authority:command-a');
+      RAISE EXCEPTION 'cognitive % at version % inserted', attempt.event_type, attempt.version
+        USING ERRCODE = 'XX999';
+    EXCEPTION WHEN check_violation THEN
+      GET STACKED DIAGNOSTICS refused = CONSTRAINT_NAME;
+      IF refused <> 'cognitive_events_schema_version_check' THEN
+        RAISE EXCEPTION 'cognitive % at version % refused by %, not its version check',
+          attempt.event_type, attempt.version, refused;
+      END IF;
     END;
   END LOOP;
 

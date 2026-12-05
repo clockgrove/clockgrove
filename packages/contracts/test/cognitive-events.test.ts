@@ -82,8 +82,9 @@ it("refuses a malformed version-2 BeliefRevised body", () => {
     expect(problem(payload)).toBe("cognitive-provenance-missing");
 });
 
-it("still admits a version-1 BeliefRevised with only its subject and provenance", () => {
-  expect(problem({ beliefId: "belief-1", provenance }, 1)).toBeUndefined();
+it("refuses a version-1 BeliefRevised", () => {
+  expect(problem({ beliefId: "belief-1", provenance }, 1)).toBe("cognitive-schema-version");
+  expect(problem(belief, 1)).toBe("cognitive-schema-version");
 });
 
 const relationship = {

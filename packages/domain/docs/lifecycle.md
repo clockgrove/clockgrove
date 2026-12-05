@@ -12,11 +12,11 @@ Durations are bigints. An actor follows a `LifecycleKind`:
 | `seasonal` (optional) | `schemaVersion` 1, `yearLengthMs`, `seasons` starting at `0n`, `conceptionSeasons` |
 | `successorRule` | `null` or a name |
 
-- `schemaVersion: 1` is one `LifecycleKind` that every needs actor follows.
-- `schemaVersion: 2` is `{kinds}`: 1 to 16 kinds, each a `LifecycleKind` plus `archetypes`, a
-  nonempty list of unique pinned archetype ids (`id@version`, the `WorldEntity.archetypeId`). No
-  archetype is in two kinds. An actor whose archetype is in no kind keeps an entry frozen at stage
-  0: it never ages, dies by lifecycle, gestates or conceives.
+The policy is `{schemaVersion: 2, kinds}`, the only version admitted (`LIFECYCLE_POLICY_VERSION`;
+any other is refused at `policy.lifecycle.schemaVersion`): 1 to 16 kinds, each a `LifecycleKind`
+plus `archetypes`, a nonempty list of unique pinned archetype ids (`id@version`, the
+`WorldEntity.archetypeId`). No archetype is in two kinds. An actor whose archetype is in no kind
+keeps an entry frozen at stage 0: it never ages, dies by lifecycle, gestates or conceives.
 
 ## State
 

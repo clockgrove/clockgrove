@@ -523,7 +523,7 @@ function dueLearners(locked: LockedPartitionState, actorIds: readonly string[]):
  * `LEARNED_READ_LIMIT` of each: the kernel keeps at most that many entries per actor, highest value
  * then ref, so no decision reads past them. A row that does not decode reads as `malformed-row`.
  * Each reads its own index (`actor_beliefs_held`, `cognitive_events_direct_episodes`, migration 0095).
- * A version-1 `BeliefRevised` row has no projection row and a world without rows reads none.
+ * A world without rows reads none.
  */
 async function readLearnedCognition(
   client: PostgreSqlClient,

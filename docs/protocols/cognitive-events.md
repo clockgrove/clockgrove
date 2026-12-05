@@ -20,8 +20,9 @@ these cognitive types:
 | `BeliefRevised` | A revision of the actor's confidence in a proposition | `beliefId` | 2 |
 | `RelationshipRevised` | A revision of the actor's feeling toward another actor | `relationshipId` | 1 |
 
-Every payload carries `provenance` and the type's subject member, a non-empty opaque ID. The
-registry pairs each type with its version, so a reader refuses a version it does not know.
+Every payload carries `provenance` and the type's subject member, a non-empty opaque ID. Each
+type has exactly the one schema version above, and its body always decodes; any other version is
+refused (`cognitive-schema-version`), never read or converted.
 
 `JOURNAL_EVENT_TYPES`, the list an actor may subscribe to, excludes the cognitive types. Private
 cognition is never broadcast.
@@ -290,6 +291,7 @@ a `JournalDraftRefusedError` whose `reason` is:
 | Code | When |
 |---|---|
 | `cognitive-privacy-class` | The class is not `private_cognition` |
+| `cognitive-schema-version` | The schema version is not the type's one version |
 | `cognitive-provenance-missing` | The subject member is missing, provenance is absent or malformed, or `ownerActorId` is not the event's actor |
 | `cognitive-event-route` | A valid cognitive event is offered to the shared journal (`verifyJournalRequest`) |
 | `unknown-event-type`, `unknown-event-version` | The type or version is not registered |

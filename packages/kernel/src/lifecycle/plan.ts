@@ -385,7 +385,7 @@ export function nextLifecycleTime(
       if (milestone !== undefined) consider(gestation.conceivedAt + milestone.atMs);
     }
   }
-  for (const kind of policy.schemaVersion === 1 ? [policy] : policy.kinds) {
+  for (const kind of policy.kinds) {
     const interval = kind.reproduction.conceptionIntervalMs;
     consider(after < 0n ? interval : (after / interval + 1n) * interval);
   }

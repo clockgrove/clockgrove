@@ -22,7 +22,7 @@ non-integer numbers and malformed `$bigint` text are `MALFORMED_RESOURCE`. Use `
 
 ## Compatibility rules
 
-- `schemaVersion` is `2`, or `1` ([upcast](#schema-versions-and-upcasting)). The engine version
+- `schemaVersion` is `2` ([schema version](#schema-version)). The engine version
   (`WORLD_PACK_ENGINE_VERSION`) is `1.0.0`.
 - `engineCompatibility` and dependency `versionRange` take only `>=A.B.C <D.E.F`. An engine outside
   the range is `ENGINE_INCOMPATIBLE`.
@@ -134,16 +134,9 @@ to the defaults.
 Build and seed a pack with the same raises. A pack over a default, seeded without its raise, is
 `LIMIT_EXCEEDED`.
 
-## Schema versions and upcasting
+## Schema version
 
-`WORLD_PACK_SCHEMA_VERSION` is `2`. `upcastWorldPackManifest(manifest)` is pure, synchronous and
-never mutates its input. For a schema-1 manifest it sets `schemaVersion: 2` and reduces each asset
-entry to `{ "id" }`; every other field is kept. Other manifests are returned unchanged.
-`buildWorldPack` and `validateWorldPack` upcast schema 1 first, so a validated pack always has
-`schemaVersion: 2`. Schema-1 refusals keep their code and path. Any other `schemaVersion` is
-`UNSUPPORTED_SCHEMA_VERSION` at `manifest.schemaVersion`. An upcast pack must re-record
-`expectedSeedProjectionHash` before seeding.
-
-`test/historic-upcast.test.ts` upcasts the committed fixtures in `test/fixtures/historic/` (a
-schema-1 manifest, a `clockgrove.needs` version-1 snapshot and a version-1 event) and compares each
-result with a committed SHA-256.
+`WORLD_PACK_SCHEMA_VERSION` is `2`, the one manifest format. `buildWorldPack` and
+`validateWorldPack` refuse any other `schemaVersion`, including `1`, with
+`UNSUPPORTED_SCHEMA_VERSION` at `manifest.schemaVersion`. No manifest is converted from another
+version.
