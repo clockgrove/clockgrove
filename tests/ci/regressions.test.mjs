@@ -563,11 +563,14 @@ it("the nightly scopes write their evidence into a directory that does not exist
     }
   }));
 it("a release candidate's commit must be on main, not only a run on a ref named main", async () => {
-  const [tip, landed, elsewhere] = ["a", "b", "c"].map((digit) => digit.repeat(40));
+  const [tip, landed, elsewhere, beyond] = ["a", "b", "c", "d"].map((digit) => digit.repeat(40));
+  // compare/<candidate>...<main head> as GitHub answers it; `beyond` is a commit ahead of main's
+  // head (a branch off main), so main's head is behind it.
   const comparisons = {
     [landed]: { status: "ahead", merge_base_commit: { sha: landed } },
     [tip]: { status: "identical", merge_base_commit: { sha: tip } },
     [elsewhere]: { status: "diverged", merge_base_commit: { sha: landed } },
+    [beyond]: { status: "behind", merge_base_commit: { sha: tip } },
   };
   const api = async (suffix) =>
     suffix === "branches/main"
@@ -575,9 +578,11 @@ it("a release candidate's commit must be on main, not only a run on a ref named 
       : comparisons[suffix.match(/^compare\/([a-f0-9]{40})\.\.\./u)[1]];
   await assertCommitOnMain(api, tip);
   await assertCommitOnMain(api, landed);
-  await expect(assertCommitOnMain(api, elsewhere)).rejects.toThrow(
-    "candidate commit is not on main",
-  );
+  for (const refused of [elsewhere, beyond]) {
+    await expect(assertCommitOnMain(api, refused)).rejects.toThrow(
+      "candidate commit is not on main",
+    );
+  }
 });
 // #367: a legacy list names every licence the package is under, so each must be allowed.
 it("license check reads npm's legacy licenses array and verified records for the exact version only", () => {

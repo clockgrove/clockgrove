@@ -111,7 +111,7 @@ Each manifest gives every exit item one disposition; validation recomputes each 
 - No engine job installs or launches a browser. `scripts/check-browser-tests.mjs` (in `pnpm check`) refuses a Playwright or `@vitest/browser` import or a browser launch in engine source ([testing.md](testing.md#lasting-tests)).
 - A change runs `verify:supply-chain` only when it touches `pnpm-lock.yaml` or `scripts/supply-chain.mjs`, and the infrastructure checks only when it touches `infra/`, `tests/infra/`, `tests/cloud/`, deploy workflows or a file their scripts import.
 - A cut candidate fails unless `extensions.missingCommands` holds nothing but `test:runtime`.
-- The advisory scan updates one `advisories` issue (found or incomplete), then passes.
+- The advisory scan files `advisories` or `advisory-scan-incomplete`, one issue each, then passes.
 - Both use `QUALITY_RUNNER`, default `ubuntu-26.04`. `node scripts/ci/evidence.mjs run` stops a command after 30 minutes.
 - A scheduled Qualification run skips a main head it already passed. A failed scheduled run opens, or comments on, one `qualification-red` P0 issue.
 - Wave manifests are built when a release is cut, from a dispatched run's retained receipts.
