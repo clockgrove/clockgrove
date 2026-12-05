@@ -609,9 +609,10 @@ describe("artifact keyring", () => {
   it("publishes a keyring the runtime accepts with the other Worker secrets, and nothing when it is absent or blank", () => {
     const valid = ring({ current: "kek-b" });
     const signing = "s".repeat(32);
+    const url = (host: string) => `postgres://${host}.example.test/db`;
     const connections = {
-      MANAGEMENT_DATABASE_URL: "postgres://management.example.test/db",
-      WORLD_AUTHORIZATION_DATABASE_URL: "postgres://world.example.test/db",
+      MANAGEMENT_DATABASE_URL: url("management"),
+      WORLD_AUTHORIZATION_DATABASE_URL: url("world"),
     };
     expect(workerSecrets(signing, connections, undefined, artifactKeyring(valid))).toEqual({
       RUNTIME_SIGNING_SECRET: signing,
