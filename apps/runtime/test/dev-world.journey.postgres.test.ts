@@ -156,6 +156,15 @@ it("runs pnpm dev:world for the plain-text client and an MCP installation, and l
       await runtimeState(origin, scope, owner.credential),
       await runtimeState(origin, scope, player.credential),
     ]).toEqual([200, 403]);
+    // Issue 671: the harness owner's directory lists each of the world's spaces exactly once.
+    const directory = await fetch(new URL("/v1/runtime/world-directory", origin), {
+      method: "POST",
+      headers: { authorization: `Bearer ${owner.credential}` },
+      body: '{"version":1}',
+    });
+    expect((await directory.json()).entries.map((entry: typeof scope) => entry.spaceId)).toEqual(
+      ready.spaces,
+    );
     // A game page on the named origin may read the world's answers; another origin may not.
     const preflight = async (from: string) =>
       (
