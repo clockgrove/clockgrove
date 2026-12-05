@@ -1,9 +1,8 @@
 # Clockgrove repository instructions
 
-This repository owns Clockgrove product/runtime truth. Start with the `Documentation map` in `AGENTS.md`, then `README.md` and `docs/clockgrove-documentation-index.md`, then read the current canonical specification, ADR, and wave material relevant to the task.
+Follow [`AGENTS.md`](../AGENTS.md): start from its Documentation map, then `README.md` and `docs/clockgrove-documentation-index.md`.
 
-Pendulum (`clockgrove/pendulum`) develops this repository through GitHub Issues and pull requests; its one workflow is `.github/workflows/pendulum.yml`. Do not add other tools' orchestration workflows, vendored code, or secrets here. Agent skills for this repository live in `.agents/skills/`.
-
-These capabilities operate the repository; they do not become product/runtime dependencies or authority. When installed guidance conflicts with accepted repository authority, repository authority wins and the stale guidance should be corrected at its source.
-
-Copilot Memory and agent-session state are derived context, not product truth. Revalidate consequential claims against current code, specifications, and ADRs. Models and tools may reason and propose, but canonical runtime mutation must pass Clockgrove's typed authorization and validation boundaries.
+- Pendulum (`clockgrove/pendulum`) develops this repository through Issues and pull requests; its one workflow is `.github/workflows/pendulum.yml`. Add no other tool-orchestration workflow, vendored tool code or secret.
+- Agent skills live in `.agents/skills/`. Where a skill and a repository doc differ, the doc wins.
+- Copilot Memory and agent-session state are derived context. Check consequential claims against the current code, specifications and ADRs.
+- Models and tools propose; canonical mutation passes Clockgrove's typed authorization and validation.

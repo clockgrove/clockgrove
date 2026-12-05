@@ -1,17 +1,13 @@
 # AI content disclosure policy
 
-How Clockgrove tells players which content AI made. Owner decision, 2026-11-07 (issue 83).
-
-Clockgrove uses the two categories Steam adopted in its January 2026 disclosure update ([PC Gamer report](https://www.pcgamer.com/software/ai/steam-updates-ai-disclosure-form-to-specify-that-its-focused-on-ai-generated-content-that-is-consumed-by-players-not-efficiency-tools-used-behind-the-scenes/)): content made before shipping, and content a model makes while the game runs. Disclosure covers what players see, hear or read.
-
-This policy points at the plans that build each disclosure. It does not change their acceptance.
+How Clockgrove tells players which content AI made (owner decision, 2026-11-07, issue 83). It uses Steam's two categories ([PC Gamer report](https://www.pcgamer.com/software/ai/steam-updates-ai-disclosure-form-to-specify-that-its-focused-on-ai-generated-content-that-is-consumed-by-players-not-efficiency-tools-used-behind-the-scenes/)): content made before shipping, and content a model makes while the game runs. It covers what players see, hear or read, and points at the plans that build each disclosure without changing their acceptance.
 
 ## Pre-generated content
 
 Assets made with AI before shipping: sprites, art, audio, text.
 
-- **Who discloses.** The engine refers to assets by id only and holds none of their files, provenance or review. A world's art, audio and their licences and review belong to the client that draws the world, so that client discloses its AI-made assets.
-- **Per asset.** An asset should record how it was made as an [IPTC Digital Source Type](https://cv.iptc.org/newscodes/digitalsourcetype/) (`trainedAlgorithmicMedia`, `compositeWithTrainedAlgorithmicMedia` or `digitalCreation`), in its provenance record and embedded in the file's XMP, so any tool or store can read it. Assetgrove writes it ([clockgrove/assetgrove#29](https://github.com/clockgrove/assetgrove/issues/29)).
+- **Who discloses.** The engine refers to assets by id only and holds no asset files, provenance or review. The client that draws the world owns its assets, so it discloses its AI-made ones.
+- **Per asset.** An asset records how it was made as an [IPTC Digital Source Type](https://cv.iptc.org/newscodes/digitalsourcetype/) (`trainedAlgorithmicMedia`, `compositeWithTrainedAlgorithmicMedia` or `digitalCreation`), in its provenance record and embedded in the file's XMP, so any tool or store can read it. Assetgrove writes it ([clockgrove/assetgrove#29](https://github.com/clockgrove/assetgrove/issues/29)).
 - **Review.** AI-made assets go through the same human review as any other asset: a named reviewer approves each one before it ships. Assetgrove never approves an asset.
 - **Requirement.** The PRD requires provenance on every asset ([PRD §6.4](../clockgrove-prd-v0.5.md#64-asset-pipeline)).
 
@@ -19,10 +15,10 @@ Assets made with AI before shipping: sprites, art, audio, text.
 
 Model output players see at runtime: actor conversations, actor speech, interpreted perspectives, generated text and summaries.
 
-- **Disclosed where it appears.** The UI labels it in place. Wave 5's voice disclosure is this category's UI: each session and, where ambiguous, each answer is labelled cognitive (the actor's own subjective words), interpreted (a narrated reading of modeled state; the object is not sentient) or canonical/operator (an authorized explanation from world evidence) ([Wave 5 §6.3](../waves/clockgrove-wave-5-conversations-models-capabilities-mcp-implementation-plan.md#63-voice-disclosure), [§14](../waves/clockgrove-wave-5-conversations-models-capabilities-mcp-implementation-plan.md#14-web-experience)).
+- **Disclosed where it appears.** The UI labels it in place (Wave 5 voice disclosure). Each session, and each ambiguous answer, is labelled cognitive (the actor's own words), interpreted (a narrated reading of modeled state; the object is not sentient) or canonical/operator (an authorized explanation from world evidence) ([Wave 5 §6.3](../waves/clockgrove-wave-5-conversations-models-capabilities-mcp-implementation-plan.md#63-voice-disclosure), [§14](../waves/clockgrove-wave-5-conversations-models-capabilities-mcp-implementation-plan.md#14-web-experience)).
 - **PRD requirements.** The UI discloses the interaction mode ([PRD §5.2](../clockgrove-prd-v0.5.md#52-chat-modes)) and whether an answer is an actor's belief, an interpreted perspective or canonical state ([PRD §10.2](../clockgrove-prd-v0.5.md#102-actor-activation-and-cognitive-turn-execution)).
 - **Authoring and previews.** Authoring shows its mode and authority, and preview results separate model-generated hypotheses from simulated consequences ([Wave 7 §12](../waves/clockgrove-wave-7-rules-timelines-authoring-implementation-plan.md#12-fast-forward-and-comparison), [§14](../waves/clockgrove-wave-7-rules-timelines-authoring-implementation-plan.md#14-authoring-web-experience)).
-- **The demo.** Raccoon World covers every response mode, each answer carries its mode and evidence, and players are tested on telling them apart ([Wave 8 §9.1](../waves/clockgrove-wave-8-living-neighborhood-demo-implementation-plan.md#91-required-modes-in-the-yard), [§9.2](../waves/clockgrove-wave-8-living-neighborhood-demo-implementation-plan.md#92-grounding), [RW-0806](../waves/clockgrove-wave-8-living-neighborhood-demo-implementation-plan.md#rw-0806--objectspace-conversation-and-interaction-polish), [§16.2](../waves/clockgrove-wave-8-living-neighborhood-demo-implementation-plan.md#162-product-rubrics)).
+- **The demo.** The Wave 8 demo covers every response mode, each answer carries its mode and evidence, and players are tested on telling them apart ([Wave 8 §9.1](../waves/clockgrove-wave-8-living-neighborhood-demo-implementation-plan.md#91-required-modes-in-the-yard), [§9.2](../waves/clockgrove-wave-8-living-neighborhood-demo-implementation-plan.md#92-grounding), [RW-0806](../waves/clockgrove-wave-8-living-neighborhood-demo-implementation-plan.md#rw-0806--objectspace-conversation-and-interaction-polish), [§16.2](../waves/clockgrove-wave-8-living-neighborhood-demo-implementation-plan.md#162-product-rubrics)).
 
 ### Guardrails
 
@@ -36,4 +32,4 @@ Players can mute, block and report an actor's proactive contact, and report publ
 
 ## Not player content
 
-Development tools are not disclosed as player content: Pendulum, coding agents, and models that help write code, docs or tests. This matches Steam's focus on content players consume. Assets those tools produce for players are still pre-generated content and follow that section.
+Development tools are not player content: Pendulum, coding agents, and models that help write code, docs or tests. Assets those tools make for players are pre-generated content.

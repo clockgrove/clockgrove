@@ -1,41 +1,30 @@
 # Clockgrove logo package
 
-Selected mark: **The Living Rings** — tree rings as persistent history, a bare hour twig, and a leafy minute branch representing a world that continues to grow.
+Mark: **The Living Rings**. Tree rings stand for persistent history, a bare hour twig and a leafy minute branch for a world that keeps growing.
 
-## Master files
+The Clockgrove name and this logo are the project's trademarks and are not covered by the repository's MIT license. Use them to refer to Clockgrove, not to brand a fork or derivative.
 
-- `master/clockgrove-approved-original.png` — untouched approved artwork.
-- `master/clockgrove-icon-cream-1024.png` — primary brand icon on warm cream.
-- `master/clockgrove-icon-slate-1024.png` — full-bleed square icon for platforms that apply their own corner mask.
-- `master/clockgrove-mark-transparent-1024.png` — isolated mark with alpha transparency.
+## Files
 
-`master/clockgrove-approved-original.png` is stored in Git LFS; the other brand files are ordinary Git blobs.
+| File | Use |
+| --- | --- |
+| `master/clockgrove-approved-original.png` | untouched approved artwork, stored in Git LFS |
+| `master/clockgrove-icon-cream-1024.png` | primary icon on warm cream |
+| `master/clockgrove-icon-slate-1024.png` | full-bleed square icon for platforms that apply their own corner mask |
+| `master/clockgrove-mark-transparent-1024.png` | isolated mark with alpha |
+| `preview/clockgrove-logo-preview.png` | preview sheet |
+| `web/favicon.ico` | 16, 32 and 48 px favicon |
+| `web/favicon-16.png`, `web/favicon-32.png`, `web/favicon-48.png` | PNG favicons |
+| `web/apple-touch-icon.png` | 180 px |
+| `web/icon-192.png`, `web/icon-512.png` | web-app manifest icons |
 
-The Clockgrove name and this logo are the project's trademarks and are not covered by the repository's MIT license: use them to refer to Clockgrove, not to brand a fork or a derivative.
-
-## Web files
-
-- `web/favicon.ico` — bundled 16, 32, and 48 px favicon.
-- `web/favicon-16.png`, `favicon-32.png`, `favicon-48.png` — explicit PNG sizes.
-- `web/apple-touch-icon.png` — 180 px.
-- `web/icon-192.png`, `web/icon-512.png` — web-app manifest sizes.
-
-## Profile images
-
-- `profiles/clockgrove-x-profile-400.png` — 400 px PNG, below X's 2 MB limit and safe for its circular crop.
-- `profiles/clockgrove-x-header-1500x500.png` — panoramic X header with a quiet lower-left avatar zone.
-- `profiles/clockgrove-gmail-profile-720.png` — recommended Gmail/Google Account upload.
-- `profiles/clockgrove-gmail-profile-250.png` — compact minimum-size alternative.
-
-Recommended HTML:
+Every file except the approved original is an ordinary Git blob.
 
 ```html
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="/favicon-32.png" sizes="32x32">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 ```
-
-Recommended manifest entries:
 
 ```json
 {
@@ -48,9 +37,8 @@ Recommended manifest entries:
 
 ## Usage notes
 
-- Use the cream icon as the primary browser, app, and social-avatar treatment.
-- Use slate as the approved alternate when stronger dark-background contrast is needed.
-- Use the transparent mark over quiet cream, off-white, or slate surfaces.
-- Do not add clock numerals, robot/AI motifs, glossy effects, or hard geometric cleanup.
-- Preserve the irregular ring spacing, organic bark, bare hour twig, and leafy minute branch.
-- Avoid reproducing the raster artwork as a generic auto-traced vector; its printed texture is part of the identity.
+- Cream is the primary browser, app and avatar treatment; slate is the alternate for dark backgrounds.
+- Put the transparent mark on quiet cream, off-white or slate.
+- Do not add clock numerals, robot or AI motifs, gloss or geometric cleanup.
+- Keep the irregular ring spacing, organic bark, bare hour twig and leafy minute branch.
+- Do not auto-trace the raster into a vector; its printed texture is part of the identity.
