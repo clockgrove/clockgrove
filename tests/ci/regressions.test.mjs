@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, it } from "vitest";
+import { checklist, validateExitChecklist } from "../../scripts/ci/checklist.mjs";
 import {
   collectEvidence,
   fileInventory,
@@ -640,6 +641,32 @@ it("native recovery expects the runtime tools the lockfile installs, not an earl
   const earlier = { ...installed, wrangler: "4.156.2", miniflare: "5.20261102.0-beta" };
   expect(() => validateNativeRecoveryProof(proof(earlier), candidate, hash)).toThrow(
     "native recovery unsupported runtime/tool identity",
+  );
+});
+
+// Wave 0 checklist (scripts/ci/wave0-exit-checklist.json): an item's pending fact and the receipt
+// that can pass it travel with the item, so reordering or inserting items moves neither.
+it("the Wave 0 checklist keys its special cases by item, not position", async () => {
+  const { items } = JSON.parse(
+    await readFile(path.join(root, "scripts/ci/wave0-exit-checklist.json"), "utf8"),
+  );
+  const candidate = { commit: "c", tree: "t", clean: false };
+  const reordered = [{ item: "An inserted item.", owner: "W0-999" }, ...items.toReversed()];
+  const entries = checklist(candidate, execution, [], [], reordered);
+  expect(entries.map(({ item }) => item)).toEqual(reordered.map(({ item }) => item));
+  const pendingOf = (prefix) => entries.find(({ item }) => item.startsWith(prefix)).pending;
+  expect(pendingOf("Worker/DO composition route")).toBe("Hosted correlated staging route");
+  expect(pendingOf("Runtime-local state can be destroyed")).toMatch(/genuine native runtime-local/);
+  expect(pendingOf("Clean Linux bootstrap and recovery")).toMatch(/^Actual isolated disposal/);
+  expect(pendingOf("An inserted item.")).toMatch(/acceptance for W0-999;/);
+  const without = items.map(({ proof, ...rest }) =>
+    proof === "local-recovery" ? rest : { proof, ...rest },
+  );
+  expect(() => validateExitChecklist(without)).toThrow("must carry proof local-recovery");
+  const twice = items.map((entry) => ({ ...entry, proof: entry.proof ?? "native-recovery" }));
+  expect(() => validateExitChecklist(twice)).toThrow("must carry proof native-recovery");
+  expect(() => validateExitChecklist([{ item: "x", owner: "y", proof: "other" }])).toThrow(
+    "unknown checklist proof other",
   );
 });
 

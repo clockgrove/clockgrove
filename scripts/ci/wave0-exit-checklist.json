@@ -1,6 +1,6 @@
 {
   "wave": 0,
-  "note": "The Wave 0 exit checklist, each item with the work packet that owns its proof. Frozen when Wave 0 closed and its plan left docs/ (issue 706); scripts/ci/checklist.mjs records exactly one disposition per item.",
+  "note": "The Wave 0 exit checklist, each item with the work packet that owns its proof. Frozen when Wave 0 closed and its plan left docs/ (issue 706); scripts/ci/checklist.mjs records exactly one disposition per item. An item's optional pending names the fact it still waits on (default: the owner's focused capability evidence); proof names the receipt that can pass it, keyed here rather than by position so a reorder or insert cannot move a pass to another item.",
   "items": [
     {
       "item": "Repository layout and dependency rules are enforced.",
@@ -36,11 +36,14 @@
     },
     {
       "item": "Worker/DO composition route is deployed and correlated.",
-      "owner": "W0-004"
+      "owner": "W0-004",
+      "pending": "Hosted correlated staging route"
     },
     {
       "item": "Runtime-local state can be destroyed and rehydrated without changing canonical truth.",
-      "owner": "W0-010"
+      "owner": "W0-010",
+      "pending": "Current-candidate genuine native runtime-local storage loss; portable local/emulated recovery alone cannot qualify this item",
+      "proof": "native-recovery"
     },
     {
       "item": "Model/MCP/tool ports have deterministic test adapters and no mutation authority.",
@@ -52,7 +55,8 @@
     },
     {
       "item": "CI checks types, boundaries, contracts, migrations, security, supply chain and browser smoke tests.",
-      "owner": "W0-009"
+      "owner": "W0-009",
+      "pending": "Fresh exact published-head Quality/browser/artifact facts at final Objective review"
     },
     {
       "item": "No secret/private deployment material exists in repository source.",
@@ -64,11 +68,13 @@
     },
     {
       "item": "Clean Linux bootstrap and recovery qualification pass.",
-      "owner": "W0-010"
+      "owner": "W0-010",
+      "proof": "local-recovery"
     },
     {
       "item": "Wave 0 evidence manifest is accepted before Wave 1 product work begins.",
-      "owner": "W0-010"
+      "owner": "W0-010",
+      "pending": "Operator acceptance of full Wave 0 and independent exact-candidate focused review (needs-human); owned by issue 2"
     }
   ]
 }

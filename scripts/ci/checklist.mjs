@@ -13,33 +13,46 @@ const exitChecklist = JSON.parse(
   readFileSync(new URL("./wave0-exit-checklist.json", import.meta.url), "utf8"),
 ).items;
 export const checklistItems = exitChecklist.map(({ item }) => item);
-const owners = exitChecklist.map(({ owner }) => owner);
-export function checklist(candidate, execution, artifacts, results) {
-  return checklistItems
-    .map((item, index) => ({
-      item,
-      owner: owners[index],
-      commit: candidate.commit,
-      tree: candidate.tree,
-      disposition: "pending",
-      command: null,
-      job: execution.provider === "github-actions" ? "Quality/quality" : null,
-      artifact: null,
-      digest: null,
-      observed: null,
-      pending:
-        index === 8
-          ? "Hosted correlated staging route"
-          : index === 9
-            ? "Current-candidate genuine native runtime-local storage loss; portable local/emulated recovery alone cannot qualify this item"
-            : index === 12
-              ? "Fresh exact published-head Quality/browser/artifact facts at final Objective review"
-              : index === 16
-                ? "Operator acceptance of full Wave 0 and independent exact-candidate focused review (needs-human); owned by issue 2"
-                : `Current-candidate focused capability evidence and acceptance for ${owners[index]}; historical commands alone are insufficient`,
+
+/** The receipts that can pass an item, each named on exactly one item by the data file's `proof`. */
+const PROOFS = ["native-recovery", "local-recovery"];
+
+/** Refuses a checklist whose proof keys are missing, repeated or unknown, so a pass cannot drift. */
+export function validateExitChecklist(items) {
+  for (const { proof } of items)
+    assert(proof === undefined || PROOFS.includes(proof), `unknown checklist proof ${proof}`);
+  for (const proof of PROOFS)
+    assert.equal(
+      items.filter((entry) => entry.proof === proof).length,
+      1,
+      `exactly one checklist item must carry proof ${proof}`,
+    );
+}
+validateExitChecklist(exitChecklist);
+
+export function checklist(candidate, execution, artifacts, results, items = exitChecklist) {
+  validateExitChecklist(items);
+  return items
+    .map(({ item, owner, pending, proof }) => ({
+      entry: {
+        item,
+        owner,
+        commit: candidate.commit,
+        tree: candidate.tree,
+        disposition: "pending",
+        command: null,
+        job: execution.provider === "github-actions" ? "Quality/quality" : null,
+        artifact: null,
+        digest: null,
+        observed: null,
+        pending:
+          pending ??
+          `Current-candidate focused capability evidence and acceptance for ${owner}; historical commands alone are insufficient`,
+      },
+      proof,
     }))
-    .map((entry) => {
-      if (entry.item === checklistItems[9]) {
+    .map(({ entry, proof }) => {
+      if (proof === "native-recovery") {
         const native = nativeRecoveryReceipt(candidate, artifacts, results);
         if (!native) return entry;
         return {
@@ -53,9 +66,9 @@ export function checklist(candidate, execution, artifacts, results) {
           pending: null,
         };
       }
-      if (entry.item !== checklistItems[15]) return entry;
+      if (proof !== "local-recovery") return entry;
       const names = ["bootstrap.json", "local-recovery.json", "reproduction.json"];
-      const proof = names.map((name) => artifacts.find((artifact) => artifact.path === name));
+      const receipts = names.map((name) => artifacts.find((artifact) => artifact.path === name));
       const recovery = results.find((result) => sameCommand(result.command, localRecoveryCommand));
       if (recovery?.status === "passed") {
         assertPassingReceiptFacts(recovery, candidate, localRecoveryCommand);
@@ -67,7 +80,7 @@ export function checklist(candidate, execution, artifacts, results) {
           "recovery retained log digest mismatch",
         );
       }
-      if (!candidate.clean || proof.some((value) => !value) || recovery?.status !== "passed")
+      if (!candidate.clean || receipts.some((value) => !value) || recovery?.status !== "passed")
         return {
           ...entry,
           pending:
@@ -78,7 +91,7 @@ export function checklist(candidate, execution, artifacts, results) {
         disposition: "passed",
         command: recovery.command,
         artifact: "local-recovery.json",
-        digest: proof[1].digest,
+        digest: receipts[1].digest,
         observed:
           "Named local capability only: isolated bootstrap/disposal, exact restored PostgreSQL history, portable local/emulated recovery, independent worker/web build inventories; external review and published CI comparison pending",
         pending: null,
