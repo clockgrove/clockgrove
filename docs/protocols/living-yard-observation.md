@@ -7,7 +7,7 @@ and scoped authorization. No read grants command authority. The diagnostic socke
 
 | Grant | Authorizes |
 | --- | --- |
-| `runtime:world-observe` | Every read in this document except the journal |
+| `runtime:world-observe` | Every read in this document except the causal chain, runtime state and journal |
 | `runtime:world-inspect` | Operator inspection: causal chain, runtime state, journal. Does not imply observation. |
 | `runtime:world-operate` | Operator mutations such as publication repair and message replay |
 

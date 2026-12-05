@@ -146,8 +146,7 @@ A revision's event ID is `belief-revision:` and the SHA-256 of canonical
 ID and writes nothing. Two worlds built from one pack give different belief IDs. Two timelines of
 one world share a belief ID but differ in revision event IDs.
 
-`decodeBeliefRevised` decodes it; a malformed body is refused as `cognitive-provenance-missing`. A
-version-1 row carries only `beliefId` and provenance and is never given to a decision.
+`decodeBeliefRevised` decodes it; a malformed body is refused as `cognitive-provenance-missing`.
 
 ### Recording revisions (issue 498)
 
@@ -277,8 +276,8 @@ hash. Rows are immutable: no update, delete or truncate.
   ceiling must hold `private_cognition`. One exception: `clockgrove.activation_perceptions` gives the
   owner of an actor's activation policy four fields of each `PerceptionRecorded`: event ID,
   `actor_sequence`, `sourceEventType` and `detailLevel`
-  ([proactive activation](conversation-fibers.md#proactive-activation)). A read returns the events
-  after a given `actor_sequence`, at most 1 to 2,000. A caller pages on from the last sequence read.
+  ([proactive activation](conversation-fibers.md#proactive-activation)). A read returns at most
+  `limit` (1 to 2,000) events after a given `actor_sequence`. A caller pages on from the last sequence read.
 - **Write.** Each row records the writing principal (the session's own), its command and its authority
   decision. The insert policy requires that decision to allow the same world and timeline under a
   ceiling holding `private_cognition`.
