@@ -108,9 +108,9 @@ native client that sends no `Origin` is admitted on its token.
 
 An operator installs a remote MCP server, reviews its tools and binds them to actors. The local
 path is in [local runtime composition](#local-runtime-composition) and the
-[operator procedure](../runbooks/runtime.md#local-operator-lifecycle). Hosted composition is not
-built; tracked in issue 3. `apps/runtime/src/mcp-composition.ts` throws until a hosted egress check
-passes.
+[operator procedure](../runbooks/runtime.md#local-operator-lifecycle). Hosted composition is
+off until issue 3's hosted egress check passes: `apps/runtime/src/mcp-composition.ts` throws outside
+`local`.
 
 To enable it, turn on the Workers
 [`global_fetch_strictly_public`](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public)

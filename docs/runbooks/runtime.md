@@ -797,7 +797,7 @@ lives in the physical DLQ. Neither is copied to the other.
 
 1. **Alert.** Count records whose `event` is `world_reactions_publication_failed` or
    `world_reactions_dead_lettered`, per environment, in Workers Logs or Logpush. Fire at 1 or more in
-   any 5-minute window. Delivering the alert to a destination is not built; tracked in issue 2.
+   any 5-minute window. Delivering the alert to a destination is not built.
 2. **Diagnose.** `POST /v1/runtime/runtime-state` lists failed publications (`status: failed`) and
    dead-lettered messages (`status: delivered` with `deadLetter`), with their message IDs. A due
    pending row or expired lease needs nothing.
@@ -1073,7 +1073,7 @@ three labelled cases built with the native scorer, one of which disagrees with u
 ## Remote MCP installation readiness
 
 The [MCP installation protocol](../protocols/mcp.md) separates local acceptance from hosted
-activation. Hosted private-egress verification is not built; tracked in issue 3. Until then,
+activation. Hosted private-egress verification is pending on issue 3. Until then,
 `composeMcpOperator` and the deployed Worker refuse any environment but `local`. A local fixture
 network port is never a production loopback allowance.
 
