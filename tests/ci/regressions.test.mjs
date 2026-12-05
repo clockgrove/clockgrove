@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, it } from "vitest";
+import { changeScope, shareCommands } from "../../scripts/ci/change-checks.mjs";
 import { checklist, validateExitChecklist } from "../../scripts/ci/checklist.mjs";
 import {
   collectEvidence,
@@ -344,6 +345,23 @@ it(
     }),
   60_000,
 );
+// Issue 725: a pull request runs the advisory lookup only when it changes the lockfile, and the
+// infrastructure checks only when it changes infrastructure, a script they import included.
+it("a change runs the supply-chain and infrastructure checks only when it touches them", () => {
+  const names = (files) => shareCommands("checks", changeScope(files)).map(([name]) => name);
+  expect(names(["README.md", "packages/kernel/src/index.ts"])).toEqual(["check", "verify-docs"]);
+  expect(names(["pnpm-lock.yaml"])).toEqual(["check", "verify-docs", "supply-chain"]);
+  for (const file of ["infra/main.tf", "tests/cloud/a.test.mjs", "scripts/lib/opentofu.mjs"])
+    expect(names([file])).toEqual([
+      "check",
+      "verify-docs",
+      "infra-validate",
+      "infra-plan",
+      "test-cloud",
+    ]);
+  expect(names(undefined)).toHaveLength(6);
+  expect(shareCommands("tests", changeScope([]))).toEqual([["test", ["pnpm", "test"]]]);
+});
 it("Quality measures a pull request against the main its merge commit was built on, not the event's base.sha", () =>
   inTemporary("clockgrove-contract-base-", async (directory) => {
     const quality = await readFile(path.join(root, ".github/workflows/quality.yml"), "utf8");
