@@ -91,13 +91,13 @@ Focused suites rerun files the canonical commands already run:
 | --- | --- |
 | `pnpm run qualify:wave0` | Wave 0 evidence ([Local qualification](#local-qualification)). |
 | `pnpm run qualify:wave1:long-runs [<dir>] [--concurrency <n>]` | `wave1-long-runs.json`: 30-day and one-year runs on Node and workerd. Bundles must be byte-identical; each run's wall time and peak memory must stay within `WAVE1_LONG_RUN_BUDGETS` (`scripts/ci/qualify-wave1-long-runs.mjs`). |
-| `pnpm run qualify:wave1 [--qualification <dir>] [--long-runs <dir>] [--out <dir>]` | `wave1-evidence-manifest.json`; its exit items are in `scripts/ci/wave1-exit-checklist.json`. |
-| `pnpm run qualify:wave2 [--qualification <dir>] [--wave2 <dir>] [--out <dir>]` | `wave2-evidence-manifest.json`; its exit items are in `scripts/ci/wave2-exit-checklist.json`. `test:db` and `test:long-run` write its inputs only when `CLOCKGROVE_WAVE2_EVIDENCE` names a directory. |
+| `pnpm run qualify:wave1 [--qualification <dir>] [--long-runs <dir>] [--out <dir>]` | `wave1-evidence-manifest.json`; exit items: `scripts/ci/wave1-exit-checklist.json`. |
+| `pnpm run qualify:wave2 [--qualification <dir>] [--wave2 <dir>] [--out <dir>]` | `wave2-evidence-manifest.json`; exit items: `scripts/ci/wave2-exit-checklist.json`. `test:db` and `test:long-run` write its inputs only when `CLOCKGROVE_WAVE2_EVIDENCE` names a directory. |
 | `pnpm run qualify:wave3:load-curves [<dir>]` | `wave3-load-curves.json`: the §19 load fixture alone, with a 10-minute wall-time bound ([runtime.md](runtime.md#runtime-budgets-and-load-curves)). |
-| `pnpm run qualify:wave3 [--qualification <dir>] [--load-curves <dir>] [--out <dir>]` | `wave3-evidence-manifest.json`; its exit items are in `scripts/ci/wave3-exit-checklist.json`. |
+| `pnpm run qualify:wave3 [--qualification <dir>] [--load-curves <dir>] [--out <dir>]` | `wave3-evidence-manifest.json`; exit items: `scripts/ci/wave3-exit-checklist.json`. |
 | `pnpm run qualify:wave5 [--out <dir>]` | `wave5-manifest.json`, default `.qualification/wave5-<ms>/`. Runs the suites in `scripts/ci/qualify-wave5-scenarios.json` and `test:db` on the fixture world with every live model switch and provider key cleared. |
 
-Each manifest gives every literal plan item one disposition; validation recomputes each and refuses any that claims more than its evidence.
+Each manifest gives every exit item one disposition; validation recomputes each and refuses any that claims more than its evidence.
 
 ### CI
 
