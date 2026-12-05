@@ -1,5 +1,6 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,8 +13,17 @@ import {
 import { type CommandEnvelope } from "@clockgrove/contracts";
 import type { HydratedWorldOwner, PostgreSqlClient } from "@clockgrove/persistence";
 import { Agent, fetch, type Response, type WebSocket } from "undici";
-import { expect } from "vitest";
+import {
+  expect,
+  onTestFinished,
+  type RunnerTestCase,
+  type RunnerTestSuite,
+  TestRunner,
+} from "vitest";
 import { REPO_ROOT } from "../../../../packages/simulator/cli/repo.js";
+// biome-ignore format: @ts-expect-error covers only the next line.
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { abandonSharedRuntime, bundleWorker, createWorldDatabase, removeWorldStorage, runtimeBundleVariable, withRuntimeWorld } from "../../../../packages/testkit/src/runtime.mjs";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { applyMigrations, psql, withDisposableDatabase } from "../../../../scripts/database/lib.mjs";
@@ -34,9 +44,72 @@ import {
 import { recordWave5Observability } from "./wave5-observability.js";
 
 const require = createRequire(import.meta.url);
-const wranglerPackage = require.resolve("wrangler/package.json");
-const { Miniflare, convertV4MiniflareOptions } = createRequire(wranglerPackage)("miniflare");
+const { Miniflare, convertV4MiniflareOptions } = createRequire(
+  require.resolve("wrangler/package.json"),
+)("miniflare");
 const fixtureVariable = "CLOCKGROVE_WORLD_OWNER_FIXTURE";
+/** The fixture of the child tests a parent runs in its own process; a child run's is in the env. */
+const inProcess = new AsyncLocalStorage<{
+  readonly fixture: NativeFixture;
+  readonly test: RunnerTestCase;
+}>();
+const defaultVitestConfig = "apps/runtime/vitest.runtime.config.ts";
+/**
+ * Files whose child tests still run in a child Vitest run. perceptions.journey chooses its tests by
+ * pack when the file is collected and holds one world across its tests from a `beforeAll`.
+ */
+const CHILD_RUN = new Set(["apps/runtime/test/perceptions.journey.postgres.test.ts"]);
+const LOSES_STORAGE = "restarts the runtime with its local storage lost, as on a new host";
+const RESTARTS = "restarts the runtime on its storage, as after a crash";
+const BOTH = "restarts the runtime both on its storage and with it lost (crash recovery)";
+/**
+ * Test files that restart the runtime (`replace`), each with its reason (issue 723). Each of their
+ * worlds gets a runtime of its own instead of the test process's shared one; `replace` on a world of
+ * the shared runtime refuses and names this list.
+ */
+const OWN_RUNTIME: Readonly<Record<string, string>> = {
+  "apps/runtime/test/approved-write.journey.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/autonomous-cap.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/autonomous-parity.long-run.test.ts": BOTH,
+  "apps/runtime/test/autonomous-parity.postgres.test.ts": BOTH,
+  "apps/runtime/test/autonomous-recovery.postgres.test.ts": RESTARTS,
+  "apps/runtime/test/conversations.journey.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/decision-evidence/moderation-shadow.postgres.test.ts": RESTARTS,
+  "apps/runtime/test/decision-evidence/retention.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/decision-evidence/shadow.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/decision-evidence/wake-triage.postgres.test.ts": BOTH,
+  "apps/runtime/test/delayed-delivery.journey.postgres.test.ts": RESTARTS,
+  "apps/runtime/test/durable-catch-up.postgres.test.ts": BOTH,
+  "apps/runtime/test/durable-provisioning.postgres.test.ts": BOTH,
+  "apps/runtime/test/native-parity.long-run.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/native-parity.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/owner-metrics.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/proactive-write.journey.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/queue-lifecycle.postgres.test.ts": BOTH,
+  "apps/runtime/test/reply-governance.journey.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/research.journey.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/scene-delivery.postgres.test.ts": RESTARTS,
+  "apps/runtime/test/timeline-clock.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/turn-fibers.journey.postgres.test.ts": BOTH,
+  "apps/runtime/test/world-owner.postgres.test.ts": BOTH,
+  "scripts/moderation-shadow-report.session.mjs": RESTARTS,
+};
+/** Test files that restore their database from `<database>_pristine` by name, with their reason. */
+const PRISTINE_BY_NAME: Readonly<Record<string, string>> = {
+  "apps/runtime/test/durable-provisioning.postgres.test.ts":
+    "its restore() recreates the database from `<database>_pristine` itself",
+};
+/**
+ * Test files whose tests are the steps of one journey, each continuing from the database rows,
+ * storage and module variables the step before left; every world of one parent run keeps the
+ * provisioned database and one storage directory.
+ */
+const ONE_JOURNEY: Readonly<Record<string, string>> = {
+  "apps/runtime/test/decision-cognition.journey.postgres.test.ts":
+    "later steps read the beliefs, history and step counter the first step recorded",
+  "apps/runtime/test/timeline-forks.journey.postgres.test.ts":
+    "the cut it records forks the cognitive events the walks before it wrote",
+};
 // One connection per request. workerd closes an idle keep-alive connection after 5 s; a request
 // that reuses it after the test's event loop was blocked longer (an in-process kernel step) races
 // that close and fails with "other side closed".
@@ -52,6 +125,32 @@ interface NativeFixture extends DatabaseFixture {
   readonly packName: string;
   readonly queues: boolean;
 }
+interface RuntimeBundle {
+  readonly output: string;
+  readonly entry: string;
+}
+
+declare module "vitest" {
+  export interface ProvidedContext {
+    /** The Worker the run's global setup bundles once (@clockgrove/testkit/runtime). */
+    runtimeWorker: {
+      readonly name: string;
+      readonly main: string;
+      readonly compatibilityDate: string;
+      readonly compatibilityFlags: readonly string[];
+    };
+  }
+}
+/** A world of @clockgrove/testkit/runtime: its storage, its clock and its runtime while started. */
+interface RuntimeWorld {
+  readonly storage: string;
+  readonly clock: NativeClock & { readonly offsetMs: number };
+  runtime(): NativeRuntime | undefined;
+  start(): Promise<void>;
+  stop(): Promise<void>;
+  /** Empties `storage` while the world is stopped. */
+  wipe(): Promise<void>;
+}
 interface BridgedFixture extends DatabaseFixture {
   withLoopbackTransport<T>(
     operation: (port: number) => Promise<T>,
@@ -60,7 +159,6 @@ interface BridgedFixture extends DatabaseFixture {
 }
 interface NativeRuntime {
   readonly ready: Promise<URL>;
-  dispose(): Promise<void>;
   dispatchFetch(
     url: string,
     init: {
@@ -156,7 +254,7 @@ export async function runNativeWorldOwnerProcess(
   testFile: string,
   packName = "fixture",
   {
-    vitestConfig = "apps/runtime/vitest.runtime.config.ts",
+    vitestConfig = defaultVitestConfig,
     timeoutMs = 120_000,
     inheritOutput = false,
     queues = false,
@@ -169,55 +267,35 @@ export async function runNativeWorldOwnerProcess(
     testNamePattern = undefined as string | undefined,
   } = {},
 ): Promise<void> {
+  // Read before the first await: concurrent tests share the runner's current test.
+  const parent = TestRunner.getCurrentTest<RunnerTestCase | undefined>();
+  const shared = process.env[runtimeBundleVariable];
+  // The run's one runtime per test process serves the child tests here, a world per test.
+  const runsHere =
+    parent !== undefined &&
+    shared !== undefined &&
+    vitestConfig === defaultVitestConfig &&
+    !CHILD_RUN.has(testFile) &&
+    !process.env.CLOCKGROVE_WAVE4_CHILD_RESULTS;
   await withSubprocessDeadline(async () => {
     const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-owner-"));
-    let bundling: ReturnType<typeof ownedSubprocess> | undefined;
+    let bundling: Promise<RuntimeBundle> | undefined;
     try {
-      const config = path.join(owner, "wrangler.json");
-      const output = path.join(owner, "bundle");
-      await writeFile(
-        config,
-        JSON.stringify({
-          name: "world-owner",
-          main: path.join(import.meta.dirname, "native.worker.ts"),
-          compatibility_date: "2026-10-01",
-          compatibility_flags: ["nodejs_compat"],
-        }),
-      );
-      // The Worker bundles while the database is copied or built (issue 580); the
-      // bundle is awaited before the child needs it and before the directory is removed.
-      bundling = ownedSubprocess(
-        process.execPath,
-        [
-          path.join(path.dirname(wranglerPackage), "bin/wrangler.js"),
-          "deploy",
-          "--dry-run",
-          "--config",
-          config,
-          "--outdir",
-          output,
-        ],
-        {
-          env: {
-            PATH: process.env.PATH,
-            HOME: owner,
-            XDG_CONFIG_HOME: owner,
-            WRANGLER_SEND_METRICS: "false",
-            CI: "true",
-          },
-        },
-      );
-      const bundle = bundling;
-      const bundledEntry = async () => {
-        const bundled = await bundle;
-        expect(bundled.error, bundled.stderr).toBeUndefined();
-        expect(bundled.status, bundled.stderr).toBe(0);
-        const entries = (await readdir(output)).filter((name) => name.endsWith(".js"));
-        expect(entries.length).toBe(1);
-        const entry = entries[0];
-        if (entry === undefined) throw new Error("native bundle entry missing");
-        return entry;
-      };
+      // The run's global setup bundled the Worker once (issue 723); a run without it (the long
+      // runs) bundles here, while the database is copied or built (issue 580). The bundle is
+      // awaited before the child needs it and before the directory is removed.
+      const bundle: Promise<RuntimeBundle> =
+        shared === undefined
+          ? bundleWorker({
+              name: "world-owner",
+              main: path.join(import.meta.dirname, "native.worker.ts"),
+              compatibilityDate: "2026-10-01",
+              compatibilityFlags: ["nodejs_compat"],
+              outdir: owner,
+            })
+          : Promise.resolve(JSON.parse(shared) as RuntimeBundle);
+      bundle.catch(() => {});
+      bundling = bundle;
       // The migrated, provisioned world is a template the run builds once per pack and copies.
       const build = async (fixture: BridgedFixture) => {
         await applyMigrations(fixture.tools, fixture.environment);
@@ -280,10 +358,25 @@ export async function runNativeWorldOwnerProcess(
             fixture,
             "postgres",
           )(`CREATE DATABASE ${fixture.database}_pristine TEMPLATE ${fixture.database}`);
-          const entry = await bundledEntry();
+          const { output, entry } = await bundle;
           // The child must not write the parent's Qualification evidence.
           const { CLOCKGROVE_WAVE2_EVIDENCE: _evidence, ...inherited } = process.env;
           await fixture.withLoopbackTransport(async (port) => {
+            const native: NativeFixture = {
+              tools: fixture.tools,
+              environment: fixture.environment,
+              database: fixture.database,
+              owner,
+              output,
+              entry,
+              port,
+              packName,
+              queues,
+            };
+            if (runsHere && parent !== undefined) {
+              await runChildTests(parent, native, testNamePattern, timeoutMs);
+              return;
+            }
             const result = await ownedSubprocess(
               process.execPath,
               [
@@ -307,20 +400,7 @@ export async function runNativeWorldOwnerProcess(
                 // Issue 457: echoed live rather than inherited, so the child's stderr (its failed
                 // assertion) is in the message below when it exits non-zero.
                 echo: inheritOutput,
-                env: {
-                  ...inherited,
-                  [fixtureVariable]: JSON.stringify({
-                    tools: fixture.tools,
-                    environment: fixture.environment,
-                    database: fixture.database,
-                    owner,
-                    output,
-                    entry,
-                    port,
-                    packName,
-                    queues,
-                  }),
-                },
+                env: { ...inherited, [fixtureVariable]: JSON.stringify(native) },
               },
             );
             if (!inheritOutput) process.stdout.write(result.stdout + result.stderr);
@@ -342,11 +422,110 @@ export async function runNativeWorldOwnerProcess(
         },
       );
     } finally {
-      await bundling;
-      await rm(owner, { recursive: true, force: true });
+      await bundling?.catch(() => {});
+      // The test process's runtime may still run on a world's storage under it.
+      await removeWorldStorage(owner);
       await expect(access(owner)).rejects.toMatchObject({ code: "ENOENT" });
     }
   }, timeoutMs + 60_000);
+}
+
+/**
+ * Runs the parent's file's child tests (registered skipped in this, the parent's, collection) in
+ * file order, each in a world of its own on this process's runtime; consecutive concurrent tests
+ * run together. Each prints one line; the first failure, named by its test, fails the parent.
+ */
+async function runChildTests(
+  parent: RunnerTestCase,
+  fixture: NativeFixture,
+  testNamePattern: string | undefined,
+  timeoutMs: number,
+): Promise<void> {
+  const pattern = testNamePattern === undefined ? undefined : new RegExp(testNamePattern);
+  const children: RunnerTestCase[] = [];
+  const collect = (suite: RunnerTestSuite) => {
+    for (const task of suite.tasks)
+      if (task.type === "suite") collect(task);
+      else if (
+        task.type === "test" &&
+        task !== parent &&
+        task.mode === "skip" &&
+        TestRunner.getTestFn(task) !== undefined &&
+        (pattern === undefined || pattern.test(task.fullTestName))
+      )
+        children.push(task);
+  };
+  collect(parent.file);
+  // A file of one test branches on isNativeWorldOwnerChild() inside it: it runs again, as the child.
+  if (children.length === 0) children.push(parent);
+  const errors = new Map<RunnerTestCase, unknown>();
+  const run = async (task: RunnerTestCase) => {
+    const started = performance.now();
+    const test = TestRunner.getTestFn(task) as unknown as (context: unknown) => Promise<unknown>;
+    let failed = false;
+    const running = { fixture, test: task };
+    const fail = (error: unknown) => {
+      failed = true;
+      if (!errors.has(task)) errors.set(task, error);
+    };
+    await inProcess.run(running, () => test(task.context)).catch(fail);
+    // A world that fails to end (its database copy not dropped, say) fails its test.
+    await endTestWorld(running).catch(fail);
+    const ms = Math.round(performance.now() - started);
+    process.stdout.write(`   ${failed ? "×" : "✓"} ${task.fullTestName} ${ms}ms\n`);
+  };
+  // A child run had its own copy of the environment, which its tests may change.
+  let environment = { ...process.env };
+  const restoreEnvironment = () => {
+    for (const name of Object.keys(process.env))
+      if (!(name in environment)) delete process.env[name];
+    Object.assign(process.env, environment);
+  };
+  let timedOut = false;
+  const all = async () => {
+    for (let index = 0; index < children.length && !timedOut; ) {
+      const group = [children[index] as RunnerTestCase];
+      while (group[0]?.concurrent && children[index + group.length]?.concurrent)
+        group.push(children[index + group.length] as RunnerTestCase);
+      index += group.length;
+      environment = { ...process.env };
+      await Promise.allSettled(group.map(run));
+      // Past the deadline the environment is the next file's: the timeout restored this one's.
+      if (!timedOut) restoreEnvironment();
+    }
+  };
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    all(),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        // As the child run's deadline killed its process: stop every runtime the tests still run
+        // on, free the shared one for the next file and drop the overrunning tests' worlds.
+        timedOut = true;
+        restoreEnvironment();
+        const stopped = (async () => {
+          await abandonSharedRuntime();
+          await Promise.allSettled(children.map((task) => endTestWorld({ fixture, test: task })));
+        })();
+        stopped.finally(() =>
+          reject(new Error(`${parent.file.name}'s child tests ran past ${timeoutMs} ms`)),
+        );
+      }, timeoutMs);
+    }),
+  ]).finally(() => clearTimeout(timer));
+  const [first, ...others] = children.flatMap((task) =>
+    errors.has(task) ? [{ name: task.fullTestName, error: errors.get(task) }] : [],
+  );
+  if (first === undefined) return;
+  for (const other of others)
+    process.stderr.write(
+      `× ${other.name}: ${String((other.error as Error)?.message ?? other.error)}\n`,
+    );
+  if (first.error instanceof Error) {
+    first.error.message = `${first.name}: ${first.error.message}`;
+    throw first.error;
+  }
+  throw new Error(`${first.name}: ${String(first.error)}`);
 }
 
 /** Each Durable Object with local storage, by binding, from the runtime's persistence directory. */
@@ -374,7 +553,50 @@ async function durableObjects(
 }
 
 export function isNativeWorldOwnerChild(): boolean {
-  return process.env[fixtureVariable] !== undefined;
+  return inProcess.getStore() !== undefined || process.env[fixtureVariable] !== undefined;
+}
+
+/** A test's world: its copy of the provisioned database and its storage, made on first use. */
+interface WorldOfTest {
+  readonly database: string;
+  readonly storage: string;
+  readonly made: Promise<void>;
+  end(): Promise<void>;
+}
+/** By the test, or in the parent's process by the run of the test (packs run one test each). */
+const testWorlds = new Map<object, WorldOfTest>();
+
+function worldOfTest(test: object, parent: NativeFixture, file: string): WorldOfTest {
+  const existing = testWorlds.get(test);
+  if (existing !== undefined) return existing;
+  const id = randomUUID().slice(0, 8);
+  const database = `${parent.database}_w${id}`;
+  const cluster = truthOf(parent, "postgres");
+  const copies = Object.hasOwn(PRISTINE_BY_NAME, file)
+    ? [database, `${database}_pristine`]
+    : [database];
+  const made = (async () => {
+    for (const copy of copies)
+      await cluster(`CREATE DATABASE ${copy} TEMPLATE ${parent.database}_pristine`);
+  })();
+  made.catch(() => {});
+  const world: WorldOfTest = {
+    database,
+    storage: path.join(parent.owner, "worlds", id),
+    made,
+    async end() {
+      testWorlds.delete(test);
+      await made.catch(() => {});
+      await removeWorldStorage(world.storage);
+      for (const copy of copies) await cluster(`DROP DATABASE IF EXISTS ${copy} WITH (FORCE)`);
+    },
+  };
+  testWorlds.set(test, world);
+  return world;
+}
+
+async function endTestWorld(test: object): Promise<void> {
+  await testWorlds.get(test)?.end();
 }
 
 /** Finite real-provider surface reused by owner safety and downstream scenario parity. */
@@ -388,9 +610,35 @@ export async function withNativeWorldOwner(
   } = {},
 ): Promise<void> {
   const inherited = process.env[fixtureVariable];
-  if (inherited === undefined)
-    throw new Error("run this journey through runNativeWorldOwnerProcess");
-  const fixture = JSON.parse(inherited) as NativeFixture;
+  const running = inProcess.getStore();
+  const parent =
+    running?.fixture ??
+    (inherited === undefined ? undefined : (JSON.parse(inherited) as NativeFixture));
+  if (parent === undefined) throw new Error("run this journey through runNativeWorldOwnerProcess");
+  const testFile = path
+    .relative(REPO_ROOT, expect.getState().testPath ?? "")
+    .replaceAll(path.sep, "/");
+  const ownRuntime = Object.hasOwn(OWN_RUNTIME, testFile);
+  // Each test's world: its own copy of the provisioned database and its own storage, kept across
+  // the test's calls. A file whose tests are one journey's steps keeps the provisioned database and
+  // one storage, so each step starts where the last stopped.
+  const test = running ?? TestRunner.getCurrentTest<RunnerTestCase | undefined>();
+  const fresh = test !== undefined && !testWorlds.has(test);
+  const ownWorld =
+    test === undefined || Object.hasOwn(ONE_JOURNEY, testFile)
+      ? undefined
+      : worldOfTest(test, parent, testFile);
+  // A child run's test ends its world itself; runChildTests ends an in-process test's.
+  if (ownWorld !== undefined && fresh && running === undefined)
+    onTestFinished(() => endTestWorld(test as object));
+  await ownWorld?.made;
+  const database = ownWorld?.database ?? parent.database;
+  const pristine = `${parent.database}_pristine`;
+  const fixture: NativeFixture = {
+    ...parent,
+    database,
+    environment: { ...parent.environment, PGDATABASE: database },
+  };
   const runtimeSource = JSON.parse(
     await readFile(
       path.resolve(REPO_ROOT, "worlds", packDirectory(fixture.packName), "runtime.json"),
@@ -423,13 +671,12 @@ export async function withNativeWorldOwner(
   };
   const sql = truthOf(fixture);
   const cluster = truthOf(fixture, "postgres");
-  const persistence = path.join(fixture.owner, "storage");
   const fixtureSecret = "local-reader-verification".repeat(2);
   const issuer = await fixtureIssuer();
-  let runtime: NativeRuntime | undefined;
+  let runtimeWorld: RuntimeWorld | undefined;
+  const current = () => runtimeWorld?.runtime();
   let provisioningFaultsDisabled = false;
   let provisioningLaunchDisabled = false;
-  let clockOffsetMs = 0;
   // The test SpaceDO restores its perception fault only within this session (issue 616).
   const ownerSession = randomUUID();
   const connection = (role: string) => {
@@ -438,157 +685,151 @@ export async function withNativeWorldOwner(
     return url.toString();
   };
   const logs: string[] = [];
-  const start = () => {
-    runtime = new Miniflare(
-      convertV4MiniflareOptions({
-        name: "world-owner",
-        host: "127.0.0.1",
-        rootPath: fixture.owner,
-        modulesRoot: fixture.output,
-        modules: true,
-        scriptPath: path.join(fixture.output, fixture.entry),
-        compatibilityDate: "2026-10-01",
-        compatibilityFlags: ["nodejs_compat"],
-        resourcePersistencePath: persistence,
-        cf: false,
-        handleStructuredLogs: (log: { readonly message: string }) => logs.push(log.message),
-        durableObjects: {
-          WORLD_DO: { className: "WorldDO", useSQLite: true },
-          SPACE_DO: { className: "SpaceDO", useSQLite: true },
-          ACTOR_AGENT_DO: { className: "ActorAgentDO", useSQLite: true },
-        },
-        ...(fixture.queues
-          ? {
-              queueProducers: {
-                WORLD_REACTIONS_QUEUE: "clockgrove-production-world-reactions",
-                WORLD_REACTIONS_DLQ: "clockgrove-production-world-reactions-dlq",
-                ...(process.env.NATIVE_RESEARCH_ORIGIN
-                  ? {
-                      EXTERNAL_EFFECTS_QUEUE: "clockgrove-production-external-effects",
-                      EXTERNAL_EFFECTS_DLQ: "clockgrove-production-external-effects-dlq",
-                    }
-                  : {}),
+  const options = (persistence: string, started: RuntimeWorld) =>
+    convertV4MiniflareOptions({
+      name: "world-owner",
+      host: "127.0.0.1",
+      rootPath: fixture.owner,
+      modulesRoot: fixture.output,
+      modules: true,
+      scriptPath: path.join(fixture.output, fixture.entry),
+      compatibilityDate: "2026-10-01",
+      compatibilityFlags: ["nodejs_compat"],
+      resourcePersistencePath: persistence,
+      cf: false,
+      handleStructuredLogs: (log: { readonly message: string }) => logs.push(log.message),
+      durableObjects: {
+        WORLD_DO: { className: "WorldDO", useSQLite: true },
+        SPACE_DO: { className: "SpaceDO", useSQLite: true },
+        ACTOR_AGENT_DO: { className: "ActorAgentDO", useSQLite: true },
+      },
+      ...(fixture.queues
+        ? {
+            queueProducers: {
+              WORLD_REACTIONS_QUEUE: "clockgrove-production-world-reactions",
+              WORLD_REACTIONS_DLQ: "clockgrove-production-world-reactions-dlq",
+              ...(process.env.NATIVE_RESEARCH_ORIGIN
+                ? {
+                    EXTERNAL_EFFECTS_QUEUE: "clockgrove-production-external-effects",
+                    EXTERNAL_EFFECTS_DLQ: "clockgrove-production-external-effects-dlq",
+                  }
+                : {}),
+            },
+            queueConsumers: {
+              "clockgrove-production-world-reactions": {
+                maxBatchTimeout: 0,
+                maxRetries: 30,
+                deadLetterQueue: "clockgrove-production-world-reactions-dlq",
               },
-              queueConsumers: {
-                "clockgrove-production-world-reactions": {
-                  maxBatchTimeout: 0,
-                  maxRetries: 30,
-                  deadLetterQueue: "clockgrove-production-world-reactions-dlq",
-                },
-                "clockgrove-production-world-reactions-dlq": { maxBatchTimeout: 0 },
-                ...(process.env.NATIVE_RESEARCH_ORIGIN
-                  ? {
-                      "clockgrove-production-external-effects": {
-                        maxBatchTimeout: 0,
-                        maxRetries: 30,
-                        deadLetterQueue: "clockgrove-production-external-effects-dlq",
-                      },
-                      "clockgrove-production-external-effects-dlq": { maxBatchTimeout: 0 },
-                    }
-                  : {}),
+              "clockgrove-production-world-reactions-dlq": { maxBatchTimeout: 0 },
+              ...(process.env.NATIVE_RESEARCH_ORIGIN
+                ? {
+                    "clockgrove-production-external-effects": {
+                      maxBatchTimeout: 0,
+                      maxRetries: 30,
+                      deadLetterQueue: "clockgrove-production-external-effects-dlq",
+                    },
+                    "clockgrove-production-external-effects-dlq": { maxBatchTimeout: 0 },
+                  }
+                : {}),
+            },
+          }
+        : {}),
+      serviceBindings: {
+        PROVISIONING_ENTRY: { name: "world-owner", entrypoint: "WorldProvisioningEntrypoint" },
+      },
+      workflows: {
+        WORLD_CATCH_UP_WORKFLOW: {
+          name: "native-world-catch-up",
+          className: "WorldCatchUpWorkflow",
+        },
+        ...(!provisioningLaunchDisabled
+          ? {
+              WORLD_PROVISIONING_WORKFLOW: {
+                name: "native-world-provisioning",
+                className: "WorldProvisioningWorkflow",
               },
             }
           : {}),
-        serviceBindings: {
-          PROVISIONING_ENTRY: { name: "world-owner", entrypoint: "WorldProvisioningEntrypoint" },
+        WORLD_READINESS_WORKFLOW: {
+          name: "native-world-readiness",
+          className: "WorldReadinessWorkflow",
         },
-        workflows: {
-          WORLD_CATCH_UP_WORKFLOW: {
-            name: "native-world-catch-up",
-            className: "WorldCatchUpWorkflow",
-          },
-          ...(!provisioningLaunchDisabled
-            ? {
-                WORLD_PROVISIONING_WORKFLOW: {
-                  name: "native-world-provisioning",
-                  className: "WorldProvisioningWorkflow",
-                },
-              }
-            : {}),
-          WORLD_READINESS_WORKFLOW: {
-            name: "native-world-readiness",
-            className: "WorldReadinessWorkflow",
-          },
-        },
-        hyperdrives: { HYPERDRIVE: connection("clockgrove_runtime") },
-        r2Buckets: { ARTIFACTS_BUCKET: "clockgrove-local-artifacts" },
-        bindings: {
-          ...worldBindings,
-          ...(process.env.NATIVE_WAKE_TRIAGE_FULL_TURN_COST_MICROUSD === undefined
-            ? {}
-            : {
-                NATIVE_WAKE_TRIAGE_FULL_TURN_COST_MICROUSD:
-                  process.env.NATIVE_WAKE_TRIAGE_FULL_TURN_COST_MICROUSD,
-              }),
-          ...(process.env.NATIVE_MODERATION_SHADOW_SCRIPTED_TURNS === undefined
-            ? {}
-            : {
-                NATIVE_MODERATION_SHADOW_SCRIPTED_TURNS:
-                  process.env.NATIVE_MODERATION_SHADOW_SCRIPTED_TURNS,
-              }),
-          ...(process.env.MODERATION_SHADOW_CONFIG === undefined
-            ? {}
-            : { MODERATION_SHADOW_CONFIG: process.env.MODERATION_SHADOW_CONFIG }),
-          ...(process.env.NATIVE_MODERATION_SHADOW_SCRIPT === undefined
-            ? {}
-            : { NATIVE_MODERATION_SHADOW_SCRIPT: process.env.NATIVE_MODERATION_SHADOW_SCRIPT }),
-          ...Object.fromEntries(
-            [
-              "ACTOR_REPLY_SHADOW_CONFIG",
-              "NATIVE_ACTOR_REPLY_SHADOW_SCRIPT",
-              "CONVERSATION_MESSAGE_LIMIT",
-              "ACTIVATION_EVENT_PAGE",
-            ].flatMap((key) => (process.env[key] === undefined ? [] : [[key, process.env[key]]])),
-          ),
-          ...(process.env.WAKE_TRIAGE_CONFIG === undefined
-            ? {}
-            : { WAKE_TRIAGE_CONFIG: process.env.WAKE_TRIAGE_CONFIG }),
-          ...(process.env.NATIVE_WAKE_TRIAGE_SCRIPT === undefined
-            ? {}
-            : { NATIVE_WAKE_TRIAGE_SCRIPT: process.env.NATIVE_WAKE_TRIAGE_SCRIPT }),
-          ...((process.env.CLOCKGROVE_WAKE_TRIAGE_LIVE !== "1" &&
-            process.env.CLOCKGROVE_MODERATION_SHADOW_LIVE !== "1") ||
-          process.env.AI_GATEWAY_API_KEY === undefined
-            ? {}
-            : { AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY }),
-          ...(process.env.NATIVE_RESEARCH_ORIGIN
-            ? {
-                NATIVE_RESEARCH_ORIGIN: process.env.NATIVE_RESEARCH_ORIGIN,
-                NATIVE_RESEARCH_DATABASE_URL: connection("clockgrove_admin"),
-              }
-            : {}),
-          ...(process.env.NATIVE_USAGE_ADMISSION_ORIGIN
-            ? { NATIVE_USAGE_ADMISSION_ORIGIN: process.env.NATIVE_USAGE_ADMISSION_ORIGIN }
-            : {}),
-          NATIVE_PROVISIONING_FAULTS_DISABLED: provisioningFaultsDisabled,
-          NATIVE_OWNER_SESSION: ownerSession,
-          NATIVE_CLOCK_OFFSET_MS: String(clockOffsetMs),
-          MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
-          WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_world_reader"),
-          RUNTIME_SIGNING_SECRET: fixtureSecret,
-          TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
-          USAGE_WEBHOOK_SECRET: NATIVE_USAGE_WEBHOOK_SECRET,
-          ARTIFACT_KEYRING: JSON.stringify({
-            version: 1,
-            current: "native-kek-1",
-            keys: { "native-kek-1": Buffer.alloc(32, 7).toString("base64url") },
-          }),
-          RUNTIME_ORIGIN: "https://runtime.example.test",
-          PROVIDER_ENVIRONMENT: "local",
-          WORLD_REACTIONS_QUEUE_NAME: "clockgrove-production-world-reactions",
-          COGNITIVE_INDEXING_QUEUE_NAME: "clockgrove-production-cognitive-indexing",
-          EXTERNAL_EFFECTS_QUEUE_NAME: "clockgrove-production-external-effects",
-        },
-      }),
-    );
-  };
-  const stop = async () => {
-    const previous = runtime;
-    runtime = undefined;
-    await previous?.dispose();
-  };
+      },
+      hyperdrives: { HYPERDRIVE: connection("clockgrove_runtime") },
+      r2Buckets: { ARTIFACTS_BUCKET: "clockgrove-local-artifacts" },
+      bindings: {
+        ...worldBindings,
+        ...(process.env.NATIVE_WAKE_TRIAGE_FULL_TURN_COST_MICROUSD === undefined
+          ? {}
+          : {
+              NATIVE_WAKE_TRIAGE_FULL_TURN_COST_MICROUSD:
+                process.env.NATIVE_WAKE_TRIAGE_FULL_TURN_COST_MICROUSD,
+            }),
+        ...(process.env.NATIVE_MODERATION_SHADOW_SCRIPTED_TURNS === undefined
+          ? {}
+          : {
+              NATIVE_MODERATION_SHADOW_SCRIPTED_TURNS:
+                process.env.NATIVE_MODERATION_SHADOW_SCRIPTED_TURNS,
+            }),
+        ...(process.env.MODERATION_SHADOW_CONFIG === undefined
+          ? {}
+          : { MODERATION_SHADOW_CONFIG: process.env.MODERATION_SHADOW_CONFIG }),
+        ...(process.env.NATIVE_MODERATION_SHADOW_SCRIPT === undefined
+          ? {}
+          : { NATIVE_MODERATION_SHADOW_SCRIPT: process.env.NATIVE_MODERATION_SHADOW_SCRIPT }),
+        ...Object.fromEntries(
+          [
+            "ACTOR_REPLY_SHADOW_CONFIG",
+            "NATIVE_ACTOR_REPLY_SHADOW_SCRIPT",
+            "CONVERSATION_MESSAGE_LIMIT",
+            "ACTIVATION_EVENT_PAGE",
+          ].flatMap((key) => (process.env[key] === undefined ? [] : [[key, process.env[key]]])),
+        ),
+        ...(process.env.WAKE_TRIAGE_CONFIG === undefined
+          ? {}
+          : { WAKE_TRIAGE_CONFIG: process.env.WAKE_TRIAGE_CONFIG }),
+        ...(process.env.NATIVE_WAKE_TRIAGE_SCRIPT === undefined
+          ? {}
+          : { NATIVE_WAKE_TRIAGE_SCRIPT: process.env.NATIVE_WAKE_TRIAGE_SCRIPT }),
+        ...((process.env.CLOCKGROVE_WAKE_TRIAGE_LIVE !== "1" &&
+          process.env.CLOCKGROVE_MODERATION_SHADOW_LIVE !== "1") ||
+        process.env.AI_GATEWAY_API_KEY === undefined
+          ? {}
+          : { AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY }),
+        ...(process.env.NATIVE_RESEARCH_ORIGIN
+          ? {
+              NATIVE_RESEARCH_ORIGIN: process.env.NATIVE_RESEARCH_ORIGIN,
+              NATIVE_RESEARCH_DATABASE_URL: connection("clockgrove_admin"),
+            }
+          : {}),
+        ...(process.env.NATIVE_USAGE_ADMISSION_ORIGIN
+          ? { NATIVE_USAGE_ADMISSION_ORIGIN: process.env.NATIVE_USAGE_ADMISSION_ORIGIN }
+          : {}),
+        NATIVE_PROVISIONING_FAULTS_DISABLED: provisioningFaultsDisabled,
+        NATIVE_OWNER_SESSION: ownerSession,
+        NATIVE_CLOCK_OFFSET_MS: String(started.clock.offsetMs),
+        MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
+        WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_world_reader"),
+        RUNTIME_SIGNING_SECRET: fixtureSecret,
+        TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
+        USAGE_WEBHOOK_SECRET: NATIVE_USAGE_WEBHOOK_SECRET,
+        ARTIFACT_KEYRING: JSON.stringify({
+          version: 1,
+          current: "native-kek-1",
+          keys: { "native-kek-1": Buffer.alloc(32, 7).toString("base64url") },
+        }),
+        RUNTIME_ORIGIN: "https://runtime.example.test",
+        PROVIDER_ENVIRONMENT: "local",
+        WORLD_REACTIONS_QUEUE_NAME: "clockgrove-production-world-reactions",
+        COGNITIVE_INDEXING_QUEUE_NAME: "clockgrove-production-cognitive-indexing",
+        EXTERNAL_EFFECTS_QUEUE_NAME: "clockgrove-production-external-effects",
+      },
+    });
   const token = (credential = "local-reader-session") =>
-    fixtureToken(credential, { issuedAt: Math.floor((Date.now() + clockOffsetMs) / 1000) });
+    fixtureToken(credential, {
+      issuedAt: Math.floor((Date.now() + (runtimeWorld?.clock.offsetMs ?? 0)) / 1000),
+    });
   /** Header values with each named fixture credential replaced by a fresh token. */
   const withTokens = async (headers: Readonly<Record<string, string>>) => {
     const resolved: Record<string, string> = {};
@@ -607,6 +848,7 @@ export async function withNativeWorldOwner(
     // Longer than one kernel call may hold its transaction (30 s), so the owner's bound decides.
     signal = AbortSignal.timeout(45_000),
   ) => {
+    const runtime = current();
     if (runtime === undefined) throw new Error("native runtime stopped");
     const response = await fetch(new URL(pathname, await runtime.ready), {
       method: "POST",
@@ -623,13 +865,12 @@ export async function withNativeWorldOwner(
       throw new Error(await response.text());
     return { status: response.status, body: await response.json() };
   };
-  const advance = async (ms: number) => {
-    if (!(ms >= 0)) throw new RangeError(`the native clock only advances: ${ms} ms`);
-    clockOffsetMs += ms;
+  /** An advance of the world's clock (`world.clock`) moves armed alarms earlier by `shiftMs`. */
+  const applyClock = async (offsetMs: number, shiftMs: number) => {
     const response = await request("/test/clock", {
-      offsetMs: clockOffsetMs,
-      shiftMs: ms,
-      objects: await durableObjects(persistence),
+      offsetMs,
+      shiftMs,
+      objects: await durableObjects((runtimeWorld as RuntimeWorld).storage),
     });
     expect(response.status).toBe(200);
   };
@@ -638,26 +879,34 @@ export async function withNativeWorldOwner(
    * (a resumed Workflow) reads the test's clock too; each Durable Object also boots it before its
    * production constructor runs (issue 625).
    */
-  const restart = async () => {
-    start();
-    if (clockOffsetMs === 0) return;
+  const restart = async (started: RuntimeWorld, restoring?: Promise<void>) => {
+    await Promise.all([started.start(), restoring]);
+    if (started.clock.offsetMs === 0) return;
     const response = await request("/test/clock", {
-      offsetMs: clockOffsetMs,
+      offsetMs: started.clock.offsetMs,
       shiftMs: 0,
       objects: { WORLD_DO: [], SPACE_DO: [], ACTOR_AGENT_DO: [] },
     });
     expect(response.status).toBe(200);
   };
-  start();
-  try {
-    await operation({
-      clock: {
-        now: () => Date.now() + clockOffsetMs,
-        advance,
-        set: (at) => advance(at - (Date.now() + clockOffsetMs)),
-      },
+  const storage = ownWorld?.storage ?? path.join(parent.owner, "storage");
+  await withRuntimeWorld(
+    { Miniflare, options, applyClock, ownRuntime, storage },
+    async (started: RuntimeWorld) => {
+      runtimeWorld = started;
+      try {
+        await operation(owner(started));
+      } finally {
+        await recordWave5Observability(sql).finally(() => started.stop());
+      }
+    },
+  );
+  function owner(started: RuntimeWorld): NativeWorldOwner {
+    return {
+      clock: started.clock,
       fixture,
       fetch: async (request) => {
+        const runtime = current();
         if (runtime === undefined) throw new Error("native runtime stopped");
         const response = await runtime.dispatchFetch(request.url, {
           method: request.method,
@@ -673,6 +922,7 @@ export async function withNativeWorldOwner(
         );
       },
       origin: async () => {
+        const runtime = current();
         if (runtime === undefined) throw new Error("native runtime stopped");
         return (await runtime.ready).origin;
       },
@@ -683,6 +933,7 @@ export async function withNativeWorldOwner(
       token,
       request,
       upgrade: async (pathname, headers = {}) => {
+        const runtime = current();
         if (runtime === undefined) throw new Error("native runtime stopped");
         return runtime.dispatchFetch(new URL(pathname, await runtime.ready).toString(), {
           headers: { upgrade: "websocket", ...(await withTokens(headers)) },
@@ -690,11 +941,12 @@ export async function withNativeWorldOwner(
       },
       logs: () => logs,
       enqueue: async (body) => {
-        if (runtime === undefined || !fixture.queues) throw new Error("native Queue unavailable");
+        if (current() === undefined || !fixture.queues) throw new Error("native Queue unavailable");
         const response = await request("/dispatches/enqueue", body);
         expect(response).toEqual({ status: 200, body: { disposition: "enqueued" } });
       },
       reconcileDispatches: async (cron = "*/5 * * * *") => {
+        const runtime = current();
         if (runtime === undefined) throw new Error("native runtime stopped");
         return (await runtime.getWorker()).scheduled({ cron });
       },
@@ -718,28 +970,34 @@ export async function withNativeWorldOwner(
         disableProvisioningFaults = false,
         disableProvisioningLaunch = false,
       ) => {
-        await stop();
+        if (!ownRuntime)
+          throw new Error(
+            `${testFile} restarts the runtime: name it in OWN_RUNTIME (native-harness.ts) with its reason`,
+          );
+        await started.stop();
         provisioningFaultsDisabled = disableProvisioningFaults;
         provisioningLaunchDisabled = disableProvisioningLaunch;
-        if (loseLocalStorage) await rm(persistence, { recursive: true, force: true });
-        await restart();
+        if (loseLocalStorage) await started.wipe();
+        await restart(started);
       },
       reset: async () => {
         await recordWave5Observability(sql);
-        await stop();
+        await started.stop();
         provisioningFaultsDisabled = false;
         provisioningLaunchDisabled = false;
-        await rm(persistence, { recursive: true, force: true });
+        await started.wipe();
         // workerd boots while the database is restored: a Worker opens no connection until its
         // first request, which waits for this reset (issue 580).
-        await restart();
-        await cluster(`DROP DATABASE ${fixture.database} WITH (FORCE)`);
-        await cluster(`CREATE DATABASE ${fixture.database} TEMPLATE ${fixture.database}_pristine`);
+        await restart(
+          started,
+          (async () => {
+            await cluster(`DROP DATABASE ${database} WITH (FORCE)`);
+            await cluster(`CREATE DATABASE ${database} TEMPLATE ${pristine}`);
+          })(),
+        );
       },
       durable: () => sql(DURABLE_SNAPSHOT),
-    });
-  } finally {
-    await recordWave5Observability(sql).finally(stop);
+    };
   }
 }
 
