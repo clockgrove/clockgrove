@@ -127,7 +127,7 @@ Crash contract:
 
 ## Range reads
 
-`JournalRangeReader` serves `readStream({tenantId, timelineId, streamId}, range?)` and `readPartition({tenantId, timelineId, partitionId}, range?)`. `range` is an inclusive `{from?, to?}`, defaulting to 1 through the head. Events are decoded with `decodeEventBytes` and checked against the registry and `computePayloadHash`. A read returns the whole range or throws `JournalReadIntegrityError` with `reason`:
+`JournalRangeReader` serves `readStream({tenantId, timelineId, streamId}, range?)` and `readPartition({tenantId, timelineId, partitionId}, range?)`. `range` is an inclusive `{from?, to?}`, defaulting to 1 through the head. Events are decoded and checked against the registry and `computePayloadHash`. A read returns the whole range or throws `JournalReadIntegrityError` with `reason`:
 
 | `reason` | Cause |
 | --- | --- |
@@ -164,7 +164,7 @@ The format is v1 (`packages/application/src/snapshots.ts`), pinned by the golden
 
 ## Replay and acceleration metadata
 
-Replay reads `event_bytes` in journal-position order through `decodeEventBytes`, which admits only the current envelope (version 2).
+Replay reads `event_bytes` in journal-position order through `decodeEventBytes`, which admits only envelope version 2.
 
 A partition replays from its stored birth (`packages/application/src/partition-replay.ts`):
 
