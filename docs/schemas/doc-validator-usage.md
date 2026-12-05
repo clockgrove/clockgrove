@@ -1,72 +1,26 @@
 # Documentation frontmatter validator usage
 
-## Purpose
+`schemas/doc_validator.py` validates the metadata block at the top of ADRs and wave plans. It uses only the Python standard library. `pnpm run verify:docs` runs it over `docs/adr/*.md` and `docs/waves/*.md`, then runs its tests; the Quality workflow runs that command.
 
-`schemas/doc_validator.py` validates the metadata block at the top of Clockgrove ADR and wave-plan documents using only the Python standard library.
+## Format
 
-## Supported documents
+The document starts with a level-1 title, then `**Field:** value` lines, ended by a `---` line. A field may not be empty or repeated, and an unrecognized field is refused. Dates use `Month DD, YYYY`; `Version` is dotted numbers.
 
-### ADR frontmatter
+| | ADR | Wave plan |
+| --- | --- | --- |
+| Title starts with | `# ADR:` or `# Clockgrove Architecture Decision:` | `# Clockgrove Wave ` |
+| `Status` | `Accepted`, `Proposed`, `Draft` or `Superseded` | one of `WAVE_ALLOWED_STATUSES` in the script |
+| Required | `Status`; `Date` or `Decision date`; `Applies to` or `Accepted baseline` | `Status`, `Version`, `Date`, `Wave` |
+| Optional | `Version`, `Scope`, `Supersedes` | `Assumption`, `Assumptions`, `Decision source`, `Parent plan`, `Product source`, `Development tooling`, `Pendulum execution`, `Filename note`, `Visual reference` |
 
-Required fields:
-
-- `Status`
-- `Date` or `Decision date`
-- `Applies to` or `Accepted baseline`
-
-Optional fields currently recognized by the validator:
-
-- `Version`
-- `Scope`
-- `Supersedes`
-
-### Wave-plan frontmatter
-
-Required fields:
-
-- `Status`
-- `Version`
-- `Date`
-- `Parent plan`
-- `Product source`
-- `Wave`
-
-Optional fields currently recognized by the validator:
-
-- `Assumption`
-- `Assumptions`
-- `Decision source`
-- `Development tooling`
-- `Pendulum execution`
-- `Filename note`
-- `Visual reference`
+An ADR's `Applies to` or `Accepted baseline` must name the waves it applies to. A wave plan's `Decision source` must name a `clockgrove-adr-*.md` file. Each error message names the rule it broke.
 
 ## Running the validator
 
-Validate one or more ADRs:
-
 ```bash
-python schemas/doc_validator.py adr \
-  docs/adr/clockgrove-adr-management-plane-world-runtime-plane-and-shared-wallet.md
+python3 schemas/doc_validator.py adr docs/adr/clockgrove-adr-actor-decision-ladder.md
+python3 schemas/doc_validator.py wave docs/waves/clockgrove-wave-6-context-memory-learning-implementation-plan.md
+python3 -m unittest schemas.test_doc_validator
 ```
 
-Validate one or more wave plans:
-
-```bash
-python schemas/doc_validator.py wave \
-  docs/waves/clockgrove-wave-0-project-foundation-implementation-plan.md
-```
-
-Run the focused test coverage:
-
-```bash
-python -m unittest schemas.test_doc_validator
-```
-
-## Integration points
-
-This helper is intentionally dependency-free so it can be integrated anywhere the repository already runs Python, including:
-
-- local document checks before submitting documentation changes;
-- targeted validation in future repository scripts that inspect ADR or wave metadata;
-- CI or automation entry points added later, if the repository chooses to wire this helper into broader validation flows.
+It prints `<path>: valid` or `<path>: invalid` with the errors, and exits 1 when any file is invalid.

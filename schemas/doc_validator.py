@@ -30,6 +30,8 @@ WAVE_OPTIONAL_FIELDS = frozenset(
         "Assumption",
         "Assumptions",
         "Decision source",
+        "Parent plan",
+        "Product source",
         "Development tooling",
         "Pendulum execution",
         "Filename note",
@@ -176,8 +178,6 @@ def _validate_wave(parsed: ParsedFrontmatter) -> list[str]:
     _require_status(metadata, WAVE_ALLOWED_STATUSES, errors)
     _require_field(metadata, "Version", errors)
     _require_field(metadata, "Date", errors)
-    _require_field(metadata, "Parent plan", errors)
-    _require_field(metadata, "Product source", errors)
     _require_field(metadata, "Wave", errors)
 
     _optional_version(metadata, errors)
@@ -190,7 +190,7 @@ def _validate_wave(parsed: ParsedFrontmatter) -> list[str]:
 
     _reject_unknown_fields(
         metadata,
-        required={"Status", "Version", "Date", "Parent plan", "Product source", "Wave"},
+        required={"Status", "Version", "Date", "Wave"},
         optional=WAVE_OPTIONAL_FIELDS,
         errors=errors,
     )
@@ -239,36 +239,17 @@ def _optional_version(metadata: dict[str, str], errors: list[str]) -> None:
 
 
 def _validate_adr_applies_to(value: str, errors: list[str]) -> None:
-    lowered = value.lower()
-    if "prd" not in lowered:
-        errors.append("ADR 'Applies to' must reference the PRD baseline")
-    if "implementation plan" not in lowered and "wave" not in lowered:
-        errors.append("ADR 'Applies to' must reference an implementation plan or wave authority")
+    if "wave" not in value.lower():
+        errors.append("ADR 'Applies to' must reference the applicable waves")
 
 
 def _validate_adr_accepted_baseline(value: str, errors: list[str]) -> None:
     lowered = value.lower()
-    if "clockgrove-prd-v0.5.md" not in lowered:
-        errors.append("ADR 'Accepted baseline' must reference 'clockgrove-prd-v0.5.md'")
-    if "clockgrove-cloudflare-implementation-plan.md" not in lowered:
-        errors.append(
-            "ADR 'Accepted baseline' must reference 'clockgrove-cloudflare-implementation-plan.md'"
-        )
     if "wave" not in lowered:
         errors.append("ADR 'Accepted baseline' must reference the applicable waves")
 
 
 def _validate_wave_authority(metadata: dict[str, str], errors: list[str]) -> None:
-    parent_plan = metadata.get("Parent plan")
-    if parent_plan and "clockgrove-cloudflare-implementation-plan.md" not in parent_plan:
-        errors.append(
-            "metadata field 'Parent plan' must reference 'clockgrove-cloudflare-implementation-plan.md'"
-        )
-
-    product_source = metadata.get("Product source")
-    if product_source and "clockgrove-prd-v0.5.md" not in product_source:
-        errors.append("metadata field 'Product source' must reference 'clockgrove-prd-v0.5.md'")
-
     decision_source = metadata.get("Decision source")
     if decision_source and ("clockgrove-adr-" not in decision_source or ".md" not in decision_source):
         errors.append("metadata field 'Decision source' must reference a Clockgrove ADR markdown file")

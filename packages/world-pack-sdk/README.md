@@ -1,19 +1,20 @@
 # @clockgrove/world-pack-sdk
 
-Provider-neutral validation and build of world packs. It depends only on
-`@clockgrove/contracts` and `@clockgrove/domain`, performs no I/O, and receives hashing and
-canonical encoding through two ports:
+Provider-neutral validation and build of world packs. It depends only on `@clockgrove/contracts` and
+`@clockgrove/domain` and performs no I/O. Hashing and canonical encoding come in through ports:
 
 ```ts
 interface WorldPackPorts {
   canonicalBytes(value: unknown): Uint8Array;
   sha256(bytes: Uint8Array): Promise<string>; // lowercase hexadecimal
+  readonly commandCatalog?: readonly { type: string; version: number }[];
+  readonly limits?: Partial<WorldPackLimits>;
 }
 ```
 
 `buildWorldPack(source, ports)` and `validateWorldPack(source, ports)` are total. Every refusal,
-including malformed or hostile data, returns `{ ok: false, error: { code, path, message } }`; an
-exception never escapes.
+including hostile data, returns `{ ok: false, error: { code, path, message } }`; no exception
+escapes.
 
 ## Subsystem contracts
 
@@ -26,11 +27,7 @@ exception never escapes.
 
 ## Not done here
 
-This package does not install packs or create worlds. Genesis is in `@clockgrove/simulator`
-(`seedGenesis`). The runtime's world provisioning builds the pack with this package, runs genesis
-and records the pack installation (Wave 2 RW-0202; see
-[Durable world provisioning and readiness](../../docs/runbooks/runtime.md#durable-world-provisioning-and-readiness)).
-
-Deferred: applying migrations to installed worlds (pack upgrade) belongs to Wave 7 §13.1
-("World-pack upgrades and reusable exports") and RW-0709. This package only validates, hashes and
-plans migrations.
+This package does not install packs, create worlds or apply migrations. Genesis is
+`seedGenesis` in `@clockgrove/simulator`. The runtime's world provisioning builds the pack with this
+package, runs genesis and records the installation
+([Durable world provisioning and readiness](../../docs/runbooks/runtime.md#durable-world-provisioning-and-readiness)).

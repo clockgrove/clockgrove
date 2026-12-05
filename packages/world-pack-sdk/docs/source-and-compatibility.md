@@ -4,105 +4,146 @@
 
 `source = { manifest, resources, dependencyArtifacts }`.
 
-- `manifest` is the PRD 24.5 manifest. Source uses `id`; only the built artifact has `packId`.
-- `resources` maps normalized relative paths (no `..`, no leading `/`, at most 256 bytes) to
-  `Uint8Array` bytes (at most `limits.resources` resources of `limits.resourceBytes` each; see Size limits). Every resource must be referenced by
-  exactly one manifest entry and match its declared `sha256`.
+- `manifest` uses `id`; only the built artifact has `packId`.
+- `resources` maps normalized relative paths (no `..`, no leading `/`, at most 256 characters) to
+  `Uint8Array` bytes, within the [size limits](#size-limits). Exactly one manifest entry must
+  reference each resource, and the bytes must match its `sha256`.
 - `dependencyArtifacts` are the only dependency candidates. Nothing is looked up implicitly.
 
-### Closed-world compatibility
-
-Food and water use declared genesis inventory, rainfall collection, finite plant-stage yield and
-ordinary finite transfers. Legacy ecology `sources` fields are refused, including empty lists;
-remove the field and declare physical causes before building against this contract. Off-screen
-agents must be explicit world processes using the same validated commands as characters.
-See [closed-world authoring](collections.md#closed-world-authoring) for migration details.
+Food and water come only from declared causes; the ecology `sources` field is refused
+([closed-world authoring](collections.md#closed-world-authoring)).
 
 ### Resource encoding
 
-Definition, policy and cognitive-seed resources are compact UTF-8 JSON with keys sorted by
-UTF-16 order. Integers are safe JSON numbers and `bigint` values are written as
-`{"$bigint":"123"}`. Decoding is strict: invalid UTF-8, invalid JSON, non-integer numbers and
-malformed `$bigint` text are `MALFORMED_RESOURCE`. Use `encodeResource` / `decodeResource`.
+Definition, policy and cognitive-seed resources are compact UTF-8 JSON with keys in UTF-16 order.
+Integers are safe JSON numbers; a `bigint` is `{"$bigint":"123"}`. Invalid UTF-8 or JSON,
+non-integer numbers and malformed `$bigint` text are `MALFORMED_RESOURCE`. Use `encodeResource` and
+`decodeResource`.
 
 ## Compatibility rules
 
-- `schemaVersion` is `1` (upcast) or `2`; the engine version is `1.0.0`.
-- `engineCompatibility` and dependency `versionRange` use only `>=A.B.C <D.E.F`. The engine must
-  be in range (`ENGINE_INCOMPATIBLE`).
-- Pack versions are explicit `A.B.C`. A plan or document names a pack by id and major version
+- `schemaVersion` is `2`, or `1` ([upcast](#schema-versions-and-upcasting)). The engine version
+  (`WORLD_PACK_ENGINE_VERSION`) is `1.0.0`.
+- `engineCompatibility` and dependency `versionRange` take only `>=A.B.C <D.E.F`. An engine outside
+  the range is `ENGINE_INCOMPATIBLE`.
+- Pack versions are explicit `A.B.C`. Plans and docs name a pack by id and major version
   (`fixture-hall@1`, `test-world@1`).
-- A content change bumps the pack version: once a committed pack's content differs from what was
-  qualified or released under its version, the change raises the minor version (`1.0.0` to `1.1.0`,
-  decided by the maintainer on 2026-10-27 in issue 802). The major version, and with it the `@1` pin, stays. The
-  version is part of the seed projection and of every identity a world derives from it, so the same
-  change re-records `expectedSeedProjectionHash`, updates the `pack.version` of the pack's scenario
-  and long-run documents, and regenerates its scenario references through the reference review
+- Any content change to a committed pack raises its minor version (`1.0.0` to `1.1.0`); the major
+  version and its `@1` pin stay. The version feeds the seed projection and every derived identity.
+  So the same change re-records `expectedSeedProjectionHash`, updates `pack.version` in the pack's
+  scenario and long-run documents, and regenerates its scenario references
   ([pack conformance](../../simulator/docs/conformance.md#reviewing-a-changed-reference)).
-- A dependency is resolved from the supplied artifacts: none for the id is `MISSING_DEPENDENCY`,
-  none in range is `INCOMPATIBLE_DEPENDENCY`, several in range is `AMBIGUOUS_DEPENDENCY`, and a
-  pack naming itself is `DEPENDENCY_CYCLE`. The chosen version and content hash are pinned.
-- Declared components must exist at the declared version in the domain component registry, and
-  every component used by a trait, archetype or actor override must be declared.
-- Every archetype and actor is resolved by the domain resolver against the registered traits, so
-  missing definitions, cycles and invalid overrides are caught at build time.
-- Exactly one clock policy and at least one named random stream are required. Random streams use
-  `pure-rand@8.4.2/xoroshiro128plus` version 1, four int32 words, not all zero.
-  `expectedSeedProjectionHash` must be a lowercase SHA-256 and is copied verbatim; it is no
-  longer compared with the random-stream hash (it becomes the simulator genesis projection hash).
-- Schema 2 declares spaces, rules, capabilities and seed commands ([see collections](collections.md)). `migrations` (see
-  [Migrations](migrations.md)); a schema-1 manifest predates these collections, so a non-empty one is refused there
-  with `UNSUPPORTED_CAPABILITY`.
-- At most one `clockgrove.world-behavior-policy` resource is allowed next to the clock policy. So is at most one `clockgrove.actor-command-policy`.
-- At most one `clockgrove.perception-policy` (schema version 1) declares which actors have cognition and how they perceive: `actors` (a non-empty list of unique actor ids the pack declares), `modality` (the default: `sight`, `sound`, `smell`, `touch`, `social`, `system` or `interpreted`), `modalities` (event type to modality; may be empty) and `policy` (an audience resolver policy, `version` 3, with `modalities`, `occlusions`, `attention`, `access`, `subscribers` and `viewers`). A second one is `DUPLICATE_POLICY`; a wrong member set, schema version, unknown actor, bad modality, or a policy that is not version 3 or names an observer that is not a pack actor in `occlusions`, `attention`, `access` or `subscribers` is `INVALID_POLICY` at the offending path. The checks are structural; the kernel resolver validates the deep policy at use.
-- At most one `clockgrove.belief-policy` (schema version 1) sets how actors learn beliefs from their episodes: `learning` (`on` or `off` for the whole world), `optOutActors` (unique pack actor ids in sorted order whose learning is off) and the integer basis points (0 to 10000) `initialConfidence`, `reinforcement`, `weakening`, `contradictedBelow` and `episodeMemoryValue`. A second one is `DUPLICATE_POLICY`; a wrong member set, schema version, learning value, unknown, duplicate or unsorted actor, or out-of-range number is `INVALID_POLICY` at the offending path. A pack without one gets the engine's default policy, with learning on; see the [kernel belief policy](../../kernel/docs/beliefs.md).
-- At most one `clockgrove.relationship-policy` (schema version 1) sets how actors form subjective relationships with one another: `relationships` (`on` or `off` for the whole world), `optOutActors` (unique pack actor ids in sorted order whose relationships are off), `decayIntervalMs` (a positive safe integer of simulation milliseconds), `types` (exactly `trust`, `affection`, `familiarity` and `fear`, each exactly an integer `cap` and `decay` from 0 to 10000) and `evidence` (exactly `presence` and `harm`, each exactly the four types with an integer delta from -10000 to 10000). A second one is `DUPLICATE_POLICY`; an unknown or missing member is `UNKNOWN_FIELD` or `MISSING_FIELD`, and a wrong schema version, relationships value, unknown, duplicate or unsorted actor, non-positive interval, or out-of-range number is `INVALID_POLICY` at the offending path. A pack without one gets the engine's default policy, with relationships on; see the [kernel relationship policy](../../kernel/docs/relationships.md).
-- An `assets` entry is exactly `{ "id": "<identity>" }`: the engine refers to an asset by id
-  only, and an asset entry claims no resource bytes. Any other field is `UNKNOWN_FIELD`; two
-  entries with the same id are `DUPLICATE_IDENTITY`. What an id looks like, its files, style,
-  licence and review belong to the client that draws it, not the engine.
+- Dependencies resolve from the supplied artifacts. None for the id is `MISSING_DEPENDENCY`; none
+  in range is `INCOMPATIBLE_DEPENDENCY`; several in range is `AMBIGUOUS_DEPENDENCY`; a pack naming
+  itself is `DEPENDENCY_CYCLE`. The chosen version and content hash are pinned.
+- Declared components must exist at their version in the domain registry. Every component a trait,
+  archetype or actor override uses must be declared.
+- The domain resolver resolves every archetype and actor at build time, catching missing
+  definitions, cycles and invalid overrides.
+- Exactly one clock policy and at least one named random stream are required. Streams use
+  `pure-rand@8.4.2/xoroshiro128plus` version 1: four int32 words, not all zero.
+- `expectedSeedProjectionHash` is a lowercase SHA-256, copied verbatim; it is the simulator's
+  genesis projection hash.
+- Schema 2 adds spaces, rules, capabilities and seed commands ([collections](collections.md)) and
+  [migrations](migrations.md). A schema-1 manifest with any of these nonempty is
+  `UNSUPPORTED_CAPABILITY`.
+- An `assets` entry is exactly `{ "id": "<identity>" }`; it claims no resource bytes. Any other
+  field is `UNKNOWN_FIELD`; a repeated id is `DUPLICATE_IDENTITY`. An asset's files, style, licence
+  and review belong to the client that draws it.
+
+### Policy resources
+
+At most one of each. A second is `DUPLICATE_POLICY` (clock policy aside); an unknown type is
+`UNSUPPORTED_POLICY`.
+
+| Type | Contract |
+| --- | --- |
+| clock policy | exactly one: `MISSING_CLOCK_POLICY`, `DUPLICATE_CLOCK_POLICY`, `INVALID_CLOCK_POLICY` |
+| `clockgrove.world-behavior-policy` | [collections](collections.md) |
+| `clockgrove.actor-command-policy` | [collections](collections.md) |
+| `clockgrove.perception-policy` | see below |
+| `clockgrove.belief-policy` | see below; absent means the engine default, learning on ([kernel beliefs](../../kernel/docs/beliefs.md)) |
+| `clockgrove.relationship-policy` | see below; absent means the engine default, relationships on ([kernel relationships](../../kernel/docs/relationships.md)) |
+
+**Perception policy** (schema version 1) declares which actors have cognition and how they perceive:
+
+- `actors`: a nonempty list of unique pack actor ids;
+- `modality`: the default, one of `sight`, `sound`, `smell`, `touch`, `social`, `system`,
+  `interpreted`;
+- `modalities`: event type to modality, possibly empty;
+- `policy`: an audience resolver policy, `version` 3, with `modalities`, `occlusions`, `attention`,
+  `access`, `subscribers` and `viewers`.
+
+A wrong member set, schema version, unknown actor or bad modality is `INVALID_POLICY` at its path.
+So is a resolver policy that is not version 3, or that names a non-actor observer in `occlusions`,
+`attention`, `access` or `subscribers`. These checks are structural; the kernel resolver validates
+the policy in depth at use.
+
+**Belief policy** (schema version 1) sets how actors learn beliefs from episodes:
+
+- `learning`: `on` or `off` for the whole world;
+- `optOutActors`: sorted, unique pack actor ids whose learning is off;
+- `initialConfidence`, `reinforcement`, `weakening`, `contradictedBelow`, `episodeMemoryValue`:
+  integer basis points, 0 to 10000.
+
+A wrong member set, schema version or learning value, a bad actor list or an out-of-range number is
+`INVALID_POLICY` at its path.
+
+**Relationship policy** (schema version 1) sets how actors form relationships:
+
+- `relationships`: `on` or `off` for the whole world;
+- `optOutActors`: sorted, unique pack actor ids whose relationships are off;
+- `decayIntervalMs`: a positive safe integer of simulation milliseconds;
+- `types`: exactly `trust`, `affection`, `familiarity` and `fear`, each exactly an integer `cap`
+  and `decay`, 0 to 10000;
+- `evidence`: exactly `presence` and `harm`, each exactly the four types with an integer delta,
+  -10000 to 10000.
+
+An unknown or missing member is `UNKNOWN_FIELD` or `MISSING_FIELD`. A wrong schema version or
+relationships value, a bad actor list, a nonpositive interval or an out-of-range number is
+`INVALID_POLICY` at its path.
 
 ## Size limits
 
-`DEFAULT_WORLD_PACK_LIMITS` holds every size bound as a safety bound against hostile or runaway
-source. The world's owner raises one by passing `limits: { name: value }` in the `WorldPackPorts`
-the composition root hands to `buildWorldPack`. A value below the default, a non-integer or an
-unknown name is `MALFORMED_SOURCE` at `ports.limits.<name>`. Limits are not part of the artifact.
+`DEFAULT_WORLD_PACK_LIMITS` holds every size bound, as a guard against hostile or runaway source.
+The world's owner raises one by passing `limits: { name: value }` in the `WorldPackPorts` given to
+`buildWorldPack`. A value below the default, a non-integer or an unknown name is `MALFORMED_SOURCE`
+at `ports.limits.<name>`. Limits are not part of the artifact.
 
-The simulator takes the same raises as `packLimits` on its `SimulatorPorts`, and
-`createSimulatorPackPorts` passes them on, so `seedGenesis`, `previewSeedProjection` and
-`runScenario` build, validate and seed under them. The world's owner sets the raises as
-configuration, `WORLD_PACK_LIMITS`: a JSON object such as `{"resources":2048}`, read by
-`parseWorldPackLimits`. The `clockgrove` CLI reads it from its environment for every `pack` and
-`simulate` command, and the runtime's birth workflow from its `WORLD_PACK_LIMITS` binding; absent,
-the defaults hold, and a malformed value fails rather than falling back. Build and seed a pack with
-the same raises: a pack over a default that is seeded without its raise is `LIMIT_EXCEEDED`.
-
-| Limit | Default | Reason |
+| Limit | Default | Bounds |
 | --- | --- | --- |
-| `resources` | 1024 | About 80 actors plus their archetypes, traits, policies and spaces, with room to spare; bounds memory and hashing work. |
-| `resourceBytes` | 1,048,576 | One resource is decoded in memory. |
-| `seedCommands` | 1024 | Seed commands replay at world start. |
-| `capabilities` | 256 | Capabilities are checked on every command. |
-| `capabilityCommands` | 64 | Commands one capability names. |
-| `regions` | 64 | Regions per space; membership tests scan them. |
-| `migrationSteps` | 256 | Steps per migration resource. |
+| `resources` | 1024 | memory and hashing work; about 80 actors with their archetypes, traits, policies and spaces fit |
+| `resourceBytes` | 1,048,576 | one resource, decoded in memory |
+| `seedCommands` | 1024 | commands replayed at world start |
+| `capabilities` | 256 | capabilities checked on every command |
+| `capabilityCommands` | 64 | commands one capability names |
+| `regions` | 64 | regions per space, scanned by membership tests |
+| `migrationSteps` | 256 | steps per migration resource |
 
-Payload depth (32) is a format bound, not a size limit, and is not configurable.
+Payload depth (32) is a format bound, not a size limit, and cannot be raised.
+
+The owner sets raises as configuration: `WORLD_PACK_LIMITS`, a JSON object such as
+`{"resources":2048}`, read by `parseWorldPackLimits`. A malformed value throws; it never falls back
+to the defaults.
+
+- The `clockgrove` CLI reads it from its environment for every `pack` and `simulate` command.
+- The runtime's birth workflow reads its `WORLD_PACK_LIMITS` binding.
+- The simulator takes the raises as `packLimits` on `SimulatorPorts`; `createSimulatorPackPorts`
+  passes them on, so `seedGenesis`, `previewSeedProjection` and `runScenario` use them.
+
+Build and seed a pack with the same raises. A pack over a default, seeded without its raise, is
+`LIMIT_EXCEEDED`.
 
 ## Schema versions and upcasting
 
-`WORLD_PACK_SCHEMA_VERSION` is `2`. Schema 2 has the same top-level manifest fields as schema 1.
-`upcastWorldPackManifest(manifest)` is pure and synchronous and never mutates its input. For a
-schema-1 manifest it sets `schemaVersion: 2` and reduces each asset entry to its `{ "id" }`, dropping
-the schema-1 asset file fields (`version`, `path`, `sha256`, `mediaType`, `byteLength`, `license`,
-`provenance`); every other field is kept. Other manifests are returned unchanged. `buildWorldPack` and `validateWorldPack` upcast schema 1 first,
-so a validated pack always has `schemaVersion: 2`, and every schema-1 refusal keeps its code and
-path. Any other `schemaVersion` is `UNSUPPORTED_SCHEMA_VERSION` at `manifest.schemaVersion`.
+`WORLD_PACK_SCHEMA_VERSION` is `2`. `upcastWorldPackManifest(manifest)` is pure, synchronous and
+never mutates its input. For a schema-1 manifest it sets `schemaVersion: 2` and reduces each asset
+entry to `{ "id" }`; every other field is kept. Other manifests are returned unchanged.
+`buildWorldPack` and `validateWorldPack` upcast schema 1 first, so a validated pack always has
+`schemaVersion: 2`. Schema-1 refusals keep their code and path. Any other `schemaVersion` is
+`UNSUPPORTED_SCHEMA_VERSION` at `manifest.schemaVersion`. An upcast pack must re-record
+`expectedSeedProjectionHash` before seeding.
 
-An upcast schema-1 pack must re-record `expectedSeedProjectionHash` (the simulator-computed genesis
-projection hash) before seeding.
-
-`test/historic-upcast.test.ts` upcasts committed fixtures under `test/fixtures/historic/`: a
-schema-1 manifest, a `clockgrove.needs` version-1 component snapshot and a version-1 event. Each
-result is compared with a committed literal SHA-256.
+`test/historic-upcast.test.ts` upcasts the committed fixtures in `test/fixtures/historic/` (a
+schema-1 manifest, a `clockgrove.needs` version-1 snapshot and a version-1 event) and compares each
+result with a committed SHA-256.

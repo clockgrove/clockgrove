@@ -1,380 +1,194 @@
 # Realtime scene projection
 
-The engine-neutral wire specification a client is built from is the [scene protocol specification](scene-protocol.md); this document records the design behind it.
-
-`@clockgrove/contracts` owns a closed successor scene vocabulary. This schema freeze defines
-messages and strict codecs. The native transport below implements authorized admission and bounded projection delivery;
-the pure browser convergence reducer is available independently of transport integration, asset delivery and product navigation. PostgreSQL and typed simulation/application
-paths retain canonical physical authority. A decoder validates structure and compatibility, never
-permission.
+This is the server-side design behind the [scene protocol specification](scene-protocol.md), which
+holds every wire shape a client needs. PostgreSQL and the typed simulation and application paths
+keep canonical authority. A decoder checks structure and compatibility, never permission.
 
 ## Lanes and identity
 
-`SceneEnvelope<T>` carries protocol version, message identity, lane, message type, world/timeline/space
-identity, optional projection revision, send timestamp, optional traceparent and typed payload.
-`SceneLane` is exactly `projection`, `transient` or `operator`. `sentAt`, like a cue's `expiresAt`
-and the `sentAt` of public speech and private Caretaker talk, is an RFC 3339 UTC timestamp: a real
-calendar date and time with the `Z` suffix and an optional fraction of up to nine digits. A
-`traceparent` is a W3C trace-context `traceparent` (lowercase hex, version other than `ff`,
-non-zero trace and parent IDs).
+| Lane | Carries | Rule |
+| --- | --- | --- |
+| `projection` | Snapshots and patches | Monotonic, derived from durable state, gaps detectable. |
+| `transient` | Cues | May be dropped; never repairs state. |
+| `operator` | `connections` | Needs `runtime:world-inspect`, which does not imply `runtime:world-observe`. Never on a public observer stream. |
 
-Projection messages represent monotonic, durable-derived, gap-detectable state. Transient cues
-may be dropped and never repair canonical state. Operator messages require `runtime:world-inspect`
-and are unavailable through public observer streams. This read-only operator grant does not imply
-the independent `runtime:world-observe` grant. Private conversations do not enter any of these three lanes.
-An observer decoder rejects operator messages and private Caretaker talk.
+Private conversations enter no lane. `decodeObserverSceneMessage` rejects operator messages and
+`private_caretaker_talk`. `decodeOperatorSceneMessage` accepts only the operator lane and grants no
+inspection authority.
 
-The operator lane has one message type, `connections`, the authorized diagnostic of plan §6.1
-that the runtime inspector shows. Its payload is exactly `connections`, a list of
-`SceneConnectionMetadata`: the opaque `principalId`, `acknowledgedRevision` (null or a lossless
-decimal revision) and `connectionVersion` of each connection, and nothing else: no audience,
-credential, provider identity or event data. These are the hibernation attachment's fields without
-its audience. `decodeOperatorSceneMessage` decodes it with the shared envelope rules and refuses
-every other lane and type; `decodeObserverSceneMessage` refuses it. Decoding grants no inspection
-authority. After each fanout turn SpaceDO encodes one `connections` message for the resident
-sockets and sends it only to sockets whose last decided audience includes the operator interest
-(see [Server-decided audiences](#server-decided-audiences)).
+The operator `connections` payload lists each socket's `principalId`, `acknowledgedRevision` and
+`connectionVersion`, and no audience, credential, provider identity or event data. The SpaceDO
+sends one after each fanout turn to sockets whose decided audience includes the operator interest
+([server-decided audiences](#server-decided-audiences)).
 
 ## Snapshots and ordered patches
 
-`SceneProjection` carries scope and revision, simulation clock and weather, visible spatial
-hierarchy, renderer-neutral 2D/3D spatial frames and poses, entities, interaction summaries,
-material-feed cursor, audience hash and projection and client compatibility
-versions. Frame identities, units, axes, origins, gravity and parent transforms
-retain the `LivingSpatialFrame` semantics; a renderer does not become spatial authority.
-A snapshot is internally consistent: frames and entities are distinct, each interaction summary
-names a distinct projected entity, so none is labelled for a hidden one, and
-the visible hierarchy holds distinct spaces, including the projected space, whose parents are all
-in the hierarchy and lead to a root without a cycle.
+- Frames keep the `LivingSpatialFrame` semantics; a renderer never becomes spatial authority.
+- The feed carries facts; each client decides how they look. The runtime computes no presentation
+  binding, sound, light rig, effect or material. State hashes never depend on presentation. Assets
+  are referred to by id only ([asset ids](shared-contracts.md#asset-ids)).
+- Movement IDs stay in the runtime. An activity never names its target, which may be hidden.
+- A `set_*` list or object operation is sent only when the projection has the field or had it.
+- Operations name the public fields they change. No arbitrary JSON extension and no whole entity
+  list replacement exists.
+- Revisions and simulation times travel as decimal strings so JSON cannot round them.
 
-The feed carries no presentation bindings and no sound cues. A client derives each object's
-binding (asset, animation family, label) and each actor's sounds from the facts below (`pack`,
-`movements`, `activities`) and its own data; the engine refers to assets by id only
-([asset ids](shared-contracts.md#asset-ids)). Presentation is not world truth, so state hashes never
-depend on it.
-
-The feed carries facts, and each client decides how they look (issue 648). The optional `pack` field
-is the installed pack's `{id, version}`, by which a client picks the presentation data it loads
-itself; `set_pack` replaces it, and every successor patch carries it. The optional `routes` field
-lists every anchor-graph edge in a projected frame, at its version, as
-`{frameId, frameVersion, from, to}`, the coordinates of its two anchors, in graph then edge order;
-it is absent when there is none, and `set_routes` replaces the whole list in a patch whenever the
-projection has the field or had it. A client places its effects and derives its light rig, each
-object's binding and that binding's material from these facts and its own data; the runtime computes
-none of them.
-
-`pack`, `routes` and their operations are projection version 2. Decoders accept the current version
-2 and the one prior version 1. A version-1 snapshot must not carry a version-2 field, and a patch
-declaring version 1 through `set_compatibility` must not carry a version-2 operation. Any other
-projection version is refused with `unsupported_projection_version`. A version-1 client therefore
-refuses a version-2 snapshot or patch with that stable code and its recovery surface, instead of a
-generic field error.
-
-Optional fields and patch operations may be added within a projection version, as `pack`, `routes`,
-`movements` (with `set_movements`), `activities` (with `set_activities`) and `surfaces` (with
-`set_surfaces`) were added within version 2; the version is bumped only for a
-change an existing field or operation can't absorb, and decoders still accept just the current and
-one prior version. A client built before such an addition refuses a projection that carries the new
-field with a generic decode error rather than `unsupported_projection_version`. This is accepted
-while Clockgrove runs no production deployment (owner decision, 2026-11-16, on #363); a later world
-with live players that needs older tabs to recover cleanly from additive fields takes that up as its
-own change.
-
-The optional `movements` field lists each projected entity's committed movement record as
-`{objectId, status, startedAt, endedAt?}`: `status` is `active`, `completed` or `interrupted`,
-`startedAt` is the simulation time its current route segment started and `endedAt`, present exactly
-when the status is not `active`, the time it ended. Movement ids and routes stay in the
-runtime. The field is absent when no projected entity has a movement record, names only projected
-entities, at most once each, and is projection version 2 like `routes`: a version-1 snapshot must
-not carry it, nor a version-1 patch `set_movements`. `set_movements` replaces the whole list; a patch
-carries it only when the projection has the field or had it. The client draws a pose change as a
-walk when the entity's movement is active or changed between the two projections, and as a cut
-otherwise (isometric scene).
-
-The optional `activities` field lists each projected actor's committed activity as
-`{objectId, action, atTarget?}`: `action` is the kind of the action it selected, and `atTarget:
-true` says it stands on that action's target's pose. The target itself is not named, since it may
-be hidden. The field is absent when no projected actor has selected an action, names only projected
-entities, at most once each, and is projection version 2 like `movements`. `set_activities`
-replaces the whole list; a patch carries it only when the projection has the field or had it, and a
-client applying a patch drops the activity of an entity the patch removed.
-
-The optional `surfaces` field carries the installed pack's graded surfaces as facts (issue 267,
-issue 648): the rain hold the channels settled under, when the weather departs from its schedule,
-and each declared zone whose host is in the scene, with its channels settled at the scene's time and
-their current bands, its mark capacity and its recent marks. How a zone looks (its label, band
-treatments, decal budgets and text-path sentence) is the client's to derive from these facts and its
-own data ([surface state in the scene](world-presentation.md#surface-state-in-the-scene-267)). It is
-absent when the installed pack declares no surface, names only projected objects as hosts and as
-mark actors (a mark left by an actor the scene does not project carries `actorId: null`), and is
-projection version 2 like `routes`. `set_surfaces` replaces it whole (`null` removes it); a patch
-carries it only when the projection has the field or had it. A client applying a patch drops a zone
-whose host object the patch removed and nulls a removed mark actor, so the applied scene still
-names only projected entities until the next `set_surfaces`.
-
-A successor patch carries `fromRevision`, `toRevision`, ordered closed operations, authorized
-source event IDs and audience hash. Revisions must advance. Operations name the public snapshot
-fields they change; arbitrary JSON extensions and whole-entity-list replacements are excluded.
-The convergence reducer applies only a patch whose starting revision matches the current
-projection, ignores duplicate/stale state, and recovers from a gap through bounded backfill
-followed by snapshot fallback. Each contiguous patch is applied to a candidate and decoded as a
-complete `SceneProjection` before publication; a partial operation sequence is never committed.
-
-Revision and simulation-time values travel as decimal strings so JSON cannot round them.
-Envelope timestamps retain their supplied UTC representation. Serialization preserves identity,
-operation order and lossless values.
+**Versions.** Decoders accept projection version 2 and the one prior, 1. The version is bumped only
+for a change an existing field or operation cannot absorb. Optional fields and operations are
+added within a version (`pack`, `routes`, `movements`, `activities` and `surfaces` were added in
+version 2). A client built before an addition refuses it with a generic decode error, not
+`unsupported_projection_version`. That is accepted while Clockgrove runs no production deployment
+(owner decision).
 
 ## Pure projection convergence
 
 `packages/client/src/convergence.ts` exports `initialConvergence(scope)` and
-`reduceProjection(state, action)`. The reducer has no React, Phaser, socket, clock or network
-dependency. It consumes the real observer contracts through `decodeObserverSceneMessage` and
-reuses `applyScenePatch` from `packages/client/src/scene-patch.ts`. Transport
-execution remains separate: returning a recovery request neither reconnects nor sends a control.
-These functions confer no canonical mutation or authorization power.
+`reduceProjection(state, action)`. The reducer has no socket, clock or network dependency. It
+decodes through `decodeObserverSceneMessage` and applies patches with `applyScenePatch`
+(`scene-patch.ts`). Returning a request neither reconnects nor sends a control. The client
+transport (`scene-stream.ts`) executes requests.
 
-The actions are `{ type: "message", message, intent, elapsedMs, budget }`,
-`{ type: "reconnect", scope, audienceHash, elapsedMs, budget }` and
-`{ type: "elapsed", intent, elapsedMs, budget }`. Reconnect, scope mismatch and audience
-replacement increment the state's `intent`;
-message and elapsed actions carry the intent captured by their caller. Obsolete intents return
-unchanged state and no requests, fencing late input from a retired connection. `message` enters as unknown input and must pass the
-observer decoder. `ContractDecodeError` identifies malformed schema input;
-`SceneCompatibilityError` identifies unsupported contract versions. Unexpected implementation
-errors propagate instead of being relabelled as malformed input.
+- **Actions.** `message` (`message`, `intent`), `elapsed` (`intent`) and `reconnect` (`scope`,
+  `audienceHash`), each with `elapsedMs` (a monotonic delta) and `budget`.
+- **Intent fencing.** Reconnect, a scope change and an audience change increment `state.intent`. An
+  action with an older intent changes nothing, so late input from a retired connection is ignored.
+- **Errors.** `ContractDecodeError` marks malformed input; `SceneCompatibilityError` an
+  unsupported version. Other errors propagate.
+- **Budget.** `maxBufferedPatches`, `maxRevisionGap`, `gapTimeoutMs` and `requestTimeoutMs`, with
+  no defaults; `SCENE_RECOVERY` holds the client's values.
+- **Result.** `{ state, requests }`, new requests only: `snapshot`, `backfill` (adds
+  `fromRevision`, `toRevision`) or `reconnect` (an expired snapshot request).
 
-Each action supplies its budget explicitly: `maxBufferedPatches` limits the number of pending
-patch messages, `maxRevisionGap` is the bigint revision-distance ceiling for repair, and
-`gapTimeoutMs` is the elapsed duration an unresolved gap may wait before requesting backfill.
-`elapsedMs` supplies elapsed duration, not wall-clock time. There are no ambient defaults or
-random choices. Accumulated gap time saturates at the supplied timeout.
-Callers choose these engineering budgets for available memory, repair cost and
-latency; the reducer does not invent a product retry threshold.
+The rules are in [ordering and convergence](scene-protocol.md#ordering-and-convergence). Beyond
+them:
 
-State carries the viewed scope, nullable committed projection, nullable audience hash, bounded
-pending patches, accumulated gap elapsed time, one outstanding recovery request and one nullable
-discarded-revision obligation (audience hash and greatest observed `toRevision`). The result
-is `{ state, requests }`; `requests` contains only newly requested recovery. A snapshot request
-is `{ type: "snapshot", scope, audienceHash }`. A backfill request also carries `fromRevision`
-and `toRevision`, identifying the missing revision interval. Requests preserve the supplied
-scope and audience identities; an audience hash itself grants no viewing permission.
+- Discarded revisions (a patch before initialization, eviction, same-audience reconnect) are kept
+  in one obligation: audience hash and greatest `toRevision`. An older snapshot may initialize
+  state but cannot retire the snapshot request until commits reach the obligation.
+- A scope or audience change clears the projection, buffer and obligation. Reconnect clears the
+  buffer and keeps the projection only for the same scope and audience.
+- Property tests check every subset of delivered patches against an independently specified
+  committed-prefix hash and the exact outstanding request.
 
-Buffered patches are ordered by numeric `fromRevision`, numeric `toRevision`, then lexical
-`messageId`. When the count exceeds `maxBufferedPatches`, retain the earliest messages in that
-order and request a snapshot. This eviction depends on buffered inputs and the supplied budget,
-not arrival order. Compatible contiguous buffered patches drain in that order. Duplicate or
-stale patches and snapshots do not lower or change committed acknowledged state.
-
-An unresolved gap means a buffered patch has missing predecessors; it requests backfill when its
-accumulated elapsed duration reaches `gapTimeoutMs`. With no buffered gap, a quiet committed
-prefix needs no recovery: the protocol supplies no heartbeat or head-revision signal to reveal a
-dropped trailing patch. A later patch can expose that gap; reconnect resumes from the committed
-revision. Patches received before initialization request a snapshot and retain their greatest
-revision in the constant-size obligation. Eviction and same-audience reconnect also preserve
-discarded revisions there. An older snapshot may initialize state, but cannot retire snapshot
-recovery until a covering snapshot or contiguous patches commit through that obligation.
-Property histories account for every delivered patch and assert the independently specified committed-prefix
-hash and exact outstanding recovery without unsolicited replay, including all dropped subsets
-and snapshot-late histories. The recovery journey answers the requested repair separately.
-A gap beyond `maxRevisionGap`, buffer overflow or audience replacement requests
-a snapshot. Snapshot recovery supersedes outstanding backfill. Repeating the same outstanding
-request emits nothing; a successful repair retires it so a later independent gap can request
-recovery again. Snapshots retain buffered successors; covered patches drain or become stale.
-A changed timeline or space clears the preceding projection and pending patches
-before loading the replacement. Audience replacement also clears both; reconnect always clears
-pending patches, retaining a committed projection only for the same scope and audience. Thus
-neither retired entities nor buffered operations can cross an audience boundary. Scope and
-audience retirement also clear the discarded-revision obligation.
-
-The convergence golden compares complete semantic projection content and its hash. Normalization
-sorts hierarchy by `spaceId`, frames by `frameId`, entities by `objectId`, and interactions by `entityId`; it recursively sorts object keys and represents
-bigints as decimal strings. Other arrays retain their semantic order, including coordinates,
-axes and interaction actions. Envelope delivery metadata is outside projection content. Golden
-mismatches report the actual normalized content and hash so generated values remain reviewable.
+The convergence golden (`packages/client/test/fixtures/convergence-golden.json`) compares the
+normalized projection and its hash. Normalization sorts hierarchy, frames, entities and
+interactions by ID and object keys alphabetically, and writes bigints as decimal strings.
 
 ## Transient cues
 
-Cue families are footsteps, splashes, particles, short sound references, emotes, hover hints and
-animation transitions. Every cue has expiration and deduplication identity, and it expires after
-its envelope's `sentAt`. Cues describe temporary
-presentation only; losing every cue leaves the meaning of the durable projection unchanged.
-Neither a cue nor public speech can carry an arbitrary canonical repair payload.
+Neither a cue nor public speech can carry a repair payload. The runtime drops expired cues, cues
+for objects outside the authorized projection, and a cue whose read the mailbox refuses. No runtime
+source emits cues yet; the native test worker exercises these rules.
 
 ## Arrival and recovery
 
-`WorldBootState` represents the ordered milestones `route_resolving`, `identity_resolved`,
-`membership_authorized`, `joining_space`, `snapshot_ready`, `critical_assets_ready` and
-`scene_ready`, with resumable progress. `text_ready` is the other ready state: semantic
-projection is usable when visual assets or the scene renderer are unavailable. Once a boot reaches
-`scene_ready` or `text_ready` it has arrived (`terminal`), and from then on only its canvas moves
-it between the two: a canvas that is lost or refused moves `scene_ready` to `text_ready`, and a
-retried canvas that presents moves `text_ready` back to `scene_ready`. The shell never reports a
-canvas as ready while it shows the text scene only. Each move carries the revision of the
-projection the shell holds at that moment. Progress is the one each state implies: `total` is 6,
-the milestones after `route_resolving`, and `completed` is the state's position, from 0 for
-`route_resolving` to 6; both ready states are complete.
+The arrival milestones and their progress are in
+[arrival milestones](scene-protocol.md#arrival-milestones). `text_ready` means the projection is
+usable as text without visual assets or a renderer. Each move between `scene_ready` and
+`text_ready` carries the revision of the projection held at that moment.
 
-Snapshots declare projection and client compatibility versions. Strict decoding
-refuses incompatible values with stable distinguishable error codes suitable for a visible recovery
-surface. The envelope and snapshot compatibility record decoders check a present
-version before strict shape, so a newer peer that also adds or drops fields still receives its
-stable code rather than a generic field error; an absent version field remains a generic
-missing-field error. A patch declares its compatibility with a `set_compatibility` operation. The
-operation changes no projected state: it asserts that the patch was built for the declared versions,
-so a patch from a newer projection version is refused with its stable code instead of being applied
-as if compatible. A connection control's resume declares no projection version, so this assertion
-is how a patch-only stream reaches an older client. The patch decoder checks every
-`set_compatibility` version before the patch's or any operation's shape, so a newer patch
-that also adds operations or fields still receives its stable code. A consumer acts on the direction of a mismatch: a
-peer newer than the client offers Refresh at once, while a peer older than the client (as during a
-deployment swap) keeps reconnecting with backoff until the versions agree, never a final surface
-without a control. It can also show text fallback or an unsupported-version surface; it must not
-display a successfully decoded semantically mismatched scene as live.
+`resume` declares no projection version, so a patch's `set_compatibility` is how a patch-only
+stream reaches an older client. A client keeps reconnecting to an older server (a deployment swap)
+until versions agree, so a person never faces a final screen without a control.
 
 ## Navigation and interaction boundaries
 
-`ChangeViewedSpace` requests server authorization for another space projection. Viewing is distinct
-from embodiment and object transfer. Following a selected actor resolves to exactly `followed`,
-`stayed_within_space`, `permission_denied`, `target_hidden` or `unavailable`. Selection survives only
-for an authorized projectable target. A refusal carries no scope, so it cannot expose a hidden
-destination, and it preserves no unauthorized target. These meanings support future room/space navigation while keeping camera
-movement, user presence, actor movement and inventory portability separate.
+`ChangeViewedSpace` asks the server to authorize another space's projection. Viewing is separate
+from embodiment, actor movement, presence and object transfer. A refusal carries no scope, so it
+cannot reveal a hidden destination, and keeps no unauthorized target.
 
 ### Viewed spaces and follow decisions
 
-A snapshot's `hierarchy` lists the projected authority space and every declared region whose
-frame descends from a root frame of the space, as nested visible spaces; membership follows
-declared frame ancestry, not where entities currently stand: each region's parent is its declared `parent`, and a root region's
-parent is the authority space. Labels are identifiers. A viewed space is either the authority space
-or one of these nested regions; the reference fixture stays one authority space whose regions
-(`living-hall`, `snack-house`, …) are its viewed regions.
+A snapshot's `hierarchy` lists the authority space and every declared region whose frame descends
+from a root frame of the space. Membership follows declared frame ancestry, not where entities
+stand. A region's parent is its declared `parent`; a root region's parent is the authority space.
+A viewed space is the authority space or one of these regions.
 
 `POST /v1/runtime/viewed-space` decides one `ChangeViewedSpace`. The disposition's `scope` is the
-scene connection's scope: the current scope for a nested region, the target space's scope for
-another authority space. The server decides, in order:
+current scope for a nested region and the target's scope for another authority space. The server
+decides, in order:
 
-1. without `runtime:world-observe` and `public_scene` on the connection scope, `permission_denied`;
-2. a target that is not a nested region is another authority space, and needs the same grant on
-   its own scope: no grant there, including for a space id the principal has no membership in or
-   that does not exist, `permission_denied`; granted but not a ready routed space, `unavailable`;
-3. without a selected entity, an authorized plain view change answers `204` with no body;
-4. a selected entity the decided audience does not project there, `target_hidden` (a hidden and a
-   nonexistent entity are one answer);
-5. an entity standing within the target (the target is the authority space, or the entity's place,
-   the innermost declared region containing its pose, is the target or a descendant), `followed`;
-6. otherwise `stayed_within_space`, with the request's scope: the view does not move.
+1. Without `runtime:world-observe` and `public_scene` on the connection scope: `permission_denied`.
+2. A target that is not a nested region is another authority space and needs the same grant on its
+   own scope. No grant there (an unknown space or one without membership included):
+   `permission_denied`. Granted but not a ready routed space: `unavailable`.
+3. No selected entity: `204` with no body.
+4. A selected entity the decided audience does not project there: `target_hidden`. Hidden and
+   nonexistent entities get the same answer.
+5. An entity within the target (the target is the authority space, or the entity's innermost
+   containing region is the target or below it): `followed`.
+6. Otherwise `stayed_within_space`, with the request's scope.
 
-Refusals answer `200` with the disposition so the client can show it, and are logged as refused
-(`permission_denied` also as `denied`); authentication failure
-answers `401` and a malformed request `400 invalid_inspection_request`. The decision reads
-canonical state only: it commits no command, moves no actor, changes no inventory and opens or
-retires no scene connection. A client acts on the answer with its one scene connection: a
-nested region keeps the socket, another authority space replaces it through the retire-then-open
-route handoff, and a refusal clears the selection with its Query data. A transport or server failure is not a
-disposition: the client keeps the selection and says the request failed. Before Wave 11 no actor
-crosses authority spaces, so `followed` is reached across nested regions.
-
-Feed summaries and interaction summaries expose declared public meaning rather than raw event
-payloads. Public spatial speech and private attributed Caretaker talk are distinct contracts.
-Interaction modes disclose inspection from evidence, deterministic/reactive operation, an actor's
-subjective perspective, interpreted modeled state without implying that an object is sentient, or
-an authorized explanation from world evidence.
+`permission_denied` and `unavailable` are logged with outcome `refused`, and `permission_denied`
+with authorization `denied`. The decision reads canonical state only: it commits no command, moves
+no actor and opens or closes no connection. A transport or server failure is not a disposition: the
+client keeps the selection. No actor crosses authority spaces yet, so `followed` happens only
+across nested regions.
 
 ### Interaction cards
 
-Every projected entity has one `InteractionSummary`: its `mode` and its effective `actions`, which
-the server's policy evaluation computes on each scene read from canonical components and the reader's
-current grants and ceiling. The card renders `INTERACTION_DISCLOSURES[mode]`: `inspectable`
-"Inspection from world evidence", `reactive` "Deterministic/reactive object", `cognitive` "Actor's
-subjective perspective", `interpreted` "Interpretation; object is not sentient", `canonical`
-"Authorized explanation from world evidence". An action is
-`{ kind, availability: "enabled" }` or `{ kind, availability: "disabled", reason }`. A kind is one of
-`talk`, `observe`, `inspect`, `remember`, `history`, `influence` and `why`, and each is listed at most once. A
-capability the entity lacks is absent, never disabled. `reason` is `command_grant_required` or
-`conversation_not_permitted`, with the readable text in `INTERACTION_DENIAL_REASONS`. Nothing is inferred
+The server computes every projected entity's `InteractionSummary` on each scene read, from
+canonical components and the reader's current grants and ceiling. Disclosure text is
+`INTERACTION_DISCLOSURES[mode]`; denial text is `INTERACTION_DENIAL_REASONS`. Nothing is inferred
 from ownership, proximity or selection.
 
-An entity that declares a Conversation mode (`clockgrove.conversation-mode`) has that mode,
-`cognitive`, `interpreted` or `canonical` (issue 396); the mode comes only from that declared
-component, never from needs, resources or a name, and changes no action. An entity that declares
-none keeps Wave 4's rule: actors, plants and resources are `reactive`, and other entities are
-`inspectable`. Every entity has `inspect` and `history`
-(issue 800's entity read, whose history reads the journal until Wave 6). Actors have `why`, issue 800's
-recorded Why of their newest `routine.selected` command, and `talk`, which needs the `conversation`
-category. Resource holders have `influence`, which needs `runtime:world-command`. The reader's
-card authority enters the decided audience descriptor as `actions: { talk, influence }`, present
-only when one of them is enabled, so plain observers keep their audience hash. Readers whose
-authority differs never share a frame, and gaining or losing either grant is an audience change
-that forces a snapshot. A Why that finds no `routine.selected` on the loaded history page pages back
-through the entity read until it finds one or the history ends.
+- **Mode.** An entity that declares a Conversation mode (`clockgrove.conversation-mode`) has that
+  mode: `cognitive`, `interpreted` or `canonical`. It comes only from that component and adds
+  the `talk` action. Otherwise actors, plants and resource holders are `reactive`, and other entities
+  `inspectable`.
+- **Actions.** Every entity has `inspect` and `history` (the entity read). Actors have `why` (the
+  recorded Why of their newest `routine.selected` command). An entity that declares a
+  Conversation mode has `talk`, which needs the `conversation` category. Resource holders have `influence`, which needs `runtime:world-command`.
+- **Audience.** Card authority enters the audience descriptor as `actions: { talk, influence }`,
+  only when one is enabled. Readers with different authority never share a frame; a grant change
+  forces a snapshot.
+- A Why that finds no `routine.selected` on the loaded history page pages back through the entity
+  read until it finds one or the history ends.
 
-`POST /v1/runtime/influence` accepts `InfluenceRequest`: version 1, the four scope IDs, `intentId`,
-`objectId`, `resourceKind` and `expectedRevision`, the projection revision the caller saw. The server
-builds the typed `resource.offer` world command for one unit, with command ID
-`influence:<principal>:<intentId>`. It chooses `issuedAt`, the epochs and the attribution. The
-effective actor is the principal; the principal, membership and persona are sealed from the trusted
-context. The command runs on the world-command path under `runtime:world-command`. The answer is an
-`InfluenceReceipt` with the server-resolved `attribution`. A `committed` receipt carries the
-revision and its consequence events, and answers `200`. A `rejected` receipt carries the denial
-reason or the kernel's `code at path` refusal, for example a stale `expectedRevision` or an occupied
-perishable holder, and answers `403` or `409`. A denial is a recorded rejected receipt. An
-intent ID names one proposal. A retry of the same intent reuses the first attempt's
-server-chosen `issuedAt`, request IDs and epochs, read back from its receipt's accepted bytes, so it
-replays the stored receipt; a different proposal under the same intent ID answers
-`409 command_id_reused`. Membership, the prior receipt or the epochs, and readiness are read in one
-connection. Influence is a suggestion the world decides, never direct control.
+**Influence** is a suggestion the world decides. `POST /v1/runtime/influence` builds the typed
+`resource.offer` world command for one unit, with command ID `influence:<principal>:<intentId>`.
+The server chooses `issuedAt`, the epochs and the attribution; principal, membership and persona
+come from the trusted context. It runs on the world-command path under `runtime:world-command`.
 
-Talk and Say are distinct commands with distinct receipts (Wave 5 RW-0501, issue 14).
-`POST /v1/runtime/talk` appends private Caretaker Talk to a durable conversation session and never
-reaches the scene; `POST /v1/runtime/say` is the explicit public-speech action. In its
-`PublicSpeech` the addressed actor speaks a fixed scripted line, never the caller's words, with the
-`attribution` (trusted principal and persona) of the caller whose explicit action made it speak.
-Nothing is delivered to another observer: the caller-only `PublicSpeech` receipt remains the
-public-speech path (owner decision on issue 811, 2026-11-05). See
-[private conversations](conversations.md). The card's conversation region lists the actor's
-sessions, and only explicit public speech enters the spatial speech region.
+- A rejected receipt carries the denial reason or the kernel's `code at path` refusal, such as a
+  stale `expectedRevision` or an occupied perishable holder.
+- A retry of the same intent reuses the first attempt's `issuedAt`, request IDs and epochs, read
+  from its receipt, so it replays the stored receipt. Another proposal under the same intent ID is
+  `409 command_id_reused`.
+
+**Talk and Say** are separate commands with separate receipts. `POST /v1/runtime/talk` appends
+private Talk to a durable conversation session and never reaches the scene
+([private conversations](conversations.md)). `POST /v1/runtime/say` is explicit public speech: the
+addressed actor speaks a fixed scripted line, attributed to the caller who made it speak. Only the
+caller receives the `PublicSpeech` receipt (owner decision). Only explicit public speech enters
+the card's spatial speech region.
 
 ## Audience and privacy
 
-Audience and compatibility records have strict decoders. The scene vocabulary holds no asset
-manifest: an asset's files, provenance, licence and review belong to the client that draws it.
+A public projection excludes private cognition, raw event payloads, hidden entities, secrets,
+grants irrelevant to the caller and provider IDs. Public encoding rebuilds the declared vocabulary,
+and observer decoding rejects extra fields.
 
-Public projection excludes private cognition, raw event payloads, hidden entities, secrets,
-capability grants irrelevant to the caller and provider identifiers. Public encoding reconstructs
-the declared vocabulary, and strict observer decoding rejects additional fields rather than
-reinterpreting privileged payloads as projection data. Audience hashes identify the projection's
-visibility context; they are not authorization grants.
-
-`SceneProjection.privateCognition` is the only privacy-differing field. It is present only
-when the decided audience allows `private_cognition` (relationship-private access). It lists the
-projected actors' canonical scripted beliefs and memories, ordered by `ref`, each with exactly `ref`,
-`kind` (`belief` or `memory`), `actorId` (a projected entity), `targetObjectId` and the integer
-`value`. The patch operation `set_private_cognition` replaces the whole list. An audience without
-that allowance never receives the key, so neither its memory nor its DOM can hold it.
+`SceneProjection.privateCognition` is the only field that differs by privacy. It is present only
+when the decided audience allows `private_cognition`, and lists the projected actors' canonical
+scripted beliefs and memories ordered by `ref`. An audience without that category never receives
+the key.
 
 ## Compatibility with existing surfaces
 
-Diagnostic v1 retains `DiagnosticSceneProjection`, `ProjectionMessage` and its original decoder
-behavior. `LivingScene` remains the separately versioned HTTP observation contract described in
-[living-yard observation](living-yard-observation.md). The independent successor convergence
-reducer does not change either existing consumer's transport behavior.
+The diagnostic `DiagnosticSceneProjection` and `ProjectionMessage`, and the HTTP `LivingScene`
+([living-yard observation](living-yard-observation.md)), are separate contracts that the scene
+reducer does not change.
 
-`pnpm check` pins the vocabulary. `scripts/contract-vocabulary.mjs` compares one digest of every
-`scene-*.ts` contract file, over each top-level statement except imports and with function
-declaration bodies left out, with the `successorVocabulary` value of the generated
-`scripts/contracts.generated.json`, so a new field, type, alias, export or scene file fails until the
-inventory is regenerated and the change is reviewed in its diff. It refuses module augmentation and
-namespaces in every contract file. The scene
-decoders share helpers from `validation.ts`; of those, the package exports only
-`ContractDecodeError`, `exactKeys`, `nonNegativeInteger` and `record`.
-
+`pnpm check` pins the scene vocabulary: `scripts/contract-vocabulary.mjs` compares a digest of the
+`scene-*.ts` declarations with `successorVocabulary` in `scripts/contracts.generated.json`, and
+refuses module augmentation and namespaces in contract files.
 
 ## Executable wire examples
 
-These snapshot and successor-patch examples are decoded through the public
-`decodeObserverSceneMessage` API by `packages/contracts/test/scene-wire.test.ts`. Their matching
-committed goldens verify exact `encodeObserverSceneMessage` bytes, including identities, ordered
-operations and values beyond JSON's safe-integer range. The patch starts at the snapshot revision.
+`packages/contracts/test/scene-wire.test.ts` decodes these through `decodeObserverSceneMessage`
+and checks that `encodeObserverSceneMessage` gives the same bytes as the committed goldens, values
+beyond 2^53 included. The patch starts at the snapshot revision.
 
 ```json
 {"tenantId":"tenant-scene","worldId":"world-hall","timelineId":"timeline-main","spaceId":"hall","protocolVersion":1,"messageId":"message-snapshot","sentAt":"2026-10-30T22:00:00Z","traceparent":"00-00000000000000000000000000000001-0000000000000001-01","projectionRevision":"9007199254740993","lane":"projection","type":"snapshot","payload":{"tenantId":"tenant-scene","worldId":"world-hall","timelineId":"timeline-main","spaceId":"hall","privacyClass":"public_scene","compatibility":{"projectionVersion":2,"clientVersion":1},"revision":"9007199254740993","simulationTime":"9007199254740995","weather":{"rainIntensity":6000},"hierarchy":[{"spaceId":"hall","label":"Hall"},{"spaceId":"den","label":"Den","parentSpaceId":"hall"}],"frames":[{"frameId":"hall-frame","version":1,"dimensions":2,"unit":{"name":"millimetre","fractionalDigits":0},"axes":{"axes":[{"name":"x","positiveDirection":"east"},{"name":"y","positiveDirection":"north"}]},"origin":["0","0"],"gravity":{"kind":"constant-vector","vector":["0","-9800"]}}],"entities":[{"objectId":"keeper","archetypeId":"resident","pose":{"frameId":"hall-frame","frameVersion":1,"coordinates":["-9007199254740993","2"]},"presentation":{"kind":"placeholder","label":"Keeper"}}],"interactions":[{"entityId":"keeper","mode":"cognitive","actions":[{"kind":"inspect","availability":"enabled"},{"kind":"history","availability":"enabled"},{"kind":"why","availability":"enabled"},{"kind":"talk","availability":"enabled"}]}],"feedCursor":"feed-7","audienceHash":"audience-hall-observer","pack":{"id":"clockgrove.fixture-hall","version":"1.0.0"},"routes":[{"frameId":"hall-frame","frameVersion":1,"from":["2","4"],"to":["6","6"]}],"activities":[{"objectId":"keeper","action":"rest","atTarget":true}]}}
@@ -386,204 +200,136 @@ operations and values beyond JSON's safe-integer range. The patch starts at the 
 
 ## Authorized scene connection transport
 
-`GET /v1/projection?tenantId=…&worldId=…&timelineId=…&spaceId=…` upgrades a scene
-connection. Optional interest parameters `selection=<objectId>`, `conversation=true` and
-`operator=true` request interest beyond the camera's space, which is always the scope's `spaceId`.
-Any other parameter, value or repetition is 400 `invalid_scene_scope`. Requesting `operator`
-without `runtime:world-inspect` is 403 `operator_interest_refused`. Requesting `conversation`
-without a `conversation` ceiling allowance is 403 `conversation_interest_refused`. Changing
-interest means joining again. Its `Sec-WebSocket-Protocol` request lists `clockgrove.scene.v1` and exactly
-one `clockgrove.ticket.<ticket>` carrier. The ticket comes from `POST /v1/connection-tickets`
-with `Authorization: Bearer <token>` and the four scope IDs as the body; it answers 200
-`{ ticket, expiresAt, expiresInMs, authenticationExpiresInMs }` (`cache-control: no-store`) under the same observe grant, and the ticket
-lasts 30 s, never past the token's expiry. A stream lives no longer than its token: once the token
-has expired, the next delivery is replaced by `disconnect/authentication_expired`. The response selects only `clockgrove.scene.v1`.
-Tokens and tickets in query parameters, a token in the subprotocol, Authorization-only upgrades
-and cookie-only sessions do not authenticate this route: they are 401 with reason
-`invalid-ticket`, a lapsed ticket `ticket-expired`. Each upgrade verifies the ticket's signature,
-expiry and exact scope, resolves the opaque internal principal, and requires the
-`runtime:world-observe` grant in the exact requested world, timeline and space plus a
-`public_scene` privacy allowance. Requested scope confers no authority.
-An inspect-only principal receives 403 `authorization_refused`; operators need both grants to
-observe and inspect. Neither grant authorizes mutation; operator actions require `runtime:world-operate`.
+Client-facing rules are in [connecting](scene-protocol.md#connecting). Server side:
 
-The Worker forwards a signed internal assertion binding that principal, public audience scope,
-protocol and authority epoch. The existing runtime secret signs a domain-separated HMAC;
-no additional managed secret is required. Assertion expiry is an explicit engineering decision:
-30 seconds allows the single internal forwarding hop while bounding replay. The SpaceDO
-validates expiry, signature, route, protocol and the current canonical authority epoch. The
-authority epoch is the routing epoch, never the clock owner generation. Admission occupies
-an entry in the existing `OwnerMailbox` and uses `SPACE_MAILBOX_BOUNDS`; a full mailbox
-refuses the upgrade. `SCENE_SOCKET_BOUNDS` caps the resident sockets of one SpaceDO at 256 and
-those of one principal at 4 (decisions recorded in `scene-delivery.ts`); an upgrade beyond either
-receives 503 `scene_connections_full` with the mailbox's `retry-after` hint.
+- Each upgrade verifies the ticket's signature, expiry and exact scope, resolves the opaque
+  principal, and requires `runtime:world-observe` in the exact world, timeline and space plus
+  `public_scene`. The requested scope confers nothing.
+- An inspect-only principal gets `403 authorization_refused`; an operator needs both grants to
+  observe and inspect. Neither grant allows mutation; operator actions need
+  `runtime:world-operate`.
+- A stream lives no longer than its token: once the token has expired, the next delivery is
+  replaced by `disconnect/authentication_expired`.
+- The Worker forwards an internal assertion binding principal, audience scope, protocol and
+  authority epoch, signed with a domain-separated HMAC of the runtime secret. It expires after 30 s
+  (`SCENE_JOIN_LIFETIME_MS`, decision: one forwarding hop, bounded replay).
+- The SpaceDO checks expiry, signature, route, protocol and the current authority epoch. The
+  authority epoch is the routing epoch, never the clock owner generation.
+- Admission takes one `OwnerMailbox` entry under `SPACE_MAILBOX_BOUNDS`; a full mailbox refuses the
+  upgrade. `SCENE_SOCKET_BOUNDS` (`scene-delivery.ts`) caps a SpaceDO at 256 resident sockets and a
+  principal at 4; beyond either is `503 scene_connections_full` with the mailbox's `retry-after`.
 
-Accepted sockets use `acceptWebSocket`, the native hibernation API. Their recoverable attachment
-has `principalId`, `audience`, `acknowledgedRevision` and `connectionVersion`, and, once a frame
-whose decided audience the server knew is acknowledged, that frame's `acknowledgedAudienceHash`.
-`audience` is the authorized scope with `privacyClass: "public_scene"` and the requested `interest`
-(`selection`: an object id or null, `conversation` and `operator`: booleans). There are no bearer
-credentials, provider identity, join assertions or execution contexts in the attachment.
-Initially `acknowledgedRevision` is null, distinct from revision zero. Metadata belongs to live
-connections and leaves with their close; it is not canonical world state.
+Accepted sockets use `acceptWebSocket`, the hibernation API. The attachment
+(`SceneConnectionAttachment`) holds `principalId`, `audience`, `acknowledgedRevision` (`null`
+before the first ack) and `connectionVersion`, and optionally `acknowledgedAudienceHash`,
+`stalledSince`, the caller's `callerKind` and `authentication`, and `talkRefused`. `audience` is the
+scope with `privacyClass: "public_scene"` and the requested `interest`. It holds no credential,
+provider identity, join assertion or execution context, and is not world state.
 
 ## Connection controls
 
-Readiness belongs to the current browser connection. `snapshot_required` during initial
-establishment or reconnect with a retained committed cursor keeps the stream `connecting`
-until compatible projection delivery commits. Once that connection reaches `ready`, the same
-notice exposes `recovering` (living-yard `degraded`) until committed delivery completes recovery.
-Pending gaps and outstanding recovery keep partial repair degraded, even as committed revisions
-advance. Transport loss exposes degraded before reconnecting; retained revisions do not make a
-replacement connection ready. Retired connection callbacks cannot change current readiness.
-Ignored stale snapshots and stale or duplicate patches cannot complete establishment or recovery.
-A compatible snapshot at the retained revision can complete delivery on the current connection.
+`scene-connection.ts` defines the controls separately from `SceneEnvelope`, `SceneProjection` and
+`ScenePatch` ([server controls](scene-protocol.md#server-controls),
+[client controls](scene-protocol.md#client-controls)). `resume` is a recovery hint, never an
+acknowledgement. `ack` means the client applied that revision on that connection version; admission
+alone delivers nothing, so it cannot be acknowledged. Notices carry typed reasons, never exception
+details. Revisions are bigints in memory and decimal strings on the wire.
 
-The browser commits reducer output before notifying scene subscribers or publishing to Query.
-The reducer strictly decodes each incoming snapshot or patch once; transport coordination reads
-only validated envelope metadata afterward and refuses a changed scope before committing output.
-`SCENE_RECOVERY` bounds pending patches to four (the runtime outstanding-frame bound), revision
-distance to 64 (the runtime recovery history bound), and gap waiting to 1 s (decision: reuse the
-first reconnect interval to allow reordering). Time enters the reducer as monotonic elapsed deltas;
-only a detected pending gap schedules a timer. Backfill requests send `resume` from the committed
-revision; snapshot requests send a null cursor hint. The runtime retains authority over whether
-that hint produces bounded history or a snapshot, including its stored acknowledged cursor and
-outstanding-frame debt. Each explicit replacement resume increments the client connection version;
-acknowledgments require a committed compatible endpoint delivered in that version. Socket retirement
-cancels gap/retry timers and detaches callbacks before close; a successor waits for close completion.
-
-`scene-connection.ts` publishes a separate strict control vocabulary without changing
-`SceneEnvelope`, `SceneProjection` or `ScenePatch`. Every control has `protocolVersion: 1`.
-Client `resume` carries `lastAppliedRevision` (null or a lossless decimal revision). It is a recovery hint, not an acknowledgement. Client `ack` carries
-`revision` and `connectionVersion` and means the client actually applied that revision on that
-connection. Admission alone delivers no projection and therefore cannot establish such an ack.
-
-Server `recovery` reasons are `snapshot_required`, `revision_unavailable`,
-`backpressure` and `runtime_restarted`. Server `disconnect` reasons
-are `malformed_control`, `unsupported_protocol`, `unauthorized`, `stale_authority_epoch`,
-`authentication_expired` and `internal_error`. Notices contain typed reasons, never exception details. Strict codecs reject
-unknown fields, wrong directions, unsupported versions and malformed revisions. Revisions use
-bigint internally and decimal strings on the wire. Parsing catches JSON syntax failures;
-unexpected internal exceptions remain internal failures.
+The runtime decides whether a `resume` hint yields history or a snapshot, from its stored
+acknowledged cursor and outstanding-frame debt. The client commits reducer output before notifying
+subscribers. Retiring a socket cancels its timers and detaches its callbacks; its successor waits
+for the close.
 
 ## Bounded native delivery and recovery
 
-SpaceDO resolves the attachment's opaque principal against current world participation,
-`runtime:world-observe` and `public_scene` before each projection serialization. The attachment
-cannot preserve a revoked grant. The stream reuses the authorized HTTP living-scene field mapping;
-raw owner documents and event payloads never enter the wire projection.
+**Authority per read.** Before each projection, the SpaceDO resolves the attachment's principal
+against current world participation, `runtime:world-observe` and `public_scene`. An attachment
+cannot keep a revoked grant. The stream reuses the authorized HTTP living-scene field mapping; raw
+owner documents and event payloads never reach the wire.
 
-A fresh upgrade receives no projection until a compatible resume declares its cursor. A resume
-uses the stored acknowledged revision when available, otherwise the client's applied
-revision hint. A verified
-contiguous PostgreSQL Journal range can produce one ordered patch spanning that range. Recovery
-reads at most 64 event revisions (an engineering choice taken from the due-work input window of
-issue 651, before issue 931 lowered `DUE_WORK_ADVANCE_BUDGET` to 16, as a conservative history count rather
-than a measured network capacity).
-The reader accounts for the difference between physical revision and Journal head. A missing range,
-excessive lag, unknown/topology-changing event or unusable cursor falls back to an authorized snapshot
-at the observed canonical revision. Only sequence gaps are recovery misses: corrupt hashes or other
-Journal-integrity failures remain internal failures. Sending a snapshot or patch never acknowledges it.
+**Resume.** A fresh upgrade gets no projection until a compatible `resume`. A resume starts from
+the stored acknowledged revision if there is one, else the client's hint. A verified contiguous
+journal range becomes one ordered patch spanning it. Recovery reads at most 64 event revisions
+(decision: a conservative history count, not a measured network capacity). A missing range,
+excessive lag, an unknown or topology-changing event or an unusable cursor falls back to an
+authorized snapshot. Only sequence gaps count as recovery misses; corrupt hashes and other journal
+integrity failures are internal failures.
 
-Each connection retains at most one authorized projection baseline in memory. Live convergence
-can diff that baseline against a current PostgreSQL projection even when history exceeds the recovery
-budget; such a patch carries an empty source-event list rather than invented identities. Recovery
-after losing the baseline still uses bounded PostgreSQL history or a snapshot.
+**Baseline.** Each connection keeps one authorized projection baseline in memory. Live delivery
+diffs it against the current projection, even past the recovery budget; such a patch has empty
+`sourceEventIds`.
 
-Each connection's in-memory ledger accepts an ack only for an actually delivered endpoint revision
-and its connection version; duplicate, stale, impossible and obsolete-version acks cannot advance the
-stored cursor. Replacing a delivery intent fences its results, errors and cleanup. After memory loss,
-SpaceDO reconstructs delivery from the native attachment and PostgreSQL, without a patch cache.
-A restored socket with an acknowledged revision resumes from it on the next publication. One
-without receives `recovery/runtime_restarted` instead, since what it was sent is unknown; sockets
-this incarnation admitted that have not resumed still receive nothing. A late ack on the stored
-connection version is accepted after memory loss when it advances the stored cursor and is not
-beyond the revision PostgreSQL then observes; delivery continues from it. A socket this incarnation
-closed or told to reconnect is never restored, so its in-flight acks cause no read. Only the first
-late ack restores a ledger: with more than one frame outstanding across memory loss, the client may
-receive `revision_unavailable` or a patch it cannot apply, and reconnects. The browser client answers
-`revision_unavailable` and `runtime_restarted` with a fresh connection and a resume from its applied
-revision, since only a fresh connection restarts at connection version 1. It reconnects the same
-way after a close, `recovery/backpressure` or `disconnect/stale_authority_epoch`, with jittered
-exponential backoff from 1 s over five attempts (`SCENE_RECONNECT` in `packages/client/src/scene-stream.ts`).
-A detected patch gap instead uses the pure reducer and the existing connection's resume protocol. An applied
-projection resets the count, and a sixth loss in a row is unavailable.
+**Ledger.** Each connection's in-memory ledger accepts an ack only for a delivered endpoint revision
+on its connection version. Duplicate, stale, impossible and obsolete-version acks never advance the
+stored cursor. Replacing a delivery intent fences its results, errors and cleanup.
 
-Engineering budgets are four outstanding projection frames per socket, and 30 s
-(`SCENE_DELIVERY_BOUNDS.stalledMs`) that a full frame ledger may go unacknowledged before closing.
-Four reuses the existing four-command `OWNER_ACTIVATION_BUDGET` window, allowing one such activation
-before coalescing. The 30 s is a decision: the client's own wait for progress on an outstanding
-request (`SCENE_RECOVERY.requestTimeoutMs`, the owner mailbox's request deadline), so a client is
-dropped only after making no progress for as long as it would itself wait. A burst of commits
-therefore never closes a slow client that is still acknowledging; it only coalesces. The wait starts
-at the first publication turn that finds the ledger full and is stored as the socket attachment's
-`stalledSince` (epoch milliseconds), so it survives hibernation and other memory loss: the first
-publication after it has elapsed closes the client, even when the rebuilt ledger is not full yet.
-Any acknowledgement on the current connection version clears it. Explicit resumes carry outstanding-frame debt
-and the stall across connection versions, so repeated resumes cannot bypass either bound. Each recipient's delivery work is bounded; socket admission reuses the existing mailbox state
-and depth bound, plus the resident socket caps above. Closed socket metadata is retired through the weak connection index. When the frame ledger fills, new replaceable projection
-fields coalesce into one dirty flag; the next ack reads the latest authorized projection from
-PostgreSQL. No intermediate frame queue is retained. Transient cues for objects outside the current authorized projection and expired cues are dropped and never
-repair physical state. No Wave 4 runtime source emits a cue yet: these rules bind the first
-producer, and only the native test worker exercises them. Recovery and disconnect notices bypass the replaceable projection lane.
-A client that has stopped acknowledging receives typed `recovery/backpressure` and closes with code
-1013 and reason `backpressure`: at the first publication turn, or explicit resume, 30 s or more
-after a turn first found its frame ledger full, with no acknowledgement since, whether or not the
-ledger is full at that turn. Any acknowledgement restarts that wait. Only a full frame ledger counts as lag; a turn that finds the connection's own read still
-pending only marks it dirty. A delivery read the owner mailbox
-refuses (`owner_mailbox_full`, `_expired` or `_timeout`, all retryable) also ends with
-`recovery/backpressure` and 1013, never `internal_error`; a refused cue read drops only that cue.
-Each read compares the canonical authority (routing) epoch with the one the socket was admitted
-under, or after memory loss the first one it read; a changed epoch sends
-`disconnect/stale_authority_epoch` and closes with 1008, and the client rejoins. Other disconnect
-notices retain the control vocabulary above.
+**Memory loss.** The SpaceDO rebuilds delivery from the attachment and PostgreSQL, with no patch
+cache. A restored socket with an acknowledged revision resumes from it; one without gets
+`recovery/runtime_restarted`. A late ack on the stored connection version is accepted when it
+advances the cursor and does not pass the revision PostgreSQL shows. Only the first late ack
+restores a ledger, so a client with several frames outstanding may need to reconnect. A socket this
+incarnation closed is never restored.
 
-One coalescing fanout task per owner processes native sockets. Within one fanout turn each principal
-and requested audience gets one authority lookup of its own; authorization is never shared across
-principals. Sockets whose authority decides the same audience share one PostgreSQL read per cursor,
-whoever their principals are. Equal frames (same audience hash, revision, base revision and source
-events) are encoded once and sent as the same bytes, `messageId` included. The browser is never sent
-a superset to filter. Fanout failure cannot roll back a
-canonical command; subsequent resume reads PostgreSQL even when notification failed. Delivery
-ledgers, connection indexes, interest maps, hydrated projections, recent patches, mailbox execution
-and command contexts are memory-only. Native attachments retain only the four metadata fields and
-the acknowledged audience hash. No local canonical physical projection, conversation/memory tables, independent schedules,
-unjournaled committed events or managed secrets are introduced.
+**Bounds.** `SCENE_DELIVERY_BOUNDS` allows four unacknowledged projection frames per socket (the
+four-command `OWNER_ACTIVATION_BUDGET` window) and `stalledMs` 30 s.
+
+- The 30 s is a decision: the client's own wait for progress (`SCENE_RECOVERY.requestTimeoutMs`).
+- The wait starts when a publication turn first finds the ledger full, stored as `stalledSince`
+  so it survives hibernation. Any ack on the current connection version clears it. Resumes carry
+  the debt and the stall across connection versions.
+- The first publication turn or resume 30 s later with no ack sends `recovery/backpressure` and
+  closes with 1013, full ledger or not.
+- A full ledger coalesces new changes into one dirty flag; the next ack reads the latest
+  projection. No frame queue exists, so a burst never closes a client that still acknowledges.
+- A delivery read the owner mailbox refuses (`owner_mailbox_full`, `_expired`, `_timeout`) also
+  ends with `recovery/backpressure` and 1013, never `internal_error`.
+- Recovery and disconnect notices bypass the coalesced projection lane.
+- Each read compares the routing epoch with the one the socket was admitted under (after memory
+  loss, the first one read). A change sends `disconnect/stale_authority_epoch` and closes with 1008.
+
+**Fanout.** One coalescing fanout task per owner serves its sockets.
+
+- Within a turn, each principal and requested audience gets its own authority lookup;
+  authorization is never shared across principals.
+- Sockets with the same decided audience share one PostgreSQL read per cursor. Equal frames (same
+  audience hash, revision, base revision and source events) are encoded once and sent as identical
+  bytes, `messageId` included. A client is never sent a superset to filter.
+- A fanout failure never rolls back a command.
+- Ledgers, indexes, interest maps, projections and recent patches are memory only.
+
+Tests model hibernation by restarting workerd and restoring attachments; hosted hibernation,
+restart and redeploy are not exercised.
 
 ### Server-decided audiences
 
-Each read decides the audience before the projection is built, from the principal's current
-membership. The attachment holds only what was requested; a lost grant or category takes effect on
+Each read decides the audience from the principal's current membership before building the
+projection. The attachment holds only what was requested, so a lost grant or category applies at
 the next read. `decideSceneAudience` (`apps/runtime/src/scene-audience.ts`) calls the kernel
 perception resolver ([audiences](../../packages/kernel/docs/perception.md)) once through its
-`viewer` path. Each interest is a viewer, subscribed when requested: `viewer:space` (always),
-`viewer:selection`, `viewer:conversation` and `viewer:operator`. Access is set from grants and
-ceiling: `space` is `reduce` without `private_cognition`, `conversation` is `deny` without
-`conversation`, and `operator` is `deny` without `runtime:world-inspect`.
+`viewer` path:
 
-The decision event is synthetic and never recorded. It is a `system`-modality `object.created`
-observation, at the read revision, of the selection or else the space's first entity in id order.
-A space with no entity observes the world's first entity instead, since a viewer's outcome depends
-only on its subscription and access. A selection that is not an entity of the space is dropped. A
-resolver refusal, or a world with no entity, fails closed to the public scene with no interest. The resolver's viewer reasons stay on
-the read result as the audience decision record. Operator-lane `connections` reach a socket only
-when its audience was decided with the operator interest in the same fanout turn; a socket whose
-read the turn skipped (pending or full) gets none until its next decision.
+| Viewer | Subscribed | Access |
+| --- | --- | --- |
+| `viewer:space` | always | `reduce` without `private_cognition` |
+| `viewer:selection` | `selection` requested | |
+| `viewer:conversation` | `conversation=true` | `deny` without `conversation` |
+| `viewer:operator` | `operator=true` | `deny` without `runtime:world-inspect` |
+
+The decision event is synthetic and never recorded: a `system`-modality `object.created`
+observation, at the read revision, of the selection or else the space's first entity by id. A space
+with no entity observes the world's first entity. A selection that is not an entity of the space is
+dropped. A resolver refusal, or a world with no entity, fails closed to the public scene with no
+interest. The viewer reasons stay on the read result as the decision record. Operator
+`connections` reach a socket only when its audience was decided with the operator interest in the
+same fanout turn.
 
 The decided descriptor is `{ scope, privacyCategories, interest }`: `public_scene`, plus
 `private_cognition` for a `full` space viewer and `conversation` for an included conversation
-viewer, and the included interests. The audience hash is the SHA-256 of its canonical bytes; it
+viewer, and the included interests. The audience hash is the SHA-256 of its canonical bytes and
 excludes the principal.
 
-A changed hash between two frames of one connection (a grant, ceiling or interest change) always
-sends `recovery/snapshot_required` and a snapshot, never a patch over the prior audience's state. A
-resume after such a change also snapshots, instead of patching from the acknowledged revision of
-the prior audience. After memory loss the attachment's `acknowledgedAudienceHash` stands in for the
-lost ledger, so a hash that changed while the owner was evicted still forces the snapshot; a
-restored attachment without one patches as before, and the browser's reset fences it. The browser reducer resets on a changed hash, so nothing of the prior audience
-survives in its state or DOM.
-
-The local replacement fixture restarts workerd and explicitly models platform attachment restoration
-before resuming from PostgreSQL. Separate held-read checks replace delivery intent while an earlier
-success or error is pending. These checks do not exercise Cloudflare's hosted eviction mechanism;
-real hibernation, restart and redeploy qualification remains pending on issue 3.
+A changed hash between two frames of a connection always sends `recovery/snapshot_required` and a
+snapshot, never a patch over the old audience's state. A resume after such a change also snapshots.
+After memory loss the attachment's `acknowledgedAudienceHash` stands in for the lost ledger, so a
+change during eviction still forces the snapshot. A restored attachment without one patches, and
+the client's reset on a changed hash fences it.

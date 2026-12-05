@@ -1,8 +1,6 @@
 # Clockgrove development instructions
 
-Start from the `Documentation map` below and read only the contract document for the package or subsystem you touch, instead of whole READMEs. Use `README.md` and `docs/clockgrove-documentation-index.md` for product/runtime authority, then read the current canonical specification, accepted ADRs, and wave plan relevant to the task.
-
-This repository owns Clockgrove product/runtime truth. Resolve product/runtime authority in the order defined by the documentation index; do not silently choose a convenient older document when current authorities differ.
+Start from the Documentation map and read only the contract for the package or subsystem you touch. For product and runtime authority, read `README.md` and `docs/clockgrove-documentation-index.md`. Resolve conflicts in the index's authority order; never pick the convenient document.
 
 ## Documentation map
 
@@ -16,7 +14,8 @@ This repository owns Clockgrove product/runtime truth. Resolve product/runtime a
 - `packages/simulator`: [genesis](packages/simulator/docs/genesis.md), [verification](packages/simulator/docs/verification.md), [scenarios](packages/simulator/docs/scenarios.md), [pack conformance](packages/simulator/docs/conformance.md), [CLI](packages/simulator/docs/cli.md), [refusal codes](packages/simulator/docs/refusal-codes.md).
 - `packages/testkit`: no contract document.
 - `packages/world-pack-sdk`: [source and compatibility](packages/world-pack-sdk/docs/source-and-compatibility.md), [collections](packages/world-pack-sdk/docs/collections.md), [migrations](packages/world-pack-sdk/docs/migrations.md), [hashing and output](packages/world-pack-sdk/docs/hashing-and-output.md), [refusal codes](packages/world-pack-sdk/docs/refusal-codes.md), [fixtures](packages/world-pack-sdk/docs/fixtures.md).
-- `apps/runtime`: [README](apps/runtime/README.md), [runtime runbook](docs/runbooks/runtime.md).
+- `apps/runtime`: [README](apps/runtime/README.md), [runtime runbook](docs/runbooks/runtime.md), [runtime world commands](docs/protocols/runtime-world-commands.md), [world observation](docs/protocols/living-yard-observation.md), [journal and replay](docs/runbooks/journal-replay.md), [infrastructure](docs/runbooks/infrastructure.md).
+- Conversations and runs: [conversations](docs/protocols/conversations.md), [turn fibers](docs/protocols/conversation-fibers.md), [runs](docs/protocols/runs.md), [context assembly](docs/protocols/context-assembly.md), [channels](docs/protocols/channels.md).
 - World inputs: [world inputs and asset ids](docs/protocols/world-presentation.md).
 - Timelines and forks: [timeline kinds, the fork contract and its manifest](docs/protocols/timelines.md).
 - Usage and commerce hooks: [usage events](docs/protocols/usage.md).
@@ -24,54 +23,52 @@ This repository owns Clockgrove product/runtime truth. Resolve product/runtime a
 
 ## Documentation conventions
 
-- Write a new or extended subsystem contract in `packages/<package>/docs/<subsystem>.md` (the existing subsystem document when one exists), not in the package README.
-- Adding a subsystem document also adds its link to the package README's `Subsystem contracts` list and to the Documentation map above.
-- Package READMEs stay short human overviews of about 150 lines at most and change only for user-facing usage changes.
-- Cross-package protocol contracts stay under `docs/protocols/`.
+- A new or extended subsystem contract goes in `packages/<package>/docs/<subsystem>.md`, not the package README.
+- A new subsystem document is linked from the package README's `Subsystem contracts` list and from the Documentation map.
+- Package READMEs are short human overviews of at most about 150 lines. They change only for user-facing usage changes.
+- Cross-package protocol contracts live under `docs/protocols/`.
 
 ## Product and capability boundaries
 
-- The deterministic simulation and typed application paths own canonical physical mutation. Models and tools may reason and propose, but do not become world-truth authority.
-- PostgreSQL is canonical durable world history. Runtime actors, queues, caches, indexes, client state, and provider sessions are recoverable execution or projection state.
-- Keep provider SDK types behind project-owned adapters and composition roots. Preserve provider-neutral durable contracts.
-- `clockgrove/pendulum` is an external development capability. It may operate this repository, but must not become a product/runtime dependency or override accepted Clockgrove authority.
-- Agent skills live in `.agents/skills/<name>/`, and `.claude/skills/<name>` is a symlink to each. They are guidance, not authority: where a skill and this file or a repository doc differ, the file or doc wins.
-- Treat Copilot Memory and agent-session history as derived context. Reconstruct consequential state from current repository and GitHub evidence.
-- Preserve the clean-room and publication boundaries in `README.md`; do not introduce private source, credentials, unpublished operational history, or unrelated proprietary artifacts.
+- Only the deterministic simulation and typed application paths mutate canonical physical state. Models and tools reason and propose; they are never world-truth authority.
+- PostgreSQL is canonical durable world history. Runtime actors, queues, caches, indexes, client state and provider sessions are recoverable execution or projection state.
+- Provider SDK types stay behind project-owned adapters and composition roots. Durable contracts stay provider-neutral.
+- `clockgrove/pendulum` is an external development tool. It may operate this repository but is never a product or runtime dependency.
+- Agent skills live in `.agents/skills/<name>/`; `.claude/skills/<name>` is a symlink to each. Where a skill and a repository doc differ, the doc wins.
+- Copilot Memory and agent-session history are derived context. Rebuild consequential state from the repository and GitHub.
+- Keep the clean-room and publication boundary in `CONTRIBUTING.md`: no private source, credentials, unpublished operational history or unrelated proprietary artifacts.
 
 ## Dependencies
 
-- **Use an existing SDK or library before writing your own.** For a protocol, a file format, a codec or a provider's API, look first for the official SDK, then for a maintained library whose licence this repository can take. Hand-written protocol code falls behind its standard, and every line of it is ours to maintain.
-- **Write it yourself only when nothing fits:** no library exists, its licence doesn't fit, it brings an unwanted install script or native binary, or the output must be byte-for-byte deterministic. Record the exception as an ADR in `docs/adr/`: what you looked at and why it didn't fit.
-- **Name the choice in the pull request:** the SDK or library you chose, or the recorded exception that applies. A reviewer treats unrecorded hand-written protocol, format or codec code as a finding.
+- **Use an existing SDK or library before writing your own.** For a protocol, file format, codec or provider API, look first for the official SDK, then for a maintained library with a compatible licence.
+- **Write it yourself only when nothing fits:** no library exists, its licence does not fit, it brings an unwanted install script or native binary, or the output must be byte-for-byte deterministic. Record the exception as an ADR in `docs/adr/`: what you looked at and why it did not fit.
+- **Name the choice in the pull request:** the SDK or library, or the recorded exception. Reviewers treat unrecorded hand-written protocol, format or codec code as a finding.
 
 ## Delivery record
 
-- GitHub Issues, sub-issues, pull requests, checks, and merges are the durable delivery record. Agent-session memory is not.
-- Explicitly set native issue types: `Feature` for product capabilities, Objectives included; `Task` for Work Items, maintenance, investigation and qualification; and `Bug` for standalone defects. A corrective Work Item remains `Task`; record its underlying defect separately when needed.
-- An Objective is a role, not a type. The `pendulum:objective` label marks a wave's product outcome for Pendulum to compile into Work Items. Give that role only to new product work from a wave plan. A `Feature` need not be an Objective. Leftover wave gaps, regressions, maintenance, plan amendments, re-qualification and cleanup are plain `Bug`, `Task` or `Feature` issues, done directly, even when they cite a wave plan.
-- Use labels for area, priority or Pendulum role, not issue classification. Do not add redundant `bug`, `enhancement`, `feature` or `task` labels. Preserve `pendulum:objective` and `pendulum:work-item` role labels. Issue forms must set top-level `type`; CLI/API authors must supply it and verify the returned issue's type and labels.
-- When creating or triaging an open issue, assign exactly one priority: `P0` for urgent security/data loss, duplicate effects or stranded work; `P1` for current critical-path delivery or incorrect behavior with a supported workaround; `P2` for minor, optional or deferred work. Work Items normally inherit their Objective's priority. Verify after creation or Pendulum projection and preserve existing priorities unless evidence supports a change. Priority does not grant execution authority or change approved queue order, dependencies or held owner decisions.
-- Pendulum's one workflow is `.github/workflows/pendulum.yml`; do not add other development-tool orchestration workflows, vendored tool code, or tool secrets to this repository. Preserve existing repository and platform protections.
+- GitHub Issues, sub-issues, pull requests, checks and merges are the delivery record. Agent-session memory is not.
+- Set the native issue type explicitly: `Feature` for product capabilities, Objectives included; `Task` for Work Items, maintenance, investigation and qualification; `Bug` for standalone defects. A corrective Work Item stays `Task`; record its underlying defect as a separate `Bug` when needed.
+- An Objective is a role, not a type. The `pendulum:objective` label marks new product work from a wave plan, for Pendulum to compile into Work Items. Leftover wave gaps, regressions, maintenance, plan amendments, re-qualification and cleanup are plain `Bug`, `Task` or `Feature` issues, done directly.
+- Labels mark area, priority or Pendulum role, never classification. Do not add `bug`, `enhancement`, `feature` or `task` labels. Keep the `pendulum:objective` and `pendulum:work-item` role labels.
+- Issue forms set top-level `type`. CLI and API authors supply it, then verify the created issue's type and labels.
+- Every open issue has exactly one priority: `P0` for urgent security or data loss, duplicate effects or stranded work; `P1` for current critical-path work or incorrect behavior with a workaround; `P2` for minor, optional or deferred work. Work Items normally inherit their Objective's priority. Verify the priority after creation or Pendulum projection; keep an existing priority unless evidence supports a change. Priority changes no queue order, dependency or held owner decision.
+- Pendulum's one workflow is `.github/workflows/pendulum.yml`. Add no other tool-orchestration workflow, vendored tool code or tool secret.
 
 ## Validation and completion
 
-- Commands, required tools, workspace rules and runtime composition facts live in [`docs/runbooks/development.md`](docs/runbooks/development.md). Read it before adding a package, check or dependency.
-- Tests follow [`docs/runbooks/testing.md`](docs/runbooks/testing.md): unit tests are scaffolding while building and are deleted before handoff; keep one integration test per claim, goldens and the database attack suite. `pnpm check` enforces the test budget.
-- The engine runs no browser: no test, check or job launches one, and `pnpm check` refuses a Playwright or `@vitest/browser` import or a browser launch in any engine source file.
-- Answer the six questions of [`docs/runbooks/design-checklist.md`](docs/runbooks/design-checklist.md) (authority, growth, attribution, hot-path cost, test independence, sourced numbers) in a design note before writing code, and again at handoff with `file:line` evidence. Reviewers check the answers.
-- **Pre-release means no backward compatibility** (owner decision, 2026-12-01). Schemas, contracts and file formats change in place, and the same change updates every caller. Do not add migration history, upcasters, backfills, version shims, deprecation paths or tests that earlier data still loads. Before 1.0 a database schema change edits the `db/schema/` baseline in place: nothing preserves earlier schemas or stored data, and a deployed database is recreated from the baseline. World-pack migrations are a product feature for pack authors and are not covered by this rule.
-- **Clockgrove is a library, not an app.** It is an SDK: it proves itself through its contracts, its SDK, the plain-text client (`pnpm text-client`) and the protocol conformance suite (`packages/client/conformance`). Clients with a user interface live downstream, and nothing here depends on, names or links to them. User journeys through a browser, visual snapshots of a themed world and deployment evidence belong to the app that uses Clockgrove.
-- **Every operation needs a reason to exist now.** A test, check or job that takes time must protect a current claim; see "A slow test must earn its time" in the testing runbook. One-time work (a spike, a comparison, a proof that two things are equal) is deleted in the pull request that records its result.
+- Commands, tools, workspace rules and runtime composition are in [`docs/runbooks/development.md`](docs/runbooks/development.md). Read it before adding a package, check or dependency.
+- Tests follow [`docs/runbooks/testing.md`](docs/runbooks/testing.md). Unit tests are scaffolding, deleted before handoff. Keep one integration test per claim, the goldens and the database attack suite. `pnpm check` enforces the test budget.
+- The engine runs no browser. `pnpm check` refuses a Playwright or `@vitest/browser` import, or a browser launch, in any engine source file.
+- Answer the six questions of [`docs/runbooks/design-checklist.md`](docs/runbooks/design-checklist.md) in a design note before writing code. Answer them again at handoff with `file:line` evidence.
+- **Pre-release means no backward compatibility** (owner decision, 2026-12-01). Schemas, contracts and file formats change in place, and the same change updates every caller. Add no migration history, upcasters, backfills, version shims, deprecation paths or tests that old data still loads. A database schema change edits the `db/schema/` baseline in place; a deployed database is recreated from it. World-pack migrations are a product feature for pack authors and are exempt.
+- **Clockgrove is a library, not an app.** It proves itself through its contracts, its SDK, the plain-text client (`pnpm text-client`) and the protocol conformance suite (`packages/client/conformance`). Clients with a user interface live downstream; nothing here depends on, names or links to them.
+- **Every operation needs a reason to exist now.** A slow test, check or job must protect a current claim; see "A slow test must earn its time" in the testing runbook. Delete one-time work (a spike, a comparison) in the pull request that records its result.
 - Do not run `test:runtime` before pushing. It runs nightly in Qualification; a red run there is fixed as its own issue.
-- Run `pnpm format` before finishing a change. It applies Biome's formatting and safe fixes, which `pnpm check` only verifies.
-- Use the current wave's commands and exit evidence. Do not implement later-wave behavior merely to make an earlier wave appear complete.
-- Validate package boundaries, deterministic contracts, the schema baseline, authorization isolation, clean bootstrap, and recovery in proportion to the affected Work Item.
-- Waves are substantial, mostly sequential workstreams containing numerous Objectives and Work Items. Use the accepted [incremental-delivery ADR](docs/adr/clockgrove-adr-incremental-wave-delivery-and-evidence.md) for checkpoint entry, scope, and qualification.
-- Closing every child Issue is not sufficient Objective evidence. Verify the declared Objective capability against the applicable wave contracts; qualify the whole wave only when its full exit evidence passes.
-- Freeze acceptance and the intended candidate before coordinated qualification. Use focused checks during implementation, one qualification owner, independent review, and parallel work only for independent outcomes with isolated resources.
-- Compare immutable artifacts, protected contents, deterministic replay, and required literal citations exactly. Compare other outcomes through declared semantic invariants; incidental timestamps, host paths, or legitimate unrelated rebase changes are not correctness requirements.
-- Keep implemented, integrated, locally accepted, and fully qualified evidence distinct in GitHub. Do not make a checkpoint into a release or omit pending wave-exit obligations.
+- Run `pnpm format` before finishing. It applies Biome's formatting and safe fixes; `pnpm check` only verifies them.
+- Build only the current wave's scope. Do not implement later-wave behavior to make an earlier wave look complete.
+- Waves, checkpoints and qualification follow the [incremental-delivery ADR](docs/adr/clockgrove-adr-incremental-wave-delivery-and-evidence.md). Closed child issues are not Objective evidence: verify the capability against the wave contracts.
+- Compare immutable artifacts, deterministic replay and literal citations exactly. Compare other outcomes through declared semantic invariants; timestamps and host paths are not correctness requirements.
+- Keep implemented, integrated, locally accepted and fully qualified evidence distinct in GitHub. A checkpoint is not a release.
 
 <!-- BEGIN:turborepo-agent-rules -->
 

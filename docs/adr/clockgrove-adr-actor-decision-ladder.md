@@ -3,7 +3,7 @@
 **Status:** Accepted  
 **Version:** 1.0  
 **Date:** November 07, 2026  
-**Accepted baseline:** `clockgrove-prd-v0.5.md` v0.5.10, [clockgrove-cloudflare-implementation-plan.md](../clockgrove-cloudflare-implementation-plan.md) v3.12, and implementation Waves 1, 5, 6, 7 and 8
+**Accepted baseline:** implementation Waves 1, 5, 6, 7 and 8
 **Scope:** How an actor's decisions move from deterministic tiers to model tiers, and the bounded decision-model tier between compiled policy and open-ended LLM cognition
 
 ---
@@ -71,7 +71,7 @@ Does not fit:
 
 ### 6. Dreaming uses the same ladder
 
-Dreaming and consolidation (PRD §12.10, Wave 6 §11) is mostly bounded decisions, so most of its steps are decision points:
+Dreaming and consolidation (Wave 6 §11) is mostly bounded decisions, so most of its steps are decision points:
 
 | Consolidation step | Decision shape |
 | --- | --- |
@@ -82,7 +82,7 @@ Dreaming and consolidation (PRD §12.10, Wave 6 §11) is mostly bounded decision
 | Surprise or unresolved goal | Boolean or Score |
 | Is this repeated behaviour worth a skill? | Boolean |
 
-The LLM (tier 5) writes only the summaries and `SKILL.md` drafts, and repairs genuinely contradictory memories. This follows the PRD §10.4 routing rule: low-consequence classification, salience and memory-candidate selection use the least expensive qualified route, and a routing LLM is not required.
+The LLM (tier 5) writes only the summaries and `SKILL.md` drafts, and repairs genuinely contradictory memories. This follows the model routing rule: low-consequence classification, salience and memory-candidate selection use the least expensive qualified route, and a routing LLM is not required.
 
 Dreaming is also where the learning loop of §4 runs: consolidation distills logged decision-model choices into compiled policy. The §3 invariants apply unchanged: every output is journaled, exact replay reuses the recorded outputs, each decision point has a deterministic fallback, and dreaming never rewrites canonical world truth or silently alters old evidence.
 

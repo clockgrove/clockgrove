@@ -1,91 +1,56 @@
 # Pack conformance
 
-One shared suite, `packages/simulator/test/conformance/`, runs under `pnpm test` and proves every
-committed world pack. Packs are data under `worlds/`. The suite is not a production loader; the
-`clockgrove pack` commands ([CLI](cli.md)) read the same layout byte-exact.
+One shared suite, `packages/simulator/test/conformance/`, runs under `pnpm test` and checks every
+committed world pack under `worlds/`. The `clockgrove pack` commands ([CLI](cli.md)) read the same layout
+byte-exact.
 
-Per pull request every pack gets every check, but scenario replay is cut: the small fixture pack
-(`SMALL_PACKS`) runs every scenario in Node and workerd, and each other pack runs a fixed set in Node
-that covers every scenario step kind (`PR_SCENARIOS` in `conformance.test.ts`). The nightly
-`conformance.long-run.test.ts` replays every scenario of those packs in Node, one test per scenario,
-and a fixed set in workerd (`WORKERD_SCENARIOS`) that covers every scenario step kind, against the
-same references. Long-horizon Node/workerd identity is proven by the Wave 1 long runs
-(`pnpm run qualify:wave1:long-runs`), not by replaying every scenario in workerd.
-`pnpm run goldens:regenerate` runs every scenario in Node.
+| Run | Packs | Scenarios replayed |
+| --- | --- | --- |
+| Per PR (`conformance.test.ts`) | `SMALL_PACKS` (the fixture pack) | every scenario, in Node and workerd |
+| Per PR | every other pack | the `PR_SCENARIOS` set in Node, covering every step kind |
+| Nightly (`conformance.long-run.test.ts`) | every other pack | every scenario in Node, one test each; the `WORKERD_SCENARIOS` set in workerd |
+| `pnpm run goldens:regenerate` | every pack | every scenario in Node |
+
+Every other check runs on every pack per PR. Long-horizon Node/workerd identity is proven by
+`pnpm run qualify:wave1:long-runs`.
 
 ## External worlds from a pinned checkout
 
-An external world consumes a Clockgrove source checkout at an exact commit; no npm publishing
-is required. Use the Node and pnpm versions pinned in that checkout's `mise.toml` and
-`package.json`. Install its locked dependencies with lifecycle scripts disabled:
-
-```sh
-git clone https://github.com/clockgrove/clockgrove.git clockgrove
-git -C clockgrove checkout <full-clockgrove-commit>
-pnpm --dir clockgrove install --frozen-lockfile --ignore-scripts
-```
-
-Keep this checkout separate from the world repository. From the world repository, invoke the
-checkout's conformance entry point with the world's pack directory:
-
-```sh
-node ../clockgrove/scripts/check-world-pack.mjs --pack worlds/sample
-```
-
-`--pack` is required exactly once; the path is absolute or relative to the caller's working
-directory. Conformance checks no asset manifests and never reads a world's art or presentation: the
-pack names its assets by id only, and their files, licence and review belong to the client that
-draws the world ([asset ids](../../../docs/protocols/shared-contracts.md#asset-ids)). The
-command never discovers or tests Clockgrove's committed packs. It reads the selected
-pack in the layout below and reuses the shared validation/build, reproducibility, immutability,
-genesis, contract coverage and scenario/golden-layout checks. Every selected
-scenario runs in Node and actual workerd, including parity, assertions, references, rule intents and
-runtime observations. Engine-source neutrality remains a platform repository check; external world source is allowed
-to contain its own identities.
-
-Successful runs print the existing `conformance-run` observation lines followed by
-`{"status":"ok","reports":[...]}`. Exit code 0 means all checks passed, 1 means a conformance
-failure, 2 means invalid arguments or a directory option that is missing or not a directory,
-and 70 means an unexpected internal error. Failures print their diagnostic to stderr. A missing
-manifest in an existing pack directory is a `load-pack` conformance failure. Reference mismatches
-use the same review workflow below; committed references are never rewritten.
-Only a reference mismatch (or a missing reference) writes into the pack directory, as before:
-`goldens/<scenario-name>.actual.json`, which the world repository's `.gitignore` should list. The full
-outputs kept for review go to the operating system's temporary directory, under
-`clockgrove-scenario-outputs/<pack directory name>-<path hash>/<scenario-name>/`, never into the world
-repository, so a passing check leaves its tree clean; a failure names the directory.
-Temporary Workers resources are disposed on success and failure.
-
-This entry point supports the same dependency-free packs as the shared suite. It does not
-run `long-runs/` or publish static assets. CI in an external repository can
-install a pinned checkout and invoke this command on every PR without copying the world into
-Clockgrove or publishing workspace packages.
-
-## World-repository CI recipe
-
-Keep the full 40-character Clockgrove commit in the world repository's CI configuration as
-`CLOCKGROVE_COMMIT`; update it deliberately when upgrading the platform. After CI checks out
-the world repository, the following commands install the separate pinned platform and validate
-Raccoon World's actual repository layout:
+An external world uses a Clockgrove source checkout at an exact commit; nothing is published to npm.
+Keep the checkout separate from the world repository. Provision the Node and pnpm versions pinned in its
+`mise.toml` and `package.json`, on a runner the checkout's workerd toolchain supports. Pin the full
+40-character commit in the world's CI as `CLOCKGROVE_COMMIT`. From the world repository:
 
 ```sh
 git clone https://github.com/clockgrove/clockgrove.git ../clockgrove
 git -C ../clockgrove checkout --detach "${CLOCKGROVE_COMMIT:?set the pinned platform commit}"
 pnpm --dir ../clockgrove install --frozen-lockfile --ignore-scripts
-node ../clockgrove/scripts/check-world-pack.mjs --pack worlds/raccoons
+node ../clockgrove/scripts/check-world-pack.mjs --pack worlds/<pack>
 ```
 
-Provision the pinned Node and pnpm versions before installation, on a runner supported by the
-checkout's workerd toolchain. This single check validates the pack, runs every committed scenario
-in both runtimes, and compares every reference; a nonzero exit must fail the CI job. For another
-world, change only the world-relative pack path. The world remains the current directory.
-The check needs no art.
+`--pack` is required exactly once; the path is absolute or relative to the working directory. The
+command checks only that pack, never Clockgrove's own packs. It runs the shared checks: validation and
+build, reproducibility, immutability, genesis, contract coverage and scenario/reference layout. Every
+scenario runs in Node and real workerd, with parity, assertions, references, rule intents and runtime
+observations. Engine neutrality is not checked: a world's source may contain its own identities.
 
-Local verification used Raccoon World commit
-`bfb69ada45a0ac549d5fceec5e42add26b7aa33e` against Clockgrove commit
-`86a4e14e59dddf2a342a7b6febcf03b4233faeca`: all 24 Node/workerd reports passed.
-This is local conformance evidence, not an external CI result. The world maintainer adds the
-workflow to that repository and pins the delivered platform commit.
+Conformance never reads asset manifests, art or presentation files. A pack names assets by id only; the
+client that draws the world owns their files ([asset ids](../../../docs/protocols/shared-contracts.md#asset-ids)).
+It does not run `long-runs/` or support packs with dependencies.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | All checks passed. stdout has the `conformance-run` lines, then `{"status":"ok","reports":[...]}`. |
+| 1 | A conformance failure, diagnostic on stderr. A missing manifest is a `load-pack` failure. |
+| 2 | Invalid arguments, or a `--pack` that is missing or not a directory. |
+| 70 | An unexpected internal error. |
+
+A nonzero exit must fail the CI job. Only a reference mismatch or a missing reference writes into the
+pack directory: `goldens/<scenario-name>.actual.json`, which the world's `.gitignore` should list. Full
+outputs for review go to the OS temporary directory, under
+`clockgrove-scenario-outputs/<pack directory name>-<path hash>/<scenario-name>/`; a failure names the
+directory. Committed references are never rewritten. Review mismatches as in
+[Reviewing a changed reference](#reviewing-a-changed-reference).
 
 ## Pack directory layout
 
@@ -93,19 +58,16 @@ workflow to that repository and pins the delivered platform commit.
 worlds/<dir>/manifest.json                    the SDK source manifest
 worlds/<dir>/resources/<manifest path>        the exact resource bytes
 worlds/<dir>/scenarios/<scenario-name>.json   scenario documents ([Scenarios](scenarios.md))
-worlds/<dir>/goldens/<scenario-name>.json     the scenario's reference: hashes of the bundle runScenario returns
+worlds/<dir>/goldens/<scenario-name>.json     the scenario's reference: hashes of its bundle
 worlds/<dir>/long-runs/<scenario-name>.json   long-horizon qualification scenarios (not part of the pack)
 worlds/<dir>/README.md
 ```
 
-`long-runs/` holds the summarised 30-day and one-year scenario documents that `pnpm run
-qualify:wave1:long-runs` runs in the qualification workflow. Neither this suite nor the CLI reads them, they
-have no references and they are not in the pack artifact. The full outputs the suite keeps for review are
-outside the pack, under the checkout's git-ignored `.scenario-outputs/` (see below).
+`long-runs/` holds summarised 30-day and one-year scenarios that `pnpm run qualify:wave1:long-runs`
+runs. The suite and the CLI never read them; they have no references and are not in the artifact.
 
-`manifest.json` and the scenario files use the SDK resource JSON conventions (`encodeResource` /
-`decodeResource`: key-sorted JSON, bigints written as `{"$bigint":"n"}`). Resource files are the bytes the
-manifest `sha256` values cover, stored under `resources/` at the manifest `path`.
+`manifest.json` and scenario files use SDK resource JSON (`encodeResource`/`decodeResource`: key-sorted
+JSON, bigints as `{"$bigint":"n"}`). Resource files are the bytes the manifest `sha256` values cover.
 
 A reference (`packages/simulator/cli/reference.ts`) is JSON with sorted keys and a final newline:
 
@@ -119,153 +81,119 @@ A reference (`packages/simulator/cli/reference.ts`) is JSON with sorted keys and
            parity: { events, randomState, schedules, steps: [{ identity, outcome, retryConflict? }] } }] }
 ```
 
-`parity` holds what the runtime's journal parity (`apps/runtime/test/journal-parity.ts`) compares a
-Journal run of the scenario with, so it reads the committed file and makes no kernel run of its own:
-`events` is `<count>:<sha256>` of the run's kernel events in order (each without the record's `call`,
-`reducer` and `ruleFiringId` and without `attribution.authorityDecisionId`), `randomState` and
-`schedules` hash the canonical `randomState.after` and `schedule.remaining`, and each step hashes a
-recorded command's identity (step, role, chunk, command ID) and outcome, marking a retry with whether
-it was refused as a `revision-conflict`. The bundle's `sha256` covers these values too, so they are
-checked whenever the reference is.
+A part's hash is the SHA-256 of that field's canonical node as JSON text. A run matches only when the
+committed file is byte for byte the reference of its bundle; `sha256` covers the whole bundle. The field
+and part hashes only name what differs.
 
-A part's hash is the SHA-256 of that field's canonical node as JSON text. A run matches its reference
-only when the committed file is byte for byte the reference of its bundle, whose `sha256` covers the whole
-bundle, so a reference is as strict as the bundle bytes
-were; the field and part hashes only name what differs. The committed packs are
-`worlds/fixture/` (`clockgrove.test-world@1.2.0`) and `worlds/fixture/reference/`
-(`clockgrove.fixture-hall@1.6.0`).
+`parity` is what the runtime's journal parity (`apps/runtime/test/journal-parity.ts`) compares a Journal
+run with, so it needs no kernel run of its own:
+
+- `events`: `<count>:<sha256>` of the run's kernel events in order, each without the record's `call`,
+  `reducer`, `ruleFiringId` and `attribution.authorityDecisionId`;
+- `randomState` and `schedules`: hashes of the canonical `randomState.after` and `schedule.remaining`;
+- each step: hashes of a recorded command's identity (step, role, chunk, command ID) and outcome, and for
+  a retry whether it was refused as a `revision-conflict`.
+
+The committed packs are `worlds/fixture/` (`clockgrove.test-world@1.2.0`), `worlds/fixture/reference/`
+(`clockgrove.fixture-hall@1.6.0`) and `worlds/playground/` (`clockgrove.playground@1.1.0`).
 
 ## Discovery
 
-Every directory recursively under `worlds/` that contains a `manifest.json` is a committed pack. Nothing
-else is discovered; there is no registry or configuration. The suite loads the manifest, every file under
-`resources/`, every `scenarios/*.json` and every `goldens/*.json` (except `*.actual.json`) byte-exact (copies, never rewritten) and
-builds the SDK source `{ manifest, resources, dependencyArtifacts: [] }`; packs with dependencies are not
-supported by the suite. When no pack is committed (or `worlds/` is absent) only the engine-neutrality check
-runs and the suite passes. A changed file under `worlds/` invalidates the cached Turbo `test` result,
-because the task inputs include `$TURBO_ROOT$/worlds/**`; the git-ignored `goldens/*.actual.json` review
-copies are excluded from those inputs, and the kept full outputs are outside `worlds/`, so a test run
-does not invalidate its own cache.
+Every directory under `worlds/` (recursively) with a `manifest.json` is a committed pack; there is no
+registry. The suite loads the manifest, every file under `resources/`, every `scenarios/*.json` and every
+`goldens/*.json` except `*.actual.json`, byte-exact. It builds the source
+`{ manifest, resources, dependencyArtifacts: [] }`, so packs with dependencies are not supported. With no
+pack, only the engine-neutrality check runs. Turbo's `test` inputs include `worlds/**` but exclude
+`goldens/*.actual.json`, and full outputs live outside `worlds/`, so a test run never invalidates its
+own cache.
 
 ## Checks
 
-Failures are `pack "<dir>": check "<check>": <detail>`, one line per problem.
+Failures read `pack "<dir>": check "<check>": <detail>`, one line per problem.
 
 | Check | Proves |
 | --- | --- |
-| `load-pack` | the manifest and scenario files decode as SDK resource JSON |
-| `validate-and-build` | `validateWorldPack` and `buildWorldPack` with `createSimulatorPackPorts` succeed |
-| `reproducible-build` | building the same source twice and from a reordered copy gives identical artifact references (content, resource-manifest, asset-manifest and migration-set hashes) and identical artifact bytes |
-| `artifact-immutability` | the built artifact and bytes record are frozen and cannot be changed by the caller, mutating returned bytes does not affect a later build, and building leaves the loaded source (manifest and resources) unchanged |
-| `seed-genesis` | the recorded `expectedSeedProjectionHash` equals the actual seed projection, `seedGenesis` succeeds and `verifyGenesisBundle` verifies the genesis bundle |
-| `contract-coverage` | at least one space; a placed mobile subject with needs; a stationary conversational object (a placed actor without needs bound to an `embodied-dialogue` or `interpreted-perspective` capability); a resource holder (a `clockgrove.resource` component); a need (a `clockgrove.needs` component); a scripted memory entry (`kind: "memory"` in a `clockgrove.scripted-cognition` seed); a rule; a capability |
-| `scenario-golden-layout` | at least one scenario; every scenario file has exactly one reference and every reference exactly one scenario; no other entries in `scenarios/` or `goldens/` |
-| `node-workers-parity` | each scenario runs in Node and in actual workerd and yields byte-identical bundles with equal bundle hashes |
-| `workers-runtime` | workerd (Miniflare from the pinned root Wrangler, bundled with `wrangler deploy --dry-run`) starts and answers as `Cloudflare-Workers`; the resolved Wrangler equals the root `package.json` pin |
-| `scenario-assertions` | every assertion recorded in the bundle passed |
-| `golden-match` | the committed reference is byte for byte the reference of the bundle, so the bundle's SHA-256 is the recorded one |
-| `rule-intent-coverage` | at least one of the pack's rules emits an intent in some committed scenario. Coverage means an emitted intent, whatever its firing's disposition: the runner executes it as a command and records the firing `committed`, `refused` or `suppressed` in `rules.firings` ([scenarios](scenarios.md)), and the reference pins that disposition |
-| `run-observations` | every run has a runtime identifier, duration and peak memory (or a stated reason for null), next to its bundle hash |
-| `engine-neutrality` | no engine source under the `contracts`, `domain`, `kernel`, `world-pack-sdk` and `simulator` `src` directories contains, outside comments, an identity declared by a committed pack (its id and the ids of its archetypes, traits, spaces, actors, rules, capabilities, policies, cognitive seeds and assets) or a reference-world name (`raccoon`, `stevie`, `gracie`, `green-lake`, case-insensitive). A comment that mentions one is not a violation |
-
-Both runtimes receive the same committed bytes, decode them with the SDK, build the artifact and call
-`runScenario`; only the runtime differs. The suite compares the Node bundle bytes with the Workers
-bytes, and the checked bundle with its reference.
+| `load-pack` | The manifest and scenario files decode as SDK resource JSON. |
+| `validate-and-build` | `validateWorldPack` and `buildWorldPack` with `createSimulatorPackPorts` succeed. |
+| `reproducible-build` | Building twice, and from a reordered copy, gives identical artifact references and bytes. |
+| `artifact-immutability` | The built artifact and bytes are frozen; mutating returned bytes does not affect a later build; building leaves the loaded source unchanged. |
+| `seed-genesis` | `expectedSeedProjectionHash` equals the actual projection, `seedGenesis` succeeds and `verifyGenesisBundle` verifies the bundle. |
+| `contract-coverage` | The pack has a space; a placed mobile subject with needs; a stationary conversational object (a placed actor without needs bound to an `embodied-dialogue` or `interpreted-perspective` capability); a `clockgrove.resource` holder; a `clockgrove.needs` component; a `kind: "memory"` scripted cognition entry; a rule; a capability. |
+| `scenario-golden-layout` | At least one scenario; scenarios and references pair one to one; nothing else in `scenarios/` or `goldens/`. |
+| `node-workers-parity` | Each scenario gives byte-identical bundles in Node and real workerd. |
+| `workers-runtime` | workerd (Miniflare from the pinned root Wrangler, bundled with `wrangler deploy --dry-run`) answers as `Cloudflare-Workers`, and the resolved Wrangler equals the root `package.json` pin. |
+| `scenario-assertions` | Every assertion recorded in the bundle passed. |
+| `golden-match` | The committed reference is byte for byte the reference of the bundle. |
+| `rule-intent-coverage` | Some committed scenario has one of the pack's rules emit an intent, whatever the firing's disposition in `rules.firings` ([scenarios](scenarios.md#rules)). |
+| `run-observations` | Every run has a runtime identifier, duration, peak memory (a number, or null with a reason) and bundle hash. |
+| `engine-neutrality` | No engine source under `contracts`, `domain`, `kernel`, `world-pack-sdk` or `simulator` `src` contains, outside comments, an identity a committed pack declares, or a name in `REFERENCE_WORLD_NAMES` (`test/conformance/neutrality.ts`, case-insensitive). |
 
 ## Reviewing a changed reference
 
-References are reviewed artifacts: the suite never writes, rewrites or deletes a committed file under
-`worlds/`. Every run keeps its full bundle, in exact canonical bytes, as
-`.scenario-outputs/worlds/<dir>/<scenario-name>/<sha256>.json` at the repository root. That directory is git-ignored and holds at most two
-outputs per scenario: the one the committed reference records, when it ever ran on this machine, and the
-newest other one. On a mismatch, `golden-match` fails with a message that names the scenario and each
-differing part: a top-level field such as `assertions`, or a part of a named run such as
-`runs[main].events` or `runs[offline].finalState`. The message also names that outputs directory with both
-full outputs in it, the expected one and the actual one. The expected output exists only when this
-machine ran the scenario on the commit that wrote the reference; otherwise it is reported as not on this
-machine (a fresh CI runner always reports it so), and step 1 below says how to have it. The
-actual reference is written next to the committed one as `goldens/<scenario-name>.actual.json`.
-`*.actual.json` files are git-ignored, are never loaded as references, and are removed by the next run in
-which that reference matches. The other tests that compare a run with its reference (the scenario
-journeys and the CLI scenario tests) keep the actual output in the same
-directory on a mismatch and name it, the scenario and the differing parts the same way. The runtime's
-journal parity compares each run of a committed scenario through the Journal with the parity hashes of
-its reference; when a run fails, its message names the scenario, the run and each failed check with its
-detail, keeps the Journal run's full output in the same directory and names it, with the parts of that
-output that differ from the reference, or says that the output matches and the difference is in what the
-database holds. Workers and temporary directories are disposed in a `finally`, including
-when a check fails.
+The suite never writes, rewrites or deletes a committed file under `worlds/`. Every run keeps its full
+bundle as `.scenario-outputs/worlds/<dir>/<scenario-name>/<sha256>.json` at the repository root
+(git-ignored). It keeps at most two outputs per scenario: the one the committed reference records, if it
+ran on this machine, and the newest other one.
 
-To review a change that alters scenario outcomes:
+On a mismatch, `golden-match` names the scenario, each differing part (a top-level field such as
+`assertions`, or a run part such as `runs[main].events`) and the outputs directory with the expected and
+actual outputs. The expected output exists only if this machine ran the scenario on the commit that wrote
+the reference; otherwise the message says it is not on this machine, as on every CI runner. The actual
+reference is written as `goldens/<scenario-name>.actual.json`. These files are git-ignored, never loaded
+as references, and removed by the next run where that reference matches.
 
-1. Before making the change, run `pnpm run goldens:regenerate` once on the commit it starts from. Every
-   reference matches there, so it changes nothing, but it runs every scenario and keeps each one's
-   expected output under `.scenario-outputs/`. This is the precondition for step 4: the `pnpm test` run covers
-   only some scenarios, and a CI runner keeps nothing. The expected output a failure names is always the
-   one the working-tree reference records, and only that one and the newest other output are kept, so
-   the base commit's output survives one regeneration: after the first `goldens:regenerate` rewrites a
-   reference, a later mismatching run of that scenario (a second regeneration, `pnpm test`, or another
-   comparer) names the rewritten reference's output as expected and removes the base one. To diff
-   against the base again, repeat this step on the base commit.
-2. After the change, run `pnpm run goldens:regenerate` from the repository root. It runs this suite (`conformance.test.ts`)
-   over every scenario, moves each `*.actual.json` that a `golden-match` failure names over its reference
-   (a missing reference, which also fails `scenario-golden-layout`, is accepted the same way), and runs the
-   suite again. It exits 0 only when that second run passes, or when every reference already matched and
-   nothing was changed. When any other check fails (or a failure names no check, such as a build or load
-   error) it exits 1, lists the failing tests and checks, and leaves every reference as it was. It writes
-   no committed file but `worlds/**/goldens/*.json`, and a scenario whose outcome did not change keeps its
-   file byte for byte.
-3. Read which parts changed: the failure lines of the first run name them, and the diff of each
-   rewritten reference shows the same thing hash by hash. A behaviour change that should only touch
-   decisions, for example, must not change `events` or `finalState`.
-4. When a changed part needs a closer look, diff the two full outputs the failure names under
-   `.scenario-outputs/worlds/<dir>/<scenario-name>/` with `simulate diff <expected> <actual>` ([CLI](cli.md)), which
-   names the differing fields and paths. The expected output is the base commit's when step 1 ran on
-   this checkout and no mismatching run of the scenario followed the first regeneration (see step 1).
+The scenario journeys and CLI scenario tests report mismatches the same way. The runtime's journal
+parity names the scenario, run and failed check; it keeps the Journal run's output in the same directory
+and names the differing parts, or says the difference is in what the database holds.
 
-A merge that conflicts on references is resolved the same way: take either side's references and
-regenerate. `CLOCKGROVE_CONFORMANCE_WORLDS` points the suite at another worlds root; the command ignores it
-and always uses `worlds/`, unless given an explicit `--worlds=<dir>` argument, which only its journey test
-passes, on a temporary copy of the fixture pack.
+### Golden review workflow
 
-The CLI's `simulate scenario` resolves named scenarios from the committed packs only (`worlds/`) and runs the
-same scenario execution path as this suite. It reports a reference mismatch, with the differing parts, but
-never writes a reference or an output.
+1. Before the change, run `pnpm run goldens:regenerate` once on the base commit. It changes nothing
+   there but keeps every scenario's expected output under `.scenario-outputs/`. `pnpm test` covers only
+   some scenarios, and CI keeps nothing. Only two outputs are kept per scenario, so the base output
+   survives one regeneration; repeat this step to diff against the base again.
+2. After the change, run `pnpm run goldens:regenerate` from the repository root. It runs
+   `conformance.test.ts` over every scenario, moves each `*.actual.json` a `golden-match` failure names
+   over its reference (a missing reference is accepted the same way), and runs the suite again. It exits
+   0 only when that second run passes, or when nothing changed. If any other check fails, or a failure
+   names no check, it exits 1, lists the failures and leaves every reference as it was. It writes only
+   `worlds/**/goldens/*.json`; unchanged outcomes keep their files byte for byte.
+3. Read which parts changed in the first run's failure lines or the reference diffs. A change meant to
+   touch only decisions, for example, must not change `events` or `finalState`.
+4. To look closer, diff the two outputs the failure names with `simulate diff <expected> <actual>`
+   ([CLI](cli.md#simulate-diff-a-b)).
+
+Resolve a merge conflict on references the same way: take either side and regenerate.
+`goldens:regenerate` ignores `CLOCKGROVE_CONFORMANCE_WORLDS` (which points the suite at another worlds
+root) and always uses `worlds/`, unless given `--worlds=<dir>`, which only its journey test passes.
 
 ## Authoring values from failures
 
-A pack author who can only run `pnpm test` and read the checkout gets every value to commit from the
-failure output; the test still fails until the values are committed.
+A pack author who can only run `pnpm test` gets every value to commit from the failure output:
 
 1. Run `pnpm test`.
-2. `validate-and-build` failures end with `actual values:`: each manifest resource `sha256` that differs from the bytes under `resources/`, and the actual
-   `expectedSeedProjectionHash` (use any 64-hex placeholder until then). A wrong but well-formed seed
-   projection hash fails `seed-genesis` with the actual value.
-3. A `golden-match` failure names `goldens/<scenario-name>.actual.json` and the full output under
-   `.scenario-outputs/`. Review the output and the reported parts, then copy the actual reference
-   unchanged to `goldens/<scenario-name>.json`.
+2. A `validate-and-build` failure ends with `actual values:`: each manifest resource `sha256` that
+   differs from the bytes under `resources/`, and the actual `expectedSeedProjectionHash`. Use any 64-hex
+   placeholder until then. A wrong but well-formed projection hash fails `seed-genesis` with the actual
+   value.
+3. A `golden-match` failure names `goldens/<scenario-name>.actual.json` and the full output. Review them,
+   then copy the actual reference unchanged to `goldens/<scenario-name>.json`.
 4. Rerun `pnpm test` until it passes, then commit the pack.
 
 ## Runtime observations
 
-Each run is reported as one `conformance-run {...}` log line and as a `RunReport`:
-`{ pack, scenario, runtime, bundleHash, durationMs, peakMemoryBytes, peakMemoryNullReason }`. They are
-measured by the harness, never by simulator sources, and are not part of the hashed bundle or the reference:
+Each run is reported as one `conformance-run {...}` log line and a `RunReport`:
+`{ pack, scenario, runtime, bundleHash, durationMs, peakMemoryBytes, peakMemoryNullReason }`. The harness
+measures them; they are not in the bundle or the reference.
 
-- Node: `runtime` is `node/<version>`, `durationMs` is wall time around the run, `peakMemoryBytes` is the
-  process high-water RSS (`process.resourceUsage().maxRSS`).
-- workerd: `runtime` is `Cloudflare-Workers (workerd)`, `durationMs` is the host-side round trip of the
-  request, and `peakMemoryBytes` is `null` with `peakMemoryNullReason` stating that workerd has no
-  in-isolate memory API. Measuring it from the host is left to wave qualification.
-
-The `run-observations` check fails when a runtime identifier, duration, peak memory (a number, or null
-with a reason) or bundle hash is missing.
+- Node: `runtime` is `node/<version>`; `durationMs` is wall time around the run; `peakMemoryBytes` is
+  `process.resourceUsage().maxRSS`.
+- workerd: `runtime` is `Cloudflare-Workers (workerd)`; `durationMs` is the host-side round trip;
+  `peakMemoryBytes` is `null`, and `peakMemoryNullReason` says workerd has no in-isolate memory API.
 
 ## Negative controls
 
-`negative-controls.test.ts` runs the same checks against temporary pack directories written from the
-section-hall simulator fixture (`fixture-pack.ts`) and requires each planted defect to fail with a message
-naming the pack and the check: a mismatched reference (whose message must name the run and part and
-the kept output), a missing reference, and an engine source that uses a
-pack identity or a reference-world name.
-
+`negative-controls.test.ts` runs the checks on temporary packs written from `fixture-pack.ts`. Each
+planted defect must fail with a message naming the pack and the check: a mismatched reference (naming the
+run, the part and the kept output), a missing reference, and an engine source that uses a pack identity
+or a reference-world name.

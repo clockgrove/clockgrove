@@ -1,11 +1,15 @@
 # World graph
 
-**Status:** issue 543: projection, rebuild, temporal validity, and the bounded traversal read.
-**Contract:** `packages/contracts/src/graph/` (`@clockgrove/contracts`).
-**Storage:** migrations `0097_world_graph.sql` (tables, writer) and `0100_world_graph_reads.sql` (traversal).
-**Code:** `packages/application/src/world-graph.ts`, `packages/persistence/src/postgres-world-graph.ts`, `apps/runtime/src/graph-inspector.ts`.
+| Part | Location |
+| --- | --- |
+| Contract | `packages/contracts/src/graph/` (`@clockgrove/contracts`) |
+| Schema | `db/schema/09_graph.sql` (tables, writer, traversal) |
+| Code | `packages/application/src/world-graph.ts`, `packages/persistence/src/postgres-world-graph.ts`, `apps/runtime/src/graph-inspector.ts` |
 
-The world graph answers graph-shaped questions about public world facts (who is whose parent, where something is, which event put a fact there) from relational tables. Each edge is typed and time-bounded, carries the evidence that put it there, and has an access class (RW-0604). It is a projection: PostgreSQL's journal (`clockgrove.events`) stays the authority, and the graph can be rebuilt from it at any time.
+The world graph answers graph-shaped questions about public world facts (who is whose parent,
+where something is, which event put a fact there) from relational tables. Each edge is typed,
+time-bounded, cites its evidence and has an access class. It is a projection: the journal
+(`clockgrove.events`) stays the authority, and the graph can be rebuilt from it.
 
 ## Tables
 
@@ -15,50 +19,94 @@ The world graph answers graph-shaped questions about public world facts (who is 
 | `clockgrove.graph_edges` | projected fact | tenant, `edge_id` |
 | `clockgrove.graph_evidence` | event that opened (`source`) or ended (`ended`) an edge | tenant, `edge_id`, `role` |
 
-- **Node:** `node_id` is the world object ID or space ID. `node_kind` is `actor` (an entity with needs), `object` (any other entity) or `space`. A node's kind is read from the world's state, never from the projection table, so an object that moves is still an `object`. `first_event_id` is the event the journal holds first among those that name the node. A node changes only to name an earlier first event, which a rebuild does when the command path projected the node's later events first (`guard_graph_node`, `CG006`).
-- **Edge:** `edge_type`, `from_node`, `to_node`, `source_event_id`, then the times:
-  - `valid_from` and `valid_to` are simulation time.
-  - `recorded_from` and `recorded_to` are the `recorded_at` of the opening and ending events, copied from their journal rows.
-  - `ended_by_event_id` names the ending event, and `superseded_by` the edge that replaced this one.
-  - `edge_id` is `<source event ID>#<ordinal>`, where the ordinal is the edge's position among the edges that one event opens.
-- **Access class** on every row is the `privacy_class` of the event it cites. Only public world events project, so every row is `public_scene` today. What an actor perceived stays private cognition, and subjective edges (`trusts`, `likes`, `avoids`) live in relationships, not here.
+- **Node.** `node_id` is the object or space ID. `node_kind` is `actor` (an entity with needs),
+  `object` (any other entity) or `space`, read from world state, never from the projection table.
+  `first_event_id` is the earliest journal event that names the node. A node changes only to name
+  an earlier first event (`guard_graph_node`, `CG006`); a rebuild does this when the command path
+  projected later events first.
+- **Edge.** `edge_type`, `from_node`, `to_node`, `source_event_id`, and:
+  - `valid_from`, `valid_to`: simulation time;
+  - `recorded_from`, `recorded_to`: the `recorded_at` of the opening and ending events;
+  - `ended_by_event_id`: the ending event; `superseded_by`: the edge that replaced this one;
+  - `edge_id`: `<source event ID>#<ordinal>`, the ordinal being the edge's position among those
+    one event opens.
+- **Access class** on every row is the `privacy_class` of the event it cites. Only public world
+  events project, so every row is `public_scene`. Perceptions stay private cognition, and
+  subjective edges (`trusts`, `likes`, `avoids`) live in relationships.
 
 ## The projection table
 
-`GRAPH_PROJECTION` is the closed list of public world events that project; any other event type projects nothing. The edge types are closed too: `parent-of`, `member-of`, `located-in`, `asserted`, `supports`, `contradicts`, `derived-from`, `promised`.
+`GRAPH_PROJECTION` is the closed list of events that project; any other event projects nothing.
+Edge types are closed too: `parent-of`, `member-of`, `located-in`, `asserted`, `supports`,
+`contradicts`, `derived-from`, `promised`.
 
 | Event | Effect | Edge |
 | --- | --- | --- |
 | `WorldGenesisCreated` | open, per birth entity in object-ID order | entity `located-in` its `locationId`, or its `spaceId` |
-| `lifecycle.born` | open | `gestatingParentId` `parent-of` `childId`; `coParentId` `parent-of` `childId` only when the birth has a co-parent (`coParentId` is null otherwise), so a birth opens one or two `parent-of` edges; then `childId` `located-in` the gestating parent's space, where the kernel places a newborn |
-| `location.changed` | open | `objectId` `located-in` `locationId`, or, when it is null, the mover's own `spaceId` (which never changes), not the space of the partition the event is on |
+| `lifecycle.born` | open | `gestatingParentId` `parent-of` `childId`; `coParentId` `parent-of` `childId` when not null; `childId` `located-in` the gestating parent's space |
+| `location.changed` | open | `objectId` `located-in` `locationId`, or, when null, the mover's own `spaceId` (not the event partition's space) |
 | `object.created` | open | the object `located-in` its `locationId`, or its `spaceId` |
 | `object.retired` | end | the object's open `located-in` |
 
-Placement at birth reads the world state reconstructed from the stored birth (`reconstructBirthState`), so seed commands, already folded into that state, project nothing of their own. Node kinds and spaces are read from the world's entities: the command path reads the state its kernel step started from, and the rebuild the birth state and the entities each event before creates (`object.created`, a birth's child). Both read the same values, since an entity's kind and space never change.
+Birth placement reads the world state reconstructed from the stored birth
+(`reconstructBirthState`), so seed commands project nothing of their own. Node kinds and spaces
+come from world entities: the command path reads the state its kernel step started from; the
+rebuild reads the birth state plus the entities earlier events created. Both agree, since an
+entity's kind and space never change.
 
 ## Temporal validity
 
-`located-in` is functional: a subject has at most one open `located-in`. A new `located-in` edge closes the subject's open one. The closed edge's `valid_to` becomes the new edge's `valid_from`, its `recorded_to` the new event's recorded time, and its `superseded_by` the new edge. An `end` effect closes the open edge with no successor. Closed edges stay readable: the fact as of simulation time `t` is the edge with `valid_from <= t` and either a null `valid_to` or `valid_to > t`. An event closes only an edge whose source event the journal holds before it.
+`located-in` is functional: a subject has at most one open `located-in`. A new one closes the open
+one: the old edge's `valid_to` becomes the new `valid_from`, its `recorded_to` the new event's
+recorded time, and its `superseded_by` the new edge. An `end` effect closes the open edge with no
+successor. The fact at simulation time `t` is the edge with `valid_from <= t` and `valid_to` null
+or `> t`. An event closes only an edge whose source event the journal holds before it.
 
 ## Writers
 
-Only the world's system principal, `system:world:<world>` (0017), writes graph rows, through `clockgrove.project_world_graph(tenant, world, timeline, batch)`. It writes in two places:
+Only the world's system principal, `system:world:<world>`, writes graph rows, through
+`clockgrove.project_world_graph(tenant, world, timeline, batch)`, in two places:
 
-- **In the transaction that commits the causing event.** A committed world command's kernel step projects its events (`WorldCommandAppend.graph`). The journal writes them after `append_command` and switches the transaction-local principal and ceiling for that one statement, then restores the caller's (`writeWorldGraphInTransaction`). Provisioning writes the birth's placement after `WorldGenesisCreated`, in the genesis transaction. A command whose events project nothing runs no extra statement; one that projects runs three.
-- **The rebuild** (`rebuildWorldGraph`), under the same principal. It projects the birth's placement first, then reads every partition's events through `JournalRangeReader` in pages of 2,000, partitions in ID order. Each page goes through the same projection and writer and is written before the next is read. The rebuild returns a `cursor`, the next sequence of each partition, which is its checkpoint: a run given that cursor resumes there, and `maxPages` bounds one run. A resumed run reads the events before its cursor without writing, for the entities they created. The graph is derived state: dropping it and rebuilding from the journal gives the same rows. Clockgrove is pre-release, so there is no backfill of older worlds (owner decision, 2026-12-02): a world is recreated, and its graph is built as its events are journaled. No runtime code, job or schedule calls `rebuildWorldGraph` today: it is a library capability, and work that needs a rebuild run must wire its own caller.
+- **The causing event's transaction.** A committed world command's kernel step projects its events
+  (`WorldCommandAppend.graph`). The journal writes them after `append_command`, switching the
+  transaction-local principal and ceiling for that statement and restoring the caller's
+  (`writeWorldGraphInTransaction`). Provisioning writes birth placement after
+  `WorldGenesisCreated` in the genesis transaction. A command that projects nothing runs no extra
+  statement; one that projects runs three.
+- **The rebuild** (`rebuildWorldGraph`), as the same principal. It projects birth placement, then
+  reads every partition's events through `JournalRangeReader` in pages of 2,000, partitions in ID
+  order, writing each page before reading the next. It returns a `cursor` (each partition's next
+  sequence) to resume from; `maxPages` bounds one run. A resumed run reads earlier events without
+  writing, for the entities they created. No runtime code, job or schedule calls it: a caller that
+  needs a rebuild wires its own.
 
-Row-level security enforces the writer: an insert must come from that principal, as the session principal, and cite an event of the same tenant, world and timeline whose privacy class is the row's access class. An edge's recorded time must equal that event's. An edge only closes, once, and nothing else about it changes (`guard_graph_edge`, `CG006`). No graph row can be deleted or truncated.
+Row-level security enforces the writer: an insert must come from that principal as session
+principal and cite an event of the same tenant, world and timeline whose privacy class is the row's
+access class. An edge's recorded time must equal that event's. An edge only closes, once
+(`guard_graph_edge`, `CG006`). No graph row can be deleted or truncated.
 
-**Redelivery and rebuild are idempotent.** An `open` whose edge ID exists adds no edge, an `end` whose event already ended an edge of that subject and type changes nothing, and a node already present keeps its row unless the batch names it from an earlier event. An `open` of a functional type, added or already there, still closes the subject's open edge opened earlier in the journal. A rebuild over a complete projection adds nothing. A rebuild over a partial one, one that holds rows the command path wrote for events later in the journal than the rebuild has reached (a resumed run, or tables a rebuild did not finish filling), reaches those rows in journal order. Each of those already-there `open`s closes the edge the rebuild opened before it, and each node takes its earliest event, so the rebuild ends with the rows a rebuild into empty tables writes. Every value comes from the journal and none from the clock, so a rebuild into empty tables writes the same bytes.
+**Redelivery and rebuild are idempotent.**
+
+- An `open` whose edge ID exists adds nothing. An `end` whose event already ended an edge of that
+  subject and type changes nothing.
+- A node keeps its row unless the batch names it from an earlier event.
+- An `open` of a functional type, new or existing, still closes the subject's edge opened earlier
+  in the journal.
+- So a rebuild over rows the command path already wrote ends with the same rows as a rebuild into
+  empty tables. Every value comes from the journal, none from the clock, so those rows are
+  byte-identical.
 
 ## Readers
 
-A row is visible only when `runtime_can_access(tenant_id, access_class)` holds: the reader is a member of the tenant, and its ceiling admits the row's access class.
+A row is visible only when `runtime_can_access(tenant_id, access_class)` holds: the reader is a
+tenant member and its ceiling admits the row's class.
 
 ## Traversal
 
-`POST /v1/runtime/graph/traverse` walks one world timeline's graph from a node. It needs `runtime:world-inspect` in the request's exact scope and shares the inspector's per-principal rate limit. Each authenticated, decodable request writes one `clockgrove.inspector_accesses` row with subject `world-graph`, its entry the start node (0100). The request is strict:
+`POST /v1/runtime/graph/traverse` walks one world timeline's graph from a node. It needs
+`runtime:world-inspect` in the request's exact scope and shares the inspector's per-principal rate
+limit. Each authenticated, decodable request writes one `clockgrove.inspector_accesses` row with
+subject `world-graph` and the start node as its entry. The request is strict:
 
 ```json
 { "schemaVersion": 1, "tenantId": "…", "worldId": "…", "timelineId": "…", "spaceId": "…",
@@ -66,21 +114,42 @@ A row is visible only when `runtime_can_access(tenant_id, access_class)` holds: 
   "maxDepth": 4, "maxNodes": 256, "direction": "both", "asOf": "8726400500" }
 ```
 
-- `direction` is optional: `out` follows edges from a reached node, `in` edges to it, and `both`, the default, either.
-- `asOf` is optional, a decimal simulation time from 0 to 2^63 - 1; a larger one is a malformed request. With it the walk reads the edges valid then (`valid_from <= asOf` and `valid_to` null or later). Without it the walk reads open edges, the facts now.
+- `direction` is optional: `out` follows edges from a node, `in` edges to it, `both` (default)
+  either.
+- `asOf` is optional, a decimal simulation time from 0 to 2^63 − 1. With it the walk reads edges
+  valid then; without it, open edges.
 
-The walk is breadth first, in one statement (`clockgrove.traverse_world_graph`), under the caller's own authority. Row-level security drops every node and edge of another tenant, and every one whose access class the caller's ceiling lacks, so a traversal never returns such an edge, nor a node reached only through one. World and timeline are parameters of the walk, so another world's rows are never read. Graph rows carry their own class, so the read needs no `operator_evidence`.
+The walk is breadth first, one statement (`clockgrove.traverse_world_graph`), under the caller's
+own authority. Row-level security drops rows of another tenant and rows whose class the caller's
+ceiling lacks, so a walk never returns such an edge or a node reached only through one. World and
+timeline are walk parameters, so other worlds' rows are never read. The read needs no
+`operator_evidence`.
 
-The answer lists every node reached, with its kind and its depth (the fewest edges from the start), and every edge walked. Each edge has its times and access class, plus its evidence path: the event that opened it, then the event that ended it when it is closed. Each evidence event has its type, simulation and recorded times, and the command that committed it, which is where the causal chain (`/v1/runtime/causal-chain`) starts. Simulation times are decimal strings. Recorded times are UTC, to the microsecond.
+The answer lists every node reached, with kind and depth (fewest edges from the start), and every
+edge walked. Each edge has its times, access class and evidence: the opening event, then the ending
+event if closed. Each evidence event has its type, simulation and recorded times, and its command,
+where the causal chain (`/v1/runtime/causal-chain`) starts. Simulation times are decimal strings;
+recorded times are UTC to the microsecond.
 
-**Bounds (owner decision): depth 4, 256 nodes and a 2 s statement deadline.** Each is a typed refusal, never a partial answer:
+**Bounds (owner decision):** depth 4, 256 nodes, 2 s statement deadline
+(`GRAPH_TRAVERSAL_MAX_DEPTH`, `GRAPH_TRAVERSAL_MAX_NODES`, `GRAPH_TRAVERSAL_DEADLINE_MS`). Each is a
+typed refusal, never a partial answer:
 
 | Refusal | Status | When |
 | --- | --- | --- |
 | `graph_depth_exceeded` | 422 | `maxDepth` over 4, before any read |
-| `graph_node_cap_exceeded` | 422 | `maxNodes` over 256, before any read; or the walk reaches more than `maxNodes` nodes, the start included |
+| `graph_node_cap_exceeded` | 422 | `maxNodes` over 256, before any read; or the walk reaches more than `maxNodes` nodes, start included |
 | `graph_edge_type_unknown` | 422 | an edge type outside the closed list, before any read |
-| `graph_deadline_exceeded` | 503 | the walk's statement ran past 2,000 ms (`statement_timeout`) |
-| `graph_node_not_found` | 404 | the start node is absent, or above the caller's ceiling |
+| `graph_deadline_exceeded` | 503 | the statement ran past 2,000 ms (`statement_timeout`) |
+| `graph_node_not_found` | 404 | the start node is absent or above the caller's ceiling |
 
-A request refused before any read writes no audit row, like a malformed one (400 `invalid_inspection_request`). A walk refused over its node cap or its deadline is audited as `failed`. Should the database's bound check (`CG029`) refuse a request the decoder admitted, the answer is still the matching typed refusal, never a 500; a direction outside `out`, `in` and `both` or an empty edge-type list it refuses is answered as the decoder answers it, 400 `invalid_inspection_request`. The other codes are the inspector's: 401, 403 `authorization_refused`, 429 `inspection_rate_limited`, 500 `inspection_failed` and 503 `inspector_unavailable`. The database attack suite (`tests/database/authorization.sql`) calls the walk as principals of other tenants and worlds, and under ceilings lacking an edge's class.
+- A request refused before any read writes no audit row, like a malformed one (400
+  `invalid_inspection_request`). A walk refused over its node cap or deadline is audited `failed`.
+- If the database's bound check (`CG029`) refuses a request the decoder admitted, the answer is
+  still the typed refusal, never a 500. A bad direction or an empty edge-type list it refuses is
+  400 `invalid_inspection_request`.
+- Other codes are the inspector's: 401, 403 `authorization_refused`, 429 `inspection_rate_limited`,
+  500 `inspection_failed`, 503 `inspector_unavailable`.
+
+The database attack suite (`tests/database/authorization.sql`) calls the walk as principals of
+other tenants and worlds and under ceilings lacking an edge's class.

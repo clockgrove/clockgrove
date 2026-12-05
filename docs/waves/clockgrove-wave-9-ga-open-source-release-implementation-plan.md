@@ -3,9 +3,7 @@
 **Status:** Coding-agent implementation specification  
 **Version:** 1.9  
 **Date:** October 27, 2026
-**Parent plan:** `clockgrove-cloudflare-implementation-plan.md` v3.12  
-**Product source:** `clockgrove-prd-v0.5.md` v0.5.9  
-**Wave:** 9 of 13; technical/open-source GA  
+**Wave:** 9 of 10; technical/open-source GA  
 **Assumptions:** Waves 0–8 are qualified; Raccoon World is already demo-quality in clockgrove/raccoon-world  
 **Development tooling:** external tools such as `clockgrove/pendulum` may execute this wave; the released Clockgrove product does not depend on them.
 
@@ -35,7 +33,7 @@ Deliver security/privacy lifecycle, clean restore/replay, runbooks/SLOs, support
 
 Use focused checks while implementing/repairing; run the full applicable release gate at the stable candidate boundary and rerun invalidated evidence after change. Share compatible evidence without relabeling it. The maintenance cadence below applies to operation of the accepted release and is not a demand to rerun every broad suite during every intermediate fix.
 
-Waves 10–12 are parked. Nothing in this wave depends on them, and Redis and Stripe stay out of its stack.
+Hosted, multiuser and commercial work is out of scope. Nothing in this wave depends on it, and Redis and Stripe stay out of its stack.
 
 ---
 
@@ -233,7 +231,7 @@ Zero-tolerance invariants:
 - preview effect leakage;
 - unreconciled ambiguous ownership after transfer.
 
-Amended (2026-10-19): "unreconciled ambiguous ownership after transfer" moves to Wave 11 with cross-space transfer. GA runs one space owner per world partition (parent §35).
+Amended (2026-10-19): "unreconciled ambiguous ownership after transfer" is out of scope, with cross-space transfer. GA runs one space owner per world partition.
 
 Targets are pinned in release policy after validation-deployment and load baselines, not invented in prose.
 
@@ -290,7 +288,7 @@ Measure curves for:
 - branch/fast-forward and rule fanout;
 - asset/client load.
 
-Amended (2026-10-19): the one-million-logical-actor fixture with hot/warm/dormant activity and the quadtree promotion curves move to Wave 11 with the fidelity tiers. GA measures awake/asleep owners (parent §35).
+Amended (2026-10-19): the one-million-logical-actor fixture with hot/warm/dormant activity and the quadtree promotion curves are out of scope, with the fidelity tiers. GA measures awake/asleep owners.
 
 Define admission and degradation before overload. Use existing logical address/routing epoch seams to qualify hot-leaf runtime-cell or SpaceDO promotion only when measured thresholds require it. Report total logical population separately from visible, scheduled, physically active, and cognitively active populations. Do not add speculative distributed topology merely to claim scale.
 
@@ -440,7 +438,7 @@ Implement k6/scenario drivers, fanout/hot space/actor/catch-up/Queue/Workflow/se
 
 Exit: supported capacity and first bottlenecks are measured, documented, and protected by controls.
 
-Amended (2026-10-19): the partition procedure rehearsal, and the quarterly hot-space partition rehearsal in §17, move to Wave 11 with the per-space state split. GA has one space owner per world partition (parent §35).
+Amended (2026-10-19): the partition procedure rehearsal, and the quarterly hot-space partition rehearsal in §17, are out of scope, with the per-space state split. GA has one space owner per world partition.
 
 ### RW-0907 — Security qualification
 
@@ -584,4 +582,4 @@ At the end of Wave 9, Clockgrove has one coherent proof:
 
 Further work—additional worlds, richer messaging/voice adapters, a complete murder mystery, multiplayer embodiment or a creator ecosystem—begins only from measured use and a new approved plan. None is required to validate the original project thesis.
 
-Wave 9 is the last planned wave. Waves 10–12 are parked: Clockgrove is an engine that developers deploy and host themselves, not a hosted service. Hosted, multiuser and commercial concerns may not leak backward into world semantics or the local stack.
+Wave 9 is the last planned wave. Clockgrove is an engine that developers deploy and host themselves, not a hosted service. Hosted, multiuser and commercial concerns are out of scope and may not leak backward into world semantics or the local stack.

@@ -49,8 +49,7 @@ export interface GravityConvention<D extends SpatialDimensions = SpatialDimensio
 }
 
 /**
- * The first six fields preserve the canonical PRD interface. Origin and gravity are the explicit,
- * provider-neutral encodings required by the architecture plan; see docs/spatial.md.
+ * Origin and gravity are explicit, provider-neutral encodings; see docs/spatial.md.
  */
 export interface SpatialFrame<D extends SpatialDimensions = SpatialDimensions> {
   readonly frameId: SpatialFrameId;

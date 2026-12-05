@@ -2,99 +2,86 @@
 
 ## Genesis bundle
 
-Top-level fields, all always present (the bundle is the canonical document hashed into `bundleHash`):
+The bundle is the canonical document hashed into `bundleHash`. Every field is always present:
 
-- `kind`: `clockgrove.genesis-bundle`.
-- `version`: `1`.
-- `simulatorVersion`: `SIMULATOR_VERSION`.
-- `engineVersion`: the world-pack engine version the bundle was seeded with.
-- `artifact`: the eight fields of the pack artifact reference (`packId`, `version`, `contentHash`,
+- `kind`: `clockgrove.genesis-bundle`; `version`: `1`; `simulatorVersion`: `SIMULATOR_VERSION`.
+- `engineVersion`: the world-pack engine version used to seed.
+- `artifact`: the eight artifact reference fields (`packId`, `version`, `contentHash`,
   `engineCompatibility`, `resourceManifestHash`, `assetManifestHash`, `migrationSetHash`,
   `buildToolVersion`).
-- `world`: `{ tenantId, worldId, timelineId, partitionId }`, pure functions of `packId` and `version`
-  (never of `contentHash`, which covers the expected seed projection hash).
-- `clock`: the pack clock policy.
-- `cognitiveSeeds`: the pack cognitive seed entries.
-- `genesisCommandId`: the id of the genesis step, derived from `packId` and `version`.
-- `seedCommands`: `{ key, type, version, commandId }` for each seed command in manifest order; each
-  `commandId` is derived from `packId`, `version` and the seed key, so it is pairwise distinct from
-  `genesisCommandId` and every other id.
-- `events`: every kernel event in seed command execution order.
-- `decisionTraces`: the kernel decision drafts of the seed commands, in execution order.
+- `world`: `{ tenantId, worldId, timelineId, partitionId }`, derived from `packId` and `version` only
+  (not `contentHash`, which covers the expected seed projection hash).
+- `clock`: the pack clock policy. `cognitiveSeeds`: the pack cognitive seed entries.
+- `genesisCommandId`: derived from `packId` and `version`.
+- `seedCommands`: `{ key, type, version, commandId }` per seed command, in manifest order. Each
+  `commandId` is derived from `packId`, `version` and the seed key, so all ids are distinct.
+- `events` and `decisionTraces`: every kernel event and decision draft of the seed commands, in
+  execution order.
 - `schedules`: the schedule queue after seeding.
 - `counters`: `{ seedCommands, events, schedules }`.
 - `state`: the world state after the last seed command.
-- `initialStateHash`: SHA-256 of the canonical bytes of the state before any seed command.
+- `initialStateHash` and `finalStateHash`: SHA-256 of the canonical bytes of the state before any seed
+  command, and of `state`.
 - `seedProjection`: `{ expected, actual }`, equal in every successful bundle.
-- `randomState`: the kernel `serializeNamedRandomState` string of the pack random streams after
-  seeding.
-- `finalStateHash`: SHA-256 of the canonical bytes of `state`.
+- `randomState`: kernel `serializeNamedRandomState` of the pack random streams after seeding.
 - `bundleHash`: SHA-256 of the canonical bytes of the bundle without this field.
 
-The initial state has revision 0, simulation time equal to the clock policy epoch, a frame for every
-declared space (plus their regions and anchor graphs) and exactly one entity for each actor with a
-`placement`, in actor id order, resolved by the domain from the pack definitions.
+## Initial state
 
-When the behaviour policy declares optional sections, the initial state also carries their records, each
-produced by the domain rules and checked with the domain `*Disagreement` helpers (a disagreement is
-`INVALID_INITIAL_STATE` at `manifest`). Packs without these sections are unchanged.
+The initial state has revision 0 and simulation time equal to the clock policy epoch. It has a frame for
+every declared space (with its regions and anchor graphs) and one entity per actor with a `placement`, in
+actor id order.
 
-- `environment`: `deriveEnvironmentState(policy.environment, epoch)`. `weather.rainIntensity` stays 0 until a
-  seed command or the kernel changes it.
-- `ecology`: one `perishables` entry per policy holder, in policy order, with `arrivedAt` equal to the epoch
-  when the holder entity holds a positive food quantity and `null` otherwise; one `plants` entry per policy
-  plant with `stage` 0 (`plantStageIndex` at 0), `growingMs` 0, `wetness` 0, `wetnessRemainder` 0 and
-  `integratedAt` equal to the epoch.
-- `wellbeing`: one entry per needs actor in object id order with `thirst` 0, `thirstRemainder` 0,
-  `health` 10000, `healthRemainder` 0, `comfort` from `deriveComfort` (with thirst 0 and the actor's needs)
-  and `integratedAt` equal to the actor's `needs.integratedAt`.
-- `boundaryExchanges`: matching declaration-order entries `{boundaryId, supplyRemaining,
-  absorbRemaining}`, initialized from each finite `supply` and `absorb` quota. Empty lists remain
-  explicitly empty; absent declarations add no state.
+When the behaviour policy declares optional sections, the state also carries their records. The domain
+`*Disagreement` helpers check each; a disagreement is `INVALID_INITIAL_STATE` at `manifest`.
+
+- `environment`: `deriveEnvironmentState(policy.environment, epoch)`. `weather.rainIntensity` stays 0
+  until a seed command or the kernel changes it.
+- `ecology`: one `perishables` entry per policy holder, in policy order. `arrivedAt` is the epoch when the
+  holder holds a positive food quantity, else `null`. One `plants` entry per policy plant, with `stage`,
+  `growingMs`, `wetness` and `wetnessRemainder` 0 and `integratedAt` the epoch.
+- `wellbeing`: one entry per needs actor, in object id order: `thirst` 0, `thirstRemainder` 0, `health`
+  10000, `healthRemainder` 0, `comfort` from `deriveComfort`, `integratedAt` the actor's
+  `needs.integratedAt`.
+- `boundaryExchanges`: `{ boundaryId, supplyRemaining, absorbRemaining }` per declaration, in order, from
+  each finite `supply` and `absorb` quota. Declared empty lists stay empty.
 - `utility`: no state of its own; see scripted cognition below.
-- `lifecycle`: one entry per needs actor in object id order. `householdId`, `parentIds`, `generation` and
-  `bornAt` come from the actor document `lifecycle` seed; `stageIndex` is
-  `deriveLifecycleStage(kind, bornAt, epoch)`, where `kind` is
-  `lifecycleForKind(policy.lifecycle, archetypeId)`, the lifecycle the kind listing the actor's pinned
-  archetype declares. An actor whose archetype is in no declared kind is frozen outside the lifecycle:
-  its `stageIndex` is 0 and it never ages, dies of age or conceives; `conceptions` is 0, `lastBirthAt`, `gestation`
-  and `death` are `null`. `households` lists the distinct household ids, sorted. A needs actor without a
-  seed is `INVALID_INITIAL_STATE` at `manifest.actors[<index>]#lifecycle`; `parentIds` that name an
-  undeclared actor, an actor without needs, the actor itself or more than two parents are refused at
-  `manifest.actors[<index>]#lifecycle.parentIds`; a `bornAt` after the clock epoch at
-  `manifest.actors[<index>]#lifecycle.bornAt`.
+- `lifecycle`: one entry per needs actor, in object id order. `householdId`, `parentIds`, `generation` and
+  `bornAt` come from the actor's lifecycle seed. `stageIndex` is `deriveLifecycleStage(kind, bornAt,
+  epoch)`, where `kind` is `lifecycleForKind(policy.lifecycle, archetypeId)`. An actor whose archetype is
+  in no declared kind is outside the lifecycle: `stageIndex` 0, and it never ages, dies of age or
+  conceives. `conceptions` is 0; `lastBirthAt`, `gestation` and `death` are `null`. `households` lists the
+  distinct household ids, sorted. Refusals are in [Refusal codes](refusal-codes.md); `parentIds` may
+  name at most two other declared needs actors.
 
-**Actor lifecycle seed.** An actor document may carry
-`lifecycle: { householdId, parentIds, generation, bornAt }` (the SDK checks its shape). Only actors with
-needs use it, and only when the policy declares `lifecycle`.
+**Actor lifecycle seed.** An actor document may carry `lifecycle: { householdId, parentIds, generation,
+bornAt }`; the SDK checks its shape. It is used only for actors with needs, and only when the policy
+declares `lifecycle`.
 
-**Scripted cognition.** A cognitive seed document `{ type: "clockgrove.scripted-cognition",
-schemaVersion: 1, entries }` seeds `state.scriptedCognition` (`{ schemaVersion: 1, source: "scripted",
-entries }`) when the policy declares `utility`: the entries of all such seeds are merged and sorted by
-`ref`. Without any such seed the state has no `scriptedCognition`. Seeds of any other `type` do not change
-the state. Refusals are `INVALID_COGNITIVE_SEED`; see `refusal-codes.md`.
+**Scripted cognition.** A cognitive seed `{ type: "clockgrove.scripted-cognition", schemaVersion: 1,
+entries }` seeds `state.scriptedCognition` (`{ schemaVersion: 1, source: "scripted", entries }`) when the
+policy declares `utility`. Entries of all such seeds are merged and sorted by `ref`. Without one, the
+state has no `scriptedCognition`. Seeds of any other `type` leave the state unchanged. Refusals are
+`INVALID_COGNITIVE_SEED`.
 
-An entry may carry an optional `attributedTo` (an object id: the actor the evidence came from). It is accepted
-only on `belief` entries, never equal to the entry's `actorId`, and must name an actor with needs. Otherwise
-genesis refuses `INVALID_COGNITIVE_SEED` at the entry's field path (`manifest.cognitiveSeeds[i]#...attributedTo`
-or `#entries[j].attributedTo`). An attributed entry is never effective when its `effectiveAt` is after the
-attributing actor's death (see the kernel `utility-decisions.md`). Session, private-memory, relationship and
-knowledge-access policy at death is built by Wave 8 RW-0802 (Wave 8 §5.1, "Death").
+An entry may carry `attributedTo`, the object id of the actor the evidence came from. Only `belief`
+entries take it. It must name an actor with needs other than the entry's `actorId`; otherwise genesis
+refuses `INVALID_COGNITIVE_SEED` at the entry's `attributedTo` path. An attributed entry whose
+`effectiveAt` is after the attributing actor's death is never effective (kernel
+[utility decisions](../../kernel/docs/utility-decisions.md)).
 
 ## Seeding
 
-`seedGenesis` runs these checks in order and stops at the first refusal:
+`seedGenesis` runs these steps in order and stops at the first refusal:
 
 1. Input shape: a plain record with exactly `artifact` and `source`; the artifact has exactly its eight
    string fields.
 2. `artifact.engineCompatibility` contains the engine version.
-3. The SDK builds `source`; SDK refusals pass through unchanged.
-4. Each artifact field is compared with the built artifact (`packId`, `version`, `contentHash`,
-   `engineCompatibility`, `resourceManifestHash`, `assetManifestHash`, `migrationSetHash`,
-   `buildToolVersion`).
-5. A pack with seed commands needs a behaviour policy. Scripted cognition seeds are read and checked.
-   Seed payloads are checked to be plain data with a `schemaVersion` equal to the seed version, then the
-   initial world state, schedules and random streams are built.
+3. The SDK builds `source`; its refusals pass through unchanged.
+4. Each artifact field is compared with the built artifact.
+5. A pack with seed commands needs a behaviour policy. Scripted cognition seeds are checked. Seed
+   payloads must be plain data whose `schemaVersion` equals the seed version. Then the initial state,
+   schedules and random streams are built.
 6. Seed commands run in manifest order through `executeWorldKernel` at the epoch, each expecting the
    revision the previous one produced.
 7. The seed projection is computed and compared with `expectedSeedProjectionHash`.
@@ -102,7 +89,7 @@ knowledge-access policy at death is built by Wave 8 RW-0802 (Wave 8 §5.1, "Deat
 
 ## Seed projection
 
-The seed projection hash is the SHA-256 of `canonicalBytes` of this document:
+The seed projection hash is the SHA-256 of `canonicalBytes` of:
 
 ```
 {
@@ -114,4 +101,5 @@ The seed projection hash is the SHA-256 of `canonicalBytes` of this document:
 }
 ```
 
-A pack records the hash in `expectedSeedProjectionHash`; seeding refuses when it differs.
+A pack records the hash in `expectedSeedProjectionHash`; seeding refuses when it differs. Get the value
+with `previewSeedProjection` or from a conformance failure ([conformance](conformance.md#authoring-values-from-failures)).

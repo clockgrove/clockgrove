@@ -80,35 +80,25 @@ Amended (2026-11-01): the observer is Claude Code, the agent the maintainer orch
 **Status:** Coding-agent implementation specification
 **Version:** 1.0
 **Date:** August 18, 2026
-**Parent plan:** `clockgrove-cloudflare-implementation-plan.md` v3.8
-**Wave:** 99 of 13
 
 ---
 """
         with self.assertRaises(ValidationError) as context:
             validate_wave_plan_frontmatter(document)
-        self.assertIn("metadata field 'Product source' is required", context.exception.errors)
+        self.assertIn("metadata field 'Wave' is required", context.exception.errors)
 
-    def test_invalid_status_and_authority_are_rejected(self) -> None:
+    def test_invalid_status_is_rejected(self) -> None:
         document = """# ADR: Invalid Example
 
 **Status:** Current
 **Date:** August 18, 2026
-**Accepted baseline:** `other-prd.md` v1.0; `other-plan.md` v2.0
+**Accepted baseline:** implementation Waves 6–9
 
 ---
 """
         with self.assertRaises(ValidationError) as context:
             validate_adr_frontmatter(document)
         self.assertIn("status must be one of: Accepted, Draft, Proposed, Superseded", context.exception.errors)
-        self.assertIn(
-            "ADR 'Accepted baseline' must reference 'clockgrove-prd-v0.5.md'",
-            context.exception.errors,
-        )
-        self.assertIn(
-            "ADR 'Accepted baseline' must reference 'clockgrove-cloudflare-implementation-plan.md'",
-            context.exception.errors,
-        )
 
 
 if __name__ == "__main__":
