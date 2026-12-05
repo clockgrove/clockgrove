@@ -82,7 +82,7 @@ A reference (`packages/simulator/cli/reference.ts`) is JSON with sorted keys and
   fields: { <field>: sha256 },     each top-level bundle field except runs
   runs: [{ name, finalStateHash,   each run, in bundle order
            parts: { <part>: sha256 },   each recorded field of the run: events, decisions, finalState, ...
-           eventBlocks: { size, hashes },   absent when the run records no event list (summarised)
+           eventBlocks: { size, hashes, summarised? },   absent when the run records no event hashes
            parity: { events, randomState, schedules, steps: [{ identity, outcome, retryConflict? }] } }] }
 ```
 
@@ -91,7 +91,9 @@ committed file is byte for byte the reference of its bundle; `sha256` covers the
 and part hashes only name what differs.
 
 `hashes` concatenates 8 hex characters of each block's SHA-256 (its events' canonical nodes, each
-length-prefixed). `size` is 1, doubling while a run has over 4096 blocks.
+length-prefixed). `size` is 1, doubling while a run has over 4096 blocks. A summarised run, such as a
+long run, copies its `summary.eventBlocks` ([Scenarios](scenarios.md)) with `summarised: true`; its miss
+names the first differing event or block by index, in `golden-match` and in `qualify:wave1:long-runs`.
 
 `parity` is what the runtime's journal parity (`apps/runtime/test/journal-parity.ts`) compares a Journal
 run with, so it needs no kernel run of its own:

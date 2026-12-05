@@ -82,19 +82,35 @@ export function longRunBudget(budget, observation) {
 
 /**
  * A long run's bundle against its committed reference bytes (null when none is committed):
- * `match`, `mismatch` with the differing parts, or `missing`, with the actual reference bytes.
+ * `match`, `mismatch` with the differing parts and, per run, where its events first differ (from the
+ * summarised event block hashes), or `missing`, with the actual reference bytes.
  */
 export async function checkLongRunReference(referenceFile, bundleBytes) {
-  const { compareWithReference, referenceBytes, scenarioReference } = await import(
-    "../../packages/simulator/cli/reference.ts"
-  );
+  const { compareWithReference, describeFirstEvent, referenceBytes, scenarioReference } =
+    await import("../../packages/simulator/cli/reference.ts");
   const output = new Uint8Array(bundleBytes);
   const actualBytes = referenceBytes(scenarioReference(output));
-  if (referenceFile === null) return { status: "missing", parts: [], actualBytes };
+  if (referenceFile === null) return { status: "missing", parts: [], events: [], actualBytes };
   const comparison = compareWithReference(new Uint8Array(referenceFile), output);
   return comparison.match
-    ? { status: "match", parts: [], actualBytes }
-    : { status: "mismatch", parts: comparison.parts, actualBytes };
+    ? { status: "match", parts: [], events: [], actualBytes }
+    : {
+        status: "mismatch",
+        parts: comparison.parts,
+        events: comparison.events.map(describeFirstEvent),
+        actualBytes,
+      };
+}
+
+/** The ids of the long-run invariant checks a bundle of the pack in `packDirectory` fails. */
+export async function failedLongRunChecks(packDirectory, bundleBytes) {
+  const { decodeCanonicalBytes } = await import("../../packages/simulator/src/canonical-decode.ts");
+  const decoded = decodeCanonicalBytes(new Uint8Array(bundleBytes));
+  assert(decoded.ok, "a scenario bundle is not canonical bytes");
+  const { maxPopulation } = await packFacts(packDirectory);
+  return checkLongRunBundle(decoded.value, { maxPopulation })
+    .filter((check) => check.status === "failed")
+    .map((check) => check.id);
 }
 
 /** SDK resource JSON with `{"$bigint":"n"}` values revived. */
@@ -105,16 +121,24 @@ const resource = async (file) =>
       : value,
   );
 
-/** The pack identity, clock epoch and lifecycle population bound, and the checked document. */
-async function describe(item) {
-  const manifest = await resource(path.join(item.packDirectory, "manifest.json"));
+/** The pack manifest, its clock policy and its lifecycle population bound. */
+async function packFacts(packDirectory) {
+  const manifest = await resource(path.join(packDirectory, "manifest.json"));
   const policies = await Promise.all(
-    manifest.policies.map((entry) =>
-      resource(path.join(item.packDirectory, "resources", entry.path)),
-    ),
+    manifest.policies.map((entry) => resource(path.join(packDirectory, "resources", entry.path))),
   );
   const clock = policies.find((policy) => policy.type === "clockgrove.clock-policy");
   const behavior = policies.find((policy) => policy.type === "clockgrove.world-behavior-policy");
+  return {
+    manifest,
+    clock,
+    maxPopulation: behavior?.policy?.lifecycle?.reproduction?.maxPopulation ?? null,
+  };
+}
+
+/** The pack identity, clock epoch and lifecycle population bound, and the checked document. */
+async function describe(item) {
+  const { manifest, clock, maxPopulation } = await packFacts(item.packDirectory);
   const documentBytes = await readFile(item.scenarioFile);
   const document = await resource(item.scenarioFile);
   const pack = `${manifest.id}@${manifest.version}`;
@@ -130,7 +154,7 @@ async function describe(item) {
     horizonDays: Number(item.horizonMs) / Number(DAY_MS),
     document: { path: path.relative(root, item.scenarioFile), digest: digest(documentBytes) },
     equivalences: document.equivalences,
-    maxPopulation: behavior?.policy?.lifecycle?.reproduction?.maxPopulation ?? null,
+    maxPopulation,
   };
 }
 
@@ -282,6 +306,7 @@ export async function qualifyLongRuns({
           file: path.relative(root, item.referenceFile),
           status: check.status,
           parts: check.parts,
+          events: check.events,
           actual,
         };
       }
@@ -388,7 +413,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         process.stdout.write(`  ${runtime} over budget: ${budget.problems.join("; ")}\n`);
     if (run.reference && run.reference.status !== "match")
       process.stdout.write(
-        `  reference ${run.reference.file} ${run.reference.status}${run.reference.parts.length ? `: ${run.reference.parts.join(", ")}` : ""}; actual ${path.join(directory, run.reference.actual)}\n`,
+        `  reference ${run.reference.file} ${run.reference.status}${run.reference.parts.length ? `: ${run.reference.parts.join(", ")}` : ""}${run.reference.events.length ? `; first differing event: ${run.reference.events.join("; ")}` : ""}; actual ${path.join(directory, run.reference.actual)}\n`,
       );
   }
   process.stdout.write(`Wave 1 long-run evidence: ${path.join(directory, RESULT_FILE)}\n`);

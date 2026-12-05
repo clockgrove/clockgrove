@@ -4,7 +4,8 @@
 // goldens/<scenario>.actual.json reference the suite wrote over the committed one, and runs the suite
 // again. Then it runs each Wave 1 long run (scripts/ci/qualify-wave1-long-runs.mjs) found under the
 // worlds root once in Node, a few minutes in all, and rewrites its long-runs/goldens/<scenario>.json
-// reference when the bytes differ. Any other failure, or a refused or crashed long run, leaves every
+// reference when the bytes differ. Any other failure, or a refused, crashed or failing long run (one
+// that fails a check of scripts/ci/qualify-wave1-long-run-checks.mjs), leaves every
 // reference exactly as it was. The full outputs of the conformance runs stay under the checkout's
 // .scenario-outputs/<pack path>/<scenario>/, git-ignored, for review.
 import { execFile, spawnSync } from "node:child_process";
@@ -196,7 +197,7 @@ const LONG_RUN_CONCURRENCY = 2;
 /** Rewrites each long-run reference whose bytes differ; returns how many changed, or throws. */
 async function regenerateLongRuns() {
   await import("../packages/simulator/cli/typescript-hooks.mjs");
-  const { WAVE1_LONG_RUNS } = await import("./ci/qualify-wave1-long-runs.mjs");
+  const { failedLongRunChecks, WAVE1_LONG_RUNS } = await import("./ci/qualify-wave1-long-runs.mjs");
   const { referenceBytes, scenarioReference } = await import(
     "../packages/simulator/cli/reference.ts"
   );
@@ -229,7 +230,12 @@ async function regenerateLongRuns() {
     const result = JSON.parse(report.trim().split("\n").at(-1));
     if (!result.ok)
       throw new Error(`long run ${label} was refused: ${JSON.stringify(result.refusal)}`);
-    return referenceBytes(scenarioReference(new Uint8Array(readFileSync(bundle))));
+    const bytes = new Uint8Array(readFileSync(bundle));
+    // The run records failed assertions and invariants in its bundle; such a bundle is no reference.
+    const failed = await failedLongRunChecks(item.packDirectory, bytes);
+    if (failed.length > 0)
+      throw new Error(`long run ${label} failed its long-run checks: ${failed.join(", ")}`);
+    return referenceBytes(scenarioReference(bytes));
   };
   const references = new Array(plan.length);
   let next = 0;

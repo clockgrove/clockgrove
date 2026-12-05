@@ -64,7 +64,7 @@ import type { RandomStreamRecord, RecordList, ScenarioRun } from "./bundle.js";
 import { eventMatches, firingView, materialEvent } from "./compare.js";
 import type { CapabilityVia, ScenarioDocument, ScenarioStep } from "./document.js";
 import { SCENARIO_LIMITS } from "./document.js";
-import { DigestStream, ResourceLedger, SubjectTable } from "./summary.js";
+import { DigestStream, EventBlockTree, ResourceLedger, SubjectTable } from "./summary.js";
 import { clonePlain, compareText, isOneOf, isRecord, plain, type Rec, refuse } from "./support.js";
 
 /**
@@ -373,7 +373,10 @@ export async function executePlan(
     list instanceof DigestStream ? list.finish() : list;
 
   const commandRecords: Rec[] = [];
-  const eventRecords = sink();
+  // A summarised run also hashes its events in blocks, so a reference miss can name where they differ.
+  const eventBlocks = summarised ? new EventBlockTree(sha256) : undefined;
+  const eventRecords: Sink = summarised ? new DigestStream(sha256, eventBlocks) : [];
+  if (eventRecords instanceof DigestStream) streams.push(eventRecords);
   const rawEvents: WorldEvent[] = [];
   const mutationRecords = sink();
   const scheduledInputs = sink();
@@ -1599,6 +1602,8 @@ export async function executePlan(
   const replayedHash =
     replayed === undefined ? null : await sha256(canonicalBytes(physicalWorldState(replayed)));
 
+  // The event stream closes first: its last batch feeds the event blocks.
+  const events = await finish(eventRecords);
   const summary = summarised
     ? {
         subjects: subjects.toRecords(),
@@ -1628,6 +1633,7 @@ export async function executePlan(
           id: entry.assertion.id,
           observed: entry.observed,
         })),
+        eventBlocks: await eventBlocks!.finish(),
       }
     : null;
 
@@ -1653,7 +1659,7 @@ export async function executePlan(
       })),
       nextDueAt,
     },
-    events: await finish(eventRecords),
+    events,
     decisions: await finish(decisionRecords),
     scriptedInputsUsed: [...usedScripted].sort(compareText),
     rules: {

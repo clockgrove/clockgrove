@@ -51,6 +51,11 @@ export interface ReferenceRun {
 export interface EventBlocks {
   readonly size: number;
   readonly hashes: string;
+  /**
+   * Set for a summarised run, whose output records no events: its blocks are the run's own
+   * `summary.eventBlocks` (`EventBlockTree`), and neighbouring blocks combine into the next size.
+   */
+  readonly summarised?: true;
 }
 
 /** Hex characters kept per block hash (32 bits): they locate a difference, `sha256` proves equality. */
@@ -256,10 +261,16 @@ export interface FirstDifferingEvent {
   readonly expected?: string;
   /** The actual event at `from`. */
   readonly actual: string;
+  /** Set when neither output records the events (a summarised run): only the index is known. */
+  readonly summarised?: true;
 }
 
 /** The text of a first differing event, as failures print it. */
 export function describeFirstEvent(first: FirstDifferingEvent): string {
+  if (first.summarised) {
+    const at = first.from === first.to ? `${first.from}` : `${first.from}..${first.to}`;
+    return `runs[${first.run}].events[${at}] (a summarised run records only block hashes of its events)`;
+  }
   if (first.from !== first.to)
     return `in runs[${first.run}].events[${first.from}..${first.to}] (the expected events are not on this machine; the actual block starts with ${first.actual})`;
   const expected = first.expected === undefined ? "" : `expected ${first.expected}, `;
@@ -272,10 +283,19 @@ export function describeFirstEvent(first: FirstDifferingEvent): string {
  */
 function firstEventsFromBlocks(
   expected: ScenarioReference,
+  actualReference: ScenarioReference,
   actualEvents: Map<string, Node[] | undefined>,
 ): FirstDifferingEvent[] {
   const found: FirstDifferingEvent[] = [];
   for (const run of expected.runs) {
+    if (run.eventBlocks?.summarised) {
+      const other = actualReference.runs.find(
+        (candidate) => candidate.name === run.name,
+      )?.eventBlocks;
+      const first = other?.summarised ? firstSummarisedBlock(run.eventBlocks, other) : undefined;
+      if (first !== undefined) found.push({ run: run.name, ...first });
+      continue;
+    }
     const events = actualEvents.get(run.name);
     if (run.eventBlocks === undefined || events === undefined) continue;
     const { size, hashes } = run.eventBlocks;
@@ -296,6 +316,43 @@ function firstEventsFromBlocks(
     });
   }
   return found;
+}
+
+/** `left + right` combined as `EventBlockTree` combines two blocks. */
+const blockNode = (left: string, right: string) =>
+  createHash("sha256")
+    .update(left + right)
+    .digest("hex")
+    .slice(0, EVENT_BLOCK_HEX);
+
+/** Summarised block hashes of `size` combined up to `target`, a power-of-two multiple of it. */
+function combineBlocks(hashes: string, size: number, target: number): string[] {
+  let blocks: string[] = hashes.match(new RegExp(`.{${EVENT_BLOCK_HEX}}`, "gu")) ?? [];
+  for (let at = size; at < target; at *= 2) {
+    const next: string[] = [];
+    for (let index = 0; index < blocks.length; index += 2)
+      next.push(
+        index + 1 < blocks.length ? blockNode(blocks[index]!, blocks[index + 1]!) : blocks[index]!,
+      );
+    blocks = next;
+  }
+  return blocks;
+}
+
+/** The first differing block of two summarised runs, at the larger of their block sizes. */
+function firstSummarisedBlock(
+  expected: EventBlocks,
+  actual: EventBlocks,
+): Omit<FirstDifferingEvent, "run"> | undefined {
+  const size = Math.max(expected.size, actual.size);
+  const left = combineBlocks(expected.hashes, expected.size, size);
+  const right = combineBlocks(actual.hashes, actual.size, size);
+  const blocks = Math.max(left.length, right.length);
+  let block = 0;
+  while (block < blocks && left[block] === right[block]) block += 1;
+  if (block === blocks) return undefined;
+  const from = block * size;
+  return { from, to: from + size - 1, actual: `#${from}`, summarised: true };
 }
 
 /**
@@ -353,12 +410,24 @@ export function scenarioReference(bytes: Uint8Array): ScenarioReference {
     const parity = runParity(decodedRuns[index]!);
     const events = eventNodes(entries);
     const size = events === undefined ? 0 : eventBlockSize(events.length);
+    const summarised = (decodedRuns[index]!.summary as Rec | undefined)?.eventBlocks as
+      | Rec
+      | undefined;
     return {
       name: String(plain(entries.get("name") ?? ["null"])),
       finalStateHash: String(plain(entries.get("finalStateHash") ?? ["null"])),
       parts,
       ...(parity === undefined ? {} : { parity }),
       ...(events === undefined ? {} : { eventBlocks: { size, hashes: blockHashes(events, size) } }),
+      ...(events === undefined && summarised !== undefined
+        ? {
+            eventBlocks: {
+              size: Number(summarised.size),
+              hashes: String(summarised.hashes),
+              summarised: true as const,
+            },
+          }
+        : {}),
     };
   });
   return {
@@ -403,6 +472,7 @@ const isEventBlocks = (value: any) =>
   Number.isSafeInteger(value.size) &&
   value.size >= 1 &&
   typeof value.hashes === "string" &&
+  (value.summarised === undefined || value.summarised === true) &&
   new RegExp(`^(?:[0-9a-f]{${EVENT_BLOCK_HEX}})*$`, "u").test(value.hashes);
 
 const isParity = (value: any) =>
@@ -522,7 +592,7 @@ export function compareWithReference(
     parts.push(
       expected.sha256 === actual.sha256 ? "<reference file contents>" : "<canonical encoding>",
     );
-  const events = firstEventsFromBlocks(expected, runEvents(output));
+  const events = firstEventsFromBlocks(expected, actual, runEvents(output));
   return { match: false, actual, fields: fields.sort(), parts, events };
 }
 

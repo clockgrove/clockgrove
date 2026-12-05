@@ -117,11 +117,16 @@ describe("summarised recording", () => {
         source,
         scenario: document,
       });
-      return { size: bytes.length, events: (bundle.runs[0] as Rec).replay.eventCount as number };
+      const run = bundle.runs[0] as Rec;
+      // A summarised run's event blocks grow with its events up to 4096 blocks of 8 hex, then stop.
+      const blocks = run.summary?.eventBlocks?.hashes.length ?? 0;
+      expect(blocks).toBeLessThanOrEqual(4096 * 8);
+      return { size: bytes.length - blocks, events: run.replay.eventCount as number };
     };
     const full = await record(2n, "full");
     const [short, long] = [await record(2n, "summarised"), await record(72n, "summarised")];
-    // Over 4x the events, yet the summarised bundle grows by less than one event of a full recording.
+    // Over 4x the events, yet the summarised bundle, past its capped event blocks, grows by less than
+    // one event of a full recording.
     expect(long.events).toBeGreaterThanOrEqual(short.events * 4);
     expect(long.size - short.size).toBeLessThan(full.size / full.events);
   });

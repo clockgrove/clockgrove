@@ -133,6 +133,53 @@ it("compares a long-run bundle with its hash reference", async () => {
   expect([mismatch.status, mismatch.parts]).toEqual(["mismatch", ["runs[main].events"]]);
 });
 
+it("fails a long run whose reference differs or is missing and keeps its actual reference", async () => {
+  // The committed 30-day reference stands for a stale one: the 48-hour cut's events stop early.
+  const stale = path.join(root, "worlds/fixture/reference/long-runs/goldens/long-run-30-days.json");
+  const roomy = { durationMs: 600_000, peakMemoryBytes: 8 * 2 ** 30 };
+  const evidence = path.join(directory, "references-evidence");
+  const outcome = await qualifyLongRuns({
+    directory: evidence,
+    plan: [
+      {
+        ...(await shortRun("fixture/reference", 8_640_000_000n, 48, 24n * HOUR)),
+        referenceFile: stale,
+      },
+      {
+        ...(await shortRun("fixture/reference", 8_640_000_000n, 24, 24n * HOUR)),
+        referenceFile: path.join(directory, "absent.json"),
+      },
+    ],
+    budgets: {
+      "clockgrove.fixture-hall long-run-30-days node": roomy,
+      "clockgrove.fixture-hall long-run-30-days workers": roomy,
+    },
+    concurrency: 2,
+    log: () => {},
+  });
+  const [differs, missing] = outcome.runs;
+  expect([differs.status, differs.identical, differs.withinBudgets]).toEqual([
+    "failed",
+    true,
+    true,
+  ]);
+  expect(differs.checks.filter((check) => check.status === "failed")).toEqual([]);
+  expect(differs.reference.status).toBe("mismatch");
+  expect(differs.reference.parts).toContain("runs[main].events");
+  // The summarised runs' event block hashes locate where the events first differ.
+  expect(differs.reference.events).toEqual(
+    expect.arrayContaining([expect.stringMatching(/^runs\[main\]\.events\[\d+(\.\.\d+)?\]/)]),
+  );
+  expect([missing.status, missing.reference.status]).toEqual(["failed", "missing"]);
+  expect(outcome.status).toBe("failed");
+  for (const run of [differs, missing]) {
+    const bundle = await readFile(path.join(evidence, run.runtimes.node.bundle.path));
+    const written = await readFile(path.join(evidence, run.reference.actual));
+    expect(run.reference.actual).toMatch(/^references\//);
+    expect(written).toEqual(Buffer.from((await checkLongRunReference(null, bundle)).actualBytes));
+  }
+}, 30_000);
+
 const failing = (mutate) => {
   const copy = structuredClone(bundle);
   mutate(copy, copy.runs[0]);
