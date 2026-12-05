@@ -3,6 +3,7 @@ import {
   type CapabilityCall,
   type CapabilityGrants,
   CONTEXT_HISTORY_WINDOW,
+  CONTEXT_HISTORY_WINDOW_RANGE,
   CONTEXT_TOKEN_BUDGET,
   type ConversationResponder,
   type ConversationResponse,
@@ -685,8 +686,7 @@ export interface ActorContextSettings {
  * for the 1 KiB input, 65,536 (16 times the default) bounds the document text read each turn.
  */
 export const CONTEXT_TOKEN_BUDGET_RANGE = [256, 65_536] as const;
-/** Decision (issue 359): a world's history window is 1 to 64 messages, 4 times the default. */
-export const CONTEXT_HISTORY_WINDOW_RANGE = [1, 64] as const;
+export { CONTEXT_HISTORY_WINDOW_RANGE };
 
 const DEFAULT_ACTOR_MODEL: ActorModelConfiguration = {
   alias: ACTOR_ALIAS,
