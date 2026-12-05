@@ -15,7 +15,7 @@ import { type DatabaseFixture, truthOf, withClient } from "./world-fixture.js";
 // Privacy and authority: the directory lists only the principal's own committed, unrevoked
 // runtime:world-observe memberships in ready worlds, read as the world reader through 0032.
 // "Den" sorts before "attic" in byte order, which the directory uses whatever the collation.
-// Each space of a world is listed once: only the live timeline's memberships (issue 671).
+// Each space of a world is listed once: the oldest live timeline's membership (issue 671).
 it("lists exactly the authenticated principal's observable scopes in byte order, after authentication only", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
@@ -34,6 +34,8 @@ it("lists exactly the authenticated principal's observable scopes in byte order,
          VALUES ('tenant-d', 'world-a', 'timeline-a'), ('tenant-d', 'world-b', 'timeline-b'), ('tenant-d', 'world-c', 'timeline-c');
        INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind)
          VALUES ('tenant-d', 'world-a', 'branch-a', 'branch');
+       INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, created_at)
+         VALUES ('tenant-d', 'world-a', 'timeline-a2', now() + interval '1 second');
        INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id,
          principal_id, membership_id, persona_id, roles, grants, privacy_ceiling, committed_at, revoked_at)
        VALUES ${[
@@ -42,6 +44,8 @@ it("lists exactly the authenticated principal's observable scopes in byte order,
          membership("'world-a', 'timeline-a', 'Den'", observer, "runtime:world-observe"),
          // Issue 671: a branch shares the live timeline's space IDs but has no route.
          membership("'world-a', 'branch-a', 'attic'", observer, "runtime:world-observe"),
+         // The schema does not enforce one live timeline per world: a second one lists no space twice.
+         membership("'world-a', 'timeline-a2', 'attic'", observer, "runtime:world-observe"),
          membership(
            "'world-a', 'timeline-a', 'revoked'",
            observer,

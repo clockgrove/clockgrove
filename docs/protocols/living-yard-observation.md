@@ -33,8 +33,8 @@ non-public classes, ambiguous decimals, duplicate IDs and poses that do not matc
 session first (`TrustedRuntimeRequestAuthenticator.authenticatePrincipal`), without reading the body.
 
 The world reader calls `clockgrove.observable_world_scopes`: the scope columns of the caller's
-unrevoked, committed memberships holding `runtime:world-observe` on a `ready` world's live timeline
-(a branch has no route).
+unrevoked, committed memberships holding `runtime:world-observe` on a `ready` world's oldest live
+timeline (branches lack routes).
 
 `WorldDirectory` is `{ version: 1, entries }`. Each entry has the four scope IDs, `worldLabel` and
 `spaceLabel`; each label is currently its ID. Entries are in byte order of tenant, world, timeline
