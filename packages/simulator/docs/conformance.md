@@ -9,7 +9,8 @@ byte-exact.
 | Per PR (`conformance.test.ts`) | `SMALL_PACKS` (the fixture pack) | every scenario, in Node and workerd |
 | Per PR | every other pack | the `PR_SCENARIOS` set in Node, covering every step kind |
 | Nightly (`conformance.long-run.test.ts`) | every other pack | every scenario in Node, one test each; the `WORKERD_SCENARIOS` set in workerd |
-| `pnpm run goldens:regenerate` | every pack | every scenario in Node |
+| Nightly (`qualify:wave1:long-runs`) | fixture packs | `long-runs/` in Node and workerd |
+| `pnpm run goldens:regenerate` | every pack | every scenario and long run in Node |
 
 Every other check runs on every pack per PR. Long-horizon Node/workerd identity is proven by
 `pnpm run qualify:wave1:long-runs`.
@@ -60,11 +61,14 @@ worlds/<dir>/resources/<manifest path>        the exact resource bytes
 worlds/<dir>/scenarios/<scenario-name>.json   scenario documents ([Scenarios](scenarios.md))
 worlds/<dir>/goldens/<scenario-name>.json     the scenario's reference: hashes of its bundle
 worlds/<dir>/long-runs/<scenario-name>.json   long-horizon qualification scenarios (not part of the pack)
+worlds/<dir>/long-runs/goldens/<scenario-name>.json   their references
 worlds/<dir>/README.md
 ```
 
 `long-runs/` holds summarised 30-day and one-year scenarios that `pnpm run qualify:wave1:long-runs`
-runs. The suite and the CLI never read them; they have no references and are not in the artifact.
+runs nightly against their references in `long-runs/goldens/`. The suite and the CLI never read them;
+they are not in the artifact. The suite fails a `goldens/` file that is not a reference, and committed
+references totalling 1 MiB or more.
 
 `manifest.json` and scenario files use SDK resource JSON (`encodeResource`/`decodeResource`: key-sorted
 JSON, bigints as `{"$bigint":"n"}`). Resource files are the bytes the manifest `sha256` values cover.
@@ -78,12 +82,18 @@ A reference (`packages/simulator/cli/reference.ts`) is JSON with sorted keys and
   fields: { <field>: sha256 },     each top-level bundle field except runs
   runs: [{ name, finalStateHash,   each run, in bundle order
            parts: { <part>: sha256 },   each recorded field of the run: events, decisions, finalState, ...
+           eventBlocks: { size, hashes, summarised? },   absent when the run records no event hashes
            parity: { events, randomState, schedules, steps: [{ identity, outcome, retryConflict? }] } }] }
 ```
 
 A part's hash is the SHA-256 of that field's canonical node as JSON text. A run matches only when the
 committed file is byte for byte the reference of its bundle; `sha256` covers the whole bundle. The field
 and part hashes only name what differs.
+
+`hashes` concatenates 8 hex characters of each block's SHA-256 (its events' canonical nodes, each
+length-prefixed). `size` is 1, doubling while a run has over 4096 blocks. A summarised run, such as a
+long run, copies its `summary.eventBlocks` ([Scenarios](scenarios.md)) with `summarised: true`; its miss
+names the first differing event or block by index, in `golden-match` and in `qualify:wave1:long-runs`.
 
 `parity` is what the runtime's journal parity (`apps/runtime/test/journal-parity.ts`) compares a Journal
 run with, so it needs no kernel run of its own:
@@ -136,8 +146,10 @@ bundle as `.scenario-outputs/worlds/<dir>/<scenario-name>/<sha256>.json` at the 
 ran on this machine, and the newest other one.
 
 On a mismatch, `golden-match` names the scenario, each differing part (a top-level field such as
-`assertions`, or a run part such as `runs[main].events`) and the outputs directory with the expected and
-actual outputs. The expected output exists only if this machine ran the scenario on the commit that wrote
+`assertions`, or a run part such as `runs[main].events`), the first differing event of each run and the
+outputs directory with the expected and actual outputs. The event reads `runs[main].events[69]: actual
+#69 needs.changed at 240000`, with `expected #69 ...` when the expected output is here; blocks over one
+event name a range. The expected output exists only if this machine ran the scenario on the commit that wrote
 the reference; otherwise the message says it is not on this machine, as on every CI runner. The actual
 reference is written as `goldens/<scenario-name>.actual.json`. These files are git-ignored, never loaded
 as references, and removed by the next run where that reference matches.
@@ -150,7 +162,8 @@ and names the differing parts, or says the difference is in what the database ho
 
 1. Before the change, run `pnpm run goldens:regenerate` once on the base commit. It changes nothing
    there but keeps every scenario's expected output under `.scenario-outputs/`. `pnpm test` covers only
-   some scenarios, and CI keeps nothing. Only two outputs are kept per scenario, so the base output
+   some scenarios. Failing CI tests upload `.scenario-outputs/` and `goldens/*.actual.json` as the
+   `scenario-outputs` artifact, never committed. Only two outputs are kept per scenario, so the base output
    survives one regeneration; repeat this step to diff against the base again.
 2. After the change, run `pnpm run goldens:regenerate` from the repository root. It runs
    `conformance.test.ts` over every scenario, moves each `*.actual.json` a `golden-match` failure names
@@ -163,7 +176,8 @@ and names the differing parts, or says the difference is in what the database ho
 4. To look closer, diff the two outputs the failure names with `simulate diff <expected> <actual>`
    ([CLI](cli.md#simulate-diff-a-b)).
 
-Resolve a merge conflict on references the same way: take either side and regenerate.
+Only branches changing the same scenario conflict (`merge.journey.test.ts`); resolve that the same way:
+take either side and regenerate.
 `goldens:regenerate` ignores `CLOCKGROVE_CONFORMANCE_WORLDS` (which points the suite at another worlds
 root) and always uses `worlds/`, unless given `--worlds=<dir>`, which only its journey test passes.
 

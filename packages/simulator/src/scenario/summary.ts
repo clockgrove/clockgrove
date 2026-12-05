@@ -17,7 +17,11 @@ export class DigestStream {
   private pending: unknown[] = [];
   private count = 0;
 
-  constructor(private readonly sha256: (bytes: Uint8Array) => Promise<string>) {}
+  constructor(
+    private readonly sha256: (bytes: Uint8Array) => Promise<string>,
+    /** When given, every record is also hashed into these blocks, in order. */
+    readonly blocks?: EventBlockTree,
+  ) {}
 
   push(record: unknown): void {
     this.pending.push(record);
@@ -44,6 +48,62 @@ export class DigestStream {
 
   private async fold(batch: readonly unknown[]): Promise<void> {
     this.digest = await this.sha256(canonicalBytes([this.digest, batch]));
+    for (const record of batch) await this.blocks?.add(record);
+  }
+}
+
+/** Hex characters kept per summarised event block hash (32 bits): they locate a difference only. */
+export const SUMMARY_BLOCK_HEX = 8;
+/** At most this many blocks per run; the block size doubles from one event until a run fits. */
+export const SUMMARY_BLOCK_LIMIT = 4096;
+
+/**
+ * Hashes of a summarised run's events in consecutive blocks, so a reference miss can name where they
+ * first differ without the events. A leaf is the first `SUMMARY_BLOCK_HEX` hex of
+ * `sha256(canonicalBytes(record))`; a block of `size` events is the tree over its leaves, each node
+ * the first `SUMMARY_BLOCK_HEX` hex of `sha256(left + right)` (hex text) and a node with no right half
+ * its left one. So two neighbouring blocks of `size` combine into the block of `2 * size`.
+ */
+export class EventBlockTree {
+  private size = 1;
+  private blocks: string[] = [];
+  private pending: string[] = [];
+
+  constructor(private readonly sha256: (bytes: Uint8Array) => Promise<string>) {}
+
+  async add(record: unknown): Promise<void> {
+    if (this.pending.length === 0 && this.blocks.length === SUMMARY_BLOCK_LIMIT) {
+      const merged: string[] = [];
+      for (let index = 0; index < this.blocks.length; index += 2)
+        merged.push(await this.node(this.blocks[index]!, this.blocks[index + 1]!));
+      this.blocks = merged;
+      this.size *= 2;
+    }
+    this.pending.push((await this.sha256(canonicalBytes(record))).slice(0, SUMMARY_BLOCK_HEX));
+    if (this.pending.length === this.size) {
+      this.blocks.push(await this.tree(this.pending));
+      this.pending = [];
+    }
+  }
+
+  /** `{ size, hashes }`: the concatenated block hashes, the last block possibly partial. */
+  async finish(): Promise<{ size: number; hashes: string }> {
+    const last = this.pending.length === 0 ? [] : [await this.tree(this.pending)];
+    return { size: this.size, hashes: [...this.blocks, ...last].join("") };
+  }
+
+  private async node(left: string, right: string): Promise<string> {
+    return (await this.sha256(new TextEncoder().encode(left + right))).slice(0, SUMMARY_BLOCK_HEX);
+  }
+
+  /** The block over `leaves`, the first leaves of a block of `size` (by default the current size). */
+  private async tree(leaves: readonly string[], size = this.size): Promise<string> {
+    if (size === 1) return leaves[0]!;
+    const half = size / 2;
+    const left = await this.tree(leaves.slice(0, half), half);
+    return leaves.length <= half
+      ? left
+      : this.node(left, await this.tree(leaves.slice(half), half));
   }
 }
 

@@ -33,6 +33,10 @@
   },
   "runs": [
     {
+      "eventBlocks": {
+        "hashes": "b51ce35fbb717aa268fbf19584e80075da589de5a33c0afae18b3af1f91b38de23e7843e1f7902892dc4193f46ea85e9953c4514f00f31a7bdae35ea3a3f646a7604bd4e378e553b11d2c1d9",
+        "size": 1
+      },
       "finalStateHash": "3c25cebce3b3066f38eca555fdb40b1c7dd82c5dad1379472b06de32fd5fdbaf",
       "name": "main",
       "parity": {
