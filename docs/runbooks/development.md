@@ -89,7 +89,7 @@ Focused suites rerun files the canonical commands already run:
 | Command | Writes |
 | --- | --- |
 | `pnpm run qualify:wave0` | Wave 0 evidence ([Local qualification](#local-qualification)). |
-| `pnpm run qualify:wave1:long-runs [<dir>] [--concurrency <n>]` | `wave1-long-runs.json`: 30-day and one-year runs on Node and workerd, which must give identical bundles within `WAVE1_LONG_RUN_BUDGETS` (`scripts/ci/qualify-wave1-long-runs.mjs`). |
+| `pnpm run qualify:wave1:long-runs [<dir>] [--concurrency <n>]` | `wave1-long-runs.json`: 30-day and one-year runs on Node and workerd. Bundles must be byte-identical; each run's wall time and peak memory must stay within `WAVE1_LONG_RUN_BUDGETS` (`scripts/ci/qualify-wave1-long-runs.mjs`). |
 | `pnpm run qualify:wave1 [--qualification <dir>] [--long-runs <dir>] [--out <dir>]` | `wave1-evidence-manifest.json` (plan §13). |
 | `pnpm run qualify:wave2 [--qualification <dir>] [--wave2 <dir>] [--out <dir>]` | `wave2-evidence-manifest.json` (plan §19). `test:db` and `test:long-run` write its inputs only when `CLOCKGROVE_WAVE2_EVIDENCE` names a directory. |
 | `pnpm run qualify:wave3:load-curves [<dir>]` | `wave3-load-curves.json`: the §19 load fixture alone, with a 10-minute wall-time bound ([runtime.md](runtime.md#runtime-budgets-and-load-curves)). |
@@ -168,7 +168,7 @@ Exceptions live in `scripts/supply-chain.mjs`, keyed by exact `name@version`:
 - `acceptedAdvisories`: a GHSA id, reason, evidence link and `until` date. Another version, advisory or a day past `until` fails again.
 - `verifiedLicenses`: for a package with no registry licence, naming the upstream licence file it was verified from.
 
-An `OR` licence passes when any alternative is allowed. Transient registry failures are retried 5 times, then reported as `registry unavailable`, not as a licence failure.
+An `OR` licence passes when any alternative is allowed. A transient registry failure is retried, up to 5 attempts in all, then reported as `registry unavailable`, not as a licence failure.
 
 Contract drift: `scripts/contracts.generated.json` holds one digest per contract file, so a contract change cannot land without its digest line. The contract version is one `sha256:` digest of the set, never hand-assigned. Drift is measured on parsed syntax; formatting, comments and import order do not count. `node scripts/contract-drift.mjs . --generate` rewrites the inventory and prints the version.
 
