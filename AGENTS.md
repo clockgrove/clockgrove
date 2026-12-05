@@ -47,11 +47,11 @@ Start from the Documentation map and read only the contract for the package or s
 ## Delivery record
 
 - GitHub Issues, sub-issues, pull requests, checks and merges are the delivery record. Agent-session memory is not.
-- Set the native issue type explicitly: `Feature` for product capabilities, Objectives included; `Task` for Work Items, maintenance, investigation and qualification; `Bug` for standalone defects. A corrective Work Item stays `Task`.
+- Set the native issue type explicitly: `Feature` for product capabilities, Objectives included; `Task` for Work Items, maintenance, investigation and qualification; `Bug` for standalone defects. A corrective Work Item stays `Task`; record its underlying defect as a separate `Bug` when needed.
 - An Objective is a role, not a type. The `pendulum:objective` label marks new product work from a wave plan, for Pendulum to compile into Work Items. Leftover wave gaps, regressions, maintenance, plan amendments, re-qualification and cleanup are plain `Bug`, `Task` or `Feature` issues, done directly.
 - Labels mark area, priority or Pendulum role, never classification. Do not add `bug`, `enhancement`, `feature` or `task` labels. Keep the `pendulum:objective` and `pendulum:work-item` role labels.
 - Issue forms set top-level `type`. CLI and API authors supply it, then verify the created issue's type and labels.
-- Every open issue has exactly one priority: `P0` for urgent security or data loss, duplicate effects or stranded work; `P1` for current critical-path work or incorrect behavior with a workaround; `P2` for minor, optional or deferred work. Work Items normally inherit their Objective's priority. Priority changes no queue order, dependency or held owner decision.
+- Every open issue has exactly one priority: `P0` for urgent security or data loss, duplicate effects or stranded work; `P1` for current critical-path work or incorrect behavior with a workaround; `P2` for minor, optional or deferred work. Work Items normally inherit their Objective's priority. Verify the priority after creation or Pendulum projection; keep an existing priority unless evidence supports a change. Priority changes no queue order, dependency or held owner decision.
 - Pendulum's one workflow is `.github/workflows/pendulum.yml`. Add no other tool-orchestration workflow, vendored tool code or tool secret.
 
 ## Validation and completion

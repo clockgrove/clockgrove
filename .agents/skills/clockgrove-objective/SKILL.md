@@ -33,7 +33,7 @@ pnpm run verify:docs             # ADR and wave-plan metadata; needs python3
 
 - Unit tests are scaffolding: write them while building, delete them before handoff. New unit-test files are allowed only under `unitTestAreas` in `scripts/test-budget.json`.
 - Lasting tests: one integration test per acceptance claim through the real path (native owner, PostgreSQL, HTTP), asserting exact values. Name them `*.postgres.test.ts`, `*.long-run.test.ts` or `*.journey.*.test.ts`. Goldens and the `tests/database/` attack suite also stay.
-- Every Vitest timeout is at least 30,000 ms. No test file runs longer than 60 s.
+- Every Vitest timeout is at least 30,000 ms. No test file except a `*.long-run.test.*` runs longer than 60 s (docs/runbooks/testing.md).
 - Budget: `node scripts/check-test-budget.mjs`, run by `pnpm check`. Net test lines (added minus deleted) may not exceed added production lines plus `testLineAllowance` (300). Aim for about half.
 - Without `origin/main`, run it with `CONTRACT_BASE_COMMIT=<40-hex base commit>`.
 - Only the owner adds a `testLineExceptions` entry. Never add one, raise the allowance or edit `scripts/test-budget.json`. Over budget means smaller tests.

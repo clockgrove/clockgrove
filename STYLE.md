@@ -97,7 +97,7 @@ Show platform concepts as world behavior, not technology symbols.
 
 ## 13. UI integration
 
-Product UI is a calm window into the illustrated world, not a themed game HUD.
+Clockgrove's website and documentation UI is a calm window into the illustrated world, not a themed game HUD.
 
 - Use neutral panels, restrained rounded containers, clear type, small illustrated accents, semantic icons and readable evidence states.
 - Avoid faux parchment, cartoon buttons, wood-textured chrome, RPG inventory framing, neon control panels and childish typefaces.
