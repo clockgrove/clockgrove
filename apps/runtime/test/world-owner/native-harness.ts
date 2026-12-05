@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,6 +14,9 @@ import type { HydratedWorldOwner, PostgreSqlClient } from "@clockgrove/persisten
 import { Agent, fetch, type Response, type WebSocket } from "undici";
 import { expect } from "vitest";
 import { REPO_ROOT } from "../../../../packages/simulator/cli/repo.js";
+// biome-ignore format: @ts-expect-error covers only the next line.
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { bundleWorker, runtimeBundleVariable } from "../../../../packages/testkit/src/runtime.mjs";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { applyMigrations, psql, withDisposableDatabase } from "../../../../scripts/database/lib.mjs";
@@ -34,8 +37,9 @@ import {
 import { recordWave5Observability } from "./wave5-observability.js";
 
 const require = createRequire(import.meta.url);
-const wranglerPackage = require.resolve("wrangler/package.json");
-const { Miniflare, convertV4MiniflareOptions } = createRequire(wranglerPackage)("miniflare");
+const { Miniflare, convertV4MiniflareOptions } = createRequire(
+  require.resolve("wrangler/package.json"),
+)("miniflare");
 const fixtureVariable = "CLOCKGROVE_WORLD_OWNER_FIXTURE";
 // One connection per request. workerd closes an idle keep-alive connection after 5 s; a request
 // that reuses it after the test's event loop was blocked longer (an in-process kernel step) races
@@ -51,6 +55,22 @@ interface NativeFixture extends DatabaseFixture {
   readonly port: number;
   readonly packName: string;
   readonly queues: boolean;
+}
+interface RuntimeBundle {
+  readonly output: string;
+  readonly entry: string;
+}
+
+declare module "vitest" {
+  export interface ProvidedContext {
+    /** The Worker the run's global setup bundles once (@clockgrove/testkit/runtime). */
+    runtimeWorker: {
+      readonly name: string;
+      readonly main: string;
+      readonly compatibilityDate: string;
+      readonly compatibilityFlags: readonly string[];
+    };
+  }
 }
 interface BridgedFixture extends DatabaseFixture {
   withLoopbackTransport<T>(
@@ -171,53 +191,24 @@ export async function runNativeWorldOwnerProcess(
 ): Promise<void> {
   await withSubprocessDeadline(async () => {
     const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-owner-"));
-    let bundling: ReturnType<typeof ownedSubprocess> | undefined;
+    let bundling: Promise<RuntimeBundle> | undefined;
     try {
-      const config = path.join(owner, "wrangler.json");
-      const output = path.join(owner, "bundle");
-      await writeFile(
-        config,
-        JSON.stringify({
-          name: "world-owner",
-          main: path.join(import.meta.dirname, "native.worker.ts"),
-          compatibility_date: "2026-10-01",
-          compatibility_flags: ["nodejs_compat"],
-        }),
-      );
-      // The Worker bundles while the database is copied or built (issue 580); the
-      // bundle is awaited before the child needs it and before the directory is removed.
-      bundling = ownedSubprocess(
-        process.execPath,
-        [
-          path.join(path.dirname(wranglerPackage), "bin/wrangler.js"),
-          "deploy",
-          "--dry-run",
-          "--config",
-          config,
-          "--outdir",
-          output,
-        ],
-        {
-          env: {
-            PATH: process.env.PATH,
-            HOME: owner,
-            XDG_CONFIG_HOME: owner,
-            WRANGLER_SEND_METRICS: "false",
-            CI: "true",
-          },
-        },
-      );
-      const bundle = bundling;
-      const bundledEntry = async () => {
-        const bundled = await bundle;
-        expect(bundled.error, bundled.stderr).toBeUndefined();
-        expect(bundled.status, bundled.stderr).toBe(0);
-        const entries = (await readdir(output)).filter((name) => name.endsWith(".js"));
-        expect(entries.length).toBe(1);
-        const entry = entries[0];
-        if (entry === undefined) throw new Error("native bundle entry missing");
-        return entry;
-      };
+      const shared = process.env[runtimeBundleVariable];
+      // The run's global setup bundled the Worker once (issue 723); a run without it (the long
+      // runs) bundles here, while the database is copied or built (issue 580). The bundle is
+      // awaited before the child needs it and before the directory is removed.
+      const bundle: Promise<RuntimeBundle> =
+        shared === undefined
+          ? bundleWorker({
+              name: "world-owner",
+              main: path.join(import.meta.dirname, "native.worker.ts"),
+              compatibilityDate: "2026-10-01",
+              compatibilityFlags: ["nodejs_compat"],
+              outdir: owner,
+            })
+          : Promise.resolve(JSON.parse(shared) as RuntimeBundle);
+      bundle.catch(() => {});
+      bundling = bundle;
       // The migrated, provisioned world is a template the run builds once per pack and copies.
       const build = async (fixture: BridgedFixture) => {
         await applyMigrations(fixture.tools, fixture.environment);
@@ -280,7 +271,7 @@ export async function runNativeWorldOwnerProcess(
             fixture,
             "postgres",
           )(`CREATE DATABASE ${fixture.database}_pristine TEMPLATE ${fixture.database}`);
-          const entry = await bundledEntry();
+          const { output, entry } = await bundle;
           // The child must not write the parent's Qualification evidence.
           const { CLOCKGROVE_WAVE2_EVIDENCE: _evidence, ...inherited } = process.env;
           await fixture.withLoopbackTransport(async (port) => {
@@ -342,7 +333,7 @@ export async function runNativeWorldOwnerProcess(
         },
       );
     } finally {
-      await bundling;
+      await bundling?.catch(() => {});
       await rm(owner, { recursive: true, force: true });
       await expect(access(owner)).rejects.toMatchObject({ code: "ENOENT" });
     }
