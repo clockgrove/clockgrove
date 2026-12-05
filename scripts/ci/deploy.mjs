@@ -115,6 +115,65 @@ export function trustedIssuerKeys(trustedIssuers, keys) {
   return keys;
 }
 
+/**
+ * The optional `ARTIFACT_KEYRING` secret a deployment publishes, checked by the runtime's own rules
+ * (`WebCryptoKeyring.fromJson`) so a keyring the Worker would refuse stops the deploy instead.
+ * Messages name the broken rule, never a key or key ID.
+ * @param {string | undefined} value
+ * @returns {string | undefined} the secret to publish, or none when it is absent or blank
+ */
+export function artifactKeyring(value) {
+  if (value === undefined || value.trim() === "") return undefined;
+  let parsed;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new assert.AssertionError({ message: "ARTIFACT_KEYRING is not JSON" });
+  }
+  const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+  assert(
+    isRecord(parsed) && Object.keys(parsed).sort().join() === "current,keys,version",
+    "ARTIFACT_KEYRING must have exactly version, current and keys",
+  );
+  assert(parsed.version === 1, "ARTIFACT_KEYRING version must be 1");
+  assert(isRecord(parsed.keys), "ARTIFACT_KEYRING keys must be an object");
+  for (const [id, key] of Object.entries(parsed.keys)) {
+    assert(
+      /^[a-z0-9-]{1,64}$/u.test(id),
+      "ARTIFACT_KEYRING has a key ID that does not match ^[a-z0-9-]{1,64}$",
+    );
+    assert(
+      typeof key === "string" && /^[A-Za-z0-9_-]{43}$/u.test(key),
+      "ARTIFACT_KEYRING has a key that is not 32 bytes of unpadded base64url",
+    );
+  }
+  assert(
+    typeof parsed.current === "string" && Object.hasOwn(parsed.keys, parsed.current),
+    "ARTIFACT_KEYRING current does not name a key in keys",
+  );
+  return value;
+}
+
+/**
+ * The Worker secrets one `wrangler secret bulk` call publishes, read by Wrangler from stdin so no
+ * value reaches an argument or a log.
+ * @param {string} signingSecret
+ * @param {{ MANAGEMENT_DATABASE_URL: string, WORLD_AUTHORIZATION_DATABASE_URL: string }} connections
+ * @param {string | undefined} issuerKeys from `trustedIssuerKeys`
+ * @param {string | undefined} keyring from `artifactKeyring`
+ */
+export function workerSecrets(signingSecret, connections, issuerKeys, keyring) {
+  return {
+    RUNTIME_SIGNING_SECRET: signingSecret,
+    MANAGEMENT_DATABASE_URL: connections.MANAGEMENT_DATABASE_URL,
+    WORLD_AUTHORIZATION_DATABASE_URL: connections.WORLD_AUTHORIZATION_DATABASE_URL,
+    // Only a world trusting a game backend's shared key has one.
+    ...(issuerKeys === undefined ? {} : { TRUSTED_ISSUER_KEYS: issuerKeys }),
+    // Without it, private conversations answer 503 conversation_unavailable.
+    ...(keyring === undefined ? {} : { ARTIFACT_KEYRING: keyring }),
+  };
+}
+
 export function providerMessage(detail) {
   const text = String(detail ?? "");
   const json = [...text.matchAll(/"message"\s*:\s*"((?:[^"\\]|\\.)*)"/gu)].map((match) => match[1]);
@@ -516,6 +575,7 @@ async function runDeployment() {
         env.RUNTIME_SIGNING_SECRET.trim() === env.RUNTIME_SIGNING_SECRET,
       "invalid RUNTIME_SIGNING_SECRET",
     );
+    const keyring = artifactKeyring(env.ARTIFACT_KEYRING);
     const wrangler = JSON.parse(
       await readFile(path.join(root, `infra/wrangler/${target}.json`), "utf8"),
     );
@@ -702,13 +762,9 @@ async function runDeployment() {
         wranglerBin,
         ["secret", "bulk", "--config", wranglerFile],
         {
-          input: JSON.stringify({
-            RUNTIME_SIGNING_SECRET: env.RUNTIME_SIGNING_SECRET,
-            MANAGEMENT_DATABASE_URL: connections.MANAGEMENT_DATABASE_URL,
-            WORLD_AUTHORIZATION_DATABASE_URL: connections.WORLD_AUTHORIZATION_DATABASE_URL,
-            // Only a world trusting a game backend's shared key has one.
-            ...(issuerKeys === undefined ? {} : { TRUSTED_ISSUER_KEYS: issuerKeys }),
-          }),
+          input: JSON.stringify(
+            workerSecrets(env.RUNTIME_SIGNING_SECRET, connections, issuerKeys, keyring),
+          ),
         },
       );
       await phase("Wrangler Worker publication", wranglerBin, [
