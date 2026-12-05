@@ -3,14 +3,14 @@
 ## First-party server readiness
 
 The endpoint is `/mcp` on `RUNTIME_ORIGIN`; without that origin it answers 503 `mcp_unavailable`.
-It is stateless over the runtime application APIs and takes a bearer token from a trusted issuer
+It is stateless and takes a bearer token from a trusted issuer
 ([runtime runbook](../runbooks/runtime.md#first-party-world-mcp-connection)). The engine issues no
 MCP credential, runs no OAuth authorization server and shows no consent screen.
 
 `apps/runtime/src/world-mcp-endpoint.ts` composes credential verification, durable principal
 admission and `RuntimeWorker` dispatch. `world-mcp-server.ts` builds a fresh server per request with
-`createMcpHandler` from `agents/mcp/server`. Nothing is retained between requests: no session,
-credential cache, subscription or actor memory.
+`createMcpHandler` from `agents/mcp/server`. No session, credential cache, subscription or actor memory
+survives a request.
 
 | Protocol | Behavior |
 | --- | --- |
@@ -110,6 +110,11 @@ An operator installs a remote MCP server, reviews its tools and binds them to ac
 path is in [local runtime composition](#local-runtime-composition) and the
 [operator procedure](../runbooks/runtime.md#local-operator-lifecycle). Hosted composition is off:
 `apps/runtime/src/mcp-composition.ts` throws until issue 3's hosted egress check passes.
+
+To enable it, turn on the Workers
+[`global_fetch_strictly_public`](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public)
+flag. The hosted check covers private and metadata destinations, redirects and DNS rebinding. If a
+rebinding hole remains, use an egress adapter that pins addresses.
 
 ## Transport and untrusted discovery
 

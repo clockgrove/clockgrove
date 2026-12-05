@@ -57,8 +57,8 @@ of `outputTokens`. Never add a part to its total. A `null` quantity is unknown: 
 | Platform | Builder | Mapping |
 | --- | --- | --- |
 | Stripe | `toStripeMeterEvents(event, { customer, meters })` (async) | One meter event per metered known quantity; `identifier` = SHA-256 hex of `<eventId>:<quantity>`; `timestamp` in Unix seconds (Stripe accepts 35 days back); `payload` = `{ stripe_customer_id, value }`. |
-| OpenMeter | `toCloudEvent(event)` | CloudEvents 1.0: `id` = `eventId`, `source` = `clockgrove/<worldId>/<timelineId>`, `type` = `clockgrove.usage.<category>`, `subject` = `principalId`, `data` = known quantities and attribution. |
-| Lago | `toLagoEvent(event, { externalSubscriptionId, codes })` | `transaction_id` = `eventId`, `code` = the category's metric (null without one), `properties` = known quantities. |
+| OpenMeter | `toCloudEvent(event)` | CloudEvents 1.0: `id` = `eventId`, `source` = `clockgrove/<worldId>/<timelineId>`, `type` = `clockgrove.usage.<category>`, `subject` = `principalId`, `time` = `occurredAt`, `data` = known quantities and attribution. OpenMeter dedupes on `source` + `id`. |
+| Lago | `toLagoEvent(event, { externalSubscriptionId, codes })` | Returns null (no event) when `codes` has no entry for the category. `transaction_id` = `eventId`, `external_subscription_id` from the option, `code` = the category's metric, `timestamp` = `occurredAt` in Unix seconds, `properties` = known quantities. |
 
 A meter that prices cached or reasoning tokens separately must meter the disjoint parts.
 
@@ -220,8 +220,8 @@ Each admission the budgets pass is posted, signed per Standard Webhooks:
   "mode": "restricted", "reason": "subscription_lapsed" }
 ```
 
-It echoes `{ "mode", "reason" }`. The reason is 1 to 64 of `a-z0-9_` or `null`; every observer sees
-it. A mode holds only in its space. It needs `runtime:world-operate` plus the query's grant and
+It echoes `{ "mode", "reason" }`. The reason is 1 to 64 of `a-z0-9_`, or `null`; `active` must have
+`null`. Every observer sees it. A mode holds only in its space. It needs `runtime:world-operate` plus the query's grant and
 ceiling, and is audited as `world-mode`.
 
 - Refused calls show as any [admission](#admission-before-spend) refusal.

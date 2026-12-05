@@ -59,14 +59,15 @@ builds its one-call grant.
 ### Runtime grants outside the registry
 
 No actor capability carries these, and `runtime:world-operate` implies none of them. A world's owner
-holds each by default and may delegate it.
+holds `runtime:mcp-install`, `runtime:usage-webhook` and `runtime:world-purchase` by default and may
+delegate them.
 
 | Grant | Allows |
 | --- | --- |
 | `runtime:mcp-install` | Install, review, bind and revoke remote MCP servers ([MCP](mcp.md#canonical-installation-governance)). |
 | `runtime:usage-webhook` | Register a usage webhook or a usage admission hook ([usage](usage.md)). |
 | `runtime:world-purchase` | Report purchase grants and refunds, and define [offers](usage.md#offers) ([purchase grants](usage.md#purchase-grants)). No other grant implies it, and an actor or system identity never holds it by ownership. |
-| `runtime:world-ingest` | Post a source to a world ([context ingestion](context-ingestion.md)). |
+| `runtime:world-ingest` | Post a source to a world ([context ingestion](context-ingestion.md)). Must be granted explicitly; owners do not hold it by default. |
 
 `runtime:world-operate` sets a space's usage budgets and world mode. The secret-provider database
 role confers no installation or capability authority.
