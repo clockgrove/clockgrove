@@ -30,8 +30,6 @@ WAVE_OPTIONAL_FIELDS = frozenset(
         "Assumption",
         "Assumptions",
         "Decision source",
-        "Parent plan",
-        "Product source",
         "Development tooling",
         "Pendulum execution",
         "Filename note",
