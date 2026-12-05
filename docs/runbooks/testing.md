@@ -60,13 +60,9 @@ Run a runtime Postgres file through the root runtime config: `pnpm run test:runt
 
 ## The native runtime
 
-The runtime config's global setup bundles the native world owner's Worker once per run (`@clockgrove/testkit/runtime`). Every file and its nested child run use that bundle. A config without that setup, such as the nightly long runs, bundles the Worker per file.
+The runtime config bundles the native Worker once per run (`@clockgrove/testkit/runtime`). Each test process keeps one Miniflare across files (the `native` project, `isolate: false`), and each test gets its own world on it: a database copy, its own Durable Object and Workflow storage, and a clock at zero. The parent test runs the file's child tests in its own process. `native-harness.ts` names the exceptions with reasons: `OWN_RUNTIME` (tests that restart the runtime get their own), `ONE_JOURNEY` (tests that share one world) and `CHILD_RUN` (files still run in a second Vitest run).
 
-Each test process keeps one Miniflare runtime across its files (`withRuntimeWorld` in `@clockgrove/testkit/runtime`). Each test gets its own world on it: a copy of the database its parent provisioned, its own storage directory for Durable Objects and Workflows, and a clock that starts at zero; a test's later `withNativeWorldOwner` calls continue its world. The parent test runs the file's child tests in its own process, with the environment restored after each. The native files run in the runtime config's `native` project with `isolate: false`, except files that declare `needsOwnDatabaseServer`, which stay in the isolated `parallel` project.
-
-`native-harness.ts` names the exceptions, each with its reason. `OWN_RUNTIME` lists the files whose tests restart the runtime (`replace`): each of their worlds gets a runtime of its own, and `replace` on the shared runtime fails until the file is listed. `ONE_JOURNEY` lists files whose tests are steps of one journey and share one world. `CHILD_RUN` lists files that still need a second Vitest run, as do configs without the shared bundle, such as the nightly long runs.
-
-The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@cloudflare/vitest-plugin`). A run of that integration on issue 723 (version 1.10.3, Vitest 5.1.2) hosted the bundled `WorldDO` and started a `WorldReadinessWorkflow` instance. It also refused `child_process.spawnSync` with `ERR_METHOD_NOT_IMPLEMENTED`. The integration runs each test file inside workerd, and the native files and the shared database fixture run Node-side: they start `psql` and copy templates on the run's PostgreSQL server.
+The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@cloudflare/vitest-plugin`). On issue 723 that integration (1.10.3, Vitest 5.1.2) hosted the bundled `WorldDO` and a `WorldReadinessWorkflow`, but refused `child_process.spawnSync` with `ERR_METHOD_NOT_IMPLEMENTED`: it runs test files inside workerd, while the native files and the shared database fixture need Node (`psql`, template copies).
 
 ## Reused results
 
