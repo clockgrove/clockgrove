@@ -273,18 +273,45 @@ export function assertNoSecretValues(source, location = "configuration") {
   }
 }
 
-export function checkGitTreeSecrets(root, tree) {
-  const names = execFileSync("git", ["ls-tree", "-r", "--name-only", "-z", tree], { cwd: root })
+// One `git cat-file --batch` reads every blob, in the order listed; a process per file took most
+// of `pnpm check`'s time (issue 725). Each listing line is "<metadata> TAB <path>", NUL-terminated.
+function readBlobs(root, listing, oidOf) {
+  const entries = listing
     .toString()
     .split("\0")
-    .filter(Boolean);
-  for (const name of names) {
-    const bytes = execFileSync("git", ["show", `${tree}:${name}`], {
-      cwd: root,
-      maxBuffer: 128 * 1024 * 1024,
-    });
+    .filter(Boolean)
+    .map((line) => {
+      const tab = line.indexOf("\t");
+      return { oid: oidOf(line.slice(0, tab).split(" ")), name: line.slice(tab + 1) };
+    })
+    .filter(({ oid }) => oid);
+  if (!entries.length) return [];
+  const output = execFileSync("git", ["cat-file", "--batch"], {
+    cwd: root,
+    input: `${entries.map(({ oid }) => oid).join("\n")}\n`,
+    maxBuffer: 1024 * 1024 * 1024,
+  });
+  let offset = 0;
+  return entries.map(({ oid, name }) => {
+    const header = output.indexOf(10, offset);
+    const [found, type, size] = output.subarray(offset, header).toString().split(" ");
+    if (found !== oid || type !== "blob") throw new Error(`${name}: unreadable git blob`);
+    const start = header + 1;
+    offset = start + Number(size) + 1;
+    return { name, bytes: output.subarray(start, start + Number(size)) };
+  });
+}
+
+export function checkGitTreeSecrets(root, tree) {
+  const listing = execFileSync("git", ["ls-tree", "-r", "-z", tree], {
+    cwd: root,
+    maxBuffer: 128 * 1024 * 1024,
+  });
+  // "<mode> blob <oid>"; submodule commits hold no content.
+  for (const { name, bytes } of readBlobs(root, listing, ([, type, oid]) =>
+    type === "blob" ? oid : undefined,
+  ))
     assertNoSecretValues(bytes.toString("utf8"), `${name} (committed tree)`);
-  }
 }
 
 export async function checkRepositorySecrets(root) {
@@ -302,10 +329,10 @@ export async function checkRepositorySecrets(root) {
     }
   })();
   if (head) checkGitTreeSecrets(root, head);
-  const tracked = execFileSync("git", ["ls-files", "--cached", "-z"], { cwd: root })
-    .toString()
-    .split("\0")
-    .filter(Boolean);
+  const index = execFileSync("git", ["ls-files", "--stage", "-z"], {
+    cwd: root,
+    maxBuffer: 128 * 1024 * 1024,
+  });
   const working = execFileSync(
     "git",
     ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
@@ -316,13 +343,11 @@ export async function checkRepositorySecrets(root) {
     .toString()
     .split("\0")
     .filter(Boolean);
-  for (const name of new Set(tracked)) {
-    const bytes = execFileSync("git", ["show", `:${name}`], {
-      cwd: root,
-      maxBuffer: 128 * 1024 * 1024,
-    });
+  // "<mode> <oid> <stage>"; a gitlink (mode 160000) holds no content.
+  for (const { name, bytes } of readBlobs(root, index, ([mode, oid]) =>
+    mode === "160000" ? undefined : oid,
+  ))
     assertNoSecretValues(bytes.toString("utf8"), `${name} (index)`);
-  }
   for (const name of new Set(working)) {
     try {
       // Only regular files hold content. A sandbox can stand /dev/null in for a protected path it
