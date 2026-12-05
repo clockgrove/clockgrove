@@ -73,7 +73,7 @@ The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@c
 - The edge goes on the reader's `check`, not its `transit`, to avoid cycles. For example `domain`, `kernel` and `world-pack-sdk` declare `application` on their `check`.
 - Every path outside `packages/*` and `apps/*` is in `globalDependencies`, so a change there re-runs every task. Only documentation (`docs/**`, root `*.md`) that no code names stays out, so a docs-only change reuses every result.
 - Never cached: `@clockgrove/testkit#test` (its secret scan reads the whole checkout), `test:db`, `test:runtime`, `test:long-run`, `test:replay`, and any failed task.
-- In CI, a pull request restores the cache main's last Quality run saved and only reads it (`TURBO_CACHE=local:r`). Only a main push saves it, after running every task.
+- In CI, a pull request restores the cache main's last Quality run saved and only reads it (`TURBO_CACHE=local:r`). Only a main push saves it, after running its `check` and `test` tasks.
 
 `scripts/check-task-inputs.mjs`, run by `pnpm check`, holds the rule. It refuses:
 
