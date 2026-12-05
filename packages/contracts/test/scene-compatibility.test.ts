@@ -86,6 +86,10 @@ it("rejects incompatible serialized protocol, projection and client versions wit
   expect(() => decodeSceneCompatibility({ projectionVersion: 2 })).toThrow(
     "compatibility.clientVersion: missing field",
   );
+  // Version 1 left the protocol (#727): it is refused like any other version but the current one.
+  expect(() => decodeSceneCompatibility({ projectionVersion: 1, clientVersion: 1 })).toThrow(
+    "unsupported_projection_version; actual=1; expected=2",
+  );
 });
 
 it("refuses a patch declaring a newer projection version with its stable code, whatever else changed", async () => {

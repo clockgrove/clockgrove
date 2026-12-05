@@ -115,7 +115,7 @@ it("waits out an older server with delay-capped reconnects and fails a newer one
   await client.connect();
   for (const [index, delay] of [1000, 2000, 4000, 8000, 16000, 16000, 16000, 16000].entries()) {
     sockets[index]?.socket.onopen?.();
-    sockets[index]?.deliver(versioned(0));
+    sockets[index]?.deliver(versioned(index % 2 === 0 ? 1 : 0));
     await vi.advanceTimersByTimeAsync(delay - 1);
     expect(sockets.length).toBe(index + 1);
     await vi.advanceTimersByTimeAsync(1);
