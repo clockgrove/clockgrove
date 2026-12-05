@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 
@@ -38,7 +38,33 @@ export interface ReferenceRun {
   readonly parts: Readonly<Record<string, string>>;
   /** Absent only when the run records no events, random state, schedule or commands. */
   readonly parity?: ReferenceParity;
+  /** Hashes of the run's recorded events in blocks; absent when the run records no event list. */
+  readonly eventBlocks?: EventBlocks;
 }
+
+/**
+ * The run's recorded events cut into consecutive blocks of `size` events (the last may be shorter),
+ * each hashed: `hashes` concatenates the first `EVENT_BLOCK_HEX` hex characters of each block's
+ * SHA-256. Up to `EVENT_BLOCK_LIMIT` events a block is one event, so a mismatch names the first
+ * differing event without the expected output; a longer run names the first differing block.
+ */
+export interface EventBlocks {
+  readonly size: number;
+  readonly hashes: string;
+  /**
+   * Set for a summarised run, whose output records no events: its blocks are the run's own
+   * `summary.eventBlocks` (`EventBlockTree`), and neighbouring blocks combine into the next size.
+   */
+  readonly summarised?: true;
+}
+
+/** Hex characters kept per block hash (32 bits): they locate a difference, `sha256` proves equality. */
+export const EVENT_BLOCK_HEX = 8;
+/**
+ * Decision: at most 4096 blocks (32 KiB of hashes) per run; the block size doubles from one event
+ * until a run fits. Every committed run has under 4096 events, so every block is one event.
+ */
+export const EVENT_BLOCK_LIMIT = 4096;
 
 /** What the runtime's Journal parity compares a Journal run of a committed scenario with. */
 export interface ReferenceParity {
@@ -170,6 +196,199 @@ function plain(node: Node): unknown {
   return node[1];
 }
 
+/** The block size of a run with `count` events. */
+export function eventBlockSize(count: number): number {
+  let size = 1;
+  while (Math.ceil(count / size) > EVENT_BLOCK_LIMIT) size *= 2;
+  return size;
+}
+
+/** The block hashes of a run's canonical event nodes at `size`. */
+function blockHashes(events: readonly Node[], size: number): string {
+  let hashes = "";
+  for (let start = 0; start < events.length; start += size) {
+    const hash = createHash("sha256");
+    for (const event of events.slice(start, start + size)) {
+      const text = JSON.stringify(event);
+      hash.update(`${text.length}:`);
+      hash.update(text);
+    }
+    hashes += hash.digest("hex").slice(0, EVENT_BLOCK_HEX);
+  }
+  return hashes;
+}
+
+/** A run's recorded event list as canonical nodes, or undefined when it records none (summarised). */
+function eventNodes(run: Map<string, Node>): Node[] | undefined {
+  const events = run.get("events");
+  return events?.[0] === "array" && Array.isArray(events[1]) ? (events[1] as Node[]) : undefined;
+}
+
+/** `#<index> <type> at <simulationTime>` of a canonical event node. */
+function eventLabel(event: Node | undefined, index: number): string {
+  if (event === undefined) return `no event #${index}`;
+  const fields = new Map(event[0] === "record" ? recordEntries(event, "an event") : []);
+  const value = (key: string) => {
+    const node = fields.get(key);
+    return node === undefined ? "?" : String(plain(node));
+  };
+  return `#${index} ${value("type")} at ${value("simulationTime")}`;
+}
+
+/** The canonical event nodes of each run of canonical output bytes, by run name. */
+function runEvents(bytes: Uint8Array): Map<string, Node[] | undefined> {
+  const document: unknown = JSON.parse(new TextDecoder().decode(bytes));
+  const top = new Map(recordEntries((document as Node)[1], "the output"));
+  const runs = top.get("runs");
+  if (runs === undefined || runs[0] !== "array" || !Array.isArray(runs[1]))
+    throw new Error("the output has no runs");
+  const found = new Map<string, Node[] | undefined>();
+  for (const runNode of runs[1] as Node[]) {
+    const entries = new Map(recordEntries(runNode, "a run"));
+    found.set(String(plain(entries.get("name") ?? ["null"])), eventNodes(entries));
+  }
+  return found;
+}
+
+/** Where a run's events first differ from its reference: a block range, or one event when exact. */
+export interface FirstDifferingEvent {
+  readonly run: string;
+  /** The first event index that may differ: the first that does when `from === to`. */
+  readonly from: number;
+  /** The last event index of the first differing block. */
+  readonly to: number;
+  /** The expected event at `from`, known when the expected output is on this machine. */
+  readonly expected?: string;
+  /** The actual event at `from`. */
+  readonly actual: string;
+  /** Set when neither output records the events (a summarised run): only the index is known. */
+  readonly summarised?: true;
+}
+
+/** The text of a first differing event, as failures print it. */
+export function describeFirstEvent(first: FirstDifferingEvent): string {
+  if (first.summarised) {
+    const at = first.from === first.to ? `${first.from}` : `${first.from}..${first.to}`;
+    return `runs[${first.run}].events[${at}] (a summarised run records only block hashes of its events)`;
+  }
+  if (first.from !== first.to)
+    return `in runs[${first.run}].events[${first.from}..${first.to}] (the expected events are not on this machine; the actual block starts with ${first.actual})`;
+  const expected = first.expected === undefined ? "" : `expected ${first.expected}, `;
+  return `runs[${first.run}].events[${first.from}]: ${expected}actual ${first.actual}`;
+}
+
+/**
+ * The first differing event of each run whose events differ from the reference's blocks, from the
+ * actual output alone: the first block whose hash differs, recomputed at the reference's block size.
+ */
+function firstEventsFromBlocks(
+  expected: ScenarioReference,
+  actualReference: ScenarioReference,
+  actualEvents: Map<string, Node[] | undefined>,
+): FirstDifferingEvent[] {
+  const found: FirstDifferingEvent[] = [];
+  for (const run of expected.runs) {
+    if (run.eventBlocks?.summarised) {
+      const other = actualReference.runs.find(
+        (candidate) => candidate.name === run.name,
+      )?.eventBlocks;
+      const first = other?.summarised ? firstSummarisedBlock(run.eventBlocks, other) : undefined;
+      if (first !== undefined) found.push({ run: run.name, ...first });
+      continue;
+    }
+    const events = actualEvents.get(run.name);
+    if (run.eventBlocks === undefined || events === undefined) continue;
+    const { size, hashes } = run.eventBlocks;
+    const actual = blockHashes(events, size);
+    if (actual === hashes) continue;
+    let block = 0;
+    while (
+      hashes.slice(block * EVENT_BLOCK_HEX, (block + 1) * EVENT_BLOCK_HEX) ===
+      actual.slice(block * EVENT_BLOCK_HEX, (block + 1) * EVENT_BLOCK_HEX)
+    )
+      block += 1;
+    const from = block * size;
+    found.push({
+      run: run.name,
+      from,
+      to: from + size - 1,
+      actual: eventLabel(events[from], from),
+    });
+  }
+  return found;
+}
+
+/** `left + right` combined as `EventBlockTree` combines two blocks. */
+const blockNode = (left: string, right: string) =>
+  createHash("sha256")
+    .update(left + right)
+    .digest("hex")
+    .slice(0, EVENT_BLOCK_HEX);
+
+/** Summarised block hashes of `size` combined up to `target`, a power-of-two multiple of it. */
+function combineBlocks(hashes: string, size: number, target: number): string[] {
+  let blocks: string[] = hashes.match(new RegExp(`.{${EVENT_BLOCK_HEX}}`, "gu")) ?? [];
+  for (let at = size; at < target; at *= 2) {
+    const next: string[] = [];
+    for (let index = 0; index < blocks.length; index += 2)
+      next.push(
+        index + 1 < blocks.length ? blockNode(blocks[index]!, blocks[index + 1]!) : blocks[index]!,
+      );
+    blocks = next;
+  }
+  return blocks;
+}
+
+/** The first differing block of two summarised runs, at the larger of their block sizes. */
+function firstSummarisedBlock(
+  expected: EventBlocks,
+  actual: EventBlocks,
+): Omit<FirstDifferingEvent, "run"> | undefined {
+  const size = Math.max(expected.size, actual.size);
+  const left = combineBlocks(expected.hashes, expected.size, size);
+  const right = combineBlocks(actual.hashes, actual.size, size);
+  const blocks = Math.max(left.length, right.length);
+  let block = 0;
+  while (block < blocks && left[block] === right[block]) block += 1;
+  if (block === blocks) return undefined;
+  const from = block * size;
+  return { from, to: from + size - 1, actual: `#${from}`, summarised: true };
+}
+
+/**
+ * Narrows block-level first differing events to the exact event, given both full outputs: the first
+ * index in the block where the canonical events differ.
+ */
+export function exactFirstEvents(
+  blocks: readonly FirstDifferingEvent[],
+  expectedOutput: Uint8Array,
+  actualOutput: Uint8Array,
+): FirstDifferingEvent[] {
+  const expectedEvents = runEvents(expectedOutput);
+  const actualEvents = runEvents(actualOutput);
+  return blocks.map((first) => {
+    const left = expectedEvents.get(first.run);
+    const right = actualEvents.get(first.run);
+    if (left === undefined || right === undefined) return first;
+    let index = first.from;
+    while (
+      index <= first.to &&
+      (left[index] !== undefined || right[index] !== undefined) &&
+      JSON.stringify(left[index]) === JSON.stringify(right[index])
+    )
+      index += 1;
+    // Equal events in the block: only the reference's hashes differ; keep the block.
+    if (index > first.to) return first;
+    return {
+      run: first.run,
+      from: index,
+      to: index,
+      expected: eventLabel(left[index], index),
+      actual: eventLabel(right[index], index),
+    };
+  });
+}
+
 /** The reference of a scenario's canonical output bytes; throws when they are not a scenario bundle. */
 export function scenarioReference(bytes: Uint8Array): ScenarioReference {
   const document: unknown = JSON.parse(new TextDecoder().decode(bytes));
@@ -189,11 +408,26 @@ export function scenarioReference(bytes: Uint8Array): ScenarioReference {
     const parts: Record<string, string> = {};
     for (const [key, node] of entries) if (key !== "name") parts[key] = hex(JSON.stringify(node));
     const parity = runParity(decodedRuns[index]!);
+    const events = eventNodes(entries);
+    const size = events === undefined ? 0 : eventBlockSize(events.length);
+    const summarised = (decodedRuns[index]!.summary as Rec | undefined)?.eventBlocks as
+      | Rec
+      | undefined;
     return {
       name: String(plain(entries.get("name") ?? ["null"])),
       finalStateHash: String(plain(entries.get("finalStateHash") ?? ["null"])),
       parts,
       ...(parity === undefined ? {} : { parity }),
+      ...(events === undefined ? {} : { eventBlocks: { size, hashes: blockHashes(events, size) } }),
+      ...(events === undefined && summarised !== undefined
+        ? {
+            eventBlocks: {
+              size: Number(summarised.size),
+              hashes: String(summarised.hashes),
+              summarised: true as const,
+            },
+          }
+        : {}),
     };
   });
   return {
@@ -231,6 +465,15 @@ const isHashes = (value: unknown) =>
   value !== null &&
   !Array.isArray(value) &&
   Object.values(value).every(isHash);
+
+const isEventBlocks = (value: any) =>
+  typeof value === "object" &&
+  value !== null &&
+  Number.isSafeInteger(value.size) &&
+  value.size >= 1 &&
+  typeof value.hashes === "string" &&
+  (value.summarised === undefined || value.summarised === true) &&
+  new RegExp(`^(?:[0-9a-f]{${EVENT_BLOCK_HEX}})*$`, "u").test(value.hashes);
 
 const isParity = (value: any) =>
   typeof value === "object" &&
@@ -272,7 +515,8 @@ export function parseReference(bytes: Uint8Array): ScenarioReference | null {
         run !== null &&
         typeof run.name === "string" &&
         isHashes(run.parts) &&
-        (run.parity === undefined || isParity(run.parity)),
+        (run.parity === undefined || isParity(run.parity)) &&
+        (run.eventBlocks === undefined || isEventBlocks(run.eventBlocks)),
     )
   )
     return null;
@@ -289,6 +533,8 @@ export type ReferenceComparison =
       readonly fields: readonly string[];
       /** Each differing part: a field name, or `runs[<run>].<part>` for a part of a named run. */
       readonly parts: readonly string[];
+      /** Where each run's events first differ, at block level (see `exactFirstEvents`). */
+      readonly events: readonly FirstDifferingEvent[];
     };
 
 function differingKeys(
@@ -322,6 +568,7 @@ export function compareWithReference(
       actual,
       fields: ["<reference is not a reference file>"],
       parts: ["<reference is not a reference file>"],
+      events: [],
     };
   const parts = differingKeys(expected.fields, actual.fields);
   const fields = [...parts];
@@ -345,7 +592,8 @@ export function compareWithReference(
     parts.push(
       expected.sha256 === actual.sha256 ? "<reference file contents>" : "<canonical encoding>",
     );
-  return { match: false, actual, fields: fields.sort(), parts };
+  const events = firstEventsFromBlocks(expected, actual, runEvents(output));
+  return { match: false, actual, fields: fields.sort(), parts, events };
 }
 
 /** The git-ignored root of the review copies of this checkout's packs: `.scenario-outputs/`. */
@@ -421,7 +669,10 @@ export async function keptOutputPath(
   );
 }
 
-/** The failure text of a mismatch: the differing parts and where both full outputs are. */
+/**
+ * The failure text of a mismatch: the differing parts, the first differing event of each run (exact
+ * when the expected output is kept on this machine, else its block) and where both full outputs are.
+ */
 export async function describeMismatch(
   packDirectory: string,
   scenario: string,
@@ -434,7 +685,19 @@ export async function describeMismatch(
   const expected =
     expectedPath ??
     "not on this machine (run `pnpm run goldens:regenerate` on the commit that wrote the reference, before the change, to keep it there)";
-  return `differing parts: ${comparison.parts.join(", ")}; full outputs in ${outputsDirectory(packDirectory, scenario)}: expected ${expected}, actual ${actualPath}`;
+  const firstEvents =
+    expectedPath === null || comparison.events.length === 0
+      ? comparison.events
+      : exactFirstEvents(
+          comparison.events,
+          new Uint8Array(await readFile(expectedPath)),
+          new Uint8Array(await readFile(actualPath)),
+        );
+  const events =
+    firstEvents.length === 0
+      ? ""
+      : `; first differing event: ${firstEvents.map(describeFirstEvent).join("; ")}`;
+  return `differing parts: ${comparison.parts.join(", ")}${events}; full outputs in ${outputsDirectory(packDirectory, scenario)}: expected ${expected}, actual ${actualPath}`;
 }
 
 /**
