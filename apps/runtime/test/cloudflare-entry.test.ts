@@ -73,7 +73,7 @@ it("logs a failed Queue delivery once through the composed logger, by transport 
     const retries: unknown[] = [];
     await native.default.queue(
       {
-        queue: "rw-ci-world-reactions",
+        queue: "clockgrove-ci-world-reactions",
         messages: [
           {
             id: "transport-1",
@@ -85,9 +85,9 @@ it("logs a failed Queue delivery once through the composed logger, by transport 
         ],
       },
       {
-        WORLD_REACTIONS_QUEUE_NAME: "rw-ci-world-reactions",
-        COGNITIVE_INDEXING_QUEUE_NAME: "rw-ci-cognitive-indexing",
-        EXTERNAL_EFFECTS_QUEUE_NAME: "rw-ci-external-effects",
+        WORLD_REACTIONS_QUEUE_NAME: "clockgrove-ci-world-reactions",
+        COGNITIVE_INDEXING_QUEUE_NAME: "clockgrove-ci-cognitive-indexing",
+        EXTERNAL_EFFECTS_QUEUE_NAME: "clockgrove-ci-external-effects",
         PROVIDER_ENVIRONMENT: "ci",
       } as native.RuntimeEnvironment,
     );
