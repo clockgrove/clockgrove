@@ -38,8 +38,9 @@ identities and shelter references, with `DomainValidationError` diagnostics.
 | Needs | needs |
 | Shelter (`clockgrove.shelter`) | a declared shelter with its rain protection and cover |
 | WeatherExposure (`clockgrove.weather-exposure`) | the object's own `weatherProtection` (a coat); never makes it a shelter |
-| Containment, Lifecycle | must agree with the timeline's `containerId` and `lifecycleStatus` |
-| Resource | food or water material units (safe integers) |
+| Containment | optional `containment`; its `containerId` must equal the timeline's |
+| Lifecycle | optional `lifecycle`; its status must equal the timeline's `lifecycleStatus` (absent means active) |
+| Resource | optional `resource` (food or water, safe-integer quantity) |
 | Portal | optional `entity.portal` ([portal component](component-catalog.md#portal-component-rw-0104)) |
 | ConversationMode | optional `conversationMode` |
 
