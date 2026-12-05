@@ -1,14 +1,13 @@
-# World changesets (RW-0706)
+# World changesets
 
-**Status:** Wave 7 contract, schema and validator only (issue 531)
-**Types:** `packages/contracts/src/changesets.ts` · **Validator:** `packages/domain/src/changesets/`
-**Tests:** `pnpm test:authoring`
+Types: `packages/contracts/src/changesets.ts`. Validator: `packages/domain/src/changesets/`.
+Tests: `pnpm test:authoring`.
 
-A world change is data, never code or prose. A `WorldChangeset` names its base, its intent, its
-assumptions and open questions, and typed operations by ID and symbolic reference. The pure
-`validateWorldChangeset(value, input)` either accepts it, normalized and hashed, against a base, or
-refuses every problem it finds with a typed code at its path. Applying a changeset, the model
-compiler, storage and promotion are later work; nothing here writes anything.
+A world change is data, never code or prose. A `WorldChangeset` names its base, intent,
+assumptions, open questions and typed operations by ID and symbolic reference. The pure
+`validateWorldChangeset(value, input)` accepts it against a base, normalized and hashed, or refuses
+every problem with a typed code at its path. It writes nothing; nothing applies or stores a
+changeset yet.
 
 ## Schema (v1)
 
@@ -29,9 +28,9 @@ its path (`changeset.<field>`, code `unknown_field`), a missing one with `missin
 | `risks` | ≤ 64 `{id, level: "low" \| "medium" \| "high", summary}` |
 | `compiler` | `{name, version}` |
 
-IDs within each list are unique. Other texts are at most 1,000 characters. The 256-operation and
-256 KiB limits are owner decisions (issue 531); size is the UTF-8 length of the domain's
-`canonicalSerialize` of the input. The other caps are this contract's own fixed bounds.
+IDs within each list are unique. Other texts are at most 1,000 characters. A changeset is at most
+256 KiB: the UTF-8 length of the domain's `canonicalSerialize` of the input. The 256-operation and
+256 KiB limits are owner decisions.
 
 ### Operations
 
@@ -84,9 +83,9 @@ validator throws: that is a caller defect), the pack catalog (`ChangesetPackCata
 catalog (`{type, version}[]`, the same shape `validateRuleDefinition` takes) and what each command
 may cause (`ChangesetCommandEffect[]`).
 
-- **Base.** `base.timelineId` must equal the world's timeline and `base.heads` must equal the current
-  head vector exactly; otherwise `base_mismatch` at `changeset.base.timelineId` or
-  `changeset.base.heads`. A changeset is never silently re-resolved against another head.
+- **Base.** `base.timelineId` must equal the world's timeline and `base.heads` the current head
+  vector exactly; otherwise `base_mismatch` at `changeset.base.timelineId` or
+  `changeset.base.heads`. A changeset is never re-resolved against another head.
 - **References.** Base objects come from the world (entities by `objectId`; spaces from
   `spatialRegions` and entity `spaceId`s; portals are entities carrying `portal`) and from the pack
   catalog's installed lists (components, relationships, rules, schedules, asset bindings, policy
@@ -150,14 +149,13 @@ validated forms, and sorts operations canonically: action (`create`, `update`, `
 canonical order is an identity order, not an apply order. Other lists keep their authored order.
 
 `changesetHash` is `sha256:` and the lowercase hex SHA-256 of the UTF-8 bytes of
-`canonicalSerialize({schemaVersion: 1, changeset})` over the normalized changeset. SHA-256 is the
-repository's pure implementation (`packages/domain/src/sha256.ts`, shared with the kernel). The same
-input gives byte-identical output, and validating twice gives the same result.
+`canonicalSerialize({schemaVersion: 1, changeset})` over the normalized changeset, using the pure
+SHA-256 in `packages/domain/src/sha256.ts`. The same input gives byte-identical output.
 
 ## Fixtures
 
-`packages/domain/test/changesets/` holds hand-authored changesets for the plan's scenarios (add a
-pond; a street-safety geofence rule; move an occupied den, refused and then carried; change the
-death-successor policy, unanswered and answered; two mutually triggering rules, refused by the cycle
-check) and their pinned goldens in `packages/domain/test/goldens/changesets/`. Regenerate them with
+`packages/domain/test/changesets/fixtures.ts` holds hand-authored changesets: add a pond; a
+street-safety geofence rule; move an occupied den, refused and then carried; change the
+death-successor policy, unanswered and answered; two mutually triggering rules, refused by the
+cycle check. Their goldens are in `packages/domain/test/goldens/changesets/`. Regenerate them with
 `env UPDATE_GOLDENS=1 pnpm test:authoring` and review the diff.
