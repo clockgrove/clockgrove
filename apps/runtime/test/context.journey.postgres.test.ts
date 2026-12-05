@@ -195,11 +195,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
           { actorId: "fixture.keeper", changeSetId, operations },
           credential,
         );
-      const read = async (path: string) =>
+      const read = async (path: string, documentVersion?: number) =>
         (
           await post(
             "/v1/runtime/actor-documents/read",
-            { actorId: "fixture.keeper", path },
+            { actorId: "fixture.keeper", path, ...(documentVersion ? { documentVersion } : {}) },
             OPERATOR,
           )
         ).body as DocumentVersionView;
@@ -540,10 +540,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
 
       // Retention: every version is kept for the world's life, as the document inspector states.
       const patch = { op: "patch", path: "identity.md", expectedVersion: 1, content: "# New" };
-      // The read's `version` is 1 (it is also the request envelope's), so it names the first version.
+      // A read without `documentVersion` is the head; with one, it is that stored version.
       const kept = await change("cs-keep", [patch]);
-      const original = await read("identity.md");
-      expect([kept.status, original.version, original.content]).toEqual([200, 1, IDENTITY]);
+      const head = await read("identity.md");
+      const named = await read("identity.md", 2);
+      const original = await read("identity.md", 1);
+      expect([kept.status, head.version, head.content]).toEqual([200, 2, "# New"]);
+      expect([named.version, named.content]).toEqual([2, "# New"]);
+      expect([original.version, original.content]).toEqual([1, IDENTITY]);
       expect(original.retention).toEqual({
         policy: "world_lifetime",
         maxVersions: 1000,
