@@ -64,8 +64,8 @@ the cap in new earned horizon and starts at most four command attempts within 25
 
 ## Bindings and queues
 
-`runtimeBindingManifest` lists the Durable Object, Workflow, Queue, secret and variable bindings and the
-Cron Triggers. Queue-name variables must match the physical queue names delivered as `batch.queue` and be
+`runtimeBindingManifest` lists every binding the Worker needs (Hyperdrive, Analytics Engine, R2,
+Durable Objects, Workflows, Queues and dead-letter queues, secrets, variables) and the Cron Triggers. Queue-name variables must match the physical queue names delivered as `batch.queue` and be
 distinct.
 
 - World-command commits publish `world-reactions` dispatches through the Queue binding. Consumption

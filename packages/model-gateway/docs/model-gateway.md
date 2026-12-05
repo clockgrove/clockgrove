@@ -111,6 +111,8 @@ The call that changes a breaker reports `breakerTransitions` (`routeId`, `from`,
 their run ([runs](../../../docs/protocols/runs.md)). So a record always fits that table, the gateway
 refuses at creation an alias of more than 8 routes (`MAX_ALIAS_ROUTES`) and an alias name or route id
 over 256 bytes (`MAX_ROUTE_NAME_BYTES`). A call reports at most 16 transitions.
+The runtime builds its wake-triage and moderation gateways per turn, so each has a fresh breaker and
+reports only that turn's transitions.
 
 ## Budget
 
