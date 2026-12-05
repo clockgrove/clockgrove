@@ -1,7 +1,20 @@
 {
   "schemaVersion": 1,
-  "plan": "docs/waves/clockgrove-wave-3-actor-fabric-implementation-plan.md#17-failure-and-recovery-matrix",
   "amended": "2026-10-19",
+  "faults": [
+    "DO creation, eviction, restart, local migration, and deployment",
+    "concurrent requests around awaited PostgreSQL I/O",
+    "timeout before and after Journal commit",
+    "hydrated cache behind/ahead/corrupt relative to PostgreSQL",
+    "Hyperdrive connection refusal, interruption, latency, and pool reuse",
+    "stale routing epoch and namespace version",
+    "alarm duplicate, late, stale generation, crash mid-batch, and catch-up overflow",
+    "Queue publish failure, duplicate delivery, delayed delivery, consumer crash, poison message, and DLQ replay",
+    "Workflow step crash, retry, cancel, deploy, and result reconciliation",
+    "ActorAgentDO duplicate perception, session contention, eviction, and capability revision",
+    "transfer crash before/after each state transition",
+    "inspector request during degraded state"
+  ],
   "rows": [
     {
       "row": "DO creation, eviction, restart, local migration, and deployment",
