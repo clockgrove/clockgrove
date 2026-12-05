@@ -23,7 +23,7 @@ import {
 import { REPO_ROOT } from "../../../../packages/simulator/cli/repo.js";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import { bundleWorker, removeWorldStorage, runtimeBundleVariable, withRuntimeWorld } from "../../../../packages/testkit/src/runtime.mjs";
+import { abandonSharedRuntime, bundleWorker, createWorldDatabase, removeWorldStorage, runtimeBundleVariable, withRuntimeWorld } from "../../../../packages/testkit/src/runtime.mjs";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { applyMigrations, psql, withDisposableDatabase } from "../../../../scripts/database/lib.mjs";
@@ -464,38 +464,53 @@ async function runChildTests(
     const test = TestRunner.getTestFn(task) as unknown as (context: unknown) => Promise<unknown>;
     let failed = false;
     const running = { fixture, test: task };
-    await inProcess
-      .run(running, () => test(task.context))
-      .catch((error: unknown) => {
-        failed = true;
-        errors.set(task, error);
-      })
-      .finally(() => endTestWorld(running));
+    const fail = (error: unknown) => {
+      failed = true;
+      if (!errors.has(task)) errors.set(task, error);
+    };
+    await inProcess.run(running, () => test(task.context)).catch(fail);
+    // A world that fails to end (its database copy not dropped, say) fails its test.
+    await endTestWorld(running).catch(fail);
     const ms = Math.round(performance.now() - started);
     process.stdout.write(`   ${failed ? "×" : "✓"} ${task.fullTestName} ${ms}ms\n`);
   };
+  // A child run had its own copy of the environment, which its tests may change.
+  let environment = { ...process.env };
+  const restoreEnvironment = () => {
+    for (const name of Object.keys(process.env))
+      if (!(name in environment)) delete process.env[name];
+    Object.assign(process.env, environment);
+  };
+  let timedOut = false;
   const all = async () => {
-    for (let index = 0; index < children.length; ) {
+    for (let index = 0; index < children.length && !timedOut; ) {
       const group = [children[index] as RunnerTestCase];
       while (group[0]?.concurrent && children[index + group.length]?.concurrent)
         group.push(children[index + group.length] as RunnerTestCase);
       index += group.length;
-      // A child run had its own copy of the environment, which its tests may change.
-      const environment = { ...process.env };
+      environment = { ...process.env };
       await Promise.allSettled(group.map(run));
-      for (const name of Object.keys(process.env))
-        if (!(name in environment)) delete process.env[name];
-      Object.assign(process.env, environment);
+      // Past the deadline the environment is the next file's: the timeout restored this one's.
+      if (!timedOut) restoreEnvironment();
     }
   };
   let timer: NodeJS.Timeout | undefined;
   await Promise.race([
     all(),
     new Promise((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`${parent.file.name}'s child tests ran past ${timeoutMs} ms`)),
-        timeoutMs,
-      );
+      timer = setTimeout(() => {
+        // As the child run's deadline killed its process: stop every runtime the tests still run
+        // on, free the shared one for the next file and drop the overrunning tests' worlds.
+        timedOut = true;
+        restoreEnvironment();
+        const stopped = (async () => {
+          await abandonSharedRuntime();
+          await Promise.allSettled(children.map((task) => endTestWorld({ fixture, test: task })));
+        })();
+        stopped.finally(() =>
+          reject(new Error(`${parent.file.name}'s child tests ran past ${timeoutMs} ms`)),
+        );
+      }, timeoutMs);
     }),
   ]).finally(() => clearTimeout(timer));
   const [first, ...others] = children.flatMap((task) =>

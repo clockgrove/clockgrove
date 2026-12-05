@@ -3,15 +3,16 @@
 // entry resolves, and hands the bundle to every test process through `CLOCKGROVE_RUNTIME_BUNDLE`; a
 // test reads the bundle and never writes into it. A run with no `runtimeWorker` bundles nothing.
 // Each test process keeps one Miniflare runtime across its test files; `withRuntimeWorld` lends it
-// to one world at a time, each with its own storage directory and clock.
+// to one world at a time, each with its own storage directory and clock; `createWorldDatabase`
+// gives a world its own copy of a database. The module imports only Node built-ins, so a consuming
+// app loads it as it is.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-
-import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
 
 export const runtimeBundleVariable = "CLOCKGROVE_RUNTIME_BUNDLE";
 
@@ -32,6 +33,10 @@ function shared() {
     /** Storage the shared runtime may still run on, removed once it is reconfigured. */
     retired: [],
     root: undefined,
+    /** Grows when the shared runtime is abandoned; a world of an earlier one may not start. */
+    generation: 0,
+    /** The runtimes of `ownRuntime` and nested worlds, while started. */
+    own: new Set(),
   };
   return globalThis[sharedKey];
 }
@@ -130,6 +135,11 @@ export async function withRuntimeWorld(
   const state = shared();
   const borrow = !ownRuntime && state.holding.getStore() === undefined;
   const release = borrow ? await hold(state) : () => undefined;
+  const generation = state.generation;
+  const abandoned = () => {
+    if (state.generation !== generation)
+      throw new Error("the process's runtime was abandoned (abandonSharedRuntime)");
+  };
   let storage;
   try {
     storage = kept ?? (await mkdtemp(path.join(storageRoot(), "world-")));
@@ -140,9 +150,11 @@ export async function withRuntimeWorld(
       runtime: () => current,
       async start() {
         if (current !== undefined) throw new Error("the world's runtime is already started");
+        abandoned();
         await mkdir(storage, { recursive: true });
         if (!borrow) {
           current = new Miniflare(options(storage, world));
+          state.own.add(current);
           return;
         }
         await configure(state, Miniflare, (directory) => options(directory, world), storage);
@@ -151,11 +163,14 @@ export async function withRuntimeWorld(
       async stop() {
         const previous = current;
         current = undefined;
-        if (!borrow) await previous?.dispose();
+        if (!borrow && previous !== undefined) {
+          state.own.delete(previous);
+          await previous.dispose();
+        }
       },
       async wipe() {
         if (current !== undefined) throw new Error("stop the world before wiping its storage");
-        if (borrow && state.on === storage) await park(state);
+        if (borrow && state.on === storage && state.generation === generation) await park(state);
         await removeDirectory(storage);
       },
     };
@@ -171,7 +186,7 @@ export async function withRuntimeWorld(
   } finally {
     try {
       if (kept === undefined && storage !== undefined) {
-        if (borrow) state.retired.push(storage);
+        if (borrow && state.generation === generation) state.retired.push(storage);
         else await removeDirectory(storage);
       }
     } finally {
@@ -197,6 +212,50 @@ export async function removeWorldStorage(directory) {
     }
   }
   await removeDirectory(directory);
+}
+
+/**
+ * Stops every runtime of this process (the shared one and each world's own) and frees the shared
+ * runtime's line, for a caller whose worlds overran their deadline and may never return it. A world
+ * still running keeps its operation, but its runtime is gone and it cannot start another; the next
+ * world borrows a new shared runtime.
+ */
+export async function abandonSharedRuntime() {
+  const state = shared();
+  state.generation += 1;
+  const runtimes = [state.runtime, ...state.own];
+  state.own.clear();
+  state.runtime = undefined;
+  state.on = undefined;
+  state.optionsFor = undefined;
+  state.queue = Promise.resolve();
+  const retired = state.retired.splice(0);
+  await Promise.all(runtimes.map((runtime) => runtime?.dispose().catch(() => {})));
+  await Promise.all(retired.map((directory) => removeDirectory(directory)));
+}
+
+const databaseName = /^[a-z_][a-z0-9_]*$/u;
+
+/**
+ * A world's own PostgreSQL databases: each of `names` created from `template`, at once, by
+ * `execute` (a statement on a connection to the server's maintenance database). Returns `made`,
+ * which settles when they exist, and `drop()`, which waits for `made` and drops them, closing any
+ * connection still open on them.
+ */
+export function createWorldDatabase({ execute, template, names }) {
+  for (const name of [template, ...names])
+    if (!databaseName.test(name)) throw new Error(`not a plain database name: ${name}`);
+  const made = (async () => {
+    for (const name of names) await execute(`CREATE DATABASE ${name} TEMPLATE ${template}`);
+  })();
+  made.catch(() => {});
+  return {
+    made,
+    async drop() {
+      await made.catch(() => {});
+      for (const name of names) await execute(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    },
+  };
 }
 
 function removeDirectory(directory) {
@@ -226,7 +285,7 @@ export async function bundleWorker({
       compatibility_flags: compatibilityFlags,
     }),
   );
-  const bundled = await ownedSubprocess(
+  const bundled = await run(
     process.execPath,
     [
       path.join(path.dirname(wranglerPackage), "bin/wrangler.js"),
@@ -256,6 +315,19 @@ export async function bundleWorker({
   if (entries.length !== 1)
     throw new Error(`bundling ${main} made ${entries.length} scripts, not one: ${bundled.stderr}`);
   return { output, entry: entries[0] };
+}
+
+/** Runs `command` to its end; resolves with its status (or spawn error) and its stderr's tail. */
+function run(command, args, { env }) {
+  return new Promise((resolve) => {
+    let stderr = "";
+    const child = spawn(command, args, { env, stdio: ["ignore", "ignore", "pipe"] });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => {
+      stderr = (stderr + chunk).slice(-16_384);
+    });
+    child.on("error", (error) => resolve({ error, stderr }));
+    child.on("close", (status) => resolve({ error: undefined, status, stderr }));
+  });
 }
 
 /** Vitest global setup: one bundle per run; a nested run uses the one it inherits. */
