@@ -60,7 +60,13 @@ const project = (
     testTimeout: 30_000,
     hookTimeout: 30_000,
     expect: { poll: { timeout: 30_000 } },
-    setupFiles: [`${import.meta.dirname}/../../scripts/test-file-limit.mjs`],
+    setupFiles: [
+      `${import.meta.dirname}/../../scripts/test-file-limit.mjs`,
+      // Files sharing a process (`isolate: false`) share `process.env`; each file's changes end with it.
+      ...(isolate
+        ? []
+        : [`${import.meta.dirname}/../../packages/testkit/src/restore-environment.mjs`]),
+    ],
     // The first project's setup starts the run's server; the next finds it and reuses it.
     // The same for the native world owner's Worker bundle (issue 723).
     globalSetup: [
