@@ -1,6 +1,6 @@
 # Client conformance suite
 
-A Clockgrove client in any language or engine is checked by this suite. A client built from the [scene protocol specification](../../../docs/protocols/scene-protocol.md) passes it without anyone reading the TypeScript SDK. The suite drives scenarios through a small adapter around the client, using fixture-world frames recorded from the native runtime. It checks what the client sends and reports.
+This suite checks a Clockgrove client in any language or engine. A client built from the [scene protocol specification](../../../docs/protocols/scene-protocol.md) passes it without reading the TypeScript SDK. It drives scenarios through a small adapter around the client, using fixture-world frames recorded from the runtime, and checks what the client sends and reports.
 
 ## What it proves
 
@@ -18,7 +18,7 @@ Each scenario in [`scenarios.json`](scenarios.json) states one rule in its `clai
 - A server `disconnect` with reason `unauthorized` is `authorization_lost`, and a frame with a newer protocol version is `unsupported_protocol_version`. Both are final: the client never reconnects.
 - Say and Influence send the exact routes and bodies. A receipt is returned as decoded, a Say audience with its typed values. A refusal passes the server's error code through, and a 401 also reports the lost credential. Without an answer, with an answer the client cannot decode, or without a credential, the result is `runtime_unavailable`, `invalid_answer` or `not_signed_in`.
 
-The TypeScript SDK passes every scenario in the per-PR tier: `packages/client/test/conformance.journey.contract.test.ts` runs all of them in-process and runs three through the CLI and a child process.
+Per PR, `packages/client/test/conformance.journey.contract.test.ts` runs every scenario against the TypeScript SDK in-process, and three through the CLI and a child process.
 
 ## Scenario format
 
@@ -52,7 +52,7 @@ Each step is an object with one key. Every expected value is literal.
 
 ## Statuses
 
-`expectState.status` is compared exactly. The vocabulary and when each applies are specified in the [scene protocol's Client status section](../../../docs/protocols/scene-protocol.md#client-status); in short:
+`expectState.status` is compared exactly. The [scene protocol's Client status section](../../../docs/protocols/scene-protocol.md#client-status) specifies the vocabulary; in short:
 
 | Status | When |
 | --- | --- |
@@ -65,7 +65,7 @@ Each step is an object with one key. Every expected value is literal.
 
 ## Adapter protocol
 
-The runner speaks to an adapter in actions and events (`adapter.ts`). Over a process, each is one JSON object per line (NDJSON): the runner writes actions to the adapter's stdin, and the adapter writes events to its stdout. Each scenario starts a fresh adapter process, and closing stdin ends it. Use stderr for logs.
+The runner sends an adapter actions and receives events (`adapter.ts`). Over a process, each is one JSON object per line (NDJSON): actions on the adapter's stdin, events on its stdout. Each scenario starts a fresh adapter process; closing stdin ends it. Use stderr for logs.
 
 Actions, from the runner:
 
@@ -96,7 +96,7 @@ Events, from the adapter:
 {"type":"error","message":"…"}
 ```
 
-After each action, the adapter writes `done` once the client has settled, meaning nothing more happens without another action. If it cannot perform the action, it writes `error` instead. A `command` settles once its request was made. A `respond` settles once the command has its result. An action not settled within 10 s fails its scenario.
+After each action, the adapter writes `done` once the client has settled (nothing more happens without another action), or `error` if it cannot perform the action. A `command` settles once its request was made. A `respond` settles once the command has its result. An action not settled within 10 s fails its scenario.
 
 ## Run it against another language's client
 
@@ -104,16 +104,16 @@ After each action, the adapter writes `done` once the client has settled, meanin
 2. Give the client an HTTP transport that reports each request as `request` and waits for the `respond` action before answering, or fails in transport on `unanswered`. On `signOut`, drop the client's credential.
 3. Give the client a clock that only `advance` moves: timers, elapsed time, and the reconnect jitter, which may be fixed at its midpoint.
 4. Report each status change as `state`, and each command's answer as `result`.
-5. From the repository root, run `node packages/client/conformance/cli.mjs -- <your adapter command…>`. For example, `node packages/client/conformance/cli.mjs -- python3 my_adapter.py`. Add `--only name,name` to run some scenarios. The CLI prints `pass` or `FAIL` with the first mismatch for each scenario, and exits 1 if any failed.
+5. From the repository root, run `node packages/client/conformance/cli.mjs -- <your adapter command…>`, for example `-- python3 my_adapter.py`. `--only name,name` runs some scenarios. The CLI prints `pass`, or `FAIL` with the first mismatch, per scenario. It exits 1 if any failed and 2 on bad arguments or an unknown `--only` name.
 
-Node 24 or later runs the CLI; no build step is needed.
+Node 24 or later runs the CLI with no build step.
 
 ## The TypeScript SDK
 
-`sdk-adapter.ts` is the adapter for `@clockgrove/client`. It uses `SceneProjectionClient` with an injected socket factory, and `WorldClient` with an injected `fetch`. The SDK uses the global `setTimeout`, `performance.now()` and `Math.random()`, so the caller controls those. The Vitest test uses fake timers with `Math.random` fixed at 0.5. `sdk-stdio.mjs` serves the same adapter over stdio with a virtual timer queue:
+`sdk-adapter.ts` adapts `@clockgrove/client`: `SceneProjectionClient` with an injected socket factory, and `WorldClient` with an injected `fetch`. The SDK uses the global `setTimeout`, `performance.now()` and `Math.random()`; the Vitest test fakes timers and fixes `Math.random` at 0.5. `sdk-stdio.mjs` serves the same adapter over stdio with a virtual timer queue:
 
 ```
 node packages/client/conformance/cli.mjs -- node packages/client/conformance/sdk-stdio.mjs
 ```
 
-Per PR, `pnpm --filter @clockgrove/client test test/conformance.journey.contract.test.ts` runs the whole suite.
+`pnpm --filter @clockgrove/client test test/conformance.journey.contract.test.ts` runs the whole suite.

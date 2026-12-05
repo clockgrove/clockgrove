@@ -1,106 +1,119 @@
 # Runtime entry
 
-`POST /v1/runtime/commands` accepts a strict version-1 envelope with the four `RuntimeScope` IDs,
+`@clockgrove/runtime` is the world runtime for Cloudflare Workers. The
+[runtime runbook](../../docs/runbooks/runtime.md) covers operation, provisioning and recovery.
+
+## Entries
+
+- `@clockgrove/runtime` exports the portable shells.
+- `@clockgrove/runtime/cloudflare` (`src/cloudflare-entry.ts`) exports the default Worker handler, the
+  `WorldDO`, `SpaceDO` and `ActorAgentDO` Durable Objects and nine Workflow adapter classes. Keeping it
+  separate keeps the `cloudflare:workers` dependency out of portable consumers.
+
+## World commands
+
+`POST /v1/runtime/commands` accepts a strict version-1 envelope: the four `RuntimeScope` ids,
 decimal-string `routingEpoch` and `authorityEpoch`, and `command: encodeCanonicalNode(CommandEnvelope)`.
-It returns the canonical-node `WorldCommandResult`: committed 200, kernel refusal 409,
-authorization refusal 403 and authentication refusal 401. Physical commands require committed
-world participation and `runtime:world-command`, clock controls `runtime:world-clock` and surface repair `runtime:world-repair`; workspace administration and `runtime:no-op`
-cannot substitute. Forking a world (`runtime:world-author`, an explicit grant, with a `private_cognition`
-ceiling) is a service, not this route: see [timelines](../../docs/protocols/timelines.md). Tenant members receive `409 world_not_ready` before readiness without a
-projection or execution. Unauthenticated callers and tenant outsiders receive no readiness disclosure.
+It returns the canonical-node `WorldCommandResult`:
 
-Preserve accepted bytes and authenticated metadata when retrying. Exact decided retries return
-stored outcomes even after epoch changes; changed bytes under the same command ID refuse.
-`complete: false` retains application continuation semantics: trusted owner work resumes the
-stored continuation, and public commands cannot choose trusted chunk IDs. The
-[world-command protocol](../../docs/protocols/runtime-world-commands.md) describes the endpoint,
-retry identity, fencing and recovery. Finite native tests establish local safety evidence;
-exhaustive native parity, hosted qualification and full Wave 3 acceptance remain separate.
+| Status | Meaning |
+| --- | --- |
+| 200 | committed |
+| 409 | kernel refusal, or `world_not_ready` for a tenant member before readiness |
+| 403 | authorization refusal |
+| 401 | authentication refusal |
 
-The same endpoint accepts `PauseWorld`, `ResumeWorld` and `SetClockPolicy` clock controls and
-returns the committed `clockPolicy`. Ready worlds start paused with installed genesis speed and a
-86400000-simulation-millisecond activation cap. Resume anchors trusted server wall time; pauses
-exclude elapsed wall time, while speed changes and capped activations retain earned backlog.
-`ResumeWorld` differs from continuation resume, which only executes a bounded physical-command
-chunk. The [runtime runbook](../../docs/runbooks/runtime.md#timeline-clock-operation) describes
-payload limits, mapping, policy-version fencing and recovery. Resume schedules the native partition
-owner alarm without client presence. Each activation admits at most the cap in new earned horizon,
-starts at most four command attempts within 250 ms, and retains unused admissions and backlog in
-PostgreSQL. Physical progress and accepted continuation completion can exceed the admission cap.
-Local native alarm and compatible-replacement evidence remains distinct from hosted qualification.
+- Physical commands need committed world participation and `runtime:world-command`. Clock controls need
+  `runtime:world-clock`; surface repair needs `runtime:world-repair`. Workspace administration and
+  `runtime:no-op` cannot substitute.
+- Unauthenticated callers and tenant outsiders learn nothing about readiness.
+- Forking a world (`runtime:world-author`) is a separate service: see
+  [timelines](../../docs/protocols/timelines.md).
+- When retrying, keep the accepted bytes and authenticated metadata. An exact retry of a decided command
+  returns the stored outcome, even after epoch changes. Changed bytes under the same command id are
+  refused.
+- `complete: false` keeps continuation semantics: trusted owner work resumes the stored continuation,
+  and public commands cannot choose trusted chunk ids.
 
-`@clockgrove/runtime` retains the portable shells and their existing names.
-`@clockgrove/runtime/cloudflare` exports the default Worker handler and native
-`WorldDO`, `SpaceDO`, `ActorAgentDO`, and seven Workflow adapter classes. This
-separate entry avoids collisions with the portable class exports and keeps the
-native `cloudflare:workers` dependency out of portable consumers.
+The [world-command protocol](../../docs/protocols/runtime-world-commands.md) covers retry identity,
+fencing and recovery.
 
-Fresh Worker and owner isolates compose PostgreSQL services from scalar bindings, including
-`HYPERDRIVE.connectionString`, and trusted-issuer token authentication (`TRUSTED_ISSUERS`) with its least-privilege database
-bindings. `injectRuntimeComposition(factory)` is an explicit local/test override. No fallback
-identity or canonical store is installed; missing required composition fails closed.
+## Clock controls
 
-Local tests obtain named roles from `authenticationFixture(undefined, "observer")` or
-`authenticationFixture(undefined, "operator")` in `test/auth-fixture.ts`. Use the returned
-`event.credential` with `authenticationRequest({}, event.credential)`, then call
+The same endpoint accepts `PauseWorld`, `ResumeWorld` and `SetClockPolicy` and returns the committed
+`clockPolicy`. Ready worlds start paused at genesis speed with an activation cap of 86,400,000
+simulation milliseconds. `ResumeWorld` anchors trusted server wall time; it differs from continuation
+resume, which runs one bounded command chunk. Pauses exclude elapsed wall time; speed changes and capped
+activations keep earned backlog.
+
+Resume schedules the partition owner's alarm without any client present. Each activation admits at most
+the cap in new earned horizon and starts at most four command attempts within 250 ms
+(`OWNER_ACTIVATION_BUDGET`). Unused admissions and backlog stay in PostgreSQL. See
+[timeline clock operation](../../docs/runbooks/runtime.md#timeline-clock-operation).
+
+## Composition
+
+- Worker and owner isolates compose PostgreSQL services from scalar bindings, including
+  `HYPERDRIVE.connectionString`, and authenticate tokens from `TRUSTED_ISSUERS`.
+- `injectRuntimeComposition(factory)` is the local and test override. It can supply authentication and
+  queue consumers; fully supplied journal and canonical services take precedence.
+- There is no fallback identity or store: missing composition or a missing database binding fails closed.
+- The Hyperdrive adapter uses the pinned `pg` driver with `nodejs_compat`. Each operation reserves one
+  connection for its reads and journal transaction and always closes it, so transaction-local
+  authorization never outlives the operation.
+
+## Bindings and queues
+
+`runtimeBindingManifest` lists the Durable Object, Workflow, Queue, secret and variable bindings and the
+Cron Triggers. Queue-name variables must match the physical queue names delivered as `batch.queue` and be
+distinct.
+
+- World-command commits publish `world-reactions` dispatches through the Queue binding. Consumption
+  verifies the committed batch durably, once per tenant and message id. Publication and consumption
+  status are separate.
+- `external-effects` is consumed only when research is composed. `cognitive-indexing` refuses delivery.
+- The scheduled handler recovers lost hints and expired leases without client traffic.
+
+See the [Queue runbook](../../docs/runbooks/runtime.md#world-reactions-queue-lifecycle) for retry, DLQ,
+recovery and retention.
+
+## Routing
+
+- The Worker authenticates before routing and passes trusted context only through internal Durable
+  Object RPC. Namespace types describe public RPC methods.
+- Names created with `idFromName` are read from the native state id and checked by the portable shell
+  against the canonical scope ([named IDs](https://developers.cloudflare.com/durable-objects/api/id/)).
+  Unnamed routes fail closed.
+- Owner constructors do no canonical reads or writes; initialization restores only reconstructible local
+  storage. World commands use an invocation-owned PostgreSQL journal, so PostgreSQL keeps mutation
+  authority. The portable Worker owns HTTP error mapping.
+- `scripts/check-boundaries.mjs` keeps provider types out of portable modules and every package.
+  Provider declarations live only in the entry, the adapter implementation and its declaration companion.
+
+## Local authentication fixtures
+
+`authenticationFixture(undefined, role)` in `test/auth-fixture.ts` returns a fixture for a named role.
+Pass its `event.credential` to `authenticationRequest({}, event.credential)`, then call
 `authenticator.identify(request)` and `authenticator.authorize(identified, undefined,
-"runtime:world-observe")`. Inspection uses `runtime:world-inspect` and succeeds only for the
-operator. Calling `authenticationFixture()` retains the existing `valid` no-op session.
+"runtime:world-observe")`. `authenticationFixture()` with no role gives a `valid` session with
+`runtime:no-op`.
 
-| Local role | Principal / external identity | World grants | Privacy ceiling |
+| Role | Principal / external identity | World grants | Privacy ceiling |
 | --- | --- | --- | --- |
 | observer | `principal-observer` / `identity-observer` | `runtime:world-observe` | `public_scene` |
 | operator | `principal-operator` / `identity-operator` | `runtime:world-observe`, `runtime:world-inspect` | `public_scene`, `operator_evidence` |
 
-Both fixtures are scoped to `tenant-runtime` / `world-runtime` / `timeline-runtime` /
-`space-runtime`. Neither implicitly grants operate, command, clock or no-op authority.
-`local/test-auth.ts` exports `LOCAL_TEST_PRINCIPALS`, `LocalTestRole` and the explicit
-`DeterministicTestAuthProvider.createRoleSession(role, { revision, expiresAt })` installer.
-The provider maps identities and verifies sessions; `authenticationFixture` supplies separate
-`WorldAuthorization` records. Its clock is 100 and session expiry is 200, matching the existing
-local session convention. These fixtures do not enroll users of a hosted deployment and are not
-production authentication or fallback identities; hosted enrollment and production trusted-issuer
-composition remain separate.
+Both are scoped to `tenant-runtime` / `world-runtime` / `timeline-runtime` / `space-runtime`. Neither
+grants operate, command, clock or no-op authority; only the operator can inspect
+(`runtime:world-inspect`). `local/test-auth.ts` exports `LOCAL_TEST_PRINCIPALS`, `LocalTestRole` and
+`DeterministicTestAuthProvider.createRoleSession(role, { revision, expiresAt })`. The provider maps
+identities and verifies sessions; the fixture supplies the `WorldAuthorization` records. Its clock reads
+100 and sessions expire at 200. These are test fixtures, never production identities.
 
-`runtimeBindingManifest` lists the namespace/class pairs, Workflow/class pairs,
-queue bindings and non-secret queue-name variables. Queue-name variables must
-match the physical queue names delivered as `batch.queue` and must be distinct.
-World-command commits publish their `world-reactions` dispatches through the native Queue binding.
-Consumption durably verifies the complete committed batch once per tenant/message ID; publication
-status and consumption status are separate. The scheduled handler recovers lost hints and expired
-leases without browser traffic. Other Queue consumers keep refusing; Workflow shells initiate no
-later-wave jobs. See the [Queue runbook](../../docs/runbooks/runtime.md#world-reactions-queue-lifecycle)
-for retry, physical DLQ, operator recovery and retention policy.
+## Tests
 
-The Worker authenticates before routing and sends trusted context only through
-internal Durable Object RPC. Namespace types describe public RPC methods, rather
-than remote class instances. Names created with `idFromName` are read from the
-native state ID and checked by the portable shell against canonical scope. This
-uses the [documented named-ID runtime support](https://developers.cloudflare.com/durable-objects/api/id/).
-Unnamed routes fail closed. Owner constructors perform no canonical reads or
-writes. Initialization rehydrates only reconstructible local storage. No-op commands retain the
-injected journal seam; world commands use an invocation-owned PostgreSQL journal, preserving
-PostgreSQL mutation authority. HTTP error mapping remains owned by the portable Worker.
-
-Local tests alias only the built-in base classes; the native journey in
-`test:runtime` runs the entry in workerd. Provider declarations
-are limited to the entry, adapter implementation and adapter declaration
-companion. `scripts/check-boundaries.mjs` verifies that portable modules and all
-packages remain free of provider types and checks negative regressions without
-writing fixtures into product paths.
-
-The Cloudflare composition root accepts `HYPERDRIVE.connectionString`. An injected factory
-can supply authentication and queue consumers while the root constructs PostgreSQL journal and
-canonical-state services. Fully supplied journal/canonical test services take precedence; missing
-composition or a missing required database binding fails closed. Each database operation reserves
-one connection and closes it unconditionally, preserving transaction-local authorization.
-
-The Hyperdrive adapter uses the pinned `pg` driver with `nodejs_compat`. Each physical-owner
-persistence invocation owns one connection for its reads and journal transaction, then closes it.
-Transaction-local authorization does not survive the operation. No deployment or infrastructure
-configuration is added by this service.
-
-`pnpm run test:db` includes the adapter's real journal test through the existing disposable
-PostgreSQL cluster helper. Its connection string carries the helper's abstract Unix socket path;
-no TCP listener or persistent database is introduced. The test verifies duplicate command bytes,
-canonical counts, rollback, authority cleanup, and connection cleanup after an operation failure.
+- The native journey in `test:runtime` runs the entry in workerd. Other local tests alias only the
+  built-in base classes.
+- `pnpm run test:db` runs the Hyperdrive adapter's journal test on a disposable PostgreSQL cluster over a
+  Unix socket. It checks duplicate command bytes, canonical counts, rollback, authority cleanup and
+  connection cleanup after a failed operation.

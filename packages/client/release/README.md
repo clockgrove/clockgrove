@@ -1,6 +1,6 @@
 # @clockgrove/client
 
-The client SDK for [Clockgrove](https://github.com/clockgrove/clockgrove) worlds. One package gives a client everything it needs to talk to a world: opening the scene socket and converging its feed into a committed scene, recovering after a lost connection, sending commands and Talk turns, and the owner APIs (runs, effect approvals, MCP access grants, usage, world modes), with the protocol's types and decoders built in. It has no dependencies and runs unchanged in a browser and in Node 22 or later, on the platform `WebSocket` and `fetch`.
+The client SDK for [Clockgrove](https://github.com/clockgrove/clockgrove) worlds. It opens the scene socket and converges its feed into a committed scene, recovers after a lost connection, sends commands and Talk turns, and calls the owner APIs (runs, effect approvals, MCP access grants, usage, world modes). The protocol's types and decoders are built in. It has no dependencies and runs in a browser and in Node 22 or later, on the platform `WebSocket` and `fetch`.
 
 ## Install
 
@@ -8,7 +8,7 @@ The client SDK for [Clockgrove](https://github.com/clockgrove/clockgrove) worlds
 npm install @clockgrove/client
 ```
 
-The package is ES modules with TypeScript declarations. Its declarations use the platform `WebSocket`, `fetch` and `AbortSignal` types, so a TypeScript project includes the `DOM` library (or `@types/node`).
+The package is ES modules with TypeScript declarations. The declarations use the platform `WebSocket`, `fetch` and `AbortSignal` types, so include the `DOM` library (or `@types/node`).
 
 ## Example
 
@@ -51,7 +51,7 @@ if ("refused" in receipt) console.log("refused:", receipt.refused);
 scene.disconnect();
 ```
 
-The scene protocol, the HTTP API and the conformance suite are documented in the [repository](https://github.com/clockgrove/clockgrove/tree/main/packages/client#readme).
+The scene protocol, HTTP API and conformance suite are documented in the [repository](https://github.com/clockgrove/clockgrove/tree/main/packages/client#readme).
 
 ## Licence
 
