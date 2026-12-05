@@ -65,6 +65,15 @@ export function commitNames(config, wrangler, mainTf, target) {
   ].sort();
 }
 
+// The names a planned delete carries in its prior state: a resource's name, a queue's or a
+// bucket lifecycle's bucket name, a Worker route's script, an AI Gateway's id (its name).
+export function plannedNames({ type, change }) {
+  const before = change.before ?? {};
+  const fields = ["name", "queue_name", "bucket_name", "script"];
+  if (type === "cloudflare_ai_gateway") fields.push("id");
+  return fields.map((field) => before[field]).filter((name) => typeof name === "string");
+}
+
 // The Cloudflare API with the environment's token: one result, every page of a list, or a delete.
 // A refusal names the endpoint and Cloudflare's error codes, never the request.
 function cloudflareApi(token, request) {
@@ -160,7 +169,10 @@ async function remainingNames(names, project, config, env, cloudflare, request) 
   const response = await request(
     `https://console.neon.tech/api/v2/projects?search=${encodeURIComponent(project)}&limit=400`,
     {
-      headers: { authorization: `Bearer ${env.NEON_API_KEY}`, accept: "application/json" },
+      headers: {
+        authorization: `Bearer ${env.NEON_API_KEY}`,
+        accept: "application/json",
+      },
       signal: requestTimeout(),
     },
   );
@@ -243,6 +255,16 @@ export async function retire(target, commit, options = {}) {
       "the OpenTofu state bucket is one of the environment's buckets; refused",
     );
     const names = commitNames(old, wrangler, mainTf, target);
+    // The names a destroy plan may delete: the commit's own names and those of the resources inside
+    // its Neon project and zone (branch, database, roles, the runtime DNS record).
+    const { database } = old.resources;
+    const ownNames = new Set([
+      ...names,
+      database.branch,
+      database.database,
+      ...Object.values(database.roles ?? {}),
+      old.domains?.runtime,
+    ]);
     const backend = stateBackend(target, config, env.INFRA_STATE_BUCKET);
     const store = stateStore(
       backend.terraform.backend.s3,
@@ -288,7 +310,9 @@ export async function retire(target, commit, options = {}) {
     const objects = {};
     for (const bucket of buckets.filter((name) => existingBuckets.has(name)))
       objects[bucket] = (
-        await cloudflare.list(`${account}/r2/buckets/${bucket}/objects`, { cursor: true })
+        await cloudflare.list(`${account}/r2/buckets/${bucket}/objects`, {
+          cursor: true,
+        })
       ).map(({ key }) => key);
     log(`Worker: ${workerExists ? wrangler.name : `${wrangler.name} (already gone)`}`);
     for (const name of workflows) log(`Workflow: ${name}`);
@@ -320,13 +344,22 @@ export async function retire(target, commit, options = {}) {
         `-out=${plan}`,
       ]);
       const proposed = JSON.parse(await tofu("OpenTofu destroy review", ["show", "-json", plan]));
+      // The state holds whatever was last deployed, not necessarily `commit`'s deployment: every
+      // named delete must carry one of the commit's names, or the plan destroys another deployment.
       const destroyed = [];
       for (const change of proposed.resource_changes ?? []) {
         assert(
           change.change.actions.every((action) => ["delete", "read", "no-op"].includes(action)),
           `the destroy plan would ${change.change.actions.join("+")} ${change.address}; refused`,
         );
-        if (change.change.actions.includes("delete")) destroyed.push(change.address);
+        if (!change.change.actions.includes("delete")) continue;
+        const named = plannedNames(change);
+        const foreign = named.filter((name) => !ownNames.has(name));
+        assert(
+          foreign.length === 0,
+          `the destroy plan would delete ${change.address} named ${foreign.join(", ")}, which commit ${commit} did not deploy; the state holds another deployment; refused`,
+        );
+        destroyed.push(`${change.address}${named.length ? ` (${named.join(", ")})` : ""}`);
       }
       for (const address of destroyed) log(`OpenTofu destroys: ${address}`);
       if (!remove) {
@@ -343,7 +376,10 @@ export async function retire(target, commit, options = {}) {
           ["delete", "--config", wranglerFile, "--force"],
           {
             cwd: temporary,
-            env: { ...env, CLOUDFLARE_ACCOUNT_ID: config.safeIds.cloudflareAccountId },
+            env: {
+              ...env,
+              CLOUDFLARE_ACCOUNT_ID: config.safeIds.cloudflareAccountId,
+            },
           },
         );
       for (const { name } of await cloudflare.list(`${account}/workflows`))
@@ -358,7 +394,9 @@ export async function retire(target, commit, options = {}) {
         const deleted = new Set();
         for (;;) {
           const keys = (
-            await cloudflare.list(`${account}/r2/buckets/${bucket}/objects`, { cursor: true })
+            await cloudflare.list(`${account}/r2/buckets/${bucket}/objects`, {
+              cursor: true,
+            })
           ).map(({ key }) => key);
           if (keys.length === 0) break;
           for (const key of keys) {

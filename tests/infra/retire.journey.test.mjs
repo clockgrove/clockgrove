@@ -63,6 +63,9 @@ beforeAll(async () => {
 });
 afterAll(() => rm(repository, { recursive: true, force: true }));
 
+// The attribute holding each kind's name in a planned delete's prior state.
+const nameField = { queue: "queue_name", route: "script" };
+
 // The old deployment, as the two providers and the state bucket hold it, and every change made.
 function fakeWorld() {
   const world = {
@@ -99,7 +102,11 @@ function fakeWorld() {
     [...world.tofu.values()].filter(([type]) => type === kind).map(([, name]) => name);
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
   const listed = (result) =>
-    json({ success: true, result, result_info: { total_count: result.length, cursor: "" } });
+    json({
+      success: true,
+      result,
+      result_info: { total_count: result.length, cursor: "" },
+    });
   world.fetch = async (input, init = {}) => {
     world.requests++;
     const url = new URL(input);
@@ -119,7 +126,9 @@ function fakeWorld() {
       );
     }
     if (url.host === "console.neon.tech")
-      return json({ projects: owned("neon").map((name) => ({ id: "neon-1", name })) });
+      return json({
+        projects: owned("neon").map((name) => ({ id: "neon-1", name })),
+      });
     expect(url.host).toBe("api.cloudflare.com");
     const route = url.pathname.replace(/^\/client\/v4\/(?:accounts|zones)\/[^/]+\//u, "");
     if (Number(url.searchParams.get("page") ?? 1) > 1) return listed([]);
@@ -147,7 +156,9 @@ function fakeWorld() {
     if (route === "r2/buckets")
       return json({
         success: true,
-        result: { buckets: [...world.buckets.keys()].map((name) => ({ name })) },
+        result: {
+          buckets: [...world.buckets.keys()].map((name) => ({ name })),
+        },
       });
     expect(names).toHaveProperty([route]);
     return listed(names[route]);
@@ -155,7 +166,12 @@ function fakeWorld() {
   // `tofu` and `wrangler`: a destroy fails, as the providers do, on a bucket still holding objects
   // or a queue the Worker still consumes.
   world.run = async (executable, args, { cwd }) => {
-    const done = (stdout = "") => ({ status: 0, signal: null, stdout, stderr: "" });
+    const done = (stdout = "") => ({
+      status: 0,
+      signal: null,
+      stdout,
+      stderr: "",
+    });
     if (path.basename(executable) === "wrangler") {
       const config = JSON.parse(await readFile(args[args.indexOf("--config") + 1], "utf8"));
       world.scripts.delete(config.name);
@@ -171,9 +187,13 @@ function fakeWorld() {
     if (command === "show")
       return done(
         JSON.stringify({
-          resource_changes: [...world.tofu.keys()].map((address) => ({
+          resource_changes: [...world.tofu].map(([address, [kind, name]]) => ({
             address,
-            change: { actions: ["delete"] },
+            type: address.split(".")[0],
+            change: {
+              actions: ["delete"],
+              before: { [nameField[kind] ?? "name"]: name },
+            },
           })),
         }),
       );
@@ -219,7 +239,7 @@ it("lists everything a dry run would delete and deletes nothing", async () => {
     "bucket rw-staging-assets: 1 objects",
     "  object rw-staging-assets/pack/map.png",
     "bucket rw-staging-backups: 0 objects",
-    ...[...world.tofu.keys()].map((address) => `OpenTofu destroys: ${address}`),
+    ...[...world.tofu].map(([address, [, name]]) => `OpenTofu destroys: ${address} (${name})`),
     "dry run: nothing deleted; dispatch again with dry_run off to delete the above",
   ]);
   expect(world.changes).toEqual([]);
@@ -254,7 +274,12 @@ it("refuses another account, an unknown environment, a held lock and a running d
   );
   expect(world.requests).toBe(0);
   await expect(
-    retire("preview", oldCommit, { env, request: world.fetch, run: world.run, repository }),
+    retire("preview", oldCommit, {
+      env,
+      request: world.fetch,
+      run: world.run,
+      repository,
+    }),
   ).rejects.toThrow("preview is not a hosted environment");
   world.runs.push({ id: 7, status: "waiting" });
   await expect(retireWith(world, oldCommit, true)).rejects.toThrow(
@@ -264,4 +289,18 @@ it("refuses another account, an unknown environment, a held lock and a running d
   world.state.set("staging/terraform.tfstate.tflock", JSON.stringify({ ID: "lock-1", Who: "ci" }));
   await expect(retireWith(world, oldCommit, true)).rejects.toThrow(/held by ci .*nothing retired/u);
   expect(world.changes).toEqual([]);
+});
+
+it("refuses a destroy plan of another deployment than the commit's", async () => {
+  const world = fakeWorld();
+  // The state now holds the deployment under the clockgrove- names, made after the old one retired.
+  world.scripts.delete("rw-staging-runtime");
+  for (const [address, [kind, name]] of world.tofu)
+    world.tofu.set(address, [kind, name.replace("rw-staging-", "clockgrove-staging-")]);
+  for (const remove of [false, true])
+    await expect(retireWith(world, oldCommit, remove)).rejects.toThrow(
+      `the destroy plan would delete cloudflare_queue.runtime["worldReactions"] named clockgrove-staging-world-reactions, which commit ${oldCommit} did not deploy`,
+    );
+  expect(world.changes).toEqual([]);
+  expect(world.tofu.size).toBe(8);
 });

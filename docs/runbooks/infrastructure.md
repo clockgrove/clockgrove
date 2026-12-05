@@ -140,7 +140,7 @@ The hand-dispatched **Retire a deployment** workflow (`.github/workflows/retire.
 1. **Hold deploys.** It refuses a live Guarded release run or held lock.
 2. **Back up.** It prints the newest state backup key.
 3. **Delete the old Worker** and its Workflows.
-4. **Destroy the old resources.** It empties the three buckets and applies a reviewed `tofu plan -destroy` without `prevent_destroy`.
+4. **Destroy the old resources.** It empties the three buckets and applies a reviewed `tofu plan -destroy` without `prevent_destroy`. It refuses a plan that deletes a name the commit did not deploy, as when the state already holds a newer deployment.
 5. **Check.** No old name but the metrics dataset remains in Cloudflare or Neon.
 
 A dry run only lists; review it, then dispatch with `dry_run` off. Stopped midway, dispatch again. See [Held lock](#held-lock) and [Lost state](#lost-state).
