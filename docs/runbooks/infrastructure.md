@@ -111,7 +111,7 @@ Do these in order for a new `staging` or `development` environment. The first de
 5. **OpenTofu state bucket.** Create an R2 bucket in the same account and an R2 API token with Object Read & Write on that bucket only. Its key ID and secret become `INFRA_STATE_ACCESS_KEY_ID` and `INFRA_STATE_SECRET_ACCESS_KEY`.
 6. **Neon.** Create an organization API key (`NEON_API_KEY`). On Neon Free, keep retention at the Free maximum and compute within 2 CU. The config sets no suspend timeout, because Free refuses one.
 7. **GitHub environment.** Create the environment with a required reviewer ([Staging sign-off](#staging-sign-off)). Add the secrets `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space), `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY` and `ARTIFACT_KEYRING`. Add the variables `INFRA_STATE_BUCKET`, `OWNER_SETUP_READY=true` and `ACTIVATION_PREREQUISITES_READY=true`. Set the repository variable `REPOSITORY_DEPLOYMENT_ENABLED=true` last.
-8. **First deploy.** Run the **Guarded release** workflow by hand with `candidate` (a main commit) and `quality_run_id` (its successful main Quality run). Approve the waiting `staging` job. The deploy ends with `pnpm infra:plan` and `pnpm test:cloud` against what it published.
+8. **First deploy.** [Cut a release candidate](release.md#release-candidates), then run **Guarded release** with `candidate` and `quality_run_id`. Approve the waiting `staging` job. The deploy ends with `pnpm infra:plan` and `pnpm test:cloud` against what it published.
 
 ### When a deploy fails
 
@@ -127,7 +127,7 @@ The deploy withholds output that may hold secrets. What it prints names the caus
 | `Cloudflare account workers.dev subdomain unavailable …` | No workers.dev subdomain | Step 3a |
 | `database migrations` fails with `available pgvector extension must be exactly one of …; found <version>` | Neon ships an unaccepted pgvector version | Add it to `supportedPgvectorVersions` in `scripts/database/lib.mjs` |
 | `database migrations` fails with `the database already holds the clockgrove schema; …` | The environment was deployed before; a database is recreated from the baseline, never changed ([database runbook](database.md)) | Delete the Neon database (its data is lost), then dispatch again |
-| No main commit has a successful main Quality run | Quality has not finished | Wait; pushes to main never cancel it |
+| No successful dispatched Quality run | No candidate cut or finished | [Cut one](release.md#release-candidates) |
 
 ### Moving a deployment to the Clockgrove names
 
@@ -154,7 +154,7 @@ A dry run only lists; review it, then dispatch with `dry_run` off. Stopped midwa
 - Both read the target with the [get-an-environment API](https://docs.github.com/en/rest/deployments/environments#get-an-environment); `staging` must have exactly one required-reviewers rule. A missing environment fails rather than being created unprotected.
 - The deploy requires `OWNER_SETUP_READY` and `ACTIVATION_PREREQUISITES_READY` to equal `true`.
 - `release.yml` calls `deploy.yml` with `secrets: inherit`; a called workflow otherwise gets none. Each step maps only the secrets it uses.
-- Main pushes deploy to `development` only once `development.json` holds real routing metadata.
+- A cut candidate deploys to `development` only once `development.json` holds real routing metadata.
 - Deploys serialize per environment and are never cancelled.
 
 ### Staging sign-off

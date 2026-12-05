@@ -1,10 +1,18 @@
-# Releasing `@clockgrove/client`
+# Releasing
+
+## Release candidates
+
+Receipts, the evidence manifest and the immutable candidate are built for a release candidate and nightly, never for a pull request.
+
+To cut one, run **Actions → Quality → Run workflow** on `main`; it uploads `quality-evidence`. **Guarded release** deploys only such a run: to `development` automatically, to `staging` when dispatched ([infrastructure](infrastructure.md)).
+
+## The `@clockgrove/client` package
 
 `@clockgrove/client` is the one Clockgrove package published to npm. Every other workspace package stays `private`. It carries the client SDK with the client-facing protocol (`packages/contracts/src/client.ts`) compiled in, and has no dependencies; see the [client README](../../packages/client/README.md#published-package).
 
 The `Client release` workflow (`.github/workflows/client-release.yml`) publishes it with npm trusted publishing. No npm token is stored anywhere. Each version carries npm provenance naming the workflow run and commit.
 
-## What a release runs
+### What a release runs
 
 The workflow is started by hand (`workflow_dispatch`) and runs only on `main`.
 
@@ -17,7 +25,7 @@ The workflow is started by hand (`workflow_dispatch`) and runs only on `main`.
 
 The same commands run locally: `pnpm --filter @clockgrove/client run release:pack`, then `release:verify` and `release:check` on the tarball it prints. `packages/client/test/package.journey.contract.test.ts` runs them on every pull request. `npm publish` or `pnpm publish` inside `packages/client` is refused by its `prepublishOnly` hook.
 
-## Cut a release
+### Cut a release
 
 1. Open a pull request that sets the new `version` in `packages/client/package.json` and merge it. Use semver; before 1.0 a breaking change raises the minor version.
 2. In GitHub, run **Actions → Client release → Run workflow** on `main`.
@@ -26,7 +34,7 @@ The same commands run locally: `pnpm --filter @clockgrove/client run release:pac
 
 A version already on npm is refused before the approval, so each release needs a new version.
 
-## One-time setup
+### One-time setup
 
 npm trusts a workflow only for a package that already exists. So the owner publishes the first version (0.1.0) by hand, once.
 
