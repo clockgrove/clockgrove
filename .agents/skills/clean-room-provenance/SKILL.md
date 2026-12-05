@@ -11,7 +11,7 @@ Clockgrove is public. Every file is either original Clockgrove work or recorded 
 
 These win over this page.
 
-- `README.md`, "Clean-room and publication boundary".
+- `CONTRIBUTING.md`, "Clean-room and publication boundary".
 - `CONTRIBUTING.md`, "Before you start" and "Pull requests".
 - `docs/runbooks/development.md`: the `provenance.json`, `REUSE.toml`, SBOM and secret-name rules.
 - `AGENTS.md`: Dependencies, and the publication boundary under Product and capability boundaries.

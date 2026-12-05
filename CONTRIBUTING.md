@@ -6,10 +6,15 @@ Clockgrove is licensed under the [MIT License](LICENSE). By opening a pull reque
 
 ## Before you start
 
-- Set up a checkout with the [quick start](README.md#quick-start), then the tools and checks in [Working on Clockgrove](README.md#working-on-clockgrove).
+- Set up a checkout with the [quick start](README.md#quick-start), then the tools and checks in the [development runbook](docs/runbooks/development.md#tools).
 - Read [AGENTS.md](AGENTS.md) for the repository rules. They apply to human and agent contributors alike.
 - Use the commands in [docs/runbooks/development.md](docs/runbooks/development.md) and the test rules in [docs/runbooks/testing.md](docs/runbooks/testing.md).
-- Keep within the [clean-room and publication boundary](README.md#clean-room-and-publication-boundary). Code, data or assets that are not original Clockgrove work need a [provenance.json](provenance.json) entry with source, license and reason. npm dependencies are covered by the SBOM instead.
+- Keep within the [clean-room and publication boundary](#clean-room-and-publication-boundary). Code, data or assets that are not original Clockgrove work need a [provenance.json](provenance.json) entry with source, license and reason. npm dependencies are covered by the SBOM instead.
+
+## Clean-room and publication boundary
+
+- Clockgrove is independently developed. Never copy private source, repository history, credentials, data, prompts, proprietary assets or artifacts from unrelated projects or employers.
+- Write every file as if it is public. Personal deployment details, private account or recovery information and unpublished working history do not belong here.
 
 ## Issues
 

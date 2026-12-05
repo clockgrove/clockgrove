@@ -36,7 +36,7 @@ Start from the Documentation map and read only the contract for the package or s
 - `clockgrove/pendulum` is an external development tool. It may operate this repository but is never a product or runtime dependency.
 - Agent skills live in `.agents/skills/<name>/`; `.claude/skills/<name>` is a symlink to each. Where a skill and a repository doc differ, the doc wins.
 - Copilot Memory and agent-session history are derived context. Rebuild consequential state from the repository and GitHub.
-- Keep the clean-room and publication boundary in `README.md`: no private source, credentials, unpublished operational history or unrelated proprietary artifacts.
+- Keep the clean-room and publication boundary in `CONTRIBUTING.md`: no private source, credentials, unpublished operational history or unrelated proprietary artifacts.
 
 ## Dependencies
 

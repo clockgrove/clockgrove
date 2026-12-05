@@ -2,43 +2,20 @@
 
 <img src="assets/brand/clockgrove/web/icon-192.png" width="96" height="96" alt="Clockgrove mark: tree rings with a twig and a leafy branch for clock hands">
 
-Clockgrove is an open-source platform for persistent worlds: places that keep time, change while nobody is watching, remember what happened, and can tell you why. It is for developers who want to build such a world, or to study how one is put together.
+Clockgrove is an open-source engine for persistent worlds: places that keep time, change while nobody watches, remember what happened, and can say why. It is a library and toolchain you embed and run in your own cloud account, not a hosted service. Each world lives in its own repository and pins a Clockgrove commit.
 
-A world's physical facts (weather, food, movement, growth) come from a deterministic simulation and are stored as a journal of events. Its inhabitants perceive, decide and, in later work, converse. Language models may reason and propose, but they never decide what is physically true.
+## How it works
 
-Clockgrove is the platform, not a particular world. Each world lives in its own repository; this one carries only its own test worlds, `worlds/fixture` and `worlds/playground`.
-
-Clockgrove is an engine you deploy yourself, not a hosted service. The unit of deployment is a world: your world pack plus a pinned Clockgrove, deployed into your own cloud account. Nobody signs in to Clockgrove itself. It has two kinds of user:
-
-- **Developers** clone Clockgrove, write a world pack and configure their own cloud and identity provider. Clockgrove supplies the runtime (one Cloudflare Worker with World, Space and ActorAgent Durable Objects, queues, workflows, a Neon PostgreSQL journal and R2), the world MCP server, the TypeScript client SDK with a plain-text client, and the protocol conformance suite any client can run. Clockgrove is an SDK, not a UI: clients with a user interface are built downstream, and nothing here depends on them. Its deploy tooling targets only this repository's qualified commit, for the `development` and validation environments; deploying a developer's world pack, and any `production` deployment, are not built yet.
-- **Players** sign in through the game's own app, with whatever identity provider the game chooses; the engine has no sign-in. A world's deployment names the token issuers it trusts (an OIDC provider, or a game backend's shared key), and every request and connection carries a short-lived token from one of them, which the engine verifies and maps to its own principal ([runtime runbook](docs/runbooks/runtime.md#trusted-token-issuers)). The deployment's runtime serves the approval and run-inspection routes for its owner role; the tools that present them are clients.
-
-> Build persistent worlds from deterministic physical truth plus subjective, agentic cognition.
-
-**Before you go further:**
-
-- Clockgrove is in active development, with no release and no hosted demo. Everything here runs on your own machine. See [Status](#status).
-- The supported setup is Linux with Node.js 24.21.0 and pnpm 12.9.1, both exact. A local world (`pnpm dev:world`) also needs PostgreSQL 18.6 with pgvector 0.8.7, also exact.
-- Local use needs no account, API key or cloud resource, and costs nothing.
-- Pull requests from outside contributors are not accepted before 1.0. Issues are welcome. See [Help, security, contributing and license](#help-security-contributing-and-license).
-
-## What it does today
-
-| You can | With | Status |
-| --- | --- | --- |
-| Run a world headlessly: seed it, send commands, advance time, replay and verify it | `packages/simulator` and its `clockgrove` CLI | Built |
-| Write a world pack and check it against the engine | `packages/world-pack-sdk`, pack conformance | Built |
-| Keep a world's history in PostgreSQL and replay it | `packages/persistence`, `db/schema` | Built |
-| Run a world on the actor runtime (Cloudflare Workers; workerd locally) | `apps/runtime` | Built locally; hosted qualification pending |
-| Run a local world for any client, and watch it with the plain-text client | `pnpm dev:world`, `packages/client` | Wave 4, underway |
-| Talk with inhabitants and connect tools over MCP | `apps/runtime`, `packages/model-gateway` | Wave 5, in progress; not in the local world below |
-| Memory and learning, authoring through preview timelines, a complete demo world, the open-source GA release | See the wave plans | Planned, Waves 6 to 9 |
-
-A *wave* is one large, mostly sequential stage of the delivery plan. There are ten, numbered 0 to 9; the plans for Waves 6 to 9 are in [`docs/waves/`](docs/waves/).
+- A world is born from a **world pack**: an immutable, versioned definition of its spaces, actors, rules and policies.
+- A deterministic kernel computes physical facts: weather, food, movement, perception, decisions. It reads no wall clock and no unseeded randomness.
+- Every change is a typed **command**. It is authorized and validated, then committed as **events** or refused with a reason.
+- The PostgreSQL **journal** of events is the one durable truth. Everything else is rebuilt from it, and replay verifies it.
+- Language models reason and propose through the model gateway. They never decide what is physically true.
+- The runtime runs a world on Cloudflare Workers, or in workerd locally. Clients connect through the scene protocol with a client SDK.
 
 ## Quick start
 
-This path goes from a clean clone to a world you have changed, advanced and verified. It needs Linux, Git, [Node.js 24.21.0](https://nodejs.org/) and Corepack, which ships with Node.js. If you use [mise](https://mise.jdx.dev/), `mise install` provides the Node.js and pnpm pinned in `mise.toml`.
+You need Linux, Git, and Node.js 24.21.0 with Corepack. `mise install` provides the Node.js and pnpm versions pinned in `mise.toml`.
 
 ```bash
 git clone https://github.com/clockgrove/clockgrove.git
@@ -47,181 +24,52 @@ corepack enable
 pnpm install --frozen-lockfile --ignore-scripts
 ```
 
-The install deliberately runs no dependency lifecycle scripts. Now seed the fixture world (`worlds/fixture/reference`, a neutral test world with a den, a porch, a cedar and three inhabitants), make it rain hard, and let an hour pass:
+Run the fixture world headlessly: seed it, make it rain, advance one hour, then verify it by replay.
 
 ```bash
-cg() { node packages/simulator/cli/clockgrove.mjs "$@" 2>/dev/null; }
-STATE="$(mktemp -d)/hall.state"
-
-cg simulate seed --pack worlds/fixture/reference --out "$STATE" > /dev/null
+cg() { node packages/simulator/cli/clockgrove.mjs "$@"; }
+STATE="$(mktemp -d)/fixture.state"
+cg simulate seed --pack worlds/fixture/reference --out "$STATE"
 cg simulate command --state "$STATE" \
-  --command '{"type":"world.weather.set","version":2,"payload":{"rainIntensity":9000}}' > /dev/null
-cg simulate advance --state "$STATE" --to 8643600000 > "$STATE.hour.json"
-```
-
-Each command prints one JSON document and takes a few seconds; `2>/dev/null` hides a Node.js warning about loading TypeScript. This world's clock starts at simulation time `8640000000` milliseconds, so `8643600000` is one hour later. Rain intensity runs from 0 to 10000.
-
-Ask what everyone decided, and why:
-
-```bash
-node -e '
-const { result } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-for (const { decision: d } of result.decisionTraces) {
-  console.log(d.objectId, "->", d.selectedAction?.kind ?? "none", d.selectedAction?.targetObjectId ?? "");
-  for (const c of d.candidates.filter((c) => c.action.kind === "seek-shelter"))
-    console.log("   shelter", c.action.targetObjectId, c.excludedReason ?? "considered");
-}
-console.log("final state", result.finalStateHash);' "$STATE.hour.json"
-```
-
-```text
-fixture.companion -> seek-shelter fixture.den
-   shelter fixture.cedar-hollow not-perceived
-   shelter fixture.den considered
-   shelter fixture.porch not-perceived
-fixture.dependent -> seek-shelter fixture.den
-   shelter fixture.cedar-hollow not-perceived
-   shelter fixture.den considered
-   shelter fixture.porch not-perceived
-fixture.keeper -> stay
-   shelter fixture.cedar-hollow not-perceived
-   shelter fixture.den not-perceived
-   shelter fixture.porch not-perceived
-final state a6140315b31ec6595a34af08d9cf8fa21d7b82683d950b3516c0d90629a3e883
-```
-
-Two inhabitants head for the den. The keeper stays out in the rain, and the record says why: it perceived no shelter, so none was a choice it could make. Every decision keeps its candidates, their scores and the reason each one was excluded.
-
-Your final state hash should equal the one above. The simulation reads no wall clock and no unseeded randomness, so the same pack and the same steps give the same bytes. `verify` checks that by replaying the recorded steps:
-
-```bash
+  --command '{"type":"world.weather.set","version":2,"payload":{"rainIntensity":9000}}'
+cg simulate advance --state "$STATE" --to 8643600000
 cg simulate verify --bundle "$STATE"
 ```
 
-It exits 0 and prints `"status":"ok"` with the same `finalStateHash`.
+- Each command prints one JSON document on stdout.
+- `--to` is an absolute simulation time in milliseconds. The fixture clock starts at `8640000000`.
+- `advance` returns each inhabitant's decision trace: its candidates, and why any was excluded.
+- `verify` replays the recorded steps and exits 0 with `"status":"ok"`.
 
-**Try one change.** Seed a second state, skip the weather command, advance to the same time and print the decisions again: `fixture.dependent` no longer chooses shelter. `cg simulate diff <a> <b>` lists where two state files differ. The [CLI reference](packages/simulator/docs/cli.md) covers every command, output field and exit code.
+The [CLI reference](packages/simulator/docs/cli.md) covers every command, output field and exit code.
 
-### Run a world for a client
-
-`pnpm dev:world` runs the same fixture world as a local process that any client connects to through the protocol alone. It also needs PostgreSQL 18.6 with pgvector 0.8.7 on `PATH`; no other version is accepted. On Ubuntu 26.04, `scripts/ci/toolchain.sh postgresql pgvector` installs that exact set.
+To run a local world that any client can connect to, you also need PostgreSQL 18.6 with pgvector 0.8.7 on `PATH`:
 
 ```bash
-pnpm dev:world                                   # the fixture world on http://127.0.0.1:8787
-pnpm dev:world --pack worlds/playground --seed a  # another pack, reseeded; --port 0 picks a free port
+pnpm dev:world
 ```
 
-It starts a temporary PostgreSQL cluster and the runtime in workerd, and when the world accepts connections prints one JSON line on stdout: the origin, the scene endpoint, the world's scope and a credential for its owner and for a player. Ctrl-C removes everything it made. The [development reference](docs/runbooks/development.md#local-world) has the line's fields and options; [`packages/client`](packages/client/README.md#run-a-local-world) shows how a client reads it and connects. To watch it with the plain-text client:
+When the world accepts connections, it prints one JSON line: the origin, the world's scope, and an owner and a player credential. Ctrl-C removes everything it made. Watch the world with the plain-text client:
 
 ```bash
 CLOCKGROVE_CREDENTIAL=<player credential> pnpm text-client --tenant <id> --world <id> --timeline <id> --space <id>
 ```
 
-## How it fits together
+## Where to go next
 
-The words this repository uses:
+- [Documentation index](docs/clockgrove-documentation-index.md): authority order, fixed decisions, terms, and a map of every document.
+- [Protocols](docs/protocols/): wire and cross-package contracts, such as the [scene protocol](docs/protocols/scene-protocol.md).
+- [Development runbook](docs/runbooks/development.md): tools, checks, and the [local world](docs/runbooks/development.md#local-world) with its options.
+- [Testing runbook](docs/runbooks/testing.md): test rules and the test budget.
+- [Database](docs/runbooks/database.md), [journal and replay](docs/runbooks/journal-replay.md), [runtime](docs/runbooks/runtime.md) and [infrastructure](docs/runbooks/infrastructure.md) runbooks.
+- [Client SDK](packages/client/README.md): connecting, the plain-text client and the conformance suite.
+- [Simulator](packages/simulator/README.md) and [world-pack SDK](packages/world-pack-sdk/README.md): seeding, scenarios and writing packs.
+- [AGENTS.md](AGENTS.md): repository rules and the per-package documentation map.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how changes are made. No outside pull requests before 1.0; issues are welcome.
+- [SECURITY.md](SECURITY.md): report a vulnerability privately.
+- [BRAND.md](BRAND.md) and [STYLE.md](STYLE.md): brand and visual style.
+- [Wave plans](docs/waves/): planned work. [GitHub Issues](https://github.com/clockgrove/clockgrove/issues) hold live status.
 
-| Term | Meaning |
-| --- | --- |
-| World | One persistent place with its own clock, history and inhabitants. |
-| World pack | The immutable, versioned definition a world is born from: spaces, actors, rules, policies and assets. |
-| Actor | A durable, addressable inhabitant or object. An actor is an identity, not a running process or a model. |
-| Command | A typed request to change the world. It is authorized and validated, then accepted or refused with a reason. |
-| Event | A recorded fact that an accepted command produced. |
-| Journal | The ordered event history in PostgreSQL. It is the one durable truth; everything else can be rebuilt from it. |
-| Timeline | One line of a world's history. |
+## License
 
-The parts and what each does:
-
-| Part | What it does |
-| --- | --- |
-| [`packages/kernel`](packages/kernel/README.md) | The deterministic core: commands, events, movement, perception, weather, ecology, decisions, lifecycle. No I/O. |
-| [`packages/simulator`](packages/simulator/README.md) | Seeds worlds from packs, runs scenarios and checks packs. Home of the `clockgrove` CLI. |
-| [`packages/world-pack-sdk`](packages/world-pack-sdk/README.md) | Validates and builds world packs. |
-| `packages/persistence`, `db/` | The PostgreSQL journal, replay and schema baseline. |
-| `packages/application`, `packages/contracts`, [`packages/domain`](packages/domain/README.md) | Typed application authority, shared contracts and domain vocabulary. |
-| [`packages/model-gateway`](packages/model-gateway/README.md) | The one path from cognition to a language model. |
-| [`apps/runtime`](apps/runtime/README.md) | The world runtime for Cloudflare Workers: commands, scheduling, realtime scene delivery. |
-| [`packages/client`](packages/client/README.md) | The TypeScript client SDK, the plain-text client (`pnpm text-client`) and the protocol conformance suite. |
-| [`worlds/fixture`](worlds/fixture/README.md) | Clockgrove's own test worlds. Platform code names no other world. |
-| `infra/` | Environment and deployment configuration (OpenTofu, Wrangler). Not needed locally. |
-
-A few boundaries are intentionally strong:
-
-- **The simulation kernel owns physical semantics.** Models may reason, speak, plan and propose actions, but canonical mutations pass typed authorization and validation.
-- **PostgreSQL is canonical durable world truth.** Runtime actors, queues, caches, indexes and client state are recoverable execution or projection state.
-- **Logical identity is not runtime placement.** An actor or object does not imply a permanently resident process or model.
-- **Objective state and subjective cognition remain distinct.** Perception, testimony, belief and memory are evidence-bearing, actor-relative state rather than disguised global facts.
-- **Replay and explanation are product features.** Important behavior should be causally inspectable.
-- **Provider boundaries stay replaceable.** Cloud, authentication, model, tool, renderer and infrastructure SDKs remain behind project-owned contracts where they affect durable semantics.
-
-### Related repositories
-
-- [`clockgrove/pendulum`](https://github.com/clockgrove/pendulum): the agent tooling used to develop Clockgrove through GitHub Issues, pull requests and checks. `.github/workflows/pendulum.yml` runs it. Clockgrove does not need it to build or run. Agent skills for working in this repository live in `.agents/skills/`, with `.claude/skills/` linking to them.
-- `clockgrove/.github`: the organization profile and shared GitHub metadata.
-
-## Accounts and secrets
-
-Local development and CI need none: the local world runs on a temporary database and fixture models. `.env.example` and `.dev.vars.example` list only the *names* a hosted environment needs, with no values. Real values live in the operator's secret manager, never in the repository. Setting up a hosted environment is an operator task, described in the [infrastructure runbook](docs/runbooks/infrastructure.md#setting-up-a-hosted-environment).
-
-## When something goes wrong
-
-| Situation | What you do |
-| --- | --- |
-| A `cg` command prints nothing | Run it without `2>/dev/null` to see the error it wrote. |
-| Your hash differs, or a check refuses your Node.js or pnpm version | Install exactly Node.js 24.21.0 and run `corepack enable`, so pnpm 12.9.1 comes from `package.json`. |
-| Install fails with `ERR_PNPM_IGNORED_BUILDS` | Install with `--ignore-scripts`, as shown. See [dependency install scripts](docs/runbooks/development.md#dependency-install-scripts). |
-| `simulate seed` exits 2 with `OUT_EXISTS` | `--out` never overwrites. Choose a new path or delete the old state file. |
-| `simulate advance` exits 1 with `TARGET_NOT_AFTER_CURRENT` | `--to` is an absolute simulation time. Use a value after the world's current time. |
-| The CLI printed JSON with a `refusal` | Look up `refusal.code` in the [CLI reference](packages/simulator/docs/cli.md#exit-codes) and the [refusal codes](packages/simulator/docs/refusal-codes.md). |
-| `pnpm dev:world` fails with `PostgreSQL 18.6 is required` | Every PostgreSQL tool must report 18.6, with pgvector 0.8.7. See [local prerequisites](docs/runbooks/database.md#local-prerequisites-and-isolation). |
-| A temporary database is left behind | Only a SIGKILL of the launcher causes this. Stop with Ctrl-C instead, and delete the leftover directory from your temporary folder. |
-
-## Documentation
-
-Start with the [documentation index](docs/clockgrove-documentation-index.md). It says which document wins when two disagree, and lists the accepted decisions and the wave plans.
-
-| To | Read |
-| --- | --- |
-| Understand the architecture | [Fixed decisions](docs/clockgrove-documentation-index.md#fixed-decisions), [accepted ADRs](docs/adr/) |
-| See what each wave delivers | [`docs/waves/`](docs/waves/), [incremental-delivery ADR](docs/adr/clockgrove-adr-incremental-wave-delivery-and-evidence.md) |
-| Drive the simulator from the command line | [CLI reference](packages/simulator/docs/cli.md), [scenarios](packages/simulator/docs/scenarios.md) |
-| Write a world pack | [Source and compatibility](packages/world-pack-sdk/docs/source-and-compatibility.md), [pack conformance](packages/simulator/docs/conformance.md) |
-| Build a world in its own repository | [External worlds from a pinned checkout](packages/simulator/docs/conformance.md#external-worlds-from-a-pinned-checkout), [world inputs](docs/protocols/world-presentation.md) |
-| Set up tools and run the checks | [Development reference](docs/runbooks/development.md), [testing rules](docs/runbooks/testing.md) |
-| Work with the database, journal and replay | [Database runbook](docs/runbooks/database.md), [journal and replay](docs/runbooks/journal-replay.md) |
-| Operate the runtime | [Runtime runbook](docs/runbooks/runtime.md), [infrastructure runbook](docs/runbooks/infrastructure.md) |
-| Find a package's contract | The [documentation map](AGENTS.md#documentation-map) in AGENTS.md |
-| Read how residents write field guides and how "why" comparisons work | [Field guides and counterfactual Why ADR](docs/adr/clockgrove-adr-field-guides-and-counterfactual-why.md) |
-| Follow the brand and visual direction | [BRAND.md](BRAND.md), [STYLE.md](STYLE.md) |
-| Learn how AI-made content is disclosed to players | [AI content disclosure policy](docs/policy/ai-content-disclosure.md) |
-
-## Working on Clockgrove
-
-The quick start is enough for the simulator. The full check set also needs Python 3, Git LFS, PostgreSQL 18.6 with pgvector 0.8.7 and OpenTofu 1.13.1. The [development reference](docs/runbooks/development.md#tools) lists each tool and has a script that verifies them. Before proposing a change, run:
-
-```bash
-pnpm format            # apply formatting and safe fixes
-pnpm check             # read-only: formatting, lint, types, package boundaries, doc links
-pnpm test              # offline tests
-pnpm run verify:docs   # ADR and wave-plan validation
-```
-
-`node scripts/bootstrap.mjs /absolute/owned/evidence-directory` runs the complete local set (install, checks, tests, database, runtime, infrastructure validation) and records its evidence in that directory, which you keep outside the checkout. It needs no hosted credentials.
-
-## Clean-room and publication boundary
-
-Clockgrove is independently developed. Do not copy private source code, repository history, credentials, data, prompts, proprietary assets or implementation artifacts from unrelated projects or employers into this repository.
-
-Canonical repository content is written as if it may be public. Personal deployment details, private account and recovery information, credentials and unpublished working history do not belong here.
-
-## Status
-
-There is no release line and no version to depend on yet: the root package is `0.0.0` and private, and a world repository pins a Clockgrove commit. The foundation, deterministic kernel, journal and replay, and actor runtime (Waves 0 to 3) are built. The visual projection (Wave 4) is underway, and qualification on the validation deployment is still pending. Conversations, models, capabilities and MCP (Wave 5) are in progress, and not yet part of the local world. Later waves add memory and learning, authoring, the reference-world demo and the open-source release. GitHub Issues hold the live state of each wave.
-
-## Help, security, contributing and license
-
-- **Questions and bugs:** search the [GitHub issues](https://github.com/clockgrove/clockgrove/issues), then open one with the matching form.
-- **Security:** report a vulnerability privately, as [SECURITY.md](SECURITY.md) describes, never in a public issue.
-- **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md) explains how the maintainers work. Outside pull requests open after 1.0.
-- **License:** [MIT](LICENSE). The Clockgrove name and logo are trademarks and are [not covered by it](assets/brand/clockgrove/README.md). [provenance.json](provenance.json) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) record content that is not original Clockgrove work.
+[MIT](LICENSE). The Clockgrove name and logo are trademarks, [not covered by it](assets/brand/clockgrove/README.md). [provenance.json](provenance.json) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) record content that is not original Clockgrove work.

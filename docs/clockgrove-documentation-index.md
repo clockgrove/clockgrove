@@ -19,7 +19,7 @@ The code is current behaviour. A document that disagrees with it is a bug: fix t
 | Path | What it holds |
 | --- | --- |
 | [`AGENTS.md`](../AGENTS.md#documentation-map) | Agent rules and the per-package documentation map |
-| [`README.md`](../README.md) | Install, first run, simulator CLI, troubleshooting |
+| [`README.md`](../README.md) | What Clockgrove is, quick start, where to go next |
 | [`docs/adr/`](adr/) | Accepted decisions: actor decision ladder, CORS headers, field guides and counterfactual Why, incremental wave delivery, world personas and object mobility |
 | [`docs/protocols/`](protocols/) | Wire and cross-package contracts: scene protocol, realtime projection, runtime world commands, conversations, runs, capabilities, MCP, timelines, usage, shared contracts |
 | `packages/<package>/docs/` | One contract per subsystem: kernel, domain, simulator, world-pack SDK, model gateway |
@@ -35,6 +35,8 @@ The code is current behaviour. A document that disagrees with it is a bug: fix t
 Changing one needs an ADR.
 
 - Deterministic physical truth is separate from model-backed cognition. Models and tools propose; typed, authorized application paths mutate canonical state.
+- Perception, testimony, belief and memory are actor-relative evidence, never global facts.
+- Replay and explanation are product features: important behaviour is causally inspectable.
 - PostgreSQL is canonical world history. Durable Objects, Queues, Workflows, indexes and client state are execution or rebuildable projection.
 - Management authority (identity links, provisioning) and Runtime authority (world truth, participation, projection) stay separate inside one deployment.
 - The engine never handles money ([usage](protocols/usage.md)).
@@ -53,6 +55,12 @@ Changing one needs an ADR.
 
 | Term | Meaning |
 | --- | --- |
+| World | One persistent place with its own clock, history and inhabitants |
+| World pack | The immutable, versioned definition a world is born from: spaces, actors, rules, policies and assets |
+| Command | A typed request to change the world; authorized, validated, then accepted or refused with a reason |
+| Event | A recorded fact that an accepted command produced |
+| Journal | The ordered event history in PostgreSQL; the one durable truth |
+| Timeline | One line of a world's history |
 | World repository | A world's own repository: its pack, art and goldens, built against a pinned Clockgrove commit |
 | Workspace | Administrative and resource-ownership boundary |
 | World membership | Participation in one world |
