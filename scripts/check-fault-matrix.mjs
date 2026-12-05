@@ -1,22 +1,15 @@
-// Wave 3 §17 failure and recovery matrix (docs/runbooks/runtime.md, "Failure and recovery matrix").
-// Each literal §17 row maps to cases, and each case is tested by a named test that exists, deferred
-// to a later wave, or pending on its owning issue. `pnpm check` runs this, so deleting or renaming a
+// The failure and recovery matrix (docs/runbooks/runtime.md, "Failure and recovery matrix").
+// Each listed fault maps to cases, and each case is tested by a named test that exists, deferred,
+// or pending on its owning issue. `pnpm check` runs this, so deleting or renaming a
 // cited test fails the check instead of silently leaving its case unproven.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import ts from "typescript";
 
-const MATRIX = "scripts/ci/wave3-fault-matrix.json";
-const PLAN = "docs/waves/clockgrove-wave-3-actor-fabric-implementation-plan.md";
-const FIELDS = { tested: ["file", "test", "command"], deferred: ["wave"], pending: ["issue"] };
-const FORMS = { deferred: ["wave", /^Wave \d+$/u], pending: ["issue", /^#\d+$/u] };
-
-/** The literal §17 rows: the bullets of the plan's "17. Failure and recovery matrix" section. */
-export function planRows(plan) {
-  const section = plan.split(/^## 17\. Failure and recovery matrix$/mu)[1]?.split(/^## /mu)[0];
-  return [...(section ?? "").matchAll(/^- (.+?)[;.]?$/gmu)].map((match) => match[1]);
-}
+const MATRIX = "scripts/ci/fault-matrix.json";
+const FIELDS = { tested: ["file", "test", "command"], deferred: ["to"], pending: ["issue"] };
+const FORMS = { deferred: ["to", /^(?:Wave \d+|post-GA)$/u], pending: ["issue", /^#\d+$/u] };
 
 /** The canonical command that runs a test file (docs/runbooks/development.md). */
 function commandOf(file, databaseFiles) {
@@ -38,13 +31,13 @@ function declaresTest(source, name) {
   ).test(code);
 }
 
-/** Problems with the matrix, given the plan's rows, each cited file's text and test:db's files. */
+/** Problems with the matrix, given its listed faults, each cited file's text and test:db's files. */
 export function faultMatrixProblems(matrix, rows, sources, databaseFiles) {
   const problems = [];
   for (const [index, entry] of matrix.rows.entries()) {
     const at = `${MATRIX} case ${index + 1} (${entry.row}: ${entry.case})`;
     const fields = FIELDS[entry.disposition];
-    if (!rows.includes(entry.row)) problems.push(`${at}: not a §17 row`);
+    if (!rows.includes(entry.row)) problems.push(`${at}: not a listed fault`);
     if (typeof entry.case !== "string" || entry.case === "") problems.push(`${at}: no case`);
     if (fields === undefined) {
       problems.push(`${at}: disposition must be tested, deferred or pending`);
@@ -72,15 +65,15 @@ export function faultMatrixProblems(matrix, rows, sources, databaseFiles) {
   }
   for (const row of rows)
     if (!matrix.rows.some((entry) => entry.row === row))
-      problems.push(`§17 row "${row}" has no case in ${MATRIX}`);
+      problems.push(`fault "${row}" has no case in ${MATRIX}`);
   return problems;
 }
 
 export async function checkFaultMatrix(root) {
   const read = (file) => readFile(path.join(root, file), "utf8");
   const matrix = JSON.parse(await read(MATRIX));
-  const rows = planRows(await read(PLAN));
-  assert(rows.length > 0, `${PLAN} §17 lists no rows`);
+  const rows = matrix.faults;
+  assert(rows.length > 0, `${MATRIX} lists no faults`);
   const files = [...new Set(matrix.rows.flatMap((entry) => (entry.file ? [entry.file] : [])))];
   const sources = new Map(
     await Promise.all(files.map(async (file) => [file, await read(file).catch(() => undefined)])),
@@ -111,5 +104,5 @@ export async function checkFaultMatrix(root) {
   assert.equal(control.length, 4, `fault matrix negative control: ${control.join("; ")}`);
   const problems = faultMatrixProblems(matrix, rows, sources, databaseFiles);
   assert.deepEqual(problems, [], problems.join("\n"));
-  console.log(`fault matrix: ${matrix.rows.length} cases cover the ${rows.length} §17 rows`);
+  console.log(`fault matrix: ${matrix.rows.length} cases cover the ${rows.length} faults`);
 }

@@ -33,7 +33,7 @@ import {
 // Issues 267 and 648: the scene carries a zone's settled channels, their bands, its mark capacity
 // and its recent marks as facts from state, the same live, in a patch to an open scene and in a
 // flashback of the moment; a marker the read's scene does not project is never named. How a zone
-// looks (labels, treatments, sentences, decal budgets) is the web client's, not the feed's.
+// looks (labels, treatments, sentences, decal budgets) is a client's, not the feed's.
 it("projects a scratched zone's settled channels, bands and marks from state, the same live and replayed", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);

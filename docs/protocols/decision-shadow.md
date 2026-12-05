@@ -225,7 +225,7 @@ The optional `message.moderationShadow` attaches the judgement to its message. F
 session-scoped under the conversation's privacy rules. A `ModerationShadowRecorded` journal event
 holds only a SHA-256 commitment to that evidence. Journal access alone does not grant session
 participation. An enforcing mode must support an attributed correction so a false block is
-reversible ([Wave 5 §6.2](../waves/clockgrove-wave-5-conversations-models-capabilities-mcp-implementation-plan.md#62-messages-and-turns)).
+reversible.
 Retries and replay reuse stored evidence. Shadow evidence has no projection delta and grants no
 world authority.
 

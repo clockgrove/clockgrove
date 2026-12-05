@@ -258,7 +258,7 @@ export type LifecycleState = z.infer<typeof lifecycleSchema>;
 /**
  * A portal endpoint names a place of the enclosing partition: an anchor or a region. `worldId`
  * and `partitionId` are optional; when present they must name the enclosing world and partition,
- * because version 1 never crosses worlds or partitions (cross-space transfer is Wave 11).
+ * because version 1 never crosses worlds or partitions (cross-space transfer is not built).
  */
 const portalScope = {
   worldId: id("WorldId").optional(),

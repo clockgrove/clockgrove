@@ -469,7 +469,7 @@ The tuples live only in `runtimeRouteName` (same file); `owners.ts`, `worker.ts`
 
 - **A change renames Durable Objects.** Changing `ROUTE_VERSION`, the prefix, the framing or a tuple
   gives new, empty instances that rehydrate from PostgreSQL. Old storage is rebuildable, never
-  migrated ([Wave 3 plan §7.2](../waves/clockgrove-wave-3-actor-fabric-implementation-plan.md#72-allowed-local-sqlite-state)).
+  migrated ([route names and epochs](../protocols/runtime-world-commands.md#route-names-and-epochs)).
   The routing epoch does not change, so it does not fence old names.
 - **Old names refuse.** Every entry point that can claim or commit recomputes its own name and throws
   `RuntimeRouteKeyMismatchError` on mismatch: SpaceDO and WorldDO commands, inspection, alarm
@@ -857,22 +857,23 @@ end (`deleted`, `superseded`, `retired`) and erases tombstoned bucket objects. I
 
 ## Failure and recovery matrix
 
-[Wave 3 plan §17](../waves/clockgrove-wave-3-actor-fabric-implementation-plan.md#17-failure-and-recovery-matrix)
-lists the faults to inject. `scripts/ci/wave3-fault-matrix.json` maps each §17 row to cases, each with
-its `row`, `case` and `disposition`:
+`scripts/ci/fault-matrix.json` lists the faults to inject under `faults`. Under `rows` it maps each
+fault to cases, each with its `row`, `case` and `disposition`:
 
 | Disposition | Fields |
 | --- | --- |
 | `tested` | `file`, exact `test` title and the `command` that runs it (`test`, `test:db` or `test:runtime`) |
-| `deferred` | `wave`: the ActorAgentDO row to Wave 5, the transfer row to Wave 11 |
+| `deferred` | `to`: the ActorAgentDO row to Wave 5; the transfer row to `post-GA` (cross-space transfer is not built) |
 | `pending` | `issue`: hosted behavior (eviction, deployment, Hyperdrive, route-name change, Workflow deployment) on issue 3 |
 
 `test` is the title as written, not Vitest's full name; an `it.each` title keeps its `%s`.
 Native-harness tests run in a child process, so a Vitest report shows only the parent test.
 
-`pnpm check` runs `scripts/check-fault-matrix.mjs`. It fails when a row has no case, a case names a
-non-§17 row, a cited file or test no longer exists outside comments, or a case's command does not run
-its file.
+`pnpm check` runs `scripts/check-fault-matrix.mjs`. It fails when:
+
+- a fault has no case, or a case names an unlisted fault;
+- a cited file or test no longer exists outside comments;
+- a case's command does not run its file.
 
 ### Canonical-database outage
 
@@ -916,7 +917,7 @@ hibernation does not reset it).
   `scene_connections_full`.
 
 Proof: `apps/runtime/test/scene-delivery.postgres.test.ts`. Hosted hibernation and redeploy stay
-pending on issue 3 ([Wave 4 manifest](../waves/clockgrove-wave-4-runtime-evidence.json)).
+pending on issue 3.
 
 ## Proactive actor activation
 
@@ -1135,7 +1136,7 @@ covers only that principal's messages to the actor.
   injection mark. False negatives: a threat not blocked, an injection not marked.
 
 Record candidates on issue 76. A future false block must be reversible by an attributed correction
-([Wave 5 §6.2](../waves/clockgrove-wave-5-conversations-models-capabilities-mcp-implementation-plan.md#62-messages-and-turns)).
+([moderation shadow](../protocols/decision-shadow.md#moderation-and-prompt-injection)).
 
 ### Actor-reply judging
 

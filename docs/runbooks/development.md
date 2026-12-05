@@ -78,7 +78,7 @@ Extend what the canonical scripts already run:
 
 Focused suites rerun files the canonical commands already run:
 
-- Wave 3 §18.1: `test:runtime:interleaving`, `test:runtime:alarms`, `test:runtime:queues`, `test:runtime:workflows`, `test:runtime:recovery`, `verify:runtime-scenario-parity`. `test:runtime:actors` and `test:runtime:transfers` are removed by plan amendment. `scripts/check-runtime-commands.mjs` (in `pnpm check`) refuses a §18.1 command with neither script nor removing amendment, a script naming no test file, and a file named by two scripts.
+- Runtime: `test:runtime:interleaving`, `test:runtime:alarms`, `test:runtime:queues`, `test:runtime:workflows`, `test:runtime:recovery`, `verify:runtime-scenario-parity`. `scripts/check-runtime-commands.mjs` (in `pnpm check`) owns this list. It refuses a listed command with no script, a script naming no test file, and a file named by two scripts.
 - Wave 4: `test:projection`, `test:realtime`, `test:realtime:load`.
 - Wave 5 §17: `test:conversations`, `test:cognition:fibers`, `test:model-gateway`, `test:capabilities`, `test:mcp`, `test:channels`, `test:security:mcp`, whose files `scripts/ci/qualify-wave5-scenarios.json` lists.
 

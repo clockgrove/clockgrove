@@ -40,6 +40,7 @@ cg simulate verify --bundle "$STATE"
 - `--to` is an absolute simulation time in milliseconds. The fixture clock starts at `8640000000`.
 - `advance` returns each inhabitant's decision trace: its candidates, and why any was excluded.
 - `verify` replays the recorded steps and exits 0 with `"status":"ok"`.
+- Each command also prints a Node.js `ExperimentalWarning` about loading TypeScript on stderr. It is harmless.
 
 The [CLI reference](packages/simulator/docs/cli.md) covers every command, output field and exit code.
 
@@ -59,6 +60,7 @@ CLOCKGROVE_CREDENTIAL=<player credential> pnpm text-client --tenant <id> --world
 
 - [Documentation index](docs/clockgrove-documentation-index.md): authority order, fixed decisions, terms, and a map of every document.
 - [Protocols](docs/protocols/): wire and cross-package contracts, such as the [scene protocol](docs/protocols/scene-protocol.md).
+- [World inputs](docs/protocols/world-presentation.md): building a world in its own repository against a pinned commit.
 - [Development runbook](docs/runbooks/development.md): tools, checks, and the [local world](docs/runbooks/development.md#local-world) with its options.
 - [Testing runbook](docs/runbooks/testing.md): test rules and the test budget.
 - [Database](docs/runbooks/database.md), [journal and replay](docs/runbooks/journal-replay.md), [runtime](docs/runbooks/runtime.md) and [infrastructure](docs/runbooks/infrastructure.md) runbooks.

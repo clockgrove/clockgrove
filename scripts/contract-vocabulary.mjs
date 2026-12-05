@@ -1,4 +1,4 @@
-// The browser-protocol vocabulary pin (issue 665: moved here from the web client's boundary check).
+// The browser-protocol vocabulary pin.
 // The shared contract shapes, closed vocabularies and scene-vocabulary digest are the engine's own
 // public surface, so `pnpm check` holds them whatever client reads them.
 import ts from "typescript";

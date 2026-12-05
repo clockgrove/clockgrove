@@ -1,6 +1,6 @@
 # AI content disclosure policy
 
-How Clockgrove tells players which content AI made (owner decision, 2026-11-07, issue 83). It uses Steam's two categories ([PC Gamer report](https://www.pcgamer.com/software/ai/steam-updates-ai-disclosure-form-to-specify-that-its-focused-on-ai-generated-content-that-is-consumed-by-players-not-efficiency-tools-used-behind-the-scenes/)): content made before shipping, and content a model makes while the game runs. It covers what players see, hear or read, and points at the plans that build each disclosure without changing their acceptance.
+How Clockgrove tells players which content AI made. It uses Steam's two categories ([PC Gamer report](https://www.pcgamer.com/software/ai/steam-updates-ai-disclosure-form-to-specify-that-its-focused-on-ai-generated-content-that-is-consumed-by-players-not-efficiency-tools-used-behind-the-scenes/)): content made before shipping, and content a model makes while the game runs. It covers what players see, hear or read, and points at the plans that build each disclosure without changing their acceptance.
 
 ## Pre-generated content
 
