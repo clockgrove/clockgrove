@@ -112,7 +112,7 @@ Crash contract:
 
 `computePayloadHash(payload)` is `sha256:` plus the lowercase hex SHA-256 of `canonicalBytes(payload)`. Every stored `payloadHash` is this value.
 
-`JOURNAL_EVENT_REGISTRY` lists the `(type, schemaVersion)` pairs written here: the four birth events, `RuntimeNoOpAccepted` and every `WORLD_KERNEL_EVENT_TYPES` type, all at version 2. `resolveEventType` tells an unknown type from a known type at an unknown version.
+`JOURNAL_EVENT_REGISTRY` (`packages/application/src/event-registry.ts`) lists every `(type, schemaVersion)` pair the repository appends. Shared-journal types are at version 2; private cognitive types are at their own versions. `resolveEventType` tells an unknown type from a known type at an unknown version.
 
 `verifyJournalRequest(request, registry)` checks every draft without side effects. It throws `JournalDraftRefusedError` (with `reason` and `eventId`) for the first refused draft, so nothing is written:
 
