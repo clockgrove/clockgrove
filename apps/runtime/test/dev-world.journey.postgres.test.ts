@@ -162,9 +162,8 @@ it("runs pnpm dev:world for the plain-text client and an MCP installation, and l
       headers: { authorization: `Bearer ${owner.credential}` },
       body: '{"version":1}',
     });
-    expect((await directory.json()).entries.map((entry: typeof scope) => entry.spaceId)).toEqual(
-      ready.spaces,
-    );
+    const { entries } = (await directory.json()) as { entries: (typeof scope)[] };
+    expect(entries.map((entry) => entry.spaceId)).toEqual(ready.spaces);
     // A game page on the named origin may read the world's answers; another origin may not.
     const preflight = async (from: string) =>
       (
