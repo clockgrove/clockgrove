@@ -3,9 +3,7 @@
 **Status:** Coding-agent implementation specification  
 **Version:** 1.9  
 **Date:** October 27, 2026
-**Parent plan:** `clockgrove-cloudflare-implementation-plan.md` v3.12  
-**Product source:** `clockgrove-prd-v0.5.md` v0.5.9  
-**Wave:** 9 of 13; technical/open-source GA  
+**Wave:** 9 of 10; technical/open-source GA  
 **Assumptions:** Waves 0–8 are qualified; Raccoon World is already demo-quality in clockgrove/raccoon-world  
 **Development tooling:** external tools such as `clockgrove/pendulum` may execute this wave; the released Clockgrove product does not depend on them.
 

@@ -3,10 +3,8 @@
 **Status:** Coding-agent implementation specification  
 **Version:** 1.6  
 **Date:** October 01, 2026
-**Parent plan:** `clockgrove-cloudflare-implementation-plan.md` v3.10  
-**Product source:** `clockgrove-prd-v0.5.md` v0.5.9  
 **Visual reference:** `6897ED26-A7B5-4F5E-8D90-B6524B538626.jpeg`  
-**Wave:** 8 of 13  
+**Wave:** 8 of 10  
 **Assumptions:** Waves 0–7 are qualified; all platform subsystems exist behind production contracts  
 **Development tooling:** external tools such as `clockgrove/pendulum` may execute and verify this wave through replaceable browser-capable execution environments. No specific workstation, operating system, or tool state is a product/runtime dependency.
 

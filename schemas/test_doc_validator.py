@@ -81,13 +81,12 @@ Amended (2026-11-01): the observer is Claude Code, the agent the maintainer orch
 **Version:** 1.0
 **Date:** August 18, 2026
 **Parent plan:** `clockgrove-cloudflare-implementation-plan.md` v3.8
-**Wave:** 99 of 13
 
 ---
 """
         with self.assertRaises(ValidationError) as context:
             validate_wave_plan_frontmatter(document)
-        self.assertIn("metadata field 'Product source' is required", context.exception.errors)
+        self.assertIn("metadata field 'Wave' is required", context.exception.errors)
 
     def test_invalid_status_is_rejected(self) -> None:
         document = """# ADR: Invalid Example

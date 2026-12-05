@@ -30,6 +30,8 @@ WAVE_OPTIONAL_FIELDS = frozenset(
         "Assumption",
         "Assumptions",
         "Decision source",
+        "Parent plan",
+        "Product source",
         "Development tooling",
         "Pendulum execution",
         "Filename note",
@@ -176,8 +178,6 @@ def _validate_wave(parsed: ParsedFrontmatter) -> list[str]:
     _require_status(metadata, WAVE_ALLOWED_STATUSES, errors)
     _require_field(metadata, "Version", errors)
     _require_field(metadata, "Date", errors)
-    _require_field(metadata, "Parent plan", errors)
-    _require_field(metadata, "Product source", errors)
     _require_field(metadata, "Wave", errors)
 
     _optional_version(metadata, errors)
@@ -190,7 +190,7 @@ def _validate_wave(parsed: ParsedFrontmatter) -> list[str]:
 
     _reject_unknown_fields(
         metadata,
-        required={"Status", "Version", "Date", "Parent plan", "Product source", "Wave"},
+        required={"Status", "Version", "Date", "Wave"},
         optional=WAVE_OPTIONAL_FIELDS,
         errors=errors,
     )
