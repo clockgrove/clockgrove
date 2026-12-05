@@ -1,35 +1,35 @@
 {
   "environment": "staging",
   "resources": {
-    "worker": "rw-staging-runtime",
+    "worker": "clockgrove-staging-runtime",
     "queues": {
       "worldReactions": {
-        "name": "rw-staging-world-reactions",
-        "deadLetter": "rw-staging-world-reactions-dlq"
+        "name": "clockgrove-staging-world-reactions",
+        "deadLetter": "clockgrove-staging-world-reactions-dlq"
       },
       "cognitiveIndexing": {
-        "name": "rw-staging-cognitive-indexing",
-        "deadLetter": "rw-staging-cognitive-indexing-dlq"
+        "name": "clockgrove-staging-cognitive-indexing",
+        "deadLetter": "clockgrove-staging-cognitive-indexing-dlq"
       },
       "externalEffects": {
-        "name": "rw-staging-external-effects",
-        "deadLetter": "rw-staging-external-effects-dlq"
+        "name": "clockgrove-staging-external-effects",
+        "deadLetter": "clockgrove-staging-external-effects-dlq"
       }
     },
     "buckets": {
-      "artifacts": "rw-staging-artifacts",
-      "assets": "rw-staging-assets",
-      "backups": "rw-staging-backups"
+      "artifacts": "clockgrove-staging-artifacts",
+      "assets": "clockgrove-staging-assets",
+      "backups": "clockgrove-staging-backups"
     },
-    "hyperdrive": "rw-staging-postgres",
-    "analytics": "rw-staging-metrics",
-    "aiGateway": "rw-staging-models",
-    "serviceToken": "rw-staging-operations",
-    "turnstile": "rw-staging-public",
+    "hyperdrive": "clockgrove-staging-postgres",
+    "analytics": "clockgrove-staging-metrics",
+    "aiGateway": "clockgrove-staging-models",
+    "serviceToken": "clockgrove-staging-operations",
+    "turnstile": "clockgrove-staging-public",
     "database": {
-      "project": "rw-staging-postgres",
-      "branch": "rw-staging-main",
-      "database": "rw-staging-world",
+      "project": "clockgrove-staging-postgres",
+      "branch": "clockgrove-staging-main",
+      "database": "clockgrove-staging-world",
       "roles": {
         "migrations": "clockgrove_migrator",
         "runtime": "clockgrove_runtime",

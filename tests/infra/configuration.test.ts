@@ -57,6 +57,9 @@ describe("infrastructure validator", () => {
     const secret = structuredClone(base);
     secret.domains[Object.keys(secret.domains)[0]] = "ghp_" + "b".repeat(36);
     expect(() => environmentSchema.parse(secret)).toThrow();
+    const legacy = structuredClone(base);
+    legacy.resources.worker = `rw-${base.environment}-runtime`;
+    expect(() => environmentSchema.parse(legacy)).toThrow(/canonical environment prefix/u);
     expect(() =>
       environmentSchema.parse({
         ...base,
@@ -128,10 +131,10 @@ describe("infrastructure validator", () => {
         config.queues.consumers[0].dead_letter_queue = "wrong";
       },
       (config: typeof original) => {
-        config.analytics_engine_datasets[0].dataset = "rw-production-metrics";
+        config.analytics_engine_datasets[0].dataset = "clockgrove-production-metrics";
       },
       (config: typeof original) => {
-        config.r2_buckets[0].bucket_name = "rw-production-artifacts";
+        config.r2_buckets[0].bucket_name = "clockgrove-production-artifacts";
       },
       (config: typeof original) => {
         config.triggers.crons = ["*/5 * * * *"];

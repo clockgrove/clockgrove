@@ -131,7 +131,7 @@ export const environmentSchema = z
     const checkNames = (value: unknown): void => {
       if (
         typeof value === "string" &&
-        !value.startsWith(`rw-${manifest.environment}-`) &&
+        !value.startsWith(`clockgrove-${manifest.environment}-`) &&
         value !== "aws-us-west-2" &&
         !value.startsWith("clockgrove_")
       )

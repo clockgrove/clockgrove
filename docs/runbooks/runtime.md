@@ -595,7 +595,7 @@ stay with the validation deployment.
 
 Runtime metrics go to Workers Analytics Engine. The port is `RuntimeMetrics`
 (`packages/application/src/metrics.ts`). `analyticsEngineMetrics` (`cloudflare-metrics.ts`) writes to
-the `METRICS` binding (`rw-<environment>-metrics`); `NO_METRICS` and `InMemoryRuntimeMetrics` serve
+the `METRICS` binding (`clockgrove-<environment>-metrics`); `NO_METRICS` and `InMemoryRuntimeMetrics` serve
 local runs and tests. A point is blobs `[name, tenantId, worldId, label]`, doubles `[value, count]`,
 index `tenantId`. `RUNTIME_METRIC_LABELS` declares every name and its closed label set. A count of 0
 below means none.
@@ -784,7 +784,7 @@ batch, then writes one successful disposition. It runs no simulation, cognition 
 - A malformed envelope or canonical inconsistency goes to the channel's DLQ (`*_DLQ` producer) on the
   first attempt and is acknowledged. If that send fails or the binding is absent, it retries like any
   other.
-- After exhaustion, Cloudflare routes the message to `rw-<environment>-world-reactions-dlq`. The
+- After exhaustion, Cloudflare routes the message to `clockgrove-<environment>-world-reactions-dlq`. The
   31st failed attempt, or a refused message's first, writes `world_reactions_dead_lettered`.
 - Where the body names a dispatch, the consumer records `dead_letter_class` and `dead_lettered_at`
   on it (best effort) for the [runtime-state inspector](#runtime-state-inspector).
