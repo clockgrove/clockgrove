@@ -1126,7 +1126,7 @@ export default {
   async queue(batch: MessageBatch, env: NativeEnvironment) {
     bootClock(env);
     if (
-      batch.queue === "rw-production-external-effects" &&
+      batch.queue === "clockgrove-production-external-effects" &&
       nativeResearch(env as NativeResearchEnvironment)
     ) {
       const service = nativeResearch(env as NativeResearchEnvironment)!;
@@ -1140,7 +1140,7 @@ export default {
       }
       return;
     }
-    if (batch.queue === "rw-production-world-reactions-dlq") {
+    if (batch.queue === "clockgrove-production-world-reactions-dlq") {
       const observer = env.WORLD_DO.get(env.WORLD_DO.idFromName("native-dlq-observer"));
       for (const message of batch.messages)
         await observer.recordDeadLetter(message.body, message.attempts);

@@ -1,35 +1,35 @@
 {
   "environment": "production",
   "resources": {
-    "worker": "rw-production-runtime",
+    "worker": "clockgrove-production-runtime",
     "queues": {
       "worldReactions": {
-        "name": "rw-production-world-reactions",
-        "deadLetter": "rw-production-world-reactions-dlq"
+        "name": "clockgrove-production-world-reactions",
+        "deadLetter": "clockgrove-production-world-reactions-dlq"
       },
       "cognitiveIndexing": {
-        "name": "rw-production-cognitive-indexing",
-        "deadLetter": "rw-production-cognitive-indexing-dlq"
+        "name": "clockgrove-production-cognitive-indexing",
+        "deadLetter": "clockgrove-production-cognitive-indexing-dlq"
       },
       "externalEffects": {
-        "name": "rw-production-external-effects",
-        "deadLetter": "rw-production-external-effects-dlq"
+        "name": "clockgrove-production-external-effects",
+        "deadLetter": "clockgrove-production-external-effects-dlq"
       }
     },
     "buckets": {
-      "artifacts": "rw-production-artifacts",
-      "assets": "rw-production-assets",
-      "backups": "rw-production-backups"
+      "artifacts": "clockgrove-production-artifacts",
+      "assets": "clockgrove-production-assets",
+      "backups": "clockgrove-production-backups"
     },
-    "hyperdrive": "rw-production-postgres",
-    "analytics": "rw-production-metrics",
-    "aiGateway": "rw-production-models",
-    "serviceToken": "rw-production-operations",
-    "turnstile": "rw-production-public",
+    "hyperdrive": "clockgrove-production-postgres",
+    "analytics": "clockgrove-production-metrics",
+    "aiGateway": "clockgrove-production-models",
+    "serviceToken": "clockgrove-production-operations",
+    "turnstile": "clockgrove-production-public",
     "database": {
-      "project": "rw-production-postgres",
-      "branch": "rw-production-main",
-      "database": "rw-production-world",
+      "project": "clockgrove-production-postgres",
+      "branch": "clockgrove-production-main",
+      "database": "clockgrove-production-world",
       "roles": {
         "migrations": "clockgrove_migrator",
         "runtime": "clockgrove_runtime",

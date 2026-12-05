@@ -1,6 +1,6 @@
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
-  "name": "rw-local-runtime",
+  "name": "clockgrove-local-runtime",
   "main": "../../apps/runtime/src/cloudflare-entry.ts",
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -39,47 +39,47 @@
   "workflows": [
     {
       "binding": "WORLD_PROVISIONING_WORKFLOW",
-      "name": "rw-local-world-provisioning-workflow",
+      "name": "clockgrove-local-world-provisioning-workflow",
       "class_name": "WorldProvisioningWorkflow"
     },
     {
       "binding": "WORLD_READINESS_WORKFLOW",
-      "name": "rw-local-world-readiness-workflow",
+      "name": "clockgrove-local-world-readiness-workflow",
       "class_name": "WorldReadinessWorkflow"
     },
     {
       "binding": "WORLD_CATCH_UP_WORKFLOW",
-      "name": "rw-local-world-catch-up-workflow",
+      "name": "clockgrove-local-world-catch-up-workflow",
       "class_name": "WorldCatchUpWorkflow"
     },
     {
       "binding": "WORLD_PACK_UPGRADE_WORKFLOW",
-      "name": "rw-local-world-pack-upgrade-workflow",
+      "name": "clockgrove-local-world-pack-upgrade-workflow",
       "class_name": "WorldPackUpgradeWorkflow"
     },
     {
       "binding": "INGESTION_WORKFLOW",
-      "name": "rw-local-ingestion-workflow",
+      "name": "clockgrove-local-ingestion-workflow",
       "class_name": "IngestionWorkflow"
     },
     {
       "binding": "CONSOLIDATION_WORKFLOW",
-      "name": "rw-local-consolidation-workflow",
+      "name": "clockgrove-local-consolidation-workflow",
       "class_name": "ConsolidationWorkflow"
     },
     {
       "binding": "AUTHORING_WORKFLOW",
-      "name": "rw-local-authoring-workflow",
+      "name": "clockgrove-local-authoring-workflow",
       "class_name": "AuthoringWorkflow"
     },
     {
       "binding": "AGENT_JOB_WORKFLOW",
-      "name": "rw-local-agent-job-workflow",
+      "name": "clockgrove-local-agent-job-workflow",
       "class_name": "AgentJobWorkflow"
     },
     {
       "binding": "TRANSFER_RECOVERY_WORKFLOW",
-      "name": "rw-local-transfer-recovery-workflow",
+      "name": "clockgrove-local-transfer-recovery-workflow",
       "class_name": "TransferRecoveryWorkflow"
     }
   ],
@@ -87,51 +87,51 @@
     "producers": [
       {
         "binding": "WORLD_REACTIONS_QUEUE",
-        "queue": "rw-local-world-reactions"
+        "queue": "clockgrove-local-world-reactions"
       },
       {
         "binding": "COGNITIVE_INDEXING_QUEUE",
-        "queue": "rw-local-cognitive-indexing"
+        "queue": "clockgrove-local-cognitive-indexing"
       },
       {
         "binding": "EXTERNAL_EFFECTS_QUEUE",
-        "queue": "rw-local-external-effects"
+        "queue": "clockgrove-local-external-effects"
       },
       {
         "binding": "WORLD_REACTIONS_DLQ",
-        "queue": "rw-local-world-reactions-dlq"
+        "queue": "clockgrove-local-world-reactions-dlq"
       },
       {
         "binding": "COGNITIVE_INDEXING_DLQ",
-        "queue": "rw-local-cognitive-indexing-dlq"
+        "queue": "clockgrove-local-cognitive-indexing-dlq"
       },
       {
         "binding": "EXTERNAL_EFFECTS_DLQ",
-        "queue": "rw-local-external-effects-dlq"
+        "queue": "clockgrove-local-external-effects-dlq"
       }
     ],
     "consumers": [
       {
-        "queue": "rw-local-world-reactions",
-        "dead_letter_queue": "rw-local-world-reactions-dlq",
+        "queue": "clockgrove-local-world-reactions",
+        "dead_letter_queue": "clockgrove-local-world-reactions-dlq",
         "max_retries": 30
       },
       {
-        "queue": "rw-local-cognitive-indexing",
-        "dead_letter_queue": "rw-local-cognitive-indexing-dlq",
+        "queue": "clockgrove-local-cognitive-indexing",
+        "dead_letter_queue": "clockgrove-local-cognitive-indexing-dlq",
         "max_retries": 30
       },
       {
-        "queue": "rw-local-external-effects",
-        "dead_letter_queue": "rw-local-external-effects-dlq",
+        "queue": "clockgrove-local-external-effects",
+        "dead_letter_queue": "clockgrove-local-external-effects-dlq",
         "max_retries": 30
       }
     ]
   },
   "vars": {
-    "WORLD_REACTIONS_QUEUE_NAME": "rw-local-world-reactions",
-    "COGNITIVE_INDEXING_QUEUE_NAME": "rw-local-cognitive-indexing",
-    "EXTERNAL_EFFECTS_QUEUE_NAME": "rw-local-external-effects",
+    "WORLD_REACTIONS_QUEUE_NAME": "clockgrove-local-world-reactions",
+    "COGNITIVE_INDEXING_QUEUE_NAME": "clockgrove-local-cognitive-indexing",
+    "EXTERNAL_EFFECTS_QUEUE_NAME": "clockgrove-local-external-effects",
     "RUNTIME_ORIGIN": "https://local.runtime.example.org",
     "PROVIDER_ENVIRONMENT": "local",
     "TRUSTED_ISSUERS": "[]",
@@ -141,17 +141,17 @@
   "analytics_engine_datasets": [
     {
       "binding": "METRICS",
-      "dataset": "rw-local-metrics"
+      "dataset": "clockgrove-local-metrics"
     }
   ],
   "r2_buckets": [
     {
       "binding": "ARTIFACTS_BUCKET",
-      "bucket_name": "rw-local-artifacts"
+      "bucket_name": "clockgrove-local-artifacts"
     },
     {
       "binding": "ASSETS_BUCKET",
-      "bucket_name": "rw-local-assets"
+      "bucket_name": "clockgrove-local-assets"
     }
   ],
   "observability": {

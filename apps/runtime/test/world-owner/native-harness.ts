@@ -460,30 +460,30 @@ export async function withNativeWorldOwner(
         ...(fixture.queues
           ? {
               queueProducers: {
-                WORLD_REACTIONS_QUEUE: "rw-production-world-reactions",
-                WORLD_REACTIONS_DLQ: "rw-production-world-reactions-dlq",
+                WORLD_REACTIONS_QUEUE: "clockgrove-production-world-reactions",
+                WORLD_REACTIONS_DLQ: "clockgrove-production-world-reactions-dlq",
                 ...(process.env.NATIVE_RESEARCH_ORIGIN
                   ? {
-                      EXTERNAL_EFFECTS_QUEUE: "rw-production-external-effects",
-                      EXTERNAL_EFFECTS_DLQ: "rw-production-external-effects-dlq",
+                      EXTERNAL_EFFECTS_QUEUE: "clockgrove-production-external-effects",
+                      EXTERNAL_EFFECTS_DLQ: "clockgrove-production-external-effects-dlq",
                     }
                   : {}),
               },
               queueConsumers: {
-                "rw-production-world-reactions": {
+                "clockgrove-production-world-reactions": {
                   maxBatchTimeout: 0,
                   maxRetries: 30,
-                  deadLetterQueue: "rw-production-world-reactions-dlq",
+                  deadLetterQueue: "clockgrove-production-world-reactions-dlq",
                 },
-                "rw-production-world-reactions-dlq": { maxBatchTimeout: 0 },
+                "clockgrove-production-world-reactions-dlq": { maxBatchTimeout: 0 },
                 ...(process.env.NATIVE_RESEARCH_ORIGIN
                   ? {
-                      "rw-production-external-effects": {
+                      "clockgrove-production-external-effects": {
                         maxBatchTimeout: 0,
                         maxRetries: 30,
-                        deadLetterQueue: "rw-production-external-effects-dlq",
+                        deadLetterQueue: "clockgrove-production-external-effects-dlq",
                       },
-                      "rw-production-external-effects-dlq": { maxBatchTimeout: 0 },
+                      "clockgrove-production-external-effects-dlq": { maxBatchTimeout: 0 },
                     }
                   : {}),
               },
@@ -511,7 +511,7 @@ export async function withNativeWorldOwner(
           },
         },
         hyperdrives: { HYPERDRIVE: connection("clockgrove_runtime") },
-        r2Buckets: { ARTIFACTS_BUCKET: "rw-local-artifacts" },
+        r2Buckets: { ARTIFACTS_BUCKET: "clockgrove-local-artifacts" },
         bindings: {
           ...worldBindings,
           ...(process.env.NATIVE_WAKE_TRIAGE_FULL_TURN_COST_MICROUSD === undefined
@@ -575,9 +575,9 @@ export async function withNativeWorldOwner(
           }),
           RUNTIME_ORIGIN: "https://runtime.example.test",
           PROVIDER_ENVIRONMENT: "local",
-          WORLD_REACTIONS_QUEUE_NAME: "rw-production-world-reactions",
-          COGNITIVE_INDEXING_QUEUE_NAME: "rw-production-cognitive-indexing",
-          EXTERNAL_EFFECTS_QUEUE_NAME: "rw-production-external-effects",
+          WORLD_REACTIONS_QUEUE_NAME: "clockgrove-production-world-reactions",
+          COGNITIVE_INDEXING_QUEUE_NAME: "clockgrove-production-cognitive-indexing",
+          EXTERNAL_EFFECTS_QUEUE_NAME: "clockgrove-production-external-effects",
         },
       }),
     );

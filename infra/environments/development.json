@@ -1,35 +1,35 @@
 {
   "environment": "development",
   "resources": {
-    "worker": "rw-development-runtime",
+    "worker": "clockgrove-development-runtime",
     "queues": {
       "worldReactions": {
-        "name": "rw-development-world-reactions",
-        "deadLetter": "rw-development-world-reactions-dlq"
+        "name": "clockgrove-development-world-reactions",
+        "deadLetter": "clockgrove-development-world-reactions-dlq"
       },
       "cognitiveIndexing": {
-        "name": "rw-development-cognitive-indexing",
-        "deadLetter": "rw-development-cognitive-indexing-dlq"
+        "name": "clockgrove-development-cognitive-indexing",
+        "deadLetter": "clockgrove-development-cognitive-indexing-dlq"
       },
       "externalEffects": {
-        "name": "rw-development-external-effects",
-        "deadLetter": "rw-development-external-effects-dlq"
+        "name": "clockgrove-development-external-effects",
+        "deadLetter": "clockgrove-development-external-effects-dlq"
       }
     },
     "buckets": {
-      "artifacts": "rw-development-artifacts",
-      "assets": "rw-development-assets",
-      "backups": "rw-development-backups"
+      "artifacts": "clockgrove-development-artifacts",
+      "assets": "clockgrove-development-assets",
+      "backups": "clockgrove-development-backups"
     },
-    "hyperdrive": "rw-development-postgres",
-    "analytics": "rw-development-metrics",
-    "aiGateway": "rw-development-models",
-    "serviceToken": "rw-development-operations",
-    "turnstile": "rw-development-public",
+    "hyperdrive": "clockgrove-development-postgres",
+    "analytics": "clockgrove-development-metrics",
+    "aiGateway": "clockgrove-development-models",
+    "serviceToken": "clockgrove-development-operations",
+    "turnstile": "clockgrove-development-public",
     "database": {
-      "project": "rw-development-postgres",
-      "branch": "rw-development-main",
-      "database": "rw-development-world",
+      "project": "clockgrove-development-postgres",
+      "branch": "clockgrove-development-main",
+      "database": "clockgrove-development-world",
       "roles": {
         "migrations": "clockgrove_migrator",
         "runtime": "clockgrove_runtime",

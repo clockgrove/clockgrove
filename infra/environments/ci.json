@@ -1,35 +1,35 @@
 {
   "environment": "ci",
   "resources": {
-    "worker": "rw-ci-runtime",
+    "worker": "clockgrove-ci-runtime",
     "queues": {
       "worldReactions": {
-        "name": "rw-ci-world-reactions",
-        "deadLetter": "rw-ci-world-reactions-dlq"
+        "name": "clockgrove-ci-world-reactions",
+        "deadLetter": "clockgrove-ci-world-reactions-dlq"
       },
       "cognitiveIndexing": {
-        "name": "rw-ci-cognitive-indexing",
-        "deadLetter": "rw-ci-cognitive-indexing-dlq"
+        "name": "clockgrove-ci-cognitive-indexing",
+        "deadLetter": "clockgrove-ci-cognitive-indexing-dlq"
       },
       "externalEffects": {
-        "name": "rw-ci-external-effects",
-        "deadLetter": "rw-ci-external-effects-dlq"
+        "name": "clockgrove-ci-external-effects",
+        "deadLetter": "clockgrove-ci-external-effects-dlq"
       }
     },
     "buckets": {
-      "artifacts": "rw-ci-artifacts",
-      "assets": "rw-ci-assets",
-      "backups": "rw-ci-backups"
+      "artifacts": "clockgrove-ci-artifacts",
+      "assets": "clockgrove-ci-assets",
+      "backups": "clockgrove-ci-backups"
     },
-    "hyperdrive": "rw-ci-postgres",
-    "analytics": "rw-ci-metrics",
-    "aiGateway": "rw-ci-models",
-    "serviceToken": "rw-ci-operations",
-    "turnstile": "rw-ci-public",
+    "hyperdrive": "clockgrove-ci-postgres",
+    "analytics": "clockgrove-ci-metrics",
+    "aiGateway": "clockgrove-ci-models",
+    "serviceToken": "clockgrove-ci-operations",
+    "turnstile": "clockgrove-ci-public",
     "database": {
-      "project": "rw-ci-postgres",
-      "branch": "rw-ci-main",
-      "database": "rw-ci-world",
+      "project": "clockgrove-ci-postgres",
+      "branch": "clockgrove-ci-main",
+      "database": "clockgrove-ci-world",
       "roles": {
         "migrations": "clockgrove_migrator",
         "runtime": "clockgrove_runtime",

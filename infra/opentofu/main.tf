@@ -191,7 +191,7 @@ resource "cloudflare_workers_route" "runtime" {
 resource "cloudflare_ruleset" "rate_limit" {
   count   = local.count
   zone_id = local.config.safeIds.cloudflareZoneId
-  name    = "rw-${var.environment}-rate-limit"
+  name    = "clockgrove-${var.environment}-rate-limit"
   kind    = "zone"
   phase   = "http_ratelimit"
   rules = [{
@@ -209,7 +209,7 @@ resource "cloudflare_ruleset" "rate_limit" {
 resource "cloudflare_ruleset" "waf" {
   count   = local.count
   zone_id = local.config.safeIds.cloudflareZoneId
-  name    = "rw-${var.environment}-waf"
+  name    = "clockgrove-${var.environment}-waf"
   kind    = "zone"
   phase   = "http_request_firewall_custom"
   rules = [{

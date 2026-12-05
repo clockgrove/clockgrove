@@ -1,6 +1,6 @@
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
-  "name": "rw-staging-runtime",
+  "name": "clockgrove-staging-runtime",
   "main": "../../apps/runtime/src/cloudflare-entry.ts",
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -31,47 +31,47 @@
   "workflows": [
     {
       "binding": "WORLD_PROVISIONING_WORKFLOW",
-      "name": "rw-staging-world-provisioning-workflow",
+      "name": "clockgrove-staging-world-provisioning-workflow",
       "class_name": "WorldProvisioningWorkflow"
     },
     {
       "binding": "WORLD_READINESS_WORKFLOW",
-      "name": "rw-staging-world-readiness-workflow",
+      "name": "clockgrove-staging-world-readiness-workflow",
       "class_name": "WorldReadinessWorkflow"
     },
     {
       "binding": "WORLD_CATCH_UP_WORKFLOW",
-      "name": "rw-staging-world-catch-up-workflow",
+      "name": "clockgrove-staging-world-catch-up-workflow",
       "class_name": "WorldCatchUpWorkflow"
     },
     {
       "binding": "WORLD_PACK_UPGRADE_WORKFLOW",
-      "name": "rw-staging-world-pack-upgrade-workflow",
+      "name": "clockgrove-staging-world-pack-upgrade-workflow",
       "class_name": "WorldPackUpgradeWorkflow"
     },
     {
       "binding": "INGESTION_WORKFLOW",
-      "name": "rw-staging-ingestion-workflow",
+      "name": "clockgrove-staging-ingestion-workflow",
       "class_name": "IngestionWorkflow"
     },
     {
       "binding": "CONSOLIDATION_WORKFLOW",
-      "name": "rw-staging-consolidation-workflow",
+      "name": "clockgrove-staging-consolidation-workflow",
       "class_name": "ConsolidationWorkflow"
     },
     {
       "binding": "AUTHORING_WORKFLOW",
-      "name": "rw-staging-authoring-workflow",
+      "name": "clockgrove-staging-authoring-workflow",
       "class_name": "AuthoringWorkflow"
     },
     {
       "binding": "AGENT_JOB_WORKFLOW",
-      "name": "rw-staging-agent-job-workflow",
+      "name": "clockgrove-staging-agent-job-workflow",
       "class_name": "AgentJobWorkflow"
     },
     {
       "binding": "TRANSFER_RECOVERY_WORKFLOW",
-      "name": "rw-staging-transfer-recovery-workflow",
+      "name": "clockgrove-staging-transfer-recovery-workflow",
       "class_name": "TransferRecoveryWorkflow"
     }
   ],
@@ -79,51 +79,51 @@
     "producers": [
       {
         "binding": "WORLD_REACTIONS_QUEUE",
-        "queue": "rw-staging-world-reactions"
+        "queue": "clockgrove-staging-world-reactions"
       },
       {
         "binding": "COGNITIVE_INDEXING_QUEUE",
-        "queue": "rw-staging-cognitive-indexing"
+        "queue": "clockgrove-staging-cognitive-indexing"
       },
       {
         "binding": "EXTERNAL_EFFECTS_QUEUE",
-        "queue": "rw-staging-external-effects"
+        "queue": "clockgrove-staging-external-effects"
       },
       {
         "binding": "WORLD_REACTIONS_DLQ",
-        "queue": "rw-staging-world-reactions-dlq"
+        "queue": "clockgrove-staging-world-reactions-dlq"
       },
       {
         "binding": "COGNITIVE_INDEXING_DLQ",
-        "queue": "rw-staging-cognitive-indexing-dlq"
+        "queue": "clockgrove-staging-cognitive-indexing-dlq"
       },
       {
         "binding": "EXTERNAL_EFFECTS_DLQ",
-        "queue": "rw-staging-external-effects-dlq"
+        "queue": "clockgrove-staging-external-effects-dlq"
       }
     ],
     "consumers": [
       {
-        "queue": "rw-staging-world-reactions",
-        "dead_letter_queue": "rw-staging-world-reactions-dlq",
+        "queue": "clockgrove-staging-world-reactions",
+        "dead_letter_queue": "clockgrove-staging-world-reactions-dlq",
         "max_retries": 30
       },
       {
-        "queue": "rw-staging-cognitive-indexing",
-        "dead_letter_queue": "rw-staging-cognitive-indexing-dlq",
+        "queue": "clockgrove-staging-cognitive-indexing",
+        "dead_letter_queue": "clockgrove-staging-cognitive-indexing-dlq",
         "max_retries": 30
       },
       {
-        "queue": "rw-staging-external-effects",
-        "dead_letter_queue": "rw-staging-external-effects-dlq",
+        "queue": "clockgrove-staging-external-effects",
+        "dead_letter_queue": "clockgrove-staging-external-effects-dlq",
         "max_retries": 30
       }
     ]
   },
   "vars": {
-    "WORLD_REACTIONS_QUEUE_NAME": "rw-staging-world-reactions",
-    "COGNITIVE_INDEXING_QUEUE_NAME": "rw-staging-cognitive-indexing",
-    "EXTERNAL_EFFECTS_QUEUE_NAME": "rw-staging-external-effects",
+    "WORLD_REACTIONS_QUEUE_NAME": "clockgrove-staging-world-reactions",
+    "COGNITIVE_INDEXING_QUEUE_NAME": "clockgrove-staging-cognitive-indexing",
+    "EXTERNAL_EFFECTS_QUEUE_NAME": "clockgrove-staging-external-effects",
     "RUNTIME_ORIGIN": "https://staging.clockgrove.dev",
     "PROVIDER_ENVIRONMENT": "staging",
     "TRUSTED_ISSUERS": "[]",
@@ -133,17 +133,17 @@
   "analytics_engine_datasets": [
     {
       "binding": "METRICS",
-      "dataset": "rw-staging-metrics"
+      "dataset": "clockgrove-staging-metrics"
     }
   ],
   "r2_buckets": [
     {
       "binding": "ARTIFACTS_BUCKET",
-      "bucket_name": "rw-staging-artifacts"
+      "bucket_name": "clockgrove-staging-artifacts"
     },
     {
       "binding": "ASSETS_BUCKET",
-      "bucket_name": "rw-staging-assets"
+      "bucket_name": "clockgrove-staging-assets"
     }
   ],
   "observability": {
