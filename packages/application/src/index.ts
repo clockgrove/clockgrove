@@ -51,6 +51,7 @@ export * from "./rule-controls.js";
 export * from "./safety-rules.js";
 export * from "./snapshot-maintenance.js";
 export * from "./snapshots.js";
+export * from "./timeline-branches.js";
 export * from "./timeline-clock.js";
 export * from "./timeline-forks.js";
 export * from "./wake-triage.js";
