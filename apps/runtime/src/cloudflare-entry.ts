@@ -21,6 +21,7 @@ import {
   decodeLifecycleWorkflowEnvelope,
   freeTextRefusal,
   type IdentityLinkPort,
+  ingestionSystemAuthorization,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   type LifecycleWorkflowEnvelope,
@@ -118,6 +119,7 @@ import {
 } from "./cloudflare-logs.js";
 import { type AnalyticsEngineDataset, analyticsEngineMetrics } from "./cloudflare-metrics.js";
 import { PostgreSqlCognitionInspector } from "./cognition.js";
+import type { ConsolidationConnection, ConsolidationWorkflowBinding } from "./consolidation.js";
 import type { ConversationStores, TurnOwners } from "./conversations.js";
 import { clientOrigins, withCors } from "./cors.js";
 import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
@@ -152,6 +154,7 @@ import type { OwnerActivation } from "./owner-activation.js";
 import type { SpaceDO as PortableSpaceDO } from "./owners.js";
 import { recordCommittedPerceptions } from "./perceptions.js";
 import {
+  ingestionIndexConsumer,
   QueueMessageRefusedError,
   type RuntimeQueueConsumers,
   refusingRuntimeQueueConsumers,
@@ -189,6 +192,7 @@ import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
 import {
   callWorldOwner,
+  HINT_PASS_DEADLINE_MS,
   PostgreSqlCommandOwner,
   unwrapWorldCommandRpc,
   worldAuthorization,
@@ -209,6 +213,14 @@ export function withCommandOwner<T>(
   return withHyperdrivePostgreSqlClient(connectionString, (client) =>
     operation(new PostgreSqlCommandOwner(activation?.counted(client) ?? client, metrics, notifier)),
   );
+}
+
+/** A consolidation hint or workflow attempt owns one independent connection. */
+export function consolidationConnection(
+  env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
+): ConsolidationConnection {
+  return (operation) =>
+    withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation);
 }
 
 export {
@@ -232,6 +244,9 @@ export interface DurableObjectNamespace<T> {
 }
 export interface QueueBinding {
   send(body: unknown): Promise<void>;
+}
+interface BatchQueueBinding extends QueueBinding {
+  sendBatch(messages: readonly { readonly body: unknown }[]): Promise<void>;
 }
 export interface WorkflowBinding {
   create(input: { readonly id: string; readonly params: WorkflowShellInput }): Promise<unknown>;
@@ -819,13 +834,22 @@ function ingestionOptions(
 
 /** One connection's ingestion store and artifact store, for one Workflow step. */
 export function withIngestionPorts<T>(
-  env: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS" | "HYPERDRIVE">,
+  env: Pick<
+    RuntimeEnvironment,
+    "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS" | "HYPERDRIVE" | "COGNITIVE_INDEXING_QUEUE"
+  >,
   operation: (ports: IngestionPorts) => Promise<T>,
 ): Promise<T> {
   const session = artifactSession(env, true);
   if (session === undefined) throw new Error("ingestion requires ARTIFACT_KEYRING");
   return session((client, artifacts) =>
-    operation({ store: new PostgreSqlIngestionStore(client), artifacts, pdf: unpdfExtractor }),
+    operation({
+      store: new PostgreSqlIngestionStore(client),
+      artifacts,
+      pdf: unpdfExtractor,
+      enqueueIndex: (messages) =>
+        env.COGNITIVE_INDEXING_QUEUE.sendBatch(messages.map((body) => ({ body }))),
+    }),
   );
 }
 
@@ -1144,6 +1168,7 @@ export interface RuntimeEnvironment {
   /** The production model route's keys (the actor); without either, the actor answers from the scripted fixture. */
   readonly ANTHROPIC_API_KEY?: string;
   readonly AI_GATEWAY_API_KEY?: string;
+  readonly CONSOLIDATION_MODEL?: string;
   readonly WORLD_DO: DurableObjectNamespace<
     Pick<
       WorldDO,
@@ -1185,7 +1210,7 @@ export interface RuntimeEnvironment {
     >
   >;
   readonly WORLD_REACTIONS_QUEUE: QueueBinding;
-  readonly COGNITIVE_INDEXING_QUEUE: QueueBinding;
+  readonly COGNITIVE_INDEXING_QUEUE: BatchQueueBinding;
   readonly EXTERNAL_EFFECTS_QUEUE: QueueBinding;
   /** Producers onto each channel's dead-letter queue: where the consumer sends a refused message at once. */
   readonly WORLD_REACTIONS_DLQ?: QueueBinding;
@@ -1196,7 +1221,7 @@ export interface RuntimeEnvironment {
   readonly WORLD_CATCH_UP_WORKFLOW?: CatchUpWorkflowBinding;
   readonly WORLD_PACK_UPGRADE_WORKFLOW: WorkflowBinding;
   readonly INGESTION_WORKFLOW: IngestionWorkflowBinding;
-  readonly CONSOLIDATION_WORKFLOW: WorkflowBinding;
+  readonly CONSOLIDATION_WORKFLOW?: ConsolidationWorkflowBinding;
   readonly AUTHORING_WORKFLOW: WorkflowBinding;
   readonly AGENT_JOB_WORKFLOW: WorkflowBinding;
   readonly TRANSFER_RECOVERY_WORKFLOW: WorkflowBinding;
@@ -2432,13 +2457,6 @@ export async function sweepPartitionSnapshots(
 }
 
 /**
- * Decision: 30 s per hint pass, the budget Workers gives `waitUntil` work after a response
- * (https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil). The pg client has no
- * connect or query timeout, and the cron sweep owns any rows a hint leaves behind.
- */
-const HINT_PASS_DEADLINE_MS = 30_000;
-
-/**
  * In-flight hint sweeps per world in this isolate. An entry older than one pass deadline is stale
  * (its sweep hung, or a Durable Object reset cancelled it before `finally`) and never blocks a hint.
  */
@@ -2764,6 +2782,15 @@ export function activationHintNotifier(
 export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueConsumers {
   return {
     ...refusingRuntimeQueueConsumers(),
+    cognitiveIndexing: ingestionIndexConsumer((envelope, chunk) =>
+      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+        new PostgreSqlIngestionStore(client).indexChunk(
+          ingestionSystemAuthorization(envelope),
+          envelope,
+          chunk,
+        ),
+      ),
+    ),
     worldReactions: new TypedQueueConsumer("world-reactions", {
       async handle(message) {
         const disposition = await withHyperdrivePostgreSqlClient(

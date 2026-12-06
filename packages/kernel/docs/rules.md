@@ -24,6 +24,7 @@ Exactly these fields:
 | `transition` | `{from, to, before, after, events}`; `from <= to` are non-negative bigints; `before` and `after` are domain `WorldState` values |
 | `cooldowns` | `{ruleId, ruleVersion, lastFiredAt}` (bigint), strictly sorted by rule id (UTF-16 code units), then version |
 | `depth` | Non-negative safe integer; 0 for externally caused transitions |
+| `startDepth` | Optional non-negative safe integer overriding `depth` for the group at `transition.from` |
 | `continuation` | Optional `{schemaVersion: 1, evaluatedThrough}`; bigint, `from <= evaluatedThrough < to` |
 | `holdEnd` | Optional boolean; absent or `undefined` is `false` |
 | `heldGroup` | Optional `{schemaVersion: 1, at, schedules, events}`; `at` is a bigint equal to `transition.from`; `schedules` a boolean; each event's `simulationTime` equals `at` |
@@ -40,7 +41,7 @@ Refusal paths:
   bigint, or outside `[from, to]`);
 - `input.transition.before|after.spatialRegions[i]...` (rejected by the domain `parseSpatialRegion`,
   at its path);
-- `input.depth`, `input.cooldowns[i].lastFiredAt`;
+- `input.depth`, `input.startDepth`, `input.cooldowns[i].lastFiredAt`;
 - `input.rules[i]` plus the validator path, and `input.rules[i]` for a duplicate `id` and `version`;
 - `input.continuation` (not a record), `input.continuation.<field>` (missing or extra field,
   `schemaVersion` not 1, bad `evaluatedThrough`);
@@ -122,8 +123,8 @@ transition) and the returned `cooldowns` feed the next call.
 ## Intent and trace
 
 A frozen `RuleCommandIntent` has exactly `schemaVersion` (1), `ruleId`, `ruleVersion`,
-`commandType`, `commandVersion`, the evaluated `payload`, `firedAt`, `triggerKey`, `depth` (input
-depth plus one) and `intentKey` (`<firingKey>/<intent index>`).
+`commandType`, `commandVersion`, the evaluated `payload`, `firedAt`, `triggerKey`, `depth` (the time
+group's depth plus one) and `intentKey` (`<firingKey>/<intent index>`).
 
 `triggerKey` names what fired the rule:
 

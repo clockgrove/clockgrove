@@ -28,6 +28,7 @@ import {
   consolidationSlot,
   freezeConsolidationManifest,
 } from "@clockgrove/kernel";
+import type { CanonicalNode } from "./canonical-node.js";
 import type { ShadowDecider } from "./decision-shadow.js";
 
 /**
@@ -42,6 +43,13 @@ export interface ConsolidationScope {
   readonly timelineId: string;
   readonly spaceId: string;
   readonly actorId: string;
+}
+
+/** A trusted reference to a partition just committed by the physical owner. */
+export interface ConsolidationCadenceCommit {
+  readonly scope: Omit<ConsolidationScope, "actorId">;
+  readonly simulationTime: bigint;
+  readonly document: CanonicalNode;
 }
 
 export interface ConsolidationJobRecord extends ConsolidationScope {
@@ -140,6 +148,8 @@ export interface ConsolidationStore {
 export interface ConsolidationPorts {
   readonly store: ConsolidationStore;
   readonly decider: ShadowDecider | undefined;
+  /** The pinned provider model for the runtime, otherwise the caller's versioned route alias. */
+  readonly modelVersion?: string;
   readonly policy: ConsolidationPolicy;
   readonly beliefPolicy: BeliefPolicy;
 }
@@ -186,8 +196,22 @@ export interface ConsolidationStepOutcome {
 
 const TERMINAL: readonly ConsolidationJobState[] = ["committed", "failed", "skipped"];
 
+/** The only step that can still advance this canonical cursor. */
+export function consolidationStepFor(state: ConsolidationJobState): ConsolidationStep | undefined {
+  switch (state) {
+    case "requested":
+      return "manifest";
+    case "manifested":
+      return "decide";
+    case "decided":
+      return "commit";
+    default:
+      return undefined;
+  }
+}
+
 async function readJob(
-  ports: ConsolidationPorts,
+  ports: Pick<ConsolidationPorts, "store">,
   scope: ConsolidationScope,
   consolidationId: string,
 ): Promise<ConsolidationJobRecord> {
@@ -207,8 +231,11 @@ export async function runConsolidationStep(
   ports: ConsolidationPorts,
   scope: ConsolidationScope,
   consolidationId: string,
+  expected?: ConsolidationStep,
 ): Promise<ConsolidationStepOutcome> {
   const job = await readJob(ports, scope, consolidationId);
+  if (expected !== undefined && consolidationStepFor(job.state) !== expected)
+    return { state: job.state };
   let step: ConsolidationStep;
   switch (job.state) {
     case "requested":
@@ -255,7 +282,7 @@ async function manifestStep(ports: ConsolidationPorts, job: ConsolidationJobReco
       slot: job.slot,
       policyVersion: job.policyVersion,
       beliefPolicyVersion: ports.beliefPolicy.policyVersion,
-      modelVersion: ports.policy.modelAlias,
+      modelVersion: ports.modelVersion ?? ports.policy.modelAlias,
     },
     items,
     ports.policy.maxManifestItems,
@@ -387,7 +414,7 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
   if (
     policy.policyVersion !== manifest.policyVersion ||
     ports.beliefPolicy.policyVersion !== manifest.beliefPolicyVersion ||
-    policy.modelAlias !== manifest.modelVersion
+    (ports.modelVersion ?? policy.modelAlias) !== manifest.modelVersion
   ) {
     await store.fail(job, "decide", "consolidation-policy-changed");
     return;
@@ -485,14 +512,14 @@ async function commitStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
  * answers the job's state after it; a job no longer running is left as it is.
  */
 export async function failConsolidation(
-  ports: ConsolidationPorts,
+  ports: Pick<ConsolidationPorts, "store">,
   scope: ConsolidationScope,
   consolidationId: string,
   step: ConsolidationStep,
   code: string,
 ): Promise<ConsolidationJobState> {
   const job = await readJob(ports, scope, consolidationId);
-  if (TERMINAL.includes(job.state)) return job.state;
+  if (consolidationStepFor(job.state) !== step) return job.state;
   await ports.store.fail(job, step, code);
   return (await readJob(ports, scope, consolidationId)).state;
 }

@@ -158,6 +158,11 @@
     "seconds": 0.6,
     "claim": "An actor's private cognitive events append in order, refuse a bad batch whole and stay hidden without the class"
   },
+  "test/consolidation.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 6,
+    "claim": "Runs due consolidation through the native workflow without blocking physical commands or changing source cognition when the model route fails"
+  },
   "test/consolidation.postgres.test.ts": {
     "tier": 0,
     "seconds": 2.6,
@@ -351,7 +356,7 @@
   "test/ingestion.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 9.1,
-    "claim": "Carries a text, Markdown or PDF source to available through attributed transitions, its chunks re-reading to their hashes, and fails one short of coverage",
+    "claim": "Carries a source to available through attributed transitions and scoped, duplicate-safe lexical indexing, proves its chunk hashes, and removes failed and ended chunks",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
   "test/interaction-card.journey.postgres.test.ts": {
@@ -472,8 +477,18 @@
   "test/native-parity.postgres.test.ts": {
     "tier": 2,
     "seconds": 28.2,
-    "claim": "Wave 1 scenarios through the native owner match the pure simulator",
+    "claim": "Learned belief and relationship scenarios through the native owner match the pure simulator",
     "reason": "Nightly (question 3): the same claim on a second runtime or path; the single-path claim is proven in tier 0 or 1."
+  },
+  "test/native-rule-depth.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 8,
+    "claim": "The native owner limits inherited rule depth to the held time group at both narrow and wide event budgets"
+  },
+  "test/native-rule-parity.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 18.4,
+    "claim": "The native owner matches the rule-chain golden's firings, command receipts and state across restart and uninterrupted runs"
   },
   "test/native.journey.postgres.test.ts": {
     "tier": 1,
