@@ -292,8 +292,10 @@ const chunkCount = (id: string) =>
   truth(`SELECT count(*) FROM clockgrove.ingestion_chunks WHERE request_id='${id}'`);
 
 it("chunks a Markdown source on paragraph boundaries: each chunk re-reads from the stored artifact at its byte range to its hash", async () => {
-  const markdown = fixture("orchard.md");
-  const text = markdown.toString("utf8");
+  const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+  const fixtureBytes = fixture("orchard.md");
+  const markdown = Buffer.concat([bom, fixtureBytes]);
+  const text = fixtureBytes.toString("utf8");
   const id = requestIdOf(markdown, "orchard-md");
   expect(
     await post(
@@ -320,8 +322,8 @@ it("chunks a Markdown source on paragraph boundaries: each chunk re-reads from t
     [3, null, "clockgrove-utf8", "1"],
   ]);
   expect(chunks[0]?.content).toBe(text.slice(0, longStart - 2));
-  expect(chunks[0]?.start).toBe(0);
-  expect(chunks[1]?.start).toBe(Buffer.byteLength(text.slice(0, longStart)));
+  expect(chunks[0]?.start).toBe(3);
+  expect(chunks[1]?.start).toBe(3 + Buffer.byteLength(text.slice(0, longStart)));
   expect(`${chunks[1]?.content} ${chunks[2]?.content}`).toBe(
     text.slice(longStart, text.indexOf(last) - 2),
   );
@@ -336,26 +338,6 @@ it("chunks a Markdown source on paragraph boundaries: each chunk re-reads from t
     expect(sha(range)).toBe(chunk.sha256);
     expect(range.toString("utf8")).toBe(chunk.content);
   }
-  // A leading UTF-8 byte order mark is source bytes too: ranges count it, and it is not chunked.
-  const bom = Buffer.concat([
-    Buffer.from([0xef, 0xbb, 0xbf]),
-    Buffer.from("hello world\n\nsecond para\n"),
-  ]);
-  const bomId = requestIdOf(bom, "bom-md");
-  expect(
-    await post(
-      body(bom, "bom-md", {
-        source: { mediaType: "text/markdown", contentBase64: bom.toString("base64") },
-      }),
-    ),
-  ).toEqual({ status: 202, body: { requestId: bomId, state: "requested" } });
-  expect(await row(bomId)).toBe(`available - - ${artifactIdOf(bom)}`);
-  const bomChunks = await chunkRows(bomId);
-  expect(bomChunks.map((chunk) => [chunk.start, chunk.end, chunk.content])).toEqual([
-    [3, 27, "hello world\n\nsecond para"],
-  ]);
-  const bomRange = bom.subarray(3, 27);
-  expect(sha(bomRange)).toBe(bomChunks[0]?.sha256);
 }, 60_000);
 
 it("chunks a PDF source by page through the pinned extractor: each chunk re-reads from that page's text at its byte range to its hash", async () => {
@@ -557,8 +539,10 @@ it("refuses an unsupported media type with 415 and an oversized source with 413,
 }, 60_000);
 
 it("stores a source of exactly 20 MiB", async () => {
-  const limit = Buffer.alloc(20 * 1024 * 1024, 0x61);
-  const id = requestIdOf(limit.toString(), "limit");
+  // Whitespace fills the stored artifact to the request limit while keeping the chunk proof small.
+  const limit = Buffer.alloc(20 * 1024 * 1024, 0x20);
+  limit.write("One paragraph at the source size limit.");
+  const id = requestIdOf(limit, "limit");
   expect((await post(body(limit, "limit"))).body).toEqual({
     requestId: id,
     state: "requested",
