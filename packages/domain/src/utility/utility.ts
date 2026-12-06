@@ -174,12 +174,23 @@ export interface LearnedEntry {
   readonly effectiveAt: SimTimeMs;
 }
 
-/** Learned decision input, never world state; the 64-entry bound applies per decision, with scripted entries. */
+/**
+ * Learned decision input, never world state; the 64-entry bound applies per decision, with scripted
+ * entries. `assumedFreshness` and `contradicted` are present together exactly when the world's belief
+ * policy learns: the scorer then judges an unseen food holder by the actor's belief about it.
+ */
 export interface LearnedCognition {
   readonly schemaVersion: 1;
   readonly source: "learned";
   /** Sorted by unique `ref`. */
   readonly entries: readonly LearnedEntry[];
+  /** The belief policy's `freshness` for unseen food the actor believes in; 0..10000. */
+  readonly assumedFreshness?: number;
+  /**
+   * Each belief whose latest revision is `contradicted`, kind `belief`, valued at its confidence.
+   * Never part of `entries`: it adds no expectation. Sorted by unique `ref`, at most 64 per actor.
+   */
+  readonly contradicted?: readonly LearnedEntry[];
 }
 
 export type UtilityNeed = "hunger" | "thirst";
@@ -501,14 +512,14 @@ export function validateScriptedCognition(
   if (root.source !== "scripted") fail(`${path}.source`, 'expected the source "scripted"');
   const entries = root.entries;
   if (!Array.isArray(entries) || Object.getPrototypeOf(entries) !== Array.prototype)
-    return fail(`${path}.entries`, "expected an array");
+    return fail(path, "expected an array");
   if (Reflect.ownKeys(entries).length !== entries.length + 1)
-    return fail(`${path}.entries`, "expected a dense array");
+    return fail(path, "expected a dense array");
   if (entries.length > MAX_SCRIPTED_ENTRIES)
     return fail(`${path}.entries`, "expected at most 64 entries");
   let previous: string | undefined;
   for (const [index, entry] of (entries as unknown[]).entries()) {
-    const at = `${path}.entries[${index}]`;
+    const at = `${path}[${index}]`;
     const hasAttribution =
       entry !== null && typeof entry === "object" && Object.hasOwn(entry, "attributedTo");
     const record = exactObject(
@@ -531,6 +542,7 @@ export function validateScriptedCognition(
       fail(`${at}.ref`, "refs must be unique and sorted");
     previous = ref;
     if (!KINDS.includes(record.kind)) fail(`${at}.kind`, "expected belief or memory");
+    if (only !== undefined && record.kind !== only) fail(`${at}.kind`, `expected ${only}`);
     for (const key of ["actorId", "targetObjectId"] as const) {
       const id = record[key];
       if (typeof id !== "string" || id.length === 0 || id.length > 512 || id.trim() !== id)
@@ -565,19 +577,36 @@ export function validateLearnedCognition(
   value: unknown,
   path = "learnedCognition",
 ): asserts value is LearnedCognition {
-  const root = exactObject(value, ["schemaVersion", "source", "entries"], path);
+  const judged =
+    value !== null &&
+    typeof value === "object" &&
+    (Object.hasOwn(value, "assumedFreshness") || Object.hasOwn(value, "contradicted"));
+  const root = exactObject(
+    value,
+    judged
+      ? ["schemaVersion", "source", "entries", "assumedFreshness", "contradicted"]
+      : ["schemaVersion", "source", "entries"],
+    path,
+  );
   if (root.schemaVersion !== LEARNED_COGNITION_VERSION)
     fail(`${path}.schemaVersion`, "unsupported learned cognition schema version");
   if (root.source !== "learned") fail(`${path}.source`, 'expected the source "learned"');
-  const entries = root.entries;
+  validateLearnedEntries(root.entries, `${path}.entries`);
+  if (judged) {
+    basisPoints(root.assumedFreshness, `${path}.assumedFreshness`, 0);
+    validateLearnedEntries(root.contradicted, `${path}.contradicted`, "belief");
+  }
+}
+
+function validateLearnedEntries(entries: unknown, path: string, only?: "belief"): void {
   if (!Array.isArray(entries) || Object.getPrototypeOf(entries) !== Array.prototype)
-    return fail(`${path}.entries`, "expected an array");
+    return fail(path, "expected an array");
   if (Reflect.ownKeys(entries).length !== entries.length + 1)
-    return fail(`${path}.entries`, "expected a dense array");
+    return fail(path, "expected a dense array");
   let previous: string | undefined;
   const perActor = new Map<unknown, number>();
   for (const [index, entry] of (entries as unknown[]).entries()) {
-    const at = `${path}.entries[${index}]`;
+    const at = `${path}[${index}]`;
     const record = exactObject(
       entry,
       ["ref", "kind", "actorId", "targetObjectId", "value", "effectiveAt"],
@@ -594,6 +623,7 @@ export function validateLearnedCognition(
       fail(`${at}.ref`, "refs must be unique and sorted");
     previous = ref;
     if (!KINDS.includes(record.kind)) fail(`${at}.kind`, "expected belief or memory");
+    if (only !== undefined && record.kind !== only) fail(`${at}.kind`, `expected ${only}`);
     for (const key of ["actorId", "targetObjectId"] as const) {
       const id = record[key];
       if (typeof id !== "string" || id.length === 0 || id.length > 512 || id.trim() !== id)
