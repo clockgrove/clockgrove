@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The Quality hand-over's tier1-report job calls this on a red tier 1 run (docs/runbooks/testing.md,
+// tier1.yml's report job calls this on a red tier 1 run (docs/runbooks/testing.md,
 // "Test tiers", issue 726): it opens one P0 issue per red tier, or comments on the open one.
 // Usage: node scripts/ci/red-tier-report.mjs --tier <1|2>; reads GITHUB_REPOSITORY, GITHUB_SHA, RUN_URL.
 import { execFileSync } from "node:child_process";
