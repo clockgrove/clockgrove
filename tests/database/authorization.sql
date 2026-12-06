@@ -105,6 +105,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'perception_cursors', 'insert_update'),
   ('clockgrove', 'actor_beliefs', 'insert_update'),
   ('clockgrove', 'rule_firings', 'insert_update'),
+  ('clockgrove', 'rule_pass_cursors', 'insert_update'),
   ('clockgrove', 'graph_nodes', 'append_only'),
   ('clockgrove', 'graph_edges', 'insert_update'),
   ('clockgrove', 'graph_evidence', 'append_only'),
@@ -340,7 +341,8 @@ BEGIN
         'clockgrove.usage_reservations', 'clockgrove.usage_admission_hooks', 'clockgrove.world_modes',
         'clockgrove.world_offers', 'clockgrove.offer_presentations', 'clockgrove.actor_reply_shadow',
         'clockgrove.ingestion_requests', 'clockgrove.ingestion_events',
-        'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones', 'clockgrove.rule_firings'
+        'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones', 'clockgrove.rule_firings',
+        'clockgrove.rule_pass_cursors'
       ) THEN 0 ELSE 1 END;
       IF own_rows <> expected_rows THEN
         RAISE EXCEPTION 'hostile tenant context saw % rows in %', own_rows, table_name;
@@ -763,14 +765,14 @@ BEGIN
       END;
       -- Moving a visible row into another tenant is refused (by the privilege, the policy check, or
       -- for provisioning cases the immutable-identity trigger).
-      -- Perception cursors, actor beliefs, graph edges and rule firings admit an UPDATE only by the
-      -- world's system principal (0091, 0095, 0097, issue 526), so this session's UPDATE reaches no row;
-      -- moving none is the refusal.
+      -- Perception cursors, actor beliefs, graph edges, rule firings and rule pass cursors admit an
+      -- UPDATE only by the world's system principal (0091, 0095, 0097, issue 526), so this session's
+      -- UPDATE reaches no row; moving none is the refusal.
       BEGIN
         EXECUTE format('UPDATE %s SET tenant_id = %L', target, foreign_tenant);
         GET DIAGNOSTICS affected = ROW_COUNT;
         IF target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.graph_edges',
-                      'clockgrove.rule_firings')
+                      'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors')
            AND affected = 0 THEN
           RAISE EXCEPTION 'no world-principal row reachable' USING ERRCODE = 'insufficient_privilege';
         END IF;
@@ -837,10 +839,12 @@ BEGIN
        ORDER BY schema_name, table_name
     LOOP
       target := format('%I.%I', surface.schema_name, surface.table_name);
-      -- Actor beliefs and rule firings are seeded for the seeded tenants only, and the world graph for
-      -- tenant-a only (a node pair, one edge and its evidence), not by the hostile fixture.
+      -- Actor beliefs, rule firings and rule pass cursors are seeded for the seeded tenants only, and
+      -- the world graph for tenant-a only (a node pair, one edge and its evidence), not by the hostile
+      -- fixture.
       IF target IN ('clockgrove.actor_beliefs', 'clockgrove.graph_nodes', 'clockgrove.graph_edges',
-                    'clockgrove.graph_evidence', 'clockgrove.rule_firings') AND context.tenant_id <> 'tenant-a' THEN
+                    'clockgrove.graph_evidence', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors')
+         AND context.tenant_id <> 'tenant-a' THEN
         expected := 0;
       ELSIF target = 'clockgrove.graph_nodes' THEN
         expected := CASE WHEN context.member THEN 2 ELSE 0 END;
@@ -863,9 +867,11 @@ BEGIN
           END IF;
           GET DIAGNOSTICS affected = ROW_COUNT;
           -- Only the world's system principal moves a perception cursor (0091) or an actor belief
-          -- (0095), closes a graph edge (0097) or settles a rule firing (issue 526); no context here is.
+          -- (0095), closes a graph edge (0097), or settles a rule firing or moves a rule pass cursor
+          -- (issue 526); no context here is.
           IF affected <> (CASE WHEN target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs',
-                                               'clockgrove.graph_edges', 'clockgrove.rule_firings')
+                                               'clockgrove.graph_edges', 'clockgrove.rule_firings',
+                                               'clockgrove.rule_pass_cursors')
                             THEN 0 ELSE expected END) THEN
             RAISE EXCEPTION 'blind UPDATE of % as % reached % rows, expected %',
               target, context::text, affected, expected;
@@ -3944,6 +3950,127 @@ BEGIN
   IF (SELECT count(*) FROM clockgrove.rule_firings) <> 0 THEN
     RAISE EXCEPTION 'a principal of another tenant read rule firings';
   END IF;
+END;
+$$;
+ROLLBACK;
+
+-- Rule pass cursors (issue 526): one per partition, read by every member of the tenant, inserted and
+-- moved only by the world's own system principal, only forward, keeping their key, and never deleted.
+BEGIN;
+DO $$
+DECLARE
+  attempt record;
+  command text;
+  affected bigint;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a');
+  INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status) VALUES ('tenant-a', 'world-x', 'ready');
+  INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id) VALUES ('tenant-a', 'world-x', 'timeline-x');
+
+  -- Another tenant's session, even naming tenant-a's world principal, sees and moves no cursor of
+  -- tenant-a.
+  FOR attempt IN SELECT * FROM (VALUES
+    ('tenant-b', 'principal-b'),
+    ('tenant-b', 'system:world:world-b'),
+    ('tenant-b', 'system:world:world-a')
+  ) AS t (tenant_id, principal_id) LOOP
+    PERFORM pg_temp.act_as(attempt.tenant_id, attempt.principal_id);
+    IF (SELECT count(*) FROM clockgrove.rule_pass_cursors WHERE tenant_id <> 'tenant-b') <> 0 THEN
+      RAISE EXCEPTION '% of % read another tenant''s rule pass cursor', attempt.principal_id, attempt.tenant_id;
+    END IF;
+    UPDATE clockgrove.rule_pass_cursors SET covered_sequence = 9 WHERE tenant_id = 'tenant-a';
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 0 THEN
+      RAISE EXCEPTION '% of % moved another tenant''s rule pass cursor', attempt.principal_id, attempt.tenant_id;
+    END IF;
+    BEGIN
+      INSERT INTO clockgrove.rule_pass_cursors (tenant_id, world_id, timeline_id, partition_id, covered_sequence)
+      VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-new', 0);
+      RAISE EXCEPTION 'rule pass cursor inserted from another tenant''s context' USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+
+  -- A member of the tenant that is not the world's system principal (an ordinary principal, or the
+  -- system principal of another world) reads the cursor but neither inserts nor moves one.
+  FOR attempt IN SELECT * FROM (VALUES ('principal-a'), ('system:world:world-x')) AS t (principal_id) LOOP
+    PERFORM pg_temp.act_as('tenant-a', attempt.principal_id);
+    IF (SELECT string_agg(partition_id || '=' || covered_sequence, ',') FROM clockgrove.rule_pass_cursors)
+         IS DISTINCT FROM 'partition-a=2' THEN
+      RAISE EXCEPTION '% did not read exactly tenant-a''s rule pass cursor', attempt.principal_id;
+    END IF;
+    UPDATE clockgrove.rule_pass_cursors SET covered_sequence = 3;
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 0 THEN
+      RAISE EXCEPTION '% moved a rule pass cursor', attempt.principal_id;
+    END IF;
+    BEGIN
+      INSERT INTO clockgrove.rule_pass_cursors (tenant_id, world_id, timeline_id, partition_id, covered_sequence)
+      VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-new', 0);
+      RAISE EXCEPTION 'rule pass cursor inserted by %', attempt.principal_id USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+
+  -- The world's system principal inserts a cursor and moves its cursors forward, carry included.
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a');
+  INSERT INTO clockgrove.rule_pass_cursors (tenant_id, world_id, timeline_id, partition_id, covered_sequence)
+  VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-new', 0);
+  UPDATE clockgrove.rule_pass_cursors SET covered_sequence = 3, carry = '{"pending":["rule-a"]}'
+   WHERE partition_id = 'partition-a';
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 1 THEN
+    RAISE EXCEPTION 'the world''s system principal did not move its rule pass cursor';
+  END IF;
+  UPDATE clockgrove.rule_pass_cursors SET covered_sequence = covered_sequence WHERE partition_id = 'partition-new';
+  IF (SELECT string_agg(partition_id || '=' || covered_sequence, ',' ORDER BY partition_id)
+        FROM clockgrove.rule_pass_cursors) IS DISTINCT FROM 'partition-a=3,partition-new=0' THEN
+    RAISE EXCEPTION 'the world''s system principal did not keep its rule pass cursors';
+  END IF;
+
+  -- Never backward, never another key, never a foreign tenant's or another world's row, never a
+  -- negative sequence or a non-object carry.
+  FOREACH command IN ARRAY ARRAY[
+    $q$UPDATE clockgrove.rule_pass_cursors SET covered_sequence = 2 WHERE partition_id = 'partition-a'$q$,
+    $q$UPDATE clockgrove.rule_pass_cursors SET partition_id = 'partition-moved' WHERE partition_id = 'partition-a'$q$,
+    $q$UPDATE clockgrove.rule_pass_cursors SET timeline_id = 'timeline-x', world_id = 'world-x' WHERE partition_id = 'partition-a'$q$
+  ] LOOP
+    BEGIN
+      EXECUTE command;
+      RAISE EXCEPTION 'rule pass cursor changed: %', command USING ERRCODE = 'XX999';
+    EXCEPTION WHEN SQLSTATE 'CG006' THEN NULL;
+    END;
+  END LOOP;
+  FOR attempt IN SELECT * FROM (VALUES
+    ('a foreign tenant', 'tenant-b', 'world-b', 'timeline-b', 0::bigint, '{}'::jsonb, 'insufficient_privilege'),
+    ('another world', 'tenant-a', 'world-x', 'timeline-x', 0::bigint, '{}'::jsonb, 'insufficient_privilege'),
+    ('below zero', 'tenant-a', 'world-a', 'timeline-a', -1::bigint, '{}'::jsonb, 'check_violation'),
+    ('an array carry', 'tenant-a', 'world-a', 'timeline-a', 0::bigint, '[]'::jsonb, 'check_violation')
+  ) AS t (label, tenant_id, world_id, timeline_id, covered_sequence, carry, refusal) LOOP
+    BEGIN
+      INSERT INTO clockgrove.rule_pass_cursors (tenant_id, world_id, timeline_id, partition_id, covered_sequence, carry)
+      VALUES (attempt.tenant_id, attempt.world_id, attempt.timeline_id, 'partition-other', attempt.covered_sequence, attempt.carry);
+      RAISE EXCEPTION 'rule pass cursor inserted for %', attempt.label USING ERRCODE = 'XX999';
+    EXCEPTION
+      WHEN insufficient_privilege THEN
+        IF attempt.refusal <> 'insufficient_privilege' THEN RAISE; END IF;
+      WHEN check_violation THEN
+        IF attempt.refusal <> 'check_violation' THEN RAISE; END IF;
+    END;
+  END LOOP;
+
+  -- Nothing is deleted or truncated.
+  FOREACH command IN ARRAY ARRAY[
+    $q$DELETE FROM clockgrove.rule_pass_cursors$q$,
+    $q$DELETE FROM clockgrove.rule_pass_cursors WHERE partition_id = 'partition-new'$q$,
+    $q$TRUNCATE clockgrove.rule_pass_cursors$q$
+  ] LOOP
+    BEGIN
+      EXECUTE command;
+      RAISE EXCEPTION 'rule pass cursors removed: %', command USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
 END;
 $$;
 ROLLBACK;

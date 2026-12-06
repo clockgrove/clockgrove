@@ -169,6 +169,17 @@ BEGIN
 END;
 $$;
 
+-- The rule pass cursor of each seeded partition (issue 526), moved by its world's system principal.
+DO $$
+BEGIN
+  IF to_regclass('clockgrove.rule_pass_cursors') IS NOT NULL THEN
+    INSERT INTO clockgrove.rule_pass_cursors (tenant_id, world_id, timeline_id, partition_id, covered_sequence)
+    VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-a', 2),
+           ('tenant-b', 'world-b', 'timeline-b', 'partition-b', 1);
+  END IF;
+END;
+$$;
+
 -- The world graph of tenant-a (0097), as its world's system principal projects it from the seeded
 -- public event: an object node located in its space node, with the edge's source evidence.
 DO $$
