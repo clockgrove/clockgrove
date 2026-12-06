@@ -201,7 +201,13 @@ async function step(run, label, executable, args, options) {
       executable === "tofu"
         ? tofuDiagnostics(result.stdout)
         : path.basename(executable) === "wrangler"
-          ? wranglerDiagnostics(`${result.stdout ?? ""}\n${result.stderr ?? ""}`)
+          ? [
+              result.error?.code ?? (result.signal ? `signal ${result.signal}` : ""),
+              result.status != null ? `exit ${result.status}` : "",
+              wranglerDiagnostics(`${result.stdout ?? ""}\n${result.stderr ?? ""}`) || "no output",
+            ]
+              .filter(Boolean)
+              .join(", ")
           : "";
     assert.fail(
       `${label} ${result.timedOut ? "stopped at its time limit" : "failed"}${why ? `; ${why}` : ""}; other output withheld${executable === "tofu" ? "; the state lock may be held (pnpm infra:state lock)" : ""}`,
