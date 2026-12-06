@@ -3763,7 +3763,13 @@ DECLARE
   frozen jsonb := '{"schemaVersion":1,"items":[]}';
   attempt record;
   affected bigint;
+  next_sequence bigint;
 BEGIN
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', full_ceiling);
+  SELECT coalesce(max(actor_sequence), 0) + 1 INTO next_sequence
+    FROM clockgrove.cognitive_events
+    WHERE tenant_id = 'tenant-a' AND world_id = 'world-a' AND timeline_id = 'timeline-a'
+      AND actor_id = 'actor-a';
   FOR attempt IN SELECT * FROM (VALUES
     ('world principal', 'system:world:world-a', 1, 'inserted'),
     ('world principal, version 2', 'system:world:world-a', 2, 'refused'),
@@ -3775,7 +3781,7 @@ BEGIN
       INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
         event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
         principal_id, command_id, authority_decision_id)
-      VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 4, 'consolidation:' || repeat('c', 64),
+      VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', next_sequence, 'consolidation:' || repeat('c', 64),
         'ConsolidationRecorded', attempt.version, 4, 'private_cognition', recorded, 'hash-consolidation',
         attempt.principal, 'command-a', 'authority:command-a');
       IF attempt.expected = 'inserted' THEN
