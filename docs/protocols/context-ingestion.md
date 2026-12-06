@@ -4,7 +4,8 @@ A principal hands a world a source (a text or PDF file) with a declared scope, p
 authority mode, retention and refresh policy. The source is checked against the requester's grants,
 stored as an immutable encrypted artifact, and processed durably. Its [chunks](#chunks) trace to
 exact spans and become searchable after coverage verification and publication. Ingestion records
-attributed evidence without writing world events.
+attributed evidence. A captured external observation can propose a weather command through the
+world command owner.
 
 ## Request
 
@@ -47,7 +48,7 @@ The route needs `ARTIFACT_KEYRING` and `ARTIFACTS_BUCKET`.
 
 | Status | Body | When |
 | --- | --- | --- |
-| 202 | `{ "requestId", "state" }`, plus `"rejectionReason"` when `rejected`, and when `failed` `"failedStep"` (`policy`, `store`, `extract`, `chunk`, `index`, `coverage` or `publish`) and, for a coverage shortfall, `"failureReason": "coverage"` | Recorded as `requested`, or an exact repeat answered with its current state |
+| 202 | `{ "requestId", "state" }`, plus `"rejectionReason"` when `rejected`, and when `failed` `"failedStep"` (`policy`, `store`, `extract`, `chunk`, `index`, `coverage`, `observe` or `publish`) and, for a coverage shortfall, `"failureReason": "coverage"` | Recorded as `requested`, or an exact repeat answered with its current state |
 | 400 | `invalid_ingestion_request` | Malformed body, or class `credential` or `public_scene` |
 | 401 | `authentication_refused` | No verified session |
 | 403 | `authorization_refused` | No live `runtime:world-ingest` membership in the request's scope |
@@ -55,7 +56,7 @@ The route needs `ARTIFACT_KEYRING` and `ARTIFACTS_BUCKET`.
 | 413 | `source_too_large` | Over 20 MiB, or a body over `INGESTION_MAX_REQUEST_BYTES` |
 | 415 | `unsupported_media_type` | Another media type, or bytes that are not the declared type |
 | 429 | `inspection_rate_limited` | The caller's inspector audit limit is spent while its refusal is recorded |
-| 429 | `world_source_limit_reached` | The world holds 1,000 open (`requested` to `coverage_verified`) or `available` requests |
+| 429 | `world_source_limit_reached` | The world holds 1,000 open (`requested` to `coverage_verified` or `observation_recorded`) or `available` requests |
 | 500 | `runtime_action_failed` | A server failure |
 | 503 | `inspector_unavailable` | No `ARTIFACT_KEYRING` or `ARTIFACTS_BUCKET`, or PostgreSQL down |
 
@@ -113,6 +114,7 @@ body is safe, and the sweep restarts the run after 15 minutes.
 
 ```text
 requested → policy_validated → artifact_stored → extracted → chunked → indexed → coverage_verified → available
+coverage_verified → observation_recorded → available  (trusted-external-observation)
 requested → rejected
 requested | policy_validated | artifact_stored | extracted | chunked | indexed | coverage_verified → failed
 available → superseded | retired | deleted
@@ -122,7 +124,7 @@ artifact_stored | extracted | chunked | indexed | coverage_verified | failed →
 The requester writes `requested`. The `IngestionWorkflow`, as `system:world:<world>`, writes every
 later transition. Each transition is one row in `clockgrove.ingestion_events`, written with an
 attributed command receipt (`trusted:ingestion:<request>:<state>`) and its allowing authority
-decision. No world event, schedule or dispatch is written.
+decision. The transitions themselves write no world event, schedule or dispatch.
 
 - **policy** writes `policy_validated` or `rejected`. PostgreSQL decides from the requester's live,
   committed membership (`clockgrove.ingestion_policy_refusal`), and refuses `policy_validated`
@@ -186,7 +188,7 @@ guard refuses an end the function does not name.
 
 | End | When |
 | --- | --- |
-| `deleted` | A deletion order names any request citing the same artifact. Requests of different principals share an artifact when their bytes and scope match, so one order moves every request citing it from `artifact_stored` to `available`, or `failed` (index `ingestion_requests_artifact`). |
+| `deleted` | A deletion order names any request citing the same artifact. Requests of different principals share an artifact when their bytes and scope match, so one order moves every request citing it from `artifact_stored` to `available`, or `failed` (index `ingestion_requests_artifact`). An observation recorded before the order first settles its proposal outcome. |
 | `superseded` | `refresh: "supersede"`, and a newer request with the same principal, world, timeline, space, target spaces, class and `clientRequestKey` is `available` |
 | `retired` | `retention: "ephemeral"` and `available` for 30 days, the `retention.artifactDays` of `infra/environments/*.json`. A `durable` source is never retired. |
 
@@ -236,3 +238,44 @@ updated.
 the source is available and the reader has committed membership in the requested target space,
 world and timeline, with both privacy ceilings admitting its class. Each result names its request,
 chunk ordinal, index version and chunk hash. Turn-time retrieval remains a separate path.
+
+
+## Captured external observations
+
+A pack can declare one `clockgrove.external-observation-policy` in its `policies` resources.
+The captured weather adapter is version 1 and applies to live timelines. The adapter principal
+holds `runtime:world-ingest` and `runtime:world-operate` in the source scope. A report is a
+`text/plain` UTF-8 JSON fixture of at most 4,096 bytes. The fixture below records 7,200 basis points of rain intensity.
+
+```json
+{"schemaVersion":1,"adapterId":"fixture.weather-capture","sourceId":"fixture.weather-mast","observedAt":"2026-01-01T00:00:04.000Z","rainIntensity":7200}
+```
+
+The installed policy binds the adapter version, source and authenticated principal. The policy below admits reports from one captured weather mast.
+
+```json
+{"type":"clockgrove.external-observation-policy","schemaVersion":1,"adapterId":"fixture.weather-capture","adapterVersion":1,"sourceId":"fixture.weather-mast","principalId":"principal-captured-weather","maxAgeMs":3000,"timeMapping":"pack-clock"}
+```
+
+After coverage, the world system writes `observation_recorded`. Its observation cites the
+raw artifact ID and SHA-256 and records rain intensity (0–10,000 basis points), the report's UTC
+millisecond timestamp, the persisted request arrival, source ID and adapter version. Its observation
+ID hashes the adapter ID, source ID, observed timestamp and raw SHA-256. The `pack-clock` mapping
+records the installed pack digest, the observation and clock resource references, the wall and
+simulation epochs, and the rate. It maps the observation to
+`simulationEpoch + (observedAt - wallEpoch) × rate` in simulation milliseconds, clamped to the
+simulation time range. Reports from a mismatched adapter or source, or later than arrival, fail at
+`observe`.
+
+Age is measured at request arrival. An observation older than `maxAgeMs` is recorded as
+`stale` and generates no proposal. For fresh evidence, the Workflow proposes
+`world.weather.set` version 2 with the observed intensity. The command applies at the current
+effective simulation time through the ordinary world command owner. The owner's receipt and event
+use the adapter's principal and membership, which currently needs `runtime:world-command`.
+The chosen interpretation and accepted or refused outcome cite the normalized observation
+separately from the evidence. A refused proposal leaves the world unchanged.
+
+The command ID is derived from the observation ID and command scope. A lost response resumes from
+the recorded observation and reuses the existing command receipt. If publication exhausts its
+retries with an uncertain result, the request stays in `observation_recorded` for the sweep.
+Replay uses the recorded mapping and world events. No live provider is contacted.

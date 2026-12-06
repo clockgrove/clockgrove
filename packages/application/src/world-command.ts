@@ -387,7 +387,7 @@ export class WorldContinuationPendingError extends Error {
 /**
  * Executes one client world command through the Wave 1 kernel inside the canonical journal
  * transaction: exactly one synchronous pure kernel call between begin and append, no I/O while the
- * locks are held. A trusted command ID is refused before anything is read or written. A kernel
+ * locks are held. Trusted IDs require the matching internal submission path. A kernel
  * refusal commits a rejected receipt under the allow decision; a stale expected revision is a
  * retryable `JournalRevisionConflictError` with no receipt; an exact retry returns the stored outcome
  * without running the kernel. An incomplete kernel result persists its continuation; the partition
@@ -396,8 +396,15 @@ export class WorldContinuationPendingError extends Error {
 export async function executeWorldCommand(
   request: WorldCommandRequest,
   ports: WorldCommandPorts,
+  internal?: { readonly capturedWeather: boolean },
 ): Promise<WorldCommandResult> {
-  if (isTrustedId(request.command.commandId)) {
+  const capturedWeather =
+    internal?.capturedWeather === true &&
+    request.authorization.callerKind === "system" &&
+    request.authorization.authentication?.method === "system" &&
+    request.command.type === "world.weather.set" &&
+    /^trusted:observation:[a-f0-9]{64}$/u.test(request.command.commandId);
+  if (isTrustedId(request.command.commandId) && !capturedWeather) {
     throw new TrustedCommandIdRefusedError(request.command.commandId);
   }
   const clockCommand =
