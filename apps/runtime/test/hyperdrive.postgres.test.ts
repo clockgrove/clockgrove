@@ -108,7 +108,9 @@ describe("Hyperdrive PostgreSQL adapter", () => {
         ).rejects.toMatchObject(
           channel === "world-reactions"
             ? { name: "QueueMessageRefusedError", code: "inconsistent" }
-            : { message: "runtime queue effect is unavailable in Wave 0" },
+            : channel === "cognitive-indexing"
+              ? { name: "QueueMessageRefusedError", code: "malformed" }
+              : { message: "runtime queue effect is unavailable in Wave 0" },
         );
       const request = (overrides = {}, credential = fixtureCredential) => {
         const input = authenticationRequest(overrides);

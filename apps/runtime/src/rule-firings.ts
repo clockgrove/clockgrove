@@ -70,6 +70,12 @@ interface DeclaredRule {
 interface HeldTransition {
   readonly group: RuleHeldGroup;
   readonly nextCommandId: CommandId;
+  /** Causal depth of the command that opened the continuation. */
+  readonly depth: number;
+}
+
+interface CarriedRuleDepth {
+  readonly at: bigint;
   readonly depth: number;
 }
 
@@ -240,17 +246,35 @@ export async function recordCommittedRuleFirings(
     triggerCommandId: source.commandId,
     journalEventId: source.eventId,
   }));
-  // A rule command's transition runs at its firing's depth; any other command's at 0.
+  // Scheduled work can inherit depth at the time a rule made it due. Later groups in the same
+  // advance have only the command's own causal depth.
+  const from = before.state.simulationTime;
+  const toTime = after.simulationTime;
   const cause = head?.ruleFiringId;
-  const level =
-    held?.depth ??
-    (cause === undefined ? 0 : ((await store.depth(authorization, tenantId, cause)) ?? 0));
-  const receiptValue =
+  const carried =
+    carry.depth === undefined
+      ? undefined
+      : (plainValue(decodeCanonicalNode(carry.depth as never)) as CarriedRuleDepth);
+  const atCarriedTime = carried?.at === from;
+  const receipt =
     held === undefined
-      ? ((await store.receipt(authorization, tenantId, commandId))?.result as
-          | { readonly complete?: boolean }
-          | undefined)
-      : nextValue;
+      ? await store.receipt(
+          authorization,
+          tenantId,
+          commandId,
+          atCarriedTime && cause === undefined,
+        )
+      : nextReceipt;
+  const firingDepth =
+    cause === undefined ? undefined : await store.depth(authorization, tenantId, cause);
+  const depth = held?.depth ?? firingDepth ?? 0;
+  const carriedDepth =
+    atCarriedTime && (depth > 0 || held !== undefined || receipt?.type === "world.advance")
+      ? carried.depth
+      : 0;
+  const startDepth = depth === 0 ? carriedDepth : depth;
+  const deepest = Math.max(depth, toTime === from ? carriedDepth : 0);
+  const receiptValue = receipt?.result as { readonly complete?: boolean } | undefined;
   const holdEnd = receiptValue?.complete === false;
   const byKernelId = new Map(
     [...((held?.group.events ?? []) as readonly SourcedRuleEvent[]), ...ruleEvents].map((event) => [
@@ -272,14 +296,15 @@ export async function recordCommittedRuleFirings(
       rules,
       catalog,
       transition: {
-        from: before.state.simulationTime,
-        to: after.simulationTime,
+        from,
+        to: toTime,
         before: before.state,
         after,
         events: ruleEvents,
       },
       cooldowns: cooldowns as never,
-      depth: level,
+      depth,
+      startDepth,
       holdEnd,
       ...(held === undefined ? {} : { heldGroup: held.group }),
       ...(continuation === undefined ? {} : { continuation }),
@@ -319,7 +344,7 @@ export async function recordCommittedRuleFirings(
           ruleVersion: entry.ruleVersion,
           triggerCommandId,
           simulationTime: entry.firedAt,
-          depth: level + 1,
+          depth: (entry.firedAt === from ? startDepth : depth) + 1,
           trigger: { kind: rule.trigger.kind, key: entry.triggerKey, firedAt: `${entry.firedAt}` },
           evidence: {
             firingKey: entry.firingKey,
@@ -359,13 +384,18 @@ export async function recordCommittedRuleFirings(
     through,
     {
       cooldowns: encodeCanonicalNode(cooldowns),
+      ...(deepest === 0
+        ? {}
+        : {
+            depth: encodeCanonicalNode({ at: toTime, depth: deepest }),
+          }),
       ...(heldGroup === undefined
         ? {}
         : {
             held: encodeCanonicalNode({
               group: heldGroup,
               nextCommandId: nextContinuationCommandId(commandId),
-              depth: level,
+              depth,
             }),
           }),
     },

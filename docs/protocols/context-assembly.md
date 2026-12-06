@@ -123,6 +123,9 @@ Size and version limits apply first and last. A refusal writes nothing and fails
 step; the turn completes. Only an operator archives a skill (`archive`, `runtime:actor-govern`);
 assembly then excludes it `document_archived`.
 
+An adopted skill can include a bounded [compiled policy](learning.md) that reads recorded inputs and
+returns a typed action proposal or sends the situation back to cognition.
+
 The actor's next prompt also carries, outside the manifest:
 
 - `UNTRUSTED SELF CAPABILITY RESULTS`: its newest recorded self capability results;
@@ -270,17 +273,16 @@ Each entry has:
 | `sourceHash` | `null` for another session's summary; for a memory, the SHA-256 hex of its indexed text |
 | `tokens` | The estimate decided on; 0 when excluded before the budget |
 | `decision`, `rule`, `section`, `trust`, `promptOrder` | `promptOrder` from 1, `null` when excluded |
-| `rank` | Memories only: `{ score, relationship, position }`, lexical score, relationship tie-break and search position from 1 |
+| `rank` | Memory `{ score, relationship, position }`, position from 1 |
 
-`score` is `ts_rank` in millionths. `relationship` is the actor's familiarity plus affection
-toward the belief's subject or the closest other episode participant, in basis points. It is
-zero without a visible relationship. Reading a manifest with a positive relationship rank requires
-`private_cognition`.
+Lexical `score` is `ts_rank` in millionths. The `relationship` tie-break sums familiarity and
+affection toward the belief's subject or closest other episode participant, in basis points.
+Absent or hidden relationships score zero. Positive relationship ranks require
+`private_cognition` to read the manifest.
 
-A memory's indexed text comes from a small grammar, so its hash and rank could confirm cognition by
-enumeration. A manifest with a `belief` or `episode` entry is therefore read only by the readers of
-the rows it cites (`manifest_reader`, matching `cognitive_search_reader`). An `operator_evidence`
-inspector without them gets `404 manifest_not_found`.
+Indexed memory hashes and ranks can confirm cognition by enumeration. Only readers of the cited
+`belief` or `episode` rows may read their manifest (`manifest_reader`, matching `cognitive_search_reader`).
+An `operator_evidence` inspector without access gets `404 manifest_not_found`.
 
 `manifestHash` is the SHA-256 of `canonicalBytes` (`@clockgrove/kernel`) over the session, input
 message, input revision, recorded `tokenBudget` and entries. A reassembly tries each rule of

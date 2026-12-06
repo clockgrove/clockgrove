@@ -5,6 +5,8 @@ import {
   ContractDecodeError,
   decodeOpaqueId,
   decodePrivacyCategory,
+  exactKeys,
+  INGESTION_INDEX_VERSION,
   type IngestionAuthorityMode,
   type IngestionFailureReason,
   type IngestionMediaType,
@@ -16,6 +18,7 @@ import {
   type PartitionId,
   type PrincipalId,
   type PrivacyCategory,
+  type QueueEnvelope,
   type SpaceId,
   type TenantId,
   type TimelineId,
@@ -85,6 +88,81 @@ export function decodeIngestionWorkflowEnvelope(value: unknown): IngestionWorkfl
     requestId: input.requestId,
     privacyClass,
   };
+}
+
+/** An immutable chunk reference, with no text or artifact bytes crossing Queue. */
+export interface IngestionIndexChunk {
+  readonly ordinal: number;
+  readonly contentSha256: string;
+}
+
+export interface IngestionIndexPayload extends IngestionIndexChunk {
+  readonly requestId: string;
+  readonly spaceId: SpaceId;
+  readonly privacyClass: PrivacyCategory;
+  readonly indexVersion: typeof INGESTION_INDEX_VERSION;
+}
+
+export function ingestionIndexMessage(
+  envelope: IngestionWorkflowEnvelope,
+  chunk: IngestionIndexChunk,
+): QueueEnvelope<IngestionIndexPayload> {
+  return {
+    schemaVersion: 2,
+    channel: "cognitive-indexing",
+    tenantId: envelope.tenantId,
+    worldId: envelope.worldId,
+    timelineId: envelope.timelineId,
+    messageId: `${envelope.requestId}:${chunk.ordinal}:${chunk.contentSha256}:${INGESTION_INDEX_VERSION}`,
+    correlationId: decodeOpaqueId(envelope.requestId, "CorrelationId"),
+    attemptHint: 0,
+    payload: {
+      requestId: envelope.requestId,
+      spaceId: envelope.spaceId,
+      privacyClass: envelope.privacyClass,
+      indexVersion: INGESTION_INDEX_VERSION,
+      ...chunk,
+    },
+  };
+}
+
+export function ingestionIndexReference(message: QueueEnvelope<unknown>): {
+  readonly envelope: IngestionWorkflowEnvelope;
+  readonly chunk: IngestionIndexChunk;
+} {
+  const path = "queue.payload";
+  const input = lifecycleRecord(message.payload, path);
+  exactKeys(
+    input,
+    ["requestId", "spaceId", "privacyClass", "ordinal", "contentSha256", "indexVersion"],
+    [],
+    path,
+  );
+  const envelope = decodeIngestionWorkflowEnvelope({
+    version: 1,
+    tenantId: message.tenantId,
+    worldId: message.worldId,
+    timelineId: message.timelineId,
+    spaceId: input.spaceId,
+    requestId: input.requestId,
+    privacyClass: input.privacyClass,
+  });
+  if (
+    typeof input.ordinal !== "number" ||
+    !Number.isInteger(input.ordinal) ||
+    input.ordinal < 0 ||
+    input.ordinal > 2_147_483_647 ||
+    typeof input.contentSha256 !== "string" ||
+    !/^[0-9a-f]{64}$/u.test(input.contentSha256) ||
+    input.indexVersion !== INGESTION_INDEX_VERSION ||
+    envelope.privacyClass === "public_scene"
+  )
+    throw new ContractDecodeError(path, "expected a versioned ingestion chunk reference");
+  const chunk = { ordinal: input.ordinal, contentSha256: input.contentSha256 };
+  const expected = ingestionIndexMessage(envelope, chunk);
+  if (message.messageId !== expected.messageId || message.correlationId !== expected.correlationId)
+    throw new ContractDecodeError(path, "index identity does not match the reference");
+  return { envelope, chunk };
 }
 
 const utf8 = new TextEncoder();
@@ -259,10 +337,11 @@ export type IngestionTransition =
       readonly to: "chunked";
       readonly chunks: readonly IngestionChunkWrite[];
     }
-  | { readonly from: "chunked"; readonly to: "coverage_verified" }
+  | { readonly from: "chunked"; readonly to: "indexed" }
+  | { readonly from: "indexed"; readonly to: "coverage_verified" }
   | { readonly from: "coverage_verified"; readonly to: "available" }
   | {
-      readonly from: "chunked";
+      readonly from: "indexed";
       readonly to: "failed";
       readonly step: "coverage";
       readonly reason: IngestionFailureReason;
@@ -275,6 +354,7 @@ export type IngestionTransition =
         | "artifact_stored"
         | "extracted"
         | "chunked"
+        | "indexed"
         | "coverage_verified";
       readonly to: "failed";
       readonly step: IngestionStep;
@@ -423,6 +503,12 @@ export interface IngestionStore {
     authorization: RuntimeAuthorizationContext,
     envelope: IngestionWorkflowEnvelope,
   ): Promise<readonly IngestionChunkRecord[]>;
+  /** A page of chunk references that have no index row, in ordinal order. */
+  pendingIndexChunks(
+    authorization: RuntimeAuthorizationContext,
+    envelope: IngestionWorkflowEnvelope,
+    afterOrdinal: number,
+  ): Promise<readonly IngestionIndexChunk[]>;
   /** `base` while it is not tombstoned, else `base:<n + 1>` after `n` tombstoned generations. */
   currentArtifactId(
     authorization: RuntimeAuthorizationContext,
@@ -435,7 +521,13 @@ export interface IngestionPorts {
   readonly store: IngestionStore;
   readonly artifacts: ArtifactStore & ArtifactEraser;
   readonly pdf: IngestionPdfExtractor;
+  readonly enqueueIndex: (
+    messages: readonly QueueEnvelope<IngestionIndexPayload>[],
+  ) => Promise<void>;
 }
+
+/** Cloudflare Queues accepts no more than 100 messages in a batch. */
+export const INGESTION_INDEX_BATCH_SIZE = 100;
 
 export type IngestionStepOutcome =
   | { readonly disposition: "continue" }
@@ -446,7 +538,8 @@ const STEP_STATE = {
   store: "policy_validated",
   extract: "artifact_stored",
   chunk: "extracted",
-  coverage: "chunked",
+  index: "chunked",
+  coverage: "indexed",
   publish: "coverage_verified",
 } as const satisfies Record<IngestionStep, IngestionState>;
 
@@ -456,7 +549,8 @@ export function ingestionStepFor(state: IngestionState): IngestionStep | undefin
   if (state === "policy_validated") return "store";
   if (state === "artifact_stored") return "extract";
   if (state === "extracted") return "chunk";
-  if (state === "chunked") return "coverage";
+  if (state === "chunked") return "index";
+  if (state === "indexed") return "coverage";
   if (state === "coverage_verified") return "publish";
   return undefined;
 }
@@ -545,13 +639,26 @@ async function stepFrom(
       });
       return { disposition: "continue" };
     }
-    case "chunked":
+    case "chunked": {
+      let afterOrdinal = -1;
+      for (;;) {
+        const batch = await ports.store.pendingIndexChunks(authorization, envelope, afterOrdinal);
+        if (batch.length === 0) break;
+        await ports.enqueueIndex(batch.map((chunk) => ingestionIndexMessage(envelope, chunk)));
+        afterOrdinal = batch[batch.length - 1]!.ordinal;
+      }
+      if ((await ports.store.pendingIndexChunks(authorization, envelope, -1)).length !== 0)
+        throw new Error("ingestion is waiting for its index Queue deliveries");
+      await ports.store.transition(authorization, envelope, { from: "chunked", to: "indexed" });
+      return { disposition: "continue" };
+    }
+    case "indexed":
       await ports.store.transition(
         authorization,
         envelope,
         (await ports.store.coverageMet(authorization, envelope))
-          ? { from: "chunked", to: "coverage_verified" }
-          : { from: "chunked", to: "failed", step: "coverage", reason: "coverage" },
+          ? { from: "indexed", to: "coverage_verified" }
+          : { from: "indexed", to: "failed", step: "coverage", reason: "coverage" },
       );
       return { disposition: "continue" };
     case "coverage_verified":

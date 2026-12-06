@@ -2,10 +2,9 @@
 
 A principal hands a world a source (a text or PDF file) with a declared scope, privacy class,
 authority mode, retention and refresh policy. The source is checked against the requester's grants,
-stored once as an immutable encrypted artifact, and moves through a durable lifecycle. Ingestion never
-writes world events: a source is at most attributed evidence. A stored source is extracted and split
-into [chunks](#chunks), each traced to its exact place in the source, and its coverage verified before
-it becomes available. Indexing the chunks for search is not yet part of this contract.
+stored as an immutable encrypted artifact, and processed durably. Its [chunks](#chunks) trace to
+exact spans and become searchable after coverage verification and publication. Ingestion records
+attributed evidence without writing world events.
 
 ## Request
 
@@ -48,7 +47,7 @@ The route needs `ARTIFACT_KEYRING` and `ARTIFACTS_BUCKET`.
 
 | Status | Body | When |
 | --- | --- | --- |
-| 202 | `{ "requestId", "state" }`, plus `"rejectionReason"` when `rejected`, and when `failed` `"failedStep"` (`policy`, `store`, `extract`, `chunk`, `coverage` or `publish`) and, for a coverage shortfall, `"failureReason": "coverage"` | Recorded as `requested`, or an exact repeat answered with its current state |
+| 202 | `{ "requestId", "state" }`, plus `"rejectionReason"` when `rejected`, and when `failed` `"failedStep"` (`policy`, `store`, `extract`, `chunk`, `index`, `coverage` or `publish`) and, for a coverage shortfall, `"failureReason": "coverage"` | Recorded as `requested`, or an exact repeat answered with its current state |
 | 400 | `invalid_ingestion_request` | Malformed body, or class `credential` or `public_scene` |
 | 401 | `authentication_refused` | No verified session |
 | 403 | `authorization_refused` | No live `runtime:world-ingest` membership in the request's scope |
@@ -64,8 +63,7 @@ A refused request writes no ingestion row. The row commits before the Workflow s
 503 may follow a recorded request. Repeating the same body is safe: it answers the same request and
 starts its run. The cron sweep also starts it after 15 minutes without a move.
 
-Repeating the body is also how a requester reads the outcome. A `rejected` request answers its
-`rejectionReason`; a `failed` one the `failedStep` whose retries ran out. There is no read route.
+Repeating the body reads the outcome, including any `rejectionReason` or `failedStep`.
 
 Each 403, from the authorizer or the insert policy (`ingestion_requester_admitted`, which also
 requires a committed membership and no `actor` role), is audited in `clockgrove.inspector_accesses`:
@@ -114,11 +112,11 @@ body is safe, and the sweep restarts the run after 15 minutes.
 ## Lifecycle
 
 ```text
-requested → policy_validated → artifact_stored → extracted → chunked → coverage_verified → available
+requested → policy_validated → artifact_stored → extracted → chunked → indexed → coverage_verified → available
 requested → rejected
-requested | policy_validated | artifact_stored | extracted | chunked | coverage_verified → failed
+requested | policy_validated | artifact_stored | extracted | chunked | indexed | coverage_verified → failed
 available → superseded | retired | deleted
-artifact_stored | extracted | chunked | coverage_verified | failed → deleted
+artifact_stored | extracted | chunked | indexed | coverage_verified | failed → deleted
 ```
 
 The requester writes `requested`. The `IngestionWorkflow`, as `system:world:<world>`, writes every
@@ -152,20 +150,18 @@ decision. No world event, schedule or dispatch is written.
   the extractable characters (non-whitespace code points of the extracted text).
 - **chunk** extracts again with the recorded version, splits the text ([chunks](#chunks)) and records
   `chunked` with every chunk in one transaction.
+- **index** sends missing chunk references to `cognitive-indexing` in batches of up to 100. The
+  system principal indexes each request, ordinal, chunk hash and index version once. PostgreSQL
+  admits `indexed` when every chunk has a projection row.
 - **coverage** records `coverage_verified` when the chunks cover at least 0.95 of the extractable
   characters (`INGESTION_COVERAGE_FLOOR`, policy). Below it the request ends `failed` with step and
   reason `coverage`. PostgreSQL decides from the chunk rows (`clockgrove.ingestion_coverage_met`) and
   refuses either move the other way. A source with no extractable characters is covered.
 - **publish** marks the source `available`.
 
-Each step is retried 3 times (`INGESTION_STEP_RETRIES`) with exponential backoff from 1 s. Then the
-request ends `failed` with the step named. If the last attempt committed but its reply was lost, the
-run carries on from the committed state. A failed request is retried by a new `clientRequestKey`.
-
-Every step re-reads the request's state, and every transition writes only from its expected state. A
-Workflow killed between steps and restarted reaches the same final state, with no duplicate artifact
-or event. `IngestionWorkflow` (`apps/runtime/src/cloudflare-adapters.ts`) is the only driver; its
-attempts retry under `step.do`.
+Steps retry 3 times with exponential backoff from 1 s. Index retries start at 10 s to allow the
+Queue batch to arrive. Exhausted retries record `failed`; a new `clientRequestKey` retries the
+request. Workflow steps re-read the state and resume from a committed transition after a lost reply.
 
 A put can leave an unreferenced bucket object: an attempt killed between the bucket write and the row
 insert, or two store steps racing on the same missing artifact. Each is one sealed copy, at most
@@ -197,8 +193,8 @@ guard refuses an end the function does not name.
 Settling never writes `failed`. When its retries run out the instance errors and the sweep restarts
 it.
 
-A request's chunks are deleted in the transaction that moves it to `failed` or any end, so no failed
-or ended source keeps extracted text and nothing is rebuilt from erased bytes.
+A request's chunks and search rows are deleted in the transaction that moves it to `failed` or any
+end. A late Queue delivery leaves them erased.
 
 An artifact is tombstoned (`clockgrove.artifact_tombstones`, via
 `clockgrove.tombstone_ingestion_artifact`, by the world's system principal) once no request from
@@ -235,3 +231,8 @@ Chunks are a projection of the source and the extractor version. Only the world'
 writes them, for its request in `extracted`, citing the request's artifact, hash and recorded
 extractor; only it reads them; it deletes them once the request has failed or ended. They are never
 updated.
+
+`clockgrove.source_search_candidates` ranks `cognitive_search` rows of kind `source` after checking
+the source is available and the reader has committed membership in the requested target space,
+world and timeline, with both privacy ceilings admitting its class. Each result names its request,
+chunk ordinal, index version and chunk hash. Turn-time retrieval remains a separate path.

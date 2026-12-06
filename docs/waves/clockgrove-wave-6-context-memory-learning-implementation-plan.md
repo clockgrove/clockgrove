@@ -448,9 +448,10 @@ pnpm test:perception
 pnpm test:beliefs
 pnpm test:relationships
 pnpm test:consolidation
+pnpm test:learning
 ```
 
-Run the listed suites locally against the native owner and PostgreSQL where they exercise the runtime. The vector, compiled-learning and memory eval commands (`pnpm test:vector`, `pnpm test:learning` and `pnpm eval:memory`) are planned with their capabilities. [#550](https://github.com/Clockgrove/Clockgrove/issues/550) · [#487](https://github.com/Clockgrove/Clockgrove/issues/487) · [#549](https://github.com/Clockgrove/Clockgrove/issues/549)
+Run the listed suites locally against the native owner and PostgreSQL where they exercise the runtime. The vector and memory eval commands (`pnpm test:vector` and `pnpm eval:memory`) are planned with their capabilities. [#550](https://github.com/Clockgrove/Clockgrove/issues/550) · [#549](https://github.com/Clockgrove/Clockgrove/issues/549)
 
 The local qualification command `pnpm qualify:wave6` is planned to assemble the evidence in §21. Hosted qualification is tracked separately and is pending. [#560](https://github.com/Clockgrove/Clockgrove/issues/560) · [#737](https://github.com/Clockgrove/Clockgrove/issues/737)
 

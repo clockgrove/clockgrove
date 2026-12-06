@@ -71,6 +71,28 @@ const SUMMARY_PATH = /^sessions\/([A-Za-z0-9._:-]{1,255})\/summary\.md$/;
 /** An actor-authored skill (issue 500): `skills/<name>/SKILL.md`, the name `[a-z0-9-]{1,64}`. */
 const SKILL_PATH = /^skills\/[a-z0-9-]{1,64}\/SKILL\.md$/;
 
+/** Reads each `## ` section of a governed skill. The first of a repeated heading wins. */
+export function skillSections(content: string): ReadonlyMap<string, readonly string[]> {
+  const sections = new Map<string, string[]>();
+  let current: string[] | undefined;
+  for (const line of content.split(/\r?\n/)) {
+    if (line.startsWith("## ")) {
+      const heading = line.slice(3).trim();
+      current = sections.has(heading) ? undefined : [];
+      if (current !== undefined) sections.set(heading, current);
+    } else current?.push(line);
+  }
+  return sections;
+}
+
+/** Reads the `- item` and `* item` lists used by a skill's Evidence and Capabilities sections. */
+export function skillListItems(lines: readonly string[]): string[] {
+  return lines
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("- ") || line.startsWith("* "))
+    .map((line) => line.slice(2).trim());
+}
+
 /**
  * The document a logical path names, or undefined when the path is outside the closed grammar.
  * Nothing is normalised: `./policy.md`, `Policy.md` and `../x/policy.md` are not paths.
@@ -183,6 +205,7 @@ export const CONTEXT_SOURCE_KINDS = [
   "input",
   "belief",
   "episode",
+  "source",
   "retrieval",
 ] as const;
 export type ContextSourceKind = (typeof CONTEXT_SOURCE_KINDS)[number];

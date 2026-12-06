@@ -21,7 +21,9 @@ A pass:
    pass. The command's transition runs from the state replayed to the cursor to that state with the
    command's kernel events applied.
 3. Evaluates the installed pack's rules over the transition, with the cooldowns the previous pass
-   carried and the transition's depth: the depth of the firing whose command it is, or 0.
+   carried and the transition's depth. A rule command runs at its firing's depth. Work an advance
+   finds due at its starting time inherits that time's deepest committed firing. Later groups and
+   independent commands use their own causal depth, including when a continuation advances time.
 4. In one transaction, records each firing and moves the cursor past the command, carrying the new
    cooldowns and any unfinished group. A pass writes only if the cursor's sequence and carry still
    match what it read.
@@ -93,7 +95,6 @@ fails each commit's pass scheduling. The native test harness sets it `off` unles
 
 ## Not yet
 
-- Native parity with the engine's rule scenarios.
 - Per-rule and per-world kill switches, and host-disabled firings recorded `suppressed:
   host-disabled`.
 - The firing inspector read.

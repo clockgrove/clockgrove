@@ -84,6 +84,7 @@ const OWN_RUNTIME: Readonly<Record<string, string>> = {
   "apps/runtime/test/durable-provisioning.postgres.test.ts": BOTH,
   "apps/runtime/test/native-parity.long-run.test.ts": LOSES_STORAGE,
   "apps/runtime/test/native-parity.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/native-rule-parity.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/owner-metrics.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/proactive-write.journey.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/queue-lifecycle.postgres.test.ts": BOTH,
@@ -611,6 +612,8 @@ export async function withNativeWorldOwner(
     context = undefined as object | undefined,
     /** The world's approver (`WORLD_APPROVER`) over its `runtime.json`; `null` configures none. */
     approver = undefined as object | null | undefined,
+    /** Journeys written for the rule-less owner leave this off. */
+    ruleExecution = process.env.NATIVE_RULE_EXECUTION ?? "off",
   } = {},
 ): Promise<void> {
   const inherited = process.env[fixtureVariable];
@@ -759,11 +762,22 @@ export async function withNativeWorldOwner(
           name: "native-world-readiness",
           className: "WorldReadinessWorkflow",
         },
+        ...(process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
+          ? {
+              CONSOLIDATION_WORKFLOW: {
+                name: "native-consolidation",
+                className: "ConsolidationWorkflow",
+              },
+            }
+          : {}),
       },
       hyperdrives: { HYPERDRIVE: connection("clockgrove_runtime") },
       r2Buckets: { ARTIFACTS_BUCKET: "clockgrove-local-artifacts" },
       bindings: {
         ...worldBindings,
+        ...(process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
+          ? { CONSOLIDATION_MODEL: "scripted/consolidation" }
+          : {}),
         ...(process.env.NATIVE_WAKE_TRIAGE_FULL_TURN_COST_MICROUSD === undefined
           ? {}
           : {
@@ -812,8 +826,7 @@ export async function withNativeWorldOwner(
         ...(process.env.NATIVE_USAGE_ADMISSION_ORIGIN
           ? { NATIVE_USAGE_ADMISSION_ORIGIN: process.env.NATIVE_USAGE_ADMISSION_ORIGIN }
           : {}),
-        // Journeys that predate native rules run without them; a rule journey opts in.
-        RULE_EXECUTION: process.env.NATIVE_RULE_EXECUTION ?? "off",
+        RULE_EXECUTION: ruleExecution,
         NATIVE_PROVISIONING_FAULTS_DISABLED: provisioningFaultsDisabled,
         NATIVE_OWNER_SESSION: ownerSession,
         NATIVE_CLOCK_OFFSET_MS: String(started.clock.offsetMs),

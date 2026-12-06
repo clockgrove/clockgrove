@@ -5662,6 +5662,7 @@ BEGIN
   PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || r_ok || ':artifact_stored');
   PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || r_ok || ':extracted');
   PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || r_ok || ':chunked');
+  PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || r_ok || ':indexed');
   PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || r_ok || ':coverage_verified');
   PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || r_ok || ':available');
   PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || r_class || ':rejected');
@@ -5731,15 +5732,16 @@ BEGIN
     'privacy_class_not_granted');
 
   -- The forward path: requested -> policy_validated -> artifact_stored -> extracted -> chunked ->
-  -- coverage_verified -> available, each move with its event. The conversation artifact recorded above
+  -- indexed -> coverage_verified -> available, each move with its event. The conversation artifact recorded above
   -- stands for the stored source; it has no extractable text, so no chunk is needed to cover it.
   FOR attempt IN SELECT * FROM (VALUES
     (2, 'requested', 'policy_validated', ''),
     (3, 'policy_validated', 'artifact_stored', ', staged_source = NULL, artifact_id = ''artifact-a-conversation'''),
     (4, 'artifact_stored', 'extracted', ', extractor = ''clockgrove-utf8'', extractor_version = ''1'', extractable_characters = 0'),
     (5, 'extracted', 'chunked', ''),
-    (6, 'chunked', 'coverage_verified', ''),
-    (7, 'coverage_verified', 'available', '')
+    (6, 'chunked', 'indexed', ''),
+    (7, 'indexed', 'coverage_verified', ''),
+    (8, 'coverage_verified', 'available', '')
   ) AS t (seq, from_state, to_state, extra) LOOP
     EXECUTE pg_temp.ingestion_move_sql(r_ok, attempt.to_state,
       'trusted:ingestion:' || r_ok || ':' || attempt.to_state, attempt.extra);
@@ -5760,7 +5762,7 @@ BEGIN
   SELECT array_agg(to_state ORDER BY sequence) INTO states FROM clockgrove.ingestion_events
    WHERE request_id = r_ok;
   IF states IS DISTINCT FROM ARRAY['requested', 'policy_validated', 'artifact_stored', 'extracted',
-                                   'chunked', 'coverage_verified', 'available']
+                                   'chunked', 'indexed', 'coverage_verified', 'available']
      OR (SELECT state FROM clockgrove.ingestion_requests WHERE request_id = r_ok) <> 'available' THEN
     RAISE EXCEPTION 'ingestion forward path recorded %', states;
   END IF;
@@ -5779,9 +5781,9 @@ BEGIN
   -- (f) Reads: the requester and the world's system principal, under a ceiling holding the class;
   -- nothing for another tenant, another principal or another world's system principal.
   FOR attempt IN SELECT * FROM (VALUES
-    ('tenant-a', 'principal-a', ceiling, 6, 13),
-    ('tenant-a', system_a, ceiling, 6, 13),
-    ('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["conversation"]}', 5, 11),
+    ('tenant-a', 'principal-a', ceiling, 6, 14),
+    ('tenant-a', system_a, ceiling, 6, 14),
+    ('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["conversation"]}', 5, 12),
     ('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["private_cognition"]}', 0, 0),
     ('tenant-a', 'system:world:world-x', ceiling, 0, 0),
     ('tenant-a', 'principal-b', ceiling, 0, 0),
@@ -5832,6 +5834,11 @@ DECLARE
     VALUES ('tenant-a', %L, 'timeline-a', %L, 0, %L, encode(sha256(convert_to('source', 'UTF8')), 'hex'),
       %L, '1', %s, 0, %s, 'alpha beta gamma', %L, 14, 'conversation', %L)$q$;
   good text := encode(sha256(convert_to('alpha beta gamma', 'UTF8')), 'hex');
+  index_sql text := $q$INSERT INTO clockgrove.cognitive_search (tenant_id, world_id, timeline_id,
+    event_id, source_kind, source_id, chunk_ordinal, revision, epistemic, content, byte_length,
+    source_hash, privacy_class, principal_id, target_space_ids)
+    VALUES ('tenant-a', 'world-a', 'timeline-a', %L || ':0:' || %L || ':1', 'source', %1$L, 0, 1,
+      'unverified-artifact', 'alpha beta gamma', 16, %2$L, 'conversation', %L, %L::text[])$q$;
   request text;
   step record;
   attempt record;
@@ -5895,6 +5902,26 @@ BEGIN
       16, good, system_a), ', 0, ''ingestion-source', ', 1, ''ingestion-source'));
   PERFORM pg_temp.ingestion_refused('a chunk changed', 'UPDATE clockgrove.ingestion_chunks SET characters = 0');
 
+  -- The index accepts exactly the immutable chunk under its recorded scope and system identity.
+  PERFORM pg_temp.ingestion_decide('cmd-chunks-indexed');
+  PERFORM pg_temp.ingestion_refused('indexed with a missing chunk reference',
+    pg_temp.ingestion_move_sql(r_text, 'indexed', 'cmd-chunks-indexed'));
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  PERFORM pg_temp.ingestion_refused('an index row written by the requester',
+    format(index_sql, r_text, good, 'principal-a', '{space-a}'));
+  PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
+  PERFORM pg_temp.ingestion_refused('an index row with widened target scope',
+    format(index_sql, r_text, good, system_a, '{space-a,space-other}'));
+  FOREACH request IN ARRAY ARRAY[r_text, r_short] LOOP
+    EXECUTE format(index_sql, request, good, system_a, '{space-a}');
+    EXECUTE pg_temp.ingestion_move_sql(request, 'indexed', 'cmd-chunks-indexed');
+  END LOOP;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  IF EXISTS (SELECT 1 FROM clockgrove.cognitive_search WHERE source_id = r_text) THEN
+    RAISE EXCEPTION 'an indexed source became readable before coverage and publish';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
+
   -- Coverage: 14 of 14 characters is verified and never failed for coverage; 14 of 100 the reverse.
   PERFORM pg_temp.ingestion_decide('cmd-chunks-coverage_verified');
   PERFORM pg_temp.ingestion_decide('cmd-chunks-failed');
@@ -5906,6 +5933,27 @@ BEGIN
   EXECUTE pg_temp.ingestion_move_sql(r_text, 'coverage_verified', 'cmd-chunks-coverage_verified');
   EXECUTE pg_temp.ingestion_move_sql(r_short, 'failed', 'cmd-chunks-failed',
     ', failed_step = ''coverage'', failure_reason = ''coverage''');
+  PERFORM pg_temp.ingestion_decide('cmd-chunks-available');
+  EXECUTE pg_temp.ingestion_move_sql(r_text, 'available', 'cmd-chunks-available');
+
+  -- Listing and ranking are available only inside the target membership and both privacy ceilings.
+  FOR attempt IN SELECT * FROM (VALUES
+    ('tenant-a', 'principal-a', ceiling, 'world-a', 'timeline-a', 'space-a', 1, 1),
+    ('tenant-a', 'principal-a', ceiling, 'world-a', 'timeline-a', 'space-other', 1, 0),
+    ('tenant-a', 'principal-a', ceiling, 'world-other', 'timeline-a', 'space-a', 1, 0),
+    ('tenant-a', 'principal-a', ceiling, 'world-a', 'timeline-other', 'space-a', 1, 0),
+    ('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["public_scene"]}', 'world-a', 'timeline-a', 'space-a', 0, 0),
+    ('tenant-a', 'principal-later', ceiling, 'world-a', 'timeline-a', 'space-a', 0, 0),
+    ('tenant-a', 'system:world:world-other', ceiling, 'world-a', 'timeline-a', 'space-a', 0, 0),
+    ('tenant-b', 'principal-b', ceiling, 'world-a', 'timeline-a', 'space-a', 0, 0)
+  ) AS t (tenant, principal, session_ceiling, world_id, timeline_id, space_id, listed, ranked) LOOP
+    PERFORM pg_temp.act_as(attempt.tenant, attempt.principal, attempt.session_ceiling);
+    IF (SELECT count(*) FROM clockgrove.cognitive_search WHERE source_kind = 'source') <> attempt.listed
+       OR (SELECT count(*) FROM clockgrove.source_search_candidates('tenant-a', attempt.world_id,
+             attempt.timeline_id, attempt.space_id, 'beta') WHERE rank > 0) <> attempt.ranked THEN
+      RAISE EXCEPTION 'source search scope failed for %/%/%', attempt.tenant, attempt.principal, attempt.space_id;
+    END IF;
+  END LOOP;
 
   -- Reads: the world's system principal under a ceiling holding the class, nobody else.
   FOR attempt IN SELECT * FROM (VALUES
@@ -5931,7 +5979,8 @@ BEGIN
     format('DELETE FROM clockgrove.ingestion_chunks WHERE request_id = %L', r_text), 'no_rows');
   DELETE FROM clockgrove.ingestion_chunks WHERE request_id = r_short;
   GET DIAGNOSTICS affected = ROW_COUNT;
-  IF affected <> 1 OR (SELECT count(*) FROM clockgrove.ingestion_chunks) <> 1 THEN
+  IF affected <> 1 OR (SELECT count(*) FROM clockgrove.ingestion_chunks) <> 1
+     OR EXISTS (SELECT 1 FROM clockgrove.cognitive_search WHERE source_id = r_short) THEN
     RAISE EXCEPTION 'the failed request''s chunk was not removed alone';
   END IF;
 END;
@@ -6073,12 +6122,13 @@ BEGIN
     (3, 'policy_validated', 'artifact_stored', ', staged_source = NULL, artifact_id = ''ingestion-source:a'''),
     (4, 'artifact_stored', 'extracted', ', extractor = ''clockgrove-utf8'', extractor_version = ''1'', extractable_characters = 0'),
     (5, 'extracted', 'chunked', ''),
-    (6, 'chunked', 'coverage_verified', ''),
-    (7, 'coverage_verified', 'available', ''),
-    (8, 'available', 'deleted', ''), (9, 'available', 'retired', ''), (10, 'available', 'superseded', '')
+    (6, 'chunked', 'indexed', ''),
+    (7, 'indexed', 'coverage_verified', ''),
+    (8, 'coverage_verified', 'available', ''),
+    (9, 'available', 'deleted', ''), (10, 'available', 'retired', ''), (11, 'available', 'superseded', '')
   ) AS t (seq, from_state, to_state, extra) LOOP
     PERFORM pg_temp.ingestion_decide('cmd-' || attempt.to_state);
-    CONTINUE WHEN attempt.seq > 7;
+    CONTINUE WHEN attempt.seq > 8;
     EXECUTE pg_temp.ingestion_move_sql(r_del, attempt.to_state, 'cmd-' || attempt.to_state, attempt.extra);
     EXECUTE pg_temp.ingestion_move_sql(r_eph, attempt.to_state, 'cmd-' || attempt.to_state, attempt.extra);
     EXECUTE pg_temp.ingestion_event_sql(r_del, attempt.seq, attempt.from_state, attempt.to_state,
@@ -6165,12 +6215,12 @@ BEGIN
   PERFORM pg_temp.ingestion_refused('retired instead of deleted',
     pg_temp.ingestion_move_sql(r_eph, 'retired', 'cmd-retired'));
   EXECUTE pg_temp.ingestion_move_sql(r_del, 'deleted', 'cmd-deleted');
-  EXECUTE pg_temp.ingestion_event_sql(r_del, 8, 'available', 'deleted', 'cmd-deleted', system_a);
+  EXECUTE pg_temp.ingestion_event_sql(r_del, 9, 'available', 'deleted', 'cmd-deleted', system_a);
   IF clockgrove.tombstone_ingestion_artifact('tenant-a', 'ingestion-source:a') <> 'live' THEN
     RAISE EXCEPTION 'artifact tombstoned while r_eph is available';
   END IF;
   EXECUTE pg_temp.ingestion_move_sql(r_eph, 'deleted', 'cmd-deleted');
-  EXECUTE pg_temp.ingestion_event_sql(r_eph, 8, 'available', 'deleted', 'cmd-deleted', system_a);
+  EXECUTE pg_temp.ingestion_event_sql(r_eph, 9, 'available', 'deleted', 'cmd-deleted', system_a);
   IF clockgrove.tombstone_ingestion_artifact('tenant-a', 'ingestion-source:a') <> 'tombstoned' THEN
     RAISE EXCEPTION 'ended sources left their artifact live';
   END IF;

@@ -16,11 +16,13 @@ import {
   type CapabilityDefinition,
   type CapabilityGrants,
   type CatchUpWorkflowEnvelope,
+  type ConsolidationCadenceCommit,
   type ConversationParticipant,
   ConversationRefusedError,
   type ConversationResponder,
   type ConversationStore,
   catchUpWorkflowReference,
+  consolidationStepFor,
   decodeCatchUpWorkflowEnvelope,
   decodeIngestionWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
@@ -64,6 +66,8 @@ import {
   type ActorProcessBudget,
   type ActorProcessMode,
   type BrowserScope,
+  CONSOLIDATION_STEPS,
+  type ConsolidationJobState,
   ContractDecodeError,
   type ConversationSessionParticipant,
   decodeOpaqueId,
@@ -132,6 +136,7 @@ import {
   activationHintNotifier,
   composeConversations,
   composeRuntime,
+  consolidationConnection,
   hintPerceivers,
   perceiveListing,
   perceiveScene,
@@ -157,6 +162,13 @@ import {
 } from "./cloudflare-entry.js";
 import { logActivationHintFailure } from "./cloudflare-logs.js";
 import { analyticsEngineMetrics } from "./cloudflare-metrics.js";
+import {
+  type ConsolidationWorkflowEnvelope,
+  decodeConsolidationWorkflowEnvelope,
+  startDueConsolidation,
+  withConsolidationPorts,
+  withConsolidationStore,
+} from "./consolidation.js";
 import {
   CONVERSATION_REFUSAL_STATUS,
   type ConversationStores,
@@ -220,6 +232,7 @@ import {
   assertWorldCommandContext,
   type ClockAdvanceTarget,
   callWorldOwner,
+  HINT_PASS_DEADLINE_MS,
   ownerLogIds,
   type PostgreSqlCommandOwner,
   runtimeFailureClass,
@@ -1088,9 +1101,81 @@ export class SpaceDO extends OwnerAdapter {
         activationHintNotifier(this.environment, waitUntil).notify(result),
         this.schedulePerceptionPass(result),
         this.scheduleRulePass(result, eventlessContinuation),
+        this.scheduleConsolidationPass(result),
       ]);
     },
   };
+
+  #consolidating = false;
+  #nextConsolidation:
+    | {
+        readonly commit: ConsolidationCadenceCommit;
+        readonly actors: readonly string[];
+        readonly perceptions: Promise<void>;
+      }
+    | undefined;
+
+  /** Coalesces committed hints off the command path and lets perceptions establish their sources. */
+  private async scheduleConsolidationPass(result: JournalExecuteResult): Promise<void> {
+    const commit = result.consolidationCadence;
+    if (
+      commit === undefined ||
+      result.perceptions === undefined ||
+      this.environment.CONSOLIDATION_WORKFLOW === undefined
+    )
+      return;
+    this.#nextConsolidation = {
+      commit,
+      actors: result.perceptions.policy.actors,
+      perceptions: this.#perceptions,
+    };
+    if (this.#consolidating) return;
+    this.#consolidating = true;
+    this.state.waitUntil(this.drainConsolidation());
+  }
+
+  private async drainConsolidation(): Promise<void> {
+    try {
+      for (let hint = this.#nextConsolidation; hint !== undefined; hint = this.#nextConsolidation) {
+        this.#nextConsolidation = undefined;
+        await hint.perceptions;
+        const controller = new AbortController();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const deadline = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            const timeout = Object.assign(new Error("consolidation hint deadline"), {
+              code: "ETIMEDOUT",
+            });
+            controller.abort(timeout);
+            reject(timeout);
+          }, HINT_PASS_DEADLINE_MS);
+        });
+        try {
+          await Promise.race([
+            startDueConsolidation(
+              this.environment,
+              consolidationConnection(this.environment),
+              hint.commit,
+              hint.actors,
+              controller.signal,
+            ),
+            deadline,
+          ]);
+        } catch (error) {
+          this.logger.log(
+            runtimeLogRecord("warn", "consolidation_pass_failed", {
+              ...hint.commit.scope,
+              failureClass: queueFailureClass(error),
+            }),
+          );
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    } finally {
+      this.#consolidating = false;
+    }
+  }
 
   #perceptions: Promise<void> = Promise.resolve();
   /**
@@ -3091,6 +3176,10 @@ export interface IngestionWorkflowStepConfig {
 const ingestionWorkflowStepConfig: IngestionWorkflowStepConfig = {
   retries: { limit: INGESTION_STEP_RETRIES, delay: "1 second", backoff: "exponential" },
 };
+// Allow the Queue consumer's default 5-second batching window before rechecking progress.
+const ingestionIndexStepConfig: IngestionWorkflowStepConfig = {
+  retries: { ...ingestionWorkflowStepConfig.retries, delay: "10 seconds" },
+};
 export interface BirthWorkflowStepConfig {
   readonly retries: {
     readonly limit: number;
@@ -3307,14 +3396,17 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
         return { version: 1, state: settled } as const;
       }
       try {
-        await step.do(`ingestion-${next}-v1-${index}`, this.stepConfig(), () =>
-          this.withPorts(async (ports) => {
-            // An attempt whose transition committed before it crashed leaves the next step to the
-            // next iteration, so this step's retries and failure stay this step's.
-            const record = await ports.store.read(authorization, envelope);
-            if (record === undefined || ingestionStepFor(record.state) !== next) return;
-            await workflow.step(envelope, ports);
-          }),
+        await step.do(
+          `ingestion-${next}-v1-${index}`,
+          next === "index" ? ingestionIndexStepConfig : this.stepConfig(),
+          () =>
+            this.withPorts(async (ports) => {
+              // An attempt whose transition committed before it crashed leaves the next step to the
+              // next iteration, so this step's retries and failure stay this step's.
+              const record = await ports.store.read(authorization, envelope);
+              if (record === undefined || ingestionStepFor(record.state) !== next) return;
+              await workflow.step(envelope, ports);
+            }),
         );
       } catch {
         // `failed` when the step's attempts are spent; a later state when the last attempt committed
@@ -3328,8 +3420,49 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
     }
   }
 }
-export class ConsolidationWorkflow extends WorkflowAdapter {
-  protected readonly shell = new workflows.ConsolidationWorkflow();
+const consolidationStepConfig: BirthWorkflowStepConfig = {
+  retries: { limit: 3, delay: 1_000, backoff: "exponential" },
+  // A decision step can contain 64 bounded gateway calls (at most five seconds each).
+  timeout: "10 minutes",
+};
+
+export class ConsolidationWorkflow extends WorkflowEntrypoint<
+  RuntimeEnvironment,
+  ConsolidationWorkflowEnvelope
+> {
+  /** The native fixture replaces just the model availability, leaving the workflow and SQL real. */
+  protected decisionAdapter(): DecisionAdapter | undefined {
+    return undefined;
+  }
+
+  override async run(
+    event: { readonly payload: ConsolidationWorkflowEnvelope },
+    step: WorkflowStep,
+  ) {
+    const envelope = decodeConsolidationWorkflowEnvelope(event.payload);
+    const workflow = new workflows.ConsolidationWorkflow();
+    const connect = consolidationConnection(this.env);
+    let state: ConsolidationJobState = "requested";
+    for (const next of CONSOLIDATION_STEPS) {
+      try {
+        state = await step.do(`consolidation-${next}-v1`, consolidationStepConfig, () =>
+          withConsolidationPorts(
+            this.env,
+            connect,
+            envelope,
+            this.decisionAdapter(),
+            async (ports) => (await workflow.step(envelope, ports, next)).state,
+          ),
+        );
+      } catch {
+        state = await step.do(`consolidation-fail-${next}-v1`, consolidationStepConfig, () =>
+          withConsolidationStore(connect, (store) => workflow.fail(envelope, { store }, next)),
+        );
+      }
+      if (consolidationStepFor(state) === undefined) break;
+    }
+    return { version: 1, state } as const;
+  }
 }
 export class AuthoringWorkflow extends WorkflowAdapter {
   protected readonly shell = new workflows.AuthoringWorkflow();
