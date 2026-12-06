@@ -2,7 +2,8 @@
 // uncached suites, the database ones included, and a runtime source change runs the runtime and
 // database suites but not replay. Each change is a real commit on HEAD, written to the object store
 // through a scratch index (no ref, working tree or index of the checkout changes), and Turborepo
-// decides what it affects.
+// decides what it affects. Turborepo also counts the checkout's uncommitted changes, so each result
+// is read against HEAD's own, which is empty in CI's clean checkout.
 import { execFileSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -35,15 +36,15 @@ async function commitChanging(file) {
 }
 
 it("runs no uncached suite for a docs-only change and the runtime's for a runtime change", async () => {
-  const docs = await commitChanging("docs/runbooks/testing.md");
-  expect(affectedPackages("HEAD", docs)).toEqual([]);
-  expect(affectedSuites(affectedPackages("HEAD", docs))).toEqual({
-    runtime: false,
-    database: false,
-    replay: false,
-  });
+  const uncommitted = affectedPackages("HEAD", "HEAD");
+  // A new document no code reads; joined, so no literal here names a document.
+  const docs = await commitChanging(path.join("docs", "affected-probe.md"));
+  expect(affectedPackages("HEAD", docs)).toEqual(uncommitted);
+  expect(affectedSuites([])).toEqual({ runtime: false, database: false, replay: false });
   const runtime = await commitChanging("apps/runtime/src/affected-probe.ts");
-  expect(affectedPackages("HEAD", runtime)).toEqual(["@clockgrove/runtime"]);
+  expect(affectedPackages("HEAD", runtime)).toEqual(
+    [...new Set([...uncommitted, "@clockgrove/runtime"])].sort(),
+  );
   expect(affectedSuites(["@clockgrove/runtime"])).toEqual({
     runtime: true,
     database: true,

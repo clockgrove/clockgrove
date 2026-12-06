@@ -16,6 +16,7 @@
     "db:verify": "node scripts/database/verify.mjs",
     "test": "turbo run test --cache-dir=.turbo/cache",
     "test:long-run": "turbo run test:long-run --cache-dir=.turbo/cache",
+    "test:tier1": "CLOCKGROVE_TEST_TIER=1 turbo run test --cache-dir=.turbo/cache -- --passWithNoTests && CLOCKGROVE_TEST_TIER=1 vitest run --config apps/runtime/vitest.runtime.config.ts",
     "test:db": "node scripts/database/test.mjs",
     "test:replay": "vitest run tests/replay",
     "test:runtime": "vitest run --config apps/runtime/vitest.runtime.config.ts",
