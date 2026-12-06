@@ -1,5 +1,6 @@
 export * from "./canonical.js";
 export * from "./cognition/beliefs.js";
+export * from "./cognition/compiled-policy.js";
 export * from "./cognition/consolidation.js";
 export * from "./cognition/episodes.js";
 export * from "./cognition/fold.js";
