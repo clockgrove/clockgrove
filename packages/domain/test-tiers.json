@@ -1,0 +1,27 @@
+{
+  "test/archetypes/composition.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Archetype composition refuses conflicts and cycles and gives the same output in any order"
+  },
+  "test/canonical-codecs.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Component codecs fix a production component's canonical bytes and refuse lossy or non-canonical input"
+  },
+  "test/changesets/changesets.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "A world changeset refuses forbidden fields and oversize input and encodes the same bytes in any operation order"
+  },
+  "test/rules/rules.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Rule definitions are accepted exactly up to their node, depth and integer bounds and refused one beyond"
+  },
+  "test/spatial/regions.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Spatial regions include their boundary and refuse bad polygons, cheap anchor edges and invalid parents"
+  }
+}

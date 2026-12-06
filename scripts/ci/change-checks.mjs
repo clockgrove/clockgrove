@@ -2,6 +2,9 @@
 // it changes, recording no receipts. Receipts, the evidence manifest and the immutable candidate are
 // built only when a release candidate is cut (a dispatched Quality run) and nightly in Qualification,
 // both through scripts/bootstrap.mjs. Imports nothing outside Node, so it runs before the install.
+// Its test commands run tier 0 only (CLOCKGROVE_TEST_TIER=0, issue 726), infra-validate every tier, and the suites Turborepo
+// never caches run only when scripts/ci/affected.mjs says the change can affect them, so a
+// docs-only change runs no runtime or database test (docs/runbooks/testing.md, "Test tiers").
 //
 //   node scripts/ci/change-checks.mjs scope <base>         prints the scope; writes infrastructure=
 //                                                          to GITHUB_OUTPUT when set
@@ -10,6 +13,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { affectedPackages, affectedSuites, SUITES } from "./affected.mjs";
 import { canonicalCommands } from "./canonical-commands.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -55,8 +59,25 @@ export function changeScope(changed, directory = root) {
   };
 }
 
+// Commands that run every tier of their files: infra-validate runs only when a change touches the
+// infrastructure, and then its own tier 1 test (tests/infra/configuration.test.ts) is the file such a
+// change most affects, so the pull request runs it before merge rather than after.
+export const untieredCommands = new Set(["infra-validate"]);
+
+/** The environment a share's command runs in: tier 0 unless the command runs every tier. */
+export function commandEnvironment(name, environment = process.env) {
+  const { CLOCKGROVE_TEST_TIER: tier = "0", ...rest } = environment;
+  return untieredCommands.has(name) ? rest : { ...rest, CLOCKGROVE_TEST_TIER: tier || "0" };
+}
+
+// Every uncached suite runs when the change is unknown (no usable base).
+const everySuite = Object.fromEntries(Object.keys(SUITES).map((suite) => [suite, true]));
+export function changeSuites(base, changed) {
+  return changed ? affectedSuites(affectedPackages(base)) : everySuite;
+}
+
 const command = (name) => canonicalCommands.find(([canonical]) => canonical === name);
-export function shareCommands(share, scope) {
+export function shareCommands(share, scope, suites = everySuite) {
   const commands = {
     checks: [
       command("check"),
@@ -70,8 +91,12 @@ export function shareCommands(share, scope) {
           ]
         : []),
     ],
-    tests: [command("test")],
-    database: [command("test-db"), command("test-replay"), command("db-verify")],
+    tests: [command("test"), ...(suites.runtime ? [command("test-runtime")] : [])],
+    database: [
+      ...(suites.database ? [command("test-db")] : []),
+      ...(suites.replay ? [command("test-replay")] : []),
+      ...(suites.database ? [command("db-verify")] : []),
+    ],
   }[share];
   if (!commands) throw new Error(`unknown share: ${share}`);
   return commands;
@@ -90,7 +115,8 @@ export function changedFiles(base, directory = root) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [mode, ...rest] = process.argv.slice(2);
   const base = rest.at(-1);
-  const scope = changeScope(changedFiles(base));
+  const changed = changedFiles(base);
+  const scope = changeScope(changed);
   console.log(
     `change scope against ${base || "no base"}: supply chain ${scope.supplyChain ? "full" : "skipped"}, infrastructure ${scope.infrastructure ? "runs" : "skipped"}`,
   );
@@ -98,10 +124,21 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (process.env.GITHUB_OUTPUT)
       appendFileSync(process.env.GITHUB_OUTPUT, `infrastructure=${scope.infrastructure}\n`);
   } else if (mode === "run") {
+    const share = rest[0];
+    const suites = share === "checks" ? everySuite : changeSuites(base, changed);
+    const commands = shareCommands(share, scope, suites);
+    const tier = process.env.CLOCKGROVE_TEST_TIER || "0";
+    console.log(
+      `tier ${tier}; ${commands.map(([name]) => name).join(", ") || "nothing this change can affect"}`,
+    );
     const failed = [];
-    for (const [name, argv] of shareCommands(rest[0], scope)) {
+    for (const [name, argv] of commands) {
       const started = performance.now();
-      const result = spawnSync(argv[0], argv.slice(1), { cwd: root, stdio: "inherit" });
+      const result = spawnSync(argv[0], argv.slice(1), {
+        cwd: root,
+        stdio: "inherit",
+        env: commandEnvironment(name),
+      });
       const seconds = ((performance.now() - started) / 1000).toFixed(1);
       console.log(`${name}: ${result.status === 0 ? "passed" : "failed"} in ${seconds} s`);
       if (result.status !== 0) failed.push(name);

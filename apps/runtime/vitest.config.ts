@@ -1,4 +1,5 @@
 import { defineConfig } from "vitest/config";
+import { outsideTier } from "../../scripts/test-tiers.mjs";
 
 export default defineConfig({
   root: import.meta.dirname,
@@ -18,6 +19,10 @@ export default defineConfig({
     setupFiles: [`${import.meta.dirname}/../../scripts/test-file-limit.mjs`],
     environment: "node",
     include: ["test/**/*.test.ts"],
-    exclude: ["test/**/*.postgres.test.ts", "test/**/*.long-run.test.ts"],
+    exclude: [
+      "test/**/*.postgres.test.ts",
+      "test/**/*.long-run.test.ts",
+      ...outsideTier(import.meta.dirname),
+    ],
   },
 });

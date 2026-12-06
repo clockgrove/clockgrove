@@ -1,4 +1,5 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
+import { outsideTier } from "../../scripts/test-tiers.mjs";
 
 export default defineConfig({
   test: {
@@ -8,5 +9,6 @@ export default defineConfig({
     setupFiles: [`${import.meta.dirname}/../../scripts/test-file-limit.mjs`],
     environment: "node",
     include: ["test/**/*.test.ts"],
+    exclude: [...configDefaults.exclude, ...outsideTier(import.meta.dirname)],
   },
 });

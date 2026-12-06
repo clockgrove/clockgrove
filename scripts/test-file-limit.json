@@ -1,3 +1,5 @@
 {
-  "limitSeconds": 60
+  "limitSeconds": 60,
+  "tierSeconds": { "0": 15, "1": 60, "2": 60 },
+  "tierTotalSeconds": { "1": 600, "2": 3600 }
 }

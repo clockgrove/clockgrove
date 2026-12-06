@@ -29,20 +29,19 @@ Vitest timeouts have a 30 s floor. Vitest's 5 s test and 1 s `expect.poll` defau
 
 `scripts/check-test-timeouts.mjs`, run by `pnpm check`, enforces this and requires the root `vitest.config.ts` (`pnpm test:replay` runs a bare `vitest run`). It reads literals, arithmetic on literals and same-file constants, and follows aliased Vitest imports. It cannot see a computed timeout, and does not cover `vi.waitFor` or `vi.waitUntil`, which share the 1 s default.
 
-## No test file runs longer than 60 s
+## Test tiers
 
-No test file runs longer than 60 s (owner decision). The goal is less total test time, so a slow file is cut, never split, sharded or given a longer deadline.
+Only tier 0 blocks a merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 15 s per file. Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. No file runs over 60 s (owner decision): a slow file is cut, never split, sharded or given a longer deadline.
 
-- Every test config loads `scripts/test-file-limit.mjs` as a setup file. That includes the root, workspace, package and app configs, `apps/runtime/vitest.runtime.config.ts`, and the nightly long-run and load-curve configs.
-- It times each file from its first `beforeAll` to its last `afterAll` (the run time Vitest reports, import excluded). It fails a file over `limitSeconds` in `scripts/test-file-limit.json`.
-- `*.long-run.test.*` files are exempt as a class. Their own budgets and config timeouts bound them.
-- The `scripts/*.vitest.config.ts` session and evaluation configs are outside the limit; no CI test run uses them. `pnpm run goldens:regenerate` runs `packages/simulator/test/conformance/conformance.test.ts` through `scripts/goldens-regenerate.vitest.config.ts` over every scenario (about 130 s). Every CI run of that file uses `packages/simulator/vitest.config.ts` and is held to 60 s.
-
-No file is exempt by name. `scripts/check-test-file-limit.mjs`, run by `pnpm check`, refuses a raised limit and any test config that does not load the setup file.
+- Each package's `test-tiers.json` (root: `tests/test-tiers.json`) gives each file's tier (default 0), claim, seconds and, above tier 0, a reason. A file over 15 s needs a verdict by the five questions below.
+- Every config loads `scripts/test-file-limit.mjs`, which fails a file over its tier's budget (`scripts/test-file-limit.json`) or unlisted. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
+- `pnpm check` refuses an unlisted file, missing claim or reason, raised budget; `tests/ci/test-tiers.test.mjs` checks listed seconds against budgets.
+- `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: docs-only changes run no database test.
+- Red tiers open P0 issues (tier 1: `scripts/ci/red-tier-report.mjs`).
 
 ## A slow test must earn its time
 
-Every operation needs a reason to exist now (owner decision, 2026-12-01). Before adding or keeping a test, check or job that takes more than about 15 s, answer five questions. The default answer is to delete it.
+Every operation needs a reason to exist now (owner decision, 2026-12-01). Before adding or keeping a test, check or job that takes more than 15 s, answer five questions. The default answer is to delete it.
 
 1. **What decision or regression does it protect?** A decision already made needs no recurring test. Delete a spike, comparison or equality proof in the pull request that records its result.
 2. **Does it test the product or our own tooling?** A developer command or CI script gets one small check that it runs, not a journey.

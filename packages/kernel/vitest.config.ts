@@ -1,4 +1,5 @@
 import { configDefaults, defineConfig } from "vitest/config";
+import { outsideTier } from "../../scripts/test-tiers.mjs";
 
 export default defineConfig({
   test: {
@@ -9,6 +10,10 @@ export default defineConfig({
     environment: "node",
     include: ["test/**/*.test.ts"],
     // Long-horizon simulations run through vitest.long-run.config.ts (pnpm test:long-run).
-    exclude: [...configDefaults.exclude, "test/**/*.long-run.test.ts"],
+    exclude: [
+      ...configDefaults.exclude,
+      "test/**/*.long-run.test.ts",
+      ...outsideTier(import.meta.dirname),
+    ],
   },
 });

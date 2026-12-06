@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Verifies a packed @clockgrove/client: node packages/client/release/verify.mjs <tarball>
 //
-// 1. Its SHA-256 matches `<tarball>.sha256`, written by pack.mjs.
+// 1. Its SHA-256 matches `<tarball>.sha256`, written by pack.mjs; on a mismatch it stops here.
 // 2. It holds only package.json, README.md, LICENSE and dist/*.js and *.d.ts files; no test file,
 //    TypeScript source, engine contract, `workspace:` reference, workspace import, build path or
 //    monorepo source path.
@@ -45,8 +45,9 @@ async function verify() {
   const actual = createHash("sha256")
     .update(await readFile(tarball))
     .digest("hex");
+  // A tarball that is not the one pack.mjs wrote is never unpacked or installed.
   if (name !== basename(tarball) || expected !== actual)
-    fail(`checksum ${actual} does not match ${basename(tarball)}.sha256`);
+    return fail(`checksum ${actual} does not match ${basename(tarball)}.sha256`);
 
   const unpacked = join(work, "unpacked");
   await mkdir(unpacked);

@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { configDefaults, defineConfig } from "vitest/config";
+import { outsideTier, readTierList, selectedTiers } from "../../scripts/test-tiers.mjs";
 
 // `pnpm test:db` runs the PostgreSQL files that scripts/database/test.mjs names, through this
 // config. A bare `pnpm test:runtime` leaves exactly those files to it, so no file runs twice and a
@@ -15,6 +16,11 @@ const databaseOwned = [
 ].map((match) => match[1] as string);
 if (databaseOwned.length === 0) throw new Error("scripts/database/test.mjs names no runtime files");
 const namesFiles = process.argv.slice(2).some((argument) => argument.endsWith(".test.ts"));
+// A run of one tier (CLOCKGROVE_TEST_TIER, docs/runbooks/testing.md "Test tiers") leaves test:db only
+// its tier 0 files and runs the rest of that tier itself.
+const tiers = selectedTiers();
+const tierList = readTierList(import.meta.dirname);
+const leftToDatabase = databaseOwned.filter((file) => !tiers || tierList[file]?.tier === 0);
 const workers = Math.max(1, Math.floor(availableParallelism() / 2));
 
 // Files that take close to the per-file limit on their own run one at a time, before the rest.
@@ -87,11 +93,14 @@ const project = (
     exclude: [
       ...configDefaults.exclude,
       "test/**/*.long-run.test.ts",
-      ...(namesFiles ? [] : databaseOwned),
+      ...(namesFiles ? [] : leftToDatabase),
+      ...outsideTier(import.meta.dirname),
       ...(include === alone ? [] : alone),
       ...exclude,
     ],
     maxWorkers,
+    // A tier can leave a project with no files.
+    passWithNoTests: tiers !== undefined,
     sequence: { groupOrder },
   },
 });

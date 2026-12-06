@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, it } from "vitest";
 import { assertCommitOnMain } from "../../scripts/ci/candidate-on-main.mjs";
-import { changeScope, shareCommands } from "../../scripts/ci/change-checks.mjs";
+import { changeScope, commandEnvironment, shareCommands } from "../../scripts/ci/change-checks.mjs";
 import { checklist, validateExitChecklist } from "../../scripts/ci/checklist.mjs";
 import {
   collectEvidence,
@@ -362,7 +362,36 @@ it("a change runs the supply-chain and infrastructure checks only when it touche
       "test-cloud",
     ]);
   expect(names(undefined)).toHaveLength(6);
-  expect(shareCommands("tests", changeScope([]))).toEqual([["test", ["pnpm", "test"]]]);
+  expect(shareCommands("tests", changeScope([]))).toHaveLength(2);
+});
+// Issue 726: tier 0 runs the suites Turborepo never caches only when the change can affect them.
+it("a change runs the runtime, database and replay suites only when it affects their packages", () => {
+  const names = (share, suites) =>
+    shareCommands(share, changeScope([]), suites).map(([name]) => name);
+  const none = { runtime: false, database: false, replay: false };
+  expect(names("tests", none)).toEqual(["test"]);
+  expect(names("database", none)).toEqual([]);
+  const runtime = { runtime: true, database: true, replay: false };
+  expect(names("tests", runtime)).toEqual(["test", "test-runtime"]);
+  expect(names("database", runtime)).toEqual(["test-db", "db-verify"]);
+  expect(names("database", { ...none, replay: true })).toEqual(["test-replay"]);
+});
+// Issue 726: a change to the infrastructure runs the validator's own tier 1 test before merge.
+it("infra-validate runs every tier of the infra project while the other change checks run tier 0", () => {
+  const environment = { PATH: process.env.PATH, CLOCKGROVE_TEST_TIER: "0" };
+  expect(commandEnvironment("test", environment).CLOCKGROVE_TEST_TIER).toBe("0");
+  expect(commandEnvironment("test", { PATH: process.env.PATH }).CLOCKGROVE_TEST_TIER).toBe("0");
+  const validate = commandEnvironment("infra-validate", environment);
+  expect(validate).not.toHaveProperty("CLOCKGROVE_TEST_TIER");
+  const { CLOCKGROVE_TEST_TIER: _tier, ...untiered } = process.env;
+  const infraFiles = (env) =>
+    execFileSync(
+      path.join(root, "node_modules/.bin/vitest"),
+      ["list", "--filesOnly", "--config", "vitest.workspace.ts", "--project", "infra"],
+      { cwd: root, encoding: "utf8", env: { ...untiered, ...env } },
+    );
+  expect(infraFiles(environment)).not.toContain("tests/infra/configuration.test.ts");
+  expect(infraFiles(validate)).toContain("tests/infra/configuration.test.ts");
 });
 it("Quality measures a pull request against the main its merge commit was built on, not the event's base.sha", () =>
   inTemporary("clockgrove-contract-base-", async (directory) => {

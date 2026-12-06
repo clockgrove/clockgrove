@@ -1,0 +1,164 @@
+{
+  "test/beliefs.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "A belief forms from supporting evidence, ignores a repeated episode and is marked contradicted when it fails"
+  },
+  "test/boundary-exchange.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Journals a finite carried boundary import/export with literal actor, source, time and replay"
+  },
+  "test/closed-world.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Refuses unbacked runtime inventory and legacy source packs"
+  },
+  "test/cognition-fold.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Folding events revises the keeper's belief in the dish from its meals, once"
+  },
+  "test/deterministic-seams.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Simulation time accepts only the 63-bit non-negative range and rejects non-bigint values without coercion"
+  },
+  "test/event-volume.test.ts": {
+    "tier": 0,
+    "seconds": 0.6,
+    "claim": "The events a run emits do not depend on how often the simulation steps"
+  },
+  "test/executor.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "The kernel executor never throws on malformed input and runs its goldens and fuzz on current payloads"
+  },
+  "test/fnv1a64.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "The FNV-1a 64-bit hash keeps its pinned outputs, and IDs derived from it never change"
+  },
+  "test/learned-cognition.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "An actor decides on a learned belief as on the equivalent scripted one and keeps the 64 best entries"
+  },
+  "test/lifecycle-continuation.test.ts": {
+    "tier": 0,
+    "seconds": 0.5,
+    "claim": "A bounded lifecycle continuation refuses a re-rolled stream and chains to the unbounded result"
+  },
+  "test/lifecycle-generations.test.ts": {
+    "tier": 0,
+    "seconds": 0.4,
+    "claim": "At the population cap the dead move to the lineage instead of the birth being refused"
+  },
+  "test/lifecycle-kinds.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Kinds without a lifecycle skip aging and death, and single-kind policies and bad co-parents are refused"
+  },
+  "test/lifecycle.long-run.test.ts": {
+    "tier": 2,
+    "seconds": 9.3,
+    "claim": "Every lifecycle horizon, 30 days to a year, runs and its evidence section passes the schema",
+    "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
+  },
+  "test/location-rule.test.ts": {
+    "tier": 0,
+    "seconds": 0.5,
+    "claim": "A decision that stops a walk or moving commands put the actor in the right shelter and location"
+  },
+  "test/pack-fixtures.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Every fixture pack and every hash-changing mutation of it still builds"
+  },
+  "test/perception.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "The audience resolver covers every reason and refusal code the perception contract names"
+  },
+  "test/plant-yield.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Journals finite plant-stage food yield at its growth instant across live, aggregate and replay"
+  },
+  "test/portal.test.ts": {
+    "tier": 0,
+    "seconds": 0.3,
+    "claim": "Movement routes through an open portal, crosses on leaving the near anchor and reroutes once it closes"
+  },
+  "test/random-streams.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Named random streams match fixed upstream goldens and each name derives independently of the selected set"
+  },
+  "test/redecide.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.3,
+    "claim": "Re-decides at the instant the food its actor walks toward is eaten, not a decision interval later"
+  },
+  "test/relationships.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Relationship revisions build familiarity from presence up to a cap, and policy breaches are refused at their path"
+  },
+  "test/resource-accounting.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Accounts each holder and resource kind against the native command journal"
+  },
+  "test/rules-continuation.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Rule evaluation split across advance calls matches the uninterrupted run"
+  },
+  "test/rules-fuzz.test.ts": {
+    "tier": 0,
+    "seconds": 1.1,
+    "claim": "Fuzzed rule ASTs replay from their seed, refuse invalid forms with exact codes and evaluate valid ones identically"
+  },
+  "test/scheduler.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Catching up in bounded chained calls matches a single unbounded call over every pinned pair"
+  },
+  "test/sha256.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "The kernel's own SHA-256 matches WebCrypto at every padding boundary"
+  },
+  "test/shelter-location.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.6,
+    "claim": "Integrates occupants under old protection when a shelter leaves and locates them when it returns, with live/aggregate/replay parity"
+  },
+  "test/spatial.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Routing finds the cheapest anchor route with ascending-id tie breaks, and the spatial index agrees"
+  },
+  "test/surface.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.4,
+    "claim": "Journals scratches with a folding mark ring, actor attribution and refusals"
+  },
+  "test/weather-needs.long-run.test.ts": {
+    "tier": 2,
+    "seconds": 28.6,
+    "claim": "Real rain/needs/shelter capability: produces identical canonical events, decisions, queues, state and SHA-256 in actual workerd",
+    "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
+  },
+  "test/weather-water.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.4,
+    "claim": "Journals weather water at exact instants with bounded inventory and execution-shape parity"
+  },
+  "test/world-process.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.4,
+    "claim": "Executes declared process transfers after same-time weather with journaled identity, replay and advance-shape parity"
+  }
+}

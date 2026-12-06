@@ -25,6 +25,7 @@
     "LICENSE",
     "LICENSES/**",
     "mise.toml",
+    "package.json",
     "pnpm-workspace.yaml",
     "provenance.json",
     "README.md",
@@ -51,6 +52,7 @@
     "test": {
       "dependsOn": ["check"],
       "outputs": [],
+      "env": ["CLOCKGROVE_TEST_TIER"],
       "passThroughEnv": [
         "CI_EVIDENCE_DIR",
         "GITHUB_SHA",
@@ -97,7 +99,8 @@
     "@clockgrove/testkit#test": {
       "dependsOn": ["check"],
       "cache": false,
-      "outputs": []
+      "outputs": [],
+      "env": ["CLOCKGROVE_TEST_TIER"]
     },
     "test:long-run": {
       "dependsOn": ["check"],

@@ -1,0 +1,52 @@
+{
+  "test/conformance.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0.7,
+    "claim": "The TypeScript SDK passes connect-resumes-and-snapshot-makes-ready"
+  },
+  "test/convergence-commit.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Commits complete validated projections atomically and distinguishes input refusals from defects"
+  },
+  "test/convergence-properties.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Permutations, duplicates, delays and drops converge or request the exact missing interval"
+  },
+  "test/convergence-recovery.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Bounds gaps, retires recovery and preserves discarded revision obligations"
+  },
+  "test/package.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 2.2,
+    "claim": "Packs a tarball that installs and runs a client outside the workspace"
+  },
+  "test/recorded-scene.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Converges on recorded runtime frames and recovers its state after a reconnect"
+  },
+  "test/scene-patch.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Sets the pack, sets and clears routes, and removes an entity with its interactions"
+  },
+  "test/stream-convergence.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Commits before notification and fences retired transport work"
+  },
+  "test/text-client.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Prints the fixture world's recorded scene and round-trips one say command"
+  },
+  "test/world-client.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Reads under the scope with exact bodies and refuses an answer about another scope or target"
+  }
+}
