@@ -786,12 +786,13 @@ async function runDeployment() {
           ),
         },
       );
-      await phase("Wrangler Worker publication", wranglerBin, [
-        "deploy",
-        "--config",
-        wranglerFile,
-        "--no-bundle",
-      ]);
+      await phase(
+        "Wrangler Worker publication",
+        wranglerBin,
+        ["deploy", "--config", wranglerFile, "--no-bundle"],
+        // Wrangler's [ERROR] lines, redacted (wranglerDiagnostics), name why Cloudflare refused.
+        { explain: (stdout, stderr) => wranglerDiagnostics(`${stdout ?? ""}\n${stderr ?? ""}`) },
+      );
       await apply("routing");
       result.status = "passed";
     });
