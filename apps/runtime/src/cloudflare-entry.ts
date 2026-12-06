@@ -118,6 +118,7 @@ import {
 } from "./cloudflare-logs.js";
 import { type AnalyticsEngineDataset, analyticsEngineMetrics } from "./cloudflare-metrics.js";
 import { PostgreSqlCognitionInspector } from "./cognition.js";
+import type { ConsolidationConnection, ConsolidationWorkflowBinding } from "./consolidation.js";
 import type { ConversationStores, TurnOwners } from "./conversations.js";
 import { clientOrigins, withCors } from "./cors.js";
 import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
@@ -189,6 +190,7 @@ import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
 import {
   callWorldOwner,
+  HINT_PASS_DEADLINE_MS,
   PostgreSqlCommandOwner,
   unwrapWorldCommandRpc,
   worldAuthorization,
@@ -209,6 +211,14 @@ export function withCommandOwner<T>(
   return withHyperdrivePostgreSqlClient(connectionString, (client) =>
     operation(new PostgreSqlCommandOwner(activation?.counted(client) ?? client, metrics, notifier)),
   );
+}
+
+/** A consolidation hint or workflow attempt owns one independent connection. */
+export function consolidationConnection(
+  env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
+): ConsolidationConnection {
+  return (operation) =>
+    withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation);
 }
 
 export {
@@ -1144,6 +1154,7 @@ export interface RuntimeEnvironment {
   /** The production model route's keys (the actor); without either, the actor answers from the scripted fixture. */
   readonly ANTHROPIC_API_KEY?: string;
   readonly AI_GATEWAY_API_KEY?: string;
+  readonly CONSOLIDATION_MODEL?: string;
   readonly WORLD_DO: DurableObjectNamespace<
     Pick<
       WorldDO,
@@ -1196,7 +1207,7 @@ export interface RuntimeEnvironment {
   readonly WORLD_CATCH_UP_WORKFLOW?: CatchUpWorkflowBinding;
   readonly WORLD_PACK_UPGRADE_WORKFLOW: WorkflowBinding;
   readonly INGESTION_WORKFLOW: IngestionWorkflowBinding;
-  readonly CONSOLIDATION_WORKFLOW: WorkflowBinding;
+  readonly CONSOLIDATION_WORKFLOW?: ConsolidationWorkflowBinding;
   readonly AUTHORING_WORKFLOW: WorkflowBinding;
   readonly AGENT_JOB_WORKFLOW: WorkflowBinding;
   readonly TRANSFER_RECOVERY_WORKFLOW: WorkflowBinding;
@@ -2430,13 +2441,6 @@ export async function sweepPartitionSnapshots(
     return counts;
   });
 }
-
-/**
- * Decision: 30 s per hint pass, the budget Workers gives `waitUntil` work after a response
- * (https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil). The pg client has no
- * connect or query timeout, and the cron sweep owns any rows a hint leaves behind.
- */
-const HINT_PASS_DEADLINE_MS = 30_000;
 
 /**
  * In-flight hint sweeps per world in this isolate. An entry older than one pass deadline is stale

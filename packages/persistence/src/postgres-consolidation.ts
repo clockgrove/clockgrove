@@ -138,6 +138,64 @@ function systemAuthorization(tenantId: string, worldId: string): RuntimeAuthoriz
 export class PostgreSqlConsolidationStore implements ConsolidationStore {
   constructor(private readonly client: PostgreSqlClient) {}
 
+  /**
+   * One page of eligible actors of this space's committed state. An existing running job is
+   * returned only after the ingestion recovery age (15 minutes), so every intervening command
+   * does not touch its workflow. A terminal job satisfies the slot even if a model failed.
+   */
+  async due(
+    scope: Omit<ConsolidationScope, "actorId">,
+    actorIds: readonly string[],
+    slot: number,
+    simulationTime: number,
+    limit: number,
+  ): Promise<readonly { readonly actorId: string; readonly runningId: string | null }[]> {
+    return this.transaction(scope.tenantId, scope.worldId, async () => {
+      const result = await this.client.query(
+        `SELECT actor.actor_id, running.consolidation_id
+           FROM unnest($4::text[]) AS actor(actor_id)
+           LEFT JOIN LATERAL (
+             SELECT job.consolidation_id, job.updated_at
+               FROM clockgrove.consolidation_jobs job
+              WHERE (job.tenant_id, job.world_id, job.timeline_id, job.actor_id) =
+                    ($1, $2, $3, actor.actor_id)
+                AND job.state IN ('requested', 'manifested', 'decided')
+           ) running ON true
+          WHERE running.updated_at <= statement_timestamp() - interval '15 minutes'
+             OR (running.consolidation_id IS NULL AND NOT EXISTS (
+                   SELECT 1 FROM clockgrove.consolidation_jobs job
+                    WHERE (job.tenant_id, job.world_id, job.timeline_id, job.actor_id, job.slot) =
+                          ($1, $2, $3, actor.actor_id, $5::bigint)
+                 ) AND EXISTS (
+                   SELECT 1 FROM clockgrove.cognitive_events episode
+                    WHERE (episode.tenant_id, episode.world_id, episode.timeline_id, episode.actor_id) =
+                          ($1, $2, $3, actor.actor_id)
+                      AND episode.event_type = 'EpisodeRecorded'
+                      AND episode.simulation_time <= $6::bigint
+                      AND episode.simulation_time > coalesce((
+                        SELECT max((item ->> 'simulationTime')::bigint)
+                          FROM (SELECT job.manifest FROM clockgrove.consolidation_jobs job
+                                 WHERE (job.tenant_id, job.world_id, job.timeline_id, job.actor_id) =
+                                       ($1, $2, $3, actor.actor_id)
+                                   AND job.state = 'committed'
+                                 ORDER BY job.slot DESC LIMIT 1) latest
+                          CROSS JOIN LATERAL jsonb_array_elements(latest.manifest -> 'items') listed(item)
+                         WHERE item ->> 'kind' = 'episode'
+                      ), -1)
+                 ))
+          ORDER BY running.updated_at NULLS LAST, actor.actor_id LIMIT $7`,
+        [scope.tenantId, scope.worldId, scope.timelineId, actorIds, slot, simulationTime, limit],
+      );
+      return result.rows.map((entry) => {
+        const row = entry as Row;
+        return {
+          actorId: text(row, "actor_id"),
+          runningId: optionalText(row, "consolidation_id"),
+        };
+      });
+    });
+  }
+
   async open(input: ConsolidationOpen): Promise<ConsolidationOpened> {
     const { scope } = input;
     return this.transaction(scope.tenantId, scope.worldId, async () => {

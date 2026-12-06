@@ -759,11 +759,22 @@ export async function withNativeWorldOwner(
           name: "native-world-readiness",
           className: "WorldReadinessWorkflow",
         },
+        ...(process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
+          ? {
+              CONSOLIDATION_WORKFLOW: {
+                name: "native-consolidation",
+                className: "ConsolidationWorkflow",
+              },
+            }
+          : {}),
       },
       hyperdrives: { HYPERDRIVE: connection("clockgrove_runtime") },
       r2Buckets: { ARTIFACTS_BUCKET: "clockgrove-local-artifacts" },
       bindings: {
         ...worldBindings,
+        ...(process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
+          ? { CONSOLIDATION_MODEL: "scripted/consolidation" }
+          : {}),
         ...(process.env.NATIVE_WAKE_TRIAGE_FULL_TURN_COST_MICROUSD === undefined
           ? {}
           : {

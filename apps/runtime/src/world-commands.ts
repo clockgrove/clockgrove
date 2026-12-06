@@ -1187,6 +1187,12 @@ export type ClockAdvanceTarget = { readonly spanMs: bigint } | { readonly throug
 export const LOCAL_ADVANCE_MAX_COMMANDS = 32;
 
 /**
+ * The Workers `waitUntil` budget after a response bounds each best-effort owner hint pass.
+ * https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil
+ */
+export const HINT_PASS_DEADLINE_MS = 30_000;
+
+/**
  * Decision (issue 366): the latency budget of a client command's inline catch-up is 1,000 ms,
  * twice the Wave 3 load curves' worst measured inline catch-up (7 steps, 462 ms, issue 851). A
  * step is not started when the time spent plus the slowest step so far would pass it. The

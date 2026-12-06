@@ -16,6 +16,7 @@ import type {
   StreamId,
 } from "@clockgrove/contracts";
 
+import type { ConsolidationCadenceCommit } from "./consolidation.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type { WorldPartitionScope } from "./world-command.js";
 import type { WorldCommandPerceptions } from "./world-perception.js";
@@ -94,6 +95,8 @@ export interface JournalExecuteResult<TResult = unknown> {
   readonly outcome?: "rejected";
   /** The perceptions a command committed by this call computed; never on a stored outcome. */
   readonly perceptions?: WorldCommandPerceptions;
+  /** Only on a newly committed physical result, for an off-command-path consolidation hint. */
+  readonly consolidationCadence?: ConsolidationCadenceCommit;
 }
 
 /** Provider-neutral canonical mutation seam. */

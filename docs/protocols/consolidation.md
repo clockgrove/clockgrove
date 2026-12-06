@@ -18,6 +18,8 @@ The pack resource `clockgrove.consolidation-policy` (schema version 1) sets the 
 without one gets the engine default, which is on, as learning is. A world opts out with
 `consolidation: "off"`, and an actor opts out through `optOutActors`. A world whose consolidation is
 off runs no job and decides exactly as it would without consolidation.
+Pack validation accepts at most one consolidation policy and checks that every opted-out actor
+is declared by the pack.
 
 | Member | Default | Meaning |
 |---|---|---|
@@ -42,8 +44,17 @@ an episode newer than its last committed manifest. At most one job per actor run
 A job that would push the world's reservations for the simulated day past `dailyBudgetMicrousd` is
 written `skipped`, with reason `daily-budget-exhausted`, and asks no model.
 
+After a completed physical commit on a live timeline, the native owner waits for its perception
+pass in the background and opens due jobs for declared actors present in the partition. Hints
+coalesce and each pass selects at most 16 actors, matching the world-reaction page. The launch
+pass uses the same 30-second deadline as perception; later commits revisit the work. A job still
+open after 15 minutes without progress can recover on the next hint, matching ingestion's
+recovery age. The tenant and canonical job ID identify one Workflow instance.
+
 The steps are below. Each step moves the row from one state to the next only from the state it
-expects, so a restarted job resumes where its row stands and repeats no write.
+expects, so a restarted job resumes where its row stands and repeats no write. Native
+`ConsolidationWorkflow` gives each step an initial attempt and up to three retries. If the
+retry limit is spent without a transition, the Workflow records that step as failed.
 
 | Step | From | To | What it writes |
 |---|---|---|---|
@@ -61,13 +72,14 @@ beliefs on the timeline. Each item has its kind, ID, event ID, revision, stored 
 simulation time. Items are newest first (simulation time descending, then kind, then ID), at most
 `maxManifestItems`.
 
-The manifest also records the consolidation policy version, the belief policy version and the model
-alias. Its hash is `sha256:` over its canonical bytes, recorded on the job and on
+The manifest also records the consolidation policy version, the belief policy version and the
+pinned model (or the versioned model alias for callers supplying a decider). Its hash is
+`sha256:` over its canonical bytes, recorded on the job and on
 `ConsolidationRecorded`. The decide step re-reads each item by event ID. A changed or missing item
 fails the job with `consolidation-manifest-changed`.
 
 Manifesting checks the consolidation policy version recorded when the job was opened. Deciding
-checks the consolidation policy version, belief policy version and model alias against the
+checks the consolidation policy version, belief policy version and model against the
 manifest before reading sources or calling a model. A mismatch fails the job with
 `consolidation-policy-changed`.
 
@@ -85,6 +97,11 @@ falls back to `unrelated` in these cases:
 - the model abstains;
 - its answer is below the threshold;
 - no decision model is configured.
+
+The runtime uses the pack's `modelAlias` and the deployment's optional `CONSOLIDATION_MODEL`
+with `AI_GATEWAY_API_KEY`. Each decision receives at most its share of `jobCeilingMicrousd`,
+also capped by the model gateway's shadow-call ceiling. The Workflow holds no PostgreSQL
+transaction during a model call.
 
 The store appends each answer before the job asks its next question. A retry starts at the first
 unrecorded candidate. An interruption between the model call and its database write may repeat
@@ -139,10 +156,12 @@ principal on the read ceiling reads and never writes.
 | `consolidation-uncited-source` | A proposal cites an item outside the frozen manifest |
 | `consolidation-stale-belief` | A proposed belief's head moved before the commit |
 | `consolidation-manifest-changed` | A manifest item's stored payload no longer matches its hash |
-| `consolidation-policy-changed` | The active policy version or model alias differs from the recorded inputs |
+| `consolidation-policy-changed` | The active policy version or model differs from the recorded inputs |
 | `consolidation-model-failed` | The decision model failed or its route was down |
+| `consolidation-step-exhausted` | The Workflow could not complete a step after its retries |
 | `daily-budget-exhausted` | Skip reason: the world's daily consolidation budget is spent |
 
 ## Tests
 
-`pnpm test:consolidation` runs this contract's tests.
+`pnpm test:consolidation` runs the pure, PostgreSQL and native Workflow tests, including a
+failed decision route while physical commands continue to commit.

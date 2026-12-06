@@ -56,6 +56,14 @@ export async function ingestionWorkflowInstanceId(
   return `v1-IngestionWorkflow-${await sha256Hex(frame(WORKFLOW_VERSION, "IngestionWorkflow", "request", tenantId, requestId))}`;
 }
 
+/** A consolidation job's ID omits the tenant; the provider's instance key includes it. */
+export async function consolidationWorkflowInstanceId(
+  tenantId: string,
+  consolidationId: string,
+): Promise<string> {
+  return `v1-ConsolidationWorkflow-${await sha256Hex(frame(WORKFLOW_VERSION, "ConsolidationWorkflow", tenantId, consolidationId))}`;
+}
+
 function frame(...parts: readonly string[]): string {
   return parts.map((part) => `${new TextEncoder().encode(part).byteLength}:${part}`).join("|");
 }
