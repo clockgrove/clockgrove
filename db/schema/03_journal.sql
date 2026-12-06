@@ -1078,7 +1078,11 @@ CREATE TABLE clockgrove.rule_firings (
     CONSTRAINT rule_firings_command_shape CHECK (((disposition = 'suppressed'::text) = (command_id IS NULL))),
     CONSTRAINT rule_firings_depth_check CHECK ((depth >= 0)),
     CONSTRAINT rule_firings_disposition_check CHECK ((disposition = ANY (ARRAY['pending'::text, 'committed'::text, 'refused'::text, 'suppressed'::text]))),
-    CONSTRAINT rule_firings_evidence_check CHECK ((jsonb_typeof(evidence) = 'object'::text)),
+    CONSTRAINT rule_firings_evidence_check CHECK ((
+      jsonb_typeof(evidence) = 'object'::text
+      AND jsonb_typeof(evidence -> 'evaluation') = 'string'::text
+      AND (evidence ->> 'evaluation') IS JSON OBJECT
+    ) IS TRUE),
     CONSTRAINT rule_firings_firing_id_check CHECK (((firing_id ~ '^rule-firing:.'::text) AND (octet_length(firing_id) <= 1024))),
     CONSTRAINT rule_firings_intent_check CHECK (((intent IS NULL) OR (jsonb_typeof(intent) = 'object'::text))),
     CONSTRAINT rule_firings_partition_id_check CHECK (((octet_length(partition_id) >= 1) AND (octet_length(partition_id) <= 1024))),

@@ -51,6 +51,7 @@ export * from "./postgres-runs.js";
 export * from "./postgres-runtime-operations.js";
 export * from "./postgres-schedules.js";
 export * from "./postgres-snapshots.js";
+export * from "./postgres-timeline-branches.js";
 export * from "./postgres-timeline-forks.js";
 export * from "./postgres-transaction.js";
 export * from "./postgres-usage.js";

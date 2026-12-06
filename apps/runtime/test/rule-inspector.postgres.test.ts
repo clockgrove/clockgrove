@@ -42,7 +42,11 @@ async function seedForeignFirings(owner: NativeWorldOwner) {
       (tenant_id, world_id, timeline_id, partition_id, firing_id, rule_id, rule_version,
        trigger_command_id, simulation_time, depth, trigger, evidence, disposition, reason, principal_id, settled_at)
       SELECT tenant_id, world_id, timeline_id, 'foreign-partition', firing_id, 'foreign-rule', 1,
-        'foreign-trigger', 0, 1, '{}'::jsonb, '{}'::jsonb, 'suppressed', 'depth', 'system:world:' || world_id, now()
+        'foreign-trigger', 0, 1, '{"kind":"event","key":"foreign-event","firedAt":"0"}'::jsonb,
+        jsonb_build_object('firingKey', 'foreign-rule@1/0/0', 'outcome', 'depth-exceeded',
+          'eventIds', '[]'::jsonb, 'ordinal', 0, 'evaluation',
+          '{"bindings":null,"condition":null,"budget":{"maxDepth":1,"maxFanout":1,"cooldownMs":"0","lastFiredAt":null,"candidateIntents":null}}'::text),
+        'suppressed', 'depth', 'system:world:' || world_id, now()
       FROM foreign_firings;
   `);
 }

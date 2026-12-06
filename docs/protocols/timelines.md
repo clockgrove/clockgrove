@@ -2,7 +2,7 @@
 
 | Part | Location |
 | --- | --- |
-| Code | `packages/application/src/timeline-forks.ts`, `packages/persistence/src/postgres-timeline-forks.ts` |
+| Code | `packages/application/src/timeline-forks.ts`, `packages/persistence/src/postgres-timeline-forks.ts`, `packages/application/src/timeline-branches.ts` |
 | Tables | `clockgrove.timelines` (`db/schema/01_tenancy.sql`), `clockgrove.fork_manifests` (`db/schema/03_journal.sql`) |
 | Manifest schema version | 1 |
 
@@ -96,6 +96,14 @@ they vary with load.
 
 A world with no cognition records empty `cognitiveHeads` and `beliefRevisions`.
 
+## Verifying a branch's physical state
+
+`PostgreSqlBranchTimelines.verifyReplay` requires a member's `runtime:world-inspect` grant.
+It checks the manifest hash under `private_cognition` and replays under `public_scene`. It
+reaches the fork cut from the pinned snapshot or birth and applies any branch events. Exact
+mode compares the recorded head hash. Diagnostic mode also checks snapshot and cut hashes
+against replay from birth. The read creates no partition.
+
 ## Refusals
 
 | Code | When |
@@ -104,9 +112,13 @@ A world with no cognition records empty `cognitiveHeads` and `beliefRevisions`.
 | `fork_barrier_timeout` | The barrier could not finish within the bound. |
 | `fork_not_live` | The parent is not the active live timeline of a ready world. |
 | `fork_request_conflict` | The fork request ID was used with another request. |
+| `timeline_missing` | The inspector's scope has no matching branch manifest. |
+| `branch_partition_missing` | The cut has no partition in the inspector's scope. |
+| `manifest_hash_mismatch` | The manifest's identity or hash fails verification. |
+| `branch_base_mismatch` | The snapshot or replay disagrees with the cut. |
 
-Every refusal but `fork_request_conflict` is recorded as a rejected receipt with a deny decision
-whose reason code is the refusal code, so a retry gets the same refusal.
+Every fork refusal but `fork_request_conflict` is recorded as a rejected receipt with a deny
+decision whose reason code is the refusal code, so a retry gets the same refusal.
 
 ## Writers and bounds
 

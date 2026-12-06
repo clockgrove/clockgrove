@@ -178,7 +178,10 @@ BEGIN
     )
     SELECT tenant, 'world-' || suffix, 'timeline-' || suffix, 'partition-' || suffix,
            'rule-firing:seed-' || suffix, 'rule-seed', 1, 'command-' || suffix, 0, 0,
-           '{"eventType":"PublicFixture"}', jsonb_build_object('eventIds', jsonb_build_array('event-' || suffix || '-public')),
+           '{"eventType":"PublicFixture"}',
+           jsonb_build_object('firingKey', 'rule-seed@1/0/0', 'outcome', 'depth-exceeded',
+             'eventIds', jsonb_build_array('event-' || suffix || '-public'), 'ordinal', 0, 'evaluation',
+             '{"bindings":null,"condition":null,"budget":{"maxDepth":1,"maxFanout":1,"cooldownMs":"0","lastFiredAt":null,"candidateIntents":null}}'::text),
            'suppressed', 'depth-limit', 'system:world:world-' || suffix, statement_timestamp()
       FROM (VALUES ('tenant-a', 'a'), ('tenant-b', 'b')) AS seeded (tenant, suffix);
   END IF;

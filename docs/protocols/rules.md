@@ -102,7 +102,7 @@ result requires `public_scene`. Use the scoped journal for individual event link
 values, and budget with the prior firing time and candidate intent count when measured. Condition
 paths start at `$`, and integers use decimal strings in typed values. If an execution control or
 budget prevents the rule from reaching bindings or condition evaluation, the unreached field is
-null. Firings from before evidence capture omit `evaluation`.
+null.
 
 A read returns up to 64 child firing IDs in ascending ID order from the firing's committed command.
 If `after` is non-null, send it in the same request to get the next page. Pending and suppressed

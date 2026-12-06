@@ -66,8 +66,7 @@ export interface RuleFiringView {
     readonly outcome: string;
     readonly eventIds: readonly string[];
     readonly ordinal: number;
-    /** Older records precede evaluator evidence. */
-    readonly evaluation?: RuleFiringEvaluation;
+    readonly evaluation: RuleFiringEvaluation;
   };
   readonly intent: {
     readonly intentKey: string;

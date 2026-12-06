@@ -5,6 +5,7 @@ import {
   type RuleFiringReadRequest,
   type RuleFiringView,
 } from "@clockgrove/contracts";
+import type { RuleFiringDraft } from "./postgres-rule-firings.js";
 import {
   decodeReceiptRow,
   type PostgreSqlClient,
@@ -103,9 +104,7 @@ export async function readRuleFiring(
         );
         type Row = Omit<RuleFiringView, "version" | "commandReceipt" | "after" | "evidence"> & {
           readonly receipt: unknown;
-          readonly evidence: Omit<RuleFiringView["evidence"], "evaluation"> & {
-            readonly evaluation?: string;
-          };
+          readonly evidence: RuleFiringDraft["evidence"] & { readonly ordinal: number };
         };
         const row = result.rows[0] as Row | undefined;
         if (row === undefined) throw new RuleFiringNotFoundError();
@@ -129,9 +128,7 @@ export async function readRuleFiring(
           ...firing,
           evidence: {
             ...recordedEvidence,
-            ...(evaluation === undefined
-              ? {}
-              : { evaluation: JSON.parse(evaluation) as RuleFiringEvaluation }),
+            evaluation: JSON.parse(evaluation) as RuleFiringEvaluation,
           },
           commandReceipt,
           childFiringIds,
