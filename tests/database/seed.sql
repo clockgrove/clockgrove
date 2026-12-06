@@ -150,6 +150,25 @@ BEGIN
 END;
 $$;
 
+-- One suppressed rule firing per seeded tenant (issue 526), recorded by its world's system principal
+-- after the tenant's seeded command committed.
+DO $$
+BEGIN
+  IF to_regclass('clockgrove.rule_firings') IS NOT NULL THEN
+    INSERT INTO clockgrove.rule_firings (
+      tenant_id, world_id, timeline_id, partition_id, firing_id, rule_id, rule_version,
+      trigger_command_id, simulation_time, depth, trigger, evidence, disposition, reason,
+      principal_id, settled_at
+    )
+    SELECT tenant, 'world-' || suffix, 'timeline-' || suffix, 'partition-' || suffix,
+           'rule-firing:seed-' || suffix, 'rule-seed', 1, 'command-' || suffix, 0, 0,
+           '{"eventType":"PublicFixture"}', jsonb_build_object('eventIds', jsonb_build_array('event-' || suffix || '-public')),
+           'suppressed', 'depth-limit', 'system:world:world-' || suffix, statement_timestamp()
+      FROM (VALUES ('tenant-a', 'a'), ('tenant-b', 'b')) AS seeded (tenant, suffix);
+  END IF;
+END;
+$$;
+
 -- The world graph of tenant-a (0097), as its world's system principal projects it from the seeded
 -- public event: an object node located in its space node, with the edge's source evidence.
 DO $$

@@ -104,6 +104,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'cognitive_events', 'journal_append'),
   ('clockgrove', 'perception_cursors', 'insert_update'),
   ('clockgrove', 'actor_beliefs', 'insert_update'),
+  ('clockgrove', 'rule_firings', 'insert_update'),
   ('clockgrove', 'graph_nodes', 'append_only'),
   ('clockgrove', 'graph_edges', 'insert_update'),
   ('clockgrove', 'graph_evidence', 'append_only'),
@@ -339,7 +340,7 @@ BEGIN
         'clockgrove.usage_reservations', 'clockgrove.usage_admission_hooks', 'clockgrove.world_modes',
         'clockgrove.world_offers', 'clockgrove.offer_presentations', 'clockgrove.actor_reply_shadow',
         'clockgrove.ingestion_requests', 'clockgrove.ingestion_events',
-        'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones'
+        'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones', 'clockgrove.rule_firings'
       ) THEN 0 ELSE 1 END;
       IF own_rows <> expected_rows THEN
         RAISE EXCEPTION 'hostile tenant context saw % rows in %', own_rows, table_name;
@@ -762,12 +763,14 @@ BEGIN
       END;
       -- Moving a visible row into another tenant is refused (by the privilege, the policy check, or
       -- for provisioning cases the immutable-identity trigger).
-      -- Perception cursors, actor beliefs and graph edges admit an UPDATE only by the world's system
-      -- principal (0091, 0095, 0097), so this session's UPDATE reaches no row; moving none is the refusal.
+      -- Perception cursors, actor beliefs, graph edges and rule firings admit an UPDATE only by the
+      -- world's system principal (0091, 0095, 0097, issue 526), so this session's UPDATE reaches no row;
+      -- moving none is the refusal.
       BEGIN
         EXECUTE format('UPDATE %s SET tenant_id = %L', target, foreign_tenant);
         GET DIAGNOSTICS affected = ROW_COUNT;
-        IF target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.graph_edges')
+        IF target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.graph_edges',
+                      'clockgrove.rule_firings')
            AND affected = 0 THEN
           RAISE EXCEPTION 'no world-principal row reachable' USING ERRCODE = 'insufficient_privilege';
         END IF;
@@ -834,10 +837,10 @@ BEGIN
        ORDER BY schema_name, table_name
     LOOP
       target := format('%I.%I', surface.schema_name, surface.table_name);
-      -- Actor beliefs are seeded for the seeded tenants only, and the world graph for tenant-a only
-      -- (a node pair, one edge and its evidence), not by the hostile fixture.
+      -- Actor beliefs and rule firings are seeded for the seeded tenants only, and the world graph for
+      -- tenant-a only (a node pair, one edge and its evidence), not by the hostile fixture.
       IF target IN ('clockgrove.actor_beliefs', 'clockgrove.graph_nodes', 'clockgrove.graph_edges',
-                    'clockgrove.graph_evidence') AND context.tenant_id <> 'tenant-a' THEN
+                    'clockgrove.graph_evidence', 'clockgrove.rule_firings') AND context.tenant_id <> 'tenant-a' THEN
         expected := 0;
       ELSIF target = 'clockgrove.graph_nodes' THEN
         expected := CASE WHEN context.member THEN 2 ELSE 0 END;
@@ -853,14 +856,16 @@ BEGIN
         BEGIN
           IF target = 'clockgrove.graph_edges' THEN
             EXECUTE format('UPDATE %s SET valid_to = valid_to', target);
+          ELSIF target = 'clockgrove.rule_firings' THEN
+            EXECUTE format('UPDATE %s SET settled_at = settled_at', target);
           ELSE
             EXECUTE format('UPDATE %s SET updated_at = DEFAULT', target);
           END IF;
           GET DIAGNOSTICS affected = ROW_COUNT;
           -- Only the world's system principal moves a perception cursor (0091) or an actor belief
-          -- (0095), or closes a graph edge (0097); no context here is.
+          -- (0095), closes a graph edge (0097) or settles a rule firing (issue 526); no context here is.
           IF affected <> (CASE WHEN target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs',
-                                               'clockgrove.graph_edges')
+                                               'clockgrove.graph_edges', 'clockgrove.rule_firings')
                             THEN 0 ELSE expected END) THEN
             RAISE EXCEPTION 'blind UPDATE of % as % reached % rows, expected %',
               target, context::text, affected, expected;
@@ -3728,6 +3733,265 @@ BEGIN
   IF (SELECT count(*) FROM clockgrove.actor_beliefs) <> 2
      OR (SELECT count(*) FROM clockgrove.actor_beliefs WHERE tenant_id <> 'tenant-a') <> 0 THEN
     RAISE EXCEPTION 'private_cognition ceiling did not read exactly its own tenant actor beliefs';
+  END IF;
+END;
+$$;
+ROLLBACK;
+
+-- Rule firings (issue 526): only the world's system principal records a firing of its world, citing a
+-- committed receipt that targets that world and timeline. A firing is stored once per firing ID,
+-- settles once from pending to committed or refused only beside its rule command's receipt in that
+-- outcome, keeps every other column, and is never deleted. Every member of the tenant reads them.
+BEGIN;
+DO $$
+DECLARE
+  attempt record;
+  command text;
+  affected bigint;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a');
+  INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status) VALUES ('tenant-a', 'world-x', 'ready');
+  INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id)
+  VALUES ('tenant-a', 'world-x', 'timeline-x'), ('tenant-a', 'world-a', 'timeline-a2');
+  -- Receipts targeting a world and timeline, each moved to its status: the transition that fired the
+  -- rule, one still pending, one rejected, one of another world and one of another timeline, and the
+  -- two rule commands the firings below name (decided later).
+  FOR attempt IN SELECT * FROM (VALUES
+    ('command-fired', 'world-a', 'timeline-a', 'committed'),
+    ('command-pending', 'world-a', 'timeline-a', 'pending'),
+    ('command-rejected', 'world-a', 'timeline-a', 'rejected'),
+    ('command-xworld', 'world-x', 'timeline-x', 'committed'),
+    ('command-xtimeline', 'world-a', 'timeline-a2', 'committed'),
+    ('command-rule', 'world-a', 'timeline-a', 'pending'),
+    ('command-rule-rejected', 'world-a', 'timeline-a', 'pending')
+  ) AS t (command_id, world_id, timeline_id, status) LOOP
+    INSERT INTO clockgrove.command_receipts
+      SELECT (jsonb_populate_record(NULL::clockgrove.command_receipts, to_jsonb(receipt) ||
+        jsonb_build_object('command_id', attempt.command_id, 'status', 'pending', 'authority_decision_id', null,
+          'committed_at', null, 'canonical_event_ids', '[]'::jsonb,
+          'target_address', jsonb_build_object('version', 1, 'tenantId', 'tenant-a',
+            'worldId', attempt.world_id, 'timelineId', attempt.timeline_id, 'kind', 'world', 'id', attempt.world_id)))).*
+      FROM clockgrove.command_receipts AS receipt
+      WHERE tenant_id = 'tenant-a' AND command_id = 'command-a';
+    CONTINUE WHEN attempt.status = 'pending';
+    INSERT INTO clockgrove.authority_decisions
+      SELECT (jsonb_populate_record(NULL::clockgrove.authority_decisions, to_jsonb(decision) ||
+        jsonb_build_object('authority_decision_id', 'authority:' || attempt.command_id,
+          'command_id', attempt.command_id,
+          'outcome', CASE attempt.status WHEN 'rejected' THEN 'deny' ELSE 'allow' END,
+          'reason_code', CASE attempt.status WHEN 'rejected' THEN 'denied' ELSE null END,
+          'world_id', attempt.world_id, 'timeline_id', attempt.timeline_id))).*
+      FROM clockgrove.authority_decisions AS decision
+      WHERE tenant_id = 'tenant-a' AND command_id = 'command-a';
+    UPDATE clockgrove.command_receipts
+       SET status = attempt.status, authority_decision_id = 'authority:' || attempt.command_id,
+           committed_at = statement_timestamp()
+     WHERE tenant_id = 'tenant-a' AND command_id = attempt.command_id;
+  END LOOP;
+
+  FOR attempt IN SELECT * FROM (VALUES
+    ('world principal, pending', 'tenant-a', 'system:world:world-a', 'tenant-a', 'world-a', 'timeline-a', 'command-fired', 'pending', 'command-rule', 'inserted'),
+    ('world principal, suppressed', 'tenant-a', 'system:world:world-a', 'tenant-a', 'world-a', 'timeline-a', 'command-fired', 'suppressed', NULL, 'inserted'),
+    ('world principal, committed beside its receipt', 'tenant-a', 'system:world:world-a', 'tenant-a', 'world-a', 'timeline-a', 'command-fired', 'committed', 'command-fired', 'inserted'),
+    ('another world''s principal in its own world', 'tenant-a', 'system:world:world-x', 'tenant-a', 'world-x', 'timeline-x', 'command-xworld', 'pending', 'command-rule', 'inserted'),
+    ('a member', 'tenant-a', 'principal-a', 'tenant-a', 'world-a', 'timeline-a', 'command-fired', 'pending', 'command-rule', 'refused'),
+    ('another world''s principal', 'tenant-a', 'system:world:world-x', 'tenant-a', 'world-a', 'timeline-a', 'command-fired', 'pending', 'command-rule', 'refused'),
+    ('pending citation', 'tenant-a', 'system:world:world-a', 'tenant-a', 'world-a', 'timeline-a', 'command-pending', 'pending', 'command-rule', 'refused'),
+    ('rejected citation', 'tenant-a', 'system:world:world-a', 'tenant-a', 'world-a', 'timeline-a', 'command-rejected', 'pending', 'command-rule', 'refused'),
+    ('citation of another world', 'tenant-a', 'system:world:world-a', 'tenant-a', 'world-a', 'timeline-a', 'command-xworld', 'pending', 'command-rule', 'refused'),
+    ('citation of another timeline', 'tenant-a', 'system:world:world-a', 'tenant-a', 'world-a', 'timeline-a', 'command-xtimeline', 'pending', 'command-rule', 'refused'),
+    ('unknown citation', 'tenant-a', 'system:world:world-a', 'tenant-a', 'world-a', 'timeline-a', 'command-unrun', 'pending', 'command-rule', 'refused'),
+    ('committed without its receipt', 'tenant-a', 'system:world:world-a', 'tenant-a', 'world-a', 'timeline-a', 'command-fired', 'committed', 'command-rule', 'refused'),
+    ('refused beside a committed receipt', 'tenant-a', 'system:world:world-a', 'tenant-a', 'world-a', 'timeline-a', 'command-fired', 'refused', 'command-fired', 'refused'),
+    ('a row of another tenant', 'tenant-a', 'system:world:world-b', 'tenant-b', 'world-b', 'timeline-b', 'command-b', 'pending', 'command-rule', 'refused'),
+    ('from another tenant''s context', 'tenant-b', 'system:world:world-a', 'tenant-a', 'world-a', 'timeline-a', 'command-fired', 'pending', 'command-rule', 'refused'),
+    ('another tenant''s principal from its context', 'tenant-b', 'system:world:world-b', 'tenant-a', 'world-a', 'timeline-a', 'command-fired', 'pending', 'command-rule', 'refused')
+  ) AS t (label, context_tenant, principal, tenant_id, world_id, timeline_id, trigger_command_id, disposition,
+          command_id, expected) LOOP
+    PERFORM pg_temp.act_as(attempt.context_tenant, attempt.principal);
+    BEGIN
+      INSERT INTO clockgrove.rule_firings (tenant_id, world_id, timeline_id, partition_id, firing_id, rule_id,
+        rule_version, trigger_command_id, simulation_time, depth, trigger, evidence, intent, command_id,
+        disposition, reason, principal_id, settled_at)
+      VALUES (attempt.tenant_id, attempt.world_id, attempt.timeline_id, 'partition-a', 'rule-firing:attempt',
+        'rule-a', 1, attempt.trigger_command_id, 5, 0, '{"eventType":"PublicFixture"}', '{"eventIds":[]}',
+        CASE WHEN attempt.command_id IS NOT NULL THEN '{"kind":"rule"}'::jsonb END, attempt.command_id,
+        attempt.disposition,
+        CASE WHEN attempt.disposition IN ('suppressed', 'refused') THEN 'reason-a' END, attempt.principal,
+        CASE WHEN attempt.disposition <> 'pending' THEN statement_timestamp() END);
+      IF attempt.expected = 'inserted' THEN
+        RAISE EXCEPTION 'accepted' USING ERRCODE = 'XX998';
+      END IF;
+      RAISE EXCEPTION 'rule firing inserted: %', attempt.label USING ERRCODE = 'XX999';
+    EXCEPTION
+      WHEN SQLSTATE 'XX998' THEN NULL;
+      WHEN insufficient_privilege THEN
+        IF attempt.expected <> 'refused' THEN
+          RAISE EXCEPTION 'rule firing % refused', attempt.label;
+        END IF;
+    END;
+  END LOOP;
+
+  -- The world's system principal records two pending firings of the transition; the same firing ID is
+  -- stored once.
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a');
+  INSERT INTO clockgrove.rule_firings (tenant_id, world_id, timeline_id, partition_id, firing_id, rule_id,
+    rule_version, trigger_command_id, simulation_time, depth, trigger, evidence, intent, command_id,
+    disposition, principal_id)
+  VALUES
+    ('tenant-a', 'world-a', 'timeline-a', 'partition-a', 'rule-firing:a-1', 'rule-a', 1, 'command-fired', 5, 0,
+     '{"eventType":"PublicFixture"}', '{"eventIds":[]}', '{"kind":"rule"}', 'command-rule', 'pending',
+     'system:world:world-a'),
+    ('tenant-a', 'world-a', 'timeline-a', 'partition-a', 'rule-firing:a-2', 'rule-a', 1, 'command-fired', 5, 0,
+     '{"eventType":"PublicFixture"}', '{"eventIds":[]}', '{"kind":"rule"}', 'command-rule-rejected', 'pending',
+     'system:world:world-a');
+  INSERT INTO clockgrove.rule_firings (tenant_id, world_id, timeline_id, partition_id, firing_id, rule_id,
+    rule_version, trigger_command_id, simulation_time, depth, trigger, evidence, intent, command_id,
+    disposition, principal_id)
+  VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-a', 'rule-firing:a-1', 'rule-a', 1, 'command-fired',
+    5, 0, '{"eventType":"PublicFixture"}', '{"eventIds":[]}', '{"kind":"rule"}', 'command-rule', 'pending',
+    'system:world:world-a')
+  ON CONFLICT (tenant_id, firing_id) DO NOTHING;
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 0 THEN
+    RAISE EXCEPTION 'a rule firing ID was stored twice';
+  END IF;
+  BEGIN
+    INSERT INTO clockgrove.rule_firings (tenant_id, world_id, timeline_id, partition_id, firing_id, rule_id,
+      rule_version, trigger_command_id, simulation_time, depth, trigger, evidence, command_id, disposition,
+      principal_id)
+    VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-a', 'rule-firing:a-1', 'rule-b', 1, 'command-fired',
+      5, 0, '{}', '{}', 'command-rule', 'pending', 'system:world:world-a');
+    RAISE EXCEPTION 'a rule firing ID was reused' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+
+  -- No member, other world's principal or other tenant's principal settles it; settling reaches no row.
+  FOR attempt IN SELECT * FROM (VALUES
+    ('tenant-a', 'principal-a'), ('tenant-a', 'system:world:world-x'), ('tenant-b', 'system:world:world-b'),
+    ('tenant-b', 'principal-b')
+  ) AS t (tenant_id, principal) LOOP
+    PERFORM pg_temp.act_as(attempt.tenant_id, attempt.principal);
+    UPDATE clockgrove.rule_firings SET disposition = 'committed', settled_at = statement_timestamp()
+     WHERE firing_id = 'rule-firing:a-1';
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 0 THEN
+      RAISE EXCEPTION '% of % settled a rule firing', attempt.principal, attempt.tenant_id;
+    END IF;
+  END LOOP;
+
+  -- The world's system principal settles only beside its rule command's receipt in that outcome.
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a');
+  FOR attempt IN SELECT * FROM (VALUES
+    ('committed while its receipt is pending', 'rule-firing:a-1', 'committed', NULL),
+    ('refused while its receipt is pending', 'rule-firing:a-1', 'refused', 'reason-a')
+  ) AS t (label, firing_id, disposition, reason) LOOP
+    BEGIN
+      UPDATE clockgrove.rule_firings
+         SET disposition = attempt.disposition, reason = attempt.reason, settled_at = statement_timestamp()
+       WHERE firing_id = attempt.firing_id;
+      RAISE EXCEPTION 'rule firing settled: %', attempt.label USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a');
+  FOREACH command IN ARRAY ARRAY['command-rule', 'command-rule-rejected'] LOOP
+    INSERT INTO clockgrove.authority_decisions
+      SELECT (jsonb_populate_record(NULL::clockgrove.authority_decisions, to_jsonb(decision) ||
+        jsonb_build_object('authority_decision_id', 'authority:' || command, 'command_id', command,
+          'outcome', CASE command WHEN 'command-rule' THEN 'allow' ELSE 'deny' END,
+          'reason_code', CASE command WHEN 'command-rule' THEN null ELSE 'denied' END))).*
+      FROM clockgrove.authority_decisions AS decision
+      WHERE tenant_id = 'tenant-a' AND command_id = 'command-a';
+    UPDATE clockgrove.command_receipts
+       SET status = CASE command WHEN 'command-rule' THEN 'committed' ELSE 'rejected' END,
+           authority_decision_id = 'authority:' || command, committed_at = statement_timestamp()
+     WHERE tenant_id = 'tenant-a' AND command_id = command;
+  END LOOP;
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a');
+  FOR attempt IN SELECT * FROM (VALUES
+    ('refused beside a committed receipt', 'rule-firing:a-1', 'refused', 'reason-a'),
+    ('committed beside a rejected receipt', 'rule-firing:a-2', 'committed', NULL)
+  ) AS t (label, firing_id, disposition, reason) LOOP
+    BEGIN
+      UPDATE clockgrove.rule_firings
+         SET disposition = attempt.disposition, reason = attempt.reason, settled_at = statement_timestamp()
+       WHERE firing_id = attempt.firing_id;
+      RAISE EXCEPTION 'rule firing settled: %', attempt.label USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+
+  -- Identity never changes, and a pending firing settles only as committed or refused.
+  FOREACH command IN ARRAY ARRAY[
+    $q$UPDATE clockgrove.rule_firings SET trigger_command_id = 'command-xtimeline' WHERE firing_id = 'rule-firing:a-1'$q$,
+    $q$UPDATE clockgrove.rule_firings SET command_id = 'command-fired' WHERE firing_id = 'rule-firing:a-1'$q$,
+    $q$UPDATE clockgrove.rule_firings SET firing_id = 'rule-firing:a-3' WHERE firing_id = 'rule-firing:a-1'$q$,
+    $q$UPDATE clockgrove.rule_firings SET evidence = '{"forged":true}' WHERE firing_id = 'rule-firing:a-1'$q$,
+    $q$UPDATE clockgrove.rule_firings SET depth = 1 WHERE firing_id = 'rule-firing:a-1'$q$,
+    $q$UPDATE clockgrove.rule_firings SET disposition = 'pending' WHERE firing_id = 'rule-firing:a-1'$q$
+  ] LOOP
+    BEGIN
+      EXECUTE command;
+      RAISE EXCEPTION 'rule firing changed: %', command USING ERRCODE = 'XX999';
+    EXCEPTION WHEN SQLSTATE 'CG006' THEN NULL;
+    END;
+  END LOOP;
+
+  UPDATE clockgrove.rule_firings SET disposition = 'committed', settled_at = statement_timestamp()
+   WHERE firing_id = 'rule-firing:a-1';
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 1 THEN
+    RAISE EXCEPTION 'the world''s system principal did not settle its committed rule firing';
+  END IF;
+  UPDATE clockgrove.rule_firings
+     SET disposition = 'refused', reason = 'command-rejected', settled_at = statement_timestamp()
+   WHERE firing_id = 'rule-firing:a-2';
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 1 THEN
+    RAISE EXCEPTION 'the world''s system principal did not settle its refused rule firing';
+  END IF;
+
+  -- A settled or suppressed firing never changes again, even to the same outcome.
+  FOREACH command IN ARRAY ARRAY[
+    $q$UPDATE clockgrove.rule_firings SET disposition = 'committed', settled_at = statement_timestamp() WHERE firing_id = 'rule-firing:a-1'$q$,
+    $q$UPDATE clockgrove.rule_firings SET reason = 'changed' WHERE firing_id = 'rule-firing:a-2'$q$,
+    $q$UPDATE clockgrove.rule_firings SET settled_at = statement_timestamp() WHERE firing_id = 'rule-firing:seed-a'$q$
+  ] LOOP
+    BEGIN
+      EXECUTE command;
+      RAISE EXCEPTION 'settled rule firing changed: %', command USING ERRCODE = 'XX999';
+    EXCEPTION WHEN SQLSTATE 'CG006' THEN NULL;
+    END;
+  END LOOP;
+
+  -- Nothing is deleted or truncated.
+  FOREACH command IN ARRAY ARRAY[
+    $q$DELETE FROM clockgrove.rule_firings$q$,
+    $q$DELETE FROM clockgrove.rule_firings WHERE firing_id = 'rule-firing:a-1'$q$,
+    $q$TRUNCATE clockgrove.rule_firings$q$
+  ] LOOP
+    BEGIN
+      EXECUTE command;
+      RAISE EXCEPTION 'rule firings removed: %', command USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+
+  -- Every member reads its tenant's firings, under any ceiling, and no other tenant's.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["public_scene"]}');
+  IF (SELECT string_agg(firing_id || '=' || disposition, ',' ORDER BY firing_id) FROM clockgrove.rule_firings)
+       IS DISTINCT FROM 'rule-firing:a-1=committed,rule-firing:a-2=refused,rule-firing:seed-a=suppressed' THEN
+    RAISE EXCEPTION 'tenant-a did not read exactly its rule firings';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-b', 'principal-b');
+  IF (SELECT string_agg(firing_id, ',' ORDER BY firing_id) FROM clockgrove.rule_firings)
+       IS DISTINCT FROM 'rule-firing:seed-b' THEN
+    RAISE EXCEPTION 'tenant-b did not read exactly its rule firings';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-b', 'principal-a');
+  IF (SELECT count(*) FROM clockgrove.rule_firings) <> 0 THEN
+    RAISE EXCEPTION 'a principal of another tenant read rule firings';
   END IF;
 END;
 $$;
