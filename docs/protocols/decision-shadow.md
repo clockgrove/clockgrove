@@ -131,6 +131,25 @@ never reach the model.
 
 A real-model run is a maintainer step.
 
+## Belief checks
+
+After a perception commit, the native owner can ask about a direct encounter with a food or water
+holder for which the actor already has a learned belief. One gateway call asks for a Choice
+(`supports`, `contradicts`, `unrelated`, or `cant_tell`) and a Boolean (`novel`). Novel means the
+evidence reverses the previous evidence polarity. The input is the proposition relation, event
+type, resource kind, quantity afterward and previous polarity.
+
+`BELIEF_CHECK_SHADOW_CONFIG` enables this path. Its JSON fields are `policyVersion`, `modelAlias`,
+`model`, `confidenceThreshold` (basis points), `maxCalls` and `maxBatchMicrousd` (per perception
+batch), and `maxCostMicrousd` (per call). Calls use `AI_GATEWAY_API_KEY` on live timelines only.
+
+Each `DecisionShadowRecorded` payload at point `belief-check` holds the shown features,
+deterministic baseline and answer under `operator_evidence`. Replay reads the journal without
+calling the model. `beliefCheckShadowReport` takes these payloads and reports Choice and Boolean
+agreement, the five outcome counts, latency and measured or unknown cost. The native fixture test
+uses scripted responses and compares state hashes and belief revisions with shadow off and on.
+For a JSON array of exported payloads, run `node scripts/belief-check-shadow-report.mjs payloads.json`.
+
 ## Wake triage
 
 Wake triage is a separate shadow decision point at the actor's model-escalation boundary

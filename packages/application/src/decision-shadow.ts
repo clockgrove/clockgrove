@@ -24,6 +24,7 @@ import {
   utilityFeatureBand,
 } from "@clockgrove/kernel";
 import { allowDecision, callerDecisionInputs, TRUSTED_ID_PREFIX } from "./authority-decision.js";
+import type { BeliefCheckShadowRecord } from "./belief-check-shadow.js";
 import { DECISION_SHADOW_RECORDED } from "./event-registry.js";
 import {
   type Journal,
@@ -479,7 +480,7 @@ export interface DecisionShadowLatency {
 
 /** Mean, p50 and p95 (nearest rank) of the measured call latencies of these records. */
 export function decisionShadowLatency(
-  records: readonly DecisionShadowRecord[],
+  records: readonly { readonly latencyMs: number | null }[],
 ): DecisionShadowLatency {
   const latencies = records
     .flatMap((record) => (record.latencyMs === null ? [] : [record.latencyMs]))
@@ -678,7 +679,9 @@ export interface DecisionShadowScope {
 }
 
 /** One identity per decision and point: a command may hold several decisions of several actors. */
-function decisionShadowKey(record: DecisionShadowRecord): string {
+type JournaledDecisionShadow = DecisionShadowRecord | BeliefCheckShadowRecord;
+
+function decisionShadowKey(record: JournaledDecisionShadow): string {
   const digest = sha256Hex(
     canonicalBytes([
       "clockgrove-decision-shadow-v1",
@@ -692,7 +695,7 @@ function decisionShadowKey(record: DecisionShadowRecord): string {
 }
 
 /** `trusted:decision-shadow:<digest>`: one journaled record per decision and point. */
-export function decisionShadowCommandId(record: DecisionShadowRecord): string {
+export function decisionShadowCommandId(record: JournaledDecisionShadow): string {
   return `${TRUSTED_ID_PREFIX}decision-shadow:${decisionShadowKey(record)}`;
 }
 
@@ -703,7 +706,7 @@ export function decisionShadowCommandId(record: DecisionShadowRecord): string {
 export async function journalDecisionShadow(
   journal: Journal,
   scope: DecisionShadowScope,
-  record: DecisionShadowRecord,
+  record: JournaledDecisionShadow,
   outcomes: JournalOutcomeReader | undefined = readsStoredOutcomes(journal) ? journal : undefined,
 ): Promise<void> {
   const commandId = decodeOpaqueId(decisionShadowCommandId(record), "CommandId");

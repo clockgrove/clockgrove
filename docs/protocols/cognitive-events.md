@@ -170,6 +170,10 @@ event. A recovery page replays to the cursor (`replayToSequence`), perceives the
 (`perceiveWorldCognition`), then revises the same way. Only the journal rebuild folds with
 `foldWorldCognition`.
 
+The optional [belief-check shadow](decision-shadow.md#belief-checks) evaluates completed
+observations after that commit. Model answers are operator evidence and have no effect on belief
+revisions or the state hash.
+
 The policy `cognitive_event_belief_reviser` admits a version-2 `BeliefRevised` row only from the
 world's system principal `system:world:<world>`. The row must cite the allowed command that wrote
 the source event. `cognitive_event_writer` admits no `BeliefRevised`. The generic append refuses one

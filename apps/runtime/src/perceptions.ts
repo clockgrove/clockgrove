@@ -1,4 +1,5 @@
 import {
+  type BeliefCheckSubject,
   JOURNAL_EVENT_REGISTRY,
   type JournalExecuteResult,
   JournalRangeReader,
@@ -27,7 +28,12 @@ export async function recordCommittedPerceptions(
   client: PostgreSqlClient,
   artifacts: PostgreSqlArtifactStore,
   result: JournalExecuteResult,
-): Promise<{ readonly continue: boolean; readonly recorded: boolean }> {
+  observeBeliefChecks = false,
+): Promise<{
+  readonly continue: boolean;
+  readonly recorded: boolean;
+  readonly beliefChecks?: readonly BeliefCheckSubject[];
+}> {
   const declared = result.perceptions;
   const first = result.events[0];
   const last = result.events.at(-1);
@@ -64,7 +70,12 @@ export async function recordCommittedPerceptions(
     {
       ...(declared.beliefs === undefined ? {} : { beliefs: declared.beliefs }),
       ...(declared.relationships === undefined ? {} : { relationships: declared.relationships }),
+      observeBeliefChecks,
     },
   );
-  return { continue: pass.trailing && pass.progressed, recorded: pass.recorded > 0 };
+  return {
+    continue: pass.trailing && pass.progressed,
+    recorded: pass.recorded > 0,
+    ...(pass.beliefChecks === undefined ? {} : { beliefChecks: pass.beliefChecks }),
+  };
 }
