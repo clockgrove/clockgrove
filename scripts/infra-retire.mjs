@@ -19,7 +19,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { tofuDiagnostics, tofuLimits } from "./ci/deploy.mjs";
+import { tofuDiagnostics, tofuLimits, wranglerDiagnostics } from "./ci/deploy.mjs";
 import { hostedTofuEnv, stateBackend, stateSecrets } from "./ci/deployment-authority.mjs";
 import { root } from "./ci/evidence.mjs";
 import { assertRoutingMetadata } from "./ci/routing-metadata.mjs";
@@ -197,7 +197,12 @@ async function step(run, label, executable, args, options) {
     ...options,
   });
   if (result.status !== 0 || result.timedOut) {
-    const why = executable === "tofu" ? tofuDiagnostics(result.stdout) : "";
+    const why =
+      executable === "tofu"
+        ? tofuDiagnostics(result.stdout)
+        : path.basename(executable) === "wrangler"
+          ? wranglerDiagnostics(`${result.stdout ?? ""}\n${result.stderr ?? ""}`)
+          : "";
     assert.fail(
       `${label} ${result.timedOut ? "stopped at its time limit" : "failed"}${why ? `; ${why}` : ""}; other output withheld${executable === "tofu" ? "; the state lock may be held (pnpm infra:state lock)" : ""}`,
     );
