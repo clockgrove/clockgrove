@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { executeWorldKernel, type WorldKernelInput } from "@clockgrove/kernel";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { referenceMismatch } from "../../cli/reference.js";
@@ -203,6 +204,24 @@ describe("an unseen food holder is judged by what the keeper believes", () => {
     );
   let main: Rec;
   let control: Rec;
+
+  it("gives the first kernel call the belief policy before the world has learned any entries", async () => {
+    const inputs: WorldKernelInput[] = [];
+    const result = await run("stale-snack-dish", {
+      driver: () => ({
+        call: async (input: WorldKernelInput) => {
+          inputs.push(input);
+          return executeWorldKernel(input);
+        },
+      }),
+    });
+    expect(result.ok).toBe(true);
+    expect(inputs[0]?.learnedCognition).toMatchObject({
+      entries: [],
+      contradicted: [],
+      assumedFreshness: 7500,
+    });
+  });
 
   beforeAll(async () => {
     const result = await run("stale-snack-dish");

@@ -644,9 +644,7 @@ function runKernel(
       schedules,
       ...(open === undefined ? {} : { continuation: open.record.continuation }),
       // Fixed for the command, like scripted cognition; the kernel binds neither into a continuation.
-      ...(learned === undefined || learned.entries.length === 0
-        ? {}
-        : { learnedCognition: learned }),
+      ...(learned === undefined ? {} : { learnedCognition: learned }),
     }) as unknown as WorldKernelInput;
   let state = locked.document.state;
   let moved = false;
