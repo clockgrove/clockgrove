@@ -36,6 +36,7 @@ import { checkWorldBoundaries } from "./check-world-boundaries.mjs";
 import { assertCloudflareBoundary } from "./cloudflare-boundaries.mjs";
 import { checkContractDrift } from "./contract-drift.mjs";
 import { checkContractVocabulary } from "./contract-vocabulary.mjs";
+import { checkSceneConnectionSchema } from "./scene-connection-schema.mjs";
 import {
   checkDependencyPolicy,
   checkProvenanceInventory,
@@ -1137,4 +1138,5 @@ await assertTrustedEntrypointIsConfined();
 await assertContractsAreProviderNeutral();
 await assertAdapterDirectionNegativeFixturesAreRejected();
 await checkDeterminism(repositoryRoot);
+await checkSceneConnectionSchema(repositoryRoot);
 console.log("dependency boundaries and negative fixture verified");

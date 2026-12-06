@@ -29,6 +29,11 @@
     "seconds": 0,
     "claim": "Converges on recorded runtime frames and recovers its state after a reconnect"
   },
+  "test/scene-connection-schema.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Validates the recorded and conformance connection wires with the published schema and the SDK decoders"
+  },
   "test/scene-patch.journey.contract.test.ts": {
     "tier": 0,
     "seconds": 0,

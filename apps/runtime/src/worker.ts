@@ -63,6 +63,7 @@ import {
   decodeBrowserScope,
   decodeChangeViewedSpace,
   decodeClientViewTraceRequest,
+  decodeConnectionTicketRequest,
   decodeContextInspectRequest,
   decodeDecisionCognitionRequest,
   decodeDocumentChangeRequest,
@@ -935,7 +936,7 @@ export class RuntimeWorker {
   private async connectionTicket(request: Request, note: RequestNote): Promise<Response> {
     try {
       const identified = await this.authenticator.identifyWith(request, async () =>
-        decodeBrowserScope(await request.json()),
+        decodeConnectionTicketRequest(await request.json()),
       );
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...identified.scope, ...metadata };
