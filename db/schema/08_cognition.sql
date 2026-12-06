@@ -838,9 +838,9 @@ CREATE TABLE clockgrove.cognitive_search (
     tenant_id text NOT NULL,
     world_id text NOT NULL,
     timeline_id text NOT NULL,
-    actor_id text NOT NULL,
+    actor_id text,
     event_id text NOT NULL,
-    actor_sequence bigint NOT NULL,
+    actor_sequence bigint,
     source_kind text NOT NULL,
     source_id text NOT NULL,
     revision integer NOT NULL,
@@ -851,6 +851,9 @@ CREATE TABLE clockgrove.cognitive_search (
     search_vector tsvector GENERATED ALWAYS AS (clockgrove.cognitive_search_vector(content)) STORED NOT NULL,
     privacy_class text DEFAULT 'private_cognition'::text NOT NULL,
     principal_id text NOT NULL,
+    target_space_ids text[],
+    chunk_ordinal integer,
+    cognitive_event_id text GENERATED ALWAYS AS (CASE WHEN source_kind <> 'source' THEN event_id END) STORED,
     CONSTRAINT cognitive_search_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 1024))),
     CONSTRAINT cognitive_search_actor_sequence_check CHECK ((actor_sequence > 0)),
     CONSTRAINT cognitive_search_check CHECK ((byte_length = octet_length(content))),
@@ -858,10 +861,15 @@ CREATE TABLE clockgrove.cognitive_search (
     CONSTRAINT cognitive_search_content_check CHECK (((octet_length(content) >= 1) AND (octet_length(content) <= 16384))),
     CONSTRAINT cognitive_search_epistemic_check CHECK (((octet_length(epistemic) >= 1) AND (octet_length(epistemic) <= 64))),
     CONSTRAINT cognitive_search_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
-    CONSTRAINT cognitive_search_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text)),
     CONSTRAINT cognitive_search_revision_check CHECK ((revision > 0)),
     CONSTRAINT cognitive_search_source_id_check CHECK (((octet_length(source_id) >= 1) AND (octet_length(source_id) <= 1024))),
-    CONSTRAINT cognitive_search_source_kind_check CHECK ((source_kind = ANY (ARRAY['belief'::text, 'episode'::text])))
+    CONSTRAINT cognitive_search_source_kind_check CHECK (
+      (source_kind IN ('belief', 'episode') AND actor_id IS NOT NULL AND actor_sequence IS NOT NULL
+        AND target_space_ids IS NULL AND chunk_ordinal IS NULL AND privacy_class = 'private_cognition')
+      OR (source_kind = 'source' AND actor_id IS NULL AND actor_sequence IS NULL
+        AND target_space_ids IS NOT NULL AND cardinality(target_space_ids) BETWEEN 1 AND 16
+        AND chunk_ordinal IS NOT NULL AND chunk_ordinal >= 0
+        AND privacy_class IN ('private_cognition', 'conversation', 'operator_evidence')))
 );
 
 ALTER TABLE ONLY clockgrove.cognitive_search FORCE ROW LEVEL SECURITY;
@@ -1116,6 +1124,10 @@ CREATE INDEX cognitive_search_actor ON clockgrove.cognitive_search USING btree (
 
 CREATE INDEX cognitive_search_lexemes ON clockgrove.cognitive_search USING gin (search_vector);
 
+-- The chunk foreign key can use this index when it cascades a source's removal.
+CREATE UNIQUE INDEX cognitive_search_ingestion_chunk ON clockgrove.cognitive_search
+    (tenant_id, source_id, chunk_ordinal, revision) WHERE chunk_ordinal IS NOT NULL;
+
 CREATE INDEX consolidation_jobs_day ON clockgrove.consolidation_jobs USING btree (tenant_id, world_id, timeline_id, ((simulation_time / 86400000)));
 
 CREATE UNIQUE INDEX consolidation_jobs_running ON clockgrove.consolidation_jobs USING btree (tenant_id, world_id, timeline_id, actor_id) WHERE (state = ANY (ARRAY['requested'::text, 'manifested'::text, 'decided'::text]));
@@ -1148,7 +1160,7 @@ CREATE TRIGGER cognitive_events_immutable_rows BEFORE DELETE OR UPDATE ON clockg
 
 CREATE TRIGGER cognitive_events_no_truncate BEFORE TRUNCATE ON clockgrove.cognitive_events FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER cognitive_search_no_delete BEFORE DELETE ON clockgrove.cognitive_search FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER cognitive_search_no_delete BEFORE DELETE ON clockgrove.cognitive_search FOR EACH ROW WHEN (OLD.source_kind <> 'source') EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER cognitive_search_no_truncate BEFORE TRUNCATE ON clockgrove.cognitive_search FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
@@ -1201,7 +1213,7 @@ ALTER TABLE ONLY clockgrove.cognitive_events
     ADD CONSTRAINT cognitive_events_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
 
 ALTER TABLE ONLY clockgrove.cognitive_search
-    ADD CONSTRAINT cognitive_search_tenant_id_event_id_fkey FOREIGN KEY (tenant_id, event_id) REFERENCES clockgrove.cognitive_events(tenant_id, event_id);
+    ADD CONSTRAINT cognitive_search_tenant_id_event_id_fkey FOREIGN KEY (tenant_id, cognitive_event_id) REFERENCES clockgrove.cognitive_events(tenant_id, event_id);
 
 ALTER TABLE ONLY clockgrove.cognitive_search
     ADD CONSTRAINT cognitive_search_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
@@ -1284,7 +1296,7 @@ ALTER TABLE clockgrove.cognitive_events ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE clockgrove.cognitive_search ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY cognitive_search_reader ON clockgrove.cognitive_search FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_memory_reader(tenant_id, world_id, timeline_id, actor_id))));
+CREATE POLICY cognitive_search_reader ON clockgrove.cognitive_search FOR SELECT USING (source_kind <> 'source' AND (clockgrove.runtime_can_access(tenant_id, privacy_class) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_memory_reader(tenant_id, world_id, timeline_id, actor_id))));
 
 CREATE POLICY cognitive_search_writer ON clockgrove.cognitive_search FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
    FROM clockgrove.cognitive_events event

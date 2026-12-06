@@ -1,4 +1,9 @@
 import {
+  type IngestionIndexChunk,
+  type IngestionWorkflowEnvelope,
+  ingestionIndexReference,
+} from "@clockgrove/application";
+import {
   ContractDecodeError,
   decodeQueueEnvelope,
   type QueueChannel,
@@ -46,6 +51,27 @@ export type RuntimeQueueConsumers = Readonly<{
   cognitiveIndexing: TypedQueueConsumer;
   externalEffects: TypedQueueConsumer;
 }>;
+
+export function ingestionIndexConsumer(
+  consume: (
+    envelope: IngestionWorkflowEnvelope,
+    chunk: IngestionIndexChunk,
+  ) => Promise<"accepted" | "stale" | "invalid">,
+): TypedQueueConsumer {
+  return new TypedQueueConsumer("cognitive-indexing", {
+    async handle(message) {
+      let reference: ReturnType<typeof ingestionIndexReference>;
+      try {
+        reference = ingestionIndexReference(message);
+      } catch (error) {
+        if (error instanceof ContractDecodeError) throw new QueueMessageRefusedError("malformed");
+        throw error;
+      }
+      if ((await consume(reference.envelope, reference.chunk)) === "invalid")
+        throw new QueueMessageRefusedError("inconsistent");
+    },
+  });
+}
 
 /** Channels whose effect handlers have not shipped keep refusing delivery. */
 export function refusingRuntimeQueueConsumers(): RuntimeQueueConsumers {

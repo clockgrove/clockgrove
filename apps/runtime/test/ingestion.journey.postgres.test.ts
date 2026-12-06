@@ -6,6 +6,7 @@ import {
   type IngestionPorts,
   type IngestionTransition,
   type IngestionWorkflowEnvelope,
+  ingestionIndexMessage,
   ingestionSystemAuthorization,
 } from "@clockgrove/application";
 import {
@@ -23,6 +24,7 @@ import {
   PostgreSqlInspectorAudit,
   PostgreSqlWorldAuthorizationReader,
   WebCryptoKeyring,
+  withClientTransaction,
 } from "@clockgrove/persistence";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
@@ -36,9 +38,11 @@ import {
   type RuntimeEnvironment,
   reconcileOpenIngestion,
   startIngestionWorkflow,
+  worldReactionConsumers,
 } from "../src/cloudflare-entry.js";
 import { ingestionDeletionPort, ingestionPort } from "../src/ingestion.js";
 import { unpdfExtractor } from "../src/ingestion-pdf.js";
+import { ingestionIndexConsumer } from "../src/queues.js";
 import { ingestionWorkflowInstanceId } from "../src/routing.js";
 import { RuntimeWorker } from "../src/worker.js";
 import { observationAuthenticator } from "./living-hall-fixture.js";
@@ -60,10 +64,24 @@ let keyring: WebCryptoKeyring;
 const bucket = new MemoryR2Bucket();
 let starter: (envelope: IngestionWorkflowEnvelope) => Promise<unknown>;
 let started: IngestionWorkflowEnvelope | undefined;
+const indexConsumer = () =>
+  worldReactionConsumers({
+    HYPERDRIVE: { connectionString: connectionString(cluster.fixture.environment) },
+  } as RuntimeEnvironment).cognitiveIndexing;
 const healthy = (client: PostgreSqlClient): IngestionPorts => ({
   store: new PostgreSqlIngestionStore(client),
   artifacts: ingestionArtifactStore(client, { keyring, bucket, eraser: bucket }),
   pdf: unpdfExtractor,
+  async enqueueIndex(messages) {
+    await withClient(cluster.fixture.environment, async (queueClient) => {
+      const store = new PostgreSqlIngestionStore(queueClient);
+      const consumer = ingestionIndexConsumer((envelope, chunk) =>
+        store.indexChunk(ingestionSystemAuthorization(envelope), envelope, chunk),
+      );
+      for (const message of messages) await consumer.consume(message, (body) => body);
+      if (messages[0] !== undefined) await consumer.consume(messages[0], (body) => body);
+    });
+  },
 });
 type Wrap = (ports: IngestionPorts) => IngestionPorts;
 /** The production Workflow class; only its ports are this test's, one connection per step attempt. */
@@ -252,8 +270,9 @@ const AVAILABLE_EVENTS = [
   `3 artifact_stored ${SYSTEM} committed allow`,
   `4 extracted ${SYSTEM} committed allow`,
   `5 chunked ${SYSTEM} committed allow`,
-  `6 coverage_verified ${SYSTEM} committed allow`,
-  `7 available ${SYSTEM} committed allow`,
+  `6 indexed ${SYSTEM} committed allow`,
+  `7 coverage_verified ${SYSTEM} committed allow`,
+  `8 available ${SYSTEM} committed allow`,
 ].join(",");
 
 it("accepts a text source with 202 and carries it to available through attributed, allowed transitions", async () => {
@@ -264,7 +283,7 @@ it("accepts a text source with 202 and carries it to available through attribute
   });
   expect(await row(id)).toBe(`available - - ${artifactIdOf("alpha source")}`);
   expect(await events(id)).toBe(AVAILABLE_EVENTS);
-  expect(await receipts(id)).toBe("7");
+  expect(await receipts(id)).toBe("8");
   expect(await artifact(artifactIdOf("alpha source"))).toBe("1 aes-256-gcm-v1");
 }, 60_000);
 
@@ -291,6 +310,11 @@ const chunkRows = async (id: string) =>
 const chunkCount = (id: string) =>
   truth(`SELECT count(*) FROM clockgrove.ingestion_chunks WHERE request_id='${id}'`);
 
+const indexCount = (id: string) =>
+  truth(
+    `SELECT count(*) FROM clockgrove.cognitive_search WHERE source_kind='source' AND source_id='${id}'`,
+  );
+
 it("chunks a Markdown source on paragraph boundaries: each chunk re-reads from the stored artifact at its byte range to its hash", async () => {
   const bom = Buffer.from([0xef, 0xbb, 0xbf]);
   const fixtureBytes = fixture("orchard.md");
@@ -309,6 +333,7 @@ it("chunks a Markdown source on paragraph boundaries: each chunk re-reads from t
   const stored = (await readArtifact(id, artifactIdOf(markdown))).bytes;
   expect(sha(Buffer.from(stored))).toBe(sha(markdown));
   const chunks = await chunkRows(id);
+  expect(await indexCount(id)).toBe("4");
   // The fixture's five short paragraphs (435 characters) pack into one chunk; its 2,780-character
   // paragraph is cut at a space into two; the last paragraph is the fourth.
   const longStart = text.indexOf("Row 1 of");
@@ -358,6 +383,7 @@ it("chunks a PDF source by page through the pinned extractor: each chunk re-read
     ),
   ).toBe("application/pdf application/pdf aes-256-gcm-v1");
   const chunks = await chunkRows(id);
+  expect(await indexCount(id)).toBe("2");
   expect(
     chunks.map((chunk) => [chunk.page, chunk.extractor, chunk.version, chunk.start, chunk.content]),
   ).toEqual([
@@ -388,6 +414,39 @@ it("chunks a PDF source by page through the pinned extractor: each chunk re-read
   }
 }, 60_000);
 
+it("ranks the exact authorized PDF chunk under its source scope", async () => {
+  const pdf = fixture("orchard.pdf");
+  const id = requestIdOf(pdf, "pdf");
+  const chunks = await chunkRows(id);
+  const results = await withClient(cluster.fixture.environment, (client) =>
+    withClientTransaction(
+      client,
+      {
+        authorization: {
+          tenantId: decodeOpaqueId("tenant-a", "TenantId"),
+          principalId: decodeOpaqueId("principal-a", "PrincipalId"),
+          privacyCeiling: { version: 1, allowedCategories: ["conversation"] },
+        },
+      },
+      () =>
+        client.query(
+          "SELECT * FROM clockgrove.source_search_candidates($1, $2, $3, $4, $5) WHERE request_id = $6",
+          ["tenant-a", "world-a", "timeline-a", "space-a", "frost", id],
+        ),
+    ),
+  );
+  expect(results.rows).toMatchObject([
+    {
+      request_id: id,
+      ordinal: 0,
+      index_version: 1,
+      content: chunks[0]?.content,
+      content_sha256: chunks[0]?.sha256,
+    },
+  ]);
+  expect((results.rows[0] as { rank: number }).rank).toBeGreaterThan(0);
+}, 60_000);
+
 it("ends a source whose chunks cover less than the policy's floor failed with reason coverage, keeping no chunk", async () => {
   // Paragraphs holding U+0000, which PostgreSQL text cannot store, are not chunked: 3 of 4 here.
   const text = "kept paragraph\n\nlost\u0000one\n\nlost\u0000two\n\nlost\u0000three\n";
@@ -400,7 +459,7 @@ it("ends a source whose chunks cover less than the policy's floor failed with re
     ),
   ).toBe("coverage 39");
   expect(await events(id)).toBe(
-    [...AVAILABLE_EVENTS.split(",").slice(0, 5), `6 failed ${SYSTEM} committed allow`].join(","),
+    [...AVAILABLE_EVENTS.split(",").slice(0, 6), `7 failed ${SYSTEM} committed allow`].join(","),
   );
   expect(
     await truth(
@@ -408,6 +467,7 @@ it("ends a source whose chunks cover less than the policy's floor failed with re
     ),
   ).toBe("coverage coverage");
   expect(await chunkCount(id)).toBe("0");
+  expect(await indexCount(id)).toBe("0");
   // Repeating the body reads the outcome.
   expect((await post(body(text, "coverage"))).body).toEqual({
     requestId: id,
@@ -660,7 +720,13 @@ it("resumes a workflow killed after any transition to the same final state, and 
   try {
     starter = async () => undefined;
     // The chunked point stands for the steps after the store: its transaction writes the chunks.
-    for (const point of ["requested", "policy_validated", "artifact_stored", "chunked"]) {
+    for (const point of [
+      "requested",
+      "policy_validated",
+      "artifact_stored",
+      "chunked",
+      "indexed",
+    ]) {
       const text = `epsilon ${point}`;
       const id = requestIdOf(text, point);
       expect((await post(body(text, point))).body).toEqual({
@@ -673,7 +739,7 @@ it("resumes a workflow killed after any transition to the same final state, and 
       expect((await row(id)).split(" ")[0]).toBe(point);
       expect(await run(envelope)).toBe("available");
       expect(await events(id)).toBe(AVAILABLE_EVENTS);
-      expect(await receipts(id)).toBe("7");
+      expect(await receipts(id)).toBe("8");
       expect(await artifact(artifactIdOf(text))).toBe("1 aes-256-gcm-v1");
     }
     let attemptsDown = 0;
@@ -919,7 +985,7 @@ const readArtifact = async (requestId: string, artifactId: string) => {
     ),
   );
 };
-const ENDED = (end: string) => `${AVAILABLE_EVENTS},8 ${end} ${SYSTEM} committed allow`;
+const ENDED = (end: string) => `${AVAILABLE_EVENTS},9 ${end} ${SYSTEM} committed allow`;
 
 it("deletes a requester's source: every request citing its artifact ends deleted, the artifact is tombstoned and its bytes erased", async () => {
   const text = "mu source";
@@ -983,7 +1049,17 @@ it("deletes a requester's source: every request citing its artifact ends deleted
   // Deleting a source removes its chunks; nothing is rebuilt from its erased bytes.
   expect([await chunkCount(first), await chunkCount(second)]).toEqual(["0", "0"]);
   // The deletion order's receipt is the requester's, the move's the system principal's.
-  expect([await receipts(first), await receipts(second)]).toEqual(["9", "8"]);
+  expect([await receipts(first), await receipts(second)]).toEqual(["10", "9"]);
+  expect([await indexCount(first), await indexCount(second)]).toEqual(["0", "0"]);
+  const lateEnvelope = { ...started!, requestId: first };
+  await indexConsumer().consume(
+    ingestionIndexMessage(lateEnvelope, {
+      ordinal: 0,
+      contentSha256: sha(text),
+    }),
+    (body) => body,
+  );
+  expect(await indexCount(first)).toBe("0");
   expect(
     await truth(
       `SELECT principal_id FROM clockgrove.ingestion_deletions WHERE request_id='${first}'`,
@@ -1083,6 +1159,7 @@ it("supersedes an older source under the same key, and retires an ephemeral sour
   expect(await tombstones(artifactIdOf("nu two"))).toBe("0 -");
   // The new version is extracted afresh; the old one keeps no chunk.
   expect([await chunkCount(older), await chunkCount(newer)]).toEqual(["0", "1"]);
+  expect([await indexCount(older), await indexCount(newer)]).toEqual(["0", "1"]);
   expect((await chunkRows(newer))[0]?.content).toBe("nu two");
 
   const ephemeral = requestIdOf("xi", "xi");
@@ -1097,7 +1174,7 @@ it("supersedes an older source under the same key, and retires an ephemeral sour
   expect(await run(envelope)).toBe("retired");
   expect(await row(ephemeral)).toBe(`retired - - ${artifactIdOf("xi")}`);
   expect(await events(ephemeral)).toBe(ENDED("retired"));
-  expect(await receipts(ephemeral)).toBe("8");
+  expect(await receipts(ephemeral)).toBe("9");
   expect(await tombstones(artifactIdOf("xi"))).toBe(`1 ${SYSTEM}`);
   expect(await inBucket(artifactIdOf("xi"))).toBe(false);
   // A rerun of the ended request writes nothing more.
@@ -1144,7 +1221,7 @@ it("settles a deletion whose erase crashes, and a restart erases the bytes witho
   expect(await inBucket(artifactIdOf(text))).toBe(false);
   expect(await rows()).toBe(before);
   expect(await events(id)).toBe(ENDED("deleted"));
-  expect(await receipts(id)).toBe("9");
+  expect(await receipts(id)).toBe("10");
   expect(await tombstones(artifactIdOf(text))).toBe(`1 ${SYSTEM}`);
 }, 60_000);
 
