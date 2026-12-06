@@ -1,3 +1,4 @@
+import { DEFAULT_CONSOLIDATION_POLICY_RESOURCE } from "@clockgrove/contracts";
 import { describe, expect, it } from "vitest";
 
 // Committed packs are valid, so pack conformance never reaches a refusal. This file keeps one case per
@@ -226,6 +227,15 @@ type Case = [code: string, path: string, edit: (context: Context) => void];
 const doc = (context: Context, path: string): Json => context.docs[path] as Json;
 const actor = (context: Context): Json => doc(context, "actors/resident.json");
 const behaviorPolicy = (context: Context): Json => doc(context, "policies/behavior.json").policy;
+
+function addConsolidationPolicy(
+  { docs, manifest }: Context,
+  fields: Json,
+  path = "policies/consolidation.json",
+) {
+  docs[path] = { ...DEFAULT_CONSOLIDATION_POLICY_RESOURCE, ...fields };
+  manifest.policies.push({ id: `unit.consolidation${manifest.policies.length}`, version: 1, path });
+}
 
 function addActorCommandPolicy(
   { docs, manifest }: Context,
@@ -553,6 +563,24 @@ const cases: Case[] = [
     },
   ],
   [
+    "INVALID_POLICY",
+    "manifest.policies[2].cadenceMs",
+    (c) => addConsolidationPolicy(c, { cadenceMs: 0 }),
+  ],
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2].optOutActors[0]",
+    (c) => addConsolidationPolicy(c, { optOutActors: ["unit.nobody"] }),
+  ],
+  [
+    "DUPLICATE_POLICY",
+    "manifest.policies[3]",
+    (c) => {
+      addConsolidationPolicy(c, {});
+      addConsolidationPolicy(c, {}, "policies/consolidation2.json");
+    },
+  ],
+  [
     "UNKNOWN_SPACE",
     "manifest.actors[0].placement.space",
     (c) => (actor(c).placement.space = { id: "unit.nowhere", version: 1 }),
@@ -617,6 +645,10 @@ describe("world pack refusals", () => {
 
   it("accepts a relationship policy that opts out a declared actor", async () => {
     await built((c) => addRelationshipPolicy(c, { optOutActors: ["unit.actor"] }));
+  });
+
+  it("accepts a consolidation policy that opts out a declared actor", async () => {
+    await built((context) => addConsolidationPolicy(context, { optOutActors: ["unit.actor"] }));
   });
 
   it("accepts a placement on a region boundary", async () => {

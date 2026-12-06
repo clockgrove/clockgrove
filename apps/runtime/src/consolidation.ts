@@ -1,0 +1,265 @@
+import {
+  type ConsolidationCadenceCommit,
+  type ConsolidationJobRecord,
+  type ConsolidationPorts,
+  type ConsolidationScope,
+  decodeCanonicalNode,
+  openConsolidation,
+  type RuntimeAuthorizationContext,
+} from "@clockgrove/application";
+import { decodeOpaqueId, exactKeys, literalVersion, record, string } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
+import {
+  beliefPolicyOf,
+  type ConsolidationPolicy,
+  consolidationOn,
+  consolidationPolicyOf,
+  consolidationSlot,
+} from "@clockgrove/kernel";
+import {
+  AiSdkDecisionAdapter,
+  createModelGateway,
+  type DecisionAdapter,
+  decisionAlias,
+  InMemoryModelBudget,
+} from "@clockgrove/model-gateway";
+import {
+  type PostgreSqlClient,
+  PostgreSqlConsolidationStore,
+  PostgreSqlWorldOwnerReader,
+  withClientTransaction,
+} from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { now } from "./clock.js";
+import { gatewayShadowDecider } from "./decision-shadow.js";
+import { consolidationWorkflowInstanceId } from "./routing.js";
+
+export interface ConsolidationWorkflowEnvelope extends ConsolidationScope {
+  readonly version: 1;
+  readonly consolidationId: string;
+}
+
+export interface ConsolidationWorkflowBinding {
+  createBatch(
+    inputs: readonly { readonly id: string; readonly params: ConsolidationWorkflowEnvelope }[],
+  ): Promise<readonly unknown[]>;
+  get(id: string): Promise<{
+    status(): Promise<{ readonly status: string }>;
+    restart(): Promise<void>;
+  }>;
+}
+
+interface ConsolidationEnvironment {
+  readonly CONSOLIDATION_WORKFLOW?: ConsolidationWorkflowBinding;
+  readonly CONSOLIDATION_MODEL?: string;
+  readonly AI_GATEWAY_API_KEY?: string;
+}
+
+export type ConsolidationConnection = <T>(
+  operation: (client: PostgreSqlClient) => Promise<T>,
+) => Promise<T>;
+
+/** The workload limit of one hint, matching the world-reaction hint page. */
+const CONSOLIDATION_PAGE = 16;
+
+export function decodeConsolidationWorkflowEnvelope(value: unknown): ConsolidationWorkflowEnvelope {
+  const input = record(value, "consolidation workflow");
+  exactKeys(
+    input,
+    ["version", "tenantId", "worldId", "timelineId", "spaceId", "actorId", "consolidationId"],
+    [],
+    "consolidation workflow",
+  );
+  literalVersion(input.version, 1, "version");
+  const consolidationId = string(input.consolidationId, "consolidationId");
+  if (!/^consolidation:[a-f0-9]{64}$/u.test(consolidationId))
+    throw new TypeError("malformed consolidation id");
+  return {
+    version: 1,
+    consolidationId,
+    tenantId: decodeOpaqueId(input.tenantId, "TenantId"),
+    worldId: decodeOpaqueId(input.worldId, "WorldId"),
+    timelineId: decodeOpaqueId(input.timelineId, "TimelineId"),
+    spaceId: decodeOpaqueId(input.spaceId, "SpaceId"),
+    actorId: decodeOpaqueId(input.actorId, "ObjectId"),
+  };
+}
+
+type Space = Omit<ConsolidationScope, "actorId">;
+
+function systemAuthorization(scope: Space): RuntimeAuthorizationContext {
+  return {
+    tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
+    principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
+    privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
+  };
+}
+
+async function policies(client: PostgreSqlClient, scope: Space) {
+  const authorization = systemAuthorization(scope);
+  const live = await withClientTransaction(client, { authorization }, async () => {
+    const result = await client.query(
+      "SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
+      [scope.tenantId, scope.worldId, scope.timelineId],
+    );
+    return (result.rows[0] as { kind: string } | undefined)?.kind === "live";
+  });
+  if (!live) return undefined;
+  const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
+    authorization,
+    {
+      tenantId: authorization.tenantId,
+      worldId: decodeOpaqueId(scope.worldId, "WorldId"),
+      timelineId: decodeOpaqueId(scope.timelineId, "TimelineId"),
+      spaceId: decodeOpaqueId(scope.spaceId, "SpaceId"),
+    },
+    "policies",
+  );
+  const resources = installed.resources.map(({ id, version, content, path }) => ({
+    id,
+    version,
+    value: decodeResource(content, path),
+  }));
+  return {
+    policy: consolidationPolicyOf(resources),
+    beliefPolicy: beliefPolicyOf(resources),
+  };
+}
+
+function deciderFor(
+  env: ConsolidationEnvironment,
+  policy: ConsolidationPolicy,
+  job: ConsolidationScope,
+  adapter?: DecisionAdapter,
+): Required<Pick<ConsolidationPorts, "decider" | "modelVersion">> {
+  const model = env.CONSOLIDATION_MODEL;
+  const credential = env.AI_GATEWAY_API_KEY;
+  // Each admitted decision costs at most its share of the existing job reservation and the
+  // gateway's existing shadow-route ceiling, even when a later step attempt reconstructs ports.
+  const cost = Math.min(1000, Math.floor(policy.jobCeilingMicrousd / policy.maxDecisions));
+  if (!model || (adapter === undefined && !credential) || cost < 1)
+    return { decider: undefined, modelVersion: "none" };
+  const gateway = createModelGateway({
+    aliases: [],
+    adapters: {},
+    decisionAliases: [decisionAlias({ alias: policy.modelAlias, model, maxCostMicrousd: cost })],
+    decisionAdapters: {
+      "vercel-ai-gateway": adapter ?? new AiSdkDecisionAdapter(() => credential),
+    },
+    budget: new InMemoryModelBudget(() => policy.jobCeilingMicrousd),
+    accounting: { record: () => undefined },
+    now,
+  });
+  return {
+    modelVersion: model,
+    decider: gatewayShadowDecider(gateway, {
+      tenantId: job.tenantId,
+      worldId: job.worldId,
+      actorId: job.actorId,
+      principalId: systemAuthorization(job).principalId,
+    }),
+  };
+}
+
+export function withConsolidationStore<T>(
+  connect: ConsolidationConnection,
+  operation: (store: PostgreSqlConsolidationStore) => Promise<T>,
+): Promise<T> {
+  return connect((client) => operation(new PostgreSqlConsolidationStore(client)));
+}
+
+/** One connection per Workflow attempt, with no transaction held while the decider runs. */
+export function withConsolidationPorts<T>(
+  env: ConsolidationEnvironment,
+  connect: ConsolidationConnection,
+  scope: ConsolidationScope,
+  adapter: DecisionAdapter | undefined,
+  operation: (ports: ConsolidationPorts) => Promise<T>,
+): Promise<T> {
+  return connect(async (client) => {
+    const installed = await policies(client, scope);
+    if (installed === undefined) throw new Error("consolidation requires a live timeline");
+    return operation({
+      ...installed,
+      store: new PostgreSqlConsolidationStore(client),
+      ...deciderFor(env, installed.policy, scope, adapter),
+    });
+  });
+}
+
+function envelope(job: ConsolidationJobRecord): ConsolidationWorkflowEnvelope {
+  const { tenantId, worldId, timelineId, spaceId, actorId, consolidationId } = job;
+  return { version: 1, tenantId, worldId, timelineId, spaceId, actorId, consolidationId };
+}
+
+/** Opens a bounded page after perception settles, then starts stable workflow instances. */
+export async function startDueConsolidation(
+  env: ConsolidationEnvironment,
+  connect: ConsolidationConnection,
+  commit: ConsolidationCadenceCommit,
+  perceivers: readonly string[],
+  signal: AbortSignal,
+): Promise<void> {
+  const binding = env.CONSOLIDATION_WORKFLOW;
+  if (binding === undefined) return;
+  const simulationTime = Number(commit.simulationTime);
+  if (!Number.isSafeInteger(simulationTime)) throw new RangeError("consolidation simulation time");
+  const { scope } = commit;
+  const { state } = decodeCanonicalNode(commit.document) as { readonly state: WorldState };
+  const present = new Set(
+    state.entities
+      .filter((entity) => entity.spaceId === scope.spaceId)
+      .map((entity) => entity.objectId as string),
+  );
+  const evidence = perceivers.filter((actor) => present.has(actor));
+  if (evidence.length === 0) return;
+  const start = await connect(async (client) => {
+    const installed = await policies(client, scope);
+    if (installed === undefined) return [];
+    const { policy } = installed;
+    const actorIds = evidence.filter((id) => consolidationOn(policy, id));
+    if (actorIds.length === 0) return [];
+    signal.throwIfAborted();
+    const store = new PostgreSqlConsolidationStore(client);
+    const due = await store.due(
+      scope,
+      actorIds,
+      consolidationSlot(simulationTime, policy),
+      simulationTime,
+      CONSOLIDATION_PAGE,
+    );
+    const jobs: { readonly job: ConsolidationJobRecord; readonly recover: boolean }[] = [];
+    for (const actor of due) {
+      signal.throwIfAborted();
+      const actorScope = { ...scope, actorId: actor.actorId };
+      if (actor.runningId !== null) {
+        const job = await store.read(actorScope, actor.runningId);
+        if (job !== undefined) jobs.push({ job, recover: true });
+      } else {
+        const opening = await openConsolidation(
+          { ...installed, store, decider: undefined },
+          { scope: actorScope, simulationTime },
+        );
+        if (opening.status === "opened") jobs.push({ job: opening.job, recover: false });
+      }
+    }
+    return jobs;
+  });
+  if (start.length === 0) return;
+  const instances = await Promise.all(
+    start.map(async ({ job, recover }) => ({
+      id: await consolidationWorkflowInstanceId(job.tenantId, job.consolidationId),
+      params: envelope(job),
+      recover,
+    })),
+  );
+  signal.throwIfAborted();
+  await binding.createBatch(instances.map(({ id, params }) => ({ id, params })));
+  for (const { id, recover } of instances) {
+    if (!recover) continue;
+    signal.throwIfAborted();
+    const instance = await binding.get(id);
+    if (["errored", "terminated", "complete"].includes((await instance.status()).status))
+      await instance.restart();
+  }
+}

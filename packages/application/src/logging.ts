@@ -43,6 +43,8 @@ export type RuntimeLogEvent =
   | "perception_pass_failed"
   // A belief check could not run or journal its shadow answer after the perception commit.
   | "belief_check_shadow_failed"
+  // A post-commit hint could not launch the due consolidation workflow.
+  | "consolidation_pass_failed"
   // A post-commit rule pass failed; its rule pass cursor and pending firings stay for the next pass.
   | "rule_pass_failed"
   // Alert signals: a terminal failure no retry recovers, which waits for an operator action.

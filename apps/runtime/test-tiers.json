@@ -158,6 +158,11 @@
     "seconds": 0.6,
     "claim": "An actor's private cognitive events append in order, refuse a bad batch whole and stay hidden without the class"
   },
+  "test/consolidation.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 6,
+    "claim": "Runs due consolidation through the native workflow without blocking physical commands or changing source cognition when the model route fails"
+  },
   "test/consolidation.postgres.test.ts": {
     "tier": 0,
     "seconds": 2.6,
