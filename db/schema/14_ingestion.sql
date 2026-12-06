@@ -768,6 +768,11 @@ ALTER TABLE clockgrove.ingestion_requests ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY manifest_reader ON clockgrove.context_manifests FOR SELECT USING (((clockgrove.runtime_can_access(tenant_id, 'operator_evidence'::text) OR (clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id))) AND ((NOT ((entries @> '[{"source": "belief"}]'::jsonb) OR (entries @> '[{"source": "episode"}]'::jsonb))) OR clockgrove.runtime_can_access(tenant_id, 'private_cognition'::text) OR clockgrove.runtime_conversation_participant(tenant_id, session_id))));
 
+CREATE POLICY manifest_relationship_reader ON clockgrove.context_manifests AS RESTRICTIVE FOR SELECT
+  USING (NOT jsonb_path_exists(entries, '$[*].rank.relationship ? (@ > 0)')
+         OR (clockgrove.runtime_can_access(tenant_id, 'private_cognition')
+             AND clockgrove.runtime_world_cognition_reader(tenant_id, world_id)));
+
 CREATE POLICY manifest_writer ON clockgrove.context_manifests FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id)));
 
 REVOKE ALL ON FUNCTION clockgrove.guard_ingestion_request() FROM PUBLIC;

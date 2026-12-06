@@ -19,8 +19,8 @@ time-bounded, cites its evidence and has an access class. It is a projection: th
 | `clockgrove.graph_edges` | projected fact | tenant, `edge_id` |
 | `clockgrove.graph_evidence` | event that opened (`source`) or ended (`ended`) an edge | tenant, `edge_id`, `role` |
 
-- **Node.** `node_id` is the object or space ID. `node_kind` is `actor` (an entity with needs),
-  `object` (any other entity) or `space`, read from world state, never from the projection table.
+- **Node.** `node_kind` is `actor` (an entity with needs), `object`, `space` or `household`. An
+  entity or space uses its ID. A household uses `household:` plus the hash of its canonical ID.
   `first_event_id` is the earliest journal event that names the node. A node changes only to name
   an earlier first event (`guard_graph_node`, `CG006`); a rebuild does this when the command path
   projected later events first.
@@ -42,8 +42,8 @@ Edge types are closed too: `parent-of`, `member-of`, `located-in`, `asserted`, `
 
 | Event | Effect | Edge |
 | --- | --- | --- |
-| `WorldGenesisCreated` | open, per birth entity in object-ID order | entity `located-in` its `locationId`, or its `spaceId` |
-| `lifecycle.born` | open | `gestatingParentId` `parent-of` `childId`; `coParentId` `parent-of` `childId` when not null; `childId` `located-in` the gestating parent's space |
+| `WorldGenesisCreated` | open, per birth entity in object-ID order, then lifecycle ties | entity `located-in` its location or space, plus seeded `parent-of` and `member-of` |
+| `lifecycle.born` | open | parents `parent-of` child, child `located-in` the gestating parent's space and `member-of` the parent's household |
 | `location.changed` | open | `objectId` `located-in` `locationId`, or, when null, the mover's own `spaceId` (not the event partition's space) |
 | `object.created` | open | the object `located-in` its `locationId`, or its `spaceId` |
 | `object.retired` | end | the object's open `located-in` |
@@ -153,3 +153,12 @@ typed refusal, never a partial answer:
 
 The database attack suite (`tests/database/authorization.sql`) calls the walk as principals of
 other tenants and worlds and under ceilings lacking an edge's class.
+
+## Household read
+
+`POST /v1/runtime/actors/household` accepts `version: 1`, the four scope IDs, `actorId` and
+optional `after` from the preceding `next`. It requires `runtime:world-inspect`. Each page holds
+up to 64 edges. Public parent, child and household ties cite their source world event. The
+actor's outgoing subjective ties cite their current revision and require `private_cognition`.
+Without that ceiling, `subjective` is `withheld` and the page contains only public ties. The
+inspector audits the actor ID and disclosure decision. This read is separate from world MCP.

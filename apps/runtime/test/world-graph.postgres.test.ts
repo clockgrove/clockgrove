@@ -199,7 +199,8 @@ describe("world facts project into an attributed, bounded graph", () => {
                    FROM clockgrove.graph_edges AS edge
                    LEFT JOIN clockgrove.graph_edges AS next
                      ON next.tenant_id = edge.tenant_id AND next.edge_id = edge.superseded_by
-                  WHERE edge.from_node = 'fixture.dependent' ORDER BY edge.valid_from`,
+                  WHERE edge.from_node = 'fixture.dependent' AND edge.edge_type = 'located-in'
+                  ORDER BY edge.valid_from`,
               )
             ).rows,
         );

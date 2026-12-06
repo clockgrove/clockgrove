@@ -1,0 +1,96 @@
+import {
+  GraphNodeNotFoundError,
+  GraphTraversalRefusedError,
+  type RuntimeAuthorizationContext,
+} from "@clockgrove/application";
+import {
+  ACTOR_HOUSEHOLD_PAGE_SIZE,
+  type ActorHouseholdEdge,
+  type ActorHouseholdRequest,
+  type ActorHouseholdView,
+  GRAPH_TRAVERSAL_DEADLINE_MS,
+} from "@clockgrove/contracts";
+import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+
+/** One keyset page, using only the existing public and private projections under the caller's RLS. */
+export async function readActorHousehold(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  input: ActorHouseholdRequest,
+): Promise<ActorHouseholdView> {
+  const { actorId, scope, after } = input;
+  const route = [scope.tenantId, scope.worldId, scope.timelineId, actorId];
+  const visible = authorization.privacyCeiling.allowedCategories.includes("private_cognition");
+  const readLimit = ACTOR_HOUSEHOLD_PAGE_SIZE + 1;
+  try {
+    return await withClientTransaction(
+      client,
+      { authorization, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" },
+      async () => {
+        await client.query(`SET LOCAL statement_timeout = ${GRAPH_TRAVERSAL_DEADLINE_MS}`);
+        const actor = await client.query(
+          `SELECT 1 FROM clockgrove.graph_nodes
+          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND node_id = $4
+            AND node_kind = 'actor'`,
+          route,
+        );
+        if (actor.rows.length === 0) throw new GraphNodeNotFoundError(actorId);
+
+        const rows: ActorHouseholdEdge[] = [];
+        if (after?.kind !== "subjective") {
+          const objective = await client.query(
+            `SELECT edge.edge_id AS "edgeId", edge.edge_type AS type,
+                  edge.from_node AS "from", edge.to_node AS "to",
+                  jsonb_build_object('role', 'source', 'eventId', event.event_id,
+                    'eventType', event.event_type, 'simulationTime', event.simulation_time::text,
+                    'recordedAt', to_char(event.recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+                    'commandId', event.command_id) AS evidence
+             FROM clockgrove.graph_edges AS edge
+             JOIN clockgrove.events AS event ON event.tenant_id = edge.tenant_id
+                AND event.world_id = edge.world_id AND event.timeline_id = edge.timeline_id
+                AND event.event_id = edge.source_event_id
+            WHERE edge.tenant_id = $1 AND edge.world_id = $2 AND edge.timeline_id = $3
+              AND edge.valid_to IS NULL AND edge.access_class = 'public_scene'
+              AND (edge.from_node = $4 AND edge.edge_type IN ('parent-of', 'member-of')
+                   OR edge.to_node = $4 AND edge.edge_type = 'parent-of')
+              AND ($5::text IS NULL OR edge.edge_id > $5)
+            ORDER BY edge.edge_id LIMIT $6`,
+            [...route, after?.edgeId ?? null, readLimit],
+          );
+          type Objective = Omit<Extract<ActorHouseholdEdge, { kind: "objective" }>, "kind">;
+          for (const row of objective.rows as readonly Objective[])
+            rows.push({ kind: "objective", ...row });
+        }
+
+        if (visible && rows.length < readLimit) {
+          const subjective = await client.query(
+            `SELECT relationship_id AS "edgeId", revision_event_id AS "revisionEventId", payload AS relationship
+             FROM clockgrove.actor_relationships
+            WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+              AND ($5::text IS NULL OR relationship_id > $5)
+            ORDER BY relationship_id LIMIT $6`,
+            [...route, after?.kind === "subjective" ? after.edgeId : null, readLimit - rows.length],
+          );
+          type Subjective = Omit<Extract<ActorHouseholdEdge, { kind: "subjective" }>, "kind">;
+          for (const row of subjective.rows as readonly Subjective[])
+            rows.push({ kind: "subjective", ...row });
+        }
+
+        const edges = rows.slice(0, ACTOR_HOUSEHOLD_PAGE_SIZE);
+        const last = rows.length === readLimit ? edges.at(-1) : undefined;
+        return {
+          version: 1,
+          actorId,
+          subjective: visible ? "visible" : "withheld",
+          pageSize: ACTOR_HOUSEHOLD_PAGE_SIZE,
+          next: last === undefined ? null : { kind: last.kind, edgeId: last.edgeId },
+          edges,
+        };
+      },
+    );
+  } catch (error) {
+    if ((error as { code?: unknown }).code === "57014")
+      throw new GraphTraversalRefusedError("graph_deadline_exceeded");
+    throw error;
+  }
+}

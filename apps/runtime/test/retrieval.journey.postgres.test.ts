@@ -158,7 +158,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         sourceHash: sha(text),
         tokens: tokens(text),
         trust: "untrusted",
-        rank: { score: expect.any(Number), position },
+        rank: { score: expect.any(Number), relationship: 0, position },
       });
       const retrieved = (manifest: { entries: readonly ContextManifestEntry[] }) =>
         manifest.entries.filter((entry) =>
@@ -279,7 +279,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         `ALTER FUNCTION ${candidates} RENAME TO actor_memory_candidates_fast;
          CREATE FUNCTION ${candidates} RETURNS TABLE (source_kind text, source_id text,
            revision integer, event_id text, content text, byte_length integer, source_hash text,
-           rank integer) LANGUAGE sql AS
+           rank integer, relationship integer) LANGUAGE sql AS
            'SELECT found.* FROM pg_sleep(11), clockgrove.actor_memory_candidates_fast($1, $2, $3) AS found';
          GRANT EXECUTE ON FUNCTION ${candidates} TO clockgrove_runtime;`,
       );

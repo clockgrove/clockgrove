@@ -9,7 +9,7 @@ export type InspectorAccessReason =
   | "served"
   | "not-found"
   | "failed"
-  /** A decision-cognition access whose ceiling lacks `private_cognition` (0101): nothing was read. */
+  /** A cognition access whose ceiling withheld private fields. */
   | "withheld"
   | "world-participation-absent"
   | "runtime-grant-missing"
@@ -56,7 +56,8 @@ export type InspectorAccess = {
         /** A world graph traversal (0100) names its start node. */
         | "world-graph"
         /** A decision's cognition chain (0101): the entry is the JSON `[commandId, draftIndex]`. */
-        | "decision-cognition";
+        | "decision-cognition"
+        | "actor-household";
       readonly commandId?: undefined;
       readonly entryId: string;
     }

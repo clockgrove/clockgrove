@@ -333,7 +333,7 @@ CREATE TABLE clockgrove.graph_nodes (
     principal_id text NOT NULL,
     CONSTRAINT graph_nodes_access_class_check CHECK ((access_class = ANY (ARRAY['public_scene'::text, 'private_cognition'::text, 'conversation'::text, 'credential'::text, 'operator_evidence'::text]))),
     CONSTRAINT graph_nodes_node_id_check CHECK (((octet_length(node_id) >= 1) AND (octet_length(node_id) <= 1024))),
-    CONSTRAINT graph_nodes_node_kind_check CHECK ((node_kind = ANY (ARRAY['actor'::text, 'object'::text, 'space'::text]))),
+    CONSTRAINT graph_nodes_node_kind_check CHECK ((node_kind = ANY (ARRAY['actor'::text, 'object'::text, 'space'::text, 'household'::text]))),
     CONSTRAINT graph_nodes_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024)))
 );
 

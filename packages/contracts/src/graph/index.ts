@@ -17,7 +17,7 @@ export const GRAPH_EDGE_TYPES = [
 
 export type GraphEdgeType = (typeof GRAPH_EDGE_TYPES)[number];
 
-export const GRAPH_NODE_KINDS = ["actor", "object", "space"] as const;
+export const GRAPH_NODE_KINDS = ["actor", "object", "space", "household"] as const;
 
 export type GraphNodeKind = (typeof GRAPH_NODE_KINDS)[number];
 
@@ -41,6 +41,8 @@ export type GraphEndpoint =
   | { readonly field: string; readonly orSubjectSpace: true }
   /** The space of the world object a payload field names (its `spaceId`). */
   | { readonly spaceOf: string }
+  /** The household inherited by a child from the gestating parent. */
+  | { readonly householdOf: string }
   /** Each entity the event places (the birth state's, or `object.created`'s): its object ID. */
   | { readonly entity: "objectId" }
   /** Each placed entity's `locationId`, or its `spaceId` when it has none. */
@@ -94,6 +96,13 @@ export const GRAPH_PROJECTION: readonly GraphProjectionEntry[] = Object.freeze([
     effect: "open",
     from: { field: "childId" },
     to: { spaceOf: "gestatingParentId" },
+  },
+  {
+    eventType: "lifecycle.born",
+    edgeType: "member-of",
+    effect: "open",
+    from: { field: "childId" },
+    to: { householdOf: "gestatingParentId" },
   },
   // Any object may leave a shelter, so the mover's kind is read from the world's state.
   {

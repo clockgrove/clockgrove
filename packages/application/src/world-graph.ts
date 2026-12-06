@@ -12,6 +12,7 @@ import {
   type WorldId,
 } from "@clockgrove/contracts";
 import { compareUtf16, type WorldState } from "@clockgrove/domain";
+import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 
 import { decodeCanonicalNode } from "./canonical-node.js";
 import { WORLD_GENESIS_CREATED } from "./event-registry.js";
@@ -114,10 +115,11 @@ const FUNCTIONAL: ReadonlySet<string> = new Set(GRAPH_FUNCTIONAL_EDGE_TYPES);
 type Rec = Readonly<Record<string, unknown>>;
 type Resolved = { readonly id: string; readonly kind: GraphNodeKind };
 
-/** What the projection reads of a world entity: its node kind and its space, neither of which changes. */
+/** The stable attributes the projection reads of a world entity. */
 export interface WorldGraphEntity {
   readonly kind: GraphNodeKind;
   readonly spaceId?: string;
+  readonly householdId?: string;
 }
 
 /**
@@ -149,6 +151,11 @@ export function worldGraphEntities(state: WorldState): WorldGraphEntities {
   const entities: WorldGraphEntities = new Map();
   for (const entity of plainValue(state.entities) as unknown[])
     if (isRecord(entity)) remember(entities, entity);
+  for (const entry of state.lifecycle?.entries ?? []) {
+    const entity = entities.get(entry.objectId);
+    if (entity !== undefined)
+      entities.set(entry.objectId, { ...entity, householdId: entry.householdId });
+  }
   return entities;
 }
 
@@ -170,6 +177,11 @@ function spaceOf(id: unknown, entities: WorldGraphEntities): Resolved | undefine
   return spaceId === undefined ? undefined : { id: spaceId, kind: "space" };
 }
 
+/** A household names a logical graph node independent of the world's object and space IDs. */
+function householdNode(householdId: string): Resolved {
+  return { id: `household:${sha256Hex(canonicalBytes(householdId))}`, kind: "household" };
+}
+
 function endpoint(
   end: GraphEndpoint,
   payload: Rec,
@@ -183,6 +195,11 @@ function endpoint(
     return typeof entity.objectId === "string" ? object(entity.objectId, entities) : undefined;
   }
   if ("spaceOf" in end) return spaceOf(payload[end.spaceOf], entities);
+  if ("householdOf" in end) {
+    const member = payload[end.householdOf];
+    const householdId = typeof member === "string" ? entities.get(member)?.householdId : undefined;
+    return householdId === undefined ? undefined : householdNode(householdId);
+  }
   const value = payload[end.field];
   if (typeof value === "string") return object(value, entities);
   if (value === null && "orSubjectSpace" in end) return spaceOf(subject?.id, entities);
@@ -242,6 +259,7 @@ function learn(event: WorldGraphEvent, payload: Rec, entities: WorldGraphEntitie
     entities.set(payload.childId, {
       kind: "actor",
       ...(parent?.spaceId === undefined ? {} : { spaceId: parent.spaceId }),
+      ...(parent?.householdId === undefined ? {} : { householdId: parent.householdId }),
     });
   }
 }
@@ -287,9 +305,8 @@ export function projectWorldEvents(
 }
 
 /**
- * The world's birth as placement: every entity of the birth state, in object ID order, `located-in`
- * its location or space, from the world's `WorldGenesisCreated` event at the simulation epoch. Every
- * entity and space is a node first, so a location keeps its own kind.
+ * The world's birth facts: placement in object ID order, then seed parentage and household
+ * membership. All cite `WorldGenesisCreated` at the simulation epoch.
  */
 export function projectGenesis(
   state: WorldState,
@@ -319,6 +336,26 @@ export function projectGenesis(
       builder.open(entry.edgeType, from, to, genesis.eventId, ordinal, genesis.simulationTime);
       ordinal += 1;
     }
+  const life = (state.lifecycle?.entries ?? []).toSorted((a, b) =>
+    compareUtf16(a.objectId, b.objectId),
+  );
+  for (const entry of life) {
+    const member = object(entry.objectId, known);
+    for (const parentId of entry.parentIds) {
+      const parent = { id: parentId, kind: "actor" } as const;
+      builder.open("parent-of", parent, member, genesis.eventId, ordinal, genesis.simulationTime);
+      ordinal += 1;
+    }
+    builder.open(
+      "member-of",
+      member,
+      householdNode(entry.householdId),
+      genesis.eventId,
+      ordinal,
+      genesis.simulationTime,
+    );
+    ordinal += 1;
+  }
   return builder.build();
 }
 

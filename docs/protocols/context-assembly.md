@@ -273,12 +273,16 @@ Each entry has:
 | `sourceHash` | `null` for another session's summary; for a memory, the SHA-256 hex of its indexed text |
 | `tokens` | The estimate decided on; 0 when excluded before the budget |
 | `decision`, `rule`, `section`, `trust`, `promptOrder` | `promptOrder` from 1, `null` when excluded |
-| `rank` | Memories only: `{ score, position }`, `ts_rank` in millionths and search position from 1 |
+| `rank` | Memory `{ score, relationship, position }`, position from 1 |
 
-A memory's indexed text comes from a small grammar, so its hash and rank could confirm cognition by
-enumeration. A manifest with a `belief` or `episode` entry is therefore read only by the readers of
-the rows it cites (`manifest_reader`, matching `cognitive_search_reader`). An `operator_evidence`
-inspector without them gets `404 manifest_not_found`.
+Lexical `score` is `ts_rank` in millionths. The `relationship` tie-break sums familiarity and
+affection toward the belief's subject or closest other episode participant, in basis points.
+Absent or hidden relationships score zero. Positive relationship ranks require
+`private_cognition` to read the manifest.
+
+Indexed memory hashes and ranks can confirm cognition by enumeration. Only readers of the cited
+`belief` or `episode` rows may read their manifest (`manifest_reader`, matching `cognitive_search_reader`).
+An `operator_evidence` inspector without access gets `404 manifest_not_found`.
 
 `manifestHash` is the SHA-256 of `canonicalBytes` (`@clockgrove/kernel`) over the session, input
 message, input revision, recorded `tokenBudget` and entries. A reassembly tries each rule of

@@ -190,7 +190,7 @@ export class PostgreSqlActorDocuments {
     try {
       await bound();
       const found = await this.client.query(
-        `SELECT source_kind, source_id, revision, byte_length, source_hash, rank
+        `SELECT source_kind, source_id, revision, byte_length, source_hash, rank, relationship
            FROM clockgrove.actor_memory_candidates($1, $2, $3)`,
         [tenantId, sessionId, query],
       );
@@ -203,6 +203,7 @@ export class PostgreSqlActorDocuments {
           sourceHash: String(row.source_hash),
           tokens: tokensOfBytes(Number(row.byte_length)),
           score: Number(row.rank),
+          relationship: Number(row.relationship),
         }));
       await bound();
       return { candidates, texts: await this.memories(tenantId, sessionId, admit(candidates)) };

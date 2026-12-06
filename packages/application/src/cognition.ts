@@ -146,6 +146,7 @@ export interface MemoryCandidate {
   readonly tokens: number;
   /** `ts_rank` in millionths. */
   readonly score: number;
+  readonly relationship: number;
 }
 
 /** The key a retrieved memory's text is read under. */
@@ -462,7 +463,7 @@ export async function assembleContext(
         tokens: memory.tokens,
         trust: "untrusted" as const,
       };
-      const rank = { score: memory.score, position };
+      const rank = { score: memory.score, relationship: memory.relationship, position };
       if (rule !== null) {
         // Never read, as a document over the budget is not.
         drafts.push({
@@ -619,6 +620,7 @@ export function recordedInputs(
           sourceHash: entry.sourceHash ?? "",
           tokens: entry.tokens,
           score: entry.rank.score,
+          relationship: entry.rank.relationship,
         },
         position: entry.rank.position,
       });

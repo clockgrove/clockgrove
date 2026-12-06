@@ -107,6 +107,7 @@ it("records the manifest of a turn assembled at every configured limit and refus
           sourceHash: hash,
           tokens,
           score: 900 - i,
+          relationship: 0,
         } as const;
       });
       const inputRevision = window + 6;
