@@ -743,6 +743,38 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION clockgrove.guard_rule_firing() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+    OR NEW.world_id IS DISTINCT FROM OLD.world_id
+    OR NEW.timeline_id IS DISTINCT FROM OLD.timeline_id
+    OR NEW.partition_id IS DISTINCT FROM OLD.partition_id
+    OR NEW.firing_id IS DISTINCT FROM OLD.firing_id
+    OR NEW.rule_id IS DISTINCT FROM OLD.rule_id
+    OR NEW.rule_version IS DISTINCT FROM OLD.rule_version
+    OR NEW.trigger_command_id IS DISTINCT FROM OLD.trigger_command_id
+    OR NEW.simulation_time IS DISTINCT FROM OLD.simulation_time
+    OR NEW.depth IS DISTINCT FROM OLD.depth
+    OR NEW.trigger IS DISTINCT FROM OLD.trigger
+    OR NEW.evidence IS DISTINCT FROM OLD.evidence
+    OR NEW.intent IS DISTINCT FROM OLD.intent
+    OR NEW.command_id IS DISTINCT FROM OLD.command_id
+    OR NEW.principal_id IS DISTINCT FROM OLD.principal_id
+    OR NEW.recorded_at IS DISTINCT FROM OLD.recorded_at THEN
+    RAISE EXCEPTION 'rule firing identity is immutable' USING ERRCODE = 'CG006';
+  END IF;
+  IF OLD.disposition <> 'pending' THEN
+    RAISE EXCEPTION 'rule firing is settled' USING ERRCODE = 'CG006';
+  END IF;
+  IF NEW.disposition NOT IN ('committed', 'refused') THEN
+    RAISE EXCEPTION 'a pending rule firing settles only as committed or refused' USING ERRCODE = 'CG006';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
 CREATE FUNCTION clockgrove.guard_timeline_fork() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -1002,6 +1034,49 @@ CREATE TABLE clockgrove.fork_manifests (
 
 ALTER TABLE ONLY clockgrove.fork_manifests FORCE ROW LEVEL SECURITY;
 
+-- One row per rule firing of the post-commit rule pass (issue 526). trigger_command_id is the committed
+-- command whose transition fired the rule; command_id is the rule command's request ID, recorded before
+-- that command is submitted, so it has no foreign key.
+CREATE TABLE clockgrove.rule_firings (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    partition_id text NOT NULL,
+    firing_id text NOT NULL,
+    rule_id text NOT NULL,
+    rule_version integer NOT NULL,
+    trigger_command_id text NOT NULL,
+    simulation_time bigint NOT NULL,
+    depth integer NOT NULL,
+    trigger jsonb NOT NULL,
+    evidence jsonb NOT NULL,
+    intent jsonb,
+    command_id text,
+    disposition text NOT NULL,
+    reason text,
+    principal_id text NOT NULL,
+    recorded_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    settled_at timestamp with time zone,
+    CONSTRAINT rule_firings_command_id_check CHECK (((octet_length(command_id) >= 1) AND (octet_length(command_id) <= 1024))),
+    CONSTRAINT rule_firings_command_shape CHECK (((disposition = 'suppressed'::text) = (command_id IS NULL))),
+    CONSTRAINT rule_firings_depth_check CHECK ((depth >= 0)),
+    CONSTRAINT rule_firings_disposition_check CHECK ((disposition = ANY (ARRAY['pending'::text, 'committed'::text, 'refused'::text, 'suppressed'::text]))),
+    CONSTRAINT rule_firings_evidence_check CHECK ((jsonb_typeof(evidence) = 'object'::text)),
+    CONSTRAINT rule_firings_firing_id_check CHECK (((firing_id ~ '^rule-firing:.'::text) AND (octet_length(firing_id) <= 1024))),
+    CONSTRAINT rule_firings_intent_check CHECK (((intent IS NULL) OR (jsonb_typeof(intent) = 'object'::text))),
+    CONSTRAINT rule_firings_partition_id_check CHECK (((octet_length(partition_id) >= 1) AND (octet_length(partition_id) <= 1024))),
+    CONSTRAINT rule_firings_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
+    CONSTRAINT rule_firings_reason_check CHECK (((octet_length(reason) >= 1) AND (octet_length(reason) <= 1024))),
+    CONSTRAINT rule_firings_reason_shape CHECK (((disposition = ANY (ARRAY['suppressed'::text, 'refused'::text])) = (reason IS NOT NULL))),
+    CONSTRAINT rule_firings_rule_id_check CHECK (((octet_length(rule_id) >= 1) AND (octet_length(rule_id) <= 1024))),
+    CONSTRAINT rule_firings_rule_version_check CHECK ((rule_version > 0)),
+    CONSTRAINT rule_firings_settled_at_shape CHECK (((disposition <> 'pending'::text) = (settled_at IS NOT NULL))),
+    CONSTRAINT rule_firings_trigger_check CHECK ((jsonb_typeof(trigger) = 'object'::text)),
+    CONSTRAINT rule_firings_trigger_command_id_check CHECK (((octet_length(trigger_command_id) >= 1) AND (octet_length(trigger_command_id) <= 1024)))
+);
+
+ALTER TABLE ONLY clockgrove.rule_firings FORCE ROW LEVEL SECURITY;
+
 CREATE TABLE clockgrove.streams (
     tenant_id text NOT NULL,
     world_id text NOT NULL,
@@ -1047,6 +1122,9 @@ ALTER TABLE ONLY clockgrove.fork_manifests
 ALTER TABLE ONLY clockgrove.fork_manifests
     ADD CONSTRAINT fork_manifests_tenant_id_fork_request_id_key UNIQUE (tenant_id, fork_request_id);
 
+ALTER TABLE ONLY clockgrove.rule_firings
+    ADD CONSTRAINT rule_firings_pkey PRIMARY KEY (tenant_id, firing_id);
+
 ALTER TABLE ONLY clockgrove.streams
     ADD CONSTRAINT streams_pkey PRIMARY KEY (tenant_id, timeline_id, stream_id);
 
@@ -1079,6 +1157,8 @@ CREATE INDEX events_privacy_idx ON clockgrove.events USING btree (tenant_id, pri
 
 CREATE INDEX events_recorded_at_idx ON clockgrove.events USING btree (tenant_id, recorded_at);
 
+CREATE INDEX rule_firings_trigger_command_idx ON clockgrove.rule_firings USING btree (tenant_id, trigger_command_id);
+
 CREATE TRIGGER authority_decisions_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.authority_decisions FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER authority_decisions_immutable_truncate BEFORE TRUNCATE ON clockgrove.authority_decisions FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
@@ -1100,6 +1180,12 @@ CREATE TRIGGER fork_manifests_no_truncate BEFORE TRUNCATE ON clockgrove.fork_man
 CREATE TRIGGER inspector_accesses_immutable_rows BEFORE UPDATE ON clockgrove.inspector_accesses FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER inspector_accesses_immutable_truncate BEFORE TRUNCATE ON clockgrove.inspector_accesses FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER rule_firings_guard BEFORE UPDATE ON clockgrove.rule_firings FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_rule_firing();
+
+CREATE TRIGGER rule_firings_no_delete BEFORE DELETE ON clockgrove.rule_firings FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER rule_firings_no_truncate BEFORE TRUNCATE ON clockgrove.rule_firings FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER runtime_operator_actions_immutable_rows BEFORE UPDATE ON clockgrove.runtime_operator_actions FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
@@ -1145,6 +1231,12 @@ ALTER TABLE ONLY clockgrove.fork_manifests
 ALTER TABLE ONLY clockgrove.fork_manifests
     ADD CONSTRAINT fork_manifests_tenant_id_world_id_parent_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, parent_timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
 
+ALTER TABLE ONLY clockgrove.rule_firings
+    ADD CONSTRAINT rule_firings_tenant_id_trigger_command_id_fkey FOREIGN KEY (tenant_id, trigger_command_id) REFERENCES clockgrove.command_receipts(tenant_id, command_id);
+
+ALTER TABLE ONLY clockgrove.rule_firings
+    ADD CONSTRAINT rule_firings_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
 ALTER TABLE ONLY clockgrove.streams
     ADD CONSTRAINT streams_tenant_id_world_id_timeline_id_partition_id_space__fkey FOREIGN KEY (tenant_id, world_id, timeline_id, partition_id, space_id) REFERENCES clockgrove.timeline_partitions(tenant_id, world_id, timeline_id, partition_id, space_id);
 
@@ -1165,6 +1257,20 @@ CREATE POLICY fork_manifest_writer ON clockgrove.fork_manifests FOR INSERT WITH 
   WHERE ((parent.tenant_id = fork_manifests.tenant_id) AND (parent.world_id = fork_manifests.world_id) AND (parent.timeline_id = fork_manifests.parent_timeline_id) AND (parent.kind = 'live'::text))))));
 
 ALTER TABLE clockgrove.fork_manifests ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY rule_firing_reader ON clockgrove.rule_firings FOR SELECT USING (clockgrove.has_runtime_context(tenant_id));
+
+CREATE POLICY rule_firing_settler ON clockgrove.rule_firings FOR UPDATE USING (clockgrove.has_runtime_context(tenant_id) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id))) WITH CHECK (clockgrove.has_runtime_context(tenant_id) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND ((disposition = ANY (ARRAY['pending'::text, 'suppressed'::text])) OR (EXISTS ( SELECT 1
+   FROM clockgrove.command_receipts receipt
+  WHERE ((receipt.tenant_id = rule_firings.tenant_id) AND (receipt.command_id = rule_firings.command_id) AND (receipt.status = CASE rule_firings.disposition WHEN 'committed'::text THEN 'committed'::text WHEN 'refused'::text THEN 'rejected'::text ELSE NULL::text END) AND ((receipt.target_address ->> 'worldId'::text) = rule_firings.world_id) AND ((receipt.target_address ->> 'timelineId'::text) = rule_firings.timeline_id))))));
+
+CREATE POLICY rule_firing_writer ON clockgrove.rule_firings FOR INSERT WITH CHECK (clockgrove.has_runtime_context(tenant_id) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
+   FROM clockgrove.command_receipts receipt
+  WHERE ((receipt.tenant_id = rule_firings.tenant_id) AND (receipt.command_id = rule_firings.trigger_command_id) AND (receipt.status = 'committed'::text) AND ((receipt.target_address ->> 'worldId'::text) = rule_firings.world_id) AND ((receipt.target_address ->> 'timelineId'::text) = rule_firings.timeline_id)))) AND ((disposition = ANY (ARRAY['pending'::text, 'suppressed'::text])) OR (EXISTS ( SELECT 1
+   FROM clockgrove.command_receipts receipt
+  WHERE ((receipt.tenant_id = rule_firings.tenant_id) AND (receipt.command_id = rule_firings.command_id) AND (receipt.status = CASE rule_firings.disposition WHEN 'committed'::text THEN 'committed'::text WHEN 'refused'::text THEN 'rejected'::text ELSE NULL::text END) AND ((receipt.target_address ->> 'worldId'::text) = rule_firings.world_id) AND ((receipt.target_address ->> 'timelineId'::text) = rule_firings.timeline_id))))));
+
+ALTER TABLE clockgrove.rule_firings ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE clockgrove.streams ENABLE ROW LEVEL SECURITY;
 
@@ -1192,6 +1298,8 @@ REVOKE ALL ON FUNCTION clockgrove.guard_command_receipt() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION clockgrove.guard_dispatch_consumption() FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION clockgrove.guard_rule_firing() FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION clockgrove.guard_timeline_fork() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION clockgrove.limit_branches() FROM PUBLIC;
@@ -1216,5 +1324,7 @@ GRANT SELECT,INSERT ON TABLE clockgrove.events TO clockgrove_runtime;
 GRANT SELECT,USAGE ON SEQUENCE clockgrove.events_journal_position_seq TO clockgrove_runtime;
 
 GRANT SELECT,INSERT ON TABLE clockgrove.fork_manifests TO clockgrove_runtime;
+
+GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.rule_firings TO clockgrove_runtime;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.streams TO clockgrove_runtime;
