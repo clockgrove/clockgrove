@@ -231,6 +231,8 @@ where each trips.
 
 ### Causal-chain inspector
 
+[Rule firing inspector](../protocols/rules.md#inspect-a-firing).
+
 `POST /v1/runtime/causal-chain` takes `{ schemaVersion: 1, tenantId, worldId, timelineId, spaceId }`
 plus exactly one entry, and returns the application inspector's view as a canonical node (see the
 [journal runbook](journal-replay.md#causal-inspector)):

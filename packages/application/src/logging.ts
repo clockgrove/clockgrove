@@ -114,6 +114,7 @@ export type RuntimeResponseCode =
   | "event_not_found"
   | "schedule_not_found"
   | "run_not_found"
+  | "rule_firing_not_found"
   | "manifest_not_found"
   | "document_not_found"
   | "decision_not_found"
