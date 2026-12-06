@@ -51,9 +51,16 @@ export interface EvaluateRulesInput {
   readonly depth: number;
   /** Override depth only for trigger groups at `transition.from`. */
   readonly startDepth?: number;
+  readonly suppression?: RuleSuppression;
   readonly continuation?: RuleContinuation;
   readonly holdEnd?: boolean;
   readonly heldGroup?: RuleHeldGroup;
+}
+
+export interface RuleSuppression {
+  readonly reason: "disabled" | "host-disabled";
+  /** When absent, every matching rule is suppressed. */
+  readonly ruleIds?: readonly string[];
 }
 
 export type RuleHeldGroup = {
@@ -88,6 +95,8 @@ export const RULE_TRACE_OUTCOMES = Object.freeze([
   "fanout-exceeded",
   "depth-exceeded",
   "cooldown",
+  "disabled",
+  "host-disabled",
 ] as const);
 export type RuleTraceOutcome = (typeof RULE_TRACE_OUTCOMES)[number];
 
@@ -167,6 +176,9 @@ interface Parsed {
   readonly cooldowns: readonly RuleCooldownEntry[];
   readonly depth: number;
   readonly startDepth: number;
+  readonly suppression:
+    | { readonly reason: RuleSuppression["reason"]; readonly ruleIds?: ReadonlySet<string> }
+    | undefined;
   readonly continuation: RuleContinuation | undefined;
   readonly holdEnd: boolean;
   readonly heldGroup: RuleHeldGroup | undefined;
@@ -194,7 +206,7 @@ function parseEvent(
 }
 
 function parseInput(input: unknown): Parsed {
-  const optional = ["continuation", "holdEnd", "heldGroup", "startDepth"] as const;
+  const optional = ["continuation", "holdEnd", "heldGroup", "startDepth", "suppression"] as const;
   let rootValue: unknown = input;
   const present: string[] = [];
   if (isRecord(input)) {
@@ -327,6 +339,9 @@ function parseInput(input: unknown): Parsed {
     seen.add(key);
     return rule;
   });
+  const suppression = present.includes("suppression")
+    ? parseSuppression(root["suppression"], rules)
+    : undefined;
 
   return {
     rules,
@@ -334,10 +349,30 @@ function parseInput(input: unknown): Parsed {
     cooldowns,
     depth,
     startDepth,
+    suppression,
     continuation,
     holdEnd,
     heldGroup,
   };
+}
+
+function parseSuppression(value: unknown, rules: readonly RuleDefinition[]): Parsed["suppression"] {
+  const path = "input.suppression";
+  const specific = isRecord(value) && Object.hasOwn(value, "ruleIds");
+  const input = exact(value, path, specific ? ["reason", "ruleIds"] : ["reason"]);
+  const reason = input["reason"];
+  if (reason !== "disabled" && reason !== "host-disabled") return invalid(`${path}.reason`);
+  if (!specific) return { reason };
+  const all = new Set(rules.map(({ id }) => id));
+  const ids = array(input["ruleIds"], `${path}.ruleIds`);
+  if (ids.length > all.size) return invalid(`${path}.ruleIds`);
+  const ruleIds = new Set<string>();
+  for (const [index, id] of ids.entries()) {
+    if (typeof id !== "string" || !all.has(id) || ruleIds.has(id))
+      return invalid(`${path}.ruleIds[${index}]`);
+    ruleIds.add(id);
+  }
+  return { reason, ruleIds };
 }
 
 function omitKey(value: Record<string, unknown>, key: string): Record<string, unknown> {
@@ -549,6 +584,7 @@ function evaluateRule(
   lastBy: Map<string, RuleCooldownEntry>,
   traceOut: RuleTraceEntry[],
   intentsOut: RuleCommandIntent[],
+  suppression?: RuleSuppression["reason"],
 ): void {
   if (firings.length === 0) return;
   const firingKey = (firing: Firing, ordinal: number): string =>
@@ -563,8 +599,10 @@ function evaluateRule(
       outcome,
     });
 
-  if (depth >= rule.budget.maxDepth) {
-    firings.forEach((f, ordinal) => traceOut.push(entry(f, ordinal, "depth-exceeded")));
+  if (suppression !== undefined || depth >= rule.budget.maxDepth) {
+    firings.forEach((f, ordinal) =>
+      traceOut.push(entry(f, ordinal, suppression ?? "depth-exceeded")),
+    );
     return;
   }
 
@@ -759,7 +797,14 @@ function run(input: unknown): EvaluateRulesResult {
       break;
     }
     const depth = at === from ? p.startDepth : p.depth;
-    for (const g of groups) evaluateRule(g.rule, g.firings, depth, lastBy, trace, intents);
+    for (const g of groups) {
+      const suppression = p.suppression;
+      const reason =
+        suppression?.ruleIds === undefined || suppression.ruleIds.has(g.rule.id)
+          ? suppression?.reason
+          : undefined;
+      evaluateRule(g.rule, g.firings, depth, lastBy, trace, intents, reason);
+    }
     cursor = at;
     if (size > 0) evaluatedThrough = at;
   }

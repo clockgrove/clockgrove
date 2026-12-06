@@ -110,6 +110,11 @@
     "claim": "A committed alarm advances the world after Resume without a client credential or further requests",
     "reason": "Measured 9.7 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
+  "test/branch-replay.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 4.3,
+    "claim": "Replays a branch's pinned fork cut after live advances without creating a branch partition"
+  },
   "test/canonical-outage.postgres.test.ts": {
     "tier": 2,
     "seconds": 31.1,
@@ -626,6 +631,11 @@
     "seconds": 19.8,
     "claim": "A keeper turn about food retrieves its belief and episode, scoped, budgeted and reproducibly",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
+  },
+  "test/rule-controls.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 9,
+    "claim": "Authorized journaled settings survive native owner replacement, suppress one rule or the world, and record host-disabled triggers without commands"
   },
   "test/rule-firings.postgres.test.ts": {
     "tier": 0,

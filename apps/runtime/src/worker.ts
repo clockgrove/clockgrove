@@ -17,6 +17,7 @@ import {
   InspectedEventNotFoundError,
   InspectedScheduleNotFoundError,
   InspectorRateLimitedError,
+  isRuleControlCommand,
   isTrustedId,
   type Journal,
   JournalRevisionConflictError,
@@ -1327,11 +1328,12 @@ export class RuntimeWorker {
       if (decoded.refused !== undefined) return refusal(note, decoded.refused, 409);
       if (prepared.stored !== undefined)
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
-      // A read-only or paused world takes no command but its clock's controls (0085).
+      // Operators can control the clock and rule execution in any world mode.
       if (
         prepared.mode !== undefined &&
         (prepared.mode.mode === "read_only" || prepared.mode.mode === "paused") &&
         input.clockCommand === undefined &&
+        !isRuleControlCommand(input.command.type) &&
         options.modeExempt !== true
       ) {
         note.code = "world_mode_refused";

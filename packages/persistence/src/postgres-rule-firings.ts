@@ -1,4 +1,8 @@
-import { decodeCanonicalNode, type RuntimeAuthorizationContext } from "@clockgrove/application";
+import {
+  decodeCanonicalNode,
+  type RuleControl,
+  type RuntimeAuthorizationContext,
+} from "@clockgrove/application";
 
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
@@ -56,6 +60,46 @@ const text = (row: Record<string, unknown>, key: string): string => {
  */
 export class PostgreSqlRuleFiringStore {
   constructor(private readonly client: PostgreSqlClient) {}
+
+  /** Last world setting and last setting for each declared rule at the triggering transition. */
+  async controlsAt(
+    authorization: RuntimeAuthorizationContext,
+    scope: RulePassScope,
+    ruleIds: readonly string[],
+    position: bigint | undefined,
+    covered: bigint,
+  ): Promise<readonly RuleControl[]> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT control.payload->>'ruleId' AS rule_id, (control.payload->>'enabled')::boolean AS enabled
+           FROM unnest($4::text[]) AS target(rule_id)
+           CROSS JOIN LATERAL (
+             SELECT payload FROM clockgrove.events
+              WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3
+                AND event_type = 'RuleControlChanged' AND coalesce(payload->>'ruleId', '') = target.rule_id
+                AND journal_position <= coalesce($5::bigint, (
+                  SELECT journal_position FROM clockgrove.events
+                   WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3
+                     AND partition_id = $6 AND partition_sequence = $7
+                ))
+              ORDER BY journal_position DESC LIMIT 1
+           ) AS control`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          ["", ...new Set(ruleIds)],
+          position?.toString() ?? null,
+          scope.partitionId,
+          covered.toString(),
+        ],
+      );
+      return result.rows.map((row) => {
+        const { rule_id: ruleId, enabled } = row as { rule_id: string | null; enabled: boolean };
+        return { ruleId, enabled };
+      });
+    });
+  }
 
   /** The partition's cursor; undefined before its first pass. */
   async cursor(

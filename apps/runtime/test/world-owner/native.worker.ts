@@ -314,6 +314,7 @@ interface AlarmTestControl {
 }
 interface NativeEnvironment extends RuntimeEnvironment {
   readonly NATIVE_BELIEF_CHECK_SHADOW_SCRIPT?: string;
+  readonly NATIVE_SKIP_RULE_PASS: boolean;
   readonly PROVISIONING_ENTRY: Pick<WorldProvisioningEntrypoint, "launch">;
   readonly NATIVE_PROVISIONING_FAULTS_DISABLED: boolean;
   /** One per `withNativeWorldOwner` call, kept across its restarts (`replace`). */
@@ -849,6 +850,7 @@ export class SpaceDO extends ProductionSpaceDO {
     result: JournalExecuteResult,
     eventlessContinuation?: EventlessContinuationCommit,
   ) {
+    if ((this.environment as NativeEnvironment).NATIVE_SKIP_RULE_PASS) return;
     const commandId = result.events[0]?.commandId;
     if (commandId !== undefined) this.ruleResults.set(commandId, result);
     await super.scheduleRulePass(result, eventlessContinuation);
