@@ -68,8 +68,18 @@
   },
   "authentication": {
     "providerEnvironment": "staging",
-    "trustedIssuers": [],
+    "trustedIssuers": [
+      {
+        "kind": "shared-key",
+        "issuer": "https://staging.clockgrove.dev/fixture-test-issuer",
+        "audience": "clockgrove-staging-fixture"
+      }
+    ],
     "clientOrigins": [],
-    "safetyRules": []
+    "safetyRules": [],
+    "testOwner": {
+      "issuer": "https://staging.clockgrove.dev/fixture-test-issuer",
+      "subject": "fixture-test-owner"
+    }
   }
 }

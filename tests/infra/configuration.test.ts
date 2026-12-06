@@ -81,6 +81,21 @@ describe("infrastructure validator", () => {
         authentication: { ...base.authentication, trustedIssuers: [{ ...issuer, callerKind }] },
       }).success;
     expect([kind("service"), kind("system")]).toEqual([true, false]);
+    // The test owner's issuer must be a shared-key issuer the world trusts.
+    const owner = (trustedIssuers: unknown[]) =>
+      environmentSchema.safeParse({
+        ...base,
+        authentication: {
+          ...base.authentication,
+          trustedIssuers,
+          testOwner: { issuer: issuer.issuer, subject: "owner" },
+        },
+      }).success;
+    expect([owner([{ ...issuer, kind: "shared-key" }]), owner([issuer]), owner([])]).toEqual([
+      true,
+      false,
+      false,
+    ]);
     const origins = (clientOrigins: unknown[]) =>
       environmentSchema.safeParse({
         ...base,
