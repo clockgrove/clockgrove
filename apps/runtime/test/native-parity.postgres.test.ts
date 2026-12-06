@@ -19,6 +19,7 @@ const PER_PR: Readonly<Record<string, readonly string[]>> = {
   "fixture/reference": [
     "food-decay-and-conservation", // an exact retry answered from the stored receipt
     "learned-snack-dish", // learned beliefs: the perception pass settles between commands (issue 498)
+    "familiar-neighbour", // relationships, with evidence, the cap, harm and decay (issue 542)
   ],
 };
 const EXPECTED_RUNS: Readonly<Record<string, readonly string[]>> = {
@@ -27,6 +28,7 @@ const EXPECTED_RUNS: Readonly<Record<string, readonly string[]>> = {
     "food-decay-and-conservation:main",
     "learned-snack-dish:main",
     "learned-snack-dish:control",
+    "familiar-neighbour:main",
   ],
 };
 
@@ -63,6 +65,12 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
         ).toEqual(
           expect.arrayContaining(["learned-snack-dish:main", "learned-snack-dish:control"]),
         );
+        // Every run whose golden records relationships is checked on its relationship revisions.
+        expect(
+          runs
+            .filter((run) => run.relationships !== undefined)
+            .map((run) => `${run.scenario}:${run.run}`),
+        ).toEqual(expect.arrayContaining(["familiar-neighbour:main"]));
         // Negative control: a run whose final hash differs from the expected one is reported with its
         // pack, scenario, run and both hashes.
         const [first] = runs;

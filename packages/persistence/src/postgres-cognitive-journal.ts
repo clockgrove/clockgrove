@@ -93,14 +93,14 @@ export class BeliefRouteError extends Error {
 }
 
 /**
- * A `RelationshipRevised` sent to either writer of `clockgrove.cognitive_events`, the generic append
- * or the perception pass (`PostgreSqlPerceptionStore.record`): relationships have no writer yet; the
- * storage Objective decides their native owner (`packages/kernel/docs/relationships.md`).
+ * A `RelationshipRevised` offered to the generic cognitive append, code `relationship-route`: a
+ * revision is written only by the world's perception pass (`PostgreSqlPerceptionStore`), with its
+ * current-relationship row, as the world's system principal (issue 542).
  */
 export class RelationshipRouteError extends Error {
   readonly code = "relationship-route";
   constructor() {
-    super("relationship revisions have no writer yet");
+    super("relationship revisions are written only by the perception pass");
     this.name = "RelationshipRouteError";
   }
 }

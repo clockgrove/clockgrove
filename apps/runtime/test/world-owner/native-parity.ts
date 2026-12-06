@@ -27,6 +27,8 @@ import type { NativeWorldOwner } from "./native-harness.js";
 // and continuation chunk, as the scenario engine settles cognition after each step. A run whose
 // pure reference records beliefs is also checked on them: the stored `BeliefRevised` rows, and each
 // routine decision's choice with the learned belief and memory refs it read, against the reference's.
+// A run whose reference records relationships is checked on its stored `RelationshipRevised` rows
+// (issue 542): the same relationship and revision IDs, in each edge's order, with the same values.
 
 /** One run's result: coverage identity and counts, and the actual versus expected final hash. */
 export interface NativeRunParity {
@@ -42,6 +44,8 @@ export interface NativeRunParity {
   readonly expected: string;
   /** The run's learned beliefs and decisions, native and golden; absent when the golden learns none. */
   readonly learned?: { readonly actual: string; readonly expected: string };
+  /** The run's relationship revisions, native and golden; absent when the golden records none. */
+  readonly relationships?: { readonly actual: string; readonly expected: string };
 }
 
 class NativeDriver implements ScenarioKernelDriver {
@@ -164,6 +168,60 @@ const decisionLine = (decision: Rec, episodes: ReadonlyMap<string, string>) =>
       .join(",")}`,
   ].join(" ");
 
+/**
+ * A relationship revision as the golden and the store both hold it: its own and its edge's IDs and
+ * every value. Its evidence's perception and source event IDs derive from journal event IDs, which
+ * the journal assigns differently from the scenario engine, so the evidence is compared by its kind
+ * (its time is the revision's).
+ */
+const relationshipLine = (revision: Rec) =>
+  [
+    revision.eventId,
+    revision.relationshipId,
+    revision.revision,
+    revision.previousRevisionId,
+    revision.fromActorId,
+    revision.toActorId,
+    revision.type,
+    revision.magnitude,
+    revision.cause,
+    (revision.evidence as Rec | null)?.kind ?? "-",
+    revision.reinforcedAt,
+    revision.simulationTime,
+  ].join(" ");
+
+/** Relationship revisions in each edge's order, edges by ID. */
+const relationshipLines = (revisions: readonly Rec[]) =>
+  [...revisions]
+    .sort((left, right) =>
+      left.relationshipId === right.relationshipId
+        ? Number(left.revision) - Number(right.revision)
+        : String(left.relationshipId) < String(right.relationshipId)
+          ? -1
+          : 1,
+    )
+    .map(relationshipLine)
+    .join("\n");
+
+/** A reference run's relationship revisions; undefined when the run records none. */
+function referenceRelationships(run: Rec | undefined): string | undefined {
+  const listed = ((run?.cognition as Rec | undefined)?.relationships ?? []) as Rec;
+  const count = Array.isArray(listed) ? listed.length : Number(listed.count);
+  if (run === undefined || count === 0) return undefined;
+  return relationshipLines(records(listed, "cognition.relationships"));
+}
+
+/** The stored relationship revisions, with their event IDs. */
+async function nativeRelationships(owner: NativeWorldOwner): Promise<string> {
+  const rows = JSON.parse(
+    await owner.sql(
+      `SELECT coalesce(json_agg(payload || jsonb_build_object('eventId', event_id)), '[]')
+         FROM clockgrove.cognitive_events WHERE event_type = 'RelationshipRevised'`,
+    ),
+  ) as Rec[];
+  return relationshipLines(rows);
+}
+
 /** Each episode's ID, mapped to its source event type and simulation time. */
 const episodeNames = (episodes: readonly Rec[]) =>
   new Map(
@@ -259,6 +317,7 @@ export async function nativeScenarioParity(
   );
   const pureRecorded = new Map((reference.runs as Rec[]).map((run) => [String(run.name), run]));
   const learned = new Map<string, string>();
+  const related = new Map<string, string>();
   const drivers = new Map<string, NativeDriver>();
   const actual = new Map<string, string>();
   // Each run starts from the provisioned world: genesis fixes the command and event IDs.
@@ -276,6 +335,7 @@ export async function nativeScenarioParity(
           chain = chain.then(async () => {
             actual.set(previous, await finalHash(owner));
             learned.set(previous, await nativeLearned(owner));
+            related.set(previous, await nativeRelationships(owner));
             drivers.get(previous)!.ms = performance.now() - drivers.get(previous)!.started;
             await owner.reset();
           });
@@ -290,11 +350,13 @@ export async function nativeScenarioParity(
   if (last !== undefined) {
     actual.set(last, await finalHash(owner));
     learned.set(last, await nativeLearned(owner));
+    related.set(last, await nativeRelationships(owner));
     drivers.get(last)!.ms = performance.now() - drivers.get(last)!.started;
   }
   if (!ran.ok) throw new Error(`the native run refused: ${ran.error.code} ${ran.error.path}`);
   return [...drivers].map(([run, driver]) => {
     const expected = referenceLearned(pureRecorded.get(run));
+    const expectedRelationships = referenceRelationships(pureRecorded.get(run));
     return {
       pack,
       scenario,
@@ -309,6 +371,14 @@ export async function nativeScenarioParity(
       ...(expected === undefined
         ? {}
         : { learned: { actual: learned.get(run) ?? "missing", expected } }),
+      ...(expectedRelationships === undefined
+        ? {}
+        : {
+            relationships: {
+              actual: related.get(run) ?? "missing",
+              expected: expectedRelationships,
+            },
+          }),
     };
   });
 }
@@ -317,7 +387,7 @@ export async function nativeScenarioParity(
  * The pure kernel's run of `document`, decoded from its canonical bytes as a golden is. A summarised
  * document (the long runs) records each list as a `{ count, digest }` summary, not its records
  * (`RecordList`, bundle.ts). When such a run recorded beliefs, the document is run again in full
- * recording, which changes no state hash, so its beliefs, episodes and decisions can be compared
+ * recording, which changes no state hash, so its beliefs, episodes, decisions and relationships can be compared
  * with the native side's. A run that learns nothing is not rerun: full recording of the neutral
  * fixture's 30-day run takes some 2.7 GB of heap beside the native owner.
  */
@@ -333,10 +403,12 @@ async function pureReference(owner: NativeWorldOwner, document: Rec): Promise<Re
     return decoded.value as Rec;
   };
   const reference = await run(document);
-  const summarisedBeliefs = (reference.runs as Rec[]).some((recorded) => {
-    const beliefs = (recorded.cognition as Rec | undefined)?.beliefs;
-    return beliefs !== undefined && !Array.isArray(beliefs) && Number((beliefs as Rec).count) > 0;
-  });
+  const summarisedBeliefs = (reference.runs as Rec[]).some((recorded) =>
+    ["beliefs", "relationships"].some((member) => {
+      const listed = (recorded.cognition as Rec | undefined)?.[member];
+      return listed !== undefined && !Array.isArray(listed) && Number((listed as Rec).count) > 0;
+    }),
+  );
   if (!summarisedBeliefs) return reference;
   const { recording: _summarised, ...full } = document;
   return run(full);
@@ -358,6 +430,13 @@ export function reportNativeParity(runs: readonly NativeRunParity[]): string[] {
         `native-owner learned parity ${id}: ${same ? "match" : `MISMATCH\nactual:\n${run.learned.actual}\nexpected:\n${run.learned.expected}`}\n`,
       );
       if (!same) mismatches.push(`${id} learned beliefs or decisions differ from the golden`);
+    }
+    if (run.relationships !== undefined) {
+      const same = run.relationships.actual === run.relationships.expected;
+      process.stdout.write(
+        `native-owner relationship parity ${id}: ${same ? "match" : `MISMATCH\nactual:\n${run.relationships.actual}\nexpected:\n${run.relationships.expected}`}\n`,
+      );
+      if (!same) mismatches.push(`${id} relationship revisions differ from the golden`);
     }
   }
   return mismatches;

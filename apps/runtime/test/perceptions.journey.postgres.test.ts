@@ -8,6 +8,8 @@ import {
   JournalRangeReader,
   perceptionPolicyOf,
   rebuildActorCognition,
+  recordWorldPerceptions,
+  relationshipPolicyOf,
   type WorldPartitionScope,
 } from "@clockgrove/application";
 import {
@@ -705,14 +707,203 @@ fixtureIt(
   240_000,
 );
 
+/** A pack policy resource of the fixture world, as installed. */
+async function fixturePolicy(name: string, id: string) {
+  return {
+    id,
+    version: 1,
+    value: JSON.parse(
+      await readFile(
+        new URL(
+          `../../../worlds/fixture/reference/resources/policies/${name}.json`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    ) as unknown,
+  };
+}
+
+/** Each current-relationship row against its edge's latest journal revision, and the counts. */
+const relationshipRows = (owner: NativeWorldOwner) =>
+  owner.sql(
+    `SELECT coalesce(string_agg(r.relationship_id || '@' || r.revision || '/' || r.principal_id || '/'
+              || (r.payload = e.payload AND r.magnitude = (e.payload->>'magnitude')::int
+                  AND r.revision = (SELECT max((l.payload->>'revision')::int) FROM clockgrove.cognitive_events l
+                                     WHERE l.event_type = 'RelationshipRevised'
+                                       AND l.payload->>'relationshipId' = r.relationship_id)),
+              ' ' ORDER BY r.actor_id, r.relationship_id), '')
+       || '|' || (SELECT count(*) FROM clockgrove.actor_relationships)
+       || '/' || (SELECT count(DISTINCT payload->>'relationshipId') FROM clockgrove.cognitive_events
+                   WHERE event_type = 'RelationshipRevised')
+       FROM clockgrove.actor_relationships r JOIN clockgrove.cognitive_events e ON e.event_id = r.revision_event_id`,
+  );
+
+// Issue 542: the keeper's relationships toward the dependent it sees arrive are revised in the pass
+// that records the perception, once, with their current-relationship rows.
 fixtureIt(
-  "rebuilds the keeper's perceptions, episodes and beliefs from the journal as they were recorded live",
+  "revises the keeper's relationship toward an arriving neighbour once, however its perception is redelivered",
+  async () => {
+    await withFixtureOwner(async (owner) => {
+      // The dependent walks to the trash front, in the keeper's sight, as in familiar-neighbour.
+      const visit = {
+        ...advanceCommand(owner.world, "visit", 0n, await revision(owner)),
+        type: "movement.start",
+        payload: {
+          schemaVersion: 1,
+          objectId: "fixture.dependent",
+          destination: { kind: "anchor", anchorId: "trash-front", graphVersion: 1 },
+          unitsPerSecond: 1000n,
+        },
+      };
+      expect((await owner.submit(visit)).status).toBe(200);
+      await settle(owner);
+      const revised = JSON.parse(
+        await owner.sql(
+          `SELECT coalesce(json_agg(json_build_object('eventId', event_id, 'version', schema_version,
+              'principal', principal_id, 'command', command_id, 'payload', payload) ORDER BY actor_sequence), '[]')
+             FROM clockgrove.cognitive_events
+            WHERE actor_id = '${KEEPER}' AND event_type = 'RelationshipRevised' AND command_id = '${visit.commandId}'
+              AND payload->'evidence'->>'kind' = 'presence'`,
+        ),
+      ) as {
+        eventId: string;
+        version: number;
+        principal: string;
+        command: string;
+        payload: Record<string, unknown> & { evidence: { perceptionId: string } };
+      }[];
+      // Presence moves trust (+100) and familiarity (+500) under the fixture's policy.
+      expect(revised.map(({ payload }) => payload.type).sort()).toEqual(["familiarity", "trust"]);
+      for (const row of revised) {
+        expect(row).toEqual({
+          eventId: expect.stringMatching(/^relationship-revision:[0-9a-f]{64}$/u),
+          version: 1,
+          principal: `system:world:${owner.scope.worldId}`,
+          command: visit.commandId,
+          payload: expect.objectContaining({
+            relationshipId: expect.stringMatching(/^relationship:[0-9a-f]{64}$/u),
+            fromActorId: KEEPER,
+            toActorId: "fixture.dependent",
+            cause: "evidence",
+            evidence: expect.objectContaining({ kind: "presence" }),
+          }),
+        });
+        // Its evidence is the keeper's own full perception of the arrival, recorded in the same pass.
+        expect(
+          await owner.sql(
+            `SELECT actor_id || '/' || (payload->>'detailLevel') || '/' || (payload->>'sourceEventType') || '/' || command_id
+               FROM clockgrove.cognitive_events WHERE event_id = '${row.payload.evidence.perceptionId}'`,
+          ),
+        ).toBe(`${KEEPER}/full/movement.completed/${visit.commandId}`);
+      }
+      const rows = await relationshipRows(owner);
+      expect(rows).toMatch(
+        new RegExp(`^(\\S+@\\d+/system:world:${owner.scope.worldId}/true ?)+\\|(\\d+)/\\2$`, "u"),
+      );
+
+      // A read gets the keeper's relationships from its current rows, without folding its stream.
+      const { scope, authorization } = await worldWriter(owner);
+      const client = connect(owner.fixture.environment);
+      try {
+        const store = new PostgreSqlPerceptionStore(client);
+        const held = await store.actorRelationships(
+          {
+            ...authorization,
+            privacyCeiling: decodePrivacyCeiling({
+              version: 1,
+              allowedCategories: ["private_cognition"],
+            }),
+          },
+          scope,
+          KEEPER,
+        );
+        expect(held).toEqual(
+          JSON.parse(
+            await owner.sql(
+              `SELECT json_agg(payload ORDER BY relationship_id) FROM clockgrove.actor_relationships
+                WHERE actor_id = '${KEEPER}'`,
+            ),
+          ),
+        );
+        expect(held.map((payload) => payload.relationshipId)).toEqual(
+          expect.arrayContaining(revised.map(({ payload }) => payload.relationshipId)),
+        );
+        // Without private_cognition the same read sees none.
+        expect(await store.actorRelationships(authorization, scope, KEEPER)).toEqual([]);
+
+        // The visit's batch delivered late (the cursor moved on) and again at the cursor in reverse
+        // order: no second revision, the same IDs and sequences, the same current rows.
+        const stable = await fingerprint(owner);
+        const batch = await storedDrafts(owner, `command_id = '${visit.commandId}'`);
+        expect(batch.some(({ draft }) => draft.type === "RelationshipRevised")).toBe(true);
+        const cursor = BigInt(
+          await owner.sql("SELECT covered_sequence FROM clockgrove.perception_cursors"),
+        );
+        expect(await store.record(authorization, scope, 0n, 1n, batch)).toBe("moved");
+        expect(await store.record(authorization, scope, cursor, cursor, batch.reverse())).toBe(
+          "recorded",
+        );
+        expect(await fingerprint(owner)).toBe(stable);
+        expect(await relationshipRows(owner)).toBe(rows);
+
+        // The visit's perceptions offered to the pass again at the cursor, last first: the pass reads
+        // the edges' stored history, finds the revisions that already cite them, and records nothing.
+        const policy = perceptionPolicyOf([
+          await fixturePolicy("perception", "fixture.perception"),
+        ]);
+        if (policy === undefined) throw new Error("perception policy missing");
+        const relationships = relationshipPolicyOf([
+          await fixturePolicy("relationship", "fixture.relationship"),
+        ]);
+        const perceived = batch
+          .filter(({ draft }) => draft.type === "PerceptionRecorded")
+          .map((row) => ({ ...row, seekingFood: null }));
+        const ports = {
+          store,
+          snapshots: new PostgreSqlSnapshotStore(client),
+          artifacts: new PostgreSqlArtifactStore(client),
+          birth: new PostgreSqlWorldProvisioningStore(client),
+          decodeResource,
+          events: new JournalRangeReader(
+            new PostgreSqlJournalRangeSource(client, authorization),
+            JOURNAL_EVENT_REGISTRY,
+          ),
+        };
+        const end = {
+          simulationTime: Math.max(...revised.map(({ payload }) => Number(payload.simulationTime))),
+          commandId: visit.commandId,
+        };
+        const again = await recordWorldPerceptions(
+          authorization,
+          scope,
+          policy,
+          { from: cursor, to: cursor, perceptions: perceived, end },
+          ports,
+          { relationships },
+        );
+        expect(again.recorded).toBe(perceived.length);
+        expect(await fingerprint(owner)).toBe(stable);
+        expect(await relationshipRows(owner)).toBe(rows);
+      } finally {
+        await client.close();
+      }
+    });
+  },
+  240_000,
+);
+
+fixtureIt(
+  "rebuilds the keeper's perceptions, episodes, beliefs and relationships from the journal as they were recorded live",
   async () => {
     await withFixtureOwner(async (owner) => {
       const { scope, authorization } = await worldWriter(owner);
       const live = (await storedDrafts(owner, `actor_id = '${KEEPER}'`)).map(({ draft }) => draft);
       expect(live.filter((draft) => draft.type === "EpisodeRecorded").length).toBeGreaterThan(0);
       expect(live.filter((draft) => draft.type === "BeliefRevised").length).toBeGreaterThan(0);
+      expect(live.filter((draft) => draft.type === "RelationshipRevised").length).toBeGreaterThan(
+        0,
+      );
       const [first] = live;
       if (first === undefined) throw new Error("keeper perceived nothing");
       const declared = (first.payload.provenance as { policyVersion: string }).policyVersion;
@@ -767,6 +958,7 @@ fixtureIt(
             ),
           },
           beliefs,
+          relationshipPolicyOf([await fixturePolicy("relationship", "fixture.relationship")]),
         );
         const shape = (draft: CognitiveEventDraft) => [
           draft.eventId,
@@ -776,10 +968,41 @@ fixtureIt(
           draft.payloadHash,
           draft.payload,
         ];
-        expect(rebuilt.drafts.map(shape)).toEqual(live.map(shape));
+        // The live pass places each command's relationship revisions after its other drafts and the
+        // rebuild each page's, so the other drafts compare in stream order and relationship revisions
+        // in each edge's order.
+        const relationship = (draft: CognitiveEventDraft) => draft.type === "RelationshipRevised";
+        const byEdge = (drafts: readonly CognitiveEventDraft[]) =>
+          drafts
+            .filter(relationship)
+            .map((draft) => draft.payload as { relationshipId: string; revision: number })
+            .sort((left, right) =>
+              left.relationshipId === right.relationshipId
+                ? left.revision - right.revision
+                : left.relationshipId < right.relationshipId
+                  ? -1
+                  : 1,
+            );
+        const other = (drafts: readonly CognitiveEventDraft[]) =>
+          drafts.filter((draft) => !relationship(draft)).map(shape);
+        expect(other(rebuilt.drafts)).toEqual(other(live));
+        expect(byEdge(rebuilt.drafts)).toEqual(byEdge(live));
+        expect(rebuilt.drafts.map(shape)).toEqual(expect.arrayContaining(live.map(shape)));
+        expect(rebuilt.drafts.length).toBe(live.length);
         expect(rebuilt.cognitionHash).toBe(
-          `sha256:${sha256Hex(canonicalBytes(live.map((draft) => [draft.eventId, draft.payloadHash])))}`,
+          `sha256:${sha256Hex(canonicalBytes(rebuilt.drafts.map((draft) => [draft.eventId, draft.payloadHash])))}`,
         );
+        // Each current-relationship row equals the fold: the latest rebuilt revision of its edge.
+        const folded = new Map<string, unknown>();
+        for (const payload of byEdge(rebuilt.drafts)) folded.set(payload.relationshipId, payload);
+        expect(
+          JSON.parse(
+            await owner.sql(
+              `SELECT json_agg(payload ORDER BY relationship_id) FROM clockgrove.actor_relationships
+                WHERE actor_id = '${KEEPER}'`,
+            ),
+          ),
+        ).toEqual([...folded.keys()].sort().map((id) => folded.get(id)));
       } finally {
         await client.close();
       }

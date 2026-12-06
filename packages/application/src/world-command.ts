@@ -22,6 +22,7 @@ import type { LearnedCognition, WorldBehaviorPack, WorldState } from "@clockgrov
 import { createWorldState, MAX_SCRIPTED_ENTRIES } from "@clockgrove/domain";
 import type {
   BeliefPolicy,
+  RelationshipPolicy,
   WorldKernelInput,
   WorldKernelOutcome,
   WorldSemanticEvent,
@@ -253,6 +254,18 @@ export interface WorldPerceptionSource {
     readonly worldId: WorldId;
     readonly timelineId: TimelineId;
   }): Promise<BeliefPolicy | undefined>;
+  /**
+   * The relationship policy the world's declared actors relate under, asked only when the world
+   * declares perception, and resolved as the scenario engine resolves it (`relationshipPolicyOf`):
+   * the world's `clockgrove.relationship-policy`, else the default (on); a policy that opts out turns
+   * relationships off (`worldRelationshipPolicy`, apps/runtime). Absent: the pass revises no
+   * relationship.
+   */
+  relationshipPolicyFor?(scope: {
+    readonly tenantId: TenantId;
+    readonly worldId: WorldId;
+    readonly timelineId: TimelineId;
+  }): Promise<RelationshipPolicy | undefined>;
 }
 
 export interface WorldCommandPorts {
@@ -420,6 +433,10 @@ async function runWorldCommand(
       : undefined;
   const beliefs =
     perception !== undefined ? await ports.perception?.beliefPolicyFor?.(worldScope) : undefined;
+  const relationships =
+    perception !== undefined
+      ? await ports.perception?.relationshipPolicyFor?.(worldScope)
+      : undefined;
   // A decision reads its actor's learned cognition only in a world whose declared actors learn: one
   // that declares perception and does not opt out of learning. The playground declares no perception.
   const learners =
@@ -461,9 +478,11 @@ async function runWorldCommand(
         request.runAt,
         perception === undefined
           ? undefined
-          : beliefs === undefined
-            ? { policy: perception }
-            : { policy: perception, beliefs },
+          : {
+              policy: perception,
+              ...(beliefs === undefined ? {} : { beliefs }),
+              ...(relationships === undefined ? {} : { relationships }),
+            },
         folded.cognition,
       );
       return folded.failure === undefined
@@ -586,7 +605,11 @@ function runKernel(
   kernel: WorldKernel,
   locked: LockedPartitionState,
   runAt?: bigint,
-  perception?: { readonly policy: WorldPerceptionPolicy; readonly beliefs?: BeliefPolicy },
+  perception?: {
+    readonly policy: WorldPerceptionPolicy;
+    readonly beliefs?: BeliefPolicy;
+    readonly relationships?: RelationshipPolicy;
+  },
   learned?: LearnedCognition,
 ): WorldCommandAppend {
   if (locked.packContentHash !== behavior.contentHash) {
@@ -753,8 +776,7 @@ function runKernel(
       ? {}
       : {
           perceptions: commandPerceptions(
-            perception.policy,
-            perception.beliefs,
+            perception,
             locked.document.state,
             result.state,
             events,
@@ -766,13 +788,18 @@ function runKernel(
 
 /**
  * The perceptions of a command's events, folded from the state the kernel stepped from, each episode
- * with the holder it is evidence about, for the post-commit pass to revise beliefs from. A failure, or
- * a fold that does not reach the kernel's own revision, leaves them absent: a failing cognition path
- * never refuses a physical command.
+ * with the holder it is evidence about, for the post-commit pass to revise beliefs from, and, under a
+ * relationship policy, each perception with the food holder its observer seeks and where the command
+ * left the world, for the pass to revise relationships from. A failure, or a fold that does not reach
+ * the kernel's own revision, leaves the drafts absent: a failing cognition path never refuses a
+ * physical command.
  */
 function commandPerceptions(
-  policy: WorldPerceptionPolicy,
-  beliefs: BeliefPolicy | undefined,
+  declared: {
+    readonly policy: WorldPerceptionPolicy;
+    readonly beliefs?: BeliefPolicy;
+    readonly relationships?: RelationshipPolicy;
+  },
   before: WorldState,
   after: WorldState,
   events: readonly JournalEventDraft[],
@@ -788,13 +815,17 @@ function commandPerceptions(
           (draft.payload as { kernelEvent: never }).kernelEvent,
         ) as never,
       })),
-      policy,
+      declared.policy,
+      { seekingFood: declared.relationships?.relationships === true },
     );
-    const declared = beliefs === undefined ? { policy } : { policy, beliefs };
     if (folded.state.revision !== after.revision) return declared;
-    return { ...declared, perceptions: folded.perceptions };
+    return {
+      ...declared,
+      perceptions: folded.perceptions,
+      end: { simulationTime: Number(after.simulationTime), commandId },
+    };
   } catch {
-    return beliefs === undefined ? { policy } : { policy, beliefs };
+    return declared;
   }
 }
 

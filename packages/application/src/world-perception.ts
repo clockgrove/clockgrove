@@ -1,5 +1,9 @@
 import type { CognitiveEventDraft } from "@clockgrove/contracts";
-import { decodeEpisodeRecorded } from "@clockgrove/contracts";
+import {
+  decodeEpisodeRecorded,
+  decodePerceptionRecorded,
+  RELATIONSHIP_TYPES,
+} from "@clockgrove/contracts";
 import type { WorldEvent } from "@clockgrove/domain";
 import {
   type BeliefHistoryRevision,
@@ -7,13 +11,16 @@ import {
   beliefIdOf,
   cognitionHash,
   episodeEvidence,
-  foldWorldCognition,
-  foldWorldPerceptions,
   type PerceivedCognition,
   type PerceptionSourceEvent,
   perceiveWorldCognition,
   type RecordedPerception,
+  type RelationshipHistoryRevision,
+  type RelationshipPolicy,
+  relationshipEvidence,
+  relationshipIdOf,
   reviseWorldBeliefs,
+  reviseWorldRelationships,
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 
@@ -37,6 +44,8 @@ export {
   perceiveWorldCognition,
   perceptionPolicyOf,
   type RecordedPerception,
+  type RelationshipPolicy,
+  relationshipPolicyOf,
   type WorldPerceptionPolicy,
   worldPerceptions,
 } from "@clockgrove/kernel";
@@ -44,16 +53,32 @@ export {
 /** The recovery page: one replay page of events per pass (`REPLAY_PAGE` of partition replay). */
 const RECOVERY_PAGE = 2_000n;
 const KERNEL_EVENT_TYPES: ReadonlySet<string> = new Set(WORLD_KERNEL_EVENT_TYPES);
+/** The most relationships one read takes of an actor (decided on issue 542). */
+export const ACTOR_RELATIONSHIP_READ_LIMIT = 256;
+
+/**
+ * Where a batch of events ends: the simulation time the world stood at after its last event, and
+ * the command that brought it there. Every known relationship decays up to that time, under that
+ * command, as the scenario engine decays every edge at the end of each kernel call.
+ */
+export interface PerceptionBatchEnd {
+  readonly simulationTime: number;
+  readonly commandId: string;
+}
 
 /**
  * What a committed command computed for its world: the declaration, the belief policy its actors
- * learn under (absent: no revisions), and, unless the fold threw, the drafts, each episode with the
- * holder it is evidence about.
+ * learn under (absent: no revisions), the relationship policy its actors relate under (absent: no
+ * relationship revisions), and, unless the fold threw, the drafts, each episode with the holder it is
+ * evidence about and, under a relationship policy, each perception with the food holder its observer
+ * seeks, with where the command left the world (`end`).
  */
 export interface WorldCommandPerceptions {
   readonly policy: WorldPerceptionPolicy;
   readonly beliefs?: BeliefPolicy;
+  readonly relationships?: RelationshipPolicy;
   readonly perceptions?: readonly PerceivedCognition[];
+  readonly end?: PerceptionBatchEnd;
 }
 
 /** Where recorded perceptions and the per-partition cursor are kept. */
@@ -80,15 +105,71 @@ export interface PerceptionStorePort {
     scope: WorldPartitionScope,
     beliefs: readonly { readonly actorId: string; readonly beliefId: string }[],
   ): Promise<readonly BeliefHistoryRevision[]>;
+  /**
+   * The stored history the relationship fold needs on the scope's timeline: for each edge the actors
+   * hold (their current-relationship rows, at most `ACTOR_RELATIONSHIP_READ_LIMIT` per actor, by
+   * relationship ID) and each named edge, its revisions from the last one before `from` (or from
+   * revision 1), ascending. Read before the cursor is locked, as `beliefHistory` is.
+   */
+  relationshipHistory(
+    authorization: RuntimeAuthorizationContext,
+    scope: WorldPartitionScope,
+    request: {
+      readonly actorIds: readonly string[];
+      readonly touched: readonly { readonly actorId: string; readonly relationshipId: string }[];
+      readonly from: number;
+    },
+  ): Promise<readonly RelationshipHistoryRevision[]>;
+}
+
+/** The world's cognition policies a pass revises under; each absent one revises nothing. */
+export interface WorldCognitionPolicies {
+  readonly beliefs?: BeliefPolicy;
+  readonly relationships?: RelationshipPolicy;
 }
 
 /**
  * The drafts a batch records: its perceptions and episodes, and, under a belief policy, the revisions
- * its episodes cause against the stored history of the beliefs they bear on (`reviseWorldBeliefs`).
- * The history is read before the cursor is locked; a pass that wrote revisions in between also
- * moved the cursor, so this batch's record answers "moved" and writes nothing.
+ * its episodes cause against the stored history of the beliefs they bear on (`reviseWorldBeliefs`),
+ * then, under a relationship policy with relationships on and a known `end`, the relationship
+ * revisions its perceptions cause and every known edge's decay up to `end`
+ * (`reviseWorldRelationships`). Histories are read before the cursor is locked; a pass that wrote
+ * revisions in between also moved the cursor, so this batch's record answers "moved" and writes
+ * nothing.
  */
 async function withRevisions(
+  authorization: RuntimeAuthorizationContext,
+  scope: WorldPartitionScope,
+  policy: WorldPerceptionPolicy,
+  perceived: readonly PerceivedCognition[],
+  cognition: WorldCognitionPolicies,
+  end: PerceptionBatchEnd | undefined,
+  store: PerceptionStorePort,
+): Promise<RecordedPerception[]> {
+  const drafts = await withBeliefRevisions(
+    authorization,
+    scope,
+    perceived,
+    cognition.beliefs,
+    store,
+  );
+  const relationships = cognition.relationships;
+  if (relationships?.relationships !== true || end === undefined) return drafts;
+  return [
+    ...drafts,
+    ...(await relationshipRevisions(
+      authorization,
+      scope,
+      policy,
+      perceived,
+      relationships,
+      end,
+      store,
+    )),
+  ];
+}
+
+async function withBeliefRevisions(
   authorization: RuntimeAuthorizationContext,
   scope: WorldPartitionScope,
   perceived: readonly PerceivedCognition[],
@@ -120,11 +201,60 @@ async function withRevisions(
 }
 
 /**
+ * The relationship revisions of a batch against the stored history of every edge the declared
+ * actors hold and every edge its evidence bears on, from the last revision before the batch's
+ * earliest evidence (so a redelivered or reordered perception finds the revision that already cites
+ * it, and makes nothing).
+ */
+async function relationshipRevisions(
+  authorization: RuntimeAuthorizationContext,
+  scope: WorldPartitionScope,
+  policy: WorldPerceptionPolicy,
+  perceived: readonly PerceivedCognition[],
+  relationships: RelationshipPolicy,
+  end: PerceptionBatchEnd,
+  store: PerceptionStorePort,
+): Promise<RecordedPerception[]> {
+  const touched = new Map<string, { actorId: string; relationshipId: string }>();
+  let from = end.simulationTime;
+  for (const { draft, seekingFood } of perceived) {
+    if (draft.type !== "PerceptionRecorded" || seekingFood === undefined) continue;
+    const evidence = relationshipEvidence(decodePerceptionRecorded(draft.payload), seekingFood);
+    if (evidence === undefined) continue;
+    if (evidence.simulationTime < from) from = evidence.simulationTime;
+    for (const type of RELATIONSHIP_TYPES) {
+      if (relationships.evidence[evidence.kind][type] === 0) continue;
+      const relationshipId = relationshipIdOf(
+        scope.worldId,
+        evidence.fromActorId,
+        evidence.toActorId,
+        type,
+      );
+      touched.set(relationshipId, { actorId: evidence.fromActorId, relationshipId });
+    }
+  }
+  const history = await store.relationshipHistory(authorization, scope, {
+    actorIds: policy.actors,
+    touched: [...touched.values()],
+    from,
+  });
+  return reviseWorldRelationships(perceived, {
+    policy: relationships,
+    scope: { worldId: scope.worldId, timelineId: scope.timelineId },
+    history,
+    decayUntil: end.simulationTime,
+    decayCommandId: end.commandId,
+  });
+}
+
+/**
  * Rebuilds one actor's perceptions and episodes from the partition's journal alone: replays from the
- * partition's birth and folds every kernel event through `through` (a partition sequence, such as the
- * perception cursor) with `foldWorldPerceptions`, one replay page at a time, or, under a belief
- * policy, with `foldWorldCognition`, so the actor's belief revisions are rebuilt too. Answers the
- * actor's drafts in the order the passes record them, each once, and their `cognitionHash`.
+ * partition's birth and perceives every kernel event through `through` (a partition sequence, such as
+ * the perception cursor), one replay page at a time. Under a belief policy the actor's belief
+ * revisions are rebuilt too (`reviseWorldBeliefs`), and under a relationship policy with
+ * relationships on its relationship revisions (`reviseWorldRelationships`), every known edge decaying
+ * up to the end of each page; a page's relationship revisions follow its other drafts. Answers the
+ * actor's drafts, each once, and their `cognitionHash`.
  */
 export async function rebuildActorCognition(
   authorization: RuntimeAuthorizationContext,
@@ -134,6 +264,7 @@ export async function rebuildActorCognition(
   through: bigint,
   ports: PartitionReplayPorts & PartitionSnapshotPorts,
   beliefs?: BeliefPolicy,
+  relationships?: RelationshipPolicy,
 ): Promise<{ readonly drafts: readonly CognitiveEventDraft[]; readonly cognitionHash: string }> {
   const committed = await ports.snapshots.readCommitted(authorization, scope);
   if (committed === undefined) throw new Error("partition has no committed state");
@@ -149,29 +280,49 @@ export async function rebuildActorCognition(
     committed.packContentHash,
     ports,
   );
+  const foldScope = { worldId: scope.worldId, timelineId: scope.timelineId };
+  const relating = relationships?.relationships === true ? relationships : undefined;
   const drafts: CognitiveEventDraft[] = [];
   const seen = new Set<string>();
   const history: BeliefHistoryRevision[] = [];
+  const relationshipHistory: RelationshipHistoryRevision[] = [];
   for (let from = 1n; from <= through; from += RECOVERY_PAGE) {
     const to = from + RECOVERY_PAGE - 1n < through ? from + RECOVERY_PAGE - 1n : through;
     const page = await ports.events.readPartition(partition, { from, to });
     const sources = kernelSources(page);
-    let folded: {
-      readonly perceptions: readonly RecordedPerception[];
-      readonly state: typeof state;
-    };
-    if (beliefs === undefined) folded = foldWorldPerceptions(state, sources, policy);
+    const perceived = perceiveWorldCognition(state, sources, policy, {
+      seekingFood: relating !== undefined,
+    });
+    state = perceived.state;
+    let folded: RecordedPerception[];
+    if (beliefs === undefined)
+      folded = perceived.perceptions.map(({ commandId, draft }) => ({ commandId, draft }));
     else {
-      const cognition = foldWorldCognition(state, sources, policy, {
+      const revised = reviseWorldBeliefs(perceived.perceptions, {
         policy: beliefs,
-        scope: { worldId: scope.worldId, timelineId: scope.timelineId },
+        scope: foldScope,
         history,
       });
-      history.push(...cognition.revisions);
-      folded = cognition;
+      history.push(...revised.revisions);
+      folded = revised.perceptions;
     }
-    state = folded.state;
-    for (const { draft } of folded.perceptions) {
+    const last = sources.at(-1);
+    if (relating !== undefined && last !== undefined) {
+      const revised = reviseWorldRelationships(perceived.perceptions, {
+        policy: relating,
+        scope: foldScope,
+        history: relationshipHistory,
+        decayUntil: Number(state.simulationTime),
+        decayCommandId: last.commandId,
+      });
+      for (const { draft } of revised)
+        relationshipHistory.push({
+          timelineId: scope.timelineId,
+          payload: draft.payload as unknown as RelationshipHistoryRevision["payload"],
+        });
+      folded.push(...revised);
+    }
+    for (const { draft } of folded) {
       if (draft.actorId !== actorId || seen.has(draft.eventId)) continue;
       seen.add(draft.eventId);
       drafts.push(draft);
@@ -214,8 +365,10 @@ export type RecordWorldPerceptionsPorts = {
  * live batch, before the head), so the caller schedules one more pass; `progressed` is false when the
  * pass moved nothing, so a caller that would only spin stops. `recorded` counts the perceptions this
  * pass wrote: a pass that moved the cursor over events nobody perceived records none. Under a belief
- * policy (`beliefs`) the batch's belief revisions are recorded with its perceptions and episodes, in
- * the same write and under the same cursor: there is no second cursor.
+ * policy (`cognition.beliefs`) the batch's belief revisions, and under a relationship policy with
+ * relationships on (`cognition.relationships`) its relationship revisions and every known edge's
+ * decay up to the batch's end, are recorded with its perceptions and episodes, in the same write and
+ * under the same cursor: there is no second cursor.
  */
 export async function recordWorldPerceptions(
   authorization: RuntimeAuthorizationContext,
@@ -226,10 +379,11 @@ export async function recordWorldPerceptions(
         readonly from: bigint;
         readonly to: bigint;
         readonly perceptions?: readonly PerceivedCognition[];
+        readonly end?: PerceptionBatchEnd;
       }
     | undefined,
   ports: RecordWorldPerceptionsPorts,
-  beliefs?: BeliefPolicy,
+  cognition: WorldCognitionPolicies = {},
 ): Promise<{
   readonly recordedThrough: bigint;
   readonly recovered: number;
@@ -256,7 +410,15 @@ export async function recordWorldPerceptions(
   };
   if (live !== undefined) {
     if (live.perceptions !== undefined && cursor === live.from) {
-      const drafts = await withRevisions(authorization, scope, live.perceptions, beliefs, store);
+      const drafts = await withRevisions(
+        authorization,
+        scope,
+        policy,
+        live.perceptions,
+        cognition,
+        live.end,
+        store,
+      );
       if ((await store.record(authorization, scope, live.from, live.to, drafts)) === "moved")
         return settled(false);
       return {
@@ -303,11 +465,20 @@ export async function recordWorldPerceptions(
     ports,
   );
   const page = await ports.events.readPartition(partition, { from: cursor + 1n, to: target });
+  const sources = kernelSources(page);
+  const perceived = perceiveWorldCognition(start.state, sources, policy, {
+    seekingFood: cognition.relationships?.relationships === true,
+  });
+  const last = sources.at(-1);
   const perceptions = await withRevisions(
     authorization,
     scope,
-    perceiveWorldCognition(start.state, kernelSources(page), policy).perceptions,
-    beliefs,
+    policy,
+    perceived.perceptions,
+    cognition,
+    last === undefined
+      ? undefined
+      : { simulationTime: Number(perceived.state.simulationTime), commandId: last.commandId },
     store,
   );
   if ((await store.record(authorization, scope, cursor, target, perceptions)) === "moved")
