@@ -111,6 +111,8 @@ import {
   type PrincipalId,
   type PurchaseRequest,
   type RecordedWhy,
+  type RuleFiringReadRequest,
+  type RuleFiringView,
   type RunInspectRequest,
   type RunSearch,
   type RunSearchRequest,
@@ -226,6 +228,11 @@ import {
   purchaseRequestCommandId,
 } from "./purchases.js";
 import { runtimeRouteName } from "./routing.js";
+import {
+  decodeRuleFiringInput,
+  RuleFiringNotFoundError,
+  RuleFiringReadDeadlineError,
+} from "./rule-inspector.js";
 import { RunNotFoundError } from "./runs.js";
 import {
   authenticationRefusalBody,
@@ -386,6 +393,7 @@ export interface RuntimeOwnerBindings {
    */
   readonly decisionCognition?: AuditedPort<DecisionCognitionRequest, DecisionCognitionView>;
   readonly actorHousehold?: AuditedPort<ActorHouseholdRequest, ActorHouseholdView>;
+  readonly ruleFirings?: AuditedPort<RuleFiringReadRequest, RuleFiringView>;
   /** The audited runtime-state inspector, under the same grant, limit and audit. */
   readonly runtimeState?: AuditedPort<RuntimeStateInput, RuntimeStateView>;
   /** The audited operator actions under `runtime:world-operate`. */
@@ -473,6 +481,7 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   event_not_found: "refused",
   schedule_not_found: "refused",
   run_not_found: "refused",
+  rule_firing_not_found: "refused",
   manifest_not_found: "refused",
   document_not_found: "refused",
   decision_not_found: "refused",
@@ -762,6 +771,10 @@ export class RuntimeWorker {
     if (request.method === "POST" && url.pathname === "/v1/runtime/journal")
       return this.answer("causal_chain_inspection_answered", (note) =>
         this.journalPage(request, note),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/rule-firings/read")
+      return this.answer("causal_chain_inspection_answered", (note) =>
+        this.runRead(request, note, decodeRuleFiringInput, this.bindings.ruleFirings),
       );
     if (request.method === "POST" && (GRAPH_ROUTES as readonly string[]).includes(url.pathname))
       return this.answer("causal_chain_inspection_answered", (note) =>
@@ -2019,8 +2032,8 @@ export class RuntimeWorker {
   }
 
   /**
-   * A run walk or metadata search: the causal chain's grant, codes and audit. A walk that reaches
-   * no run of the scope answers 404 `run_not_found`, the same for another tenant's or world's.
+   * Scoped reads under the causal chain's grant and audit. Missing run and firing IDs get
+   * the same reply as IDs from another scope.
    */
   private runRead<I extends { readonly scope: RuntimeScope }, O>(
     request: Request,
@@ -2040,12 +2053,16 @@ export class RuntimeWorker {
         note.outcome = "read";
         return jsonResponse(output);
       },
-      refuse: (error) =>
-        error instanceof RunNotFoundError
-          ? refusal(note, "run_not_found", 404)
-          : error instanceof InspectorRateLimitedError
-            ? refusal(note, "inspection_rate_limited", 429)
-            : undefined,
+      refuse: (error) => {
+        if (error instanceof RunNotFoundError) return refusal(note, "run_not_found", 404);
+        if (error instanceof RuleFiringNotFoundError)
+          return refusal(note, "rule_firing_not_found", 404);
+        if (error instanceof RuleFiringReadDeadlineError)
+          return failure(note, error, "inspector_unavailable", 503);
+        if (error instanceof InspectorRateLimitedError)
+          return refusal(note, "inspection_rate_limited", 429);
+        return undefined;
+      },
       unavailable: "inspector_unavailable",
       failed: ["inspection_failed", "causal_chain_inspection_failed"],
     });

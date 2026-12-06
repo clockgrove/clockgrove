@@ -57,7 +57,8 @@ export type InspectorAccess = {
         | "world-graph"
         /** A decision's cognition chain (0101): the entry is the JSON `[commandId, draftIndex]`. */
         | "decision-cognition"
-        | "actor-household";
+        | "actor-household"
+        | "rule-firing";
       readonly commandId?: undefined;
       readonly entryId: string;
     }

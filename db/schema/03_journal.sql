@@ -1078,7 +1078,11 @@ CREATE TABLE clockgrove.rule_firings (
     CONSTRAINT rule_firings_command_shape CHECK (((disposition = 'suppressed'::text) = (command_id IS NULL))),
     CONSTRAINT rule_firings_depth_check CHECK ((depth >= 0)),
     CONSTRAINT rule_firings_disposition_check CHECK ((disposition = ANY (ARRAY['pending'::text, 'committed'::text, 'refused'::text, 'suppressed'::text]))),
-    CONSTRAINT rule_firings_evidence_check CHECK ((jsonb_typeof(evidence) = 'object'::text)),
+    CONSTRAINT rule_firings_evidence_check CHECK ((
+      jsonb_typeof(evidence) = 'object'::text
+      AND jsonb_typeof(evidence -> 'evaluation') = 'string'::text
+      AND (evidence ->> 'evaluation') IS JSON OBJECT
+    ) IS TRUE),
     CONSTRAINT rule_firings_firing_id_check CHECK (((firing_id ~ '^rule-firing:.'::text) AND (octet_length(firing_id) <= 1024))),
     CONSTRAINT rule_firings_intent_check CHECK (((intent IS NULL) OR (jsonb_typeof(intent) = 'object'::text))),
     CONSTRAINT rule_firings_partition_id_check CHECK (((octet_length(partition_id) >= 1) AND (octet_length(partition_id) <= 1024))),
@@ -1196,7 +1200,7 @@ CREATE INDEX events_recorded_at_idx ON clockgrove.events USING btree (tenant_id,
 
 CREATE INDEX events_rule_control_idx ON clockgrove.events USING btree (tenant_id, world_id, timeline_id, (coalesce(payload->>'ruleId', '')), journal_position DESC) WHERE (event_type = 'RuleControlChanged'::text);
 
-CREATE INDEX rule_firings_trigger_command_idx ON clockgrove.rule_firings USING btree (tenant_id, trigger_command_id);
+CREATE INDEX rule_firings_trigger_command_idx ON clockgrove.rule_firings USING btree (tenant_id, trigger_command_id, firing_id);
 
 CREATE TRIGGER authority_decisions_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.authority_decisions FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 

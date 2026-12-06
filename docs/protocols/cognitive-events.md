@@ -89,15 +89,16 @@ the same episodes.
 
 | Term | Value |
 |---|---|
-| Event weight | `resource.consumed` 3; `resource.transferred`, `resource.offered`, `object.created`, `object.retired` 2; `containment.put`, `containment.removed`, `containment.transferred` 1; other types 0 |
+| Event weight | `resource.consumed` 3; `resource.transferred`, `resource.offered`, `object.created`, `object.retired` 2; `containment.put`, `containment.removed`, `containment.transferred` 1; `social.told` 4; other types 0 |
 | Empty arrival | `movement.completed` perceived with a target weighs 2 instead: the perception pass names as its target the empty, active food holder the arriving actor's `seek-food` names, at the actor's coordinates in its space and frame |
 | Participant bonus | +2 when the actor is the event's actor or direct target (reason `participant`, else `witness`) |
 | Reduced detail | −1 at `reduced` |
 | Detail `none` | Score 0, reason `unperceived` |
 | Threshold | 4 |
 
-The score never goes below 0. At or above the threshold, the perception forms one `direct` episode
-(acquisition `direct-perception`, model version `none`). It asserts only what was perceived: time,
+The score never goes below 0. At or above the threshold, a perception forms a `direct` episode with
+`direct-perception` acquisition, or a `hearsay` episode with `testimony` acquisition for
+[Tell](../../packages/kernel/docs/tell.md). Model version is `none`. It asserts only what was perceived: time,
 place and, at `full`, the event's actor and target. Changing any number is a new policy version;
 version 2 added the empty-arrival weight. So an actor arriving at the empty holder it sought scores
 4 and forms a `direct` episode with the holder, which contradicts its belief that the holder
