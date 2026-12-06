@@ -21,6 +21,7 @@ import {
   decodeLifecycleWorkflowEnvelope,
   freeTextRefusal,
   type IdentityLinkPort,
+  ingestionSystemAuthorization,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   type LifecycleWorkflowEnvelope,
@@ -152,6 +153,7 @@ import type { OwnerActivation } from "./owner-activation.js";
 import type { SpaceDO as PortableSpaceDO } from "./owners.js";
 import { recordCommittedPerceptions } from "./perceptions.js";
 import {
+  ingestionIndexConsumer,
   QueueMessageRefusedError,
   type RuntimeQueueConsumers,
   refusingRuntimeQueueConsumers,
@@ -232,6 +234,9 @@ export interface DurableObjectNamespace<T> {
 }
 export interface QueueBinding {
   send(body: unknown): Promise<void>;
+}
+interface BatchQueueBinding extends QueueBinding {
+  sendBatch(messages: readonly { readonly body: unknown }[]): Promise<void>;
 }
 export interface WorkflowBinding {
   create(input: { readonly id: string; readonly params: WorkflowShellInput }): Promise<unknown>;
@@ -819,13 +824,22 @@ function ingestionOptions(
 
 /** One connection's ingestion store and artifact store, for one Workflow step. */
 export function withIngestionPorts<T>(
-  env: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS" | "HYPERDRIVE">,
+  env: Pick<
+    RuntimeEnvironment,
+    "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS" | "HYPERDRIVE" | "COGNITIVE_INDEXING_QUEUE"
+  >,
   operation: (ports: IngestionPorts) => Promise<T>,
 ): Promise<T> {
   const session = artifactSession(env, true);
   if (session === undefined) throw new Error("ingestion requires ARTIFACT_KEYRING");
   return session((client, artifacts) =>
-    operation({ store: new PostgreSqlIngestionStore(client), artifacts, pdf: unpdfExtractor }),
+    operation({
+      store: new PostgreSqlIngestionStore(client),
+      artifacts,
+      pdf: unpdfExtractor,
+      enqueueIndex: (messages) =>
+        env.COGNITIVE_INDEXING_QUEUE.sendBatch(messages.map((body) => ({ body }))),
+    }),
   );
 }
 
@@ -1185,7 +1199,7 @@ export interface RuntimeEnvironment {
     >
   >;
   readonly WORLD_REACTIONS_QUEUE: QueueBinding;
-  readonly COGNITIVE_INDEXING_QUEUE: QueueBinding;
+  readonly COGNITIVE_INDEXING_QUEUE: BatchQueueBinding;
   readonly EXTERNAL_EFFECTS_QUEUE: QueueBinding;
   /** Producers onto each channel's dead-letter queue: where the consumer sends a refused message at once. */
   readonly WORLD_REACTIONS_DLQ?: QueueBinding;
@@ -2764,6 +2778,15 @@ export function activationHintNotifier(
 export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueConsumers {
   return {
     ...refusingRuntimeQueueConsumers(),
+    cognitiveIndexing: ingestionIndexConsumer((envelope, chunk) =>
+      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+        new PostgreSqlIngestionStore(client).indexChunk(
+          ingestionSystemAuthorization(envelope),
+          envelope,
+          chunk,
+        ),
+      ),
+    ),
     worldReactions: new TypedQueueConsumer("world-reactions", {
       async handle(message) {
         const disposition = await withHyperdrivePostgreSqlClient(

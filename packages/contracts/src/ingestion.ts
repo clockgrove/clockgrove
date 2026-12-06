@@ -34,6 +34,7 @@ export const INGESTION_STATES = [
   "artifact_stored",
   "extracted",
   "chunked",
+  "indexed",
   "coverage_verified",
   "available",
   "rejected",
@@ -47,6 +48,7 @@ export const INGESTION_STEPS = [
   "store",
   "extract",
   "chunk",
+  "index",
   "coverage",
   "publish",
 ] as const;
@@ -79,6 +81,9 @@ export const INGESTION_MAX_REQUEST_BYTES = Math.ceil(INGESTION_MAX_SOURCE_BYTES 
 export const INGESTION_MAX_LIVE_SOURCES_PER_WORLD = 1_000;
 export const INGESTION_MAX_TARGET_SPACES = 16;
 export const INGESTION_MAX_CLIENT_KEY_LENGTH = 128;
+
+/** Version of the ingestion source's lexical search projection. */
+export const INGESTION_INDEX_VERSION = 1;
 
 export type IngestionMediaType = (typeof INGESTION_MEDIA_TYPES)[number];
 export type IngestionAuthorityMode = (typeof INGESTION_AUTHORITY_MODES)[number];

@@ -3091,6 +3091,10 @@ export interface IngestionWorkflowStepConfig {
 const ingestionWorkflowStepConfig: IngestionWorkflowStepConfig = {
   retries: { limit: INGESTION_STEP_RETRIES, delay: "1 second", backoff: "exponential" },
 };
+// Allow the Queue consumer's default 5-second batching window before rechecking progress.
+const ingestionIndexStepConfig: IngestionWorkflowStepConfig = {
+  retries: { ...ingestionWorkflowStepConfig.retries, delay: "10 seconds" },
+};
 export interface BirthWorkflowStepConfig {
   readonly retries: {
     readonly limit: number;
@@ -3307,14 +3311,17 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
         return { version: 1, state: settled } as const;
       }
       try {
-        await step.do(`ingestion-${next}-v1-${index}`, this.stepConfig(), () =>
-          this.withPorts(async (ports) => {
-            // An attempt whose transition committed before it crashed leaves the next step to the
-            // next iteration, so this step's retries and failure stay this step's.
-            const record = await ports.store.read(authorization, envelope);
-            if (record === undefined || ingestionStepFor(record.state) !== next) return;
-            await workflow.step(envelope, ports);
-          }),
+        await step.do(
+          `ingestion-${next}-v1-${index}`,
+          next === "index" ? ingestionIndexStepConfig : this.stepConfig(),
+          () =>
+            this.withPorts(async (ports) => {
+              // An attempt whose transition committed before it crashed leaves the next step to the
+              // next iteration, so this step's retries and failure stay this step's.
+              const record = await ports.store.read(authorization, envelope);
+              if (record === undefined || ingestionStepFor(record.state) !== next) return;
+              await workflow.step(envelope, ports);
+            }),
         );
       } catch {
         // `failed` when the step's attempts are spent; a later state when the last attempt committed

@@ -12,7 +12,7 @@
 
     "client.ts": "6afd83b70cc0ac9cffdd16d69a5d5d385557300328b6b92bf13cd632470ccb03",
 
-    "cognition.ts": "ccb41c26c8c4aef9b63f2bc13eeeb7fd8bee3111513c8ffa82a64f2400d84d49",
+    "cognition.ts": "acf9bdbef620577c19df442ea601a86c7c7d8c345e223c31a1e0b9e59de53c9f",
 
     "cognitive-events.ts": "403e333bccfd4f71de91a6be8714166ed2ae82fd64b6df952bf203d866fb2f5e",
 
@@ -34,7 +34,7 @@
 
     "index.ts": "7fd7aa5e97eaf13786bd35ddc2131053c5a196eaa76dfd098b66250a33854c8f",
 
-    "ingestion.ts": "db1b9db1f4a08565f2b1327dece48ed068606e4b87bef1e9416d014a35b400d7",
+    "ingestion.ts": "22ec16cb72282fa279fd9b245c19bf61450345cedf9ee79374c933f9ae315e5d",
 
     "journal-records.ts": "1b3aeb91eeeb54821bcd1598cee6fb4d87d5978fd8b78997827317ca5eb72994",
 

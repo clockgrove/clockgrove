@@ -80,7 +80,7 @@ const environment: RuntimeEnvironment = {
   SPACE_DO: namespace,
   ACTOR_AGENT_DO: namespace,
   WORLD_REACTIONS_QUEUE: queue,
-  COGNITIVE_INDEXING_QUEUE: queue,
+  COGNITIVE_INDEXING_QUEUE: { ...queue, sendBatch: async () => undefined },
   EXTERNAL_EFFECTS_QUEUE: queue,
   WORLD_PROVISIONING_WORKFLOW: lifecycleWorkflow,
   WORLD_READINESS_WORKFLOW: lifecycleWorkflow,

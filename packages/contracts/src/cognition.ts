@@ -181,6 +181,7 @@ export const CONTEXT_SOURCE_KINDS = [
   "input",
   "belief",
   "episode",
+  "source",
   "retrieval",
 ] as const;
 export type ContextSourceKind = (typeof CONTEXT_SOURCE_KINDS)[number];

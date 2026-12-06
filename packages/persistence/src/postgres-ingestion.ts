@@ -3,6 +3,7 @@ import type {
   IngestionChunkWrite,
   IngestionDeletionInput,
   IngestionEventRecord,
+  IngestionIndexChunk,
   IngestionRequestRecord,
   IngestionStore,
   IngestionTransition,
@@ -12,6 +13,7 @@ import type {
 } from "@clockgrove/application";
 import {
   decodeIngestionWorkflowEnvelope,
+  INGESTION_INDEX_BATCH_SIZE,
   IngestionRequestConflictError,
   IngestionRequestNotDeletableError,
   IngestionRequestNotFoundError,
@@ -28,6 +30,7 @@ import {
   decodePrivacyCategory,
   INGESTION_AUTHORITY_MODES,
   INGESTION_FAILURE_REASONS,
+  INGESTION_INDEX_VERSION,
   INGESTION_MEDIA_TYPES,
   INGESTION_REFRESH_POLICIES,
   INGESTION_REJECTION_REASONS,
@@ -534,6 +537,92 @@ export class PostgreSqlIngestionStore implements IngestionStore {
     });
   }
 
+  async pendingIndexChunks(
+    authorization: RuntimeAuthorizationContext,
+    envelope: IngestionWorkflowEnvelope,
+    afterOrdinal: number,
+  ): Promise<readonly IngestionIndexChunk[]> {
+    const result = await this.transaction(authorization, () =>
+      this.client.query(
+        `SELECT c.ordinal, c.content_sha256 FROM clockgrove.ingestion_chunks c
+           JOIN clockgrove.ingestion_requests q USING (tenant_id, request_id)
+          WHERE c.tenant_id = $1 AND c.request_id = $2 AND c.ordinal > $3
+            AND q.world_id = $6 AND q.timeline_id = $7 AND q.space_id = $8 AND q.privacy_class = $9
+            AND q.state = 'chunked' AND NOT EXISTS (
+              SELECT 1 FROM clockgrove.cognitive_search i
+               WHERE i.tenant_id = c.tenant_id AND i.source_kind = 'source' AND i.source_id = c.request_id
+                 AND i.chunk_ordinal = c.ordinal AND i.revision = $4 AND i.source_hash = c.content_sha256)
+          ORDER BY c.ordinal LIMIT $5`,
+        [
+          envelope.tenantId,
+          envelope.requestId,
+          afterOrdinal,
+          INGESTION_INDEX_VERSION,
+          INGESTION_INDEX_BATCH_SIZE,
+          envelope.worldId,
+          envelope.timelineId,
+          envelope.spaceId,
+          envelope.privacyClass,
+        ],
+      ),
+    );
+    return result.rows.map((value) => ({
+      ordinal: integer(value as Row, "ordinal"),
+      contentSha256: text(value as Row, "content_sha256"),
+    }));
+  }
+
+  /** Queue consumption derives each index row from canonical chunks. The lock serializes it
+   * with lifecycle transitions and allows concurrent deliveries of different chunks. */
+  async indexChunk(
+    authorization: RuntimeAuthorizationContext,
+    envelope: IngestionWorkflowEnvelope,
+    chunk: IngestionIndexChunk,
+  ): Promise<"accepted" | "stale" | "invalid"> {
+    const result = await this.transaction(authorization, () =>
+      this.client.query(
+        `WITH scope AS MATERIALIZED (
+           SELECT tenant_id, request_id, world_id, timeline_id, target_space_ids, authority_mode, state
+             FROM clockgrove.ingestion_requests
+            WHERE tenant_id = $1 AND request_id = $2 AND world_id = $3 AND timeline_id = $4
+              AND space_id = $5 AND privacy_class = $6
+            FOR SHARE
+         ), matched AS MATERIALIZED (
+           SELECT c.tenant_id, c.request_id, c.ordinal, c.content, c.content_sha256, c.privacy_class,
+                  c.world_id, c.timeline_id, c.principal_id, q.target_space_ids, q.authority_mode, q.state
+             FROM scope q JOIN clockgrove.ingestion_chunks c USING (tenant_id, request_id)
+            WHERE c.ordinal = $7 AND c.content_sha256 = $8
+         ), written AS (
+           INSERT INTO clockgrove.cognitive_search (tenant_id, world_id, timeline_id, event_id,
+             source_kind, source_id, chunk_ordinal, revision, epistemic, content, byte_length,
+             source_hash, privacy_class, principal_id, target_space_ids)
+           SELECT tenant_id, world_id, timeline_id, request_id || ':' || ordinal || ':' || content_sha256 || ':' || $9::integer,
+                  'source', request_id, ordinal, $9, authority_mode, content, octet_length(content),
+                  content_sha256, privacy_class, principal_id, target_space_ids
+             FROM matched WHERE state = 'chunked'
+           ON CONFLICT (tenant_id, event_id) DO NOTHING
+         )
+         SELECT CASE
+            WHEN EXISTS (SELECT 1 FROM matched) THEN 'accepted'
+            WHEN EXISTS (SELECT 1 FROM scope WHERE state IN ('chunked', 'indexed', 'coverage_verified', 'available'))
+              THEN 'invalid'
+            ELSE 'stale' END AS result`,
+        [
+          envelope.tenantId,
+          envelope.requestId,
+          envelope.worldId,
+          envelope.timelineId,
+          envelope.spaceId,
+          envelope.privacyClass,
+          chunk.ordinal,
+          chunk.contentSha256,
+          INGESTION_INDEX_VERSION,
+        ],
+      ),
+    );
+    return member(result.rows[0] as Row, "result", ["accepted", "stale", "invalid"] as const);
+  }
+
   /**
    * Moves `requestId` (locked by the caller, in `from`, of the envelope's world, timeline and class)
    * to `to`: its receipt, allowing decision, row and event. False when its receipt already exists.
@@ -760,7 +849,7 @@ export class PostgreSqlIngestionStore implements IngestionStore {
         `SELECT request_id FROM clockgrove.ingestion_requests
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND space_id = $4
             AND privacy_class = $5
-            AND state IN ('artifact_stored', 'extracted', 'chunked', 'coverage_verified', 'available',
+            AND state IN ('artifact_stored', 'extracted', 'chunked', 'indexed', 'coverage_verified', 'available',
                           'failed')
             AND (request_id = $6 OR artifact_id = $7
               OR (principal_id = $8 AND client_request_key = $9 AND target_space_ids = $10::text[]))
