@@ -415,12 +415,12 @@ export async function collectEvidence(directory, execution, buildDirectory) {
     security: canonicalResults(commandRoles.security),
     recovery: { status: "missing", evidence: [] },
     nativeRecovery: { status: "missing", evidence: [] },
-    cloudQualification: { status: "pending", dependencies: ["#1", "#2"], evidence: [] },
+    cloudQualification: { status: "pending", dependencies: [], evidence: [] },
     deployments: [],
     focusedReview: { status: "needs-human", evidence: [] },
     knownRisks: [
       "Independent exact-candidate review is unverified",
-      "Hosted deployment acceptance and full Wave 0 qualification remain pending",
+      "Hosted deployment acceptance belongs to the frozen Wave 0 exit manifest",
     ],
     waivers: [],
     artifacts: [],
@@ -594,7 +594,7 @@ export async function collectEvidence(directory, execution, buildDirectory) {
     evidence: manifest.extensions.nativeRecoveryProof ? ["native-recovery.json"] : [],
   };
   manifest.knownRisks.push(
-    "Actual missed/duplicate/reordered Queue or webhook effects remain pending",
+    "Hosted Queue delivery evidence belongs to the frozen Wave 0 exit manifest",
   );
   const recoveryProof = manifest.artifacts.some(
     (artifact) => artifact.path === "local-recovery.json",
