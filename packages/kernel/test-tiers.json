@@ -19,6 +19,11 @@
     "seconds": 0.1,
     "claim": "Folding events revises the keeper's belief in the dish from its meals, once"
   },
+  "test/consolidation.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "A consolidation job's proposals follow byte-stably from its frozen manifest and recorded decisions; an uncited source is refused"
+  },
   "test/deterministic-seams.test.ts": {
     "tier": 0,
     "seconds": 0,

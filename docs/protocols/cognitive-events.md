@@ -19,6 +19,7 @@ these cognitive types:
 | `EvidenceReferenced` | A reference from a belief to its evidence | `evidenceId` | 1 |
 | `BeliefRevised` | A revision of the actor's confidence in a proposition | `beliefId` | 2 |
 | `RelationshipRevised` | A revision of the actor's feeling toward another actor | `relationshipId` | 1 |
+| `ConsolidationRecorded` | One committed consolidation job of the actor | `consolidationId` | 1 |
 
 Every payload carries `provenance` and the type's subject member, a non-empty opaque ID. Each
 type has exactly the one schema version above, and its body always decodes; any other version is
@@ -263,6 +264,22 @@ Relationships never grant authorization. Nothing writes them yet. Both writers,
 `PostgreSqlCognitiveJournal.append` and `PostgreSqlPerceptionStore.record`, refuse a
 `RelationshipRevised` with `RelationshipRouteError` (code `relationship-route`). The table's
 `event_type` check does not admit the type.
+
+## ConsolidationRecorded body (version 1)
+
+| Member | Meaning |
+|---|---|
+| `consolidationId` | The job ID, `consolidation:` and a SHA-256; also the event's ID |
+| `provenance` | `acquisition: "consolidation"`, `epistemic: "inferred"`; its sources are the manifest items the committed revisions cite |
+| `manifestHash` | `sha256:` hash of the job's frozen manifest |
+| `committedEventIds` | The `BeliefRevised` event IDs committed with it, sorted and unique; may be empty |
+| `simulationTime` | When the job opened |
+
+`decodeConsolidationRecorded` decodes it; a malformed body is refused as
+`cognitive-provenance-missing`. Like a belief revision, it is written only by the world's system
+principal under the belief writer rule (`cognitive_event_belief_reviser`), never by the generic
+append, which refuses it with `BeliefRouteError`. The job contract is in
+[consolidation](consolidation.md).
 
 ## Storage: the actor's cognitive stream
 

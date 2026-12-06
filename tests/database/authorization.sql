@@ -104,6 +104,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'cognitive_events', 'journal_append'),
   ('clockgrove', 'perception_cursors', 'insert_update'),
   ('clockgrove', 'actor_beliefs', 'insert_update'),
+  ('clockgrove', 'consolidation_jobs', 'insert_update'),
   ('clockgrove', 'graph_nodes', 'append_only'),
   ('clockgrove', 'graph_edges', 'insert_update'),
   ('clockgrove', 'graph_evidence', 'append_only'),
@@ -320,6 +321,7 @@ BEGIN
       END IF;
       expected_rows := CASE WHEN table_name IN (
         'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.cognitive_search',
+        'clockgrove.consolidation_jobs',
         'clockgrove.partition_cognition',
         'clockgrove.graph_nodes', 'clockgrove.graph_edges', 'clockgrove.graph_evidence',
         'clockgrove.snapshot_cognition', 'clockgrove.decision_cognition_reads', 'clockgrove.fork_manifests', 'clockgrove.artifact_references',
@@ -762,12 +764,13 @@ BEGIN
       END;
       -- Moving a visible row into another tenant is refused (by the privilege, the policy check, or
       -- for provisioning cases the immutable-identity trigger).
-      -- Perception cursors, actor beliefs and graph edges admit an UPDATE only by the world's system
-      -- principal (0091, 0095, 0097), so this session's UPDATE reaches no row; moving none is the refusal.
+      -- Perception cursors, actor beliefs, graph edges and consolidation jobs admit an UPDATE only by the
+      -- world's system principal (0091, 0095, 0097, issue 551), so this session's UPDATE reaches no row; moving none is the refusal.
       BEGIN
         EXECUTE format('UPDATE %s SET tenant_id = %L', target, foreign_tenant);
         GET DIAGNOSTICS affected = ROW_COUNT;
-        IF target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.graph_edges')
+        IF target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.graph_edges',
+                     'clockgrove.consolidation_jobs')
            AND affected = 0 THEN
           RAISE EXCEPTION 'no world-principal row reachable' USING ERRCODE = 'insufficient_privilege';
         END IF;
@@ -834,10 +837,10 @@ BEGIN
        ORDER BY schema_name, table_name
     LOOP
       target := format('%I.%I', surface.schema_name, surface.table_name);
-      -- Actor beliefs are seeded for the seeded tenants only, and the world graph for tenant-a only
+      -- Actor beliefs and consolidation jobs are seeded for the seeded tenants only, and the world graph for tenant-a only
       -- (a node pair, one edge and its evidence), not by the hostile fixture.
-      IF target IN ('clockgrove.actor_beliefs', 'clockgrove.graph_nodes', 'clockgrove.graph_edges',
-                    'clockgrove.graph_evidence') AND context.tenant_id <> 'tenant-a' THEN
+      IF target IN ('clockgrove.actor_beliefs', 'clockgrove.consolidation_jobs', 'clockgrove.graph_nodes',
+                    'clockgrove.graph_edges', 'clockgrove.graph_evidence') AND context.tenant_id <> 'tenant-a' THEN
         expected := 0;
       ELSIF target = 'clockgrove.graph_nodes' THEN
         expected := CASE WHEN context.member THEN 2 ELSE 0 END;
@@ -857,10 +860,10 @@ BEGIN
             EXECUTE format('UPDATE %s SET updated_at = DEFAULT', target);
           END IF;
           GET DIAGNOSTICS affected = ROW_COUNT;
-          -- Only the world's system principal moves a perception cursor (0091) or an actor belief
-          -- (0095), or closes a graph edge (0097); no context here is.
+          -- Only the world's system principal moves a perception cursor (0091), an actor belief (0095)
+          -- or a consolidation job (issue 551), or closes a graph edge (0097); no context here is.
           IF affected <> (CASE WHEN target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs',
-                                               'clockgrove.graph_edges')
+                                               'clockgrove.graph_edges', 'clockgrove.consolidation_jobs')
                             THEN 0 ELSE expected END) THEN
             RAISE EXCEPTION 'blind UPDATE of % as % reached % rows, expected %',
               target, context::text, affected, expected;
@@ -3679,6 +3682,164 @@ BEGIN
   IF (SELECT count(*) FROM clockgrove.actor_beliefs) <> 2
      OR (SELECT count(*) FROM clockgrove.actor_beliefs WHERE tenant_id <> 'tenant-a') <> 0 THEN
     RAISE EXCEPTION 'private_cognition ceiling did not read exactly its own tenant actor beliefs';
+  END IF;
+END;
+$$;
+ROLLBACK;
+
+-- Consolidation (issue 551): only the world's system principal records ConsolidationRecorded, at
+-- version 1, through the belief reviser route; the generic writer admits it for no principal. A
+-- consolidation job is private_cognition, opened (requested or skipped) and moved only by that
+-- principal, at most one running per actor, forward only with its frozen inputs fixed, never deleted.
+BEGIN;
+DO $$
+DECLARE
+  full_ceiling text := '{"version":1,"allowedCategories":["public_scene","private_cognition"]}';
+  no_cognition text := '{"version":1,"allowedCategories":["public_scene","operator_evidence","conversation"]}';
+  recorded jsonb := jsonb_build_object('consolidationId', 'consolidation:' || repeat('c', 64),
+    'manifestHash', 'sha256:' || repeat('0', 64), 'committedEventIds', '[]'::jsonb, 'simulationTime', 4,
+    'provenance', jsonb_build_object('ownerActorId', 'actor-a',
+      'sources', jsonb_build_array(jsonb_build_object('kind', 'event', 'id', 'cognitive-a-1', 'revision', 1)),
+      'acquisition', 'consolidation', 'epistemic', 'inferred', 'policyVersion', 'consolidation@1',
+      'modelVersion', 'decision'));
+  frozen jsonb := '{"schemaVersion":1,"items":[]}';
+  attempt record;
+  affected bigint;
+BEGIN
+  FOR attempt IN SELECT * FROM (VALUES
+    ('world principal', 'system:world:world-a', 1, 'inserted'),
+    ('world principal, version 2', 'system:world:world-a', 2, 'refused'),
+    ('ordinary principal, own private decision', 'principal-a', 1, 'refused'),
+    ('another world principal', 'system:world:world-b', 1, 'refused')
+  ) AS t (label, principal, version, expected) LOOP
+    PERFORM pg_temp.act_as('tenant-a', attempt.principal, full_ceiling);
+    BEGIN
+      INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
+        event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
+        principal_id, command_id, authority_decision_id)
+      VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 4, 'consolidation:' || repeat('c', 64),
+        'ConsolidationRecorded', attempt.version, 4, 'private_cognition', recorded, 'hash-consolidation',
+        attempt.principal, 'command-a', 'authority:command-a');
+      IF attempt.expected = 'inserted' THEN
+        RAISE EXCEPTION 'accepted' USING ERRCODE = 'XX998';
+      END IF;
+      RAISE EXCEPTION 'consolidation record inserted: %', attempt.label USING ERRCODE = 'XX999';
+    EXCEPTION
+      WHEN SQLSTATE 'XX998' THEN NULL;
+      WHEN insufficient_privilege OR check_violation THEN
+        IF attempt.expected <> 'refused' THEN
+          RAISE EXCEPTION 'consolidation record % refused', attempt.label;
+        END IF;
+    END;
+  END LOOP;
+
+  -- Only the world's system principal opens a job, and only as requested or skipped.
+  FOR attempt IN SELECT * FROM (VALUES
+    ('ordinary principal', 'principal-a', 'principal-a', 'requested'),
+    ('principal named for the world', 'principal-a', 'system:world:world-a', 'requested'),
+    ('another world principal', 'system:world:world-b', 'system:world:world-b', 'requested'),
+    ('opened past requested', 'system:world:world-a', 'system:world:world-a', 'manifested')
+  ) AS t (label, session, principal, state) LOOP
+    PERFORM pg_temp.act_as('tenant-a', attempt.session, full_ceiling);
+    BEGIN
+      INSERT INTO clockgrove.consolidation_jobs (tenant_id, world_id, timeline_id, space_id, actor_id,
+        consolidation_id, slot, simulation_time, policy_version, state, reserved_microusd, manifest,
+        manifest_hash, principal_id)
+      VALUES ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'actor-c', 'consolidation:' || repeat('c', 64),
+        0, 4, 'consolidation@1', attempt.state, 1000,
+        CASE attempt.state WHEN 'manifested' THEN frozen END,
+        CASE attempt.state WHEN 'manifested' THEN 'sha256:' || repeat('0', 64) END, attempt.principal);
+      RAISE EXCEPTION 'consolidation job opened: %', attempt.label USING ERRCODE = 'XX999';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', full_ceiling);
+  INSERT INTO clockgrove.consolidation_jobs (tenant_id, world_id, timeline_id, space_id, actor_id,
+    consolidation_id, slot, simulation_time, policy_version, state, reserved_microusd, principal_id)
+  VALUES ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'actor-c', 'consolidation:' || repeat('c', 64),
+    0, 4, 'consolidation@1', 'requested', 1000, 'system:world:world-a');
+  -- A second running job of the same actor is refused, as is a second job of its slot.
+  BEGIN
+    INSERT INTO clockgrove.consolidation_jobs (tenant_id, world_id, timeline_id, space_id, actor_id,
+      consolidation_id, slot, simulation_time, policy_version, state, reserved_microusd, principal_id)
+    VALUES ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'actor-c', 'consolidation:' || repeat('d', 64),
+      1, 86400004, 'consolidation@1', 'requested', 1000, 'system:world:world-a');
+    RAISE EXCEPTION 'second running consolidation job opened' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+  -- A skipped job reserves nothing.
+  BEGIN
+    INSERT INTO clockgrove.consolidation_jobs (tenant_id, world_id, timeline_id, space_id, actor_id,
+      consolidation_id, slot, simulation_time, policy_version, state, reason, reserved_microusd, principal_id)
+    VALUES ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'actor-d', 'consolidation:' || repeat('e', 64),
+      0, 4, 'consolidation@1', 'skipped', 'daily-budget-exhausted', 1000, 'system:world:world-a');
+    RAISE EXCEPTION 'skipped consolidation job reserved budget' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+
+  -- Another principal moves no job.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
+  UPDATE clockgrove.consolidation_jobs
+     SET state = 'manifested', manifest = frozen, manifest_hash = 'sha256:' || repeat('0', 64)
+   WHERE actor_id = 'actor-c';
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 0 THEN
+    RAISE EXCEPTION 'another principal moved a consolidation job';
+  END IF;
+
+  -- The world's system principal moves it forward, never back, past a step or off its frozen inputs.
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', full_ceiling);
+  UPDATE clockgrove.consolidation_jobs
+     SET state = 'manifested', manifest = frozen, manifest_hash = 'sha256:' || repeat('0', 64)
+   WHERE actor_id = 'actor-c';
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 1 THEN
+    RAISE EXCEPTION 'the world''s system principal did not move its consolidation job';
+  END IF;
+  FOR attempt IN SELECT * FROM (VALUES
+    ('moved back', $q$UPDATE clockgrove.consolidation_jobs SET state = 'requested', manifest = NULL, manifest_hash = NULL WHERE actor_id = 'actor-c'$q$),
+    ('manifest changed', $q$UPDATE clockgrove.consolidation_jobs SET manifest = '{"schemaVersion":1,"items":[1]}' WHERE actor_id = 'actor-c'$q$),
+    ('key changed', $q$UPDATE clockgrove.consolidation_jobs SET actor_id = 'actor-moved' WHERE actor_id = 'actor-c'$q$),
+    ('step skipped', $q$UPDATE clockgrove.consolidation_jobs SET state = 'committed', committed_event_ids = '[]', command_id = 'command-a', authority_decision_id = 'authority:command-a' WHERE actor_id = 'actor-a'$q$)
+  ) AS t (label, statement) LOOP
+    BEGIN
+      EXECUTE attempt.statement;
+      RAISE EXCEPTION 'consolidation job %', attempt.label USING ERRCODE = 'XX999';
+    EXCEPTION WHEN SQLSTATE 'CG006' THEN NULL;
+    END;
+  END LOOP;
+  UPDATE clockgrove.consolidation_jobs
+     SET state = 'failed', failed_step = 'decide', reason = 'consolidation-model-failed'
+   WHERE actor_id = 'actor-c';
+  -- Once its job ended, the actor may open the next.
+  INSERT INTO clockgrove.consolidation_jobs (tenant_id, world_id, timeline_id, space_id, actor_id,
+    consolidation_id, slot, simulation_time, policy_version, state, reserved_microusd, principal_id)
+  VALUES ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'actor-c', 'consolidation:' || repeat('d', 64),
+    1, 86400004, 'consolidation@1', 'requested', 1000, 'system:world:world-a');
+  BEGIN
+    DELETE FROM clockgrove.consolidation_jobs;
+    RAISE EXCEPTION 'consolidation jobs deleted' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Reads: none without private_cognition; with it, only the session's tenant.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', no_cognition);
+  IF (SELECT count(*) FROM clockgrove.consolidation_jobs) <> 0 THEN
+    RAISE EXCEPTION 'a ceiling without private_cognition read consolidation jobs';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
+  IF (SELECT count(*) FROM clockgrove.consolidation_jobs) <> 3
+     OR (SELECT count(*) FROM clockgrove.consolidation_jobs WHERE tenant_id <> 'tenant-a') <> 0 THEN
+    RAISE EXCEPTION 'private_cognition ceiling did not read exactly its own tenant consolidation jobs';
+  END IF;
+  -- The world lookups of a job or its sources name worlds of the session's own tenant only.
+  IF clockgrove.consolidation_job_world('tenant-a', 'consolidation:' || repeat('a', 64)) IS DISTINCT FROM 'world-a'
+     OR clockgrove.consolidation_job_world('tenant-b', 'consolidation:' || repeat('b', 64)) IS NOT NULL
+     OR (SELECT array_agg(w) FROM clockgrove.cognitive_event_worlds('tenant-a', ARRAY['cognitive-a-1', 'cognitive-b-1']) AS w)
+          IS DISTINCT FROM ARRAY['world-a']
+     OR EXISTS (SELECT 1 FROM clockgrove.cognitive_event_worlds('tenant-b', ARRAY['cognitive-b-1'])) THEN
+    RAISE EXCEPTION 'consolidation world lookups crossed a tenant';
   END IF;
 END;
 $$;

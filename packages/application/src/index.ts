@@ -13,6 +13,7 @@ export * from "./catch-up-workflows.js";
 export * from "./causal-inspector.js";
 export * from "./channels.js";
 export * from "./cognition.js";
+export * from "./consolidation.js";
 export * from "./conversations.js";
 export * from "./decision-cognition-reads.js";
 export * from "./decision-shadow.js";

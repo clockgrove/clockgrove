@@ -1,0 +1,634 @@
+import type {
+  ConsolidationJobRecord,
+  ConsolidationOpen,
+  ConsolidationOpened,
+  ConsolidationScope,
+  ConsolidationStore,
+  ConsolidationStoredPayload,
+  RuntimeAuthorizationContext,
+} from "@clockgrove/application";
+import {
+  JOURNAL_EVENT_REGISTRY,
+  mintAuthorityDecisionId,
+  TRUSTED_ID_PREFIX,
+  verifyCognitiveEvents,
+} from "@clockgrove/application";
+import {
+  type BeliefRevisedPayload,
+  CONSOLIDATION_JOB_STATES,
+  CONSOLIDATION_STEPS,
+  type CognitiveEventDraft,
+  type ConsolidationDecision,
+  type ConsolidationJobState,
+  type ConsolidationManifest,
+  type ConsolidationProposal,
+  type ConsolidationStep,
+  type PrincipalId,
+  type TenantId,
+} from "@clockgrove/contracts";
+
+import type { PostgreSqlClient } from "./postgres-transaction.js";
+import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
+import { sha256Hex } from "./r2-bucket.js";
+
+type Row = Readonly<Record<string, unknown>>;
+
+/** The simulated day a job's budget is counted in (issue 551). */
+const DAY_MS = 86_400_000;
+
+const RUNNING_STATES: readonly ConsolidationJobState[] = ["requested", "manifested", "decided"];
+
+const JOB_COLUMNS = `tenant_id, world_id, timeline_id, space_id, actor_id, consolidation_id,
+  slot::text AS slot, simulation_time::text AS simulation_time, policy_version,
+  reserved_microusd::text AS reserved_microusd, state, failed_step, reason, manifest, manifest_hash,
+  decisions, proposals, proposals_hash, committed_event_ids`;
+
+const utf8 = new TextEncoder();
+
+function text(row: Row, key: string): string {
+  const value = row[key];
+  if (typeof value !== "string") throw new TypeError(`PostgreSQL returned a malformed ${key}`);
+  return value;
+}
+
+function optionalText(row: Row, key: string): string | null {
+  return row[key] === null ? null : text(row, key);
+}
+
+/** A bigint column read as text, as a safe integer. */
+function count(row: Row, key: string): number {
+  const value = Number(text(row, key));
+  if (!Number.isSafeInteger(value)) throw new TypeError(`PostgreSQL returned a malformed ${key}`);
+  return value;
+}
+
+function optionalCount(row: Row, key: string): number | null {
+  return row[key] === null ? null : count(row, key);
+}
+
+function member<T extends string>(row: Row, key: string, values: readonly T[]): T {
+  const value = text(row, key);
+  if (!(values as readonly string[]).includes(value))
+    throw new TypeError(`PostgreSQL returned a malformed ${key}`);
+  return value as T;
+}
+
+function optionalArray<T>(row: Row, key: string): readonly T[] | null {
+  const value = row[key];
+  if (value === null) return null;
+  if (!Array.isArray(value)) throw new TypeError(`PostgreSQL returned a malformed ${key}`);
+  return value as T[];
+}
+
+function decodeJob(row: Row): ConsolidationJobRecord {
+  const manifest = row.manifest;
+  if (manifest !== null && (typeof manifest !== "object" || Array.isArray(manifest)))
+    throw new TypeError("PostgreSQL returned a malformed manifest");
+  return {
+    tenantId: text(row, "tenant_id"),
+    worldId: text(row, "world_id"),
+    timelineId: text(row, "timeline_id"),
+    spaceId: text(row, "space_id"),
+    actorId: text(row, "actor_id"),
+    consolidationId: text(row, "consolidation_id"),
+    slot: count(row, "slot"),
+    simulationTime: count(row, "simulation_time"),
+    policyVersion: text(row, "policy_version"),
+    reservedMicrousd: count(row, "reserved_microusd"),
+    state: member(row, "state", CONSOLIDATION_JOB_STATES),
+    failedStep: row.failed_step === null ? null : member(row, "failed_step", CONSOLIDATION_STEPS),
+    reason: optionalText(row, "reason"),
+    manifest: manifest as ConsolidationManifest | null,
+    manifestHash: optionalText(row, "manifest_hash"),
+    decisions: optionalArray<ConsolidationDecision>(row, "decisions"),
+    proposals: optionalArray<ConsolidationProposal>(row, "proposals"),
+    proposalsHash: optionalText(row, "proposals_hash"),
+    committedEventIds: optionalArray<string>(row, "committed_event_ids"),
+  };
+}
+
+function decodePayload(row: Row): ConsolidationStoredPayload {
+  const payload = row.payload;
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload))
+    throw new TypeError("PostgreSQL returned a malformed payload");
+  return {
+    eventId: text(row, "event_id"),
+    payloadHash: text(row, "payload_hash"),
+    simulationTime: count(row, "simulation_time"),
+    payload: payload as Readonly<Record<string, unknown>>,
+  };
+}
+
+/** The world's system principal, with the private_cognition ceiling a consolidation job runs under. */
+function systemAuthorization(tenantId: string, worldId: string): RuntimeAuthorizationContext {
+  return {
+    tenantId: tenantId as TenantId,
+    principalId: `system:world:${worldId}` as PrincipalId,
+    privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
+  };
+}
+
+/**
+ * ConsolidationStore over `clockgrove.consolidation_jobs` (issue 551). Every method is one
+ * transaction as the job's world's system principal under a private_cognition ceiling; the table's
+ * policies admit no other writer and its trigger only forward moves with the frozen inputs fixed.
+ * A commit writes its receipt, allowing decision, cognitive events, current-belief rows and job row
+ * together, so a job's outputs are all committed or none are.
+ */
+export class PostgreSqlConsolidationStore implements ConsolidationStore {
+  constructor(private readonly client: PostgreSqlClient) {}
+
+  async open(input: ConsolidationOpen): Promise<ConsolidationOpened> {
+    const { scope } = input;
+    return this.transaction(scope.tenantId, scope.worldId, async () => {
+      await this.lock(
+        `consolidation:${scope.tenantId}:${scope.worldId}:${scope.timelineId}:${scope.actorId}`,
+      );
+      const existing = await this.client.query(
+        `SELECT ${JOB_COLUMNS} FROM clockgrove.consolidation_jobs
+          WHERE tenant_id = $1 AND (consolidation_id = $2
+            OR (world_id = $3 AND timeline_id = $4 AND actor_id = $5 AND slot = $6::bigint))
+          ORDER BY consolidation_id <> $2
+          LIMIT 1`,
+        [
+          scope.tenantId,
+          input.consolidationId,
+          scope.worldId,
+          scope.timelineId,
+          scope.actorId,
+          String(input.slot),
+        ],
+      );
+      const found = existing.rows[0] as Row | undefined;
+      if (found !== undefined) return { status: "existing", job: decodeJob(found) };
+      const running = await this.client.query(
+        `SELECT consolidation_id FROM clockgrove.consolidation_jobs
+          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+            AND state = ANY($5::text[])`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId, RUNNING_STATES],
+      );
+      const busy = running.rows[0] as Row | undefined;
+      if (busy !== undefined) return { status: "busy", runningId: text(busy, "consolidation_id") };
+      const day = Math.floor(input.simulationTime / DAY_MS);
+      // Serializes every opening of the world timeline's day, so two actors cannot both fit the
+      // budget's last reservation.
+      await this.lock(
+        `consolidation-budget:${scope.tenantId}:${scope.worldId}:${scope.timelineId}:${day}`,
+      );
+      const spent = await this.client.query(
+        `SELECT coalesce(sum(reserved_microusd), 0)::text AS spent
+           FROM clockgrove.consolidation_jobs
+          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3
+            AND (simulation_time / ${DAY_MS}) = $4::bigint AND state <> 'skipped'`,
+        [scope.tenantId, scope.worldId, scope.timelineId, String(day)],
+      );
+      const skipped =
+        count(spent.rows[0] as Row, "spent") + input.reserveMicrousd > input.dailyBudgetMicrousd;
+      const inserted = await this.client.query(
+        `INSERT INTO clockgrove.consolidation_jobs (tenant_id, world_id, timeline_id, space_id,
+           actor_id, consolidation_id, slot, simulation_time, policy_version, state, reason,
+           reserved_microusd, principal_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::bigint, $8::bigint, $9, $10, $11, $12::bigint, $13)
+         RETURNING ${JOB_COLUMNS}`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.spaceId,
+          scope.actorId,
+          input.consolidationId,
+          String(input.slot),
+          String(input.simulationTime),
+          input.policyVersion,
+          skipped ? "skipped" : "requested",
+          skipped ? "daily-budget-exhausted" : null,
+          skipped ? "0" : String(input.reserveMicrousd),
+          `system:world:${scope.worldId}`,
+        ],
+      );
+      return { status: skipped ? "skipped" : "opened", job: decodeJob(inserted.rows[0] as Row) };
+    });
+  }
+
+  async read(
+    tenantId: string,
+    consolidationId: string,
+  ): Promise<ConsolidationJobRecord | undefined> {
+    return withClientTransaction(this.client, {}, async () => {
+      await this.client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+      const world = await this.client.query(
+        "SELECT clockgrove.consolidation_job_world($1, $2) AS world_id",
+        [tenantId, consolidationId],
+      );
+      const worldId = optionalText(world.rows[0] as Row, "world_id");
+      if (worldId === null) return undefined;
+      await installAuthorization(this.client, systemAuthorization(tenantId, worldId));
+      const row = await this.readRow(tenantId, consolidationId);
+      return row === undefined ? undefined : decodeJob(row);
+    });
+  }
+
+  async sources(
+    scope: ConsolidationScope,
+    limit: number,
+  ): Promise<readonly (ConsolidationStoredPayload & { readonly kind: "belief" | "episode" })[]> {
+    if (!Number.isSafeInteger(limit) || limit < 0)
+      throw new RangeError("limit must be a non-negative integer");
+    return this.transaction(scope.tenantId, scope.worldId, async () => {
+      const result = await this.client.query(
+        `SELECT kind, event_id, payload_hash, simulation_time::text AS simulation_time, payload
+           FROM (
+             SELECT 'episode' AS kind, event_id, payload_hash, simulation_time, payload
+               FROM clockgrove.cognitive_events
+              WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+                AND event_type = 'EpisodeRecorded'
+             UNION ALL
+             SELECT 'belief', revision.event_id, revision.payload_hash, revision.simulation_time,
+                    revision.payload
+               FROM clockgrove.actor_beliefs AS belief
+               JOIN clockgrove.cognitive_events AS revision
+                 ON revision.tenant_id = belief.tenant_id
+                AND revision.event_id = belief.revision_event_id
+              WHERE belief.tenant_id = $1 AND belief.world_id = $2 AND belief.timeline_id = $3
+                AND belief.actor_id = $4
+           ) AS source
+          ORDER BY simulation_time DESC, kind, event_id
+          LIMIT $5`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId, limit],
+      );
+      return result.rows.map((value) => {
+        const row = value as Row;
+        return { ...decodePayload(row), kind: member(row, "kind", ["belief", "episode"] as const) };
+      });
+    });
+  }
+
+  async payloads(
+    tenantId: string,
+    eventIds: readonly string[],
+  ): Promise<ReadonlyMap<string, ConsolidationStoredPayload>> {
+    const stored = new Map<string, ConsolidationStoredPayload>();
+    if (eventIds.length === 0) return stored;
+    return withClientTransaction(this.client, {}, async () => {
+      await this.client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+      const worlds = await this.client.query(
+        "SELECT world_id FROM clockgrove.cognitive_event_worlds($1, $2::text[]) AS world_id",
+        [tenantId, [...eventIds]],
+      );
+      for (const world of worlds.rows as Row[]) {
+        await installAuthorization(
+          this.client,
+          systemAuthorization(tenantId, text(world, "world_id")),
+        );
+        const result = await this.client.query(
+          `SELECT event_id, payload_hash, simulation_time::text AS simulation_time, payload
+             FROM clockgrove.cognitive_events
+            WHERE tenant_id = $1 AND event_id = ANY($2::text[])`,
+          [tenantId, [...eventIds]],
+        );
+        for (const row of result.rows as Row[]) {
+          const payload = decodePayload(row);
+          stored.set(payload.eventId, payload);
+        }
+      }
+      return stored;
+    });
+  }
+
+  async cadence(scope: ConsolidationScope): Promise<{
+    readonly newestEpisode: number | null;
+    readonly lastConsolidatedEpisode: number | null;
+  }> {
+    return this.transaction(scope.tenantId, scope.worldId, async () => {
+      const result = await this.client.query(
+        `SELECT
+           (SELECT max(simulation_time)::text FROM clockgrove.cognitive_events
+             WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+               AND event_type = 'EpisodeRecorded') AS newest_episode,
+           (SELECT max((item ->> 'simulationTime')::bigint)::text
+              FROM (SELECT manifest FROM clockgrove.consolidation_jobs
+                     WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+                       AND state = 'committed'
+                     ORDER BY slot DESC LIMIT 1) AS latest
+              CROSS JOIN LATERAL jsonb_array_elements(latest.manifest -> 'items') AS listed (item)
+             WHERE item ->> 'kind' = 'episode') AS last_consolidated_episode`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId],
+      );
+      const row = result.rows[0] as Row;
+      return {
+        newestEpisode: optionalCount(row, "newest_episode"),
+        lastConsolidatedEpisode: optionalCount(row, "last_consolidated_episode"),
+      };
+    });
+  }
+
+  async manifest(
+    job: ConsolidationJobRecord,
+    manifest: ConsolidationManifest,
+    manifestHash: string,
+  ): Promise<boolean> {
+    return this.transaction(job.tenantId, job.worldId, async () => {
+      if ((await this.lockedState(job)) !== "requested") return false;
+      await this.client.query(
+        `UPDATE clockgrove.consolidation_jobs
+            SET state = 'manifested', manifest = $3::jsonb, manifest_hash = $4,
+                updated_at = statement_timestamp()
+          WHERE tenant_id = $1 AND consolidation_id = $2`,
+        [job.tenantId, job.consolidationId, JSON.stringify(manifest), manifestHash],
+      );
+      return true;
+    });
+  }
+
+  async decide(
+    job: ConsolidationJobRecord,
+    decisions: readonly ConsolidationDecision[],
+    proposals: readonly ConsolidationProposal[],
+    proposalsHash: string,
+  ): Promise<boolean> {
+    return this.transaction(job.tenantId, job.worldId, async () => {
+      if ((await this.lockedState(job)) !== "manifested") return false;
+      await this.client.query(
+        `UPDATE clockgrove.consolidation_jobs
+            SET state = 'decided', decisions = $3::jsonb, proposals = $4::jsonb, proposals_hash = $5,
+                updated_at = statement_timestamp()
+          WHERE tenant_id = $1 AND consolidation_id = $2`,
+        [
+          job.tenantId,
+          job.consolidationId,
+          JSON.stringify(decisions),
+          JSON.stringify(proposals),
+          proposalsHash,
+        ],
+      );
+      return true;
+    });
+  }
+
+  async commit(
+    job: ConsolidationJobRecord,
+    drafts: readonly CognitiveEventDraft[],
+    heads: readonly { readonly beliefId: string; readonly revision: number }[],
+  ): Promise<"committed" | "moved" | "consolidation-stale-belief"> {
+    for (const draft of drafts) {
+      if (draft.type !== "BeliefRevised" && draft.type !== "ConsolidationRecorded")
+        throw new TypeError(`a consolidation commits no ${draft.type}`);
+      if (draft.actorId !== job.actorId)
+        throw new TypeError("a consolidation commits only its own actor's cognition");
+    }
+    verifyCognitiveEvents(drafts, JOURNAL_EVENT_REGISTRY);
+    const authorization = systemAuthorization(job.tenantId, job.worldId);
+    const principalId = authorization.principalId;
+    return this.transaction(job.tenantId, job.worldId, async () => {
+      if ((await this.lockedState(job)) !== "decided") return "moved";
+      await this.lock(`cognitive:${job.tenantId}:${job.worldId}:${job.timelineId}:${job.actorId}`);
+      if (heads.length > 0) {
+        const current = await this.client.query(
+          `SELECT belief_id, revision FROM clockgrove.actor_beliefs
+            WHERE tenant_id = $1 AND timeline_id = $2 AND actor_id = $3
+              AND belief_id = ANY($4::text[])`,
+          [job.tenantId, job.timelineId, job.actorId, heads.map((head) => head.beliefId)],
+        );
+        const revisions = new Map(
+          (current.rows as Row[]).map((row) => [text(row, "belief_id"), row.revision]),
+        );
+        if (heads.some((head) => (revisions.get(head.beliefId) ?? 0) !== head.revision))
+          return "consolidation-stale-belief";
+      }
+      const revised = drafts
+        .filter((draft) => draft.type === "BeliefRevised")
+        .map((draft) => draft.eventId as string)
+        .sort();
+      const commandId = `${TRUSTED_ID_PREFIX}consolidation:${job.consolidationId}`;
+      const decisionId = await this.recordDecision(job, principalId, commandId, revised);
+      for (const draft of drafts) {
+        await this.client.query(
+          `INSERT INTO clockgrove.cognitive_events (
+             tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type,
+             schema_version, simulation_time, privacy_class, payload, payload_hash, principal_id,
+             command_id, authority_decision_id)
+           SELECT $1, $2, $3, $4, coalesce(max(actor_sequence), 0) + 1, $5, $6, $7, $8::bigint, $9,
+                  $10::jsonb, $11, $12, $13, $14
+             FROM clockgrove.cognitive_events
+            WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4`,
+          [
+            job.tenantId,
+            job.worldId,
+            job.timelineId,
+            draft.actorId,
+            draft.eventId,
+            draft.type,
+            draft.schemaVersion,
+            draft.simulationTime.toString(),
+            draft.privacyClass,
+            JSON.stringify(draft.payload),
+            draft.payloadHash,
+            principalId,
+            commandId,
+            decisionId,
+          ],
+        );
+        if (draft.type === "BeliefRevised") {
+          await this.projectBelief(job, principalId, draft);
+          if (draft.schemaVersion === 2) await this.indexForSearch(job.tenantId, draft.eventId);
+        }
+      }
+      await this.client.query(
+        `UPDATE clockgrove.consolidation_jobs
+            SET state = 'committed', committed_event_ids = $3::jsonb, command_id = $4,
+                authority_decision_id = $5, updated_at = statement_timestamp()
+          WHERE tenant_id = $1 AND consolidation_id = $2`,
+        [job.tenantId, job.consolidationId, JSON.stringify(revised), commandId, decisionId],
+      );
+      return "committed";
+    });
+  }
+
+  async fail(job: ConsolidationJobRecord, step: ConsolidationStep, code: string): Promise<boolean> {
+    return this.transaction(job.tenantId, job.worldId, async () => {
+      const state = await this.lockedState(job);
+      if (state === undefined || !RUNNING_STATES.includes(state)) return false;
+      await this.client.query(
+        `UPDATE clockgrove.consolidation_jobs
+            SET state = 'failed', failed_step = $3, reason = $4, updated_at = statement_timestamp()
+          WHERE tenant_id = $1 AND consolidation_id = $2`,
+        [job.tenantId, job.consolidationId, step, code],
+      );
+      return true;
+    });
+  }
+
+  /** Locks the job's row and answers its state; undefined when the world holds no such job. */
+  private async lockedState(
+    job: ConsolidationJobRecord,
+  ): Promise<ConsolidationJobState | undefined> {
+    const result = await this.client.query(
+      `SELECT state FROM clockgrove.consolidation_jobs
+        WHERE tenant_id = $1 AND consolidation_id = $2 AND world_id = $3
+        FOR UPDATE`,
+      [job.tenantId, job.consolidationId, job.worldId],
+    );
+    const row = result.rows[0] as Row | undefined;
+    return row === undefined ? undefined : member(row, "state", CONSOLIDATION_JOB_STATES);
+  }
+
+  /**
+   * Records the commit's pending receipt, its allowing decision and the committed receipt, as
+   * `PostgreSqlIngestionStore` does, returning the decision ID. The job's `decided` state, read under
+   * its row lock, means no earlier commit holds the receipt.
+   */
+  private async recordDecision(
+    job: ConsolidationJobRecord,
+    principalId: PrincipalId,
+    commandId: string,
+    revised: readonly string[],
+  ): Promise<string> {
+    const decisionId = mintAuthorityDecisionId(
+      commandId as Parameters<typeof mintAuthorityDecisionId>[0],
+    );
+    const commandBytes = utf8.encode(
+      JSON.stringify([
+        "clockgrove-consolidation-commit-v1",
+        job.consolidationId,
+        job.manifestHash,
+        job.proposalsHash,
+        revised,
+      ]),
+    );
+    const attribution = {
+      principalId,
+      effectiveActorId: principalId,
+      causalRootActionId: job.consolidationId,
+    };
+    const target = {
+      version: 1,
+      tenantId: job.tenantId,
+      worldId: job.worldId,
+      timelineId: job.timelineId,
+      kind: "space",
+      id: job.spaceId,
+    };
+    const receipt = await this.client.query(
+      `INSERT INTO clockgrove.command_receipts (tenant_id, command_id, request_hash, command_bytes,
+         target_address, routed_space_id, status, provenance, attribution, action_id, correlation_id,
+         expected)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, 'pending', 'attributed', $7::jsonb, $8, $8, '{}')
+       ON CONFLICT (tenant_id, command_id) DO NOTHING
+       RETURNING command_id`,
+      [
+        job.tenantId,
+        commandId,
+        `sha256:${await sha256Hex(commandBytes)}`,
+        commandBytes,
+        JSON.stringify(target),
+        job.spaceId,
+        JSON.stringify(attribution),
+        job.consolidationId,
+      ],
+    );
+    if (receipt.rows.length === 0)
+      throw new Error(
+        `consolidation ${job.consolidationId} found its commit receipt already taken`,
+      );
+    await this.client.query(
+      `INSERT INTO clockgrove.authority_decisions (tenant_id, authority_decision_id, command_id,
+         outcome, world_id, timeline_id, action_id, attribution, inputs)
+       VALUES ($1, $2, $3, 'allow', $4, $5, $6, $7::jsonb, $8::jsonb)`,
+      [
+        job.tenantId,
+        decisionId,
+        commandId,
+        job.worldId,
+        job.timelineId,
+        job.consolidationId,
+        JSON.stringify(attribution),
+        JSON.stringify({
+          principalId,
+          roles: [],
+          grants: [],
+          privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
+        }),
+      ],
+    );
+    await this.client.query(
+      `UPDATE clockgrove.command_receipts
+          SET status = 'committed', authority_decision_id = $3, committed_at = statement_timestamp()
+        WHERE tenant_id = $1 AND command_id = $2`,
+      [job.tenantId, commandId, decisionId],
+    );
+    return decisionId;
+  }
+
+  /** Moves the belief's current-belief row to this revision, as `PostgreSqlPerceptionStore` does. */
+  private async projectBelief(
+    job: ConsolidationJobRecord,
+    principalId: PrincipalId,
+    draft: CognitiveEventDraft,
+  ): Promise<void> {
+    const payload = draft.payload as unknown as BeliefRevisedPayload;
+    await this.client.query(
+      `INSERT INTO clockgrove.actor_beliefs (
+         tenant_id, world_id, timeline_id, actor_id, belief_id, revision, revision_event_id,
+         confidence, status, payload, principal_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11)
+       ON CONFLICT (tenant_id, timeline_id, actor_id, belief_id) DO UPDATE
+         SET revision = EXCLUDED.revision, revision_event_id = EXCLUDED.revision_event_id,
+             confidence = EXCLUDED.confidence, status = EXCLUDED.status,
+             payload = EXCLUDED.payload, principal_id = EXCLUDED.principal_id,
+             updated_at = DEFAULT
+       WHERE actor_beliefs.revision < EXCLUDED.revision`,
+      [
+        job.tenantId,
+        job.worldId,
+        job.timelineId,
+        draft.actorId,
+        payload.beliefId,
+        payload.revision,
+        draft.eventId,
+        payload.confidence,
+        payload.status,
+        JSON.stringify(draft.payload),
+        principalId,
+      ],
+    );
+  }
+
+  /** Writes the search row of a belief revision this transaction inserted, as the perception pass does. */
+  private async indexForSearch(tenantId: string, eventId: string): Promise<void> {
+    await this.client.query(
+      `INSERT INTO clockgrove.cognitive_search (
+         tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence, source_kind, source_id,
+         revision, epistemic, content, byte_length, source_hash, principal_id)
+       SELECT tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence, source_kind,
+              source_id, revision, epistemic, content, byte_length, source_hash, principal_id
+         FROM clockgrove.cognitive_search_journal
+        WHERE tenant_id = $1 AND event_id = $2`,
+      [tenantId, eventId],
+    );
+  }
+
+  private async lock(key: string): Promise<void> {
+    await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [key]);
+  }
+
+  private async readRow(tenantId: string, consolidationId: string): Promise<Row | undefined> {
+    const result = await this.client.query(
+      `SELECT ${JOB_COLUMNS} FROM clockgrove.consolidation_jobs
+        WHERE tenant_id = $1 AND consolidation_id = $2`,
+      [tenantId, consolidationId],
+    );
+    return result.rows[0] as Row | undefined;
+  }
+
+  private transaction<T>(
+    tenantId: string,
+    worldId: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    return withClientTransaction(
+      this.client,
+      { authorization: systemAuthorization(tenantId, worldId) },
+      operation,
+    );
+  }
+}

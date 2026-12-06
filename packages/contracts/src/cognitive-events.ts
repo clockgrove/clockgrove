@@ -31,12 +31,16 @@ export const BELIEF_REVISED_SCHEMA_VERSION = 2;
 /** `RelationshipRevised` is registered at version 1, with its body (`docs/protocols/cognitive-events.md`). */
 export const RELATIONSHIP_REVISED_SCHEMA_VERSION = 1;
 
+/** `ConsolidationRecorded` is registered at version 1, with its body (`docs/protocols/consolidation.md`). */
+export const CONSOLIDATION_RECORDED_SCHEMA_VERSION = 1;
+
 /** The privacy class of every cognitive event. */
 export const COGNITIVE_PRIVACY_CLASS = "private_cognition" satisfies PrivacyCategory;
 
 /** Each cognitive event type and the member naming its subject, in UTF-16 order of type. */
 export const COGNITIVE_EVENT_SUBJECTS = Object.freeze({
   BeliefRevised: "beliefId",
+  ConsolidationRecorded: "consolidationId",
   EpisodeRecorded: "episodeId",
   EvidenceReferenced: "evidenceId",
   PerceptionRecorded: "perceptionId",
@@ -55,6 +59,7 @@ export function cognitiveEventSchemaVersion(type: CognitiveEventType): number {
   if (type === "EpisodeRecorded") return EPISODE_RECORDED_SCHEMA_VERSION;
   if (type === "BeliefRevised") return BELIEF_REVISED_SCHEMA_VERSION;
   if (type === "RelationshipRevised") return RELATIONSHIP_REVISED_SCHEMA_VERSION;
+  if (type === "ConsolidationRecorded") return CONSOLIDATION_RECORDED_SCHEMA_VERSION;
   return COGNITIVE_EVENT_SCHEMA_VERSION;
 }
 
@@ -614,6 +619,74 @@ export function decodeRelationshipRevised(
   });
 }
 
+/** A consolidation job's ID: `consolidation:` and a SHA-256 (`docs/protocols/consolidation.md`). */
+export const CONSOLIDATION_ID_PATTERN = /^consolidation:[0-9a-f]{64}$/;
+
+/** A manifest hash: `sha256:` and the SHA-256 of the manifest's canonical bytes. */
+export const CONSOLIDATION_MANIFEST_HASH_PATTERN = /^sha256:[0-9a-f]{64}$/;
+
+/**
+ * The version-1 payload of `ConsolidationRecorded`: one committed consolidation job of the actor, the
+ * hash of the frozen manifest it read and the event IDs of the belief revisions it committed.
+ */
+export interface ConsolidationRecordedPayload {
+  /** The job ID. */
+  readonly consolidationId: string;
+  readonly provenance: CognitiveProvenance;
+  readonly manifestHash: string;
+  /** The `BeliefRevised` event IDs committed with it, sorted, unique; may be empty. */
+  readonly committedEventIds: readonly string[];
+  readonly simulationTime: number;
+}
+
+/** Decodes a version-1 `ConsolidationRecorded` payload; any breach throws `ContractDecodeError`. */
+export function decodeConsolidationRecorded(
+  payload: unknown,
+  path = "payload",
+): ConsolidationRecordedPayload {
+  const input = record(payload, path);
+  exactKeys(
+    input,
+    ["consolidationId", "provenance", "manifestHash", "committedEventIds", "simulationTime"],
+    [],
+    path,
+  );
+  const consolidationId = string(input.consolidationId, `${path}.consolidationId`);
+  if (!CONSOLIDATION_ID_PATTERN.test(consolidationId))
+    throw new ContractDecodeError(`${path}.consolidationId`, "expected a consolidation: ID");
+  const manifestHash = string(input.manifestHash, `${path}.manifestHash`);
+  if (!CONSOLIDATION_MANIFEST_HASH_PATTERN.test(manifestHash))
+    throw new ContractDecodeError(`${path}.manifestHash`, "expected a sha256: hash");
+  const committedEventIds = array(
+    input.committedEventIds,
+    `${path}.committedEventIds`,
+    (item, itemPath) => {
+      const id = string(item, itemPath);
+      if (!BELIEF_REVISION_ID_PATTERN.test(id))
+        throw new ContractDecodeError(itemPath, "expected a belief-revision: ID");
+      return id;
+    },
+  );
+  committedEventIds.forEach((id, index) => {
+    const before = committedEventIds[index - 1];
+    if (before !== undefined && !(before < id))
+      throw new ContractDecodeError(
+        `${path}.committedEventIds[${index}]`,
+        "expected unique IDs in sorted order",
+      );
+  });
+  const provenance = decodeCognitiveProvenance(input.provenance, `${path}.provenance`);
+  if (provenance.acquisition !== "consolidation")
+    throw new ContractDecodeError(`${path}.provenance.acquisition`, "expected consolidation");
+  return freeze({
+    consolidationId,
+    provenance,
+    manifestHash,
+    committedEventIds,
+    simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
+  });
+}
+
 export type CognitiveEventProblem =
   | "cognitive-privacy-class"
   | "cognitive-schema-version"
@@ -623,8 +696,8 @@ export type CognitiveEventProblem =
  * The first contract rule a cognitive event breaks, or `undefined`: its class must be
  * `private_cognition`, its schema version must be the one its type is registered at
  * (`cognitiveEventSchemaVersion`), and its payload must carry the type's subject ID and decodable
- * provenance owned by `actorId`. A `PerceptionRecorded`, `EpisodeRecorded`, `BeliefRevised` or
- * `RelationshipRevised` must also decode as its body.
+ * provenance owned by `actorId`. A `PerceptionRecorded`, `EpisodeRecorded`, `BeliefRevised`,
+ * `RelationshipRevised` or `ConsolidationRecorded` must also decode as its body.
  */
 export function cognitiveEventProblem(event: {
   readonly type: CognitiveEventType;
@@ -646,6 +719,7 @@ export function cognitiveEventProblem(event: {
     if (event.type === "EpisodeRecorded") decodeEpisodeRecorded(payload);
     if (event.type === "BeliefRevised") decodeBeliefRevised(payload);
     if (event.type === "RelationshipRevised") decodeRelationshipRevised(payload);
+    if (event.type === "ConsolidationRecorded") decodeConsolidationRecorded(payload);
   } catch (error) {
     if (error instanceof ContractDecodeError) return "cognitive-provenance-missing";
     throw error;
