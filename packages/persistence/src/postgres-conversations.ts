@@ -23,6 +23,7 @@ import {
   type RuntimeAuthorizationContext,
   recordedInputs,
   renderPrompt,
+  type SkillValidationContext,
   type StoredCommandProposal,
   type TurnAcceptance,
   type TurnCommandRecord,
@@ -38,6 +39,7 @@ import {
   type BrowserScope,
   CANCELLABLE_TURN_PHASES,
   type ContextManifest,
+  type ContextManifestEntry,
   type ConversationMessage,
   type ConversationSession,
   type ConversationTranscript,
@@ -53,6 +55,7 @@ import {
   type OfferList,
   type OfferShowRequest,
   type PartitionId,
+  resolveDocumentPath,
   type SpaceId,
   type TalkCommandOutcome,
   type TalkReceipt,
@@ -100,6 +103,12 @@ export function conversationMessageLimit(setting: string | undefined): number {
 
 const TEXT_MEDIA_TYPE = "text/plain;charset=utf-8";
 const JSON_MEDIA_TYPE = "application/json";
+/**
+ * A document proposal as it commits with its turn: from the reply, with the capabilities the actor
+ * holds this turn, which only the reply's proposal carries (issue 500); or from a `document.write`.
+ */
+type TurnProposal = DocumentProposal & { readonly capabilities?: readonly string[] };
+
 /** A command proposal's artifact ID carries this infix; a document proposal's does not. */
 const COMMAND_ARTIFACT_INFIX = ":command:";
 const isCommandArtifact = (artifactId: string) => artifactId.includes(COMMAND_ARTIFACT_INFIX);
@@ -1219,20 +1228,26 @@ export class PostgreSqlConversationStore implements ConversationStore {
   async commitTurn(
     participant: ConversationParticipant,
     fiber: TurnFiber,
+    capabilities: readonly string[] = [],
   ): Promise<TurnFiber | undefined> {
     const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
     if (fiber.runId === null || fiber.replyArtifactId === null)
       throw new Error("a committing turn has a run and an answer");
     const { runId, replyArtifactId } = fiber;
     const count = Number(stored.row.message_count);
-    const proposal =
+    // Only the reply's own proposal may adopt a skill, validated against the turn's capabilities;
+    // a `document.write` call carries none, so a governed path stays refused for it (issue 500).
+    const proposal: TurnProposal | undefined =
       fiber.proposalArtifactId === null
         ? undefined
         : isCommandArtifact(fiber.proposalArtifactId)
           ? await this.grantedDocumentWrite(participant, fiber, runId)
-          : (JSON.parse(
-              await this.text(participant, stored, fiber.proposalArtifactId, "private_cognition"),
-            ) as DocumentProposal);
+          : {
+              ...(JSON.parse(
+                await this.text(participant, stored, fiber.proposalArtifactId, "private_cognition"),
+              ) as DocumentProposal),
+              capabilities,
+            };
     return this.fenced(async () => {
       const written = await this.commitTalk(
         participant,
@@ -1720,7 +1735,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       readonly run: string;
       readonly replyArtifact: string;
       readonly outcomeCode?: string | null;
-      readonly proposal?: DocumentProposal;
+      readonly proposal?: TurnProposal;
     },
     checkpoint: () => Promise<TurnFiber | undefined>,
   ): Promise<TurnFiber | undefined> {
@@ -1825,9 +1840,24 @@ export class PostgreSqlConversationStore implements ConversationStore {
     stored: StoredSession,
     request: { readonly sessionId: string },
     runId: string,
-    proposal: DocumentProposal,
+    proposal: TurnProposal,
   ): Promise<void> {
     const row = stored.row;
+    // A skill the reply proposes is validated against this run's own manifest (issue 500).
+    let skill: SkillValidationContext | undefined;
+    if (
+      proposal.capabilities !== undefined &&
+      resolveDocumentPath(proposal.path)?.kind === "skill"
+    ) {
+      const manifest = await this.client.query(
+        `SELECT entries FROM clockgrove.context_manifests WHERE tenant_id = $1 AND run_id = $2`,
+        [row.tenant_id, runId],
+      );
+      const entries = (manifest.rows[0] as Row | undefined)?.entries as
+        | ContextManifestEntry[]
+        | undefined;
+      skill = { entries: entries ?? [], capabilities: proposal.capabilities };
+    }
     const head = await this.client.query(
       `SELECT current_version FROM clockgrove.actor_documents
         WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4 AND path = $5`,
@@ -1842,7 +1872,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
       changeSetId: `${runId}:documents`,
       principalId: participant.principalId,
       personaId: participant.personaId,
-      proposer: { kind: "model", runId, sessionId: request.sessionId },
+      proposer: {
+        kind: "model",
+        runId,
+        sessionId: request.sessionId,
+        ...(skill === undefined ? {} : { skill }),
+      },
       operations: [
         current === undefined
           ? { op: "create", path: proposal.path, content: proposal.content }

@@ -477,6 +477,11 @@
     "claim": "Native execution settles before the fixture closes, so no recovery work outlives its database",
     "reason": "Nightly (questions 3 and 4): a recovery claim whose time is the method (stopping and restarting a stack, an outage); it protects a stack claim the testing runbook keeps on the full stack."
   },
+  "test/skill-documents.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 9.9,
+    "claim": "A turn adopts a validated SKILL.md as a governed, versioned document; each refusal is typed and writes nothing, and an operator archives it"
+  },
   "test/observer-authority.postgres.test.ts": {
     "tier": 0,
     "seconds": 4.1,
