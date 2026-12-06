@@ -37,7 +37,7 @@ Only tier 0 blocks a merge. Tier 0, on pull requests: checks, simulation, databa
 - Every config loads `scripts/test-file-limit.mjs`, which fails a file over its tier's budget (`scripts/test-file-limit.json`) or unlisted. Long runs are exempt.
 - `pnpm check` refuses an unlisted file, a missing claim or reason, or a raised budget; `tests/ci/test-tiers.test.mjs` checks listed seconds against budgets.
 - `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/affected.mjs` gates uncached suites on pull requests: docs-only changes run no database test.
-- A red tier 1 or 2 run opens a P0 issue (tier 1: `scripts/ci/red-tier-report.mjs`).
+- Red tiers open P0 issues (tier 1: `scripts/ci/red-tier-report.mjs`).
 
 ## A slow test must earn its time
 
