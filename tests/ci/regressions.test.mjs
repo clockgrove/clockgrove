@@ -362,7 +362,19 @@ it("a change runs the supply-chain and infrastructure checks only when it touche
       "test-cloud",
     ]);
   expect(names(undefined)).toHaveLength(6);
-  expect(shareCommands("tests", changeScope([]))).toEqual([["test", ["pnpm", "test"]]]);
+  expect(shareCommands("tests", changeScope([]))).toHaveLength(2);
+});
+// Issue 726: tier 0 runs the suites Turborepo never caches only when the change can affect them.
+it("a change runs the runtime, database and replay suites only when it affects their packages", () => {
+  const names = (share, suites) =>
+    shareCommands(share, changeScope([]), suites).map(([name]) => name);
+  const none = { runtime: false, database: false, replay: false };
+  expect(names("tests", none)).toEqual(["test"]);
+  expect(names("database", none)).toEqual([]);
+  const runtime = { runtime: true, database: true, replay: false };
+  expect(names("tests", runtime)).toEqual(["test", "test-runtime"]);
+  expect(names("database", runtime)).toEqual(["test-db", "db-verify"]);
+  expect(names("database", { ...none, replay: true })).toEqual(["test-replay"]);
 });
 it("Quality measures a pull request against the main its merge commit was built on, not the event's base.sha", () =>
   inTemporary("clockgrove-contract-base-", async (directory) => {
