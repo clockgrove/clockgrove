@@ -1,5 +1,8 @@
-import { basename } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ACTUAL_SUFFIX } from "../../cli/pack-source.js";
+import { parseReference } from "../../cli/reference.js";
 import {
   checkArtifactImmutability,
   checkContractCoverage,
@@ -9,7 +12,13 @@ import {
   checkValidateAndBuild,
 } from "./checks.js";
 import { checkEngineNeutrality } from "./neutrality.js";
-import { discoverPackDirectories, loadAllPacks, loadPack, SMALL_PACKS } from "./pack-source.js";
+import {
+  CONFORMANCE_WORLDS_ROOT,
+  discoverPackDirectories,
+  loadAllPacks,
+  loadPack,
+  SMALL_PACKS,
+} from "./pack-source.js";
 import { ResourceLedger } from "./runtime.js";
 import { checkScenarios } from "./scenarios.js";
 
@@ -43,6 +52,28 @@ describe("pack conformance", () => {
 
   it("keeps engine sources free of pack identities and reference-world names", async () => {
     await checkEngineNeutrality(await loadAllPacks());
+  });
+
+  it("commits only reference files, under 1 MiB together", () => {
+    const files = readdirSync(CONFORMANCE_WORLDS_ROOT, { recursive: true, encoding: "utf8" })
+      .filter(
+        (path) =>
+          basename(dirname(path)) === "goldens" &&
+          path.endsWith(".json") &&
+          !path.endsWith(ACTUAL_SUFFIX),
+      )
+      .map((path) => ({ path, bytes: readFileSync(join(CONFORMANCE_WORLDS_ROOT, path)) }));
+    for (const { path, bytes } of files)
+      expect(parseReference(bytes), `${path} is not a reference file`).not.toBeNull();
+    const total = files.reduce((sum, file) => sum + file.bytes.length, 0);
+    const largest = files.reduce(
+      (top, file) => (file.bytes.length > top.bytes.length ? file : top),
+      { path: "none", bytes: new Uint8Array() },
+    );
+    expect(
+      total,
+      `references total ${total} bytes; largest ${largest.path} (${largest.bytes.length} bytes)`,
+    ).toBeLessThan(1_048_576);
   });
 
   for (const directory of directories) {

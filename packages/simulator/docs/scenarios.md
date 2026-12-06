@@ -319,6 +319,10 @@ change it. Other run fields match a full recording, except that `commands` drops
   `{ count, digest }` of exactly the compared view (`rules` is `{ intents, trace, firings, cooldowns }`).
   Equivalences over `events`, `decisions` and `rules` compare these; `eventCounts` and `finalState`
   compare as in full recording. Results equal the full recording's.
+- `eventBlocks`: `{ size, hashes }`, 8 hex characters per block of `size` events, at most 4096 blocks
+  (`size` doubles from 1). A leaf is `sha256(canonicalBytes(record))`, a block the tree over its leaves,
+  each node `sha256(left + right)` (hex text), all cut to 8 hex, so two blocks combine into one of the
+  next size. A reference miss uses them to name where the events first differ.
 - `eventCountAssertions`: `{ id, observed }` per `eventCount` assertion on the run. `path` assertions
   read the summarised run, so a path into a replaced list finds `{ count, digest }`.
 

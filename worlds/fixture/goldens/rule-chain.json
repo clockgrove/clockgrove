@@ -33,6 +33,10 @@
   },
   "runs": [
     {
+      "eventBlocks": {
+        "hashes": "09b3a6e6a4d9f90ab5c41e78a49e25dd802ead5439e5eabdaa02a8b0d469f26ed5a56a96e1ff6df1fe15fdc425435b26bcbaac79f0c097051d64c13c27858a14f017c6886e18efd2a899937804d952b02e7b3e84903b6ebe89d0a055559199f1a81fea55a5c9eade7dbe0d301c96db1d934a3c80",
+        "size": 1
+      },
       "finalStateHash": "8b6f1b38b2525faaf4e5681fcbf357eaddbd812cff52cf39ce25d79348209021",
       "name": "main",
       "parity": {
@@ -73,6 +77,10 @@
       }
     },
     {
+      "eventBlocks": {
+        "hashes": "09b3a6e6a4d9f90ab5c41e78a49e25dd802ead5439e5eabdaa02a8b0d469f26ed5a56a96e1ff6df1fe15fdc425435b26bcbaac79f0c097051d64c13c27858a14f017c6886e18efd2a899937804d952b02e7b3e84903b6ebe89d0a055559199f1a81fea55a5c9eade7dbe0d301c96db1d934a3c80",
+        "size": 1
+      },
       "finalStateHash": "8b6f1b38b2525faaf4e5681fcbf357eaddbd812cff52cf39ce25d79348209021",
       "name": "uninterrupted",
       "parity": {
