@@ -74,6 +74,7 @@ const OWN_RUNTIME: Readonly<Record<string, string>> = {
   "apps/runtime/test/autonomous-parity.postgres.test.ts": BOTH,
   "apps/runtime/test/autonomous-recovery.postgres.test.ts": RESTARTS,
   "apps/runtime/test/conversations.journey.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/decision-evidence/belief-check.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/decision-evidence/moderation-shadow.postgres.test.ts": RESTARTS,
   "apps/runtime/test/decision-evidence/retention.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/decision-evidence/shadow.postgres.test.ts": LOSES_STORAGE,
@@ -785,6 +786,8 @@ export async function withNativeWorldOwner(
           [
             "ACTOR_REPLY_SHADOW_CONFIG",
             "NATIVE_ACTOR_REPLY_SHADOW_SCRIPT",
+            "BELIEF_CHECK_SHADOW_CONFIG",
+            "NATIVE_BELIEF_CHECK_SHADOW_SCRIPT",
             "CONVERSATION_MESSAGE_LIMIT",
             "ACTIVATION_EVENT_PAGE",
           ].flatMap((key) => (process.env[key] === undefined ? [] : [[key, process.env[key]]])),

@@ -85,7 +85,7 @@ import {
   constructTrustedExecutionContext,
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
-import type { ModelGateway } from "@clockgrove/model-gateway";
+import type { DecisionAdapter, ModelGateway } from "@clockgrove/model-gateway";
 import {
   PostgreSqlActorDocuments,
   PostgreSqlActorReplyShadow,
@@ -140,6 +140,7 @@ import {
   readSelfResults,
   reconcileWorldCatchUp,
   reconcileWorldProvisioning,
+  recordBeliefCheckPass,
   recordPerceptionPass,
   recordRulePass,
   ruleExecutionEnabled,
@@ -1110,6 +1111,26 @@ export class SpaceDO extends OwnerAdapter {
           await this.perceptionPass();
           const done = await recordPerceptionPass(this.environment, result);
           recorded ||= done.recorded;
+          const checks = done.beliefChecks;
+          if (checks?.length) {
+            this.state.waitUntil(
+              recordBeliefCheckPass(
+                this.environment,
+                first,
+                checks,
+                this.beliefCheckAdapter(),
+              ).catch((error: unknown) =>
+                this.logger.log(
+                  runtimeLogRecord("warn", "belief_check_shadow_failed", {
+                    tenantId: first.tenantId,
+                    worldId: first.worldId,
+                    timelineId: first.timelineId,
+                    failureClass: queueFailureClass(error),
+                  }),
+                ),
+              ),
+            );
+          }
           if (!done.continue) break;
         }
       } catch (error) {
@@ -1212,6 +1233,10 @@ export class SpaceDO extends OwnerAdapter {
   }
   /** Runs before each perception pass; production has nothing to do, a test owner injects faults. */
   protected async perceptionPass(): Promise<void> {}
+  /** Uses the configured provider in production. Native tests supply a scripted decision adapter. */
+  protected beliefCheckAdapter(): DecisionAdapter | undefined {
+    return undefined;
+  }
   /** Resolves once every pass scheduled so far has settled. */
   protected settledPerceptions(): Promise<void> {
     return this.#perceptions;

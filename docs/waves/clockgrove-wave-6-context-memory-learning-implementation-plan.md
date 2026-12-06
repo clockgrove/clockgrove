@@ -1,10 +1,10 @@
 # Clockgrove Wave 6: Context, Memory, Relationships, and Learning
 
 **Status:** Coding-agent implementation specification  
-**Version:** 1.7  
-**Date:** October 19, 2026
-**Wave:** 6 of 10  
-**Assumptions:** Waves 0–5 are qualified; cognitive runs and private event streams are stable  
+**Version:** 1.8
+**Date:** December 6, 2026
+**Wave:** 6
+**Assumptions:** The local native owner and PostgreSQL provide the command, replay, and governed context paths described in §2.
 **Development tooling:** external tools such as `clockgrove/pendulum` may execute this wave; their prompts, transcripts, memory, and state never enter world-memory data unless an explicit product ingestion path authorizes them.  
 
 ---
@@ -31,25 +31,22 @@ First prove recognizable learning: an attributed experience changes a later acti
 
 Use authorized FTS and the minimal evidence/episode/belief path for this behavior proof. Then broaden exact vector retrieval, graph projections, relationships/teaching, consolidation, media ingestion and workspace health in separate Objectives. Approximate indexing follows a demonstrated corpus/performance need; vector and broad ingestion qualification remain full-wave obligations, not prerequisites for the first behavioral proof.
 
-Own scoped external-observation ingestion, raw/normalized/interpreted provenance and wall/simulation-time mapping here; use Wave 5 governed capabilities for actor-initiated lookup. Wave 8 integrates a bounded live feed and actor research into the neighborhood. Captured/scripted fixtures serve deterministic CI, and live evidence remains separately identified.
+Own scoped external-observation ingestion, raw/normalized/interpreted provenance and wall/simulation-time mapping here. Actor-initiated lookup uses [governed capabilities](../protocols/capabilities.md#remote-mcp-capabilities). Wave 8 integrates a bounded live feed and actor research into the neighborhood. Captured/scripted fixtures serve deterministic CI, and live evidence remains separately identified.
 
 ---
 
 ## 2. Entry conditions
 
-These are the full-wave/default entry conditions. A named local-development Objective may consume only accepted prerequisite capabilities under the ADR's recorded readiness exception; its Issue must preserve pending qualification obligations and the selected path's mandatory safety evidence.
+Wave 6 uses the local native owner and a disposable PostgreSQL database. Each Objective consumes its accepted prerequisite capabilities and records pending evidence and mandatory safety checks under the incremental-delivery ADR.
 
-- Wave 5 qualification manifest is green.
-- Sessions, messages, turns, runs, steps, context manifests, actor activation, capability grants, and effect intents are stable.
-- Journal supports access-controlled cognitive streams and atomic event/projection/outbox commits.
-- ActorAgentDO can receive deduplicated perceptions and activate a recoverable run.
-- PostgreSQL has FTS and pgvector enabled with measured baselines locally and on the validation deployment.
-- R2 protected artifact access, IngestionWorkflow skeleton, Queue indexing channel, and retention hooks are available.
-- Decision traces expose candidate features so memory/relationship effects can be measured rather than asserted.
+- The native owner records authorized commands, causal receipts, and events in the PostgreSQL journal for exact replay. [Runtime world commands](../protocols/runtime-world-commands.md)
+- The PostgreSQL journal commits events, projections, and dispatch intents atomically and protects cognitive streams by world, timeline, and privacy. [Shared contracts](../protocols/shared-contracts.md)
+- Sessions, messages, turns, recoverable runs, steps, context manifests, capability grants, and effect intents support governed actor activity. The native owner can record deduplicated perceptions and activate the actor. [Runs](../protocols/runs.md) · [Cognitive events](../protocols/cognitive-events.md)
+- The local PostgreSQL baseline supplies full-text search and pgvector. The wave measures retrieval baselines as part of qualification. [Database runbook](../runbooks/database.md)
+- Protected artifacts, source ingestion, and retention use the existing runtime contracts. The wave integrates the indexing and consolidation steps with their first consumers. [Context ingestion](../protocols/context-ingestion.md) · [Consolidation](../protocols/consolidation.md)
+- Recorded decision traces expose candidate features and the learned evidence a decision used. [Cognitive events](../protocols/cognitive-events.md#what-a-routine-decision-read)
 
-Amended (2026-10-19, 2026-10-31): Wave 2 snapshots copy one `public_scene` partition document, so this wave splits private cognition out of it before private data lands there. Normalized read models deferred from Wave 2 are built here, with that split, rebuilt from replay. Until then Wave 4 RW-0407's object history reads the event journal. Decision traces come from Wave 4 RW-0407.
-
-Amended (2026-10-19): this wave builds the `cognitive-indexing` Queue channel on Wave 3's generic Queue path, and the ingestion and consolidation Workflows on the Wave 0 shells. Wave 3 does not deliver them. Reason: they are built with their first consumer.
+A `public_scene` snapshot contains one public partition document. Keep private cognition in access-controlled streams and rebuild normalized read models through replay. Object history and decision traces read journaled evidence.
 
 ---
 
@@ -69,7 +66,7 @@ Amended (2026-10-19): this wave builds the `cognitive-indexing` Queue channel on
 | Embedding/index | Retrieval acceleration | Rebuildable projection |
 | Raw artifact | Source document/audio/image/provider payload | Protected durable evidence with retention |
 
-Amended (2026-10-27, 2026-10-31): this wave inherits from Wave 1 (Wave 1 §5.2) the registration of three planned components, each with its first consumer: the Cognition and Memory references with perception, episodes and beliefs (RW-0605, RW-0606), and Social with the relationship domain (RW-0607). Personality (traits, preferences, aversions and communication style), which issue 847 assigned here, is registered instead by Wave 8 RW-0803 with its first consumer, persona and conversation behaviour.
+Register components with their first consumers. Cognition and Memory references arrive with perception, episodes and beliefs (RW-0605, RW-0606). Social arrives with relationships (RW-0607). Wave 8 RW-0803 owns Personality (traits, preferences, aversions and communication style) with persona and conversation behavior.
 
 ### 3.2 Truth separation
 
@@ -87,40 +84,26 @@ An LLM may propose a memory/belief update. A validator applies schema, attributi
 
 ## 4. Owned code and configuration
 
+The wave extends these engine surfaces and their corresponding schema, fixtures, and tests.
+
 ```text
-apps/runtime/src/ingestion/
-apps/runtime/src/indexing/
-apps/runtime/src/consolidation/
-apps/runtime/src/durable-objects/actor-agent/memory/
-apps/web/src/context/
-apps/web/src/memory/
-apps/web/src/relationships/
-apps/web/src/learning/
-apps/web/src/inspector/cognition/
-packages/contracts/src/context/
-packages/contracts/src/perceptions/
-packages/contracts/src/memory/
-packages/contracts/src/beliefs/
-packages/contracts/src/relationships/
-packages/contracts/src/learning/
-packages/application/src/ingestion/
-packages/application/src/retrieval/
-packages/application/src/cognition/
-packages/application/src/consolidation/
-packages/application/src/learning/
-packages/persistence/src/context/
-packages/persistence/src/vector/
-packages/persistence/src/graph/
-packages/cognition/src/memory/
-packages/cognition/src/beliefs/
-packages/cognition/src/relationships/
-packages/testkit/src/context/
-packages/testkit/src/memory/
-tests/evals/{retrieval,memory,beliefs,learning}/
-docs/protocols/{context-ingestion,cognitive-events,consolidation,learning}.md
+apps/runtime/src/ingestion*.ts
+apps/runtime/src/{cognition,perceptions,decision-cognition,graph-inspector}.ts
+apps/runtime/test/
+packages/contracts/src/{cognition,cognitive-events,ingestion,consolidation}.ts
+packages/contracts/src/graph/
+packages/application/src/{cognition,world-perception,world-graph,consolidation}.ts
+packages/application/src/ingestion*.ts
+packages/kernel/src/cognition/
+packages/persistence/src/postgres-{cognitive-journal,consolidation,ingestion,perceptions,world-graph}.ts
+db/schema/
+worlds/fixture/
+docs/protocols/{context-assembly,context-ingestion,cognitive-events,consolidation,world-graph}.md
 ```
 
-Search/vector/graph code cannot bypass application authorization or expose direct database handles to ActorAgentDO/model tools.
+The bounded learning contract belongs in `docs/protocols/learning.md`.
+
+Search, vector, and graph reads apply application authorization before ranking or disclosure. Model tools receive only authorized results, through governed capabilities.
 
 ---
 
@@ -165,11 +148,11 @@ Every derivative retains source artifact, rendition, extractor/model version, by
 
 RW-0601 owns an adapter for a declared external observation source, preserving raw input, normalized observation, actor interpretation, source/time/version provenance, freshness and replay mode. Wall/simulation-time mapping is explicit. An observation is evidence or an authorized command proposal, never an arbitrary write to physical truth.
 
-Wave 5 capability/MCP authority governs actor-initiated weather/route research. Captured/scripted observations and lookup receipts support deterministic CI; Wave 8 separately qualifies at least one bounded live observation feed and one actor-initiated MCP lookup. Choose the actual source/provider and resource bounds within existing authority before live calls.
+The [capability and MCP contracts](../protocols/capabilities.md#remote-mcp-capabilities) govern actor-initiated weather or route research. Captured/scripted observations and lookup receipts support deterministic CI. Wave 8 separately qualifies at least one bounded live observation feed and one actor-initiated MCP lookup. Choose the actual source/provider and resource bounds within existing authority before live calls.
 
 ### 5.4 Media
 
-The contracts support text, document, image, audio/voice, link, and structured payloads. Initial production implementation may ship text/document plus voice transcription, but every unsupported type fails explicitly. Original media remains a protected artifact subject to policy; extracted text is never treated as higher authority than its source.
+The contracts support text, document, image, audio/voice, link, and structured payloads. The initial implementation may ship text/document plus voice transcription, and every unsupported type fails explicitly. Original media remains a protected artifact subject to policy, and extracted text retains the authority of its source at most.
 
 ---
 
@@ -193,7 +176,7 @@ Never retrieve broadly and filter private results in application memory.
 
 ### 6.2 Lexical and structured search
 
-PostgreSQL FTS is the first production index. Support entity/type/time/space/source/privacy filters, deterministic tie-breaks, stable cursoring, highlight spans, and explainable rank features.
+PostgreSQL FTS is the first lexical index. Support entity/type/time/space/source/privacy filters, deterministic tie-breaks, stable cursoring, highlight spans, and explainable rank features.
 
 ### 6.3 Vector seam
 
@@ -290,7 +273,7 @@ Requirements:
 
 “Dreaming” is a product label for bounded consolidation/reflection, not permission to invent canonical events.
 
-Amended (2026-11-07): under the [actor decision ladder](../adr/clockgrove-adr-actor-decision-ladder.md) (§6), most consolidation steps are policy-declared decision points answered by a bounded decision model: episode keep or decay (Score), clustering (Choice of theme), evidence against a belief (Choice of supports, contradicts or unrelated, with the belief-update maths staying deterministic), relationship shift (Choice of warmer, cooler or unchanged, applied by deterministic policy), surprise or unresolved goal (Boolean or Score) and whether a repeated behaviour is worth a skill (Boolean). The LLM writes only summaries and `SKILL.md` drafts and repairs genuinely contradictory memories, following the model routing rule (cheapest qualified route for low-consequence classification, salience and memory-candidate selection; no routing LLM). Dreaming is also where journaled decision-model choices are distilled into compiled policy (§12.2 amendment). Each decision point has a deterministic fallback, its answer is journaled like every other output, the scripted-model re-run and recorded-output replay above still hold, and the requirements above are unchanged.
+Most consolidation steps use policy-declared decision points and a bounded decision model. It scores episode retention or decay, chooses a cluster theme, classifies evidence as supporting, contradicting or unrelated to a belief, chooses a relationship shift (warmer, cooler or unchanged), judges surprise or unresolved goals (Boolean or Score), and decides whether repeated behavior warrants a skill (Boolean). Deterministic policy applies belief and relationship updates. Configured policy picks the cheapest qualified route for low-consequence classification, salience and memory-candidate selection. Reserve the LLM for writing summaries and `SKILL.md` drafts and repairing genuinely contradictory memories. Dreaming distills journaled choices into compiled policy (§12.2). Each decision point has a deterministic fallback and journals its answer for recorded-output replay and scripted-model reruns. [Actor decision ladder](../adr/clockgrove-adr-actor-decision-ladder.md)
 
 ---
 
@@ -317,7 +300,7 @@ Each action resolves physical presence/channel, audience, communication success,
 
 ### 12.2 Learned documents and bounded compiled cognition
 
-Wave 6 must produce an actor-authored, versioned `SKILL.md` through the Wave 5 governed document/change-set path. Retain trigger, preconditions, steps/capabilities, evidence, confidence, owner/scope, safety class, validation and source-document versions. Deterministic workspace linting and source-preserving health checks precede any proposed repair.
+Produce an actor-authored, versioned `SKILL.md` through the governed document change-set path. Retain trigger, preconditions, steps/capabilities, evidence, confidence, owner/scope, safety class, validation and source-document versions. Deterministic workspace linting and source-preserving health checks precede any proposed repair. [Governed document change sets](../protocols/context-assembly.md#change-sets)
 
 Implement the bounded policy contract. A compiled policy evaluates familiar inputs deterministically into typed proposals and returns novel, ambiguous, stale or out-of-envelope situations to fresh cognition. The contract needs:
 
@@ -332,7 +315,7 @@ Semantic cognitive documents, artifacts, bindings and evaluations are private ca
 
 Stable learned policy must alter a later decision without a model call; unfamiliar or invalidated inputs must return to the governed cognition path. General reusable code generation remains deferred research.
 
-Amended (2026-11-07): under the [actor decision ladder](../adr/clockgrove-adr-actor-decision-ladder.md), journaled decision-model choices with their features are also compiler sources: the compiler may distill a stable pattern of them into deterministic compiled policy, so repeat decisions stop costing a model call. Distilled policy is governed like any other compiled policy above (source citation, governed adoption, invalidation, abstention and shadow comparison). The novelty check that returns inputs to cognition may itself be a policy-declared decision point, with a deterministic fallback of returning to cognition. The checklist and acceptance above are unchanged.
+The compiler can also distill a stable pattern from journaled decision-model choices and their features into deterministic compiled policy so repeat decisions avoid a model call. Distilled policy requires source citation, governed adoption, invalidation, abstention and shadow comparison. Novelty may itself be a policy-declared decision point with a deterministic fallback that returns to cognition. [Actor decision ladder](../adr/clockgrove-adr-actor-decision-ladder.md)
 
 ---
 
@@ -353,29 +336,22 @@ Required qualification:
 
 ## 13. Multichannel provenance
 
-Memories and claims created from browser chat, a fake channel, a future Slack thread, or a voice memo retain channel, session, participant set, source artifact, speaker assertion, authority mode, and privacy boundary.
+Memories and claims created from a conversation, the deterministic fake channel, a future external channel, or a voice memo retain channel, session, participant set, source artifact, speaker assertion, authority mode, and privacy boundary.
 
-Shared actor memory does not merge transcripts. Cross-session use requires explicit extraction or authorized retrieval, and the response surface receives only participant-safe information. Outbound proactive messages may cite a promise or learned policy, but delivery content undergoes the Wave 5 disclosure and consent checks.
+Transcripts remain scoped to their sessions. Cross-session use requires explicit extraction or authorized retrieval, and responses carry only participant-safe information. Outbound proactive messages may cite a promise or learned policy, subject to the channel's disclosure and recipient consent checks. [Governed outbound delivery](../protocols/channels.md#governed-outbound-delivery)
 
 ---
 
-## 14. Web experience and inspector
+## 14. Inspector reads
 
-Add to the Wave 4/5 entity rail:
+The wave's engine inspector reads cover:
 
-- public relationship and household summaries;
-- authorized memory timeline grouped by episode/claim/belief;
-- direct versus hearsay/inference badges;
-- belief confidence and contradiction history where caller may see it;
-- source/evidence expansion;
-- teaching/learning event view;
-- an authorized field-guide reader showing author, version, contextual advice, uncertainty and permitted sources, plus attributed edition/contradiction history;
-- memory contribution to a selected decision;
-- retrieval trace and exclusion reasons for developer/operator roles;
-- ingestion status, rendition, and source provenance;
-- redaction that preserves causal shape without exposing payload.
+- Public relationship and household summaries, plus caller-scoped episode, claim, belief, teaching and learning history. Reads distinguish direct observation, hearsay and inference, and include belief confidence and contradiction history where permitted.
+- A decision's memory contribution, references to supporting evidence, and retrieval traces with exclusion reasons for authorized developer or operator roles. [Decision cognition](../protocols/cognitive-events.md#following-a-decision-back) · [Context manifests](../protocols/context-assembly.md#the-manifest)
+- A field guide's author, version, contextual advice, uncertainty, permitted sources, and attributed edition and contradiction history.
+- Ingestion status, rendition and source provenance. [Context ingestion](../protocols/context-ingestion.md)
 
-The ordinary player UI emphasizes comprehensible narrative summaries. Raw graph/vector/debug details stay behind the developer inspector.
+Source expansion reauthorizes each read. Redaction preserves the causal shape while withholding protected payloads. Raw graph, vector and diagnostic details require inspector authority. Client presentation is out of scope.
 
 ---
 
@@ -411,7 +387,7 @@ Implement event-time audience evidence, sensory fragments, attention/salience, p
 
 Exit: observation, hearsay, and inference remain distinguishable through replay.
 
-Amended (2026-10-27): RW-0605 inherits from Wave 1 (Wave 1 §5.6) the audience resolver's attention factor, which Wave 1 did not build, and with it the inattentive outcome of the `differential-perception` scenario. In that scenario, one event produces different authorized perceptions for nearby, sheltered, inattentive and absent actors.
+The audience resolver applies the declared attention factor. In the `differential-perception` scenario, one event produces different authorized perceptions for nearby, sheltered, inattentive and absent actors.
 
 ### RW-0606 — Belief domain
 
@@ -421,7 +397,7 @@ Exit: contradictory evidence revises rather than silently replaces the actor’s
 
 ### RW-0607 — Relationship domain
 
-Implement objective/subjective typed edges, asymmetry, parent/family/trust/affection/promise evidence, revisions/decay, retrieval and decision features, privacy, and UI.
+Implement objective/subjective typed edges, asymmetry, parent/family/trust/affection/promise evidence, revisions/decay, retrieval and decision features, privacy, and authorized reads.
 
 Exit: relationship changes have attributed evidence and never broaden authorization.
 
@@ -439,18 +415,18 @@ Exit: the taught kit scenario diverges from control for the declared evidence-ba
 
 ### RW-0610 — Memory qualification and inspector
 
-Assemble fixed corpus, provenance/privacy/retrieval/faithfulness/contradiction/behavior evals, branch/replay tests, UI paths, and full Gracie→kit chain, field-guide faithful revision/sharing/reading, testimony/control comparisons, source-access denial, revocation and derived-content lifecycle.
+Assemble fixed corpus, provenance/privacy/retrieval/faithfulness/contradiction/behavior evals, branch/replay tests, inspector reads, and full Gracie→kit chain, field-guide faithful revision/sharing/reading, testimony/control comparisons, source-access denial, revocation and derived-content lifecycle.
 
-Exit: publish Wave 6 qualification manifest and satisfy the outcome.
+Exit: publish the local Wave 6 qualification manifest and satisfy the outcome.
 
 ---
 
 ## 16. Dependency graph and bounded execution
 
-The first learning checkpoint consumes accepted document/governance and authorized context contracts from Wave 5, plus the minimal perception/episode/belief evidence path. RW-0602 supplies authorized lexical retrieval where needed. Minimal typed evidence references are required; the complete graph and broad consolidation are separate capabilities.
+The first learning checkpoint requires governed documents, authorized context, and the minimal perception, episode and belief evidence path. RW-0602 supplies authorized lexical retrieval where needed. The checkpoint needs only typed evidence references. The full graph and broad consolidation are separate capabilities.
 
 ```text
-Wave 5 documents/context ─ RW-0605 ─ RW-0606 ─ RW-0609 learning/policy checkpoint
+Governed documents/context ─ RW-0605 ─ RW-0606 ─ RW-0609 learning/policy checkpoint
 RW-0601 ─ RW-0602 ─ RW-0603 vector qualification
 RW-0604 graph ─ RW-0607 relationships ─ RW-0608 consolidation
 All complete wave capabilities ─ RW-0610 full-wave qualification
@@ -467,16 +443,17 @@ Potential independent lanes: ingestion/artifacts; FTS/vector evaluation; graph s
 ```text
 pnpm test:ingestion
 pnpm test:retrieval
-pnpm test:vector
 pnpm test:graph
 pnpm test:perception
 pnpm test:beliefs
 pnpm test:relationships
 pnpm test:consolidation
 pnpm test:learning
-pnpm eval:memory
-pnpm qualify:wave6:staging
 ```
+
+Run the listed suites locally against the native owner and PostgreSQL where they exercise the runtime. The vector and memory eval commands (`pnpm test:vector` and `pnpm eval:memory`) are planned with their capabilities. [#550](https://github.com/Clockgrove/Clockgrove/issues/550) · [#549](https://github.com/Clockgrove/Clockgrove/issues/549)
+
+The local qualification command `pnpm qualify:wave6` is planned to assemble the evidence in §21. Hosted qualification is tracked separately and is pending. [#560](https://github.com/Clockgrove/Clockgrove/issues/560) · [#737](https://github.com/Clockgrove/Clockgrove/issues/737)
 
 Required fixtures:
 
@@ -499,7 +476,7 @@ Evaluation reports retrieval precision/recall, authorization failures, provenanc
 
 ## 18. Failure, privacy, and recovery matrix
 
-Inject artifact upload/read failure, extractor/model failure, Workflow deploy/retry, Queue duplicate/lag/DLQ, partial index coverage, embedding version change, concurrent belief revisions, source supersession/deletion, corrupted derived index, ActorAgentDO eviction, and unauthorized inspector/retrieval.
+Exercise the native owner and PostgreSQL locally. Inject artifact write/read failure, extractor/model failure, workflow interruption and retry, duplicate or delayed dispatch and exhausted retries, partial index coverage, embedding version change, concurrent belief revisions, source supersession/deletion, corrupted derived index, owner replacement, and unauthorized inspector/retrieval.
 
 Assert canonical cognitive streams, idempotent disposition, explicit coverage, rebuildability of projections, no cross-scope inclusion, preserved evidence, safe degradation to physical simulation, and deterministic decision behavior at pinned versions.
 
@@ -548,12 +525,13 @@ Wave 6 does not implement:
 - [ ] Gracie's versioned field guide preserves attributed sources, uncertainty and revisions; a kit reads testimony, verifies it firsthand and authors its own evidence-backed next edition.
 - [ ] Guide generation never automatically publishes private cognition; sharing, source expansion, revocation and retention/deletion/rebuild or withdrawal pass existing privacy policy.
 - [ ] Physical world continues when indexing/models/consolidation fail.
-- [ ] Local, eval, replay, deletion, and staging qualifications pass.
+- [ ] The planned `pnpm qualify:wave6` passes against the local native owner and PostgreSQL, including evaluation, replay and deletion evidence. [#560](https://github.com/Clockgrove/Clockgrove/issues/560)
+- [ ] The separate hosted qualification passes. Pending [#737](https://github.com/Clockgrove/Clockgrove/issues/737).
 
-The manifest records commit, schema/policy/model/embedding versions, corpus hash, index coverage, eval reports, privacy matrix, replay hashes, behavioral-control comparison, cognitive-document/policy/evaluation versions and hashes, invalidation/fallback/shadow evidence, observation provenance/time policy, cost/latency/storage evidence, results on the validation deployment, and exit decision.
+The local manifest records commit, schema/policy/model/embedding versions, corpus hash, index coverage, eval reports, privacy matrix, replay hashes, behavioral-control comparison, cognitive-document/policy/evaluation versions and hashes, invalidation/fallback/shadow evidence, observation provenance/time policy, cost/latency/storage evidence, and the local exit decision. Record hosted evidence under #737.
 
 ---
 
 ## 22. Handoff to Wave 7
 
-Wave 7 can now let rules and authored changes reference typed entities, claims, relationships, scopes, schedules, capabilities, and world-pack content. Branches must fork private cognitive streams and rebuild or overlay their projections; preview actors can converse and learn independently. Promotion carries intent, never synthetic memories, tool results, or branch history.
+Wave 7 rules and authored changes can reference typed entities, claims, relationships, scopes, schedules, capabilities, and world-pack content as those capabilities are accepted. Branches must fork private cognitive streams and rebuild or overlay their projections so preview actors can converse and learn independently. Promotion carries authorized intent and leaves synthetic memories, tool results, and branch history on the branch.

@@ -6,6 +6,7 @@ export * from "./artifact-keys.js";
 export * from "./artifacts.js";
 export * from "./authentication.js";
 export * from "./authority-decision.js";
+export * from "./belief-check-shadow.js";
 export * from "./canonical-node.js";
 export * from "./capabilities.js";
 export * from "./capability-registry.js";

@@ -186,6 +186,11 @@
     "claim": "Follows a keeper's decision back to the world events behind the beliefs it read",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/decision-evidence/belief-check.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10.1,
+    "claim": "Records belief judgments through the native owner and preserves saved beliefs and state across shadow and replay"
+  },
   "test/decision-evidence/moderation-eval.journey.test.ts": {
     "tier": 0,
     "seconds": 1.3,

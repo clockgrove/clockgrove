@@ -11,6 +11,7 @@ import {
   beliefIdOf,
   cognitionHash,
   episodeEvidence,
+  learningOn,
   type PerceivedCognition,
   type PerceptionSourceEvent,
   perceiveWorldCognition,
@@ -24,6 +25,11 @@ import {
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 
+import {
+  type BeliefCheckSubject,
+  beliefCheckSubject,
+  observedBelief,
+} from "./belief-check-shadow.js";
 import { decodeCanonicalNode } from "./canonical-node.js";
 import { WORLD_KERNEL_EVENT_TYPES } from "./event-registry.js";
 import type { PartitionReplayPorts } from "./partition-replay.js";
@@ -126,6 +132,12 @@ export interface PerceptionStorePort {
 export interface WorldCognitionPolicies {
   readonly beliefs?: BeliefPolicy;
   readonly relationships?: RelationshipPolicy;
+  readonly observeBeliefChecks?: boolean;
+}
+
+interface RevisedBatch {
+  readonly drafts: readonly RecordedPerception[];
+  readonly beliefChecks?: readonly BeliefCheckSubject[];
 }
 
 /**
@@ -145,28 +157,27 @@ async function withRevisions(
   cognition: WorldCognitionPolicies,
   end: PerceptionBatchEnd | undefined,
   store: PerceptionStorePort,
-): Promise<RecordedPerception[]> {
-  const drafts = await withBeliefRevisions(
+): Promise<RevisedBatch> {
+  const batch = await withBeliefRevisions(
     authorization,
     scope,
     perceived,
     cognition.beliefs,
     store,
+    cognition.observeBeliefChecks === true,
   );
   const relationships = cognition.relationships;
-  if (relationships?.relationships !== true || end === undefined) return drafts;
-  return [
-    ...drafts,
-    ...(await relationshipRevisions(
-      authorization,
-      scope,
-      policy,
-      perceived,
-      relationships,
-      end,
-      store,
-    )),
-  ];
+  if (relationships?.relationships !== true || end === undefined) return batch;
+  const revised = await relationshipRevisions(
+    authorization,
+    scope,
+    policy,
+    perceived,
+    relationships,
+    end,
+    store,
+  );
+  return { ...batch, drafts: [...batch.drafts, ...revised] };
 }
 
 async function withBeliefRevisions(
@@ -175,29 +186,55 @@ async function withBeliefRevisions(
   perceived: readonly PerceivedCognition[],
   beliefs: BeliefPolicy | undefined,
   store: PerceptionStorePort,
-): Promise<RecordedPerception[]> {
-  if (beliefs === undefined) return perceived.map(({ commandId, draft }) => ({ commandId, draft }));
+  observe: boolean,
+): Promise<RevisedBatch> {
+  if (beliefs === undefined)
+    return { drafts: perceived.map(({ commandId, draft }) => ({ commandId, draft })) };
   const touched = new Map<string, { actorId: string; beliefId: string }>();
-  for (const { draft, holder } of perceived) {
+  const observations: { entry: PerceivedCognition; beliefId: string; episodeId: string }[] = [];
+  for (const entry of perceived) {
+    const { draft, holder } = entry;
     if (draft.type !== "EpisodeRecorded") continue;
-    const evidence = episodeEvidence(decodeEpisodeRecorded(draft.payload), draft.actorId, holder);
-    if (evidence === undefined) continue;
-    const beliefId = beliefIdOf(scope.worldId, draft.actorId, {
-      subject: evidence.subject,
-      relation: evidence.relation,
-      object: draft.actorId,
-    });
+    const episode = decodeEpisodeRecorded(draft.payload);
+    const evidence = episodeEvidence(episode, draft.actorId, holder);
+    const observed =
+      observe && learningOn(beliefs, draft.actorId) ? observedBelief(entry) : undefined;
+    const proposition =
+      observed ??
+      (evidence === undefined
+        ? undefined
+        : {
+            subject: evidence.subject,
+            relation: evidence.relation,
+            object: draft.actorId,
+          });
+    if (proposition === undefined) continue;
+    const beliefId = beliefIdOf(scope.worldId, draft.actorId, proposition);
     touched.set(beliefId, { actorId: draft.actorId, beliefId });
+    if (observed !== undefined)
+      observations.push({ entry, beliefId, episodeId: episode.episodeId });
   }
   const history =
     touched.size === 0
       ? []
       : await store.beliefHistory(authorization, scope, [...touched.values()]);
-  return reviseWorldBeliefs(perceived, {
+  const folded = reviseWorldBeliefs(perceived, {
     policy: beliefs,
     scope: { worldId: scope.worldId, timelineId: scope.timelineId },
     history,
-  }).perceptions;
+  });
+  if (observations.length === 0) return { drafts: folded.perceptions };
+  const before = new Map(history.map(({ payload }) => [payload.beliefId, payload]));
+  const after = new Map(folded.revisions.map(({ payload }) => [payload.episodeId, payload]));
+  const checks: BeliefCheckSubject[] = [];
+  for (const { entry, beliefId, episodeId } of observations) {
+    const previous = before.get(beliefId);
+    const revised = after.get(episodeId);
+    if (previous !== undefined && previous.episodeId !== episodeId)
+      checks.push(beliefCheckSubject(scope.worldId, scope.timelineId, entry, previous, revised));
+    if (revised !== undefined) before.set(beliefId, revised);
+  }
+  return { drafts: folded.perceptions, beliefChecks: checks };
 }
 
 /**
@@ -390,6 +427,7 @@ export async function recordWorldPerceptions(
   readonly recorded: number;
   readonly trailing: boolean;
   readonly progressed: boolean;
+  readonly beliefChecks?: readonly BeliefCheckSubject[];
 }> {
   const { store } = ports;
   const partition = {
@@ -410,7 +448,7 @@ export async function recordWorldPerceptions(
   };
   if (live !== undefined) {
     if (live.perceptions !== undefined && cursor === live.from) {
-      const drafts = await withRevisions(
+      const batch = await withRevisions(
         authorization,
         scope,
         policy,
@@ -419,14 +457,15 @@ export async function recordWorldPerceptions(
         live.end,
         store,
       );
-      if ((await store.record(authorization, scope, live.from, live.to, drafts)) === "moved")
+      if ((await store.record(authorization, scope, live.from, live.to, batch.drafts)) === "moved")
         return settled(false);
       return {
         recordedThrough: live.to,
         recovered: 0,
-        recorded: drafts.length,
+        recorded: batch.drafts.length,
         trailing: false,
         progressed: true,
+        ...(batch.beliefChecks === undefined ? {} : { beliefChecks: batch.beliefChecks }),
       };
     }
     if (cursor >= live.to)
@@ -470,7 +509,7 @@ export async function recordWorldPerceptions(
     seekingFood: cognition.relationships?.relationships === true,
   });
   const last = sources.at(-1);
-  const perceptions = await withRevisions(
+  const batch = await withRevisions(
     authorization,
     scope,
     policy,
@@ -481,13 +520,14 @@ export async function recordWorldPerceptions(
       : { simulationTime: Number(perceived.state.simulationTime), commandId: last.commandId },
     store,
   );
-  if ((await store.record(authorization, scope, cursor, target, perceptions)) === "moved")
+  if ((await store.record(authorization, scope, cursor, target, batch.drafts)) === "moved")
     return settled(false);
   return {
     recordedThrough: target,
-    recovered: perceptions.length,
-    recorded: perceptions.length,
+    recovered: batch.drafts.length,
+    recorded: batch.drafts.length,
     trailing: target < (live?.to ?? head),
     progressed: true,
+    ...(batch.beliefChecks === undefined ? {} : { beliefChecks: batch.beliefChecks }),
   };
 }
