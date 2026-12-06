@@ -499,6 +499,12 @@
     "claim": "The operator inspector diagnoses a failed publication or poison message, then repairs and replays it",
     "reason": "Measured 9.0 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
+  "test/owner-journey.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 8.7,
+    "claim": "The test owner's journey: a short-lived shared-key token reaches the fixture world through the client SDK and is refused once it expires",
+    "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
+  },
   "test/owner-metrics.postgres.test.ts": {
     "tier": 0,
     "seconds": 3.6,

@@ -23,6 +23,7 @@ import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../../scr
 import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import {
+  FIXTURE_TEST_OWNER_PRINCIPAL,
   literal,
   localWorldBirth,
   localWorldSource,
@@ -69,6 +70,17 @@ export interface LocalWorldOptions {
   readonly safetyRules?: readonly string[] | undefined;
   /** How long the world and its credentials last. */
   readonly sessionMs: number;
+  /**
+   * An owner of a shared-key issuer (`key`: its base64url key, at least 32 bytes), linked as a
+   * hosted deploy links its test owner (./hosted-fixture.ts).
+   */
+  readonly testOwner?:
+    | {
+        readonly issuer: { readonly issuer: string; readonly audience: string };
+        readonly subject: string;
+        readonly key: string;
+      }
+    | undefined;
 }
 
 /** What a client needs to connect, printed as the ready line. */
@@ -99,9 +111,17 @@ export interface LocalWorldReady {
   readonly mcp: ReturnType<typeof mcpFixtureEndpoints>;
 }
 
+/**
+ * The fixture's database: `clockgrove` on a cluster of its own, a borrowed copy inside a Vitest run
+ * that serves the shared test server.
+ */
+function database(environment: Readonly<Record<string, string>>): string {
+  return environment.PGDATABASE ?? "clockgrove";
+}
+
 /** A runtime role's connection to the cluster on the loopback `port`. */
 function connection(environment: Readonly<Record<string, string>>, port: number, role: string) {
-  const url = new URL(`postgres://${role}@127.0.0.1:${port}/clockgrove`);
+  const url = new URL(`postgres://${role}@127.0.0.1:${port}/${database(environment)}`);
   url.password = environment.PGPASSWORD ?? ["local", "fixture"].join("-");
   return url.toString();
 }
@@ -119,12 +139,14 @@ function mcpSecretConnection(environment: Readonly<Record<string, string>>, port
 /** The admin connection the provisioning store writes through (scripts/database/lib.mjs modes). */
 function adminConnection(environment: Readonly<Record<string, string>>): string {
   if (environment.PGPASSWORD !== undefined) {
-    const url = new URL(`postgres://clockgrove_runtime@127.0.0.1:${environment.PGPORT}/clockgrove`);
+    const url = new URL(
+      `postgres://clockgrove_runtime@127.0.0.1:${environment.PGPORT}/${database(environment)}`,
+    );
     url.password = environment.PGPASSWORD;
     url.searchParams.set("sslmode", "disable");
     return url.toString();
   }
-  const url = new URL("postgres://clockgrove_runtime@localhost/clockgrove");
+  const url = new URL(`postgres://clockgrove_runtime@localhost/${database(environment)}`);
   url.searchParams.set("host", `\0${environment.PGHOST?.slice(1)}/.s.PGSQL.${environment.PGPORT}`);
   return url.toString();
 }
@@ -195,6 +217,7 @@ export async function runLocalWorld(
   ready: (line: LocalWorldReady) => void,
   stop: Promise<void>,
 ): Promise<void> {
+  const testOwner = options.testOwner;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
   const output = path.join(owner, "bundle");
   // The Worker bundles while the cluster starts; a failed bundle is reported where it is awaited.
@@ -273,6 +296,20 @@ export async function runLocalWorld(
               PLAYER_GRANTS,
               PLAYER_CEILING,
             ),
+            ...(testOwner === undefined
+              ? []
+              : [
+                  principalRows(
+                    "fixture-test-owner",
+                    FIXTURE_TEST_OWNER_PRINCIPAL,
+                    testOwner.issuer.issuer,
+                    testOwner.subject,
+                    scope,
+                    spaces,
+                    OWNER_GRANTS,
+                    OWNER_CEILING,
+                  ),
+                ]),
           ].join("\n"),
         );
         const entry = await bundling;
@@ -352,7 +389,15 @@ export async function runLocalWorld(
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
                 TRUSTED_ISSUERS: JSON.stringify([
                   { ...issuer.setting, claims: { ageVerified: "age_verified" } },
+                  ...(testOwner === undefined ? [] : [{ kind: "shared-key", ...testOwner.issuer }]),
                 ]),
+                ...(testOwner === undefined
+                  ? {}
+                  : {
+                      TRUSTED_ISSUER_KEYS: JSON.stringify({
+                        [testOwner.issuer.issuer]: testOwner.key,
+                      }),
+                    }),
                 CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
                 SAFETY_RULES: JSON.stringify(options.safetyRules ?? []),
                 RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),

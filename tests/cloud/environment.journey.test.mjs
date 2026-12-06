@@ -2,12 +2,11 @@
 // with no pending change; `local` and `ci` own nothing. A hosted environment is also probed through
 // its deployed HTTPS origin. One with a test owner (`authentication.testOwner`) is reached through
 // the client SDK with a short-lived token of its test issuer, which `TRUSTED_ISSUER_KEYS` signs.
-import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { fixtureWorldScope, mintTestOwnerToken } from "../../apps/runtime/local/hosted-fixture.ts";
-import { ApiRefusal, WorldClient } from "../../packages/client/src/index.ts";
+import { fixtureWorldScope } from "../../apps/runtime/local/hosted-fixture.ts";
+import { ownerJourney } from "../../apps/runtime/test/owner-journey.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
 import { withEnvironmentPlans, zeroResource } from "../../scripts/infra-plan.mjs";
 
@@ -50,33 +49,14 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
       const issuer = config.authentication.trustedIssuers.find(
         (entry) => entry.issuer === testOwner.issuer,
       );
-      // Short-lived: the runtime allows no clock tolerance, so expiry is exact at `exp`.
-      const { token, expiresAt } = await mintTestOwnerToken(issuer, testOwner.subject, keys, 30);
-      const scope = await fixtureWorldScope();
-      const correlations = [];
-      const world = new WorldClient(origin, {
-        fetch: (url, init) => {
-          const correlationId = randomUUID();
-          correlations.push(correlationId);
-          return fetch(url, {
-            ...init,
-            headers: { ...init?.headers, "x-correlation-id": correlationId },
-          });
-        },
+      await ownerJourney({
+        origin,
+        issuer,
+        subject: testOwner.subject,
+        keys,
+        scope: await fixtureWorldScope(),
+        lifetimeSeconds: 30,
       });
-      const read = () =>
-        world.readWorldStatus(async () => token, scope, AbortSignal.timeout(30_000));
-      // The SDK refuses an answer about any other scope than the one asked for.
-      expect(await read()).toMatchObject(scope);
-      const wait = expiresAt * 1000 + 2_000 - Date.now();
-      await new Promise((resolve) => setTimeout(resolve, Math.max(0, wait)));
-      const refused = await read().then(
-        () => undefined,
-        (error) => error,
-      );
-      expect(refused).toBeInstanceOf(ApiRefusal);
-      expect(refused.status).toBe(401);
-      expect(correlations).toHaveLength(2);
     },
     120_000,
   );

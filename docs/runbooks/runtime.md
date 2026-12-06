@@ -73,6 +73,8 @@ grants, and safety rules read its facts as a person's.
 `shared-key` test issuer keyed by `TRUSTED_ISSUER_KEYS`. Its deploy provisions the fixture world and
 links that owner with owner grants (`apps/runtime/local/hosted-fixture.ts`). `pnpm test:cloud` reads
 the world's status through `@clockgrove/client` with a 30-second owner token, then expects 401.
+The same journey runs against a local world
+(`apps/runtime/test/owner-journey.journey.postgres.test.ts`).
 
 **Tokens are never kept.** No token or ticket is stored, journaled or logged
 (`apps/runtime/test/token-secrecy.postgres.test.ts` checks every table and console line).
