@@ -747,6 +747,24 @@ async function runDeployment() {
         }
         assert(!failed, `${name} generated reader identity verification failed`);
       }
+      // The fixture world and its test owner's access, created with the engine's own provisioning
+      // code (apps/runtime/local/hosted-fixture.ts); a redeploy leaves them as they are.
+      if (config.authentication.testOwner) {
+        let outcome;
+        try {
+          await import("../../packages/simulator/cli/typescript-hooks.mjs");
+          const { provisionHostedFixtureWorld } = await import(
+            "../../apps/runtime/local/hosted-fixture.ts"
+          );
+          outcome = await provisionHostedFixtureWorld(
+            connections.MIGRATION_DATABASE_URL,
+            config.authentication.testOwner,
+          );
+        } catch {
+          throw new Error("fixture world provisioning failed");
+        }
+        console.log(`fixture world: ${outcome}`);
+      }
       await apply("bindings");
       const hyperdrive = JSON.parse(
         await phase("Hyperdrive identity", "tofu", ["output", "-json", "hyperdrive_id"]),
