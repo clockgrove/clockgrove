@@ -6,11 +6,9 @@ import {
 } from "./world-owner/native-harness.js";
 import { nativeScenarioParity, reportNativeParity } from "./world-owner/native-parity.js";
 
-// The per-PR native-owner parity subset, cut to stay under the 60 s per-file limit with rules
-// executing in the pure engine (owner decision, 2026-12-02, issue 525): one scenario per command
-// path, one bounded native process per subset, the subsets in parallel. Every scenario, variant and
-// the continuation-heavy 30-day runs are in native-parity.long-run.test.ts (pnpm test:long-run); the
-// owner's continuation RPC is also exercised per PR by world-owner.postgres.test.ts.
+// The learned cognition parity subset uses one bounded native process per subset. The full
+// scenarios and 30-day runs are in native-parity.long-run.test.ts (pnpm test:long-run). The native
+// rule-chain comparison is in native-rule-parity.postgres.test.ts and runs on each PR.
 const FILE = "apps/runtime/test/native-parity.postgres.test.ts";
 const SUBSETS: readonly {
   readonly name: string;
@@ -18,14 +16,6 @@ const SUBSETS: readonly {
   readonly scenarios: readonly string[];
   readonly runs: readonly string[];
 }[] = [
-  // The rule path (the native owner executes no rules yet, so the reference runs with rules off), a
-  // restart step (replaced runtime, local storage lost) and an uninterrupted variant.
-  {
-    name: "rules",
-    pack: "fixture",
-    scenarios: ["rule-chain"],
-    runs: ["rule-chain:main", "rule-chain:uninterrupted"],
-  },
   {
     name: "beliefs",
     pack: "fixture/reference",
@@ -74,10 +64,6 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
             runs.push(...(await nativeScenarioParity(owner, scenario)));
           expect(reportNativeParity(runs)).toEqual([]);
           expect(runs.map((run) => `${run.scenario}:${run.run}`)).toEqual(subset.runs);
-          if (subset.name === "rules") {
-            expect(runs.some((run) => run.restarts > 0)).toBe(true);
-            return;
-          }
           if (subset.name === "relationships") {
             // Every run whose golden records relationships is checked on its revisions.
             expect(

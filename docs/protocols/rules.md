@@ -21,7 +21,9 @@ A pass:
    pass. The command's transition runs from the state replayed to the cursor to that state with the
    command's kernel events applied.
 3. Evaluates the installed pack's rules over the transition, with the cooldowns the previous pass
-   carried and the transition's depth: the depth of the firing whose command it is, or 0.
+   carried and the transition's depth. A rule command runs at its firing's depth. A same-time
+   advance inherits the deepest committed firing at that time, since a rule can make work due
+   immediately. Time advancing or an independent command starting a new cause clears this depth.
 4. In one transaction, records each firing and moves the cursor past the command, carrying the new
    cooldowns and any unfinished group. A pass writes only if the cursor's sequence and carry still
    match what it read.
