@@ -89,7 +89,7 @@
   },
   "test/autonomous-parity.long-run.test.ts": {
     "tier": 2,
-    "seconds": 0,
+    "seconds": 542.2,
     "claim": "Autonomous-parity.long-run.test.ts",
     "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
   },
@@ -357,13 +357,13 @@
   },
   "test/journal-parity-one-year.long-run.test.ts": {
     "tier": 2,
-    "seconds": 0,
+    "seconds": 417.4,
     "claim": "Journal-parity-one-year.long-run.test.ts",
     "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
   },
   "test/journal-parity.long-run.test.ts": {
     "tier": 2,
-    "seconds": 0,
+    "seconds": 481.9,
     "claim": "Journal-parity.long-run.test.ts",
     "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
   },
@@ -455,7 +455,7 @@
   },
   "test/native-parity.long-run.test.ts": {
     "tier": 2,
-    "seconds": 0,
+    "seconds": 453.6,
     "claim": "Native-parity.long-run.test.ts",
     "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
   },

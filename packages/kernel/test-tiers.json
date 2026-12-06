@@ -61,7 +61,7 @@
   },
   "test/lifecycle.long-run.test.ts": {
     "tier": 2,
-    "seconds": 0,
+    "seconds": 9.3,
     "claim": "Long runs: evidence",
     "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
   },
@@ -147,7 +147,7 @@
   },
   "test/weather-needs.long-run.test.ts": {
     "tier": 2,
-    "seconds": 0,
+    "seconds": 28.6,
     "claim": "Real rain/needs/shelter capability: produces identical canonical events, decisions, queues, state and SHA-256 in actual workerd",
     "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
   },
