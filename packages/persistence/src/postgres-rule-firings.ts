@@ -3,6 +3,7 @@ import {
   type RuleControl,
   type RuntimeAuthorizationContext,
 } from "@clockgrove/application";
+import type { RuleFiringView } from "@clockgrove/contracts";
 
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
@@ -31,7 +32,9 @@ export interface RuleFiringDraft {
   readonly simulationTime: bigint;
   readonly depth: number;
   readonly trigger: Readonly<Record<string, unknown>>;
-  readonly evidence: Readonly<Record<string, unknown>>;
+  readonly evidence: Omit<RuleFiringView["evidence"], "ordinal" | "evaluation"> & {
+    readonly evaluation: string;
+  };
   readonly intent: Readonly<Record<string, unknown>> | null;
   readonly commandId: string | null;
   readonly disposition: "pending" | "suppressed";

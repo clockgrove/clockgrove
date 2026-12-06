@@ -173,6 +173,7 @@ import {
   stableWorkflowInstanceId,
 } from "./routing.js";
 import { type RulePassOwner, recordCommittedRuleFirings } from "./rule-firings.js";
+import { PostgreSqlRuleFiringInspector } from "./rule-inspector.js";
 import { PostgreSqlRunInspector } from "./runs.js";
 import { SCENE_JOIN_HEADER, signSceneJoin } from "./scene-connections.js";
 import {
@@ -1993,6 +1994,16 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         deny: (input, principalId, denial) =>
           withHyperdrivePostgreSqlClient(connection, (client) =>
             new PostgreSqlActorHouseholdInspector(client).deny(input, principalId, denial),
+          ),
+      },
+      ruleFirings: {
+        inspect: (input, context) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlRuleFiringInspector(client).inspect(input, context),
+          ),
+        deny: (input, principalId, denial) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlRuleFiringInspector(client).deny(input, principalId, denial),
           ),
       },
       decisionCognition: {
