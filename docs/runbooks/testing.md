@@ -31,48 +31,13 @@ Vitest timeouts have a 30 s floor. Vitest's 5 s test and 1 s `expect.poll` defau
 
 ## Test tiers
 
-Every test file belongs to exactly one tier, with a time budget a check enforces (issue 726). Only tier 0 can block a merge.
+Only tier 0 blocks a merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 15 s per file. Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. No file runs over 60 s (owner decision): a slow file is cut, never split, sharded or given a longer deadline.
 
-| Tier | Runs | Holds | Per file | Total |
-| --- | --- | --- | --- | --- |
-| 0 | every pull request, only what the change can affect | lint and type checks of changed packages, in-process simulation, database and runtime contract tests on the shared kit | 15 s | |
-| 1 | after each merge to main | real-stack journeys | 60 s | 10 min |
-| 2 | nightly, in Qualification | 30-day runs, load curves, advisories, and stack claims moved out of tier 1 | 60 s | 60 min |
-
-### The tier list
-
-Each package and app lists its test files in its own `test-tiers.json`; `tests/test-tiers.json` lists the root tests. A list beside its package keeps a new test from changing every package's Turborepo inputs. Each entry, keyed by the file's path relative to the list, gives:
-
-- `tier`: 0, 1 or 2. A new test states its tier; the default is 0.
-- `claim`: the one claim the file protects.
-- `seconds`: the file's measured run time.
-- `reason`: required above tier 0, saying why the file cannot be tier 0.
-
-A file over 15 s gets a tier only after the five questions below give it a verdict: keep in tier 0, move to tier 1 or 2, make cheaper, or delete.
-
-### Budgets
-
-The budgets are in `scripts/test-file-limit.json`: `tierSeconds` per file, `tierTotalSeconds` per tier, and `limitSeconds`, the 60 s no file may pass (owner decision). A slow file is cut, never split, sharded or given a longer deadline.
-
-- Every test config loads `scripts/test-file-limit.mjs` as a setup file. That includes the root, workspace, package and app configs, `apps/runtime/vitest.runtime.config.ts`, and the nightly long-run and load-curve configs.
-- It times each file from its first `beforeAll` to its last `afterAll` (the run time Vitest reports, import excluded). A file over its tier's `tierSeconds` fails the run, naming the file, its tier and its time. A file no tier list names fails too.
-- `*.long-run.test.*` files are exempt from the per-file budget as a class. Their own budgets and config timeouts bound them, and their seconds count toward tier 2's total.
-- The `scripts/*.vitest.config.ts` session and evaluation configs are outside the limit; no CI test run uses them. `pnpm run goldens:regenerate` runs `packages/simulator/test/conformance/conformance.test.ts` through `scripts/goldens-regenerate.vitest.config.ts` over every scenario (about 130 s). Every CI run of that file uses `packages/simulator/vitest.config.ts` and is held to its tier.
-- `tests/ci/test-tiers.test.mjs` checks the lists' recorded seconds against the budgets: each file within its tier's per-file budget, tiers 1 and 2 within their totals.
-
-No file is exempt by name. `scripts/check-test-file-limit.mjs`, run by `pnpm check`, refuses a raised limit or budget, a test config that does not load the setup file, a test file no list names, a listed file that does not exist, and an entry without a claim, its seconds or, above tier 0, a reason.
-
-### Running a tier
-
-`CLOCKGROVE_TEST_TIER` selects a tier for every config (`scripts/test-tiers.mjs`). Unset, a run takes every tier, and a run that names test files takes those files whatever their tier.
-
-- Tier 0: `CLOCKGROVE_TEST_TIER=0` with `pnpm test`, `pnpm test:runtime`, `pnpm test:db` and `pnpm test:replay`. With a tier set, `test:db` runs its tier 0 runtime files and the runtime config runs the rest of that tier.
-- Tier 1: `pnpm run test:tier1`.
-- Tier 2: nightly Qualification runs every canonical command with no tier set, the long runs and the load curves.
-
-Tier 0 runs only what a change can affect. Turborepo replays `check` and `test` per package (see "Reused results"); `node scripts/ci/affected.mjs <base> [<head>]` names which uncached suites a change can affect, from `turbo ls --affected`: the runtime suite and the database suites when runtime, persistence or testkit is affected, replay when application or contracts is. A docs-only change affects no package and runs no database test.
-
-A red tier 1 or tier 2 run opens a P0 issue, or comments on the open one, as soon as the run fails.
+- Each package's `test-tiers.json` (root tests: `tests/test-tiers.json`) gives each file's tier (default 0), its one claim, seconds and, above tier 0, a reason. A file over 15 s needs a verdict by the five questions below.
+- Every config loads `scripts/test-file-limit.mjs`, which fails a file over its tier's budget (`scripts/test-file-limit.json`) or unlisted. Long runs are exempt.
+- `pnpm check` refuses an unlisted file, a missing claim or reason, or a raised budget; `tests/ci/test-tiers.test.mjs` checks listed seconds against budgets.
+- `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/affected.mjs` gates uncached suites on pull requests: docs-only changes run no database test.
+- A red tier 1 or 2 run opens a P0 issue.
 
 ## A slow test must earn its time
 
@@ -106,8 +71,7 @@ The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@c
 - A package whose files read another package outside its dependencies adds that package's `transit` to its `check`'s `dependsOn`. This covers packages named by a root script its files run or import (followed through every such script), and packages read by the non-test code of its dependencies.
 - The edge goes on the reader's `check`, not its `transit`, to avoid cycles. For example `domain`, `kernel` and `world-pack-sdk` declare `application` on their `check`.
 - Every path outside `packages/*` and `apps/*` is in `globalDependencies`, so a change there re-runs every task. Only documentation (`docs/**`, root `*.md`) that no code names stays out, so a docs-only change reuses every result.
-- Never cached: `@clockgrove/testkit#test` (its secret scan reads the whole checkout), `test:db`, `test:runtime`, `test:long-run`, `test:replay`, and any failed task. A pull request runs the uncached tier 0 suites only when `scripts/ci/affected.mjs` names them.
-- `test` hashes `CLOCKGROVE_TEST_TIER`, so one tier's result is never replayed for another.
+- Never cached: `@clockgrove/testkit#test` (its secret scan reads the whole checkout), `test:db`, `test:runtime`, `test:long-run`, `test:replay`, and any failed task.
 - In CI, a pull request restores the cache main's last Quality run saved and only reads it (`TURBO_CACHE=local:r`). Only a main push saves it, after running its `check` and `test` tasks.
 
 `scripts/check-task-inputs.mjs`, run by `pnpm check`, holds the rule. It refuses:
