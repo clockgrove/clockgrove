@@ -263,51 +263,33 @@ Relationships never grant authorization.
 
 ### Recording relationships (issue 542)
 
-A native world's relationships are revised by the same post-commit perception pass that records
-its perceptions, episodes and belief revisions, as `system:world:<world>`, under the same cursor
-and in the same transaction (`recordWorldPerceptions`, `packages/application/src/world-perception.ts`).
+The world's post-commit perception pass revises relationships as `system:world:<world>`, under the
+perception cursor, in the transaction that records the batch's perceptions (`recordWorldPerceptions`).
 Nobody else writes them:
 
-- `cognitive_event_relationship_reviser` (`db/schema/08_cognition.sql`) admits a `RelationshipRevised`
-  only at version 1, only from the row's world's system principal as the session principal, citing an
-  allowed command of the same world and timeline. `cognitive_event_writer` admits none, and the
-  generic append (`PostgreSqlCognitiveJournal.append`) refuses one with `RelationshipRouteError`
-  (code `relationship-route`).
+- `cognitive_event_relationship_reviser` (`db/schema/08_cognition.sql`) admits a version-1
+  `RelationshipRevised` only from the row's world's system principal, citing an allowed command of
+  its world and timeline. `cognitive_event_writer` admits none; the generic append refuses one with
+  `RelationshipRouteError` (`relationship-route`).
 - `clockgrove.actor_relationships` holds each actor's current revision per relationship, keyed
-  `(tenant_id, timeline_id, actor_id, relationship_id)`. A row is written only by the same principal
-  and only beside its own revision, inserted in the same transaction, with the same revision,
-  payload, magnitude, type and target. A trigger keeps the key fixed and moves the revision only
-  forward; rows are never deleted. So a row always equals the latest revision of its edge, and can
-  be rebuilt from the journal.
-- Reads are world-scoped. Beside a `private_cognition` ceiling of the row's tenant, a reader of a
-  `RelationshipRevised` or an `actor_relationships` row must be the world's system principal or hold
-  an unrevoked membership in the row's world (`clockgrove.runtime_world_cognition_reader`; the
-  restrictive `cognitive_event_relationship_reader` leaves every other event type as it was).
+  `(tenant_id, timeline_id, actor_id, relationship_id)`, written only by that principal beside its
+  own revision from the same transaction, with equal payload, revision, magnitude, type and target.
+  The key is fixed, the revision only moves forward and rows are never deleted, so a row equals its
+  edge's latest revision.
+- Reads are world-scoped: beside a `private_cognition` ceiling, the reader is the world's system
+  principal or an unrevoked member of its world (`runtime_world_cognition_reader`). Other event
+  types read as before.
 
-The command perceives its events with `seekingFood` and hands the pass the simulation time it left
-the world at. The pass reads, before locking the cursor, the stored history of every edge the
-declared actors hold (their current rows, at most 256 per actor, by relationship ID) and of every
-edge the batch's evidence bears on, from the last revision before the batch's earliest evidence.
-It then runs `reviseWorldRelationships`: each perception's evidence revises its edges, and every
-known edge decays up to the batch's end under the batch's last command. Decay steps fall at the
-latest revision's time plus the policy's interval, so the same revisions form wherever a fold ends,
-as in the scenario engine's per-call fold. A recovery page does the same from its replayed state.
-A redelivered or reordered perception finds the revision that already cites it, or is older than
-the edge's latest revision, and makes nothing; a revision's ID is fixed by its edge, timeline and
-number, so a batch recorded again inserts nothing.
+Before locking the cursor, the pass reads the history of every edge the declared actors hold (at
+most 256 per actor) and every edge the batch's evidence touches, from the last revision before the
+batch. It runs `reviseWorldRelationships`, decaying every known edge up to where the command left
+the world; decay steps do not depend on where a fold ends. A recovery page does the same. A
+redelivered or reordered perception makes nothing, and a batch recorded again inserts nothing.
 
-`PostgreSqlPerceptionStore.actorRelationships` reads an actor's current relationships from the
-projection without folding its stream, at most 256 (`ACTOR_RELATIONSHIP_READ_LIMIT`), under the
-caller's own ceiling. `rebuildActorCognition` with a relationship policy rebuilds them from the
-journal.
-
-`worldRelationshipPolicy` (`apps/runtime/src/world-commands.ts`) resolves a world's policy as
-`relationshipPolicyOf` does in the scenario engine: a world with a perception policy relates under
-its `clockgrove.relationship-policy`, or the default (on) without one; `relationships: "off"` or an
-opted-out actor records none; a world with no perception policy gets none and runs no extra
-statement. Revisions get no search row. Native parity compares stored revisions with the reference
-on every value and on the relationship and revision IDs; evidence is compared by its kind, since its
-perception and source event IDs derive from journal event IDs.
+`PostgreSqlPerceptionStore.actorRelationships` reads an actor's current relationships (at most 256)
+without folding its stream. `worldRelationshipPolicy` resolves the policy as the scenario engine
+does: on by default, off when the world opts out, none without a perception policy. Native parity
+compares revisions on every value and ID except the evidence's journal-derived IDs.
 
 ## Storage: the actor's cognitive stream
 
