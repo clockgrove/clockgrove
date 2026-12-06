@@ -20,6 +20,14 @@ export const FIXTURE_PACK = path.resolve(import.meta.dirname, "../../../worlds/f
 /** The principal a hosted environment's test owner acts as. */
 export const FIXTURE_TEST_OWNER_PRINCIPAL = "principal-fixture-test-owner";
 
+/**
+ * A refusal this module raises itself; its message names the cause and holds no secret, so the
+ * deploy prints it.
+ */
+export class FixtureRefusal extends Error {
+  override readonly name = "FixtureRefusal";
+}
+
 const hashPorts = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
 
 /**
@@ -58,7 +66,7 @@ interface RandomStreamDeclaration {
 export async function localWorldSource(pack: string, seed?: string): Promise<PackSource> {
   const source = sdkSource(await readPackDirectory(pack)) as PackSource;
   if (seed === undefined) return source;
-  if (seed.length === 0) throw new Error("--seed must not be empty");
+  if (seed.length === 0) throw new FixtureRefusal("--seed must not be empty");
   const streams = (source.manifest.randomStreams ?? []) as readonly RandomStreamDeclaration[];
   const seeded = initializeNamedRandomStreams(
     { version: 1, seed },
@@ -74,17 +82,17 @@ export async function localWorldSource(pack: string, seed?: string): Promise<Pac
     })),
   };
   const preview = await previewSeedProjection({ ...source, manifest }, hashPorts);
-  if (!preview.ok) throw new Error(`the pack cannot be seeded: ${preview.error.code}`);
+  if (!preview.ok) throw new FixtureRefusal(`the pack cannot be seeded: ${preview.error.code}`);
   return { ...source, manifest: { ...manifest, expectedSeedProjectionHash: preview.value.actual } };
 }
 
 /** The world a pack source seeds: its built artifact and genesis birth. */
 export async function localWorldBirth(source: PackSource) {
   const built = await buildWorldPack(source, createSimulatorPackPorts(hashPorts));
-  if (!built.ok) throw new Error(`the pack does not build: ${built.error.code}`);
+  if (!built.ok) throw new FixtureRefusal(`the pack does not build: ${built.error.code}`);
   const { artifact } = built.value;
   const seeded = await seedProvisioningBirth(artifact, source);
-  if (!seeded.ok) throw new Error(`the pack cannot be seeded: ${seeded.refusal.code}`);
+  if (!seeded.ok) throw new FixtureRefusal(`the pack cannot be seeded: ${seeded.refusal.code}`);
   return { artifact, birth: seeded.birth };
 }
 
@@ -117,7 +125,7 @@ async function fixtureWorld() {
   const source = await localWorldSource(FIXTURE_PACK);
   const { artifact, birth } = await localWorldBirth(source);
   const firstSpace = birth.spaces[0]?.spaceId;
-  if (firstSpace === undefined) throw new Error("the fixture pack declares no space");
+  if (firstSpace === undefined) throw new FixtureRefusal("the fixture pack declares no space");
   return { source, artifact, birth, firstSpace };
 }
 
@@ -136,9 +144,11 @@ export async function fixtureWorldScope(): Promise<{
 /**
  * Provisions the fixture world through `connectionString` (a role that bypasses row security, the
  * deploy's migrator) and links `testOwner` to FIXTURE_TEST_OWNER_PRINCIPAL as the world's owner.
- * A database already holding the world and that link is left as it is ("present"). A run stopped
- * part way is finished by the next: provisioning resumes its case, and the link and memberships
- * commit together.
+ * A database whose world already has the owner's link, a membership in each of its spaces and
+ * a routed epoch is left as it is ("present"); the check reads this world's own rows, so a link an
+ * earlier pack version's world left does not pass it. A run stopped part way is finished by the
+ * next: provisioning resumes its case, an existing link is kept, and the memberships and epoch
+ * commit together. A link or membership an operator revoked stays revoked.
  */
 export async function provisionHostedFixtureWorld(
   connectionString: string,
@@ -155,13 +165,21 @@ export async function provisionHostedFixtureWorld(
     const existing = await client.query(
       `SELECT EXISTS (SELECT 1 FROM clockgrove.worlds WHERE tenant_id = $1 AND world_id = $2)
           AND EXISTS (SELECT 1 FROM clockgrove_management.identity_links
-                       WHERE issuer = $3 AND subject = $4 AND principal_id = $5) AS present`,
+                       WHERE issuer = $3 AND subject = $4 AND principal_id = $5)
+          AND (SELECT count(DISTINCT space_id) FROM clockgrove.world_memberships
+                WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $6 AND principal_id = $5
+                  AND space_id = ANY($7::text[])) = cardinality($7::text[])
+          AND EXISTS (SELECT 1 FROM clockgrove.timeline_partitions WHERE tenant_id = $1 AND world_id = $2)
+          AND NOT EXISTS (SELECT 1 FROM clockgrove.timeline_partitions
+                           WHERE tenant_id = $1 AND world_id = $2 AND routing_epoch = 0) AS present`,
       [
         scope.tenantId,
         scope.worldId,
         testOwner.issuer,
         testOwner.subject,
         FIXTURE_TEST_OWNER_PRINCIPAL,
+        scope.timelineId,
+        spaces,
       ],
     );
     if (existing.rows[0]?.present === true) return "present";
@@ -200,18 +218,7 @@ export async function provisionHostedFixtureWorld(
         WHERE tenant_id = $1 AND world_id = $2 AND routing_epoch = 0`,
       [scope.tenantId, scope.worldId],
     );
-    await client.query(
-      principalRows(
-        "fixture-test-owner",
-        FIXTURE_TEST_OWNER_PRINCIPAL,
-        testOwner.issuer,
-        testOwner.subject,
-        scope,
-        spaces,
-        OWNER_GRANTS,
-        OWNER_CEILING,
-      ),
-    );
+    await linkHostedTestOwner(client, testOwner, scope, spaces);
     await client.query("COMMIT");
     return "provisioned";
   } catch (error) {
@@ -220,6 +227,57 @@ export async function provisionHostedFixtureWorld(
   } finally {
     await client.end().catch(() => undefined);
   }
+}
+
+/**
+ * The test owner's principal, identity link and memberships in this world, each kept when it is
+ * already there (an earlier pack version's world leaves the principal and link). A link of the
+ * same issuer and subject to another principal is refused, not taken over.
+ */
+async function linkHostedTestOwner(
+  client: Client,
+  testOwner: { readonly issuer: string; readonly subject: string },
+  scope: { readonly tenantId: string; readonly worldId: string; readonly timelineId: string },
+  spaces: readonly string[],
+): Promise<void> {
+  const owner = FIXTURE_TEST_OWNER_PRINCIPAL;
+  await client.query(
+    `INSERT INTO clockgrove_management.principals VALUES ($1, NULL) ON CONFLICT DO NOTHING`,
+    [owner],
+  );
+  await client.query(
+    `INSERT INTO clockgrove_management.identity_links VALUES ($1, $2, $3, $4, NULL) ON CONFLICT DO NOTHING`,
+    [testOwner.issuer, testOwner.subject, "identity-fixture-test-owner", owner],
+  );
+  const link = await client.query(
+    `SELECT principal_id FROM clockgrove_management.identity_links WHERE issuer = $1 AND subject = $2`,
+    [testOwner.issuer, testOwner.subject],
+  );
+  if (link.rows[0]?.principal_id !== owner)
+    throw new FixtureRefusal(
+      "the test owner's identity is not linked to the fixture test owner: another link holds its issuer and subject or its identity id",
+    );
+  await client.query(
+    `INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+    [scope.tenantId, owner],
+  );
+  const privacy = JSON.stringify({ version: 1, allowedCategories: OWNER_CEILING });
+  for (const [index, spaceId] of spaces.entries())
+    await client.query(
+      `INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id, principal_id, membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 'persona-fixture-test-owner', ARRAY['world-member'], $7::text[], $8::jsonb, now())
+       ON CONFLICT DO NOTHING`,
+      [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        spaceId,
+        owner,
+        `membership-fixture-test-owner-${index}`,
+        OWNER_GRANTS,
+        privacy,
+      ],
+    );
 }
 
 /**

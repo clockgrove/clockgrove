@@ -101,3 +101,65 @@ test("the deploy provisions the fixture world and links its test owner once", as
     },
   );
 });
+
+test("a link an earlier pack version's deploy left does not pass for this world, and the deploy finishes it", async () => {
+  const { birth } = await localWorldBirth(await localWorldSource(FIXTURE_PACK));
+  const world = birth.world.worldId;
+  const owner = FIXTURE_TEST_OWNER_PRINCIPAL;
+  await withDisposableDatabase(
+    async (
+      fixture: DatabaseFixture & {
+        withLoopbackTransport<T>(operation: (port: number) => Promise<T>): Promise<T>;
+      },
+    ) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      const query = (sql: string) => psqlQuery(fixture.tools, fixture.environment, sql);
+      const rows = async (sql: string) =>
+        JSON.parse((await query(`SELECT coalesce(json_agg(r), '[]') FROM (${sql}) r`)).trim());
+      // What a deploy of an earlier pack version (another world id) leaves behind.
+      await query(
+        `INSERT INTO clockgrove_management.principals VALUES ('${owner}', NULL);
+         INSERT INTO clockgrove_management.identity_links VALUES ('${testOwner.issuer}', '${testOwner.subject}', 'identity-fixture-test-owner', '${owner}', NULL);`,
+      );
+      const state = async () => ({
+        worlds: await rows(`SELECT world_id FROM clockgrove.worlds WHERE world_id = '${world}'`),
+        memberships: await rows(
+          `SELECT space_id FROM clockgrove.world_memberships WHERE world_id = '${world}' AND principal_id = '${owner}' ORDER BY space_id`,
+        ),
+        epochs: await rows(
+          `SELECT DISTINCT routing_epoch FROM clockgrove.timeline_partitions WHERE world_id = '${world}'`,
+        ),
+        links: await rows(
+          `SELECT principal_id FROM clockgrove_management.identity_links WHERE issuer = '${testOwner.issuer}' AND subject = '${testOwner.subject}'`,
+        ),
+      });
+      await fixture.withLoopbackTransport(async (port) => {
+        const url = new URL(`postgres://clockgrove_admin@127.0.0.1:${port}/${fixture.database}`);
+        if (fixture.environment.PGPASSWORD !== undefined)
+          url.password = fixture.environment.PGPASSWORD;
+        url.searchParams.set("sslmode", "disable");
+        url.searchParams.set("options", "-c role=clockgrove_migrator");
+        expect(await provisionHostedFixtureWorld(url.toString(), testOwner)).toBe("provisioned");
+        const provisioned = await state();
+        expect(provisioned).toEqual({
+          worlds: [{ world_id: world }],
+          memberships: birth.spaces
+            .map((space) => space.spaceId)
+            .sort()
+            .map((space_id) => ({ space_id })),
+          epochs: [{ routing_epoch: 1 }],
+          links: [{ principal_id: owner }],
+        });
+        // A world stopped after provisioning, before its owner rows, is finished, not reported present.
+        await query(
+          `DELETE FROM clockgrove.world_memberships WHERE world_id = '${world}' AND principal_id = '${owner}';
+           UPDATE clockgrove.timeline_partitions SET routing_epoch = 0 WHERE world_id = '${world}';`,
+        );
+        expect(await provisionHostedFixtureWorld(url.toString(), testOwner)).toBe("provisioned");
+        expect(await state()).toEqual(provisioned);
+        expect(await provisionHostedFixtureWorld(url.toString(), testOwner)).toBe("present");
+        expect(await state()).toEqual(provisioned);
+      });
+    },
+  );
+});

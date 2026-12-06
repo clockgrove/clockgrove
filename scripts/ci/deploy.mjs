@@ -481,6 +481,21 @@ export function provisionOptions(store, target, readInventory) {
     },
   };
 }
+// Why fixture world provisioning failed, without secrets: the fixture module's own refusal
+// (`FixtureRefusal`, whose message names the pack's refusal code or the conflicting link), a
+// PostgreSQL error's SQLSTATE and constraint, or else the error's class name.
+export function fixtureFailureReason(error) {
+  if (error?.name === "FixtureRefusal") return error.message;
+  if (typeof error?.code === "string" && /^[0-9A-Z]{5}$/u.test(error.code))
+    return `PostgreSQL SQLSTATE ${error.code}${
+      typeof error.constraint === "string" && /^[a-z0-9_]+$/u.test(error.constraint)
+        ? ` (${error.constraint})`
+        : ""
+    }`;
+  return typeof error?.name === "string" && /^[A-Za-z]+$/u.test(error.name)
+    ? error.name
+    : "unknown error";
+}
 // A failed deployment's status: `unknown` while a phase that may have changed state (an apply, a
 // publication or the migrations; `mayChangeState`) with an open effect
 // decides it (a provision apply that a later attempt passed does not), else `failed` once the
@@ -760,8 +775,10 @@ async function runDeployment() {
             connections.MIGRATION_DATABASE_URL,
             config.authentication.testOwner,
           );
-        } catch {
-          throw new Error("fixture world provisioning failed");
+        } catch (error) {
+          throw new assert.AssertionError({
+            message: `fixture world provisioning failed; ${fixtureFailureReason(error)}; other sensitive details withheld`,
+          });
         }
         console.log(`fixture world: ${outcome}`);
       }

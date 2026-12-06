@@ -26,7 +26,11 @@ export interface OwnerJourney {
   readonly lifetimeSeconds: number;
 }
 
-export async function ownerJourney(journey: OwnerJourney): Promise<void> {
+/**
+ * Runs the journey and returns the correlation ID the answered request carried (`x-correlation-id`),
+ * for a caller that can read the runtime's log to find it there.
+ */
+export async function ownerJourney(journey: OwnerJourney): Promise<string> {
   const { token, expiresAt } = await mintTestOwnerToken(
     journey.issuer,
     journey.subject,
@@ -56,5 +60,7 @@ export async function ownerJourney(journey: OwnerJourney): Promise<void> {
   );
   expect(refused).toBeInstanceOf(ApiRefusal);
   expect((refused as ApiRefusal).status).toBe(401);
-  expect(correlations).toHaveLength(2);
+  const answered = correlations[0];
+  if (answered === undefined) throw new Error("the journey sent no request");
+  return answered;
 }

@@ -81,6 +81,8 @@ export interface LocalWorldOptions {
         readonly key: string;
       }
     | undefined;
+  /** Receives each line the Worker logs, instead of the console. */
+  readonly onRuntimeLog?: ((message: string) => void) | undefined;
 }
 
 /** What a client needs to connect, printed as the ready line. */
@@ -328,6 +330,12 @@ export async function runLocalWorld(
               compatibilityFlags: COMPATIBILITY_FLAGS,
               resourcePersistencePath: path.join(owner, "storage"),
               cf: false,
+              ...(options.onRuntimeLog === undefined
+                ? {}
+                : {
+                    handleStructuredLogs: (log: { readonly message: string }) =>
+                      options.onRuntimeLog?.(log.message),
+                  }),
               durableObjects: {
                 MCP_OPERATOR_DO: { className: "McpOperatorDO", useSQLite: true },
                 WORLD_DO: { className: "WorldDO", useSQLite: true },

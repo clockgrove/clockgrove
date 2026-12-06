@@ -127,6 +127,7 @@ The deploy withholds output that may hold secrets. What it prints names the caus
 | `Cloudflare account workers.dev subdomain unavailable …` | No workers.dev subdomain | Step 3a |
 | `database migrations` fails with `available pgvector extension must be exactly one of …; found <version>` | Neon ships an unaccepted pgvector version | Add it to `supportedPgvectorVersions` in `scripts/database/lib.mjs` |
 | `database migrations` fails with `the database already holds another clockgrove schema; …` | The environment was deployed with another baseline; a database is recreated from the baseline, never changed ([database runbook](database.md)) | Delete the Neon database (its data is lost), then dispatch again |
+| `fixture world provisioning failed; <reason>` | The fixture world or its test owner could not be set up: a pack refusal code, a link of the test owner's issuer and subject to another principal, a PostgreSQL SQLSTATE and constraint, or an error class (such as `ProvisioningCaseFailedError`) | A pack refusal is fixed in `worlds/fixture`; a conflicting link is removed or `authentication.testOwner` changed; then dispatch again, which finishes a part-way setup |
 | No successful dispatched Quality run | No candidate cut or finished | [Cut one](release.md#release-candidates) |
 
 ### Moving a deployment to the Clockgrove names

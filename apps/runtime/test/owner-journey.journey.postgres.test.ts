@@ -19,12 +19,14 @@ it("reaches a local fixture world as its test owner, and is refused once the tok
   const ready = new Promise<LocalWorldReady>((resolve) => {
     readyWorld = resolve;
   });
+  const runtimeLog: string[] = [];
   const running = runLocalWorld(
     {
       pack: FIXTURE_PACK,
       port: 0,
       sessionMs: 5 * 60_000,
       testOwner: { issuer, subject, key },
+      onRuntimeLog: (message) => runtimeLog.push(message),
     },
     readyWorld,
     stop,
@@ -37,7 +39,7 @@ it("reaches a local fixture world as its test owner, and is refused once the tok
       }),
     ]);
     expect(line.scope.worldId).toBe((await fixtureWorldScope()).worldId);
-    await ownerJourney({
+    const correlationId = await ownerJourney({
       origin: line.origin,
       issuer,
       subject,
@@ -45,6 +47,13 @@ it("reaches a local fixture world as its test owner, and is refused once the tok
       scope: line.scope,
       lifetimeSeconds: 3,
     });
+    // The runtime answered under the correlation ID the client sent, not one of its own.
+    expect(
+      runtimeLog.filter(
+        (message) =>
+          message.includes("scene_observation_answered") && message.includes(correlationId),
+      ),
+    ).toHaveLength(1);
   } finally {
     stopWorld();
     await running;
