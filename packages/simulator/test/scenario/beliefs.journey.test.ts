@@ -180,3 +180,107 @@ describe("experience forms a revisable belief that changes a later choice", () =
     ]);
   }, 120_000);
 });
+
+// stale-snack-dish (its reference: worlds/fixture/reference/goldens/stale-snack-dish.json): the
+// keeper eats at the snack dish, the dish is emptied while the keeper is at the trash can, 15811
+// units away (perception range 5000), and the keeper then decides hungry.
+describe("an unseen food holder is judged by what the keeper believes", () => {
+  const DISH = { kind: "seek-food", targetObjectId: "fixture.snack-dish" };
+  const keeperDecisions = (runOf: Rec) =>
+    (runOf.decisions as Rec[])
+      .map((entry) => entry.decision)
+      .filter((decision) => decision.objectId === "fixture.keeper");
+  const at = (runOf: Rec, time: bigint) => {
+    const found = keeperDecisions(runOf).find((decision) => decision.simulationTime === time);
+    if (found === undefined) throw new Error(`no keeper decision at ${time}`);
+    return found;
+  };
+  const dishOf = (decision: Rec) =>
+    decision.candidates.find(
+      (candidate: Rec) => candidate.action.targetObjectId === DISH.targetObjectId,
+    );
+  let main: Rec;
+  let control: Rec;
+
+  beforeAll(async () => {
+    const result = await run("stale-snack-dish");
+    if (!result.ok) throw new Error(`stale-snack-dish refused: ${JSON.stringify(result.error)}`);
+    const reference = pack.goldens.find((entry) => entry.name === "stale-snack-dish")?.bytes;
+    if (reference === undefined) throw new Error("the stale-snack-dish reference is missing");
+    expect(
+      await referenceMismatch(pack.directory, "stale-snack-dish", reference, result.value.bytes),
+    ).toBeNull();
+    const bundle = result.value.bundle as Rec;
+    expect(bundle.assertions.filter((entry: Rec) => !entry.passed)).toEqual([]);
+    [main, control] = bundle.runs as [Rec, Rec];
+  }, 120_000);
+
+  it("selects the emptied dish out of sight by its active belief, at the policy's assumed freshness", () => {
+    const decision = at(main, 8726400000n);
+    expect(decision.selectedAction).toEqual(DISH);
+    expect(decision.beliefRefs).toEqual([`learned:${DISH_BELIEF}@1`]);
+    const dish = dishOf(decision);
+    // The dish holds none: today's scorer would have excluded it as `unavailable` at freshness 0.
+    expect([dish.excludedReason, dish.features.perceived, dish.features.freshness]).toEqual([
+      undefined,
+      0n,
+      7500n,
+    ]);
+    // The control, which never ate there, has no belief and keeps `not-perceived`.
+    expect(dishOf(at(control, 8726400000n)).excludedReason).toBe("not-perceived");
+  });
+
+  it("perceives the empty dish on arrival, contradicts the belief, then excludes it as believed-unavailable", () => {
+    const arrival = main.cognition.episodes.find(
+      (entry: Rec) => entry.sourceEventType === "movement.completed",
+    );
+    expect(arrival).toMatchObject({
+      simulationTime: 8726419207,
+      participants: ["fixture.keeper", "fixture.snack-dish"],
+      salience: { score: 4, threshold: 4, reason: "participant" },
+    });
+    const revised = main.cognition.beliefs.find(
+      (entry: Rec) => entry.beliefId === DISH_BELIEF && entry.revision === 2,
+    );
+    expect([revised.episodeId, revised.evidence, revised.confidence, revised.status]).toEqual([
+      arrival.episodeId,
+      "contradicts",
+      2500,
+      "contradicted",
+    ]);
+    const next = at(main, 8766586047n);
+    expect([dishOf(next).excludedReason, dishOf(next).features.perceived]).toEqual([
+      "believed-unavailable",
+      0n,
+    ]);
+    expect(next.beliefRefs).toContain(`learned:${DISH_BELIEF}@2`);
+    expect(next.selectedAction).toEqual(at(control, 8766586047n).selectedAction);
+  });
+
+  it("keeps the true state for the dish it perceives, even while it still believes in it", () => {
+    // The arrival's own decision runs before the belief is revised: the belief is still active,
+    // but the keeper stands at the dish and sees it empty.
+    const dish = dishOf(at(main, 8726419207n));
+    expect([dish.excludedReason, dish.features.perceived, dish.features.freshness]).toEqual([
+      "unavailable",
+      10000n,
+      0n,
+    ]);
+  });
+
+  it("keeps today's choice when the scenario opts out of learning", async () => {
+    const result = await runScenario(
+      {
+        artifact,
+        source: pack.source,
+        scenario: { ...scenario("stale-snack-dish"), learning: "off" },
+      },
+      ports,
+    );
+    if (!result.ok) throw new Error("stale-snack-dish refused with learning off");
+    const off = (result.value.bundle as Rec).runs[0] as Rec;
+    const dish = dishOf(at(off, 8726400000n));
+    expect([dish.excludedReason, dish.features.freshness]).toEqual(["unavailable", 0n]);
+    expect(at(off, 8726400000n).selectedAction).not.toEqual(DISH);
+  });
+});

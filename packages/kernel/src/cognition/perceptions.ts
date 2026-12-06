@@ -7,7 +7,9 @@ import {
   type PerceptionRecordedPayload,
 } from "@clockgrove/contracts";
 import {
+  entityIsActive,
   replayWorldEvents,
+  sameCoordinates,
   type WorldEvent,
   type WorldState,
   worldEventRole,
@@ -156,7 +158,8 @@ export function perceiveWorldEvent(
     return id !== null && entities.some((entity) => entity.objectId === id) ? id : null;
   };
   const actorId = role("actor");
-  const targetId = role("target");
+  const targetId =
+    event.type === "movement.completed" ? emptyArrivalOf(state, actorId) : role("target");
   const spaceOf = (id: string | null): string | null => {
     const entity =
       id === null ? undefined : entities.find((candidate) => candidate.objectId === id);
@@ -206,6 +209,28 @@ export function perceiveWorldEvent(
     if (episode !== undefined) formed.push({ commandId: source.commandId, draft: episode });
   }
   return result;
+}
+
+/**
+ * The empty food holder an actor seeking food arrived at, read after its `movement.completed`: the
+ * active holder its `seek-food` names, in its space, frame and coordinates. The arrival's target, so
+ * the actor perceives the failed visit; null when it arrived anywhere else.
+ */
+function emptyArrivalOf(state: WorldState, actorId: string | null): string | null {
+  const actor = state.entities.find((entity) => entity.objectId === actorId);
+  const action = actor?.selectedAction;
+  if (actor === undefined || action?.kind !== "seek-food") return null;
+  const holder = state.entities.find((entity) => entity.objectId === action.targetObjectId);
+  return holder !== undefined &&
+    entityIsActive(holder) &&
+    holder.resource?.kind === "food" &&
+    holder.resource.quantity <= 0 &&
+    holder.spaceId === actor.spaceId &&
+    holder.pose.frameId === actor.pose.frameId &&
+    holder.pose.frameVersion === actor.pose.frameVersion &&
+    sameCoordinates(holder.pose.coordinates, actor.pose.coordinates)
+    ? holder.objectId
+    : null;
 }
 
 function compareText(left: string, right: string): number {

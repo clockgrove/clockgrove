@@ -512,14 +512,14 @@ export function validateScriptedCognition(
   if (root.source !== "scripted") fail(`${path}.source`, 'expected the source "scripted"');
   const entries = root.entries;
   if (!Array.isArray(entries) || Object.getPrototypeOf(entries) !== Array.prototype)
-    return fail(path, "expected an array");
+    return fail(`${path}.entries`, "expected an array");
   if (Reflect.ownKeys(entries).length !== entries.length + 1)
-    return fail(path, "expected a dense array");
+    return fail(`${path}.entries`, "expected a dense array");
   if (entries.length > MAX_SCRIPTED_ENTRIES)
     return fail(`${path}.entries`, "expected at most 64 entries");
   let previous: string | undefined;
   for (const [index, entry] of (entries as unknown[]).entries()) {
-    const at = `${path}[${index}]`;
+    const at = `${path}.entries[${index}]`;
     const hasAttribution =
       entry !== null && typeof entry === "object" && Object.hasOwn(entry, "attributedTo");
     const record = exactObject(
@@ -542,7 +542,6 @@ export function validateScriptedCognition(
       fail(`${at}.ref`, "refs must be unique and sorted");
     previous = ref;
     if (!KINDS.includes(record.kind)) fail(`${at}.kind`, "expected belief or memory");
-    if (only !== undefined && record.kind !== only) fail(`${at}.kind`, `expected ${only}`);
     for (const key of ["actorId", "targetObjectId"] as const) {
       const id = record[key];
       if (typeof id !== "string" || id.length === 0 || id.length > 512 || id.trim() !== id)

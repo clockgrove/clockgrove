@@ -257,6 +257,7 @@ function addBeliefPolicy({ docs, manifest }: Context, fields: Json, path = "poli
     weakening: 5000,
     contradictedBelow: 3000,
     episodeMemoryValue: 0,
+    assumedFreshness: 10000,
     ...fields,
   };
   manifest.policies.push({

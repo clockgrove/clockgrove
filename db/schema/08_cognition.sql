@@ -940,7 +940,7 @@ ALTER TABLE ONLY clockgrove.snapshot_cognition
 ALTER TABLE ONLY clockgrove.wake_triage
     ADD CONSTRAINT wake_triage_pkey PRIMARY KEY (tenant_id, session_id, message_id);
 
-CREATE INDEX actor_beliefs_held ON clockgrove.actor_beliefs USING btree (tenant_id, timeline_id, actor_id, confidence DESC, belief_id) WHERE (status = ANY (ARRAY['active'::text, 'weakened'::text]));
+CREATE INDEX actor_beliefs_held ON clockgrove.actor_beliefs USING btree (tenant_id, timeline_id, actor_id, confidence DESC, belief_id) WHERE (status = ANY (ARRAY['active'::text, 'weakened'::text, 'contradicted'::text]));
 
 CREATE INDEX cognitive_events_belief_history ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, ((payload ->> 'beliefId'::text)), (((payload ->> 'revision'::text))::integer)) WHERE ((event_type = 'BeliefRevised'::text) AND (schema_version = 2));
 

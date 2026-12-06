@@ -41,7 +41,8 @@ export interface EncodedDecisionCognitionReads {
 /**
  * The read records of a command's routine decisions: one per decision whose trace names a belief or
  * memory, valued from the scripted and learned cognition the kernel was given (fixed for the
- * command). A decision that read none has no record. A ref neither holds is recorded without a value.
+ * command), the learned record's contradicted beliefs included. A decision that read none has no
+ * record. A ref neither holds is recorded without a value.
  */
 export function routineCognitionReads(
   traces: readonly DecisionTrace[],
@@ -49,7 +50,11 @@ export function routineCognitionReads(
   learned?: LearnedCognition,
 ): readonly EncodedDecisionCognitionReads[] {
   const entries = new Map(
-    [...(cognition?.entries ?? []), ...(learned?.entries ?? [])].map((entry) => [entry.ref, entry]),
+    [
+      ...(cognition?.entries ?? []),
+      ...(learned?.entries ?? []),
+      ...(learned?.contradicted ?? []),
+    ].map((entry) => [entry.ref, entry]),
   );
   const records: EncodedDecisionCognitionReads[] = [];
   traces.forEach((trace, draftIndex) => {

@@ -20,8 +20,9 @@ exactly these members:
 | `weakening` | confidence a contradicting episode removes | 5000 |
 | `contradictedBelow` | a weakened belief below this is `contradicted` | 3000 |
 | `episodeMemoryValue` | value of an episode's memory entry | 0 |
+| `assumedFreshness` | the `freshness` the scorer reads for an unseen food holder the actor believes relieves hunger | 10000 |
 
-The last five are integer basis points, 0 to 10000.
+The last six are integer basis points, 0 to 10000.
 
 - `decodeBeliefPolicy(value, policyVersion)` throws `BeliefPolicyError` (a `RangeError` with a
   `path`) on any breach.
@@ -41,6 +42,9 @@ Why the defaults:
   `contradicted`; a reinforced one is only `weakened`.
 - 0: the episode reaches `expectation` through the belief it formed, so it is not counted twice. The
   memory still sets `remembered` and lifts `not-perceived`.
+- 10000 (`assumedFreshness`): an unseen holder is assumed as fresh as non-perishable food reads. The
+  fixture pack declares 7500: a believed dish out of view is assumed three quarters fresh, so a seen
+  fresh holder at equal travel still wins.
 
 **Replay.** A replay passes its journal's recorded version: `beliefPolicyOf(installed,
 recordedVersion)`. A recorded `null` replays under `UNRECORDED_BELIEF_POLICY` (version `none`,
@@ -53,10 +57,16 @@ passes nothing.
 `episodeEvidence(episode, ownerActorId, holder)` reads one episode with the holder it names, as the
 world stands after the episode's event.
 
-- Only a `direct` `resource.consumed` episode whose participants are the owner and a food or water
+- A `direct` `resource.consumed` episode whose participants are the owner and a food or water
   holder is evidence: `relieves-hunger` (food) or `relieves-thirst` (water), about the holder.
-- It `supports` the belief while the holder still holds some (`quantityAfter > 0`), and
+  It `supports` the belief while the holder still holds some (`quantityAfter > 0`), and
   `contradicts` it once empty.
+- A `direct` `movement.completed` episode whose participants are the owner and a food holder that is
+  empty (`quantityAfter <= 0`) `contradicts` `relieves-hunger` about the holder: the owner sought
+  food there and found none. Such an episode forms only when the owner arrives at the empty holder
+  its `seek-food` names ([salience](../../../docs/protocols/cognitive-events.md#formation-and-the-salience-policy)). An arrival episode about a holder
+  that is not empty, or not food, is no evidence.
+- No other episode is evidence.
 - Nothing produces `shelters` or `superseded`.
 
 The evidence is of consumption, not relief. A `resource.consume` command naming a `consumerId`
@@ -110,6 +120,12 @@ provenance sources, with `acquisition` `direct-perception`, `epistemic` `direct`
 - Entries are sorted by ref and effective at their simulation time. At most 64 are kept, highest
   value then lower ref, matching the decision's own bound ([utility decisions](utility-decisions.md)).
 - Only version-2 `BeliefRevised` bodies are read.
+- When the world's policy learns (`learning` `on`, whether or not the actor opted out), the record
+  also carries `assumedFreshness`, the policy's, and `contradicted`: each belief whose latest
+  revision is `contradicted`, as a `belief` entry built like those above, bounded and sorted the
+  same way, and never in `entries`. An opted-out actor's `contradicted` is empty. With learning off
+  the record has neither member. The scorer reads them to judge an unseen food holder by what the
+  actor believes ([utility decisions](utility-decisions.md)).
 
 ## The fold
 
@@ -120,7 +136,7 @@ provenance sources, with `acquisition` `direct-perception`, `epistemic` `direct`
 | `perceiveWorldCognition(stateBefore, events, perceptionPolicy)` | yes | Gives the drafts of `foldWorldPerceptions`, each episode with the holder it is evidence about |
 | `reviseWorldBeliefs(perceived, {policy, scope, history})` | no | Revises against `history`, placing each event's revisions after its episodes |
 | `foldWorldCognition(stateBefore, events, perceptionPolicy, {policy, scope, history}, relationships?)` | yes | Both steps in one call; returns `perceptions` (drafts in record order), `revisions`, `relationships` (empty without the argument; see [relationships](relationships.md#the-fold)) and `state` |
-| `worldLearnedCognition(actorIds, beliefs, episodes, policy)` | no | Union of each actor's `learnedCognition`, sorted by ref |
+| `worldLearnedCognition(actorIds, beliefs, episodes, policy)` | no | Union of each actor's `learnedCognition`, sorted by ref; with learning on, the union of their `contradicted` and the policy's `assumedFreshness` |
 
 - Each episode is read as evidence against the holder as the world stands after its event.
 - A revision made in the fold joins `history` at once.

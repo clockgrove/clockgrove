@@ -14,14 +14,18 @@ import { sha256Hex } from "../perception/sha256.js";
  * The versioned salience policy (Wave 6 §8, RW-0605): which perceptions of structured world events
  * matter enough to become an episode. A perception scores its event type's weight, plus the
  * participant bonus when the actor was the event's actor or direct target, less the reduced-detail
- * penalty; at or above the threshold it forms one `direct` episode. A perception at detail `none` (an
- * event missed through inattention) scores 0. Changing any number here is a new version.
+ * penalty; at or above the threshold it forms one `direct` episode. A `movement.completed` perceived
+ * with a target, an actor arriving at the empty food holder it sought, weighs `emptyArrivalWeight`
+ * instead, so the arriving actor forms an episode of it and a witness does not. A perception at detail
+ * `none` (an event missed through inattention) scores 0. Changing any number here is a new version;
+ * version 2 added `emptyArrivalWeight`.
  */
 export const SALIENCE_POLICY = Object.freeze({
-  version: "clockgrove-salience@1",
+  version: "clockgrove-salience@2",
   threshold: 4,
   participantBonus: 2,
   reducedPenalty: 1,
+  emptyArrivalWeight: 2,
   eventWeights: Object.freeze({
     "containment.put": 1,
     "containment.removed": 1,
@@ -43,8 +47,13 @@ export function perceptionSalience(perception: PerceptionRecordedPayload): {
 } {
   if (perception.detailLevel === "none") return { score: 0, reason: "unperceived" };
   const participant = PARTICIPANT_REASONS.has(perception.reasonCode);
+  const weight =
+    perception.sourceEventType === "movement.completed" &&
+    perception.perceived?.targetId !== undefined
+      ? SALIENCE_POLICY.emptyArrivalWeight
+      : (SALIENCE_POLICY.eventWeights[perception.sourceEventType] ?? 0);
   const score =
-    (SALIENCE_POLICY.eventWeights[perception.sourceEventType] ?? 0) +
+    weight +
     (participant ? SALIENCE_POLICY.participantBonus : 0) -
     (perception.detailLevel === "reduced" ? SALIENCE_POLICY.reducedPenalty : 0);
   return { score: Math.max(0, score), reason: participant ? "participant" : "witness" };
