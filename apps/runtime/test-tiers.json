@@ -461,7 +461,7 @@
   },
   "test/native-parity.postgres.test.ts": {
     "tier": 2,
-    "seconds": 18.5,
+    "seconds": 28.2,
     "claim": "Wave 1 scenarios through the native owner match the pure simulator",
     "reason": "Nightly (question 3): the same claim on a second runtime or path; the single-path claim is proven in tier 0 or 1."
   },
