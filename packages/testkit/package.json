@@ -11,6 +11,9 @@
     },
     "./postgres": {
       "import": "./src/postgres.mjs"
+    },
+    "./runtime": {
+      "import": "./src/runtime.mjs"
     }
   },
   "scripts": {
