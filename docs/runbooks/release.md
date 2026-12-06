@@ -23,7 +23,7 @@ The workflow is started by hand (`workflow_dispatch`) and runs only on `main`.
    It uploads the tarball and checksum as the `client-tarball` artifact.
 2. **publish** runs in the `npm-release` environment, which only `main` may use and which waits for the owner's approval. It checks the downloaded tarball against its checksum and runs the release check again. Then it runs `npm publish <tarball> --provenance --access public` with `id-token: write` and no `NODE_AUTH_TOKEN`, so npm authenticates the run by its OIDC identity.
 
-The same commands run locally: `pnpm --filter @clockgrove/client run release:pack`, then `release:verify` and `release:check` on the tarball it prints. `packages/client/test/package.journey.contract.test.ts` runs them in tier 1. `npm publish` or `pnpm publish` inside `packages/client` is refused by its `prepublishOnly` hook.
+The same commands run locally: `pnpm --filter @clockgrove/client run release:pack`, then `release:verify` and `release:check` on the tarball it prints. `packages/client/test/package.journey.contract.test.ts` runs them on every pull request. `npm publish` or `pnpm publish` inside `packages/client` is refused by its `prepublishOnly` hook.
 
 ### Cut a release
 
