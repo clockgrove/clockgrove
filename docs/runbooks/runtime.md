@@ -69,6 +69,11 @@ the kind.
 A game minting both kinds names two issuers. A service has its own linked principal and membership
 grants, and safety rules read its facts as a person's.
 
+**The hosted test owner.** An environment naming `authentication.testOwner` (staging) trusts a
+`shared-key` test issuer keyed by `TRUSTED_ISSUER_KEYS`. Its deploy provisions the fixture world and
+links that owner with owner grants (`apps/runtime/local/hosted-fixture.ts`). `pnpm test:cloud` reads
+the world's status through `@clockgrove/client` with a 30-second owner token, then expects 401.
+
 **Tokens are never kept.** No token or ticket is stored, journaled or logged
 (`apps/runtime/test/token-secrecy.postgres.test.ts` checks every table and console line).
 

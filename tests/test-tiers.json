@@ -4,11 +4,6 @@
     "seconds": 0,
     "claim": "A docs-only change runs no uncached tier 0 suite (runtime, database, replay); a runtime source change runs the runtime and database suites; a root package.json change runs all three"
   },
-  "ci/hosted-fixture.test.mjs": {
-    "tier": 0,
-    "seconds": 2.3,
-    "claim": "The deploy provisions the fixture world and links its test owner with the owner grants and privacy ceiling once, and leaves them as they are on a redeploy"
-  },
   "ci/qualify-wave1-long-runs.test.mjs": {
     "tier": 0,
     "seconds": 5.1,

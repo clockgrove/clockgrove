@@ -1,6 +1,9 @@
 // The hosted deploy (scripts/ci/deploy.mjs) provisions the fixture world and its test owner's access
 // once, with the engine's own provisioning code, and leaves a database already holding them as it is.
 import { expect, test } from "vitest";
+// biome-ignore format: @ts-expect-error covers only the next line.
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import {
   FIXTURE_PACK,
   FIXTURE_TEST_OWNER_PRINCIPAL,
@@ -8,17 +11,17 @@ import {
   localWorldSource,
   OWNER_GRANTS,
   provisionHostedFixtureWorld,
-} from "../../apps/runtime/local/hosted-fixture.ts";
-import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../scripts/database/lib.mjs";
+} from "../local/hosted-fixture.js";
+import type { DatabaseFixture } from "./world-fixture.js";
 
 const testOwner = { issuer: "https://fixture-test-issuer.example", subject: "fixture-test-owner" };
 
 test("the deploy provisions the fixture world and links its test owner once", async () => {
   const { birth } = await localWorldBirth(await localWorldSource(FIXTURE_PACK));
   const spaces = birth.spaces.map((space) => space.spaceId).sort();
-  await withDisposableDatabase(async (fixture) => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
-    const rows = async (sql) =>
+    const rows = async (sql: string) =>
       JSON.parse(
         (
           await psqlQuery(
@@ -51,7 +54,9 @@ test("the deploy provisions the fixture world and links its test owner once", as
     const memberships = await rows(
       `SELECT world_id, space_id, grants, privacy_ceiling FROM clockgrove.world_memberships WHERE principal_id = '${FIXTURE_TEST_OWNER_PRINCIPAL}'`,
     );
-    memberships.sort((a, b) => (a.space_id < b.space_id ? -1 : 1));
+    memberships.sort((a: { space_id: string }, b: { space_id: string }) =>
+      a.space_id < b.space_id ? -1 : 1,
+    );
     expect(memberships).toEqual(
       spaces.map((spaceId) => ({
         world_id: birth.world.worldId,

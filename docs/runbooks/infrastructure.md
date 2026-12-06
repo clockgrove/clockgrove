@@ -82,7 +82,7 @@ Each `infra/environments/<environment>.json` holds resource names, domains, `clo
 - `local` and `ci` plan offline without credentials and must be empty.
 - `development` and `staging` need `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, routing metadata and the [state settings](#opentofu-state).
 
-`pnpm test:cloud [environment]` (default `staging`) plans twice and expects the same digest and no change. On a hosted environment it also expects the origin to answer over HTTPS and refuse an unauthenticated runtime request with 401. Where the environment names `authentication.testOwner`, it needs `TRUSTED_ISSUER_KEYS`: it mints a 30-second token of the test issuer for the test owner, reads the fixture world's status through `@clockgrove/client` and expects the answer for that world's scope, then repeats the request after the token expires and expects 401.
+`pnpm test:cloud [environment]` (default `staging`) plans twice and expects the same digest and no change. A hosted environment's origin must also answer over HTTPS and refuse an unauthenticated runtime request with 401.
 
 ## Setting up a hosted environment
 
@@ -110,7 +110,7 @@ Do these in order for a new `staging` or `development` environment. The first de
 
 5. **OpenTofu state bucket.** Create an R2 bucket in the same account and an R2 API token with Object Read & Write on that bucket only. Its key ID and secret become `INFRA_STATE_ACCESS_KEY_ID` and `INFRA_STATE_SECRET_ACCESS_KEY`.
 6. **Neon.** Create an organization API key (`NEON_API_KEY`). On Neon Free, keep retention at the Free maximum and compute within 2 CU. The config sets no suspend timeout, because Free refuses one.
-7. **GitHub environment.** Create the environment with a required reviewer ([Staging sign-off](#staging-sign-off)). Add the secrets `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space), `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY` and `ARTIFACT_KEYRING`. Staging also needs `TRUSTED_ISSUER_KEYS` with the key of `https://staging.clockgrove.dev/fixture-test-issuer`, its fixture test owner's issuer. Add the variables `INFRA_STATE_BUCKET`, `OWNER_SETUP_READY=true` and `ACTIVATION_PREREQUISITES_READY=true`. Set the repository variable `REPOSITORY_DEPLOYMENT_ENABLED=true` last.
+7. **GitHub environment.** Create the environment with a required reviewer ([Staging sign-off](#staging-sign-off)). Add the secrets `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space), `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY`, `ARTIFACT_KEYRING` and, for staging, `TRUSTED_ISSUER_KEYS`. Add the variables `INFRA_STATE_BUCKET`, `OWNER_SETUP_READY=true` and `ACTIVATION_PREREQUISITES_READY=true`. Set the repository variable `REPOSITORY_DEPLOYMENT_ENABLED=true` last.
 8. **First deploy.** [Cut a release candidate](release.md#release-candidates), then run **Guarded release** with `candidate` and `quality_run_id`. Approve the waiting `staging` job. The deploy ends with `pnpm infra:plan` and `pnpm test:cloud` against what it published.
 
 ### When a deploy fails
@@ -269,8 +269,6 @@ Before provisioning, the deploy checks the five required secrets, routing metada
 
 - Database URLs are generated in memory from the `database_credentials` output. Reader URLs use `sslmode=verify-full`.
 - `RUNTIME_ORIGIN` is `https://` plus `domains.runtime`; `PROVIDER_ENVIRONMENT` is the manifest environment.
-
-When `authentication.testOwner` is set, the deploy provisions the fixture world (`worlds/fixture/reference`) after the role checks and migrations, before bindings, with the engine's own provisioning code (`apps/runtime/local/hosted-fixture.ts`). It links the test owner's issuer and subject to `principal-fixture-test-owner` with owner grants in every fixture space. A database already holding the world and that link is left as it is. The log says `fixture world: provisioned` or `fixture world: present`.
 
 Each OpenTofu stage (provision, bindings, routing) saves a plan, reviews it and applies exactly that plan. Review allows only declared resources and create, read, update and no-op actions. Routing runs only after role checks, migrations and Worker publication.
 

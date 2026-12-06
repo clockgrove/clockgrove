@@ -31,7 +31,6 @@ export default defineConfig({
       "../../tests/ci/test-tiers.test.mjs",
       "../../tests/ci/affected.test.mjs",
       "../../tests/ci/red-tier-report.test.mjs",
-      "../../tests/ci/hosted-fixture.test.mjs",
     ],
     exclude: [
       ...configDefaults.exclude,
