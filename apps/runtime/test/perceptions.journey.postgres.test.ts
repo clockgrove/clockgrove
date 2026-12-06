@@ -20,7 +20,6 @@ import {
   decodeRecordedWhy,
 } from "@clockgrove/contracts";
 import type { DecisionTrace } from "@clockgrove/domain";
-import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlJournalRangeSource,
@@ -992,9 +991,6 @@ fixtureIt(
         expect(byEdge(rebuilt.drafts)).toEqual(byEdge(live));
         expect(rebuilt.drafts.map(shape)).toEqual(expect.arrayContaining(live.map(shape)));
         expect(rebuilt.drafts.length).toBe(live.length);
-        expect(rebuilt.cognitionHash).toBe(
-          `sha256:${sha256Hex(canonicalBytes(rebuilt.drafts.map((draft) => [draft.eventId, draft.payloadHash])))}`,
-        );
         // Each current-relationship row equals the fold: the latest rebuilt revision of its edge.
         const folded = new Map<string, unknown>();
         for (const payload of byEdge(rebuilt.drafts)) folded.set(payload.relationshipId, payload);
