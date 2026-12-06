@@ -241,7 +241,7 @@ A timeout here leaves the deployment `unknown`; the remote operation may have co
 
 - **`reviewed database-role grants`:** confirm the session ended (`pg_stat_activity`, `pg_locks`) and check roles against `deployment-grants.sql`.
 - **`database migrations`:** check for a surviving session and whether the `clockgrove` schema exists; if so, recreate the database as above.
-- **`Wrangler secret publication`** and **`Wrangler Worker publication`:** check the Worker's versions and deployments for an uploaded or active version. An upload is not activation. Routing has not run.
+- **`Wrangler Worker publication`:** check the Worker's versions and deployments for an uploaded or active version. The upload includes the release's secret bindings. An upload is not activation. Routing has not run.
 
 A non-zero exit of a migration, apply or publication is also `unknown`. A failed migration leaves no schema; read the first error line.
 
