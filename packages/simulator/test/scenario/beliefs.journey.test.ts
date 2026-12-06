@@ -129,7 +129,9 @@ describe("experience forms a revisable belief that changes a later choice", () =
         ]);
     expect(keeper(main.decisions)).toEqual([
       [8726400000n, "fixture.snack-dish", [`learned:${DISH_BELIEF}@1`], [`learned:${MEAL}`]],
-      [8726400001n, "fixture.trash-can", [], []],
+      // The keeper walks on to the dish it still believes in; the first re-check after the
+      // emptying's revision finds the belief contradicted and turns it to the trash can.
+      [8726400500n, "fixture.trash-can", [`learned:${DISH_BELIEF}@2`], [`learned:${MEAL}`]],
     ]);
     expect(keeper(control.decisions)).toEqual([[8726400000n, "fixture.trash-can", [], []]]);
     expect(
