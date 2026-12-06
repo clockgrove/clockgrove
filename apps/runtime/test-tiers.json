@@ -549,6 +549,12 @@
     "claim": "A purchase reported by the developer's server is granted once, explained by Why, and refunds as a recorded removal",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/queue-delivery-safety.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 9.4,
+    "claim": "One missed and one duplicate Queue delivery leave each logical effect in PostgreSQL exactly once",
+    "reason": "Measured 9.4 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
+  },
   "test/queue-lifecycle.postgres.test.ts": {
     "tier": 1,
     "seconds": 16,
