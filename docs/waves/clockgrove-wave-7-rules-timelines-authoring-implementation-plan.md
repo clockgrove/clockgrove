@@ -47,7 +47,7 @@ These are the full-wave/default entry conditions. A named local-development Obje
 - Inspector reads traverse events, decisions, runs, memories, capabilities, and projection revisions.
 - The PostgreSQL preview effect policy refuses an external-effect dispatch on any non-live timeline, and deterministic fake channel and MCP sinks exist.
 
-The engine today replays and branches one partition at a time. This wave builds the multi-partition head vector, branch-local streams, experimental re-execution, the native owner's fork barrier and the durable authoring and pack-upgrade workflows, as their first consumer.
+The engine today replays one partition exactly or diagnostically, and forks the whole live timeline in one PostgreSQL barrier that locks every live partition head and records the cut (partition and cognitive heads, random state, schedule hashes, pack and policy versions, base snapshots) in the fork manifest. A branch has no partitions, streams, events or state of its own yet. This wave builds branch-local partitions and streams, experimental re-execution and the durable authoring and pack-upgrade workflows, as their first consumer.
 
 ---
 
@@ -151,6 +151,8 @@ Inspector shows source definition/version, trigger event, bindings, condition va
 ---
 
 ## 7. Timeline fork barrier
+
+The barrier, its cut and the fork manifest exist on PostgreSQL ([timelines and forks](../protocols/timelines.md)). This wave adds what the manifest does not yet capture (projections, actor/runtime placements, asset manifest) and branch hydration.
 
 ### 7.1 Barrier procedure
 
@@ -377,7 +379,7 @@ Exit: duplicates/crashes/loops reach one bounded inspectable disposition.
 
 ### RW-0703 — Timeline fork barrier
 
-Implement the native world owner's barrier, partition/cognitive head vector, snapshot/fork manifest, PRNG/schedule/policy capture, identities, failure cleanup, and bounded pause evidence.
+Extend the PostgreSQL fork barrier and manifest ([timelines and forks](../protocols/timelines.md)), which already record the partition and cognitive head vector, random state, schedules, pack and policy versions and base snapshots, with projection revisions, actor/runtime placements and the asset manifest, and prove failure cleanup and the bounded pause under this wave's fault injection.
 
 Exit: branch base is a consistent physical+cognitive cut and live resumes safely.
 
