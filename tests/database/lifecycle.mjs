@@ -122,7 +122,8 @@ export async function testSharedDatabaseServer() {
       ["tenant-left", "tenant-right"].map((tenant) =>
         withDisposableDatabase(async ({ tools, environment, database }) => {
           await applyMigrations(tools, environment);
-          await assertStrict.rejects(applyMigrations(tools, environment), /already holds/u);
+          // A copy already holding this baseline is left as it is.
+          await applyMigrations(tools, environment);
           await psql(
             tools,
             environment,
