@@ -135,7 +135,8 @@ The actor's owner runs the self capabilities (`SELF_CAPABILITIES`) through the t
 - Outside local composition (`PROVIDER_ENVIRONMENT` not `local`), `perception.list` and
   `self.inspect` are refused `not_executable` and recorded.
 - `document.write` follows `operationRefusal`: only an `actor_writable` path, and a session summary
-  only of its own session. It commits with the turn as the model's change set
+  only of its own session. A governed skill is refused `write_class_refused`: only the turn's reply
+  proposes one ([skills](context-assembly.md#skills)). It commits with the turn as the model's change set
   ([context assembly](context-assembly.md#proposers)).
 
 ## Evidence

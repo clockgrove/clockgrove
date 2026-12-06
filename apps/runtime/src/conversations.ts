@@ -63,7 +63,9 @@ export type ConversationStores = <T>(
  * depends only on its own session, so two sessions' answers show their histories are separate.
  *
  * The fixture is scripted by its input: a first line `fixture:propose <path>` makes it propose the
- * rest of the text as that document's content, the way a model returns a path it chose. The
+ * rest of the text as that document's content, the way a model returns a path it chose;
+ * `fixture:propose <path> +<n>` appends `n` dots (at most 99,999), so a proposal can outgrow the
+ * 1 KiB message that carries it (issue 500). The
  * proposal is validated as any model proposal is (`docs/protocols/context-assembly.md`).
  *
  * `fixture:offer <objectId> <kind>` proposes a `resource.offer` world command; `fixture:stale-offer
@@ -114,10 +116,13 @@ export function scriptedConversationReply(
     }
     return { text, command: { capability: use[1] as string, input: parsed } };
   }
-  const script = /^fixture:propose (\S+)\n([\s\S]*)$/.exec(input);
-  const [, path, content] = script ?? [];
+  const script = /^fixture:propose (\S+)(?: \+([1-9][0-9]{0,4}))?\n([\s\S]*)$/.exec(input);
+  const [, path, pad, content] = script ?? [];
   if (path === undefined || content === undefined) return { text };
-  return { text, proposal: { path, content } };
+  return {
+    text,
+    proposal: { path, content: pad === undefined ? content : content + ".".repeat(Number(pad)) },
+  };
 }
 
 /** A turn owner's answer across RPC, where error classes do not survive: a value or a refusal. */

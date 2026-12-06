@@ -2140,6 +2140,24 @@ INSERT INTO clockgrove.context_manifests (
   input_revision, token_budget, tokens_used, manifest_hash, entries
 ) VALUES ('tenant-a', 'run-d', 'session-d1', 'world-a', 'timeline-a', 'space-a', 'keeper',
           'message-d', 0, 1000, 10, repeat('a', 64), '[{"source":"input"}]');
+-- Issue 500: a running run with no context manifest, and its model change set.
+INSERT INTO clockgrove.agent_runs (
+  tenant_id, run_id, world_id, timeline_id, partition_id, space_id, session_id, actor_id,
+  principal_id, persona_id, activation, input_message_id, root_run_id, model, prompt_version,
+  input_revision, status, summary
+) VALUES ('tenant-a', 'run-dn', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'session-d1',
+          'keeper', 'principal-a', 'persona-a', 'conversation_message', 'message-dn', 'run-dn',
+          'scripted-fixture-v1', 'v1', 0, 'running', 'attempt');
+INSERT INTO clockgrove.document_change_sets (
+  tenant_id, change_set_id, world_id, timeline_id, actor_id, proposer, principal_id, run_id,
+  session_id, status, operation_count
+) VALUES ('tenant-a', 'cs-model-nm', 'world-a', 'timeline-a', 'keeper', 'model', 'principal-a',
+          'run-dn', 'session-d1', 'committed', 1);
+INSERT INTO clockgrove.actor_documents (
+  tenant_id, document_id, world_id, timeline_id, actor_id, path, kind, write_class, session_id
+) VALUES
+  ('tenant-a', 'doc-goals', 'world-a', 'timeline-a', 'keeper', 'goals.md', 'goals', 'governed', NULL),
+  ('tenant-a', 'doc-skill', 'world-a', 'timeline-a', 'keeper', 'skills/snack-dish/SKILL.md', 'skill', 'governed', NULL);
 -- Issue 486: a manifest citing a retrieved belief.
 INSERT INTO clockgrove.agent_runs (
   tenant_id, run_id, world_id, timeline_id, partition_id, space_id, session_id, actor_id,
@@ -2161,6 +2179,37 @@ BEGIN
     RAISE EXCEPTION 'model rewrote a protected document' USING ERRCODE = 'XX999';
   EXCEPTION WHEN SQLSTATE 'CG023' THEN NULL;
   END;
+  -- Issue 500: a skill path is closed, nothing normalised; a model writes an active version of a
+  -- skill only from its running run whose context manifest is recorded, and never another governed
+  -- document.
+  BEGIN
+    INSERT INTO clockgrove.actor_documents (
+      tenant_id, document_id, world_id, timeline_id, actor_id, path, kind, write_class
+    ) VALUES ('tenant-a', 'doc-skill-x', 'world-a', 'timeline-a', 'keeper', 'skills/Snack/SKILL.md',
+              'skill', 'governed');
+    RAISE EXCEPTION 'skill path outside the grammar' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    PERFORM pg_temp.new_version('doc-skill', 1, 'cs-model-nm', 'Unvalidated.', NULL);
+    RAISE EXCEPTION 'model wrote a skill without its turn''s manifest' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN SQLSTATE 'CG023' THEN NULL;
+  END;
+  BEGIN
+    PERFORM pg_temp.new_version('doc-goals', 1, 'cs-model', 'Mine now.', NULL);
+    RAISE EXCEPTION 'model wrote governed goals' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN SQLSTATE 'CG023' THEN NULL;
+  END;
+  PERFORM pg_temp.new_version('doc-skill', 1, 'cs-model', '## Trigger', NULL);
+  BEGIN
+    INSERT INTO clockgrove.actor_document_versions (
+      tenant_id, document_id, version, world_id, timeline_id, actor_id, state, content, byte_length,
+      source_hash, change_set_id
+    ) VALUES ('tenant-a', 'doc-skill', 2, 'world-a', 'timeline-a', 'keeper', 'archived', 'x', 1,
+              encode(sha256(convert_to('x', 'UTF8')), 'hex'), 'cs-model');
+    RAISE EXCEPTION 'model archived a skill' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN SQLSTATE 'CG023' THEN NULL;
+  END;
   PERFORM pg_temp.act_as('tenant-a', 'principal-a',
     '{"version":1,"allowedCategories":["public_scene","conversation"]}');
   BEGIN
@@ -2176,7 +2225,7 @@ BEGIN
   IF (SELECT count(*) FROM clockgrove.actor_documents WHERE kind IN ('identity', 'policy')) <> 2
      OR (SELECT count(*) FROM clockgrove.actor_documents WHERE document_id = 'doc-sum-1') <> 1
      OR (SELECT count(*) FROM clockgrove.actor_documents WHERE document_id = 'doc-sum-2') <> 0
-     OR (SELECT count(*) FROM clockgrove.actor_context_candidates('tenant-a', 'session-d1')) <> 4
+     OR (SELECT count(*) FROM clockgrove.actor_context_candidates('tenant-a', 'session-d1')) <> 5
      OR (SELECT count(*) FROM clockgrove.actor_context_candidates('tenant-a', 'session-d2')) <> 0 THEN
     RAISE EXCEPTION 'participant reads wrong documents';
   END IF;

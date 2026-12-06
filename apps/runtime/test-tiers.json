@@ -165,8 +165,8 @@
   },
   "test/context.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 13.3,
-    "claim": "Each turn's context is assembled authorization-first and reproducibly, without grants or capabilities in the prompt",
+    "seconds": 25.1,
+    "claim": "Each turn's context is assembled authorization-first and reproducibly, without grants or capabilities in the prompt, and a turn adopts only a validated SKILL.md",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
   "test/conversations.journey.postgres.test.ts": {
