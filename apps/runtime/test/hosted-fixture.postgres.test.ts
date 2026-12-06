@@ -36,6 +36,27 @@ test("the deploy provisions the fixture world and links its test owner once", as
             )
           ).trim(),
         );
+      const world = birth.world.worldId;
+      const owner = FIXTURE_TEST_OWNER_PRINCIPAL;
+      // Read with plain SQL, not the provisioning code, so a redeploy that rewrites a row shows.
+      const snapshot = async () => ({
+        worlds: await rows(`SELECT * FROM clockgrove.worlds WHERE world_id = '${world}'`),
+        principals: await rows(
+          `SELECT * FROM clockgrove_management.principals WHERE principal_id = '${owner}'`,
+        ),
+        identityLinks: await rows(
+          `SELECT * FROM clockgrove_management.identity_links WHERE principal_id = '${owner}' ORDER BY issuer, subject`,
+        ),
+        tenantPrincipals: await rows(
+          `SELECT * FROM clockgrove.tenant_principals ORDER BY tenant_id, principal_id`,
+        ),
+        memberships: await rows(
+          `SELECT * FROM clockgrove.world_memberships WHERE principal_id = '${owner}' ORDER BY membership_id`,
+        ),
+        events: await rows(
+          `SELECT count(*)::int AS count FROM clockgrove.events WHERE world_id = '${world}'`,
+        ),
+      });
       await fixture.withLoopbackTransport(async (port) => {
         // The deploy connects as clockgrove_migrator, which bypasses row security.
         const url = new URL(`postgres://clockgrove_admin@127.0.0.1:${port}/${fixture.database}`);
@@ -44,7 +65,11 @@ test("the deploy provisions the fixture world and links its test owner once", as
         url.searchParams.set("sslmode", "disable");
         url.searchParams.set("options", "-c role=clockgrove_migrator");
         expect(await provisionHostedFixtureWorld(url.toString(), testOwner)).toBe("provisioned");
+        const provisioned = await snapshot();
+        expect(provisioned.events).toEqual([{ count: expect.any(Number) }]);
+        expect(provisioned.events[0].count).toBeGreaterThan(0);
         expect(await provisionHostedFixtureWorld(url.toString(), testOwner)).toBe("present");
+        expect(await snapshot()).toEqual(provisioned);
       });
       expect(
         await rows(
