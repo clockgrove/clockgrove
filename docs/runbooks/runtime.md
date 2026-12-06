@@ -360,6 +360,12 @@ alone is refused 403.
 `apps/runtime/test/operator-inspector.postgres.test.ts` proves both actions: a payload over the
 Queue's 128 KB limit fails publication, and a poison message dead-letters after its 31st attempt.
 
+`apps/runtime/test/queue-delivery-safety.postgres.test.ts` proves Queue delivery is safe: after one
+missed delivery (recovered by reconciliation) and one duplicate (a `replay-message` of a consumed
+message), PostgreSQL holds each command's receipt, events and world-reactions message exactly once,
+consumed once. The cloud suite (`pnpm test:cloud <environment>`) carries the same duplicate-delivery
+check against a deployed environment with a test owner, through `apps/runtime/test/queue-delivery.ts`.
+
 ### Timeline clock operation
 
 Submit through `POST /v1/runtime/commands`:
