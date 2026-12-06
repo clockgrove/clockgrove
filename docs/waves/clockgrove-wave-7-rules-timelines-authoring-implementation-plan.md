@@ -1,8 +1,8 @@
 # Clockgrove Wave 7: Rules, Preview Timelines, and Conversational Authoring
 
 **Status:** Coding-agent implementation specification  
-**Version:** 1.8  
-**Date:** October 19, 2026
+**Version:** 1.9  
+**Date:** December 5, 2026
 **Wave:** 7 of 10  
 **Assumptions:** Waves 0–6 are qualified; physical and cognitive replay are stable  
 **Development tooling:** external tools such as `clockgrove/pendulum` may execute this wave; their planning state and product preview timelines are distinct authorities and data planes.  
@@ -11,7 +11,7 @@
 
 ## 1. Outcome
 
-Wave 7 implements the safe live-authoring thesis: deterministic rules, first-class preview timelines, branch-local simulation/cognition, external-effect isolation, typed natural-language changesets, semantic/visual diff, fast-forward, rebase, and intent-only promotion.
+Wave 7 implements the safe live-authoring thesis: deterministic rules, first-class preview timelines, branch-local simulation/cognition, external-effect isolation, typed natural-language changesets, semantic/causal diff, fast-forward, rebase, and intent-only promotion.
 
 The wave exits only when:
 
@@ -40,16 +40,14 @@ A legitimate semantic rebase need not preserve unrelated repository or live-worl
 These are the full-wave/default entry conditions. A named local-development Objective may consume only accepted prerequisite capabilities under the ADR's recorded readiness exception; its Issue must preserve pending qualification obligations and the selected path's mandatory safety evidence.
 
 - Wave 6 qualification manifest is green.
-- Canonical physical and private cognitive streams snapshot, replay, branch, migrate, and hash correctly.
-- WorldDO branch-barrier and typed Workflow skeletons are available.
+- The PostgreSQL journal holds the canonical physical and private cognitive streams of the `live` timeline; one partition snapshots, replays exactly or diagnostically, migrates, and hashes correctly.
+- The native world owner is the single writer of each partition, fenced by its durable owner generation, and every commit it makes is a PostgreSQL transaction with a receipt ([runtime world commands](../protocols/runtime-world-commands.md)).
+- PostgreSQL records `live` and `branch` timelines and an authorized, idempotent fork with its manifest ([timelines and forks](../protocols/timelines.md)).
 - World packs expose versioned entities, archetypes, components, systems, rules, assets, anchors, and policy references.
-- Inspector can traverse events, decisions, runs, memories, capabilities, and projection revisions.
-- Web shell contains operator-only timeline/authoring placeholders.
-- Preview effect policy and fake channel/MCP sinks exist.
+- Inspector reads traverse events, decisions, runs, memories, capabilities, and projection revisions.
+- The PostgreSQL preview effect policy refuses an external-effect dispatch on any non-live timeline, and deterministic fake channel and MCP sinks exist.
 
-Amended (2026-10-19): Wave 2 does not deliver branching. The timeline and fork foundation (Wave 2 §10), multi-partition head vectors and experimental re-execution (Wave 2 §9.3) are built in this wave, next to preview branches. Wave 2 provides `live` and `branch` timeline kinds and exact or diagnostic replay of one partition. Migration comes from RW-0209 in Wave 3.
-
-Amended (2026-10-19): Wave 3 does not stub the WorldDO branch barrier or the authoring and pack-upgrade Workflows. This wave builds them, as their first consumer; Wave 3 delivers only the provisioning, readiness and catch-up Workflows.
+The engine today replays and branches one partition at a time. This wave builds the multi-partition head vector, branch-local streams, experimental re-execution, the native owner's fork barrier and the durable authoring and pack-upgrade workflows, as their first consumer.
 
 ---
 
@@ -75,10 +73,6 @@ apps/runtime/src/rules/
 apps/runtime/src/timelines/
 apps/runtime/src/authoring/
 apps/runtime/src/workflows/authoring/
-apps/web/src/rules/
-apps/web/src/timelines/
-apps/web/src/authoring/
-apps/web/src/diff/
 packages/contracts/src/rules/
 packages/contracts/src/timelines/
 packages/contracts/src/changesets/
@@ -100,7 +94,7 @@ tests/security/preview/
 docs/protocols/{rules,timelines,changesets,promotion}.md
 ```
 
-The authoring package emits typed domain contracts. It cannot write PostgreSQL, DO storage, R2, or world-pack files directly.
+The authoring package emits typed domain contracts. It cannot write PostgreSQL, owner storage, or world-pack files directly.
 
 ---
 
@@ -161,7 +155,7 @@ Inspector shows source definition/version, trigger event, bindings, condition va
 ### 7.1 Barrier procedure
 
 1. authorize fork and reserve branch budget;
-2. ask WorldDO to begin a barrier at declared live head;
+2. ask the native world owner to begin a barrier at declared live head;
 3. drain/mark in-flight physical and cognitive commits to a stable partition-head vector;
 4. capture world/timeline policy, world-pack/schema versions, named PRNG state, schedules, projections, private cognitive stream heads, actor/runtime placements, and asset manifest;
 5. create immutable fork manifest and base snapshot references;
@@ -173,7 +167,7 @@ The live world pauses only for bounded barrier work. Failure creates no partial 
 
 ### 7.2 Branch identity
 
-Logical entity IDs remain stable across timelines; every address and key includes timeline ID. Branch-created entities use new IDs. External references must include timeline. UI never shows a preview entity as live without a prominent timeline state.
+Logical entity IDs remain stable across timelines; every address and key includes timeline ID. Branch-created entities use new IDs. External references must include timeline. Every protocol read of a preview entity carries its timeline ID and kind, so no client can mistake it for live.
 
 ---
 
@@ -281,14 +275,14 @@ Comparison layers:
 
 - semantic changeset diff before simulation;
 - structural world/entity/component/rule diff;
-- visual scene overlay/split/ghost diff;
+- spatial overlay diff of scene state;
 - event and causal-tree diff;
 - population/resource/environment metrics;
 - actor decision/memory/relationship divergence;
 - schedule and expected-consequence diff;
 - cost/nondeterminism/effect-simulation report.
 
-The UI distinguishes intended operations, observed simulated consequences, and model-generated hypotheses.
+Comparison reads label each item as an intended operation, an observed simulated consequence, or a model-generated hypothesis.
 
 ---
 
@@ -298,7 +292,7 @@ After the ordinary typed preview/diff path passes, deliver one complete capabili
 
 Use existing scoped preview/evaluation authority and branch-local evidence. Capture source decision, baseline/input hashes, intervention, versions, result and budget disposition. One selected input receives one bounded comparison; unchanged results are valid. Missing/deleted/unauthorized/incompatible inputs or unsupported interventions/evaluators return explicit unavailable/unsupported states, and baseline mismatch fails rather than inventing an explanation.
 
-Authorize source inspection and preview execution separately; hypothetical input cannot widen authority or reveal hidden cognition. Label actual versus hypothetical results in both visual and text Why views, with the evaluator's limited scope. No hidden-model-reasoning claim, fresh-model counterfactual search or automatic multi-variable sweep is required. Outbox effects and guide sharing remain isolated; synthetic history or memories never enter live canon or promotion. See the [accepted topic ADR](../adr/clockgrove-adr-field-guides-and-counterfactual-why.md).
+Authorize source inspection and preview execution separately; hypothetical input cannot widen authority or reveal hidden cognition. Label actual versus hypothetical results in every Why read, with the evaluator's limited scope. No hidden-model-reasoning claim, fresh-model counterfactual search or automatic multi-variable sweep is required. Outbox effects and guide sharing remain isolated; synthetic history or memories never enter live canon or promotion. See the [accepted topic ADR](../adr/clockgrove-adr-field-guides-and-counterfactual-why.md).
 
 ## 13. Rebase and promotion
 
@@ -327,21 +321,27 @@ World-local authoring does not silently edit or republish the source pack. A cre
 
 ## 14. Authoring web experience
 
-Add an operator/creator workspace without displacing the living-world view:
+The engine provides authoring as authorized protocol reads and commands; clients build their own creator experience on them. Every call is scoped to a tenant, world and timeline, and requires the creator authority it names (`runtime:world-author` or a narrower authoring grant); a refusal records nothing.
 
-- natural-language authoring input and source attachments;
-- mode/authority disclosure;
-- assumptions and clarification questions;
-- typed operation list with entity/rule/spatial references;
-- validation errors and required grants;
-- create preview, branch label, status, budget, TTL;
-- fast-forward controls and material-event feed;
-- talk to branch actors using branch-scoped sessions;
-- scene overlay/split view and semantic/causal diff;
-- approve/reject/revise/rebase/promote;
-- immutable audit/history and export.
+Commands:
 
-Ordinary observer/caretaker influence remains in the entity rail and cannot silently enter operator authoring.
+- submit a natural-language request with source attachments, or a typed changeset;
+- answer clarification questions and revise a changeset;
+- create a preview with label, budget and TTL;
+- pause, resume, step and fast-forward a preview;
+- send a message to a branch actor through a branch-scoped session;
+- approve, reject, rebase or promote, and resolve each typed conflict;
+- export a reviewed changeset or branch as a reusable pack fragment.
+
+Reads:
+
+- mode and authority disclosure for the caller;
+- assumptions, clarification questions, typed operations with entity/rule/spatial references, validation errors and required grants;
+- preview status, budget, TTL and material-event feed;
+- semantic, structural, event/causal and spatial-overlay diffs, labeled as in Section 12;
+- the immutable audit history of each changeset, preview and promotion.
+
+Ordinary observer/caretaker influence uses the ordinary interaction commands and cannot enter operator authoring.
 
 ---
 
@@ -377,7 +377,7 @@ Exit: duplicates/crashes/loops reach one bounded inspectable disposition.
 
 ### RW-0703 — Timeline fork barrier
 
-Implement WorldDO barrier, partition/cognitive head vector, snapshot/fork manifest, PRNG/schedule/policy capture, identities, failure cleanup, and bounded pause evidence.
+Implement the native world owner's barrier, partition/cognitive head vector, snapshot/fork manifest, PRNG/schedule/policy capture, identities, failure cleanup, and bounded pause evidence.
 
 Exit: branch base is a consistent physical+cognitive cut and live resumes safely.
 
@@ -401,13 +401,13 @@ Exit: ambiguous or invalid intent cannot become an applicable changeset without 
 
 ### RW-0707 — AuthoringWorkflow
 
-Implement compile/clarify/validate/preview/apply/review/revise/rebase/promote states, waits, retries, cancellation, expiry, deployment compatibility, evidence, and web status.
+Implement compile/clarify/validate/preview/apply/review/revise/rebase/promote states, waits, retries, cancellation, expiry, deployment compatibility, evidence, and status reads.
 
 Exit: every crash/wait resumes safely with no partial live application.
 
-### RW-0708 — Semantic/visual diff and fast-forward
+### RW-0708 — Semantic/causal diff and fast-forward
 
-Implement time controls, bounded acceleration, structural/semantic/event/visual/cognitive metrics, split/overlay UI, nondeterminism/effect report, comparison export, and one bounded counterfactual Why path as in Section 12.1.
+Implement time controls, bounded acceleration, structural/semantic/event/spatial-overlay/cognitive metrics and their protocol reads, nondeterminism/effect report, comparison export, and one bounded counterfactual Why path as in Section 12.1.
 
 Exit: creator can distinguish intended edit from simulated consequence; a supported deterministic decision reproduces its baseline and shows the declared changed-input comparison without live or private leakage.
 
@@ -433,7 +433,7 @@ RW-0703 ─ RW-0704 ─ RW-0705 ────────────────
 RW-0706 ─ RW-0707 ─ RW-0708 ─ RW-0709 ──────┴─────┼─ RW-0710
 ```
 
-Safe lanes: rule AST/evaluator; branch persistence; isolation security harness; changeset compiler; authoring UI/diff fixtures; mirror-room world pack. Freeze rule, timeline, changeset, and promotion contracts before dependent work.
+Safe lanes: rule AST/evaluator; branch persistence; isolation security harness; changeset compiler; authoring protocol/diff fixtures; mirror-room world pack. Freeze rule, timeline, changeset, and promotion contracts before dependent work.
 
 ---
 
@@ -445,11 +445,12 @@ pnpm test:timelines
 pnpm test:preview-security
 pnpm test:authoring
 pnpm test:promotion
-pnpm test:e2e:authoring
 pnpm test:world-pack:mirror-room
 pnpm eval:authoring
 pnpm qualify:wave7:staging
 ```
+
+`pnpm qualify:wave7:staging` is pending on issue #737, which qualifies the hosted runtime; until it closes, Wave 7 qualifies locally against the native owner and PostgreSQL.
 
 Required scenarios:
 
@@ -467,13 +468,13 @@ Required scenarios:
 - fast-forward and continuous preview reach material equivalence;
 - mirror room distinguishes clue inspection, clock reaction, mirror testimony, and interpreted narration.
 
-Authoring eval measures compile validity, clarification quality, unsupported assumption rate, preview success, conflict correctness, promotion safety, task completion time, creator comprehension, and cost.
+Authoring eval measures compile validity, clarification quality, unsupported assumption rate, preview success, conflict correctness, promotion safety, task completion time, and cost.
 
 ---
 
 ## 19. Failure, security, and recovery matrix
 
-Inject barrier timeout, partition failure, snapshot/R2 failure, branch hydration failure, rule Queue duplicates, rule-loop storm, model compiler interruption, Workflow deploy/wait/cancel, preview credential attack, fake sink failure, fast-forward budget exhaustion, live-head change, promotion crash before/after commit, and retention cleanup interruption.
+Inject barrier timeout, partition failure, snapshot storage failure, branch hydration failure, rule Queue duplicates, rule-loop storm, model compiler interruption, Workflow deploy/wait/cancel, preview credential attack, fake sink failure, fast-forward budget exhaustion, live-head change, promotion crash before/after commit, and retention cleanup interruption.
 
 Assert consistent live head, isolated branch state, idempotent commands/firings, explicit status, safe recovery, zero unauthorized effect, no copied history, complete audit, and reproducible exact replay.
 
@@ -483,7 +484,7 @@ Assert consistent live head, isolated branch state, idempotent commands/firings,
 
 Measure rules evaluated/fired/suppressed, causal depth/fanout/cooldown/cycle trips, fork pause/size/duration, branch storage/activation/model cost, preview time advanced, effect blocks/simulations, compilation runs/tokens/validity, clarification count, validation failures, diff size, rebase conflicts, promotion commands, and retention cleanup.
 
-Analytics record opaque categories and outcomes, not private prompt/branch cognition. Every preview surface prominently identifies timeline kind and effect policy.
+Analytics record opaque categories and outcomes, not private prompt/branch cognition. Every preview read carries its timeline kind and effect policy.
 
 ---
 
@@ -505,7 +506,7 @@ Wave 7 does not implement:
 ## 22. Exit evidence checklist
 
 - [ ] RW-0701 through RW-0710 are merged.
-- [ ] Counterfactual Why exactly reproduces a supported deterministic baseline, evaluates one declared input change and shows a changed or unchanged result through authorized visual/text views.
+- [ ] Counterfactual Why exactly reproduces a supported deterministic baseline, evaluates one declared input change and returns a changed or unchanged result through an authorized Why read.
 - [ ] Unsupported/unavailable inputs, baseline mismatch, scope denial and budget exhaustion fail honestly; counterfactual guide/memory/effect output stays branch-local with no real delivery.
 - [ ] Rule evaluation/order/dedupe are deterministic and bounded.
 - [ ] Fork manifest is a consistent physical+cognitive cut.
@@ -514,13 +515,14 @@ Wave 7 does not implement:
 - [ ] Changesets are typed, cited, validated, and assumption-aware.
 - [ ] AuthoringWorkflow survives waits, crashes, cancellation, expiry, and deployment.
 - [ ] Fast-forward uses production kernel semantics and budgets.
-- [ ] Semantic/visual/causal diff distinguishes intent from consequence.
+- [ ] Semantic/structural/causal diff distinguishes intent from consequence.
 - [ ] Rebase exposes typed current-head conflicts.
 - [ ] Promotion submits fresh authorized commands and copies no synthetic history.
 - [ ] `mirror-room@1` proves four entity interaction modes without engine changes.
-- [ ] Local, eval, security, replay, UI, and staging qualifications pass.
+- [ ] Local, eval, security, and replay qualifications pass.
+- [ ] Staging qualification passes (pending on issue #737).
 
-The manifest records commit, schema/rule/compiler/world-pack versions, fork/base hashes, scenario seeds, isolation attack results, authoring eval, preview costs, promotion proofs, UI/accessibility evidence, qualification on the validation deployment, and exit decision.
+The manifest records commit, schema/rule/compiler/world-pack versions, fork/base hashes, scenario seeds, isolation attack results, authoring eval, preview costs, promotion proofs, staging qualification once issue #737 closes, and exit decision.
 
 ---
 
