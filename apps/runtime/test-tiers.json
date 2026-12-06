@@ -340,8 +340,8 @@
   },
   "test/ingestion.journey.postgres.test.ts": {
     "tier": 1,
-    "seconds": 16.6,
-    "claim": "Accepts a text source with 202 and carries it to available through attributed, allowed transitions",
+    "seconds": 9.1,
+    "claim": "Carries a text, Markdown or PDF source to available through attributed transitions, its chunks re-reading to their hashes, and fails one short of coverage",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
   "test/interaction-card.journey.postgres.test.ts": {
