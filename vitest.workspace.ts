@@ -1,7 +1,13 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
+import { outsideTier } from "./scripts/test-tiers.mjs";
 
 // Each package project loads the per-file time limit from its own config.
 const limit = `${import.meta.dirname}/scripts/test-file-limit.mjs`;
+// The root tests' files outside the run's tier (scripts/test-tiers.mjs).
+const exclude = [
+  ...configDefaults.exclude,
+  ...outsideTier(import.meta.dirname, [`${import.meta.dirname}/tests`]),
+];
 
 export default defineConfig({
   test: {
@@ -17,6 +23,7 @@ export default defineConfig({
           hookTimeout: 30_000,
           expect: { poll: { timeout: 30_000 } },
           setupFiles: [limit],
+          exclude,
           environment: "node",
           include: ["tests/infra/**/*.test.ts", "tests/infra/**/*.test.mjs"],
         },
@@ -28,6 +35,7 @@ export default defineConfig({
           hookTimeout: 30_000,
           expect: { poll: { timeout: 30_000 } },
           setupFiles: [limit],
+          exclude,
           environment: "node",
           include: ["tests/cloud/**/*.test.mjs"],
         },
@@ -39,6 +47,7 @@ export default defineConfig({
           hookTimeout: 30_000,
           expect: { poll: { timeout: 30_000 } },
           setupFiles: [limit],
+          exclude,
           environment: "node",
           include: [
             "tests/ci/regressions.test.mjs",
@@ -49,6 +58,8 @@ export default defineConfig({
             "tests/ci/qualify-wave5.test.mjs",
             "tests/ci/runtime-timings.test.mjs",
             "tests/ci/testkit-runtime.test.mjs",
+            "tests/ci/test-tiers.test.mjs",
+            "tests/ci/affected.test.mjs",
           ],
         },
       },

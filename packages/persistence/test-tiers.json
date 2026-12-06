@@ -1,0 +1,22 @@
+{
+  "test/artifact-crypto.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Artifact envelope v1 and data-key wrap formats"
+  },
+  "test/postgres-journal.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "PostgreSQL journal adapter"
+  },
+  "test/postgres-transaction.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "PostgreSQL transaction-local authorization"
+  },
+  "test/postgres-world-owner.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Canonical tenant membership: native owner's transactional epoch fence"
+  }
+}

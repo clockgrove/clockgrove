@@ -1,0 +1,12 @@
+{
+  "test/migrations.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Migration declarations: planWorldPackMigration"
+  },
+  "test/refusals.test.ts": {
+    "tier": 0,
+    "seconds": 0.6,
+    "claim": "World pack refusals: pack size"
+  }
+}

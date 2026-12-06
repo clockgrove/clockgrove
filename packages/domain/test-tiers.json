@@ -1,0 +1,27 @@
+{
+  "test/archetypes/composition.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Object composition"
+  },
+  "test/canonical-codecs.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Canonical component codecs"
+  },
+  "test/changesets/changesets.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "WorldChangeset v1"
+  },
+  "test/rules/rules.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Rule definition bounds"
+  },
+  "test/spatial/regions.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Spatial regions: durable actor process"
+  }
+}

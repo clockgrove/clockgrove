@@ -1,4 +1,5 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
+import { outsideTier } from "../../scripts/test-tiers.mjs";
 
 export default defineConfig({
   resolve: {
@@ -27,6 +28,15 @@ export default defineConfig({
       "../../tests/ci/qualify-wave3.test.mjs",
       "../../tests/ci/runtime-timings.test.mjs",
       "../../tests/ci/testkit-runtime.test.mjs",
+      "../../tests/ci/test-tiers.test.mjs",
+      "../../tests/ci/affected.test.mjs",
+    ],
+    exclude: [
+      ...configDefaults.exclude,
+      ...outsideTier(import.meta.dirname, [
+        import.meta.dirname,
+        `${import.meta.dirname}/../../tests`,
+      ]),
     ],
   },
 });

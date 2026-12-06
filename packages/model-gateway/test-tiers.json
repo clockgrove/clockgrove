@@ -1,0 +1,17 @@
+{
+  "test/decide.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Decide on the model gateway port"
+  },
+  "test/model-gateway.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.3,
+    "claim": "Model gateway through the AI SDK adapter"
+  },
+  "test/production-route.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Production model route (live)"
+  }
+}

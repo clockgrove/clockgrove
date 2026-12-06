@@ -1,0 +1,149 @@
+{
+  "test/boundary-exchange.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.7,
+    "claim": "Builds an explicit finite boundary in the committed fixture world and imports through the keeper's ordinary command"
+  },
+  "test/cli/defect.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Internal defects"
+  },
+  "test/cli/diff.test.ts": {
+    "tier": 0,
+    "seconds": 2.2,
+    "claim": "Simulate diff: records the parity hashes a pure run's kernel outcomes give"
+  },
+  "test/cli/end-to-end.test.ts": {
+    "tier": 0,
+    "seconds": 1.8,
+    "claim": "The bin entry"
+  },
+  "test/cli/pack.long-run.test.ts": {
+    "tier": 2,
+    "seconds": 0,
+    "claim": "Pack test: passes every check for the committed reference fixture pack on one small scenario",
+    "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
+  },
+  "test/cli/pack.test.ts": {
+    "tier": 0,
+    "seconds": 2.3,
+    "claim": "Pack validate: pack build"
+  },
+  "test/cli/scenario.long-run.test.ts": {
+    "tier": 2,
+    "seconds": 0,
+    "claim": "Simulate scenario through the executable",
+    "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
+  },
+  "test/cli/scenario.test.ts": {
+    "tier": 1,
+    "seconds": 7.8,
+    "claim": "Simulate scenario through the executable",
+    "reason": "Measured 7.8 s locally, too close to tier 0's 15 s on CI's 2-core runners; its claim is about the stack."
+  },
+  "test/cli/simulate.test.ts": {
+    "tier": 0,
+    "seconds": 4.5,
+    "claim": "Simulate seed: simulate command and advance"
+  },
+  "test/cli/usage.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Usage errors"
+  },
+  "test/closed-world.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.3,
+    "claim": "Checks every scenario driver transition for unjournaled per-holder resource creation"
+  },
+  "test/conformance/conformance.long-run.test.ts": {
+    "tier": 2,
+    "seconds": 0,
+    "claim": "Pack conformance: pack ${pack.name}",
+    "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
+  },
+  "test/conformance/conformance.test.ts": {
+    "tier": 0,
+    "seconds": 7.2,
+    "claim": "Pack conformance"
+  },
+  "test/conformance/external.journey.test.ts": {
+    "tier": 0,
+    "seconds": 7.2,
+    "claim": "Checks an external pack from its repository and rejects a changed golden"
+  },
+  "test/conformance/merge.journey.test.ts": {
+    "tier": 0,
+    "seconds": 3.5,
+    "claim": "Merges branches that change different scenarios and conflicts on the same one"
+  },
+  "test/conformance/negative-controls.test.ts": {
+    "tier": 0,
+    "seconds": 4.2,
+    "claim": "Conformance negative controls"
+  },
+  "test/conformance/regenerate.journey.test.ts": {
+    "tier": 2,
+    "seconds": 34.5,
+    "claim": "Regenerates a wrong or missing reference in place and leaves worlds unchanged otherwise",
+    "reason": "Nightly (question 2): it proves the goldens:regenerate developer command, our own tooling; the goldens themselves are checked in tier 0 by conformance.test.ts."
+  },
+  "test/decision-shadow.journey.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "Runs the supported CLI on a selected external pack with models off over the shortest span"
+  },
+  "test/genesis.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "SeedGenesis"
+  },
+  "test/scenario/beliefs.journey.test.ts": {
+    "tier": 0,
+    "seconds": 6,
+    "claim": "Experience forms a revisable belief that changes a later choice"
+  },
+  "test/scenario/learned-choice.journey.test.ts": {
+    "tier": 0,
+    "seconds": 4.7,
+    "claim": "Cognition settled by the scenario runner"
+  },
+  "test/scenario/relationships.journey.test.ts": {
+    "tier": 1,
+    "seconds": 9.1,
+    "claim": "Actors form attributed, asymmetric relationships from their own experience",
+    "reason": "Measured 9.1 s locally, too close to tier 0's 15 s on CI's 2-core runners; its claim is about the stack."
+  },
+  "test/scenario/rule-firing.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2.4,
+    "claim": "Rule firings in the scenario engine"
+  },
+  "test/scenario/scenario.test.ts": {
+    "tier": 0,
+    "seconds": 0.4,
+    "claim": "RunScenario refusals"
+  },
+  "test/scenario/summarised.test.ts": {
+    "tier": 1,
+    "seconds": 13.4,
+    "claim": "Summarised recording",
+    "reason": "Measured 13.4 s locally, too close to tier 0's 15 s on CI's 2-core runners; its claim is about the stack."
+  },
+  "test/verify.test.ts": {
+    "tier": 0,
+    "seconds": 0.8,
+    "claim": "VerifyGenesisBundle"
+  },
+  "test/weather-water-genesis.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Seeds an SDK-built weather collector with its initial inventory and epoch"
+  },
+  "test/world-process-genesis.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.4,
+    "claim": "Seeds declared process cursors on the authored cadence at a nonzero world epoch"
+  }
+}

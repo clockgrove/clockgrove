@@ -1,0 +1,12 @@
+{
+  "test/capabilities.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Records a bounded model/tool run and stops before a tool at the step bound"
+  },
+  "test/proposal-authority.test.mjs": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Runs a model proposal through ordinary authorization, command validation and epoch checks"
+  }
+}

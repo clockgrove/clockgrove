@@ -8,6 +8,7 @@ import {
   testSharedDatabaseServer,
 } from "../../tests/database/lifecycle.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
+import { root, selectedTiers, tierEntry } from "../test-tiers.mjs";
 import {
   deploymentRolesInput,
   restrictedRoleKeys,
@@ -694,8 +695,15 @@ const writeReport =
     () => false,
   ));
 if (writeReport) await mkdir(path.dirname(wave2Report), { recursive: true });
+// A run of one tier (CLOCKGROVE_TEST_TIER, docs/runbooks/testing.md "Test tiers") runs only the tier 0
+// files here; the runtime config's run of that tier takes the rest.
+const tierRun = selectedTiers() !== undefined;
 // Runs the named runtime files in one vitest process, which runs them side by side.
-function runVitest(files, report) {
+function runVitest(named, report) {
+  const files = tierRun
+    ? named.filter((file) => tierEntry(path.join(root, file))?.tier === 0)
+    : named;
+  if (files.length === 0) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const child = spawn(
       "pnpm",

@@ -1,0 +1,82 @@
+{
+  "test/browser-protocol.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Refuses authority fields and ambiguous epochs in the public no-op request"
+  },
+  "test/cognitive-events.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Decodes a version-2 BeliefRevised body"
+  },
+  "test/context-privacy.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Refuses raw provider identity, unknown fields and a persona without world membership"
+  },
+  "test/identity-address.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Rejects an actor address outside its tenant, world, timeline or identity binding"
+  },
+  "test/journal-records.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Decodes the record goldens to frozen values"
+  },
+  "test/owner-controls.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Owner controls"
+  },
+  "test/protocol-conformance.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Accepts both command schemas in use and refuses others"
+  },
+  "test/run-walk.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Keeps a run's breaker transitions for the inspector"
+  },
+  "test/say-receipt-openapi.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Publishes the Say receipt's optional audience in the OpenAPI schema, key for key"
+  },
+  "test/scene-arrival.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Preserves resumable arrival, terminal semantic fallback and authorized viewing contracts"
+  },
+  "test/scene-closure.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Accepts exactly each closed scene vocabulary, and each boot state only its own shape"
+  },
+  "test/scene-compatibility.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Rejects incompatible serialized protocol, projection and client versions with visible stable codes"
+  },
+  "test/scene-privacy.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Refuses every private sentinel, private talk, operator lanes and nested extensions"
+  },
+  "test/scene-wire.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Round trips the operator connection diagnostic, which only the operator decoder accepts"
+  },
+  "test/usage-forwarding.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Maps one usage event to Stripe, CloudEvents and Lago bodies without inventing a quantity"
+  },
+  "test/usage-webhooks.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Stores a webhook URL in its normalised https form and refuses one that is not a public https host"
+  }
+}

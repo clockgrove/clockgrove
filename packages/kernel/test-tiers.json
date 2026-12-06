@@ -1,0 +1,164 @@
+{
+  "test/beliefs.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Belief update policy"
+  },
+  "test/boundary-exchange.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Journals a finite carried boundary import/export with literal actor, source, time and replay"
+  },
+  "test/closed-world.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Refuses unbacked runtime inventory and legacy source packs"
+  },
+  "test/cognition-fold.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "FoldWorldCognition: the two-step relationship path"
+  },
+  "test/deterministic-seams.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Simulation time"
+  },
+  "test/event-volume.test.ts": {
+    "tier": 0,
+    "seconds": 0.6,
+    "claim": "Event volume follows semantic changes"
+  },
+  "test/executor.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Kernel executor over the world registry"
+  },
+  "test/fnv1a64.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Fnv1a64Hex"
+  },
+  "test/learned-cognition.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Learned cognition as decision input"
+  },
+  "test/lifecycle-continuation.test.ts": {
+    "tier": 0,
+    "seconds": 0.5,
+    "claim": "Bounded continuation"
+  },
+  "test/lifecycle-generations.test.ts": {
+    "tier": 0,
+    "seconds": 0.4,
+    "claim": "Population over generations"
+  },
+  "test/lifecycle-kinds.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Kinds and mates"
+  },
+  "test/lifecycle.long-run.test.ts": {
+    "tier": 2,
+    "seconds": 0,
+    "claim": "Long runs: evidence",
+    "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
+  },
+  "test/location-rule.test.ts": {
+    "tier": 0,
+    "seconds": 0.5,
+    "claim": "Decision stops (item 1): moving commands (items 2 and 4)"
+  },
+  "test/pack-fixtures.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Pack fixtures"
+  },
+  "test/perception.test.ts": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Kernel audience resolver evidence"
+  },
+  "test/plant-yield.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Journals finite plant-stage food yield at its growth instant across live, aggregate and replay"
+  },
+  "test/portal.test.ts": {
+    "tier": 0,
+    "seconds": 0.3,
+    "claim": "Portal navigation (graph 3): movement event authority"
+  },
+  "test/random-streams.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Versioned production named random streams"
+  },
+  "test/redecide.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.3,
+    "claim": "Re-decides at the instant the food its actor walks toward is eaten, not a decision interval later"
+  },
+  "test/relationships.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Relationship policy: reviseRelationship"
+  },
+  "test/resource-accounting.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Accounts each holder and resource kind against the native command journal"
+  },
+  "test/rules-continuation.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "EvaluateRules over world.advance continuation chains"
+  },
+  "test/rules-fuzz.test.ts": {
+    "tier": 0,
+    "seconds": 1.1,
+    "claim": "Rule AST fuzz (rule-ast-fuzz-v1)"
+  },
+  "test/scheduler.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Catch-up differential pairs"
+  },
+  "test/sha256.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Sha256Hex"
+  },
+  "test/shelter-location.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.6,
+    "claim": "Integrates occupants under old protection when a shelter leaves and locates them when it returns, with live/aggregate/replay parity"
+  },
+  "test/spatial.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Anchor routing: spatial index port"
+  },
+  "test/surface.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.4,
+    "claim": "Journals scratches with a folding mark ring, actor attribution and refusals"
+  },
+  "test/weather-needs.long-run.test.ts": {
+    "tier": 2,
+    "seconds": 0,
+    "claim": "Real rain/needs/shelter capability: produces identical canonical events, decisions, queues, state and SHA-256 in actual workerd",
+    "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
+  },
+  "test/weather-water.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.4,
+    "claim": "Journals weather water at exact instants with bounded inventory and execution-shape parity"
+  },
+  "test/world-process.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.4,
+    "claim": "Executes declared process transfers after same-time weather with journaled identity, replay and advance-shape parity"
+  }
+}

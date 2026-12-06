@@ -1,0 +1,83 @@
+{
+  "ci/affected.test.mjs": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "A docs-only change runs no uncached tier 0 suite (runtime, database, replay); a runtime source change runs the runtime and database suites"
+  },
+  "ci/qualify-wave1-long-runs.test.mjs": {
+    "tier": 0,
+    "seconds": 5.1,
+    "claim": "Short horizons pass every observable check with identical Node and workerd bundles"
+  },
+  "ci/qualify-wave1.test.mjs": {
+    "tier": 0,
+    "seconds": 0.7,
+    "claim": "Passes only what receipts show and refuses an upgraded disposition or exit decision"
+  },
+  "ci/qualify-wave2.test.mjs": {
+    "tier": 0,
+    "seconds": 0.5,
+    "claim": "Passes only what receipts and journal results show and refuses an upgrade"
+  },
+  "ci/qualify-wave3.test.mjs": {
+    "tier": 0,
+    "seconds": 0.6,
+    "claim": "Passes local items from receipts, defers and reviews by the plan, and keeps hosted items pending"
+  },
+  "ci/qualify-wave5.test.mjs": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Cites only present markers in files a suite of the run runs"
+  },
+  "ci/regressions.test.mjs": {
+    "tier": 0,
+    "seconds": 6.6,
+    "claim": "Contract checker ignores reformatting, rejects unregenerated drift and derives a new version"
+  },
+  "ci/runtime-timings.test.mjs": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Prints the median native time and the five slowest files"
+  },
+  "ci/test-tiers.test.mjs": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Every listed test file is within its tier's per-file budget and each tier within its total"
+  },
+  "ci/testkit-runtime.test.mjs": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "@clockgrove/testkit/runtime"
+  },
+  "cloud/environment.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Plans ${target} reproducibly with no pending change"
+  },
+  "infra/configuration.test.ts": {
+    "tier": 1,
+    "seconds": 12.5,
+    "claim": "Infrastructure validator: hosted deploy inputs",
+    "reason": "Measured 12.5 s locally, too close to tier 0's 15 s on CI's 2-core runners; its claim is about the stack."
+  },
+  "infra/retire.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Lists everything a dry run would delete and deletes nothing"
+  },
+  "infra/secrets.test.mjs": {
+    "tier": 0,
+    "seconds": 0.9,
+    "claim": "Repository secret-value guard: derived values"
+  },
+  "replay/journal-event-goldens.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Hash-correct journal event goldens"
+  },
+  "replay/journal-replay.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Journal replay"
+  }
+}

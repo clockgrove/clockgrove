@@ -1,0 +1,47 @@
+{
+  "test/journal-verification.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Hashes a payload as sha256: plus the hex SHA-256 of its kernel canonical bytes"
+  },
+  "test/mcp-credentials.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Foundation-only encrypted storage completes OAuth through a local HTTP issuer and blocks uncertain refresh"
+  },
+  "test/mcp-execution.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Executes one initialized read over real JSON/SSE HTTP and emits only labelled text evidence with unknown cost"
+  },
+  "test/mcp-http.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Discovers paginated HTTP tools, resource templates and prompts as disabled, pinned untrusted candidates"
+  },
+  "test/partition-snapshot.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Reproduces the pinned format v1 bytes and decodes them to the recorded state hash"
+  },
+  "test/partition-state.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Round-trips a stored partition document and keeps the simulator's state hash"
+  },
+  "test/timeline-clock.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Committed timeline clock policy"
+  },
+  "test/world-command-authorization.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Physical world-command authorization"
+  },
+  "test/world-provisioning.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Round-trips every canonical node tag and matches the kernel encoding exactly"
+  }
+}
