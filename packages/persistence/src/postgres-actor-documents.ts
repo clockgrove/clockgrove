@@ -5,6 +5,7 @@ import {
   operationRefusal,
   RETRIEVAL_CANDIDATE_LIMIT,
   type RuntimeAuthorizationContext,
+  type SkillValidationContext,
   tokensOfBytes,
 } from "@clockgrove/application";
 import {
@@ -30,7 +31,13 @@ type Row = Record<string, unknown>;
 /** Who proposes a change set: an operator, or the model of one run in its session. */
 export type DocumentProposer =
   | { readonly kind: "operator" }
-  | { readonly kind: "model"; readonly runId: string; readonly sessionId: string };
+  | {
+      readonly kind: "model";
+      readonly runId: string;
+      readonly sessionId: string;
+      /** The turn's reply only: what a skill it proposes is validated against (issue 500). */
+      readonly skill?: SkillValidationContext;
+    };
 
 export interface DocumentChange {
   readonly tenantId: string;
@@ -316,7 +323,11 @@ export class PostgreSqlActorDocuments {
       throw new Refusal("change_set_too_large", null);
     const proposer =
       change.proposer.kind === "model"
-        ? { kind: "model" as const, sessionId: change.proposer.sessionId }
+        ? {
+            kind: "model" as const,
+            sessionId: change.proposer.sessionId,
+            ...(change.proposer.skill === undefined ? {} : { skill: change.proposer.skill }),
+          }
         : { kind: "operator" as const };
     const paths = new Set<string>();
     change.operations.forEach((operation, index) => {

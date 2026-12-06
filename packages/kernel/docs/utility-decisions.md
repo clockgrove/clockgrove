@@ -58,7 +58,7 @@ Features (bigints):
 | `perceived` (seek) | 10000 when within `perceptionRange`, else 0 |
 | `remembered` (seek) | 10000 when an effective entry for the target is a `memory`, else 0 |
 | `expectation` (seek) | sum of effective entry values for actor and target, capped at 10000 |
-| `freshness` (food), `protection` (shelter) | holder freshness; shelter rain protection |
+| `freshness` (food), `protection` (shelter) | holder freshness, or the belief policy's `assumedFreshness` for an [unseen](#unseen-food) believed or disbelieved holder; shelter rain protection |
 
 `UTILITY_FEATURE_SCALES` gives each feature's unit, `level` (`actor` or `candidate`; required) and
 meaning, for readers outside the kernel. `utilityFeatureBand(name, value)` gives the quarter (`0` to
@@ -75,11 +75,26 @@ where `need` is:
 `hungerWeight` and `shelterWeight` are fields of the base behaviour policy.
 
 A candidate is excluded for the first that applies: `outside-current-space-or-frame`,
-`not-perceived` (out of range and no effective entry), `unavailable` (quantity 0),
-`no-rain-protection`, `unreachable` (no plan). The shelter reflex limits the pool to eligible
+`not-perceived` (out of range and no effective entry), `believed-unavailable` (unseen food whose
+belief is contradicted, with no effective belief), `unavailable` (quantity 0), `no-rain-protection`,
+`unreachable` (no plan). The shelter reflex limits the pool to eligible
 shelters when wetness is at least `environment.shelterReflexThreshold` (9000 when undeclared); the
 rule-based chooser uses the same threshold. Ties go by `actionKey`. `seek-water` requires a target;
 `seek-food` may carry one.
+
+### Unseen food
+
+Judgement is on when `learnedCognition` carries `assumedFreshness` and `contradicted` (the world's
+belief policy learns). It applies only to a `seek-food` target in the actor's space and frame that
+is not perceived; `unseenFoodJudgement` is the test.
+
+- **Believed**: an effective entry of kind `belief` (scripted or learned) names the target.
+  `freshness` is `assumedFreshness` and `need` uses it. `unavailable` is not applied: the actor
+  cannot know the quantity. The other exclusions apply and refs are recorded as usual.
+- **Disbelieved**: no effective belief, but a `contradicted` entry for actor and target is effective.
+  `freshness` is `assumedFreshness` and the candidate is excluded as `believed-unavailable` (still
+  `not-perceived` when it has no effective entry at all). The contradicted refs join `beliefRefs`.
+- **Neither**, a perceived target, water, shelter, or judgement off: the rules above, unchanged.
 
 **Trace.** `DecisionTrace` fields:
 
@@ -204,6 +219,8 @@ resource kind, or holds none of it.
 
 - A holder with none stops an actor still walking to it, and one that arrived in the same instant
   and consumed nothing. An actor that ate there, or is settled there, keeps its action.
+- An empty food holder the walker cannot see but believes in ([Unseen food](#unseen-food)) does not
+  stop its walk: it cannot know the holder is empty. A retired or changed holder still does.
 - The check runs after each time group with an arrival, spoilage or water change, after a process
   fires, after a decision, and in `object.retire`, `resource.consume` and `resource.transfer`.
 - A decision already due, or the mover's own during a move, is not moved.

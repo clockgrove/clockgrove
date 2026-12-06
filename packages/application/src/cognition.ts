@@ -212,6 +212,7 @@ const KIND_ORDER: readonly DocumentKind[] = [
   "identity",
   "policy",
   "goals",
+  "skill",
   "working_context",
   "session_summary",
 ];
@@ -668,22 +669,120 @@ export interface DocumentProposal {
 }
 
 /**
+ * What a model's skill proposal is validated against (issue 500): the entries of its own turn's
+ * context manifest and the capabilities the actor holds this turn (granted, not revoked). Only the
+ * turn's reply carries it; a `document.write` call never does, so it never reaches a governed path.
+ */
+export interface SkillValidationContext {
+  readonly entries: readonly ContextManifestEntry[];
+  readonly capabilities: readonly string[];
+}
+
+/** A skill's required sections, each a level-2 heading line with a non-blank body (issue 500). */
+export const SKILL_SECTIONS = [
+  "Trigger",
+  "Preconditions",
+  "Steps",
+  "Capabilities",
+  "Evidence",
+  "Confidence",
+  "Owner and scope",
+  "Safety class",
+] as const;
+export type SkillSection = (typeof SKILL_SECTIONS)[number];
+
+const SKILL_CITATION = /^(belief|episode|document):(\S+)@([1-9][0-9]{0,9})$/;
+
+/** Each `## ` section's body lines, by heading; the first of a repeated heading wins. */
+function skillSections(content: string): ReadonlyMap<string, readonly string[]> {
+  const sections = new Map<string, string[]>();
+  let current: string[] | undefined;
+  for (const line of content.split(/\r?\n/)) {
+    if (line.startsWith("## ")) {
+      const heading = line.slice(3).trim();
+      current = sections.has(heading) ? undefined : [];
+      if (current !== undefined) sections.set(heading, current);
+    } else current?.push(line);
+  }
+  return sections;
+}
+
+/** A section's list items (`- item` or `* item`), trimmed. */
+function listItems(lines: readonly string[]): string[] {
+  return lines
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("- ") || line.startsWith("* "))
+    .map((line) => line.slice(2).trim());
+}
+
+/**
+ * The deterministic validation that adopts a model's skill (issue 500), or the refusal code.
+ *
+ * - Every `SKILL_SECTIONS` heading is present with a non-blank body (`skill_section_missing`); the
+ *   Evidence section holds at least one citation.
+ * - Every Evidence list item is a citation `belief:<id>@<revision>`, `episode:<id>@<revision>` or
+ *   `document:<documentId>@<version>` naming an entry the turn's manifest included
+ *   (`skill_citation_refused`).
+ * - Every Capabilities list item is a capability the actor holds this turn
+ *   (`skill_capability_not_granted`).
+ */
+export function skillRefusal(
+  content: string,
+  context: SkillValidationContext,
+): DocumentRefusalCode | undefined {
+  const sections = skillSections(content);
+  for (const name of SKILL_SECTIONS) {
+    const body = sections.get(name);
+    if (body === undefined || !body.some((line) => line.trim() !== ""))
+      return "skill_section_missing";
+  }
+  const citations = listItems(sections.get("Evidence") ?? []);
+  if (citations.length === 0) return "skill_section_missing";
+  const included = new Set(
+    context.entries
+      .filter((entry) => entry.decision === "included")
+      .map((entry) => `${entry.source}:${entry.sourceId}@${entry.version}`),
+  );
+  for (const citation of citations)
+    if (!SKILL_CITATION.test(citation) || !included.has(citation)) return "skill_citation_refused";
+  const held = new Set(context.capabilities);
+  for (const capability of listItems(sections.get("Capabilities") ?? []))
+    if (!held.has(capability)) return "skill_capability_not_granted";
+  return undefined;
+}
+
+/**
  * The checks that need no stored state. A model proposal may only name an actor-writable path in
  * the grammar, and a summary only of its own session; an operator may name any path. Both are
- * bounded in size. The database guard (0037) refuses the same write classes again.
+ * bounded in size. A model may also create or patch a skill, but only with its turn's validation
+ * context, and only once `skillRefusal` passes it (issue 500); a `document.write` call carries no
+ * such context, so a governed path stays `write_class_refused` for it. The database guard (0037)
+ * refuses the same write classes again.
  */
 export function operationRefusal(
   operation: DocumentOperation,
-  proposer: { readonly kind: "operator" } | { readonly kind: "model"; readonly sessionId: string },
+  proposer:
+    | { readonly kind: "operator" }
+    | {
+        readonly kind: "model";
+        readonly sessionId: string;
+        readonly skill?: SkillValidationContext;
+      },
 ): DocumentRefusalCode | undefined {
   const resolved = resolveDocumentPath(operation.path);
   if (resolved === undefined) return "document_path_invalid";
+  const skill =
+    proposer.kind === "model" && resolved.kind === "skill" && operation.op !== "archive"
+      ? proposer.skill
+      : undefined;
   if (proposer.kind === "model") {
-    if (resolved.writeClass !== "actor_writable") return "write_class_refused";
+    if (resolved.writeClass !== "actor_writable" && skill === undefined)
+      return "write_class_refused";
     if (resolved.sessionId !== null && resolved.sessionId !== proposer.sessionId)
       return "document_scope_refused";
   }
   if ("content" in operation && encoder.encode(operation.content).length > MAX_DOCUMENT_OCTETS)
     return "document_too_large";
+  if (skill !== undefined && "content" in operation) return skillRefusal(operation.content, skill);
   return undefined;
 }

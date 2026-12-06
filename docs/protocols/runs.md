@@ -32,7 +32,10 @@ A Talk attempt without research has three to five steps:
    output is the reply's artifact. The fixture costs `0` with unknown tokens. A resumed attempt's
    model step succeeds with the checkpointed answer.
 3. Optional `validation`, when the model proposed a document change: `succeeded`, or `failed` with
-   the change set's refusal code. Optional `world_command_proposal`, when it proposed a capability
+   the change set's refusal code. A proposed skill is validated here too
+   ([skills](context-assembly.md#skills)): `failed` with `skill_section_missing`,
+   `skill_citation_refused`, `skill_capability_not_granted`, `document_too_large` or
+   `version_limit_reached`. Optional `world_command_proposal`, when it proposed a capability
    call ([capabilities](capabilities.md#evidence)).
 4. `commit`, leading to the reply message (`<messageId>:reply`), written in the same transaction as
    the messages and turn.

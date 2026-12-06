@@ -19,6 +19,7 @@ these cognitive types:
 | `EvidenceReferenced` | A reference from a belief to its evidence | `evidenceId` | 1 |
 | `BeliefRevised` | A revision of the actor's confidence in a proposition | `beliefId` | 2 |
 | `RelationshipRevised` | A revision of the actor's feeling toward another actor | `relationshipId` | 1 |
+| `ConsolidationRecorded` | One committed consolidation job of the actor | `consolidationId` | 1 |
 
 Every payload carries `provenance` and the type's subject member, a non-empty opaque ID. Each
 type has exactly the one schema version above, and its body always decodes; any other version is
@@ -84,11 +85,12 @@ commits ([runtime runbook](../runbooks/runtime.md)).
 same pure fold that produces perceptions. The live pass, gap recovery and a rebuild therefore form
 the same episodes.
 
-`SALIENCE_POLICY` (`clockgrove-salience@1`) scores a perception:
+`SALIENCE_POLICY` (`clockgrove-salience@2`) scores a perception:
 
 | Term | Value |
 |---|---|
 | Event weight | `resource.consumed` 3; `resource.transferred`, `resource.offered`, `object.created`, `object.retired` 2; `containment.put`, `containment.removed`, `containment.transferred` 1; other types 0 |
+| Empty arrival | `movement.completed` perceived with a target weighs 2 instead: the perception pass names as its target the empty, active food holder the arriving actor's `seek-food` names, at the actor's coordinates in its space and frame |
 | Participant bonus | +2 when the actor is the event's actor or direct target (reason `participant`, else `witness`) |
 | Reduced detail | −1 at `reduced` |
 | Detail `none` | Score 0, reason `unperceived` |
@@ -96,7 +98,10 @@ the same episodes.
 
 The score never goes below 0. At or above the threshold, the perception forms one `direct` episode
 (acquisition `direct-perception`, model version `none`). It asserts only what was perceived: time,
-place and, at `full`, the event's actor and target. Changing any number is a new policy version.
+place and, at `full`, the event's actor and target. Changing any number is a new policy version;
+version 2 added the empty-arrival weight. So an actor arriving at the empty holder it sought scores
+4 and forms a `direct` episode with the holder, which contradicts its belief that the holder
+relieves hunger ([evidence](../../packages/kernel/docs/beliefs.md#evidence)); a witness scores 2.
 
 ### The episode validator
 
@@ -123,9 +128,10 @@ ID. The lookup uses the index `cognitive_events_episode_source`, never the actor
 `rebuildActorCognition` (`packages/application/src/world-perception.ts`) replays a partition's
 journal from birth through a sequence with the same fold. It answers one actor's perceptions,
 episodes and, given the world's policies, belief and relationship revisions, with `cognitionHash`:
-the SHA-256 of the canonical `[eventId, payloadHash]` list. It places relationship revisions after
-each replay page, not each command's batch, so with a relationship policy it holds the stored
-stream's events in another order; otherwise it equals the hash of the stored stream.
+the SHA-256 of the canonical `[eventId, payloadHash]` list. Compute it over the perceptions,
+episodes and beliefs in stream order, then the relationship revisions in event-ID order. This lets
+the same revisions hash identically when the live pass appends them by command and the rebuild
+appends them by replay page.
 
 ## BeliefRevised body (version 2)
 
@@ -282,16 +288,33 @@ Nobody else writes them:
   principal or an unrevoked member of its world (`runtime_world_cognition_reader`). Other event
   types read as before.
 
-Before locking the cursor, the pass reads the history of every edge the declared actors hold (at
-most 256 per actor) and every edge the batch's evidence touches, from the last revision before the
-batch. It runs `reviseWorldRelationships`, decaying every known edge up to where the command left
-the world; decay steps do not depend on where a fold ends. A recovery page does the same. A
-redelivered or reordered perception makes nothing, and a batch recorded again inserts nothing.
+Before locking the cursor, the pass reads each declared actor's first 256 held edges by
+relationship ID, plus every edge the batch's evidence touches. For each selected edge it reads
+history from the last revision before the batch. It runs `reviseWorldRelationships`, decaying the
+selected edges through the end of the command or recovery page. An edge outside the first 256
+keeps its current revision until it receives new evidence. A redelivered or reordered perception
+makes nothing, and a batch recorded again inserts nothing.
 
-`PostgreSqlPerceptionStore.actorRelationships` reads an actor's current relationships (at most 256)
+`PostgreSqlPerceptionStore.actorRelationships` reads an actor's first 256 relationships by ID
 without folding its stream. `worldRelationshipPolicy` resolves the policy as the scenario engine
 does: on by default, off when the world opts out, none without a perception policy. Native parity
 compares revisions on every value and ID except the evidence's journal-derived IDs.
+
+## ConsolidationRecorded body (version 1)
+
+| Member | Meaning |
+|---|---|
+| `consolidationId` | The job ID, `consolidation:` and a SHA-256; also the event's ID |
+| `provenance` | `acquisition: "consolidation"`, `epistemic: "inferred"`; its sources are the manifest items the committed revisions cite |
+| `manifestHash` | `sha256:` hash of the job's frozen manifest |
+| `committedEventIds` | The `BeliefRevised` event IDs committed with it, sorted and unique; may be empty |
+| `simulationTime` | When the job opened |
+
+`decodeConsolidationRecorded` decodes it; a malformed body is refused as
+`cognitive-provenance-missing`. Like a belief revision, it is written only by the world's system
+principal under the belief writer rule (`cognitive_event_belief_reviser`), never by the generic
+append, which refuses it with `BeliefRouteError`. The job contract is in
+[consolidation](consolidation.md).
 
 ## Storage: the actor's cognitive stream
 

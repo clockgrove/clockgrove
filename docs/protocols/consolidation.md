@@ -1,0 +1,133 @@
+# Consolidation jobs
+
+**Packages:** `@clockgrove/contracts` (`src/consolidation.ts`), `@clockgrove/kernel`
+(`src/cognition/consolidation.ts`), `@clockgrove/application` (`src/consolidation.ts`),
+`@clockgrove/persistence` (`src/postgres-consolidation.ts`)
+**Storage:** `clockgrove.consolidation_jobs` and `clockgrove.cognitive_events` (`db/schema/08_cognition.sql`)
+**Scope:** one actor's own cognition. Relationship, space and world scopes, forgetting and
+accessibility (#552) and summaries (#553) are not part of this contract.
+
+An actor reflects in a consolidation job (Wave 6 §11, RW-0608). The job reads a frozen manifest of
+the actor's cognition and proposes candidate belief revisions. Proposals pass validation and then
+commit as cognitive events. A job never rewrites an existing episode or belief revision: it only
+appends new revisions.
+
+## Policy
+
+The pack resource `clockgrove.consolidation-policy` (schema version 1) sets the policy. A pack
+without one gets the engine default, which is on, as learning is. A world opts out with
+`consolidation: "off"`, and an actor opts out through `optOutActors`. A world whose consolidation is
+off runs no job and decides exactly as it would without consolidation.
+
+| Member | Default | Meaning |
+|---|---|---|
+| `consolidation` | `on` | `on` or `off` |
+| `optOutActors` | `[]` | Actors that never consolidate; sorted and unique |
+| `cadenceMs` | 86 400 000 | One cadence slot: one simulated day (issue 551) |
+| `maxManifestItems` | 512 | Manifest bound, at most 512 (issue 551) |
+| `maxDecisions` | 16 | Decision points per job (decision: bounds model calls per job) |
+| `modelAlias` | `consolidation-evidence` | The decision-model alias |
+| `confidenceThreshold` | 7000 | Basis points; a lower answer takes the fallback |
+| `jobCeilingMicrousd` | 16 000 | What a job reserves against the daily budget |
+| `dailyBudgetMicrousd` | 1 000 000 | Per world and simulated day |
+
+## The job
+
+A job's ID is `consolidation:` and the SHA-256 of canonical
+`["consolidation", worldId, timelineId, actorId, slot]`, where `slot` is
+`floor(simulationTime / cadenceMs)`. Each actor gets at most one job per slot, and only when it has
+an episode newer than its last committed manifest. At most one job per actor runs at a time
+(`requested`, `manifested` or `decided`).
+
+A job that would push the world's reservations for the simulated day past `dailyBudgetMicrousd` is
+written `skipped`, with reason `daily-budget-exhausted`, and asks no model.
+
+The steps are below. Each step moves the row from one state to the next only from the state it
+expects, so a restarted job resumes where its row stands and repeats no write.
+
+| Step | From | To | What it writes |
+|---|---|---|---|
+| `manifest` | `requested` | `manifested` | The frozen manifest and its hash |
+| `decide` | `manifested` | `decided` | One checkpoint per candidate while manifested, then the proposals and their hash |
+| `commit` | `decided` | `committed` | In one transaction: an allow authority decision (`consolidation:<id>`), the `BeliefRevised` events with their current-belief rows, `ConsolidationRecorded` and the job's state |
+
+A failed step ends the job `failed`, with the step and a code, and commits no cognitive event. The
+source episodes and beliefs stay as they were.
+
+### Manifest
+
+The manifest holds the actor's `EpisodeRecorded` events and the current revision of each of its
+beliefs on the timeline. Each item has its kind, ID, event ID, revision, stored payload hash and
+simulation time. Items are newest first (simulation time descending, then kind, then ID), at most
+`maxManifestItems`.
+
+The manifest also records the consolidation policy version, the belief policy version and the model
+alias. Its hash is `sha256:` over its canonical bytes, recorded on the job and on
+`ConsolidationRecorded`. The decide step re-reads each item by event ID. A changed or missing item
+fails the job with `consolidation-manifest-changed`.
+
+Manifesting checks the consolidation policy version recorded when the job was opened. Deciding
+checks the consolidation policy version, belief policy version and model alias against the
+manifest before reading sources or calling a model. A mismatch fails the job with
+`consolidation-policy-changed`.
+
+### Decision points
+
+The decision point follows the [actor decision ladder](../adr/clockgrove-adr-actor-decision-ladder.md),
+§6 "evidence against a belief". A candidate pairs a current belief with a newer `direct` episode of
+the manifest that has the belief's subject among its participants.
+
+For each candidate, at most `maxDecisions` per job, the bounded decision model picks `supports`,
+`contradicts` or `unrelated`. Each decision is journaled on the job: alias, model, status, answer,
+applied label, confidence, threshold, cause, latency and cost, as wake triage does. The applied label
+falls back to `unrelated` in these cases:
+
+- the model abstains;
+- its answer is below the threshold;
+- no decision model is configured.
+
+The store appends each answer before the job asks its next question. A retry starts at the first
+unrecorded candidate. An interruption between the model call and its database write may repeat
+that call.
+
+A failed model call ends the job `failed` with `consolidation-model-failed`. The LLM writes nothing.
+
+`supports` and `contradicts` become the belief's next revision through the belief policy's
+deterministic maths, as the perception pass computes it. The revision carries
+`acquisition: "consolidation"`, `epistemic: "inferred"` and the model as `modelVersion`.
+
+### Validation
+
+A proposal may cite only manifest items: the belief at its manifest revision and the episode. Any
+other citation is refused with `consolidation-uncited-source`. At commit, each proposed belief's
+current revision must still be its manifest revision. Otherwise the job fails with
+`consolidation-stale-belief`, and the next slot retries.
+
+### Replay
+
+The proposals are a pure function of the manifest, the recorded decisions and the belief policy. So
+two runs over one manifest with the scripted decision route give byte-identical proposals and
+events. Replay requires the recorded belief policy version and recomputes the proposals from the
+recorded decisions without calling a model.
+
+## Authority
+
+Only the world's system principal, `system:world:<world>`, writes jobs, manifests and committed
+events. The `consolidation_jobs` row-level security enforces this, and so does the belief writer
+rule (`cognitive_event_belief_reviser`), which admits `BeliefRevised` and `ConsolidationRecorded`. A
+principal on the read ceiling reads and never writes.
+
+## Codes
+
+| Code | Meaning |
+|---|---|
+| `consolidation-uncited-source` | A proposal cites an item outside the frozen manifest |
+| `consolidation-stale-belief` | A proposed belief's head moved before the commit |
+| `consolidation-manifest-changed` | A manifest item's stored payload no longer matches its hash |
+| `consolidation-policy-changed` | The active policy version or model alias differs from the recorded inputs |
+| `consolidation-model-failed` | The decision model failed or its route was down |
+| `daily-budget-exhausted` | Skip reason: the world's daily consolidation budget is spent |
+
+## Tests
+
+`pnpm test:consolidation` runs this contract's tests.

@@ -21,6 +21,12 @@ import {
 } from "@clockgrove/contracts";
 import type { DecisionTrace } from "@clockgrove/domain";
 import {
+  canonicalBytes,
+  relationshipIdOf,
+  relationshipRevisionId,
+  sha256Hex,
+} from "@clockgrove/kernel";
+import {
   PostgreSqlArtifactStore,
   PostgreSqlJournalRangeSource,
   PostgreSqlPerceptionStore,
@@ -542,7 +548,7 @@ fixtureIt(
           sourceEventType: "resource.consumed",
           // resource.consumed weighs 3 and the eater, the event's actor, adds 2: 5, over 4.
           salience: {
-            policyVersion: "clockgrove-salience@1",
+            policyVersion: "clockgrove-salience@2",
             score: 5,
             threshold: 4,
             reason: "participant",
@@ -556,7 +562,7 @@ fixtureIt(
             ],
             acquisition: "direct-perception",
             epistemic: "direct",
-            policyVersion: "clockgrove-salience@1",
+            policyVersion: "clockgrove-salience@2",
             modelVersion: "none",
           },
         }),
@@ -991,6 +997,16 @@ fixtureIt(
         expect(byEdge(rebuilt.drafts)).toEqual(byEdge(live));
         expect(rebuilt.drafts.map(shape)).toEqual(expect.arrayContaining(live.map(shape)));
         expect(rebuilt.drafts.length).toBe(live.length);
+        const storedHashInput = JSON.parse(
+          await owner.sql(
+            `SELECT json_agg(json_build_array(event_id, payload_hash) ORDER BY
+                 (event_type = 'RelationshipRevised'),
+                 CASE WHEN event_type <> 'RelationshipRevised' THEN actor_sequence END,
+                 event_id COLLATE "C")
+               FROM clockgrove.cognitive_events WHERE actor_id = '${KEEPER}'`,
+          ),
+        );
+        expect(rebuilt.cognitionHash).toBe(`sha256:${sha256Hex(canonicalBytes(storedHashInput))}`);
         // Each current-relationship row equals the fold: the latest rebuilt revision of its edge.
         const folded = new Map<string, unknown>();
         for (const payload of byEdge(rebuilt.drafts)) folded.set(payload.relationshipId, payload);
@@ -1411,6 +1427,81 @@ fixtureIt(
     });
   },
   240_000,
+);
+
+fixtureIt(
+  "limits held relationship history to 256 edges and still reads an overflow edge touched by evidence",
+  async () => {
+    // Seed synthetic edges after the journal-rebuild and native command journeys finish.
+    await withFixtureOwner(async (owner) => {
+      const { scope, authorization } = await worldWriter(owner);
+      const client = connect(owner.fixture.environment);
+      try {
+        const store = new PostgreSqlPerceptionStore(client);
+        const cursor = BigInt(
+          await owner.sql("SELECT covered_sequence FROM clockgrove.perception_cursors"),
+        );
+        const visit = await storedDrafts(owner, "command_id = 'visit'");
+        const template = visit.find(
+          ({ draft }) =>
+            draft.type === "RelationshipRevised" &&
+            draft.actorId === KEEPER &&
+            draft.payload.type === "trust" &&
+            draft.payload.cause === "evidence",
+        );
+        if (template === undefined) throw new Error("the visit did not record a trust revision");
+        const seeded = Array.from({ length: 257 }, (_, index) => {
+          const toActorId = `fixture.bound-neighbour-${index}`;
+          const relationshipId = relationshipIdOf(scope.worldId, KEEPER, toActorId, "trust");
+          const payload = {
+            ...template.draft.payload,
+            toActorId,
+            relationshipId,
+            magnitude: 1000,
+            revision: 1,
+            previousRevisionId: null,
+          };
+          return {
+            commandId: template.commandId,
+            draft: {
+              ...template.draft,
+              eventId: decodeOpaqueId(
+                relationshipRevisionId(relationshipId, scope.timelineId, 1),
+                "EventId",
+              ),
+              payload,
+              payloadHash: computePayloadHash(payload),
+            },
+          };
+        });
+        expect(await store.record(authorization, scope, cursor, cursor, seeded)).toBe("recorded");
+        const current = JSON.parse(
+          await owner.sql(
+            `SELECT json_agg(relationship_id ORDER BY relationship_id)
+             FROM clockgrove.actor_relationships WHERE actor_id = '${KEEPER}'`,
+          ),
+        ) as string[];
+        const overflow = current[256];
+        if (overflow === undefined) throw new Error("the fixture did not exceed 256 edges");
+        const history = {
+          actorIds: [KEEPER],
+          from: Number(template.draft.simulationTime),
+          touched: [],
+        };
+        const heldIds = (await store.relationshipHistory(authorization, scope, history)).map(
+          ({ payload }) => payload.relationshipId,
+        );
+        expect([...new Set(heldIds)]).toEqual(current.slice(0, 256));
+        const touched = [{ actorId: KEEPER, relationshipId: overflow }];
+        const touchedIds = (
+          await store.relationshipHistory(authorization, scope, { ...history, touched })
+        ).map(({ payload }) => payload.relationshipId);
+        expect([...new Set(touchedIds)]).toEqual(current.slice(0, 257));
+      } finally {
+        await client.close();
+      }
+    });
+  },
 );
 
 it.skipIf(childPack !== "playground")(

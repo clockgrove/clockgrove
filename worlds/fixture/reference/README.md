@@ -29,6 +29,8 @@ planning identities follow from their input identities.
   `unperceived-target` request (`cedar-growth`'s `keeper-remembered-*` assertions). The dependent
   only believes in its dish (`expectation` 6000), which also counts as evidence
   (`cedar-growth`'s `kit-believed-*` assertions).
+- The belief policy declares `assumedFreshness: 7500`: a food holder out of view that an actor
+  believes in is scored at that freshness, never its true one (`stale-snack-dish`).
 
 ## Surfaces
 

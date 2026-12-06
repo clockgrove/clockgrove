@@ -203,11 +203,12 @@ const relationshipLines = (revisions: readonly Rec[]) =>
     .map(relationshipLine)
     .join("\n");
 
-/** A reference run's relationship revisions; undefined when the run records none. */
+/** A reference run's relationship revisions, including runs with an empty stream. */
 function referenceRelationships(run: Rec | undefined): string | undefined {
-  const listed = ((run?.cognition as Rec | undefined)?.relationships ?? []) as Rec;
+  if (run === undefined) return undefined;
+  const listed = ((run.cognition as Rec | undefined)?.relationships ?? []) as Rec;
   const count = Array.isArray(listed) ? listed.length : Number(listed.count);
-  if (run === undefined || count === 0) return undefined;
+  if (count === 0) return "";
   return relationshipLines(records(listed, "cognition.relationships"));
 }
 

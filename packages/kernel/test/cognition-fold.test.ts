@@ -1,4 +1,9 @@
-import type { EpisodeRecordedPayload, ObjectId, SimTimeMs } from "@clockgrove/contracts";
+import type {
+  BeliefRevisedPayload,
+  EpisodeRecordedPayload,
+  ObjectId,
+  SimTimeMs,
+} from "@clockgrove/contracts";
 import type { WorldEvent, WorldState } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import {
@@ -9,12 +14,14 @@ import {
   foldWorldCognition,
   type PerceptionSourceEvent,
   perceiveWorldCognition,
+  reviseBelief,
   reviseWorldRelationships,
   type WorldPerceptionPolicy,
   worldLearnedCognition,
   worldPerceptions,
 } from "../src/index.js";
-import { mover, spatialFixture } from "./spatial.scenario.js";
+import { executeWorldKernel } from "../src/world.js";
+import { movementInput, mover, spatialFixture, startPayload, toPose } from "./spatial.scenario.js";
 
 // Issue 485: the pure belief fold turns a keeper's meals into belief revisions.
 
@@ -148,6 +155,101 @@ describe("foldWorldCognition", () => {
     expect(folded.revisions).toEqual([]);
     expect(folded.perceptions).toEqual(worldPerceptions(state, events, PERCEPTION));
   });
+
+  // Issue 540: a visit that finds the sought dish empty contradicts the belief that sent the keeper.
+  it("contradicts the keeper's belief in the dish when it arrives to find the dish empty", async () => {
+    const needs = {
+      hunger: 5000,
+      wetness: 0,
+      integratedAt: 0n,
+      hungerRemainder: 0n,
+      wetnessRemainder: 0n,
+    };
+    const seeking = { kind: "seek-food", targetObjectId: "dish" as ObjectId } as const;
+    const base = await spatialFixture([
+      mover(KEEPER, [4000n, 0n]),
+      mover("dish", [4100n, 0n], { resource: { kind: "food", quantity: 0 } } as never),
+    ]);
+    const walk = startPayload(KEEPER, toPose(4100n, 0n));
+    const outcome = executeWorldKernel(movementInput(base, "movement.start", walk, "walk"), {
+      mode: "test",
+    });
+    if (!outcome.ok) throw new Error(outcome.error.code);
+    const events = outcome.result.events.map((kernelEvent, index) => ({
+      eventId: `event-walk-${index}`,
+      commandId: "command-walk",
+      kernelEvent,
+    }));
+    const arrived = events.find(({ kernelEvent }) => kernelEvent.type === "movement.completed");
+    // An earlier meal formed the belief at the initial confidence.
+    const formed = reviseBelief(
+      [],
+      { episodeId: "episode:meal", simulationTime: 0, provenance: { sources: [] } },
+      KEEPER,
+      { relation: "relieves-hunger", subject: "dish", evidence: "supports" },
+      DEFAULT_BELIEF_POLICY,
+      SCOPE,
+    );
+    const history = [
+      { timelineId: SCOPE.timelineId, payload: formed?.payload as unknown as BeliefRevisedPayload },
+    ];
+    // The walk is the keeper's seek-food intent (a needs actor would also need a decision schedule).
+    const state = {
+      ...base.partition.state,
+      entities: base.partition.state.entities.map((entity) =>
+        entity.objectId === KEEPER ? { ...entity, needs, selectedAction: seeking } : entity,
+      ),
+    } as WorldState;
+    const folded = foldWorldCognition(
+      state,
+      events,
+      PERCEPTION,
+      beliefs(DEFAULT_BELIEF_POLICY, history as never[]),
+    );
+    const episodes = folded.perceptions
+      .filter(({ draft }) => draft.type === "EpisodeRecorded")
+      .map(({ draft }) => draft.payload as unknown as EpisodeRecordedPayload);
+    expect(episodes).toEqual([
+      expect.objectContaining({
+        sourceEventId: arrived?.eventId,
+        sourceEventType: "movement.completed",
+        participants: [KEEPER, "dish"],
+        salience: expect.objectContaining({ score: 4, reason: "participant" }),
+      }),
+    ]);
+    expect(folded.revisions.map(({ payload }) => payload)).toEqual([
+      expect.objectContaining({
+        revision: 2,
+        confidence: 2500,
+        status: "contradicted",
+        evidence: "contradicts",
+        episodeId: episodeIdOf(arrived?.eventId ?? "", KEEPER),
+      }),
+    ]);
+    const contradicted = folded.revisions[0]!.payload;
+    const learned = worldLearnedCognition(
+      [KEEPER],
+      [...history, ...folded.revisions].map(({ payload }) => payload),
+      [],
+      { ...DEFAULT_BELIEF_POLICY, assumedFreshness: 7500 },
+    );
+    expect(learned).toEqual({
+      schemaVersion: 1,
+      source: "learned",
+      entries: [],
+      assumedFreshness: 7500,
+      contradicted: [
+        {
+          ref: `learned:${contradicted.beliefId}@2`,
+          kind: "belief",
+          actorId: KEEPER,
+          targetObjectId: "dish",
+          value: 2500,
+          effectiveAt: BigInt(contradicted.simulationTime),
+        },
+      ],
+    });
+  });
 });
 
 describe("the two-step relationship path", () => {
@@ -200,14 +302,14 @@ describe("worldLearnedCognition", () => {
         sources: [{ kind: "event", id: `event:${id}`, revision: 1 }],
         acquisition: "direct-perception",
         epistemic: "direct",
-        policyVersion: "clockgrove-salience@1",
+        policyVersion: "clockgrove-salience@2",
         modelVersion: "none",
       },
       label: "direct",
       perceptionIds: [`perception:${id}`],
       sourceEventId: `event:${id}`,
       sourceEventType: "resource.consumed",
-      salience: { policyVersion: "clockgrove-salience@1", score: 5, threshold: 4, reason: "x" },
+      salience: { policyVersion: "clockgrove-salience@2", score: 5, threshold: 4, reason: "x" },
       simulationTime: 1000,
       place: { spaceId: "zone", regionIds: [] },
       participants: [owner, other],
@@ -221,6 +323,8 @@ describe("worldLearnedCognition", () => {
     expect(cognition).toEqual({
       schemaVersion: 1,
       source: "learned",
+      assumedFreshness: 10000,
+      contradicted: [],
       entries: [
         {
           ref: "learned:episode:a",

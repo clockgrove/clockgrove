@@ -1255,7 +1255,7 @@ CREATE POLICY document_reader ON clockgrove.actor_documents FOR SELECT USING ((c
 
 CREATE POLICY document_writer ON clockgrove.actor_document_versions FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)))));
 
-CREATE POLICY document_writer ON clockgrove.actor_documents FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)) AND (write_class = 'actor_writable'::text))));
+CREATE POLICY document_writer ON clockgrove.actor_documents FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) OR (clockgrove.has_runtime_context(tenant_id) AND clockgrove.runtime_actor_participant(tenant_id, world_id, timeline_id, actor_id) AND ((session_id IS NULL) OR clockgrove.runtime_conversation_participant(tenant_id, session_id)) AND ((write_class = 'actor_writable'::text) OR (kind = 'skill'::text)))));
 
 CREATE POLICY moderation_shadow_participant ON clockgrove.moderation_shadow FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, 'conversation'::text) AND clockgrove.runtime_conversation_participant(tenant_id, session_id) AND (EXISTS ( SELECT 1
    FROM clockgrove.conversation_sessions s

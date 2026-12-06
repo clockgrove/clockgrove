@@ -80,9 +80,10 @@ function decode(row: Row): StoredCognitiveEvent {
 }
 
 /**
- * A `BeliefRevised` offered to the generic cognitive append, code `belief-route`: a revision is
- * written only by the world's perception pass (`PostgreSqlPerceptionStore`), with its current-belief
- * row, as the world's system principal (migration 0095).
+ * A `BeliefRevised` or `ConsolidationRecorded` offered to the generic cognitive append, code
+ * `belief-route`: a revision is written only by the world's perception pass
+ * (`PostgreSqlPerceptionStore`) or a consolidation job (`PostgreSqlConsolidationStore`), with its
+ * current-belief row, as the world's system principal (migration 0095).
  */
 export class BeliefRouteError extends Error {
   readonly code = "belief-route";
@@ -118,7 +119,7 @@ export class PostgreSqlCognitiveJournal {
    * transaction. An `EpisodeRecorded` is refused here (`EpisodeRefusedError`, code `episode-route`):
    * an episode is written only through `PostgreSqlPerceptionStore`, which validates it against the
    * perceptions its actor holds and links a repeated experience to the first. A `BeliefRevised` is
-   * refused too (`BeliefRouteError`), and so is a `RelationshipRevised` (`RelationshipRouteError`).
+   * refused too (`BeliefRouteError`), as is a `ConsolidationRecorded`, and so is a `RelationshipRevised` (`RelationshipRouteError`).
    */
   async append(
     authorization: RuntimeAuthorizationContext,
@@ -128,7 +129,12 @@ export class PostgreSqlCognitiveJournal {
   ): Promise<readonly AppendedCognitiveEvent[]> {
     if (drafts.some((draft) => draft.type === "EpisodeRecorded"))
       throw new EpisodeRefusedError("episode-route");
-    if (drafts.some((draft) => draft.type === "BeliefRevised")) throw new BeliefRouteError();
+    if (
+      drafts.some(
+        (draft) => draft.type === "BeliefRevised" || draft.type === "ConsolidationRecorded",
+      )
+    )
+      throw new BeliefRouteError();
     if (drafts.some((draft) => draft.type === "RelationshipRevised"))
       throw new RelationshipRouteError();
     verifyCognitiveEvents(drafts, JOURNAL_EVENT_REGISTRY);

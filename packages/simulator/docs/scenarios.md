@@ -164,7 +164,13 @@ Reference scenarios that pin cognition:
 
 - `learned-snack-dish`: a meal (`resource.consume` with `consumerId`) forms the keeper's belief, which
   turns its next hungry choice to the snack dish. The emptied dish revises the belief to revision 2
-  (`contradicted`), and the keeper then chooses as the control does.
+  (`contradicted`); the keeper walks on to the dish it cannot see until its next re-check excludes it
+  as `believed-unavailable`, then chooses as the control does.
+- `stale-snack-dish`: the dish is emptied out of the keeper's sight after a meal there. The keeper's
+  next hungry choice still takes it by its `active` belief, at the belief policy's `assumedFreshness`
+  (7500); arriving, it perceives the empty dish (a `movement.completed` episode), which contradicts
+  the belief. The decision at arrival sees the dish (`unavailable`, true freshness); the next one
+  excludes it as `believed-unavailable` and chooses as the control does.
 - `familiar-neighbour`: the keeper's familiarity toward the dependent grows per arrival up to the cap;
   the reduced-detail dependent forms none; the dependent eating at the keeper's dish weakens the keeper's
   trust; edges without evidence decay per simulated week.
