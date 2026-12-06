@@ -94,21 +94,23 @@ const OWN_RUNTIME: Readonly<Record<string, string>> = {
   "apps/runtime/test/world-owner.postgres.test.ts": BOTH,
   "scripts/moderation-shadow-report.session.mjs": RESTARTS,
 };
-/** Test files that restore their database from `<database>_pristine` by name, with their reason. */
-const PRISTINE_BY_NAME: Readonly<Record<string, string>> = {
-  "apps/runtime/test/durable-provisioning.postgres.test.ts":
-    "its restore() recreates the database from `<database>_pristine` itself",
-};
 /**
- * Test files whose tests are the steps of one journey, each continuing from the database rows,
- * storage and module variables the step before left; every world of one parent run keeps the
+ * Test files that are one journey written as steps, named next to `OWN_RUNTIME` as the owner's
+ * accepted exception (issue 723, decision 2026-12-06): the steps share one world by design, because
+ * each step reads what the step before it left, which is the claim the journey makes. The file is one
+ * test in the sense of "no test sees another test's world"; every world of one parent run keeps the
  * provisioned database and one storage directory.
  */
 const ONE_JOURNEY: Readonly<Record<string, string>> = {
   "apps/runtime/test/decision-cognition.journey.postgres.test.ts":
-    "later steps read the beliefs, history and step counter the first step recorded",
+    "one journey written as steps: later steps read the beliefs, history and step counter the first step recorded",
   "apps/runtime/test/timeline-forks.journey.postgres.test.ts":
-    "the cut it records forks the cognitive events the walks before it wrote",
+    "one journey written as steps: the cut it records forks the cognitive events the walks before it wrote",
+};
+/** Test files that restore their database from `<database>_pristine` by name, with their reason. */
+const PRISTINE_BY_NAME: Readonly<Record<string, string>> = {
+  "apps/runtime/test/durable-provisioning.postgres.test.ts":
+    "its restore() recreates the database from `<database>_pristine` itself",
 };
 // One connection per request. workerd closes an idle keep-alive connection after 5 s; a request
 // that reuses it after the test's event loop was blocked longer (an in-process kernel step) races
