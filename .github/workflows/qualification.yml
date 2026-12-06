@@ -282,7 +282,7 @@ jobs:
           if [ -n "$open" ]; then
             gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "$again"
           else
-            gh issue create --repo "$GITHUB_REPOSITORY" --label "$label" --title "$title" --body "$body"
+            gh issue create --repo "$GITHUB_REPOSITORY" --label "$label" --label P1 --title "$title" --body "$body"
           fi
 
   # A failed nightly run opens one P0 issue, or comments on the open one, so a red night is never
