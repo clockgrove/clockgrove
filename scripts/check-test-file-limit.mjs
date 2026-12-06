@@ -11,7 +11,6 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import ts from "typescript";
 import { sourceFiles } from "./check-browser-tests.mjs";
-import { baseCommit, git } from "./check-test-budget.mjs";
 import { allTierEntries, TEST_FILE, TIER_LIST, TIERS, tierListDirectories } from "./test-tiers.mjs";
 
 const LIST = "scripts/test-file-limit.json";
@@ -74,21 +73,14 @@ export function configLimitProblems(files) {
 }
 
 /**
- * One problem per limit that rises above the base's (the per-file limit, each tier's per-file
- * budget and each tier's total) and per tier budget above the per-file limit.
+ * One problem per tier budget above the per-file limit. Raising a budget is the owner's call: the
+ * file is a Pendulum protected path, so no Objective's worker changes it.
  */
-export function limitProblems(list, baseList) {
+export function limitProblems(list) {
   const problems = [];
-  if (baseList && list.limitSeconds > baseList.limitSeconds)
-    problems.push(
-      `${LIST}: limitSeconds ${list.limitSeconds} raises the base's ${baseList.limitSeconds}`,
-    );
-  for (const key of ["tierSeconds", "tierTotalSeconds"])
+  for (const key of ["tierSeconds"])
     for (const [tier, seconds] of Object.entries(list[key] ?? {})) {
-      const base = baseList?.[key]?.[tier];
-      if (base !== undefined && seconds > base)
-        problems.push(`${LIST}: ${key} of tier ${tier} ${seconds} raises the base's ${base}`);
-      if (key === "tierSeconds" && seconds > list.limitSeconds)
+      if (seconds > list.limitSeconds)
         problems.push(
           `${LIST}: tierSeconds of tier ${tier} ${seconds} is over limitSeconds ${list.limitSeconds}`,
         );
@@ -164,11 +156,6 @@ export async function checkTestFileLimit(root) {
     "per-file limit config negative control",
   );
   assert.deepEqual(
-    limitProblems({ limitSeconds: 61 }, { limitSeconds: 60 }),
-    [`${LIST}: limitSeconds 61 raises the base's 60`],
-    "per-file limit raised-limit negative control",
-  );
-  assert.deepEqual(
     moduleExemptionProblems("export const LONG_RUN_FILE = /\\.long-run\\.test\\./u;"),
     [
       `${MODULE}: does not declare \`${LONG_RUN_DECLARATION}\`, the class ${LIST} is checked against`,
@@ -201,26 +188,21 @@ export async function checkTestFileLimit(root) {
     "tier list negative control",
   );
   assert.deepEqual(
-    limitProblems(
-      { limitSeconds: 60, tierSeconds: { 0: 16 }, tierTotalSeconds: { 1: 600 } },
-      { limitSeconds: 60, tierSeconds: { 0: 15 }, tierTotalSeconds: { 1: 600 } },
-    ),
-    [`${LIST}: tierSeconds of tier 0 16 raises the base's 15`],
-    "tier budget raised negative control",
+    limitProblems({ limitSeconds: 60, tierSeconds: { 0: 61 } }),
+    [`${LIST}: tierSeconds of tier 0 61 is over limitSeconds 60`],
+    "tier budget over the per-file limit negative control",
   );
   const configs = await sourceFiles(root, (file) => CONFIG.test(file));
   const testFiles = (await sourceFiles(root, (file) => TEST_FILE.test(file))).map(([file]) => file);
   const list = JSON.parse(await readFile(path.join(root, LIST), "utf8"));
-  const base = baseCommit(root);
-  const baseSource = base && git(root, ["show", `${base}:${LIST}`]);
   const problems = [
     ...moduleExemptionProblems(await readFile(path.join(root, MODULE), "utf8")),
     ...configLimitProblems(configs),
-    ...limitProblems(list, baseSource ? JSON.parse(baseSource) : undefined),
+    ...limitProblems(list),
     ...tierListProblems(testFiles, allTierEntries(tierListDirectories())),
   ];
   assert.deepEqual(problems, [], problems.join("\n"));
   console.log(
-    `test file limit: ${list.limitSeconds} s per file, no exceptions; ${testFiles.length} test files, each with one tier${baseSource ? "" : " (no base list to compare)"}`,
+    `test file limit: ${list.limitSeconds} s per file, no exceptions; ${testFiles.length} test files, each with one tier`,
   );
 }
