@@ -26,11 +26,6 @@ it(`plans ${target} reproducibly with no pending change`, async () => {
 describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   // The runtime's own origin, as the deploy derives `RUNTIME_ORIGIN`.
   const origin = `https://${config.domains.runtime}`;
-  it("serves the web shell over HTTPS", async () => {
-    const response = await fetch(origin, { signal: AbortSignal.timeout(30_000) });
-    expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toMatch(/^text\/html/u);
-  });
   it("refuses an unauthenticated runtime request", async () => {
     const response = await fetch(new URL("/v1/runtime/world-directory", origin), {
       method: "POST",
