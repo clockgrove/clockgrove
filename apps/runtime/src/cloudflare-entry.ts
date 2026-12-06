@@ -2601,8 +2601,8 @@ export function recordBeliefCheckPass(
  * firings of the next committed command. It has the perception pass's deadline, `HINT_PASS_DEADLINE_MS`;
  * a pass cut by it leaves its cursor or pending firings for the next.
  */
-/** Whether this host runs the post-commit rule pass: on unless `RULE_EXECUTION` is `off`. */
-export function ruleExecutionEnabled(env: Pick<RuntimeEnvironment, "RULE_EXECUTION">): boolean {
+/** Whether this host may submit rule commands: on unless `RULE_EXECUTION` is `off`. */
+function ruleExecutionEnabled(env: Pick<RuntimeEnvironment, "RULE_EXECUTION">): boolean {
   const setting = env.RULE_EXECUTION ?? "on";
   if (setting !== "on" && setting !== "off")
     throw new TypeError("RULE_EXECUTION must be on or off");
@@ -2631,6 +2631,7 @@ export async function recordRulePass(
           result,
           owner,
           eventlessContinuation,
+          ruleExecutionEnabled(env),
         ),
       ),
       deadline,

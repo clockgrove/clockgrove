@@ -29,6 +29,7 @@ import {
   decodeWorldContinuation,
   encodeCanonicalNode,
   encodePartitionCognition,
+  isRuleControlCommand,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   JournalTimeoutError,
@@ -307,12 +308,13 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               throw new JournalRevisionConflictError("routing-epoch", supplied, epoch);
           }
         }
+        // Rule controls order their event with physical commands in every world partition.
         const ready = await this.client.query(
           `SELECT world.world_id FROM clockgrove.worlds AS world
             JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id)
             WHERE world.tenant_id = $1 AND world.world_id = $2 AND timeline.timeline_id = $3
               AND world.lifecycle_status = 'ready' AND timeline.state = 'active'
-            FOR SHARE OF world, timeline`,
+            ${isRuleControlCommand(request.command.type) ? "FOR NO KEY UPDATE OF world FOR SHARE OF timeline" : "FOR SHARE OF world, timeline"}`,
           [
             request.authorization.tenantId,
             request.command.target.worldId,

@@ -148,7 +148,6 @@ import {
   recordBeliefCheckPass,
   recordPerceptionPass,
   recordRulePass,
-  ruleExecutionEnabled,
   runtimeLogger,
   withActivations,
   withActorCapabilityClient,
@@ -1256,7 +1255,7 @@ export class SpaceDO extends OwnerAdapter {
     result: JournalExecuteResult,
     eventlessContinuation?: EventlessContinuationCommit,
   ): Promise<void> {
-    if (result.outcome === "rejected" || !ruleExecutionEnabled(this.environment)) return;
+    if (result.outcome === "rejected") return;
     const first = result.events[0] ?? eventlessContinuation?.scope;
     if (first === undefined) return;
     const owner = {

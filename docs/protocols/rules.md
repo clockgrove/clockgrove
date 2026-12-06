@@ -14,7 +14,8 @@ owner, as the world's system principal `system:world:<world>`.
 
 A pass:
 
-1. Resumes the partition's pending firings, oldest first, at most 64. A firing whose command has a
+1. When the host allows rule commands, resumes the partition's pending firings, oldest first, at
+   most 64. A firing whose command has a
    terminal receipt is settled from it. Any other is submitted again, under the same request ID.
    A full page schedules another pass before the next transition is evaluated.
 2. Reads the partition's rule pass cursor and the next committed command after it, one command per
@@ -50,9 +51,8 @@ recorded as one of two kinds:
 
 - **Emitting:** recorded `pending` with its command's request ID. It settles once, to `committed` or
   to `refused` with the refusal's code, from that command's receipt.
-- **Suppressed:** recorded settled, with no command. The reason is `depth`, `fanout` or `cooldown`,
-  for the trace outcomes `depth-exceeded`, `fanout-exceeded` and `cooldown`. A `condition-false` or
-  `binding-failed` trace entry records nothing.
+- **Suppressed:** recorded settled, with no command. The reason is `disabled`, `host-disabled`,
+  `depth`, `fanout` or `cooldown`. A `condition-false` or `binding-failed` trace entry records nothing.
 
 A row has the rule's ID and version, the trigger command (the committed command whose transition
 fired the rule), the firing time and depth (the transition's depth plus one), and the trigger
@@ -82,21 +82,26 @@ The command takes the ordinary command path through the owner's lane (`submitRul
 `apps/runtime/src/world-commands.ts`). The kernel validates it and refuses it exactly as anyone's. Its
 events carry the firing's `ruleFiringId`. Rules never call a model.
 
-## Loops and the host switch
+## Execution controls
 
 Rule chains stop at each rule's `maxDepth`. The firing at the bound is recorded `suppressed` with
 reason `depth`. In the fixture pack, `beacon.rain-rise` and `beacon.rain-fall` trigger each other:
 four commands commit at depths 1 to 4, and both rules are suppressed at depth 5.
 
-The runtime binding `RULE_EXECUTION` (`on` or `off`, unset `on`) turns the pass on or off on the host.
-With `off` no pass runs. Any other value
-fails each commit's pass scheduling. The native test harness sets it `off` unless a test sets
-`NATIVE_RULE_EXECUTION=on`.
+[Rule controls](runtime-world-commands.md#rule-controls) change execution for a named rule or all
+rules in the world timeline. Each control commits a `RuleControlChanged` event. The pass reads the
+latest world and rule settings at the transition's journal position, including changes from other
+partitions. A world-wide disable takes precedence over individual settings. Enabling the world
+restores each rule's own setting. All settings start enabled.
+
+`RULE_EXECUTION` (`on` by default) applies to the entire host. With `off`, matching triggers
+record `suppressed: host-disabled`, and pending commands wait until a host allows execution.
+With `on`, disabled world or rule triggers record `suppressed: disabled`. Suppressed triggers do
+not change cooldowns. The pass reads the journal in order, so a new world setting affects later
+transitions. A pending firing already recorded can still settle. Invalid host settings fail the pass.
 
 ## Not yet
 
-- Per-rule and per-world kill switches, and host-disabled firings recorded `suppressed:
-  host-disabled`.
 - The firing inspector read.
 
 Later parts of issue 526 add each of these.

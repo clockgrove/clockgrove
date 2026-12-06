@@ -14,11 +14,13 @@ import {
   continueWorldCommand,
   decodeCanonicalNode,
   decodeClockCommand,
+  decodeRuleControl,
   denyDecision,
   encodeCanonicalNode,
   executeRuleCommand,
   executeWorldCommand,
   isClockCommand,
+  isRuleControlCommand,
   isTrustedId,
   type JournalPostCommitNotifier,
   JournalRevisionConflictError,
@@ -156,6 +158,7 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
   // Only the purchase route builds a purchase's command (`POST /v1/runtime/purchases`).
   if (PURCHASE_COMMAND_TYPES.includes(command.type) || isPurchaseCommandId(command.commandId))
     throw new ContractDecodeError("command", "reserved for purchases");
+  if (isRuleControlCommand(command.type)) decodeRuleControl(command.type, command.payload);
   return {
     scope,
     epochs: {
@@ -462,7 +465,11 @@ export class PostgreSqlCommandOwner {
     trustedWallTime = () => BigInt(now()),
     ownerGeneration?: bigint,
   ): Promise<WorldCommandResult> {
-    if (input.clockCommand !== undefined || isClockCommand(input.command.type))
+    if (
+      input.clockCommand !== undefined ||
+      isClockCommand(input.command.type) ||
+      isRuleControlCommand(input.command.type)
+    )
       return this.submitAt(input, context, trustedWallTime, ownerGeneration);
     const budget = newCatchUpBudget();
     for (;;) {
@@ -1127,6 +1134,7 @@ export function worldRelationshipPolicy(
  */
 export function worldCommandGrant(input: WorldCommandInput): string {
   if (isClockCommand(input.command.type)) return "runtime:world-clock";
+  if (isRuleControlCommand(input.command.type)) return "runtime:world-operate";
   if (PURCHASE_COMMAND_TYPES.includes(input.command.type)) return PURCHASE_GRANT;
   return input.command.type === "surface.repair" ? "runtime:world-repair" : "runtime:world-command";
 }

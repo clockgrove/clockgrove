@@ -1194,6 +1194,8 @@ CREATE INDEX events_privacy_idx ON clockgrove.events USING btree (tenant_id, pri
 
 CREATE INDEX events_recorded_at_idx ON clockgrove.events USING btree (tenant_id, recorded_at);
 
+CREATE INDEX events_rule_control_idx ON clockgrove.events USING btree (tenant_id, world_id, timeline_id, (coalesce(payload->>'ruleId', '')), journal_position DESC) WHERE (event_type = 'RuleControlChanged'::text);
+
 CREATE INDEX rule_firings_trigger_command_idx ON clockgrove.rule_firings USING btree (tenant_id, trigger_command_id);
 
 CREATE TRIGGER authority_decisions_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.authority_decisions FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();

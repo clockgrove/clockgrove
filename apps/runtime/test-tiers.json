@@ -627,6 +627,11 @@
     "claim": "A keeper turn about food retrieves its belief and episode, scoped, budgeted and reproducibly",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/rule-controls.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 9,
+    "claim": "Authorized journaled settings survive native owner replacement, suppress one rule or the world, and record host-disabled triggers without commands"
+  },
   "test/rule-firings.postgres.test.ts": {
     "tier": 0,
     "seconds": 11.1,
