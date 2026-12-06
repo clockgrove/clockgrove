@@ -9,6 +9,145 @@ import type { BeliefRevisedPayload } from "./cognitive-events.js";
 /** The decided bound of a manifest (issue 551): at most 512 items, newest first. */
 export const CONSOLIDATION_MAX_MANIFEST_ITEMS = 512;
 
+/** The pack resource type that sets the consolidation policy (`docs/protocols/consolidation.md`). */
+export const CONSOLIDATION_POLICY_TYPE = "clockgrove.consolidation-policy";
+
+/** A decoded consolidation policy; `policyVersion` is recorded on every job and its manifest. */
+export interface ConsolidationPolicy {
+  readonly policyVersion: string;
+  readonly consolidation: boolean;
+  /** Unique and sorted. */
+  readonly optOutActors: readonly string[];
+  /** Simulated milliseconds per cadence slot; at most one job per actor and slot. */
+  readonly cadenceMs: number;
+  /** 1 to 512. */
+  readonly maxManifestItems: number;
+  /** 1 to 64. */
+  readonly maxDecisions: number;
+  readonly modelAlias: string;
+  /** Basis points, 0 to 10000. */
+  readonly confidenceThreshold: number;
+  /** What one job reserves from the world's daily budget. */
+  readonly jobCeilingMicrousd: number;
+  /** The world's reservations per simulated day. */
+  readonly dailyBudgetMicrousd: number;
+}
+
+/** A consolidation policy resource that breaks the schema, at the offending path. */
+export class ConsolidationPolicyError extends RangeError {
+  constructor(
+    readonly path: string,
+    message: string,
+  ) {
+    super(`${path}: ${message}`);
+    this.name = "ConsolidationPolicyError";
+  }
+}
+
+const RESOURCE_KEYS = [
+  "type",
+  "schemaVersion",
+  "consolidation",
+  "optOutActors",
+  "cadenceMs",
+  "maxManifestItems",
+  "maxDecisions",
+  "modelAlias",
+  "confidenceThreshold",
+  "jobCeilingMicrousd",
+  "dailyBudgetMicrousd",
+];
+
+/** Decodes a `clockgrove.consolidation-policy` resource (schema version 1); any breach throws. */
+export function decodeConsolidationPolicy(
+  value: unknown,
+  policyVersion: string,
+): ConsolidationPolicy {
+  const bad = (path: string, message: string): never => {
+    throw new ConsolidationPolicyError(path, message);
+  };
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return bad("policy", "expected an object");
+  const input = value as Record<string, unknown>;
+  const keys = Object.keys(input);
+  for (const key of keys) if (!RESOURCE_KEYS.includes(key)) bad(`policy.${key}`, "unknown member");
+  for (const key of RESOURCE_KEYS) if (!keys.includes(key)) bad(`policy.${key}`, "missing member");
+  if (input.type !== CONSOLIDATION_POLICY_TYPE)
+    bad("policy.type", `expected ${CONSOLIDATION_POLICY_TYPE}`);
+  if (input.schemaVersion !== 1) bad("policy.schemaVersion", "expected schema version 1");
+  if (input.consolidation !== "on" && input.consolidation !== "off")
+    bad("policy.consolidation", 'expected "on" or "off"');
+  const optOut = input.optOutActors;
+  if (!Array.isArray(optOut)) return bad("policy.optOutActors", "expected a list of actor ids");
+  optOut.forEach((actor: unknown, index) => {
+    if (typeof actor !== "string" || actor.length === 0)
+      bad(`policy.optOutActors[${index}]`, "expected an actor id");
+    if (index > 0 && !((optOut[index - 1] as string) < (actor as string)))
+      bad(`policy.optOutActors[${index}]`, "expected unique actor ids in sorted order");
+  });
+  const integer = (key: string, min: number, max: number, what: string): number => {
+    const found = input[key];
+    if (typeof found !== "number" || !Number.isSafeInteger(found) || found < min || found > max)
+      return bad(`policy.${key}`, `expected ${what}`);
+    return found;
+  };
+  const modelAlias = input.modelAlias;
+  if (typeof modelAlias !== "string" || modelAlias.length === 0)
+    bad("policy.modelAlias", "expected a model alias");
+  return Object.freeze({
+    policyVersion,
+    consolidation: input.consolidation === "on",
+    optOutActors: Object.freeze([...(optOut as string[])]),
+    cadenceMs: integer("cadenceMs", 1, Number.MAX_SAFE_INTEGER, "a positive integer"),
+    maxManifestItems: integer(
+      "maxManifestItems",
+      1,
+      CONSOLIDATION_MAX_MANIFEST_ITEMS,
+      `an integer from 1 to ${CONSOLIDATION_MAX_MANIFEST_ITEMS}`,
+    ),
+    maxDecisions: integer("maxDecisions", 1, 64, "an integer from 1 to 64"),
+    modelAlias: modelAlias as string,
+    confidenceThreshold: integer(
+      "confidenceThreshold",
+      0,
+      10000,
+      "integer basis points from 0 to 10000",
+    ),
+    jobCeilingMicrousd: integer(
+      "jobCeilingMicrousd",
+      0,
+      Number.MAX_SAFE_INTEGER,
+      "a non-negative integer",
+    ),
+    dailyBudgetMicrousd: integer(
+      "dailyBudgetMicrousd",
+      0,
+      Number.MAX_SAFE_INTEGER,
+      "a non-negative integer",
+    ),
+  });
+}
+
+/** The engine's policy for a pack without a consolidation policy resource: on for every actor. */
+export const DEFAULT_CONSOLIDATION_POLICY_RESOURCE = Object.freeze({
+  type: CONSOLIDATION_POLICY_TYPE,
+  schemaVersion: 1,
+  consolidation: "on",
+  optOutActors: Object.freeze([] as string[]),
+  cadenceMs: 86_400_000,
+  maxManifestItems: CONSOLIDATION_MAX_MANIFEST_ITEMS,
+  maxDecisions: 16,
+  modelAlias: "consolidation-evidence",
+  confidenceThreshold: 7000,
+  jobCeilingMicrousd: 16000,
+  dailyBudgetMicrousd: 1_000_000,
+});
+
+export const DEFAULT_CONSOLIDATION_POLICY: ConsolidationPolicy = decodeConsolidationPolicy(
+  DEFAULT_CONSOLIDATION_POLICY_RESOURCE,
+  "clockgrove.default-consolidation-policy@1",
+);
+
 export const CONSOLIDATION_ITEM_KINDS = ["belief", "episode"] as const;
 export type ConsolidationItemKind = (typeof CONSOLIDATION_ITEM_KINDS)[number];
 
@@ -39,7 +178,7 @@ export interface ConsolidationManifest {
   readonly policyVersion: string;
   /** The belief policy whose maths turns answers into revisions. */
   readonly beliefPolicyVersion: string;
-  /** The decision model alias asked. */
+  /** The pinned provider model or the caller's versioned route identifier. */
   readonly modelVersion: string;
   /** Newest first: simulation time descending, then kind, then ID; at most 512. */
   readonly items: readonly ConsolidationManifestItem[];
@@ -116,6 +255,8 @@ export const CONSOLIDATION_REFUSAL_CODES = [
   "consolidation-policy-changed",
   /** The decision model failed or was unavailable. */
   "consolidation-model-failed",
+  /** A workflow step could not finish after its retries. */
+  "consolidation-step-exhausted",
 ] as const;
 export type ConsolidationRefusalCode = (typeof CONSOLIDATION_REFUSAL_CODES)[number];
 

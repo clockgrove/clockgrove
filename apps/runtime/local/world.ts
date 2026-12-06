@@ -361,6 +361,10 @@ export async function runLocalWorld(
                   name: "world-readiness",
                   className: "WorldReadinessWorkflow",
                 },
+                CONSOLIDATION_WORKFLOW: {
+                  name: "world-consolidation",
+                  className: "ConsolidationWorkflow",
+                },
               },
               hyperdrives: {
                 HYPERDRIVE: connection(fixture.environment, port, "clockgrove_runtime"),

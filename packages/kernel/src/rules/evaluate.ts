@@ -49,6 +49,8 @@ export interface EvaluateRulesInput {
   readonly transition: RuleTransition;
   readonly cooldowns: readonly RuleCooldownEntry[];
   readonly depth: number;
+  /** Override depth only for trigger groups at `transition.from`. */
+  readonly startDepth?: number;
   readonly continuation?: RuleContinuation;
   readonly holdEnd?: boolean;
   readonly heldGroup?: RuleHeldGroup;
@@ -164,6 +166,7 @@ interface Parsed {
   };
   readonly cooldowns: readonly RuleCooldownEntry[];
   readonly depth: number;
+  readonly startDepth: number;
   readonly continuation: RuleContinuation | undefined;
   readonly holdEnd: boolean;
   readonly heldGroup: RuleHeldGroup | undefined;
@@ -191,7 +194,7 @@ function parseEvent(
 }
 
 function parseInput(input: unknown): Parsed {
-  const optional = ["continuation", "holdEnd", "heldGroup"] as const;
+  const optional = ["continuation", "holdEnd", "heldGroup", "startDepth"] as const;
   let rootValue: unknown = input;
   const present: string[] = [];
   if (isRecord(input)) {
@@ -284,6 +287,9 @@ function parseInput(input: unknown): Parsed {
   const depth = root["depth"];
   if (typeof depth !== "number" || !Number.isSafeInteger(depth) || depth < 0)
     invalid("input.depth");
+  const startDepth = present.includes("startDepth") ? root["startDepth"] : depth;
+  if (typeof startDepth !== "number" || !Number.isSafeInteger(startDepth) || startDepth < 0)
+    invalid("input.startDepth");
 
   const cooldowns: RuleCooldownEntry[] = array(root["cooldowns"], "input.cooldowns").map(
     (raw, i) => {
@@ -327,6 +333,7 @@ function parseInput(input: unknown): Parsed {
     transition: { from, to, before, after, events },
     cooldowns,
     depth,
+    startDepth,
     continuation,
     holdEnd,
     heldGroup,
@@ -751,7 +758,8 @@ function run(input: unknown): EvaluateRulesResult {
       complete = false;
       break;
     }
-    for (const g of groups) evaluateRule(g.rule, g.firings, p.depth, lastBy, trace, intents);
+    const depth = at === from ? p.startDepth : p.depth;
+    for (const g of groups) evaluateRule(g.rule, g.firings, depth, lastBy, trace, intents);
     cursor = at;
     if (size > 0) evaluatedThrough = at;
   }

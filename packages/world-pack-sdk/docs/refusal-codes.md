@@ -37,6 +37,8 @@ Paths locate the cause, for example `manifest.actors[0].archetype` or
 | `SURFACE_BUDGET_EXCEEDED` | `manifest.policies[i]#policy.surfaces.zones` or `...zones[j].markCapacity` | more zones than `budgets.zones`, or a `markCapacity` above `budgets.marksPerZone` (domain check `surface.budget@1`, [surfaces](../../domain/docs/surfaces.md)); nothing is dropped |
 | `INVALID_POLICY` | the surface path | a malformed surface declaration |
 | `INVALID_POLICY` | `manifest.policies[i]#policy.utility.ambiguity.schemaVersion` or `#policy.lifecycle.schemaVersion` | any version but 2 ([utility](../../domain/docs/utility.md), [lifecycle](../../domain/docs/lifecycle.md)) |
+| `INVALID_POLICY` | the consolidation policy member | an invalid bound, version, or opt-out actor ([consolidation](../../../docs/protocols/consolidation.md#policy)) |
+| `DUPLICATE_POLICY` | the second policy entry | a pack declares more than one consolidation policy |
 
 At run time, an unbacked offer or a positive-inventory object creation is a kernel
 `precondition-failed` refusal with check `resource.closed-world@1`

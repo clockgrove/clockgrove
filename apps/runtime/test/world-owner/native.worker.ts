@@ -63,6 +63,7 @@ import {
   type BirthWorkflowStepConfig,
   type DurableObjectState,
   ActorAgentDO as ProductionActorAgentDO,
+  ConsolidationWorkflow as ProductionConsolidationWorkflow,
   SpaceDO as ProductionSpaceDO,
   WorldCatchUpWorkflow as ProductionWorldCatchUpWorkflow,
   WorldDO as ProductionWorldDO,
@@ -99,6 +100,15 @@ import {
 } from "../research-native-fixture.js";
 
 export * from "../../src/cloudflare-entry.js";
+
+export class ConsolidationWorkflow extends ProductionConsolidationWorkflow {
+  protected override decisionAdapter() {
+    return {
+      decide: (call: Parameters<ScriptedDecider["decide"]>[0]) =>
+        new ScriptedDecider({ [call.route.id]: [{ kind: "http", status: 503 }] }).decide(call),
+    };
+  }
+}
 
 /**
  * The test's clock (issue 625): the runtime's clock runs `clockOffsetMs` ahead of workerd's. A

@@ -1,4 +1,9 @@
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  CONSOLIDATION_POLICY_TYPE,
+  ConsolidationPolicyError,
+  decodeConsolidationPolicy,
+  decodeOpaqueId,
+} from "@clockgrove/contracts";
 import {
   type ArchetypeDefinition,
   CompositionError,
@@ -347,6 +352,24 @@ function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: s
   }
 }
 
+function checkConsolidationPolicy(
+  value: unknown,
+  version: string,
+  actorIds: ReadonlySet<string>,
+  loc: string,
+): void {
+  try {
+    const policy = decodeConsolidationPolicy(value, version);
+    checkOptOutActors(policy.optOutActors, actorIds, (field, message) =>
+      fail("INVALID_POLICY", `${loc}.${field}`, message),
+    );
+  } catch (error) {
+    if (!(error instanceof ConsolidationPolicyError)) throw error;
+    const path = error.path === "policy" ? loc : `${loc}.${error.path.slice("policy.".length)}`;
+    fail("INVALID_POLICY", path, error.message);
+  }
+}
+
 const RELATIONSHIP_TYPES = ["trust", "affection", "familiarity", "fear"];
 const RELATIONSHIP_EVIDENCE = ["presence", "harm"];
 
@@ -655,6 +678,7 @@ export async function validateWorldPackSource(
   let perceptionPolicySeen = false;
   let beliefPolicySeen = false;
   let relationshipPolicySeen = false;
+  let consolidationPolicySeen = false;
   const actorIds = new Set(actors.map((item) => item.entry.id));
   policies.forEach((policy) => {
     const decoded = decode(policy);
@@ -685,6 +709,18 @@ export async function validateWorldPackSource(
       checkRelationshipPolicy(decoded, actorIds, policy.loc);
       return;
     }
+    if (isRecord(decoded) && decoded.type === CONSOLIDATION_POLICY_TYPE) {
+      if (consolidationPolicySeen)
+        fail("DUPLICATE_POLICY", policy.loc, "at most one consolidation policy");
+      consolidationPolicySeen = true;
+      checkConsolidationPolicy(
+        decoded,
+        `${policy.entry.id}@${policy.entry.version}`,
+        actorIds,
+        policy.loc,
+      );
+      return;
+    }
     if (isRecord(decoded) && decoded.type === BEHAVIOR_POLICY_TYPE) {
       if (behaviors.length > 0)
         fail("DUPLICATE_POLICY", policy.loc, "at most one world behaviour policy");
@@ -695,7 +731,7 @@ export async function validateWorldPackSource(
       fail(
         "UNSUPPORTED_POLICY",
         policy.loc,
-        `only ${CLOCK_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE} and ${RELATIONSHIP_POLICY_TYPE} policies are supported`,
+        `only ${CLOCK_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE} and ${CONSOLIDATION_POLICY_TYPE} policies are supported`,
       );
     if (clocks.length > 0) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
     clocks.push(parseClockPolicy(decoded, policy.loc));
