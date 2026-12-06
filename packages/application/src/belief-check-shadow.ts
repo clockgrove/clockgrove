@@ -15,9 +15,8 @@ const choices = {
   supports: "The experience supports the belief that this resource relieves the need.",
   contradicts: "The experience contradicts that belief.",
   unrelated: "The experience gives no evidence about whether this resource relieves the need.",
-  [CANT_TELL_OPTION]: "The evidence is insufficient to judge.",
 };
-type BeliefCheckAnswer = Exclude<keyof typeof choices, typeof CANT_TELL_OPTION>;
+type BeliefCheckAnswer = keyof typeof choices;
 
 export interface BeliefCheckSubject {
   readonly requestId: string;
@@ -53,7 +52,7 @@ export interface BeliefCheckShadowRecord extends BeliefCheckSubject {
   readonly costMicrousd: number | null;
   readonly shadow: Readonly<{
     status: ShadowStatus;
-    choice: keyof typeof choices | null;
+    choice: BeliefCheckAnswer | typeof CANT_TELL_OPTION | null;
     novel: boolean | null;
     confidenceBp: number | null;
     detail: string | null;
@@ -117,6 +116,7 @@ export async function runBeliefCheckShadow(
   deciderOf: (subject: BeliefCheckSubject) => ShadowDecider,
   record: (record: BeliefCheckShadowRecord) => Promise<void>,
 ): Promise<void> {
+  const options = { ...choices, [CANT_TELL_OPTION]: "The evidence is insufficient to judge." };
   for (const [index, subject] of subjects.entries()) {
     let outcome: ShadowModelOutcome | undefined;
     if (index < policy.maxCalls) {
@@ -125,7 +125,7 @@ export async function runBeliefCheckShadow(
           alias: policy.modelAlias,
           callId: subject.requestId,
           state: JSON.stringify(subject.features),
-          options: choices,
+          options,
           instructions:
             "Classify this direct experience against the actor's existing belief. Consider whether the holder still has the matching resource after the experience.",
           questions: {
@@ -138,8 +138,8 @@ export async function runBeliefCheckShadow(
       }
     }
     const label =
-      outcome?.status === "completed" && Object.hasOwn(choices, outcome.label)
-        ? (outcome.label as keyof typeof choices)
+      outcome?.status === "completed" && Object.hasOwn(options, outcome.label)
+        ? (outcome.label as keyof typeof options)
         : null;
     const novel = outcome?.status === "completed" ? (outcome.answers?.novel ?? null) : null;
     const confidenceBp =
