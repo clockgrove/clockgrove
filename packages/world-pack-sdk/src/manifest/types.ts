@@ -43,7 +43,7 @@ export const ACTOR_COMMAND_POLICY_TYPE = "clockgrove.actor-command-policy";
 export const PERCEPTION_POLICY_TYPE = "clockgrove.perception-policy";
 export const BELIEF_POLICY_TYPE = "clockgrove.belief-policy";
 export const RELATIONSHIP_POLICY_TYPE = "clockgrove.relationship-policy";
-export { CONSOLIDATION_POLICY_TYPE } from "@clockgrove/contracts";
+export { CONSOLIDATION_POLICY_TYPE, DISCLOSURE_POLICY_TYPE } from "@clockgrove/contracts";
 export const CAPABILITY_KINDS = [
   "inspect",
   "embodied-dialogue",

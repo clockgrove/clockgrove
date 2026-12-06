@@ -426,6 +426,12 @@
     "seconds": 0,
     "claim": "Projects the installed pack and its routes as facts"
   },
+  "test/memory-answers.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 11.4,
+    "claim": "A script answers from the addressed actor's own admitted memories, using the installed policy to withhold memories from the prompt and record their exclusions",
+    "reason": "A real-stack journey (native owner, PostgreSQL, Talk and inspector routes): runs after each merge to main."
+  },
   "test/mcp-actor.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 11,

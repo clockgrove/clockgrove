@@ -191,6 +191,7 @@ export const CONTEXT_EXCLUSION_RULES = [
   "document_archived",
   "token_budget",
   "retrieval_unavailable",
+  "disclosure_withheld",
 ] as const;
 export type ContextExclusionRule = (typeof CONTEXT_EXCLUSION_RULES)[number];
 
@@ -234,7 +235,7 @@ export interface ContextManifestEntry {
   readonly writeClass: WriteClass | null;
   readonly sessionId: string | null;
   readonly state: "active" | "archived";
-  /** `null` when withheld: another session's summary is recorded without its hash. */
+  /** Another session's summary is recorded without its hash. */
   readonly sourceHash: string | null;
   readonly tokens: number;
   readonly decision: "included" | "excluded";
@@ -245,6 +246,8 @@ export interface ContextManifestEntry {
   readonly promptOrder: number | null;
   /** Only on a retrieved `belief` or `episode`: absent on every other source, so they hash as before. */
   readonly rank?: ContextRankFeatures;
+  /** The first matching disclosure rule, only for a `disclosure_withheld` memory. */
+  readonly policyRule?: string;
 }
 
 export interface ContextManifest {

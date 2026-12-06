@@ -119,6 +119,18 @@ such as `resource.offer` or `resource.transfer`. The SDK cannot see payload sche
 any declared command. One needing free text, another number, no `quantity` or more fields is always
 refused by the world's validator. `boundary.exchange` needs five fields and is out of reach.
 
+## Memory disclosure policy
+
+A pack may declare one policy resource with type `clockgrove.disclosure-policy`, `schemaVersion: 1`
+and `actors`. Each entry names a declared `actorId` and an ordered `withhold` list. Each rule has
+an `id` and at least one selector. `kinds` selects `belief` or `episode`. `about` selects a
+declared object's ID. With both selectors present, a memory must match both. The first matching
+rule determines the exclusion. An empty list allows every memory already admitted by retrieval.
+
+The policy has at most 256 actor entries, 16 rules per actor and 16 object IDs per rule. Rule IDs
+are unique per actor and match `[a-z0-9][a-z0-9._-]{0,63}`. Actors and selector values cannot
+repeat. A malformed field or undeclared reference is refused at its field path.
+
 ## Behaviour policy
 
 A policy resource `{ type: "clockgrove.world-behavior-policy", policy }`. `policy` is a domain

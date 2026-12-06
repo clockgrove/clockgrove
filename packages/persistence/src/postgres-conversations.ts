@@ -44,9 +44,11 @@ import {
   type ConversationSession,
   type ConversationTranscript,
   type ConversationTurn,
+  DISCLOSURE_POLICY_TYPE,
   decodeConversationMessage,
   decodeConversationSession,
   decodeConversationTurn,
+  decodeDisclosurePolicy,
   decodeModerationShadowJudgement,
   decodeOpaqueId,
   type ObjectId,
@@ -1509,6 +1511,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
         count,
         this.historyWindow,
       );
+      const disclosure =
+        stored.row.voice_mode === "cognitive"
+          ? await this.disclosure(tenantId, request.scope.worldId, String(stored.row.actor_id))
+          : undefined;
       const inputs: ContextInputs = {
         sessionId: request.sessionId,
         inputMessageId: request.messageId,
@@ -1521,13 +1527,19 @@ export class PostgreSqlConversationStore implements ConversationStore {
           sequence: Number(row.sequence),
           role: row.role as "caretaker" | "actor",
         })),
+        ...(disclosure === undefined ? {} : { declaresDisclosure: true }),
       };
       const texts = await this.admittedTexts(tenantId, inputs, estimateTokens(text));
       // Only the memories that fit are read, after their metadata is decided (issue 486).
-      const retrieval = await this.documents.retrieve(tenantId, request.sessionId, text, (found) =>
-        memoryDecisions({ ...inputs, retrieved: found }, estimateTokens(text))
-          .filter(({ rule }) => rule === null)
-          .map(({ memory }) => memory),
+      const retrieval = await this.documents.retrieve(
+        tenantId,
+        request.sessionId,
+        text,
+        (found) =>
+          memoryDecisions({ ...inputs, retrieved: found }, estimateTokens(text))
+            .filter(({ rule }) => rule === null)
+            .map(({ memory }) => memory),
+        disclosure,
       );
       return retrieval === "unavailable"
         ? { inputs: { ...inputs, retrieved: retrieval }, messages, texts, memories: new Map() }
@@ -1543,6 +1555,22 @@ export class PostgreSqlConversationStore implements ConversationStore {
       (source) => this.source(participant, stored, messages, texts, source, async () => text),
       async (memory) => memoryText(memories, memory),
     );
+  }
+
+  /** The immutable declaration for this actor, under the turn participant's transaction. */
+  private async disclosure(tenantId: string, worldId: string, actorId: string) {
+    const found = await this.client.query(
+      `SELECT decoded.policy
+         FROM clockgrove_birth.pack_installations AS installation
+         JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
+         CROSS JOIN LATERAL (SELECT convert_from(resource.content, 'UTF8')::jsonb AS policy) AS decoded
+        WHERE installation.tenant_id = $1 AND installation.world_id = $2
+          AND resource.resource_kind = 'policies' AND decoded.policy ->> 'type' = $3`,
+      [tenantId, worldId, DISCLOSURE_POLICY_TYPE],
+    );
+    const row = found.rows[0] as Row | undefined;
+    if (row === undefined) return undefined;
+    return decodeDisclosurePolicy(row.policy).actors.find((actor) => actor.actorId === actorId);
   }
 
   /**
@@ -1564,7 +1592,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
       `${manifest.sessionId}:message:${manifest.inputMessageId}`,
     );
     const recorded = recordedInputs(manifest);
-    const cited = Array.isArray(recorded.retrieved) ? recorded.retrieved : [];
+    const cited = Array.isArray(recorded.retrieved)
+      ? recorded.retrieved.filter(({ withheldBy }) => withheldBy === undefined)
+      : [];
     const memories = await this.transaction(reader, () =>
       this.documents.memories(scope.tenantId, manifest.sessionId, cited),
     );
@@ -1665,13 +1695,17 @@ export class PostgreSqlConversationStore implements ConversationStore {
     // Decision (issue 17, owner's answer 1): a prompt that includes any actor document holds
     // private cognition, so it is stored as that class, never copied into a conversation artifact.
     // A retrieved belief or episode is the actor's private cognition too (issue 486).
-    const promptPrivacyClass = context.entries.some(
-      (entry) =>
-        (entry.source === "document" || entry.source === "belief" || entry.source === "episode") &&
-        entry.decision === "included",
-    )
-      ? "private_cognition"
-      : "conversation";
+    const promptPrivacyClass =
+      (context.withheld ?? 0) > 0 ||
+      context.entries.some(
+        (entry) =>
+          (entry.source === "document" ||
+            entry.source === "belief" ||
+            entry.source === "episode") &&
+          entry.decision === "included",
+      )
+        ? "private_cognition"
+        : "conversation";
     await this.put(
       participant,
       stored,

@@ -256,6 +256,15 @@ function addActorCommandPolicy(
   });
 }
 
+function addDisclosurePolicy(
+  { docs, manifest }: Context,
+  actors: Json[],
+  path = "policies/disclosure.json",
+): void {
+  docs[path] = { type: "clockgrove.disclosure-policy", schemaVersion: 1, actors };
+  manifest.policies.push({ id: `unit.disclosure${manifest.policies.length}`, version: 1, path });
+}
+
 function addBeliefPolicy({ docs, manifest }: Context, fields: Json, path = "policies/belief.json") {
   docs[path] = {
     type: "clockgrove.belief-policy",
@@ -507,6 +516,27 @@ const cases: Case[] = [
   ],
   [
     "INVALID_POLICY",
+    "manifest.policies[2].actors[0].withhold[0]",
+    (c) => addDisclosurePolicy(c, [{ actorId: "unit.actor", withhold: [{ id: "all" }] }]),
+  ],
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2].actors[0].withhold[0].about[0]",
+    (c) =>
+      addDisclosurePolicy(c, [
+        { actorId: "unit.actor", withhold: [{ id: "private", about: ["unit.absent"] }] },
+      ]),
+  ],
+  [
+    "DUPLICATE_POLICY",
+    "manifest.policies[3]",
+    (c) => {
+      addDisclosurePolicy(c, []);
+      addDisclosurePolicy(c, [], "policies/disclosure2.json");
+    },
+  ],
+  [
+    "INVALID_POLICY",
     "manifest.policies[2].optOutActors[0]",
     (c) => addBeliefPolicy(c, { optOutActors: ["unit.nobody"] }),
   ],
@@ -637,6 +667,17 @@ describe("world pack refusals", () => {
 
   it("accepts an actor command policy in a valid pack", async () => {
     await built((c) => addActorCommandPolicy(c, {}));
+  });
+
+  it("accepts a declared actor's memory disclosure policy", async () => {
+    await built((c) =>
+      addDisclosurePolicy(c, [
+        {
+          actorId: "unit.actor",
+          withhold: [{ id: "private", kinds: ["belief"], about: ["unit.actor"] }],
+        },
+      ]),
+    );
   });
 
   it("accepts a belief policy that opts out a declared actor", async () => {

@@ -35,7 +35,7 @@ const IDENTITY = "# Keeper\n".padEnd(3_940, "A careful resident. ");
 it.skipIf(isNativeWorldOwnerChild())(
   "owns provider, PostgreSQL and workerd",
   async () => {
-    await runNativeWorldOwnerProcess(FILE, "fixture/reference", {
+    await runNativeWorldOwnerProcess(FILE, "fixture/reference+disclose-all", {
       timeoutMs: 480_000,
       // The member advances the world, talks and inspects; the operator writes Keeper's documents.
       prepare: async (fixture) => {
