@@ -79,7 +79,9 @@ reason `depth`. In the fixture pack, `beacon.rain-rise` and `beacon.rain-fall` t
 four commands commit at depths 1 to 4, and both rules are suppressed at depth 5.
 
 The runtime binding `RULE_EXECUTION` (`on` or `off`, unset `on`) turns the pass on or off on the host.
-With `off` no pass runs.
+With `off` no pass runs. Any other value
+fails each commit's pass scheduling. The native test harness sets it `off` unless a test sets
+`NATIVE_RULE_EXECUTION=on`.
 
 ## Not yet
 

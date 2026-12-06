@@ -13,7 +13,7 @@ import {
 // (4000 sets 3000) trigger each other; at maxDepth 4 both are traced depth-exceeded, before their
 // conditions, so the last transition records two suppressed firings.
 process.env.NATIVE_RULE_EXECUTION = "on";
-const FILE = "apps/runtime/test/rule-firings.journey.postgres.test.ts";
+const FILE = "apps/runtime/test/rule-firings.postgres.test.ts";
 const parent = !isNativeWorldOwnerChild();
 
 const query = (owner: NativeWorldOwner) => new URLSearchParams(owner.scope).toString();

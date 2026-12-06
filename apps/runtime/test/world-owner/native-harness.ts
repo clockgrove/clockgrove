@@ -88,7 +88,7 @@ const OWN_RUNTIME: Readonly<Record<string, string>> = {
   "apps/runtime/test/queue-lifecycle.postgres.test.ts": BOTH,
   "apps/runtime/test/reply-governance.journey.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/research.journey.postgres.test.ts": LOSES_STORAGE,
-  "apps/runtime/test/rule-firings.journey.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/rule-firings.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/scene-delivery.postgres.test.ts": RESTARTS,
   "apps/runtime/test/timeline-clock.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/turn-fibers.journey.postgres.test.ts": BOTH,
