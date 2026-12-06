@@ -19,6 +19,11 @@
     "seconds": 0.1,
     "claim": "Folding events revises the keeper's belief in the dish from its meals, once"
   },
+  "test/compiled-policy.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Compiles a governed skill to a pinned artifact, refuses unsafe tables, and evaluates a frozen situation without ports"
+  },
   "test/consolidation.test.ts": {
     "tier": 0,
     "seconds": 0,

@@ -123,6 +123,9 @@ Size and version limits apply first and last. A refusal writes nothing and fails
 step; the turn completes. Only an operator archives a skill (`archive`, `runtime:actor-govern`);
 assembly then excludes it `document_archived`.
 
+An adopted skill can include a bounded [compiled policy](learning.md) that reads recorded inputs and
+returns a typed action proposal or sends the situation back to cognition.
+
 The actor's next prompt also carries, outside the manifest:
 
 - `UNTRUSTED SELF CAPABILITY RESULTS`: its newest recorded self capability results;
