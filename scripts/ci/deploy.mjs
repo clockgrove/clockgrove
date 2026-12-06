@@ -512,11 +512,13 @@ async function runDeployment() {
     "qualified artifact tree mismatch",
   );
   assert.equal(manifest.execution.runId, required("QUALITY_RUN_ID"), "qualified CI run mismatch");
+  // test:runtime runs only in Qualification (quality.yml's cut-candidate gate allows the same).
+  const missing = manifest.extensions.missingCommands.filter((name) => name !== "test:runtime");
   assert(
     manifest.commands.length > 0 &&
       manifest.commands.every((command) => command.status === "passed") &&
-      manifest.extensions.missingCommands.length === 0,
-    "required actual CI outcomes missing or failed",
+      missing.length === 0,
+    `required actual CI outcomes missing or failed${missing.length ? `: ${missing.join(", ")} missing` : ""}`,
   );
   assert.equal(
     manifest.execution.provider,
