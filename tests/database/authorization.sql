@@ -5051,6 +5051,31 @@ END;
 $$;
 ROLLBACK;
 
+-- The event table's own CHECKs, apart from its writer policy: a `rejected` event needs a typed
+-- reason, and a reason other than `coverage` belongs to no other state.
+BEGIN;
+CREATE TEMP TABLE ingestion_event_checks (LIKE clockgrove.ingestion_events INCLUDING DEFAULTS INCLUDING CONSTRAINTS)
+  ON COMMIT DROP;
+DO $$
+DECLARE
+  event_sql text := $q$INSERT INTO pg_temp.ingestion_event_checks (tenant_id, world_id, timeline_id,
+      request_id, event_id, sequence, from_state, to_state, principal_id, command_id,
+      authority_decision_id, step, reason, privacy_class)
+    VALUES ('tenant-a', 'world-a', 'timeline-a', 'r', 'r:%s', 2, 'requested', %L, 'p', 'c', 'a', %L, %L,
+      'conversation')$q$;
+BEGIN
+  PERFORM pg_temp.ingestion_refused('a rejected event without a reason',
+    format(event_sql, 'rejected', 'rejected', NULL, NULL), '23514');
+  PERFORM pg_temp.ingestion_refused('a rejected event with an untyped reason',
+    format(event_sql, 'rejected', 'rejected', NULL, 'other'), '23514');
+  PERFORM pg_temp.ingestion_refused('a failed event with a reason other than coverage',
+    format(event_sql, 'failed', 'failed', 'store', 'ingest_grant_not_held'), '23514');
+  EXECUTE format(event_sql, 'rejected', 'rejected', NULL, 'ingest_grant_not_held');
+  EXECUTE format(event_sql, 'failed', 'failed', 'coverage', 'coverage');
+END;
+$$;
+ROLLBACK;
+
 -- The cap of 1,000 sources per world (issue decision), counted from each request's insert: with
 -- 1,000 requests of world-a open or live, the 1,001st insert is refused `CG030`, so requests waiting
 -- for their Workflow (each staging its bytes) cannot pile up past the limit. Only open and live

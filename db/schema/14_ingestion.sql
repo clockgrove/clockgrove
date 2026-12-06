@@ -452,7 +452,7 @@ CREATE TABLE clockgrove.ingestion_events (
     CONSTRAINT ingestion_events_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
     CONSTRAINT ingestion_events_reason CHECK (
 CASE to_state
-    WHEN 'rejected'::text THEN (reason = ANY (ARRAY['ingest_grant_not_held'::text, 'privacy_class_not_granted'::text, 'authority_mode_not_granted'::text, 'target_scope_not_readable'::text, 'world_source_limit_reached'::text]))
+    WHEN 'rejected'::text THEN ((reason IS NOT NULL) AND (reason = ANY (ARRAY['ingest_grant_not_held'::text, 'privacy_class_not_granted'::text, 'authority_mode_not_granted'::text, 'target_scope_not_readable'::text, 'world_source_limit_reached'::text])))
     WHEN 'failed'::text THEN ((reason IS NULL) OR ((reason = 'coverage'::text) AND (step = 'coverage'::text)))
     ELSE (reason IS NULL)
 END),

@@ -163,7 +163,8 @@ function pieces(text: string, paragraph: Paragraph, limit: number): Paragraph[] 
 
 /** Non-whitespace code points of every extracted text: the coverage denominator. */
 export function ingestionExtractableCharacters(extraction: IngestionExtraction): number {
-  const decoder = new TextDecoder("utf-8", { fatal: true });
+  // A leading byte order mark stays in the text (as whitespace), so offsets count its bytes.
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   let count = 0;
   for (const page of extraction.pages) count += nonWhitespace(decoder.decode(page.bytes));
   return count;
@@ -176,7 +177,8 @@ export function ingestionExtractableCharacters(extraction: IngestionExtraction):
  * holding U+0000, which PostgreSQL text cannot store, is left out and stays uncovered.
  */
 export function chunkIngestionExtraction(extraction: IngestionExtraction): IngestionChunking {
-  const decoder = new TextDecoder("utf-8", { fatal: true });
+  // A leading byte order mark stays in the text (as whitespace), so byte offsets count its bytes.
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const limit = INGESTION_CHUNK_MAX_CHARACTERS;
   const chunks: IngestionChunkSpan[] = [];
   for (const page of extraction.pages) {

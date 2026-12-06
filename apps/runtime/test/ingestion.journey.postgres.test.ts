@@ -336,6 +336,26 @@ it("chunks a Markdown source on paragraph boundaries: each chunk re-reads from t
     expect(sha(range)).toBe(chunk.sha256);
     expect(range.toString("utf8")).toBe(chunk.content);
   }
+  // A leading UTF-8 byte order mark is source bytes too: ranges count it, and it is not chunked.
+  const bom = Buffer.concat([
+    Buffer.from([0xef, 0xbb, 0xbf]),
+    Buffer.from("hello world\n\nsecond para\n"),
+  ]);
+  const bomId = requestIdOf(bom, "bom-md");
+  expect(
+    await post(
+      body(bom, "bom-md", {
+        source: { mediaType: "text/markdown", contentBase64: bom.toString("base64") },
+      }),
+    ),
+  ).toEqual({ status: 202, body: { requestId: bomId, state: "requested" } });
+  expect(await row(bomId)).toBe(`available - - ${artifactIdOf(bom)}`);
+  const bomChunks = await chunkRows(bomId);
+  expect(bomChunks.map((chunk) => [chunk.start, chunk.end, chunk.content])).toEqual([
+    [3, 27, "hello world\n\nsecond para"],
+  ]);
+  const bomRange = bom.subarray(3, 27);
+  expect(sha(bomRange)).toBe(bomChunks[0]?.sha256);
 }, 60_000);
 
 it("chunks a PDF source by page through the pinned extractor: each chunk re-reads from that page's text at its byte range to its hash", async () => {
