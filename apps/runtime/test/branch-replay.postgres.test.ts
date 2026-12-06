@@ -7,8 +7,10 @@ import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted"
 import {
   PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
+  PostgreSqlSnapshotStore,
   PostgreSqlTimelineForks,
   PostgreSqlWorldCommandJournal,
+  PostgreSqlWorldOwnerReader,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
@@ -28,7 +30,7 @@ import {
   withClient,
 } from "./world-fixture.js";
 
-it("replays an untouched branch at its pinned fork cut after live advances", async () => {
+it("replays an untouched branch and copies its pinned state and schedule origins once", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
     const world = await testWorld("fixture/reference");
@@ -55,34 +57,60 @@ it("replays an untouched branch at its pinned fork cut after live advances", asy
         `SELECT state_hash FROM clockgrove.partition_states
           WHERE timeline_id = '${target.timelineId}' AND partition_id = '${route.partitionId}'`,
       );
+    const physicalRows = (timelineId: string) =>
+      truth(
+        `SELECT jsonb_build_object(
+            'state', jsonb_build_object('revision', state.revision, 'head', state.covered_head_sequence,
+                'time', state.simulation_time, 'document', state.document,
+                'documentHash', state.document_hash, 'stateHash', state.state_hash),
+            'headSequence', head.head_sequence,
+            'routingEpoch', head.routing_epoch,
+            'streamId', stream.stream_id,
+            'streamSequence', stream.current_sequence,
+            'pending', (SELECT jsonb_agg(
+                 to_jsonb(s) - '{tenant_id,world_id,timeline_id,created_at,updated_at}'::text[]
+                   ORDER BY s.schedule_id, s.idempotency_key)
+               FROM clockgrove.partition_schedules AS s
+              WHERE s.timeline_id = state.timeline_id AND s.partition_id = state.partition_id
+                AND s.status = 'pending'))
+           FROM clockgrove.partition_states AS state
+           JOIN clockgrove.timeline_partitions AS head USING (tenant_id, world_id, timeline_id, partition_id, space_id)
+           JOIN clockgrove.streams AS stream USING (tenant_id, world_id, timeline_id, partition_id, space_id)
+          WHERE state.timeline_id = '${timelineId}' AND state.partition_id = '${route.partitionId}'`,
+      );
     await withClient(fixture.environment, async (client) => {
       const journal = new PostgreSqlWorldCommandJournal(client);
-      const advance = async (key: string, time: bigint) =>
-        expect(
-          (
-            await executeWorldCommand(
-              commandRequest(provisioned, advanceCommand(world, key, time, null)),
-              { journal, behavior: provisioned.behavior },
-            )
-          ).outcome,
-        ).toBe("committed");
+      const advance = (
+        key: string,
+        time: bigint,
+        budget?: { maxInputs: number; maxEvents: number },
+      ) =>
+        executeWorldCommand(
+          commandRequest(provisioned, advanceCommand(world, key, time, null, budget)),
+          { journal, behavior: provisioned.behavior },
+        );
       const start = world.birth.state.simulationTime;
       const interval = world.behavior.policy.decisionIntervalMs;
-      await advance("branch-before-fork", start + interval);
+      expect((await advance("branch-before-fork", start + interval)).outcome).toBe("committed");
       const cutHash = await liveHash();
+      const cutRows = await physicalRows(target.timelineId);
       const artifacts = new PostgreSqlArtifactStore(client);
-      const forked = await new PostgreSqlTimelineForks(client, { artifacts }).fork(
-        context,
-        decodeForkRequest({
-          version: 1,
-          forkRequestId: "branch-replay-fork",
-          tenantId: target.tenantId,
-          worldId: target.worldId,
-          parentTimelineId: target.timelineId,
-        }),
-      );
-      await advance("branch-after-fork", start + 2n * interval);
+      const forks = new PostgreSqlTimelineForks(client, { artifacts });
+      const fork = (forkRequestId: string) =>
+        forks.fork(
+          context,
+          decodeForkRequest({
+            version: 1,
+            forkRequestId,
+            tenantId: target.tenantId,
+            worldId: target.worldId,
+            parentTimelineId: target.timelineId,
+          }),
+        );
+      const forked = await fork("branch-replay-fork");
+      expect((await advance("branch-after-fork", start + 2n * interval)).outcome).toBe("committed");
       const currentHash = await liveHash();
+      const currentRows = await physicalRows(target.timelineId);
       expect(currentHash).not.toBe(cutHash);
 
       const scope = {
@@ -128,12 +156,88 @@ it("replays an untouched branch at its pinned fork cut after live advances", asy
           "exact",
         ),
       ).rejects.toMatchObject({ name: "AuthorizationRefusedError" });
+      await expect(timelines.materialize(context, scope)).rejects.toMatchObject({
+        name: "AuthorizationRefusedError",
+      });
+      const partitions = () =>
+        truth(
+          `SELECT count(*) FROM clockgrove.timeline_partitions WHERE timeline_id = '${scope.timelineId}'`,
+        );
+      expect(await partitions()).toBe("0");
+      expect(await physicalRows(target.timelineId)).toBe(currentRows);
+
+      const writer = constructTrustedExecutionContext({
+        ...context,
+        grants: ["runtime:world-command"],
+        privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+      });
+      const origins = forked.manifest.scheduleHashes.find(
+        (entry) => entry.partitionId === scope.partitionId,
+      )?.origins;
+      expect(origins?.length).toBeGreaterThan(0);
+
+      const [first, second] = await Promise.all([
+        timelines.materialize(writer, scope),
+        withClient(fixture.environment, (other) =>
+          new PostgreSqlBranchTimelines(other, {
+            artifacts: new PostgreSqlArtifactStore(other),
+            decodeResource,
+          }).materialize(writer, scope),
+        ),
+      ]);
+      expect(first).toEqual({ ...route, routingEpoch: 0n });
+      expect(second).toEqual(first);
+      expect(await partitions()).toBe("1");
+      expect(await physicalRows(scope.timelineId)).toBe(cutRows);
+      expect(await physicalRows(target.timelineId)).toBe(currentRows);
       expect(
         await truth(
-          `SELECT count(*) FROM clockgrove.timeline_partitions WHERE timeline_id = '${scope.timelineId}'`,
+          `SELECT (SELECT count(*) FROM clockgrove.events WHERE timeline_id = '${scope.timelineId}') ||
+                  '/' || (SELECT count(*) FROM clockgrove.partition_cognition WHERE timeline_id = '${scope.timelineId}')`,
+        ),
+      ).toBe("0/0");
+      expect(
+        await new PostgreSqlWorldOwnerReader(client).autonomousAuthorization({
+          ...scope,
+          spaceId: route.spaceId,
+        }),
+      ).toBeUndefined();
+      const due = await new PostgreSqlSnapshotStore(client).duePartitions(
+        1n,
+        2 * forked.manifest.partitionHeads.length,
+      );
+      expect(due.some((entry) => entry.scope.timelineId === scope.timelineId)).toBe(false);
+
+      await truth(
+        `UPDATE clockgrove.timelines SET state = 'archived' WHERE timeline_id = '${scope.timelineId}'`,
+      );
+      await expect(timelines.materialize(writer, scope)).rejects.toMatchObject({
+        code: "branch_archived",
+      });
+      expect((await timelines.verifyReplay(context, scope, "exact")).verified).toBe(true);
+
+      // The open continuation cannot be snapshotted. Its fork still reads from the earlier
+      // snapshot plus live events, but has no resumable queue to install for a first write.
+      expect(
+        await advance("branch-open-continuation", start + 10n * interval, {
+          maxInputs: 1,
+          maxEvents: 256,
+        }),
+      ).toMatchObject({ outcome: "committed", value: { complete: false } });
+      const incomplete = await fork("branch-incomplete-fork");
+      const incompleteScope = { ...scope, timelineId: incomplete.branchTimelineId };
+      expect(await timelines.verifyReplay(context, incompleteScope, "exact")).toMatchObject({
+        verified: true,
+        expectedHeadHash: await liveHash(),
+      });
+      await expect(timelines.materialize(writer, incompleteScope)).rejects.toMatchObject({
+        code: "branch_base_incomplete",
+      });
+      expect(
+        await truth(
+          `SELECT count(*) FROM clockgrove.timeline_partitions WHERE timeline_id = '${incompleteScope.timelineId}'`,
         ),
       ).toBe("0");
-      expect(await liveHash()).toBe(currentHash);
     });
   });
 });
