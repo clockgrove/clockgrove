@@ -12,7 +12,7 @@ on:
         required: true
         type: string
       quality_run_id:
-        description: Successful main Quality run bound to that candidate
+        description: Successful dispatched main Quality run (a cut release candidate) bound to that candidate
         required: true
         type: string
 
@@ -22,9 +22,11 @@ permissions:
 
 jobs:
   select:
-    # While deployment admission is held, a main push's run is skipped rather than failing in
-    # select-candidate.mjs; a manual dispatch still runs and reports the hold.
-    if: ${{ github.event_name == 'workflow_dispatch' || (vars.REPOSITORY_DEPLOYMENT_ENABLED == 'true' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository) }}
+    # Only a cut release candidate (a dispatched Quality run on main) carries release evidence
+    # (issue 725); push and pull-request runs are skipped. While deployment admission is held, a cut
+    # candidate's run is skipped too rather than failing in select-candidate.mjs; a manual dispatch
+    # of this workflow still runs and reports the hold.
+    if: ${{ github.event_name == 'workflow_dispatch' || (vars.REPOSITORY_DEPLOYMENT_ENABLED == 'true' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_repository.full_name == github.repository) }}
     runs-on: ubuntu-26.04
     outputs:
       candidate: ${{ steps.select.outputs.candidate }}
@@ -47,7 +49,7 @@ jobs:
         run: node scripts/ci/select-candidate.mjs
 
   # Skipped until infra/environments/development.json carries development's own routing metadata:
-  # select-candidate.mjs names no environment for a main push before then.
+  # select-candidate.mjs names no environment for a cut candidate before then.
   development:
     needs: select
     if: ${{ needs.select.outputs.environment == 'development' }}
