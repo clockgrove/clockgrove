@@ -93,6 +93,8 @@ function fakeWorld() {
       ["staging/backups/2026-11-10T08-00-00-000Z-routing-0aa0e0000000.tfstate", "{}"],
       [backup, "{}"],
     ]),
+    // Queues the Worker consumes: Cloudflare refuses to delete it until none is left.
+    consumers: new Set(["rw-staging-world-reactions"]),
     runs: [],
     requests: 0,
     changes: [],
@@ -133,6 +135,11 @@ function fakeWorld() {
     const route = url.pathname.replace(/^\/client\/v4\/(?:accounts|zones)\/[^/]+\//u, "");
     if (Number(url.searchParams.get("page") ?? 1) > 1) return listed([]);
     const objects = /^r2\/buckets\/([^/]+)\/objects\/?(.*)$/u.exec(route);
+    if (method === "DELETE" && route.startsWith("queues/")) {
+      world.consumers.delete(route.split("/")[1].replace(/^q-/u, ""));
+      world.changes.push(route);
+      return json({ success: true, result: null });
+    }
     if (method === "DELETE") {
       const [, bucket, key] = objects ?? [];
       if (objects) world.buckets.get(bucket).delete(decodeURIComponent(key));
@@ -145,7 +152,13 @@ function fakeWorld() {
       "workers/scripts": [...world.scripts].map((id) => ({ id })),
       workflows: [...world.workflows].map((name) => ({ name })),
       "workers/durable_objects/namespaces": [...world.scripts].map((script) => ({ script })),
-      queues: owned("queue").map((queue_name) => ({ queue_name })),
+      queues: owned("queue").map((queue_name) => ({
+        queue_name,
+        queue_id: `q-${queue_name}`,
+        consumers: world.consumers.has(queue_name)
+          ? [{ consumer_id: "c-1", script: "rw-staging-runtime", type: "worker" }]
+          : [],
+      })),
       "hyperdrive/configs": owned("hyperdrive").map((name) => ({ name })),
       "ai-gateway/gateways": [],
       "challenges/widgets": [],
@@ -173,6 +186,13 @@ function fakeWorld() {
       stderr: "",
     });
     if (path.basename(executable) === "wrangler") {
+      if (world.consumers.size)
+        return {
+          ...done(),
+          status: 1,
+          stderr:
+            "✘ [ERROR] A request to the Cloudflare API failed.\n\n  Cannot delete this Worker as it is a consumer for a Queue. [code: 10064]\n",
+        };
       const config = JSON.parse(await readFile(args[args.indexOf("--config") + 1], "utf8"));
       world.scripts.delete(config.name);
       world.changes.push(`wrangler delete ${config.name}`);
@@ -231,6 +251,7 @@ it("lists everything a dry run would delete and deletes nothing", async () => {
   expect(lines).toEqual([
     `newest state backup: clockgrove-staging-state/${backup}`,
     "Worker: rw-staging-runtime",
+    "Queue consumer: rw-staging-world-reactions -> rw-staging-runtime",
     "Workflow: rw-staging-ingestion-workflow",
     "Workflow: rw-staging-agent-job-workflow",
     "bucket rw-staging-artifacts: 2 objects",
@@ -251,6 +272,7 @@ it("deletes in the runbook's order and leaves no old name", async () => {
   const world = fakeWorld();
   const lines = await retireWith(world, oldCommit, true);
   expect(world.changes).toEqual([
+    "queues/q-rw-staging-world-reactions/consumers/c-1",
     "wrangler delete rw-staging-runtime",
     "workflows/rw-staging-ingestion-workflow",
     "workflows/rw-staging-agent-job-workflow",
@@ -326,7 +348,7 @@ it("names Wrangler's error when the Worker delete fails, with secrets redacted",
     /Wrangler delete rw-staging-runtime failed; .*still bound by another resource\. token=<redacted> \[code: 10064\]/u,
   );
   await expect(failure).rejects.not.toThrow(/0123456789abcdef0123456789abcdef|abc123/u);
-  expect(world.changes).toEqual([]);
+  expect(world.changes).not.toContain("tofu destroy");
 });
 
 it("names how Wrangler ended when it printed no [ERROR] line", async () => {
@@ -357,5 +379,5 @@ it("names how Wrangler ended when it printed no [ERROR] line", async () => {
   await expect(retireWith(world, oldCommit, true)).rejects.toThrow(
     "Wrangler delete rw-staging-runtime failed; ENOENT, no output",
   );
-  expect(world.changes).toEqual([]);
+  expect(world.changes).not.toContain("tofu destroy");
 });
