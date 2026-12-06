@@ -23,7 +23,7 @@ import {
 const KEEPER = "keeper";
 const SCOPE = { worldId: "world-a", timelineId: "timeline-main" };
 const SALIENCE = {
-  policyVersion: "clockgrove-salience@1",
+  policyVersion: "clockgrove-salience@2",
   score: 5,
   threshold: 4,
   reason: "x",
@@ -38,7 +38,7 @@ const episode = (id: string, time: number): EpisodeRecordedPayload => ({
     ],
     acquisition: "direct-perception",
     epistemic: "direct",
-    policyVersion: "clockgrove-salience@1",
+    policyVersion: "clockgrove-salience@2",
     modelVersion: "none",
   },
   label: "direct",

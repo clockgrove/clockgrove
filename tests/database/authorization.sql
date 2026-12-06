@@ -114,6 +114,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'ingestion_events', 'journal_append'),
   ('clockgrove', 'ingestion_reconcile_picks', 'none'),
   ('clockgrove', 'ingestion_deletions', 'journal_append'),
+  ('clockgrove', 'ingestion_chunks', 'insert_delete'),
   ('clockgrove', 'artifact_tombstones', 'tombstone'),
   ('clockgrove', 'partition_cognition', 'journal_append'),
   ('clockgrove', 'snapshot_cognition', 'journal_append'),
@@ -342,7 +343,8 @@ BEGIN
         'clockgrove.usage_reservations', 'clockgrove.usage_admission_hooks', 'clockgrove.world_modes',
         'clockgrove.world_offers', 'clockgrove.offer_presentations', 'clockgrove.actor_reply_shadow',
         'clockgrove.ingestion_requests', 'clockgrove.ingestion_events',
-        'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones', 'clockgrove.rule_firings'
+        'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones',
+        'clockgrove.ingestion_chunks', 'clockgrove.rule_firings'
       ) THEN 0 ELSE 1 END;
       IF own_rows <> expected_rows THEN
         RAISE EXCEPTION 'hostile tenant context saw % rows in %', own_rows, table_name;
@@ -2148,6 +2150,24 @@ INSERT INTO clockgrove.context_manifests (
   input_revision, token_budget, tokens_used, manifest_hash, entries
 ) VALUES ('tenant-a', 'run-d', 'session-d1', 'world-a', 'timeline-a', 'space-a', 'keeper',
           'message-d', 0, 1000, 10, repeat('a', 64), '[{"source":"input"}]');
+-- Issue 500: a running run with no context manifest, and its model change set.
+INSERT INTO clockgrove.agent_runs (
+  tenant_id, run_id, world_id, timeline_id, partition_id, space_id, session_id, actor_id,
+  principal_id, persona_id, activation, input_message_id, root_run_id, model, prompt_version,
+  input_revision, status, summary
+) VALUES ('tenant-a', 'run-dn', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'session-d1',
+          'keeper', 'principal-a', 'persona-a', 'conversation_message', 'message-dn', 'run-dn',
+          'scripted-fixture-v1', 'v1', 0, 'running', 'attempt');
+INSERT INTO clockgrove.document_change_sets (
+  tenant_id, change_set_id, world_id, timeline_id, actor_id, proposer, principal_id, run_id,
+  session_id, status, operation_count
+) VALUES ('tenant-a', 'cs-model-nm', 'world-a', 'timeline-a', 'keeper', 'model', 'principal-a',
+          'run-dn', 'session-d1', 'committed', 1);
+INSERT INTO clockgrove.actor_documents (
+  tenant_id, document_id, world_id, timeline_id, actor_id, path, kind, write_class, session_id
+) VALUES
+  ('tenant-a', 'doc-goals', 'world-a', 'timeline-a', 'keeper', 'goals.md', 'goals', 'governed', NULL),
+  ('tenant-a', 'doc-skill', 'world-a', 'timeline-a', 'keeper', 'skills/snack-dish/SKILL.md', 'skill', 'governed', NULL);
 -- Issue 486: a manifest citing a retrieved belief.
 INSERT INTO clockgrove.agent_runs (
   tenant_id, run_id, world_id, timeline_id, partition_id, space_id, session_id, actor_id,
@@ -2169,6 +2189,37 @@ BEGIN
     RAISE EXCEPTION 'model rewrote a protected document' USING ERRCODE = 'XX999';
   EXCEPTION WHEN SQLSTATE 'CG023' THEN NULL;
   END;
+  -- Issue 500: a skill path is closed, nothing normalised; a model writes an active version of a
+  -- skill only from its running run whose context manifest is recorded, and never another governed
+  -- document.
+  BEGIN
+    INSERT INTO clockgrove.actor_documents (
+      tenant_id, document_id, world_id, timeline_id, actor_id, path, kind, write_class
+    ) VALUES ('tenant-a', 'doc-skill-x', 'world-a', 'timeline-a', 'keeper', 'skills/Snack/SKILL.md',
+              'skill', 'governed');
+    RAISE EXCEPTION 'skill path outside the grammar' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    PERFORM pg_temp.new_version('doc-skill', 1, 'cs-model-nm', 'Unvalidated.', NULL);
+    RAISE EXCEPTION 'model wrote a skill without its turn''s manifest' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN SQLSTATE 'CG023' THEN NULL;
+  END;
+  BEGIN
+    PERFORM pg_temp.new_version('doc-goals', 1, 'cs-model', 'Mine now.', NULL);
+    RAISE EXCEPTION 'model wrote governed goals' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN SQLSTATE 'CG023' THEN NULL;
+  END;
+  PERFORM pg_temp.new_version('doc-skill', 1, 'cs-model', '## Trigger', NULL);
+  BEGIN
+    INSERT INTO clockgrove.actor_document_versions (
+      tenant_id, document_id, version, world_id, timeline_id, actor_id, state, content, byte_length,
+      source_hash, change_set_id
+    ) VALUES ('tenant-a', 'doc-skill', 2, 'world-a', 'timeline-a', 'keeper', 'archived', 'x', 1,
+              encode(sha256(convert_to('x', 'UTF8')), 'hex'), 'cs-model');
+    RAISE EXCEPTION 'model archived a skill' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN SQLSTATE 'CG023' THEN NULL;
+  END;
   PERFORM pg_temp.act_as('tenant-a', 'principal-a',
     '{"version":1,"allowedCategories":["public_scene","conversation"]}');
   BEGIN
@@ -2184,7 +2235,7 @@ BEGIN
   IF (SELECT count(*) FROM clockgrove.actor_documents WHERE kind IN ('identity', 'policy')) <> 2
      OR (SELECT count(*) FROM clockgrove.actor_documents WHERE document_id = 'doc-sum-1') <> 1
      OR (SELECT count(*) FROM clockgrove.actor_documents WHERE document_id = 'doc-sum-2') <> 0
-     OR (SELECT count(*) FROM clockgrove.actor_context_candidates('tenant-a', 'session-d1')) <> 4
+     OR (SELECT count(*) FROM clockgrove.actor_context_candidates('tenant-a', 'session-d1')) <> 5
      OR (SELECT count(*) FROM clockgrove.actor_context_candidates('tenant-a', 'session-d2')) <> 0 THEN
     RAISE EXCEPTION 'participant reads wrong documents';
   END IF;
@@ -3786,7 +3837,8 @@ BEGIN
   -- Another principal moves no job.
   PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
   UPDATE clockgrove.consolidation_jobs
-     SET state = 'manifested', manifest = frozen, manifest_hash = 'sha256:' || repeat('0', 64)
+     SET state = 'manifested', manifest = frozen, manifest_hash = 'sha256:' || repeat('0', 64),
+         decisions = '[]'
    WHERE actor_id = 'actor-c';
   GET DIAGNOSTICS affected = ROW_COUNT;
   IF affected <> 0 THEN
@@ -3796,16 +3848,20 @@ BEGIN
   -- The world's system principal moves it forward, never back, past a step or off its frozen inputs.
   PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', full_ceiling);
   UPDATE clockgrove.consolidation_jobs
-     SET state = 'manifested', manifest = frozen, manifest_hash = 'sha256:' || repeat('0', 64)
+     SET state = 'manifested', manifest = frozen, manifest_hash = 'sha256:' || repeat('0', 64),
+         decisions = '[]'
    WHERE actor_id = 'actor-c';
   GET DIAGNOSTICS affected = ROW_COUNT;
   IF affected <> 1 THEN
     RAISE EXCEPTION 'the world''s system principal did not move its consolidation job';
   END IF;
+  UPDATE clockgrove.consolidation_jobs SET decisions = '[{"callId":"first"}]'
+    WHERE actor_id = 'actor-c';
   FOR attempt IN SELECT * FROM (VALUES
     ('moved back', $q$UPDATE clockgrove.consolidation_jobs SET state = 'requested', manifest = NULL, manifest_hash = NULL WHERE actor_id = 'actor-c'$q$),
     ('manifest changed', $q$UPDATE clockgrove.consolidation_jobs SET manifest = '{"schemaVersion":1,"items":[1]}' WHERE actor_id = 'actor-c'$q$),
     ('key changed', $q$UPDATE clockgrove.consolidation_jobs SET actor_id = 'actor-moved' WHERE actor_id = 'actor-c'$q$),
+    ('checkpoint rewritten', $q$UPDATE clockgrove.consolidation_jobs SET decisions = '[{"callId":"changed"},{"callId":"second"}]' WHERE actor_id = 'actor-c'$q$),
     ('step skipped', $q$UPDATE clockgrove.consolidation_jobs SET state = 'committed', committed_event_ids = '[]', command_id = 'command-a', authority_decision_id = 'authority:command-a' WHERE actor_id = 'actor-a'$q$)
   ) AS t (label, statement) LOOP
     BEGIN
@@ -5189,6 +5245,9 @@ BEGIN
     PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || attempt.request || ':policy_validated');
   END LOOP;
   PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || r_ok || ':artifact_stored');
+  PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || r_ok || ':extracted');
+  PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || r_ok || ':chunked');
+  PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || r_ok || ':coverage_verified');
   PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || r_ok || ':available');
   PERFORM pg_temp.ingestion_decide('trusted:ingestion:' || r_class || ':rejected');
 
@@ -5256,12 +5315,16 @@ BEGIN
     'trusted:ingestion:' || r_class || ':rejected', system_a, 'operator_evidence', NULL,
     'privacy_class_not_granted');
 
-  -- The forward path: requested -> policy_validated -> artifact_stored -> available, each move with
-  -- its event. The conversation artifact recorded above stands for the stored source.
+  -- The forward path: requested -> policy_validated -> artifact_stored -> extracted -> chunked ->
+  -- coverage_verified -> available, each move with its event. The conversation artifact recorded above
+  -- stands for the stored source; it has no extractable text, so no chunk is needed to cover it.
   FOR attempt IN SELECT * FROM (VALUES
     (2, 'requested', 'policy_validated', ''),
     (3, 'policy_validated', 'artifact_stored', ', staged_source = NULL, artifact_id = ''artifact-a-conversation'''),
-    (4, 'artifact_stored', 'available', '')
+    (4, 'artifact_stored', 'extracted', ', extractor = ''clockgrove-utf8'', extractor_version = ''1'', extractable_characters = 0'),
+    (5, 'extracted', 'chunked', ''),
+    (6, 'chunked', 'coverage_verified', ''),
+    (7, 'coverage_verified', 'available', '')
   ) AS t (seq, from_state, to_state, extra) LOOP
     EXECUTE pg_temp.ingestion_move_sql(r_ok, attempt.to_state,
       'trusted:ingestion:' || r_ok || ':' || attempt.to_state, attempt.extra);
@@ -5281,7 +5344,8 @@ BEGIN
     pg_temp.ingestion_move_sql(r_ok, 'requested', 'trusted:ingestion:' || r_ok || ':available'), 'CG006');
   SELECT array_agg(to_state ORDER BY sequence) INTO states FROM clockgrove.ingestion_events
    WHERE request_id = r_ok;
-  IF states IS DISTINCT FROM ARRAY['requested', 'policy_validated', 'artifact_stored', 'available']
+  IF states IS DISTINCT FROM ARRAY['requested', 'policy_validated', 'artifact_stored', 'extracted',
+                                   'chunked', 'coverage_verified', 'available']
      OR (SELECT state FROM clockgrove.ingestion_requests WHERE request_id = r_ok) <> 'available' THEN
     RAISE EXCEPTION 'ingestion forward path recorded %', states;
   END IF;
@@ -5300,9 +5364,9 @@ BEGIN
   -- (f) Reads: the requester and the world's system principal, under a ceiling holding the class;
   -- nothing for another tenant, another principal or another world's system principal.
   FOR attempt IN SELECT * FROM (VALUES
-    ('tenant-a', 'principal-a', ceiling, 6, 10),
-    ('tenant-a', system_a, ceiling, 6, 10),
-    ('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["conversation"]}', 5, 8),
+    ('tenant-a', 'principal-a', ceiling, 6, 13),
+    ('tenant-a', system_a, ceiling, 6, 13),
+    ('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["conversation"]}', 5, 11),
     ('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["private_cognition"]}', 0, 0),
     ('tenant-a', 'system:world:world-x', ceiling, 0, 0),
     ('tenant-a', 'principal-b', ceiling, 0, 0),
@@ -5317,6 +5381,169 @@ BEGIN
         (SELECT count(*) FROM clockgrove.ingestion_events);
     END IF;
   END LOOP;
+END;
+$$;
+ROLLBACK;
+
+-- Ingestion chunks and coverage (#545). Chunks are written only by the world's system principal, only
+-- for its request in `extracted`, citing the request's artifact, source hash and recorded extractor;
+-- each chunk's range and hash agree with its content. They are read only by that principal, never
+-- changed, and removed only once the request has failed or ended. `coverage_verified` needs the
+-- chunks to cover 0.95 of the extractable characters; `failed` for coverage needs them not to.
+BEGIN;
+SELECT pg_temp.act_as('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["conversation"]}');
+INSERT INTO clockgrove.artifact_data_keys (tenant_id, world_id, privacy_class, key_version, kek_id,
+  wrapped_key)
+VALUES ('tenant-a', 'world-a', 'conversation', 1, 'kek-test', decode(repeat('a3', 61), 'hex'));
+INSERT INTO clockgrove.artifact_references (tenant_id, world_id, timeline_id, partition_id, space_id,
+  artifact_id, content_hash, media_type, storage_key, byte_length, privacy_class, retention_class,
+  encryption, data_key_version)
+VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'ingestion-source:chunks',
+  'sha256:' || repeat('c', 64), 'text/plain',
+  'durable/' || encode(convert_to('tenant-a', 'UTF8'), 'hex') || '/sha256/' || repeat('c', 64), 64,
+  'conversation', 'durable', 'aes-256-gcm-v1', 1);
+DO $$
+DECLARE
+  ceiling text := '{"version":1,"allowedCategories":["conversation"]}';
+  system_a text := 'system:world:world-a';
+  r_text text := 'ingestion:' || repeat('8', 64);
+  r_short text := 'ingestion:' || repeat('9', 64);
+  r_waiting text := 'ingestion:' || repeat('0', 64);
+  -- One chunk 'alpha beta gamma' (16 bytes, 14 non-whitespace characters) of a tenant-a request:
+  -- world, request, artifact, extractor, page, byte_end, content hash, principal.
+  chunk_sql text := $q$INSERT INTO clockgrove.ingestion_chunks (tenant_id, world_id, timeline_id,
+      request_id, ordinal, artifact_id, source_sha256, extractor, extractor_version, page, byte_start,
+      byte_end, content, content_sha256, characters, privacy_class, principal_id)
+    VALUES ('tenant-a', %L, 'timeline-a', %L, 0, %L, encode(sha256(convert_to('source', 'UTF8')), 'hex'),
+      %L, '1', %s, 0, %s, 'alpha beta gamma', %L, 14, 'conversation', %L)$q$;
+  good text := encode(sha256(convert_to('alpha beta gamma', 'UTF8')), 'hex');
+  request text;
+  step record;
+  attempt record;
+  affected bigint;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  PERFORM pg_temp.ingestion_decide('cmd-request');
+  FOREACH request IN ARRAY ARRAY[r_text, r_short, r_waiting] LOOP
+    EXECUTE pg_temp.ingestion_request_sql(request, 'cmd-request');
+  END LOOP;
+  -- r_text and r_short reach `extracted`: 14 and 100 extractable characters. r_waiting stays requested.
+  PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
+  FOR step IN SELECT * FROM (VALUES
+    ('policy_validated', ''),
+    ('artifact_stored', ', staged_source = NULL, artifact_id = ''ingestion-source:chunks'''),
+    ('extracted', ', extractor = ''clockgrove-utf8'', extractor_version = ''1'', extractable_characters = ')
+  ) AS t (to_state, extra) LOOP
+    PERFORM pg_temp.ingestion_decide('cmd-chunks-' || step.to_state);
+    EXECUTE pg_temp.ingestion_move_sql(r_text, step.to_state, 'cmd-chunks-' || step.to_state,
+      step.extra || CASE step.to_state WHEN 'extracted' THEN '14' ELSE '' END);
+    EXECUTE pg_temp.ingestion_move_sql(r_short, step.to_state, 'cmd-chunks-' || step.to_state,
+      step.extra || CASE step.to_state WHEN 'extracted' THEN '100' ELSE '' END);
+  END LOOP;
+  -- Extraction is recorded once, by the move into `extracted`.
+  PERFORM pg_temp.ingestion_decide('cmd-chunks-chunked');
+  PERFORM pg_temp.ingestion_refused('extraction rewritten',
+    pg_temp.ingestion_move_sql(r_text, 'chunked', 'cmd-chunks-chunked', ', extractable_characters = 1'),
+    'CG006');
+
+  -- Writers: refused for anyone but the world's system principal, and for a chunk that does not cite
+  -- its request's artifact, extractor and kind, or whose request is not `extracted`.
+  FOR attempt IN SELECT * FROM (VALUES
+    ('the requester', 'tenant-a', 'principal-a', r_text, 'ingestion-source:chunks', 'clockgrove-utf8', 'NULL', 'principal-a'),
+    ('the system principal naming the requester', 'tenant-a', system_a, r_text, 'ingestion-source:chunks', 'clockgrove-utf8', 'NULL', 'principal-a'),
+    ('another world''s system principal', 'tenant-a', 'system:world:world-x', r_text, 'ingestion-source:chunks', 'clockgrove-utf8', 'NULL', 'system:world:world-x'),
+    ('another tenant''s system principal', 'tenant-b', 'system:world:world-b', r_text, 'ingestion-source:chunks', 'clockgrove-utf8', 'NULL', 'system:world:world-b'),
+    ('another artifact', 'tenant-a', system_a, r_text, 'artifact-a-public', 'clockgrove-utf8', 'NULL', system_a),
+    ('another extractor', 'tenant-a', system_a, r_text, 'ingestion-source:chunks', 'unpdf', 'NULL', system_a),
+    ('a page of a text source', 'tenant-a', system_a, r_text, 'ingestion-source:chunks', 'clockgrove-utf8', '1', system_a),
+    ('a request not yet extracted', 'tenant-a', system_a, r_waiting, 'ingestion-source:chunks', 'clockgrove-utf8', 'NULL', system_a)
+  ) AS t (label, tenant, principal, request, artifact, extractor, page, named) LOOP
+    PERFORM pg_temp.act_as(attempt.tenant, attempt.principal, ceiling);
+    PERFORM pg_temp.ingestion_refused('chunk written by or for ' || attempt.label,
+      format(chunk_sql, 'world-a', attempt.request, attempt.artifact, attempt.extractor,
+        attempt.page, 16, good, attempt.named));
+  END LOOP;
+  PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
+  PERFORM pg_temp.ingestion_refused('a chunk whose hash is not its content''s',
+    format(chunk_sql, 'world-a', r_text, 'ingestion-source:chunks', 'clockgrove-utf8', 'NULL', 16,
+      repeat('0', 64), system_a), '23514');
+  PERFORM pg_temp.ingestion_refused('a chunk whose range is not its content''s length',
+    format(chunk_sql, 'world-a', r_text, 'ingestion-source:chunks', 'clockgrove-utf8', 'NULL', 17,
+      good, system_a), '23514');
+  FOREACH request IN ARRAY ARRAY[r_text, r_short] LOOP
+    EXECUTE format(chunk_sql, 'world-a', request, 'ingestion-source:chunks', 'clockgrove-utf8', 'NULL',
+      16, good, system_a);
+    EXECUTE pg_temp.ingestion_move_sql(request, 'chunked', 'cmd-chunks-chunked');
+  END LOOP;
+  PERFORM pg_temp.ingestion_refused('a chunk added once chunked',
+    replace(format(chunk_sql, 'world-a', r_text, 'ingestion-source:chunks', 'clockgrove-utf8', 'NULL',
+      16, good, system_a), ', 0, ''ingestion-source', ', 1, ''ingestion-source'));
+  PERFORM pg_temp.ingestion_refused('a chunk changed', 'UPDATE clockgrove.ingestion_chunks SET characters = 0');
+
+  -- Coverage: 14 of 14 characters is verified and never failed for coverage; 14 of 100 the reverse.
+  PERFORM pg_temp.ingestion_decide('cmd-chunks-coverage_verified');
+  PERFORM pg_temp.ingestion_decide('cmd-chunks-failed');
+  PERFORM pg_temp.ingestion_refused('coverage verified below the floor',
+    pg_temp.ingestion_move_sql(r_short, 'coverage_verified', 'cmd-chunks-coverage_verified'));
+  PERFORM pg_temp.ingestion_refused('failed for coverage at the floor',
+    pg_temp.ingestion_move_sql(r_text, 'failed', 'cmd-chunks-failed',
+      ', failed_step = ''coverage'', failure_reason = ''coverage'''));
+  EXECUTE pg_temp.ingestion_move_sql(r_text, 'coverage_verified', 'cmd-chunks-coverage_verified');
+  EXECUTE pg_temp.ingestion_move_sql(r_short, 'failed', 'cmd-chunks-failed',
+    ', failed_step = ''coverage'', failure_reason = ''coverage''');
+
+  -- Reads: the world's system principal under a ceiling holding the class, nobody else.
+  FOR attempt IN SELECT * FROM (VALUES
+    ('tenant-a', system_a, ceiling, 2),
+    ('tenant-a', system_a, '{"version":1,"allowedCategories":["public_scene"]}', 0),
+    ('tenant-a', 'principal-a', ceiling, 0),
+    ('tenant-a', 'system:world:world-x', ceiling, 0),
+    ('tenant-b', 'system:world:world-b', ceiling, 0)
+  ) AS t (tenant, principal, session_ceiling, chunks) LOOP
+    PERFORM pg_temp.act_as(attempt.tenant, attempt.principal, attempt.session_ceiling);
+    IF (SELECT count(*) FROM clockgrove.ingestion_chunks) <> attempt.chunks THEN
+      RAISE EXCEPTION 'ingestion chunks read as %/% saw %', attempt.tenant, attempt.principal,
+        (SELECT count(*) FROM clockgrove.ingestion_chunks);
+    END IF;
+  END LOOP;
+
+  -- Removal: none of a live request's chunks, nor by another principal; a failed request's, yes.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  PERFORM pg_temp.ingestion_refused('the requester removes chunks',
+    'DELETE FROM clockgrove.ingestion_chunks', 'no_rows');
+  PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
+  PERFORM pg_temp.ingestion_refused('a live request''s chunks removed',
+    format('DELETE FROM clockgrove.ingestion_chunks WHERE request_id = %L', r_text), 'no_rows');
+  DELETE FROM clockgrove.ingestion_chunks WHERE request_id = r_short;
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 1 OR (SELECT count(*) FROM clockgrove.ingestion_chunks) <> 1 THEN
+    RAISE EXCEPTION 'the failed request''s chunk was not removed alone';
+  END IF;
+END;
+$$;
+ROLLBACK;
+
+-- The event table's own CHECKs, apart from its writer policy: a `rejected` event needs a typed
+-- reason, and a reason other than `coverage` belongs to no other state.
+BEGIN;
+CREATE TEMP TABLE ingestion_event_checks (LIKE clockgrove.ingestion_events INCLUDING DEFAULTS INCLUDING CONSTRAINTS)
+  ON COMMIT DROP;
+DO $$
+DECLARE
+  event_sql text := $q$INSERT INTO pg_temp.ingestion_event_checks (tenant_id, world_id, timeline_id,
+      request_id, event_id, sequence, from_state, to_state, principal_id, command_id,
+      authority_decision_id, step, reason, privacy_class)
+    VALUES ('tenant-a', 'world-a', 'timeline-a', 'r', 'r:%s', 2, 'requested', %L, 'p', 'c', 'a', %L, %L,
+      'conversation')$q$;
+BEGIN
+  PERFORM pg_temp.ingestion_refused('a rejected event without a reason',
+    format(event_sql, 'rejected', 'rejected', NULL, NULL), '23514');
+  PERFORM pg_temp.ingestion_refused('a rejected event with an untyped reason',
+    format(event_sql, 'rejected', 'rejected', NULL, 'other'), '23514');
+  PERFORM pg_temp.ingestion_refused('a failed event with a reason other than coverage',
+    format(event_sql, 'failed', 'failed', 'store', 'ingest_grant_not_held'), '23514');
+  EXECUTE format(event_sql, 'rejected', 'rejected', NULL, 'ingest_grant_not_held');
+  EXECUTE format(event_sql, 'failed', 'failed', 'coverage', 'coverage');
 END;
 $$;
 ROLLBACK;
@@ -5429,11 +5656,14 @@ BEGIN
   FOR attempt IN SELECT * FROM (VALUES
     (2, 'requested', 'policy_validated', ''),
     (3, 'policy_validated', 'artifact_stored', ', staged_source = NULL, artifact_id = ''ingestion-source:a'''),
-    (4, 'artifact_stored', 'available', ''),
-    (5, 'available', 'deleted', ''), (6, 'available', 'retired', ''), (7, 'available', 'superseded', '')
+    (4, 'artifact_stored', 'extracted', ', extractor = ''clockgrove-utf8'', extractor_version = ''1'', extractable_characters = 0'),
+    (5, 'extracted', 'chunked', ''),
+    (6, 'chunked', 'coverage_verified', ''),
+    (7, 'coverage_verified', 'available', ''),
+    (8, 'available', 'deleted', ''), (9, 'available', 'retired', ''), (10, 'available', 'superseded', '')
   ) AS t (seq, from_state, to_state, extra) LOOP
     PERFORM pg_temp.ingestion_decide('cmd-' || attempt.to_state);
-    CONTINUE WHEN attempt.seq > 4;
+    CONTINUE WHEN attempt.seq > 7;
     EXECUTE pg_temp.ingestion_move_sql(r_del, attempt.to_state, 'cmd-' || attempt.to_state, attempt.extra);
     EXECUTE pg_temp.ingestion_move_sql(r_eph, attempt.to_state, 'cmd-' || attempt.to_state, attempt.extra);
     EXECUTE pg_temp.ingestion_event_sql(r_del, attempt.seq, attempt.from_state, attempt.to_state,
@@ -5520,12 +5750,12 @@ BEGIN
   PERFORM pg_temp.ingestion_refused('retired instead of deleted',
     pg_temp.ingestion_move_sql(r_eph, 'retired', 'cmd-retired'));
   EXECUTE pg_temp.ingestion_move_sql(r_del, 'deleted', 'cmd-deleted');
-  EXECUTE pg_temp.ingestion_event_sql(r_del, 5, 'available', 'deleted', 'cmd-deleted', system_a);
+  EXECUTE pg_temp.ingestion_event_sql(r_del, 8, 'available', 'deleted', 'cmd-deleted', system_a);
   IF clockgrove.tombstone_ingestion_artifact('tenant-a', 'ingestion-source:a') <> 'live' THEN
     RAISE EXCEPTION 'artifact tombstoned while r_eph is available';
   END IF;
   EXECUTE pg_temp.ingestion_move_sql(r_eph, 'deleted', 'cmd-deleted');
-  EXECUTE pg_temp.ingestion_event_sql(r_eph, 5, 'available', 'deleted', 'cmd-deleted', system_a);
+  EXECUTE pg_temp.ingestion_event_sql(r_eph, 8, 'available', 'deleted', 'cmd-deleted', system_a);
   IF clockgrove.tombstone_ingestion_artifact('tenant-a', 'ingestion-source:a') <> 'tombstoned' THEN
     RAISE EXCEPTION 'ended sources left their artifact live';
   END IF;

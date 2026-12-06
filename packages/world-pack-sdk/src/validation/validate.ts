@@ -322,6 +322,7 @@ const BELIEF_POLICY_BASIS_POINTS = [
   "weakening",
   "contradictedBelow",
   "episodeMemoryValue",
+  "assumedFreshness",
 ];
 
 /** Validation only: structural. The kernel's `decodeBeliefPolicy` decodes it at use. */

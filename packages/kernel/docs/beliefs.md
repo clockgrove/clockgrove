@@ -20,8 +20,9 @@ exactly these members:
 | `weakening` | confidence a contradicting episode removes | 5000 |
 | `contradictedBelow` | a weakened belief below this is `contradicted` | 3000 |
 | `episodeMemoryValue` | value of an episode's memory entry | 0 |
+| `assumedFreshness` | `freshness` of unseen, believed food | 10000 |
 
-The last five are integer basis points, 0 to 10000.
+The last six are integer basis points, 0 to 10000.
 
 - `decodeBeliefPolicy(value, policyVersion)` throws `BeliefPolicyError` (a `RangeError` with a
   `path`) on any breach.
@@ -41,6 +42,8 @@ Why the defaults:
   `contradicted`; a reinforced one is only `weakened`.
 - 0: the episode reaches `expectation` through the belief it formed, so it is not counted twice. The
   memory still sets `remembered` and lifts `not-perceived`.
+- 10000: unseen food is assumed as fresh as non-perishable food. The fixture's 7500 lets a seen
+  fresh holder at equal travel win.
 
 **Replay.** A replay passes its journal's recorded version: `beliefPolicyOf(installed,
 recordedVersion)`. A recorded `null` replays under `UNRECORDED_BELIEF_POLICY` (version `none`,
@@ -53,10 +56,13 @@ passes nothing.
 `episodeEvidence(episode, ownerActorId, holder)` reads one episode with the holder it names, as the
 world stands after the episode's event.
 
-- Only a `direct` `resource.consumed` episode whose participants are the owner and a food or water
+- A `direct` `resource.consumed` episode whose participants are the owner and a food or water
   holder is evidence: `relieves-hunger` (food) or `relieves-thirst` (water), about the holder.
-- It `supports` the belief while the holder still holds some (`quantityAfter > 0`), and
+  It `supports` the belief while the holder still holds some (`quantityAfter > 0`), and
   `contradicts` it once empty.
+- A `direct` `movement.completed` episode with an empty food holder `contradicts` `relieves-hunger`:
+  it forms only when the owner arrives at the empty holder it seeks food at
+  ([salience](../../../docs/protocols/cognitive-events.md#formation-and-the-salience-policy)).
 - Nothing produces `shelters` or `superseded`.
 
 The evidence is of consumption, not relief. A `resource.consume` command naming a `consumerId`
@@ -110,6 +116,9 @@ provenance sources, with `acquisition` `direct-perception`, `epistemic` `direct`
 - Entries are sorted by ref and effective at their simulation time. At most 64 are kept, highest
   value then lower ref, matching the decision's own bound ([utility decisions](utility-decisions.md)).
 - Only version-2 `BeliefRevised` bodies are read.
+- With `learning` `on`, the record also carries the policy's `assumedFreshness` and
+  `contradicted`: each `contradicted` latest revision as a `belief` entry, bounded the same way,
+  never in `entries` ([utility decisions](utility-decisions.md)). With learning off, neither.
 
 ## The fold
 

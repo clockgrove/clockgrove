@@ -9,6 +9,7 @@ import {
 } from "@clockgrove/application";
 import type {
   IngestionDeletionRequestInput,
+  IngestionFailureReason,
   IngestionRejectionReason,
   IngestionRequestInput,
   IngestionState,
@@ -50,6 +51,8 @@ export interface IngestionAccepted {
   readonly rejectionReason?: IngestionRejectionReason;
   /** Present when the request ended `failed`: the step whose retries ran out. */
   readonly failedStep?: IngestionStep;
+  /** Present when the request ended `failed` beyond its step: `coverage` below the policy's floor. */
+  readonly failureReason?: IngestionFailureReason;
 }
 
 /**
@@ -102,12 +105,13 @@ export function ingestionPort(options: {
           privacyClass: record.record.privacyClass,
         });
       }
-      const { requestId, state, rejectionReason, failedStep } = record.record;
+      const { requestId, state, rejectionReason, failedStep, failureReason } = record.record;
       return {
         requestId,
         state,
         ...(rejectionReason === undefined ? {} : { rejectionReason }),
         ...(failedStep === undefined ? {} : { failedStep }),
+        ...(failureReason === undefined ? {} : { failureReason }),
       };
     },
     // A caller refused the grant writes no ingestion row: the refusal is audited with subject

@@ -48,7 +48,7 @@ expects, so a restarted job resumes where its row stands and repeats no write.
 | Step | From | To | What it writes |
 |---|---|---|---|
 | `manifest` | `requested` | `manifested` | The frozen manifest and its hash |
-| `decide` | `manifested` | `decided` | One journaled decision per candidate, the proposals and their hash |
+| `decide` | `manifested` | `decided` | One checkpoint per candidate while manifested, then the proposals and their hash |
 | `commit` | `decided` | `committed` | In one transaction: an allow authority decision (`consolidation:<id>`), the `BeliefRevised` events with their current-belief rows, `ConsolidationRecorded` and the job's state |
 
 A failed step ends the job `failed`, with the step and a code, and commits no cognitive event. The
@@ -66,6 +66,11 @@ alias. Its hash is `sha256:` over its canonical bytes, recorded on the job and o
 `ConsolidationRecorded`. The decide step re-reads each item by event ID. A changed or missing item
 fails the job with `consolidation-manifest-changed`.
 
+Manifesting checks the consolidation policy version recorded when the job was opened. Deciding
+checks the consolidation policy version, belief policy version and model alias against the
+manifest before reading sources or calling a model. A mismatch fails the job with
+`consolidation-policy-changed`.
+
 ### Decision points
 
 The decision point follows the [actor decision ladder](../adr/clockgrove-adr-actor-decision-ladder.md),
@@ -80,6 +85,10 @@ falls back to `unrelated` in these cases:
 - the model abstains;
 - its answer is below the threshold;
 - no decision model is configured.
+
+The store appends each answer before the job asks its next question. A retry starts at the first
+unrecorded candidate. An interruption between the model call and its database write may repeat
+that call.
 
 A failed model call ends the job `failed` with `consolidation-model-failed`. The LLM writes nothing.
 
@@ -98,7 +107,8 @@ current revision must still be its manifest revision. Otherwise the job fails wi
 
 The proposals are a pure function of the manifest, the recorded decisions and the belief policy. So
 two runs over one manifest with the scripted decision route give byte-identical proposals and
-events. Replay recomputes the proposals from the recorded decisions and never calls a model.
+events. Replay requires the recorded belief policy version and recomputes the proposals from the
+recorded decisions without calling a model.
 
 ## Authority
 
@@ -114,6 +124,7 @@ principal on the read ceiling reads and never writes.
 | `consolidation-uncited-source` | A proposal cites an item outside the frozen manifest |
 | `consolidation-stale-belief` | A proposed belief's head moved before the commit |
 | `consolidation-manifest-changed` | A manifest item's stored payload no longer matches its hash |
+| `consolidation-policy-changed` | The active policy version or model alias differs from the recorded inputs |
 | `consolidation-model-failed` | The decision model failed or its route was down |
 | `daily-budget-exhausted` | Skip reason: the world's daily consolidation budget is spent |
 

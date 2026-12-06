@@ -3,8 +3,9 @@
 A principal hands a world a source (a text or PDF file) with a declared scope, privacy class,
 authority mode, retention and refresh policy. The source is checked against the requester's grants,
 stored once as an immutable encrypted artifact, and moves through a durable lifecycle. Ingestion never
-writes world events: a source is at most attributed evidence. Extraction, chunking and indexing are
-not part of this contract.
+writes world events: a source is at most attributed evidence. A stored source is extracted and split
+into [chunks](#chunks), each traced to its exact place in the source, and its coverage verified before
+it becomes available. Indexing the chunks for search is not yet part of this contract.
 
 ## Request
 
@@ -47,7 +48,7 @@ The route needs `ARTIFACT_KEYRING` and `ARTIFACTS_BUCKET`.
 
 | Status | Body | When |
 | --- | --- | --- |
-| 202 | `{ "requestId", "state" }`, plus `"rejectionReason"` when `rejected` and `"failedStep"` (`policy`, `store` or `publish`) when `failed` | Recorded as `requested`, or an exact repeat answered with its current state |
+| 202 | `{ "requestId", "state" }`, plus `"rejectionReason"` when `rejected`, and when `failed` `"failedStep"` (`policy`, `store`, `extract`, `chunk`, `coverage` or `publish`) and, for a coverage shortfall, `"failureReason": "coverage"` | Recorded as `requested`, or an exact repeat answered with its current state |
 | 400 | `invalid_ingestion_request` | Malformed body, or class `credential` or `public_scene` |
 | 401 | `authentication_refused` | No verified session |
 | 403 | `authorization_refused` | No live `runtime:world-ingest` membership in the request's scope |
@@ -55,7 +56,7 @@ The route needs `ARTIFACT_KEYRING` and `ARTIFACTS_BUCKET`.
 | 413 | `source_too_large` | Over 20 MiB, or a body over `INGESTION_MAX_REQUEST_BYTES` |
 | 415 | `unsupported_media_type` | Another media type, or bytes that are not the declared type |
 | 429 | `inspection_rate_limited` | The caller's inspector audit limit is spent while its refusal is recorded |
-| 429 | `world_source_limit_reached` | The world holds 1,000 open (`requested`, `policy_validated`, `artifact_stored`) or `available` requests |
+| 429 | `world_source_limit_reached` | The world holds 1,000 open (`requested` to `coverage_verified`) or `available` requests |
 | 500 | `runtime_action_failed` | A server failure |
 | 503 | `inspector_unavailable` | No `ARTIFACT_KEYRING` or `ARTIFACTS_BUCKET`, or PostgreSQL down |
 
@@ -113,11 +114,11 @@ body is safe, and the sweep restarts the run after 15 minutes.
 ## Lifecycle
 
 ```text
-requested → policy_validated → artifact_stored → available
+requested → policy_validated → artifact_stored → extracted → chunked → coverage_verified → available
 requested → rejected
-requested | policy_validated | artifact_stored → failed
+requested | policy_validated | artifact_stored | extracted | chunked | coverage_verified → failed
 available → superseded | retired | deleted
-artifact_stored | failed → deleted
+artifact_stored | extracted | chunked | coverage_verified | failed → deleted
 ```
 
 The requester writes `requested`. The `IngestionWorkflow`, as `system:world:<world>`, writes every
@@ -147,6 +148,14 @@ decision. No world event, schedule or dispatch is written.
   - A stored artifact with the same bytes is reused without a put, so identical bytes and scope
     write one bucket object.
   - Leaving `policy_validated` clears the staged bytes.
+- **extract** reads the stored artifact and records `extracted` with the extractor, its version and
+  the extractable characters (non-whitespace code points of the extracted text).
+- **chunk** extracts again with the recorded version, splits the text ([chunks](#chunks)) and records
+  `chunked` with every chunk in one transaction.
+- **coverage** records `coverage_verified` when the chunks cover at least 0.95 of the extractable
+  characters (`INGESTION_COVERAGE_FLOOR`, policy). Below it the request ends `failed` with step and
+  reason `coverage`. PostgreSQL decides from the chunk rows (`clockgrove.ingestion_coverage_met`) and
+  refuses either move the other way. A source with no extractable characters is covered.
 - **publish** marks the source `available`.
 
 Each step is retried 3 times (`INGESTION_STEP_RETRIES`) with exponential backoff from 1 s. Then the
@@ -181,17 +190,48 @@ guard refuses an end the function does not name.
 
 | End | When |
 | --- | --- |
-| `deleted` | A deletion order names any request citing the same artifact. Requests of different principals share an artifact when their bytes and scope match, so one order moves every `artifact_stored`, `available` or `failed` request citing it (index `ingestion_requests_artifact`). |
+| `deleted` | A deletion order names any request citing the same artifact. Requests of different principals share an artifact when their bytes and scope match, so one order moves every request citing it from `artifact_stored` to `available`, or `failed` (index `ingestion_requests_artifact`). |
 | `superseded` | `refresh: "supersede"`, and a newer request with the same principal, world, timeline, space, target spaces, class and `clientRequestKey` is `available` |
 | `retired` | `retention: "ephemeral"` and `available` for 30 days, the `retention.artifactDays` of `infra/environments/*.json`. A `durable` source is never retired. |
 
 Settling never writes `failed`. When its retries run out the instance errors and the sweep restarts
 it.
 
+A request's chunks are deleted in the transaction that moves it to `failed` or any end, so no failed
+or ended source keeps extracted text and nothing is rebuilt from erased bytes.
+
 An artifact is tombstoned (`clockgrove.artifact_tombstones`, via
-`clockgrove.tombstone_ingestion_artifact`, by the world's system principal) once no `artifact_stored`
-or `available` request cites it. The store then refuses every read with `ArtifactTombstonedError`,
+`clockgrove.tombstone_ingestion_artifact`, by the world's system principal) once no request from
+`artifact_stored` to `available` cites it. The store then refuses every read with `ArtifactTombstonedError`,
 and any put at its ID. The settle step erases the bucket object after the tombstone commits, and
 again on every replay. `clockgrove.artifact_references` stays append-only, so the row and its content
 hash remain. The Workflow's store (`ingestionArtifactStore`, inline limit 0) keeps every source as a
 bucket object. Each ended request's history, events and source hash stay.
+
+## Chunks
+
+A chunk (`clockgrove.ingestion_chunks`) is a span of one request's extracted text. It records the
+request's artifact ID and source SHA-256, the extractor and its version, its byte range
+`[byte_start, byte_end)`, the 1-based page for a PDF, its content, the SHA-256 of that content's UTF-8
+bytes and the non-whitespace characters it covers. PostgreSQL checks that the range's length and the
+hash match the content.
+
+| Media type | Extractor | Byte range into |
+| --- | --- | --- |
+| `text/plain`, `text/markdown` | `clockgrove-utf8` version `1`: the bytes themselves | The source bytes |
+| `application/pdf` | `unpdf` version `2.2.3`, one text per page | The UTF-8 text the extractor gives for that page |
+
+Re-reading the stored artifact at the range (a PDF: its page, extracted by the recorded version)
+gives bytes whose SHA-256 is the chunk's. A PDF's text lives in compressed content streams, so no
+range of the file itself holds it.
+
+Splitting is deterministic. A paragraph is a maximal run of lines that are not blank. Paragraphs are
+packed in order into a chunk while its span, from the first paragraph's start to the last's end, is
+at most 2,000 code points. A longer paragraph is cut into chunks of its own at the last whitespace
+before 2,000 code points, or at 2,000 when there is none. A paragraph holding U+0000, which a
+PostgreSQL `text` cannot store, is left out, uncovered.
+
+Chunks are a projection of the source and the extractor version. Only the world's system principal
+writes them, for its request in `extracted`, citing the request's artifact, hash and recorded
+extractor; only it reads them; it deletes them once the request has failed or ended. They are never
+updated.

@@ -319,7 +319,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
       if ((await this.lockedState(job)) !== "requested") return false;
       await this.client.query(
         `UPDATE clockgrove.consolidation_jobs
-            SET state = 'manifested', manifest = $3::jsonb, manifest_hash = $4,
+            SET state = 'manifested', manifest = $3::jsonb, manifest_hash = $4, decisions = '[]',
                 updated_at = statement_timestamp()
           WHERE tenant_id = $1 AND consolidation_id = $2`,
         [job.tenantId, job.consolidationId, JSON.stringify(manifest), manifestHash],
@@ -328,28 +328,49 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     });
   }
 
+  async checkpointDecision(
+    job: ConsolidationJobRecord,
+    index: number,
+    decision: ConsolidationDecision,
+  ): Promise<boolean> {
+    return this.transaction(job.tenantId, job.worldId, async () => {
+      const result = await this.client.query(
+        `UPDATE clockgrove.consolidation_jobs
+            SET decisions = decisions || jsonb_build_array($5::jsonb),
+                updated_at = statement_timestamp()
+          WHERE tenant_id = $1 AND consolidation_id = $2 AND world_id = $3
+            AND state = 'manifested' AND jsonb_array_length(decisions) = $4
+          RETURNING consolidation_id`,
+        [job.tenantId, job.consolidationId, job.worldId, index, JSON.stringify(decision)],
+      );
+      return result.rows.length === 1;
+    });
+  }
+
   async decide(
     job: ConsolidationJobRecord,
-    decisions: readonly ConsolidationDecision[],
+    decisionCount: number,
     proposals: readonly ConsolidationProposal[],
     proposalsHash: string,
   ): Promise<boolean> {
     return this.transaction(job.tenantId, job.worldId, async () => {
-      if ((await this.lockedState(job)) !== "manifested") return false;
-      await this.client.query(
+      const result = await this.client.query(
         `UPDATE clockgrove.consolidation_jobs
-            SET state = 'decided', decisions = $3::jsonb, proposals = $4::jsonb, proposals_hash = $5,
+            SET state = 'decided', proposals = $5::jsonb, proposals_hash = $6,
                 updated_at = statement_timestamp()
-          WHERE tenant_id = $1 AND consolidation_id = $2`,
+          WHERE tenant_id = $1 AND consolidation_id = $2 AND world_id = $3
+            AND state = 'manifested' AND jsonb_array_length(decisions) = $4
+          RETURNING consolidation_id`,
         [
           job.tenantId,
           job.consolidationId,
-          JSON.stringify(decisions),
+          job.worldId,
+          decisionCount,
           JSON.stringify(proposals),
           proposalsHash,
         ],
       );
-      return true;
+      return result.rows.length === 1;
     });
   }
 
@@ -434,15 +455,24 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
 
   async fail(job: ConsolidationJobRecord, step: ConsolidationStep, code: string): Promise<boolean> {
     return this.transaction(job.tenantId, job.worldId, async () => {
-      const state = await this.lockedState(job);
-      if (state === undefined || !RUNNING_STATES.includes(state)) return false;
-      await this.client.query(
+      if (!RUNNING_STATES.includes(job.state)) return false;
+      const result = await this.client.query(
         `UPDATE clockgrove.consolidation_jobs
-            SET state = 'failed', failed_step = $3, reason = $4, updated_at = statement_timestamp()
-          WHERE tenant_id = $1 AND consolidation_id = $2`,
-        [job.tenantId, job.consolidationId, step, code],
+            SET state = 'failed', failed_step = $6, reason = $7, updated_at = statement_timestamp()
+          WHERE tenant_id = $1 AND consolidation_id = $2 AND world_id = $3 AND state = $4
+            AND jsonb_array_length(decisions) IS NOT DISTINCT FROM $5::integer
+          RETURNING consolidation_id`,
+        [
+          job.tenantId,
+          job.consolidationId,
+          job.worldId,
+          job.state,
+          job.decisions?.length ?? null,
+          step,
+          code,
+        ],
       );
-      return true;
+      return result.rows.length === 1;
     });
   }
 

@@ -360,15 +360,21 @@ BEGIN
     OR NEW.created_at IS DISTINCT FROM OLD.created_at
     OR (OLD.manifest IS NOT NULL AND NEW.manifest IS DISTINCT FROM OLD.manifest)
     OR (OLD.manifest_hash IS NOT NULL AND NEW.manifest_hash IS DISTINCT FROM OLD.manifest_hash)
-    OR (OLD.decisions IS NOT NULL AND NEW.decisions IS DISTINCT FROM OLD.decisions)
     OR (OLD.proposals IS NOT NULL AND NEW.proposals IS DISTINCT FROM OLD.proposals)
     OR (OLD.proposals_hash IS NOT NULL AND NEW.proposals_hash IS DISTINCT FROM OLD.proposals_hash) THEN
     RAISE EXCEPTION 'consolidation job identity and frozen inputs are immutable' USING ERRCODE = 'CG006';
   END IF;
   IF NOT (
-    (OLD.state = 'requested' AND NEW.state IN ('manifested', 'failed'))
-    OR (OLD.state = 'manifested' AND NEW.state IN ('decided', 'failed'))
-    OR (OLD.state = 'decided' AND NEW.state IN ('committed', 'failed'))
+    (OLD.state = 'requested' AND NEW.state = 'manifested' AND NEW.decisions = '[]'::jsonb)
+    OR (OLD.state = 'requested' AND NEW.state = 'failed' AND NEW.decisions IS NULL)
+    OR (OLD.state = 'manifested' AND NEW.state = 'manifested'
+      AND jsonb_array_length(NEW.decisions) = jsonb_array_length(OLD.decisions) + 1
+      AND jsonb_typeof(NEW.decisions -> -1) = 'object'
+      AND NEW.decisions - jsonb_array_length(OLD.decisions) = OLD.decisions)
+    OR (OLD.state = 'manifested' AND NEW.state IN ('decided', 'failed')
+      AND NEW.decisions IS NOT DISTINCT FROM OLD.decisions)
+    OR (OLD.state = 'decided' AND NEW.state IN ('committed', 'failed')
+      AND NEW.decisions IS NOT DISTINCT FROM OLD.decisions)
   ) THEN
     RAISE EXCEPTION 'consolidation job cannot move from % to %', OLD.state, NEW.state
       USING ERRCODE = 'CG006';
@@ -856,7 +862,7 @@ CREATE TABLE clockgrove.consolidation_jobs (
     CONSTRAINT consolidation_jobs_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 1024))),
     CONSTRAINT consolidation_jobs_committed_event_ids_check CHECK ((jsonb_typeof(committed_event_ids) = 'array'::text)),
     CONSTRAINT consolidation_jobs_consolidation_id_check CHECK ((consolidation_id ~ '^consolidation:[0-9a-f]{64}$'::text)),
-    CONSTRAINT consolidation_jobs_decisions_check CHECK ((jsonb_typeof(decisions) = 'array'::text)),
+    CONSTRAINT consolidation_jobs_decisions_check CHECK ((jsonb_typeof(decisions) = 'array'::text) AND (jsonb_array_length(decisions) <= 64)),
     CONSTRAINT consolidation_jobs_failed_step_check CHECK ((failed_step = ANY (ARRAY['manifest'::text, 'decide'::text, 'commit'::text]))),
     CONSTRAINT consolidation_jobs_manifest_check CHECK ((jsonb_typeof(manifest) = 'object'::text)),
     CONSTRAINT consolidation_jobs_manifest_hash_check CHECK ((manifest_hash ~ '^sha256:[0-9a-f]{64}$'::text)),
@@ -869,7 +875,7 @@ CREATE TABLE clockgrove.consolidation_jobs (
     CONSTRAINT consolidation_jobs_simulation_time_check CHECK ((simulation_time >= 0)),
     CONSTRAINT consolidation_jobs_slot_check CHECK ((slot >= 0)),
     CONSTRAINT consolidation_jobs_state_check CHECK ((state = ANY (ARRAY['requested'::text, 'manifested'::text, 'decided'::text, 'committed'::text, 'failed'::text, 'skipped'::text]))),
-    CONSTRAINT consolidation_jobs_state_members CHECK ((((manifest IS NULL) = (manifest_hash IS NULL)) AND ((decisions IS NULL) = (proposals IS NULL)) AND ((decisions IS NULL) = (proposals_hash IS NULL)) AND ((decisions IS NULL) OR (manifest IS NOT NULL)) AND ((failed_step IS NULL) = (state <> 'failed'::text)) AND ((reason IS NULL) = (state <> ALL (ARRAY['failed'::text, 'skipped'::text]))) AND ((committed_event_ids IS NULL) = (state <> 'committed'::text)) AND ((command_id IS NULL) = (authority_decision_id IS NULL)) AND ((command_id IS NOT NULL) OR (state <> 'committed'::text)) AND ((manifest IS NOT NULL) OR (state = ANY (ARRAY['requested'::text, 'skipped'::text])) OR ((state = 'failed'::text) AND (failed_step = 'manifest'::text))) AND ((decisions IS NOT NULL) OR (state <> ALL (ARRAY['decided'::text, 'committed'::text]))) AND ((manifest IS NULL) OR (state <> ALL (ARRAY['requested'::text, 'skipped'::text]))) AND ((decisions IS NULL) OR (state <> 'manifested'::text)) AND ((state <> 'skipped'::text) OR (reserved_microusd = 0))))
+    CONSTRAINT consolidation_jobs_state_members CHECK ((((manifest IS NULL) = (manifest_hash IS NULL)) AND ((decisions IS NULL) = (manifest IS NULL)) AND ((proposals IS NULL) = (proposals_hash IS NULL)) AND ((proposals IS NULL) OR (decisions IS NOT NULL)) AND ((failed_step IS NULL) = (state <> 'failed'::text)) AND ((reason IS NULL) = (state <> ALL (ARRAY['failed'::text, 'skipped'::text]))) AND ((committed_event_ids IS NULL) = (state <> 'committed'::text)) AND ((command_id IS NULL) = (authority_decision_id IS NULL)) AND ((command_id IS NOT NULL) OR (state <> 'committed'::text)) AND ((manifest IS NOT NULL) OR (state = ANY (ARRAY['requested'::text, 'skipped'::text])) OR ((state = 'failed'::text) AND (failed_step = 'manifest'::text))) AND ((proposals IS NOT NULL) OR (state <> ALL (ARRAY['decided'::text, 'committed'::text]))) AND ((manifest IS NULL) OR (state <> ALL (ARRAY['requested'::text, 'skipped'::text]))) AND ((proposals IS NULL) OR (state <> 'manifested'::text)) AND ((state <> 'skipped'::text) OR (reserved_microusd = 0))))
 );
 
 ALTER TABLE ONLY clockgrove.consolidation_jobs FORCE ROW LEVEL SECURITY;
@@ -1030,7 +1036,7 @@ ALTER TABLE ONLY clockgrove.snapshot_cognition
 ALTER TABLE ONLY clockgrove.wake_triage
     ADD CONSTRAINT wake_triage_pkey PRIMARY KEY (tenant_id, session_id, message_id);
 
-CREATE INDEX actor_beliefs_held ON clockgrove.actor_beliefs USING btree (tenant_id, timeline_id, actor_id, confidence DESC, belief_id) WHERE (status = ANY (ARRAY['active'::text, 'weakened'::text]));
+CREATE INDEX actor_beliefs_held ON clockgrove.actor_beliefs USING btree (tenant_id, timeline_id, actor_id, confidence DESC, belief_id) WHERE (status = ANY (ARRAY['active'::text, 'weakened'::text, 'contradicted'::text]));
 
 CREATE INDEX cognitive_events_belief_history ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, ((payload ->> 'beliefId'::text)), (((payload ->> 'revision'::text))::integer)) WHERE ((event_type = 'BeliefRevised'::text) AND (schema_version = 2));
 

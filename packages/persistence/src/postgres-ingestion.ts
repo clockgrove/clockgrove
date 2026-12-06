@@ -1,4 +1,6 @@
 import type {
+  IngestionChunkRecord,
+  IngestionChunkWrite,
   IngestionDeletionInput,
   IngestionEventRecord,
   IngestionRequestRecord,
@@ -25,6 +27,7 @@ import {
   decodeOpaqueId,
   decodePrivacyCategory,
   INGESTION_AUTHORITY_MODES,
+  INGESTION_FAILURE_REASONS,
   INGESTION_MEDIA_TYPES,
   INGESTION_REFRESH_POLICIES,
   INGESTION_REJECTION_REASONS,
@@ -61,7 +64,10 @@ function admitDeclaredClass(
 const REQUEST_COLUMNS = `request_id, tenant_id, world_id, timeline_id, space_id, partition_id,
   target_space_ids, principal_id, source_sha256, media_type, byte_length, privacy_class,
   authority_mode, retention, refresh, client_request_key, state, failed_step, rejection_reason,
-  artifact_id, request_hash`;
+  failure_reason, artifact_id, request_hash, extractor, extractor_version, extractable_characters`;
+
+/** Chunks per INSERT statement (decision: at most about 4 MB of content per statement). */
+const CHUNK_BATCH = 2_000;
 
 const utf8 = new TextEncoder();
 
@@ -106,6 +112,7 @@ function decodeRequest(row: Row): IngestionRequestRecord {
     throw new TypeError("PostgreSQL returned malformed target_space_ids");
   const failedStep = optionalMember(row, "failed_step", INGESTION_STEPS);
   const rejectionReason = optionalMember(row, "rejection_reason", INGESTION_REJECTION_REASONS);
+  const failureReason = optionalMember(row, "failure_reason", INGESTION_FAILURE_REASONS);
   return {
     requestId: text(row, "request_id"),
     tenantId: decodeOpaqueId(text(row, "tenant_id"), "TenantId"),
@@ -126,16 +133,29 @@ function decodeRequest(row: Row): IngestionRequestRecord {
     state: member(row, "state", INGESTION_STATES),
     ...(failedStep === undefined ? {} : { failedStep }),
     ...(rejectionReason === undefined ? {} : { rejectionReason }),
+    ...(failureReason === undefined ? {} : { failureReason }),
     ...(row.artifact_id === null
       ? {}
       : { artifactId: decodeOpaqueId(text(row, "artifact_id"), "ArtifactId") }),
+    ...(row.extractor === null
+      ? {}
+      : {
+          extraction: {
+            extractor: text(row, "extractor"),
+            extractorVersion: text(row, "extractor_version"),
+            extractableCharacters: integer(row, "extractable_characters"),
+          },
+        }),
   };
 }
 
 function decodeEvent(row: Row): IngestionEventRecord {
   const fromState = optionalMember(row, "from_state", INGESTION_STATES);
   const step = optionalMember(row, "step", INGESTION_STEPS);
-  const reason = optionalMember(row, "reason", INGESTION_REJECTION_REASONS);
+  const reason = optionalMember(row, "reason", [
+    ...INGESTION_REJECTION_REASONS,
+    ...INGESTION_FAILURE_REASONS,
+  ]);
   return {
     requestId: text(row, "request_id"),
     sequence: integer(row, "sequence"),
@@ -411,11 +431,106 @@ export class PostgreSqlIngestionStore implements IngestionStore {
           : change.to === "failed" && change.artifactId !== undefined
             ? await this.storedArtifactId(envelope, change.artifactId)
             : null;
-      return this.move(authorization, envelope, envelope.requestId, change.from, change.to, {
-        step: change.to === "failed" ? change.step : null,
-        reason: change.to === "rejected" ? change.reason : null,
-        artifactId,
-      });
+      // Chunks are written while the request is still `extracted`, which their writer policy requires.
+      if (change.to === "chunked") await this.insertChunks(authorization, envelope, change.chunks);
+      const moved = await this.move(
+        authorization,
+        envelope,
+        envelope.requestId,
+        change.from,
+        change.to,
+        {
+          step: change.to === "failed" ? change.step : null,
+          reason:
+            change.to === "rejected" || change.to === "failed" ? (change.reason ?? null) : null,
+          artifactId,
+          extraction: change.to === "extracted" ? change.extraction : null,
+        },
+      );
+      if (!moved && change.to === "chunked")
+        throw new Error(`ingestion request ${envelope.requestId} holds a chunked receipt already`);
+      return moved;
+    });
+  }
+
+  private async insertChunks(
+    authorization: RuntimeAuthorizationContext,
+    envelope: IngestionWorkflowEnvelope,
+    chunks: readonly IngestionChunkWrite[],
+  ): Promise<void> {
+    for (let at = 0; at < chunks.length; at += CHUNK_BATCH) {
+      const batch = chunks.slice(at, at + CHUNK_BATCH);
+      await this.client.query(
+        `INSERT INTO clockgrove.ingestion_chunks (tenant_id, world_id, timeline_id, request_id,
+           ordinal, artifact_id, source_sha256, extractor, extractor_version, page, byte_start,
+           byte_end, content, content_sha256, characters, privacy_class, principal_id)
+         SELECT q.tenant_id, q.world_id, q.timeline_id, q.request_id, c.ordinal, q.artifact_id,
+                q.source_sha256, q.extractor, q.extractor_version, c.page, c.byte_start, c.byte_end,
+                c.content, encode(sha256(convert_to(c.content, 'UTF8')), 'hex'), c.characters,
+                q.privacy_class, $3
+           FROM clockgrove.ingestion_requests AS q
+          CROSS JOIN unnest($4::integer[], $5::integer[], $6::integer[], $7::integer[], $8::text[],
+                            $9::integer[])
+                AS c (ordinal, page, byte_start, byte_end, content, characters)
+          WHERE q.tenant_id = $1 AND q.request_id = $2`,
+        [
+          envelope.tenantId,
+          envelope.requestId,
+          authorization.principalId,
+          batch.map((chunk) => chunk.ordinal),
+          batch.map((chunk) => chunk.page ?? null),
+          batch.map((chunk) => chunk.byteStart),
+          batch.map((chunk) => chunk.byteEnd),
+          batch.map((chunk) => chunk.content),
+          batch.map((chunk) => chunk.characters),
+        ],
+      );
+    }
+  }
+
+  async coverageMet(
+    authorization: RuntimeAuthorizationContext,
+    envelope: IngestionWorkflowEnvelope,
+  ): Promise<boolean> {
+    const result = await this.transaction(authorization, () =>
+      this.client.query("SELECT clockgrove.ingestion_coverage_met($1, $2) AS met", [
+        envelope.tenantId,
+        envelope.requestId,
+      ]),
+    );
+    return (result.rows[0] as Row).met === true;
+  }
+
+  async chunks(
+    authorization: RuntimeAuthorizationContext,
+    envelope: IngestionWorkflowEnvelope,
+  ): Promise<readonly IngestionChunkRecord[]> {
+    const result = await this.transaction(authorization, () =>
+      this.client.query(
+        `SELECT request_id, ordinal, artifact_id, source_sha256, extractor, extractor_version, page,
+                byte_start, byte_end, content, content_sha256, characters
+           FROM clockgrove.ingestion_chunks
+          WHERE tenant_id = $1 AND request_id = $2
+          ORDER BY ordinal`,
+        [envelope.tenantId, envelope.requestId],
+      ),
+    );
+    return result.rows.map((value) => {
+      const row = value as Row;
+      return {
+        requestId: text(row, "request_id"),
+        ordinal: integer(row, "ordinal"),
+        artifactId: decodeOpaqueId(text(row, "artifact_id"), "ArtifactId"),
+        sourceSha256: text(row, "source_sha256"),
+        extractor: text(row, "extractor"),
+        extractorVersion: text(row, "extractor_version"),
+        ...(row.page === null ? {} : { page: integer(row, "page") }),
+        byteStart: integer(row, "byte_start"),
+        byteEnd: integer(row, "byte_end"),
+        content: text(row, "content"),
+        contentSha256: text(row, "content_sha256"),
+        characters: integer(row, "characters"),
+      };
     });
   }
 
@@ -433,9 +548,17 @@ export class PostgreSqlIngestionStore implements IngestionStore {
       readonly step: string | null;
       readonly reason: string | null;
       readonly artifactId: string | null;
+      readonly extraction?: {
+        readonly extractor: string;
+        readonly extractorVersion: string;
+        readonly extractableCharacters: number;
+      } | null;
     },
   ): Promise<boolean> {
     const { step, reason, artifactId } = change;
+    const extraction = change.extraction ?? null;
+    const rejectionReason = to === "rejected" ? reason : null;
+    const failureReason = to === "failed" ? reason : null;
     const principalId = authorization.principalId;
     const commandId = ingestionCommandId(requestId, to);
     const decisionId = await this.decide({
@@ -455,6 +578,9 @@ export class PostgreSqlIngestionStore implements IngestionStore {
           step,
           reason,
           artifactId,
+          extraction?.extractor ?? null,
+          extraction?.extractorVersion ?? null,
+          extraction?.extractableCharacters ?? null,
         ]),
       ),
       correlationId: requestId,
@@ -474,13 +600,35 @@ export class PostgreSqlIngestionStore implements IngestionStore {
     if (decisionId === undefined) return false;
     await this.client.query(
       `UPDATE clockgrove.ingestion_requests
-          SET state = $3, failed_step = $4, rejection_reason = $5,
+          SET state = $3, failed_step = $4, rejection_reason = $5, failure_reason = $9,
               artifact_id = coalesce($6, artifact_id),
               staged_source = CASE WHEN $3 = 'policy_validated' THEN staged_source END,
+              extractor = coalesce($10, extractor),
+              extractor_version = coalesce($11, extractor_version),
+              extractable_characters = coalesce($12::integer, extractable_characters),
               command_id = $7, authority_decision_id = $8, updated_at = statement_timestamp()
         WHERE tenant_id = $1 AND request_id = $2`,
-      [envelope.tenantId, requestId, to, step, reason, artifactId, commandId, decisionId],
+      [
+        envelope.tenantId,
+        requestId,
+        to,
+        step,
+        rejectionReason,
+        artifactId,
+        commandId,
+        decisionId,
+        failureReason,
+        extraction?.extractor ?? null,
+        extraction?.extractorVersion ?? null,
+        extraction?.extractableCharacters ?? null,
+      ],
     );
+    // A failed or ended source keeps no chunk: nothing searchable outlives it (#545).
+    if (to === "failed" || ENDED_STATES.includes(to))
+      await this.client.query(
+        "DELETE FROM clockgrove.ingestion_chunks WHERE tenant_id = $1 AND request_id = $2",
+        [envelope.tenantId, requestId],
+      );
     const sequence = await this.client.query(
       `SELECT (coalesce(max(sequence), 0) + 1)::integer AS sequence
          FROM clockgrove.ingestion_events WHERE tenant_id = $1 AND request_id = $2`,
@@ -611,7 +759,9 @@ export class PostgreSqlIngestionStore implements IngestionStore {
       const locked = await this.client.query(
         `SELECT request_id FROM clockgrove.ingestion_requests
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND space_id = $4
-            AND privacy_class = $5 AND state IN ('artifact_stored', 'available', 'failed')
+            AND privacy_class = $5
+            AND state IN ('artifact_stored', 'extracted', 'chunked', 'coverage_verified', 'available',
+                          'failed')
             AND (request_id = $6 OR artifact_id = $7
               OR (principal_id = $8 AND client_request_key = $9 AND target_space_ids = $10::text[]))
           ORDER BY request_id

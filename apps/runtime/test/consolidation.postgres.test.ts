@@ -4,6 +4,7 @@ import {
   openConsolidation,
   replayConsolidation,
   runConsolidation,
+  runConsolidationStep,
 } from "@clockgrove/application";
 import { ConsolidationRefusal } from "@clockgrove/contracts";
 import {
@@ -257,6 +258,13 @@ describe("consolidation jobs over PostgreSQL", () => {
         once("decide");
         return moved;
       }
+      override async checkpointDecision(
+        ...args: Parameters<ConsolidationStore["checkpointDecision"]>
+      ) {
+        const saved = await super.checkpointDecision(...args);
+        once("checkpoint");
+        return saved;
+      }
       override async commit(...args: Parameters<ConsolidationStore["commit"]>) {
         const outcome = await super.commit(...args);
         once("after-commit");
@@ -275,8 +283,8 @@ describe("consolidation jobs over PostgreSQL", () => {
       },
     });
     let clean = "";
-    for (const point of ["manifest", "decide", "in-commit", "after-commit"]) {
-      const { database, ports } = await world(
+    for (const point of ["manifest", "checkpoint", "decide", "in-commit", "after-commit"]) {
+      const { database, decider, ports } = await world(
         undefined,
         (client) => new CrashingStore(crashingClient(client)),
       );
@@ -285,6 +293,7 @@ describe("consolidation jobs over PostgreSQL", () => {
         crash = point;
         await expect(runConsolidation(ports, scope, id)).rejects.toThrow(`crash ${point}`);
         expect((await runConsolidation(ports, scope, id)).state).toBe("committed");
+        expect(decider.calls).toHaveLength(2);
         expect((await ports.store.read(scope, id))!.committedEventIds).toEqual(REVISED);
         expect(await counts(database)).toBe("7/7/1");
         const events = await committedEvents(database);
@@ -313,6 +322,42 @@ describe("consolidation jobs over PostgreSQL", () => {
       expect(await cognition()).toBe(before);
     } finally {
       await down.database.close();
+    }
+  });
+
+  it("refuses changed policies or model aliases before making a model call", async () => {
+    const { database, decider, ports } = await world();
+    try {
+      const changedPolicy = {
+        ...ports,
+        policy: { ...ports.policy, policyVersion: "consolidation@new" },
+      };
+      const requested = await openJob(ports);
+      expect(await runConsolidationStep(changedPolicy, scope, requested)).toEqual({
+        state: "failed",
+        step: "manifest",
+      });
+      const variants = [
+        changedPolicy,
+        { ...ports, beliefPolicy: { ...ports.beliefPolicy, policyVersion: "belief@new" } },
+        { ...ports, policy: { ...ports.policy, modelAlias: "another-model" } },
+      ];
+      for (const [index, changed] of variants.entries()) {
+        const id = await openJob(ports, (index + 1) * DAY);
+        expect(await runConsolidationStep(ports, scope, id)).toEqual({
+          state: "manifested",
+          step: "manifest",
+        });
+        expect(await runConsolidationStep(changed, scope, id)).toEqual({
+          state: "failed",
+          step: "decide",
+        });
+        expect((await ports.store.read(scope, id))?.reason).toBe("consolidation-policy-changed");
+      }
+      expect(decider.calls).toHaveLength(0);
+      expect(await counts(database)).toBe("4/4/0");
+    } finally {
+      await database.close();
     }
   });
 

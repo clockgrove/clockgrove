@@ -112,6 +112,8 @@ export const CONSOLIDATION_REFUSAL_CODES = [
   "consolidation-stale-belief",
   /** A source's stored payload no longer matches its frozen hash. */
   "consolidation-manifest-changed",
+  /** The active policy version or model alias differs from the recorded inputs. */
+  "consolidation-policy-changed",
   /** The decision model failed or was unavailable. */
   "consolidation-model-failed",
 ] as const;

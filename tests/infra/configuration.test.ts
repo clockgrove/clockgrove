@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,7 @@ import {
   fixtureFailureReason,
   providerMessage,
   provisionOptions,
+  publishWorker,
   recordDeploymentPhase,
   tofuBounds,
   tofuDiagnostics,
@@ -645,6 +646,60 @@ describe("trusted issuer keys", () => {
     expect(trustedIssuerKeys([oidc], undefined)).toBeUndefined();
     expect(trustedIssuerKeys([], "")).toBeUndefined();
   });
+
+  it("publishes the staging issuer keys with the Worker and removes the secret file on failure", async () => {
+    const staging = await readJson(root, "infra/environments/staging.json");
+    const issuers = staging.authentication.trustedIssuers;
+    const keys = JSON.stringify({ [staging.authentication.testOwner.issuer]: key });
+    const url = (host: string) => `postgresql://${host}.example.test/world`;
+    const secrets = workerSecrets(
+      "s".repeat(32),
+      {
+        MANAGEMENT_DATABASE_URL: url("management"),
+        WORLD_AUTHORIZATION_DATABASE_URL: url("authorization"),
+      },
+      trustedIssuerKeys(issuers, keys),
+      undefined,
+    );
+    const work = await mkdtemp(path.join(tmpdir(), "clockgrove-worker-upload-"));
+    const config = path.join(work, "wrangler.json");
+    const secretFile = path.join(work, "worker-secrets.json");
+    let publications = 0;
+    try {
+      for (const failure of [false, true]) {
+        const publication = publishWorker(
+          async (phase: string, executable: string, args: string[]) => {
+            publications++;
+            expect(phase).toBe("Wrangler Worker publication");
+            expect(executable).toBe("wrangler");
+            expect(args).toEqual([
+              "deploy",
+              "--config",
+              config,
+              "--no-bundle",
+              "--secrets-file",
+              secretFile,
+            ]);
+            expect((await stat(secretFile)).mode & 0o777).toBe(0o600);
+            expect(JSON.parse(await readFile(secretFile, "utf8"))).toEqual({
+              ...secrets,
+              TRUSTED_ISSUER_KEYS: keys,
+            });
+            if (failure) throw new Error("provider refused publication");
+          },
+          "wrangler",
+          config,
+          secrets,
+        );
+        if (failure) await expect(publication).rejects.toThrow("provider refused publication");
+        else await publication;
+        await expect(stat(secretFile)).rejects.toMatchObject({ code: "ENOENT" });
+      }
+      expect(publications).toBe(2);
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("artifact keyring", () => {
@@ -997,13 +1052,12 @@ describe("provision retry", () => {
     expect(budgetSeconds + graceSeconds).toBeLessThanOrEqual(35 * 60);
   });
 
-  it("bounds grants, migrations and both publications with the shared budget and preserves timeout uncertainty", async () => {
+  it("bounds grants, migrations and Worker publication with the shared budget and preserves timeout uncertainty", async () => {
     // Local payloads stand in for psql, the migration CLI and Wrangler; cancellation and evidence
     // use the real subprocess path. No hosted database or Cloudflare outcome is claimed.
     const commands = [
       ["reviewed database-role grants", "psql", ["--file=-"]],
       ["database migrations", "node", ["migrate.mjs"]],
-      ["Wrangler secret publication", "wrangler", ["secret", "bulk"]],
       ["Wrangler Worker publication", "wrangler", ["deploy"]],
     ] as const;
     for (const [name, executable, args] of commands) {

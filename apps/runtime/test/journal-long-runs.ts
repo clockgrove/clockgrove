@@ -27,6 +27,7 @@ export const SCENARIOS = [
   ["fixture/reference", "months-fast-forward"],
   ["fixture/reference", "rain-shelter-comfort"],
   ["fixture/reference", "social-learning"],
+  ["fixture/reference", "stale-snack-dish"],
   ["fixture/reference", "street-dwell"],
   ["fixture/reference", "surface-marks"],
   ["fixture/reference", "walk-crossings"],

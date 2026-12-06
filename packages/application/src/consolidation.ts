@@ -114,10 +114,16 @@ export interface ConsolidationStore {
     manifest: ConsolidationManifest,
     manifestHash: string,
   ): Promise<boolean>;
-  /** manifested → decided; false when the row is not `manifested`. */
+  /** Appends one answer if the job is still manifested and has exactly `index` answers. */
+  checkpointDecision(
+    job: ConsolidationJobRecord,
+    index: number,
+    decision: ConsolidationDecision,
+  ): Promise<boolean>;
+  /** manifested → decided, only when the row holds the expected number of answers. */
   decide(
     job: ConsolidationJobRecord,
-    decisions: readonly ConsolidationDecision[],
+    decisionCount: number,
     proposals: readonly ConsolidationProposal[],
     proposalsHash: string,
   ): Promise<boolean>;
@@ -127,7 +133,7 @@ export interface ConsolidationStore {
     drafts: readonly CognitiveEventDraft[],
     heads: readonly { readonly beliefId: string; readonly revision: number }[],
   ): Promise<"committed" | "moved" | "consolidation-stale-belief">;
-  /** Any running state → failed with step and code; false when not running. Writes no cognitive event. */
+  /** Fails a running job at the given state and answer count. Writes no cognitive event. */
   fail(job: ConsolidationJobRecord, step: ConsolidationStep, code: string): Promise<boolean>;
 }
 
@@ -224,6 +230,10 @@ export async function runConsolidationStep(
 }
 
 async function manifestStep(ports: ConsolidationPorts, job: ConsolidationJobRecord): Promise<void> {
+  if (ports.policy.policyVersion !== job.policyVersion) {
+    await ports.store.fail(job, "manifest", "consolidation-policy-changed");
+    return;
+  }
   const sources = await ports.store.sources(job, ports.policy.maxManifestItems);
   const items: ConsolidationManifestItem[] = sources.map((source) => {
     const belief = source.kind === "belief" ? decodeBeliefRevised(source.payload) : undefined;
@@ -374,6 +384,14 @@ async function judge(
 async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord): Promise<void> {
   const { store, policy } = ports;
   const manifest = recorded(job.manifest, "manifest", job);
+  if (
+    policy.policyVersion !== manifest.policyVersion ||
+    ports.beliefPolicy.policyVersion !== manifest.beliefPolicyVersion ||
+    policy.modelAlias !== manifest.modelVersion
+  ) {
+    await store.fail(job, "decide", "consolidation-policy-changed");
+    return;
+  }
   const payloads = manifestPayloads(
     manifest,
     await store.payloads(
@@ -392,8 +410,9 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
     return item.eventId;
   };
   const candidates = consolidationCandidates(manifest, payloads, policy.maxDecisions);
-  const decisions: ConsolidationDecision[] = [];
-  for (const [index, candidate] of candidates.entries()) {
+  const decisions = [...recorded(job.decisions, "decisions", job)];
+  for (const candidate of candidates.slice(decisions.length)) {
+    const index = decisions.length;
     const judged = await judge(
       ports,
       `${job.consolidationId}:${index}`,
@@ -401,9 +420,10 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
       payloads.get(eventIdOf("episode", candidate.episodeId)) as EpisodeRecordedPayload,
     );
     if (judged.kind === "failed") {
-      await store.fail(job, "decide", "consolidation-model-failed");
+      await store.fail({ ...job, decisions }, "decide", "consolidation-model-failed");
       return;
     }
+    if (!(await store.checkpointDecision(job, index, judged.decision))) return;
     decisions.push(judged.decision);
   }
   let proposals: readonly ConsolidationProposal[];
@@ -418,10 +438,10 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
     checkConsolidationProposals(manifest, proposals);
   } catch (error) {
     if (!(error instanceof ConsolidationRefusal)) throw error;
-    await store.fail(job, "decide", error.code);
+    await store.fail({ ...job, decisions }, "decide", error.code);
     return;
   }
-  await store.decide(job, decisions, proposals, consolidationProposalsHash(proposals));
+  await store.decide(job, decisions.length, proposals, consolidationProposalsHash(proposals));
 }
 
 /** The models the job's decisions were answered by, sorted and joined, or `none`. */
@@ -503,6 +523,12 @@ export function replayConsolidation(
   readonly matches: boolean;
 } {
   const manifest = recorded(job.manifest, "manifest", job);
+  const expectedHash = recorded(job.proposalsHash, "proposals hash", job);
+  if (beliefPolicy.policyVersion !== manifest.beliefPolicyVersion)
+    throw new ConsolidationRefusal(
+      "consolidation-policy-changed",
+      `the belief policy does not match the frozen manifest for ${job.consolidationId}`,
+    );
   const payloads = manifestPayloads(manifest, stored);
   if (payloads === undefined)
     throw new ConsolidationRefusal(
@@ -517,5 +543,5 @@ export function replayConsolidation(
     simulationTime: job.simulationTime,
   });
   const proposalsHash = consolidationProposalsHash(proposals);
-  return { proposals, proposalsHash, matches: proposalsHash === job.proposalsHash };
+  return { proposals, proposalsHash, matches: proposalsHash === expectedHash };
 }

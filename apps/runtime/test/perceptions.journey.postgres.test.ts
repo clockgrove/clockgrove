@@ -538,7 +538,7 @@ fixtureIt(
           sourceEventType: "resource.consumed",
           // resource.consumed weighs 3 and the eater, the event's actor, adds 2: 5, over 4.
           salience: {
-            policyVersion: "clockgrove-salience@1",
+            policyVersion: "clockgrove-salience@2",
             score: 5,
             threshold: 4,
             reason: "participant",
@@ -552,7 +552,7 @@ fixtureIt(
             ],
             acquisition: "direct-perception",
             epistemic: "direct",
-            policyVersion: "clockgrove-salience@1",
+            policyVersion: "clockgrove-salience@2",
             modelVersion: "none",
           },
         }),

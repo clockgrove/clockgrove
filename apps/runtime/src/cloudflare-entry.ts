@@ -126,6 +126,7 @@ import {
   withHyperdrivePostgreSqlClient,
 } from "./hyperdrive-postgres.js";
 import { ingestionDeletionPort, ingestionPort } from "./ingestion.js";
+import { unpdfExtractor } from "./ingestion-pdf.js";
 import {
   PostgreSqlCausalInspector,
   PostgreSqlRuntimeOperator,
@@ -819,7 +820,7 @@ export function withIngestionPorts<T>(
   const session = artifactSession(env, true);
   if (session === undefined) throw new Error("ingestion requires ARTIFACT_KEYRING");
   return session((client, artifacts) =>
-    operation({ store: new PostgreSqlIngestionStore(client), artifacts }),
+    operation({ store: new PostgreSqlIngestionStore(client), artifacts, pdf: unpdfExtractor }),
   );
 }
 

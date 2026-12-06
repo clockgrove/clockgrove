@@ -296,6 +296,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       "outside-current-space-or-frame",
       "no-rain-protection",
       "not-perceived",
+      "believed-unavailable",
       "unavailable",
       "unreachable",
     ],

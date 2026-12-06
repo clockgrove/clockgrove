@@ -32,6 +32,9 @@ export const INGESTION_STATES = [
   "requested",
   "policy_validated",
   "artifact_stored",
+  "extracted",
+  "chunked",
+  "coverage_verified",
   "available",
   "rejected",
   "failed",
@@ -39,7 +42,24 @@ export const INGESTION_STATES = [
   "retired",
   "deleted",
 ] as const;
-export const INGESTION_STEPS = ["policy", "store", "publish"] as const;
+export const INGESTION_STEPS = [
+  "policy",
+  "store",
+  "extract",
+  "chunk",
+  "coverage",
+  "publish",
+] as const;
+/** Why a request ended `failed` beyond its step: `coverage` when its chunks fell short of the floor. */
+export const INGESTION_FAILURE_REASONS = ["coverage"] as const;
+/** Issue decision (#545): a chunk holds at most 2,000 characters (code points). */
+export const INGESTION_CHUNK_MAX_CHARACTERS = 2_000;
+/**
+ * Issue decision (#545): the policy's coverage floor. A source whose chunks cover less than this share
+ * of its extractable (non-whitespace) characters ends `failed` with reason `coverage`.
+ * `clockgrove.ingestion_coverage_met` enforces the same number.
+ */
+export const INGESTION_COVERAGE_FLOOR = 0.95;
 export const INGESTION_REJECTION_REASONS = [
   "ingest_grant_not_held",
   "privacy_class_not_granted",
@@ -65,6 +85,7 @@ export type IngestionAuthorityMode = (typeof INGESTION_AUTHORITY_MODES)[number];
 export type IngestionState = (typeof INGESTION_STATES)[number];
 export type IngestionStep = (typeof INGESTION_STEPS)[number];
 export type IngestionRejectionReason = (typeof INGESTION_REJECTION_REASONS)[number];
+export type IngestionFailureReason = (typeof INGESTION_FAILURE_REASONS)[number];
 export type IngestionRetention = (typeof INGESTION_RETENTIONS)[number];
 export type IngestionRefreshPolicy = (typeof INGESTION_REFRESH_POLICIES)[number];
 

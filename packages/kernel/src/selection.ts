@@ -1,5 +1,12 @@
-import type { ObjectId } from "@clockgrove/contracts";
-import { entityIsActive, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
+import {
+  entityIsActive,
+  type LearnedCognition,
+  type WorldBehaviorPolicy,
+  type WorldEntity,
+  type WorldState,
+} from "@clockgrove/domain";
+import { unseenFoodJudgement } from "./systems/utility/score.js";
 
 const NEEDED = { "seek-food": "food", "seek-water": "water" } as const;
 
@@ -9,10 +16,17 @@ const NEEDED = { "seek-food": "food", "seek-water": "water" } as const;
  * gone (retired, dead or no longer the resource kind), or it holds none of the resource. A target
  * that holds none stops an actor still walking to it and any actor in `unserved` (arrived and
  * consumed nothing); an actor settled at it keeps its action, which it has already carried out.
+ * Given the policy, time and learned cognition, an empty food holder the actor cannot see but
+ * believes in (`unseenFoodJudgement`) does not stop it: it cannot know the holder is empty.
  */
 export function impossibleSelections(
   state: WorldState,
   unserved: ReadonlySet<string> = new Set(),
+  judging?: {
+    readonly policy: WorldBehaviorPolicy;
+    readonly time: SimTimeMs;
+    readonly learned: LearnedCognition | undefined;
+  },
 ): ObjectId[] {
   const seekers = state.entities.filter(
     (actor) =>
@@ -33,7 +47,16 @@ export function impossibleSelections(
       target === undefined ||
       !entityIsActive(target) ||
       (kind === undefined ? target.shelter === undefined : target.resource?.kind !== kind);
-    const empty = !gone && kind !== undefined && (target.resource?.quantity ?? 0) <= 0;
+    const empty =
+      !gone &&
+      kind !== undefined &&
+      (target.resource?.quantity ?? 0) <= 0 &&
+      !(
+        kind === "food" &&
+        judging !== undefined &&
+        unseenFoodJudgement(state, actor, target, judging.time, judging.policy, judging.learned) ===
+          "believed"
+      );
     if (gone || (empty && (actor.movement?.status === "active" || unserved.has(actor.objectId))))
       stuck.push(actor.objectId as ObjectId);
   }
