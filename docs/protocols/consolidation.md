@@ -110,6 +110,21 @@ two runs over one manifest with the scripted decision route give byte-identical 
 events. Replay requires the recorded belief policy version and recomputes the proposals from the
 recorded decisions without calling a model.
 
+## ConsolidationRecorded body (version 1)
+
+| Member | Meaning |
+|---|---|
+| `consolidationId` | The job ID, `consolidation:` and a SHA-256; also the event's ID |
+| `provenance` | `acquisition: "consolidation"`, `epistemic: "inferred"`; its sources are the manifest items the committed revisions cite |
+| `manifestHash` | `sha256:` hash of the job's frozen manifest |
+| `committedEventIds` | The `BeliefRevised` event IDs committed with it, sorted and unique; may be empty |
+| `simulationTime` | When the job opened |
+
+`decodeConsolidationRecorded` decodes it; a malformed body is refused as
+`cognitive-provenance-missing`. Like a belief revision, it is written only by the world's system
+principal under the belief writer rule (`cognitive_event_belief_reviser`), never by the generic
+append, which refuses it with `BeliefRouteError`.
+
 ## Authority
 
 Only the world's system principal, `system:world:<world>`, writes jobs, manifests and committed

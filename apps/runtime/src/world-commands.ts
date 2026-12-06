@@ -29,6 +29,7 @@ import {
   type PartitionStateIntegrityReason,
   perceptionPolicyOf,
   plainValue,
+  type RelationshipPolicy,
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationDenial,
   type RuntimeFailureClass,
@@ -36,6 +37,7 @@ import {
   type RuntimeLogIds,
   type RuntimeMetrics,
   recordMetric,
+  relationshipPolicyOf,
   restoreWorldCommandValue,
   runtimeLogRecord,
   validateWorldBehaviorPack,
@@ -992,6 +994,7 @@ export class PostgreSqlCommandOwner {
           pack: WorldBehaviorPack;
           perception: WorldPerceptionPolicy | undefined;
           beliefs: BeliefPolicy | undefined;
+          relationships: RelationshipPolicy | undefined;
         }>
       | undefined;
     const read = () => {
@@ -1003,6 +1006,7 @@ export class PostgreSqlCommandOwner {
       perception: {
         policyFor: async () => (await read()).perception,
         beliefPolicyFor: async () => (await read()).beliefs,
+        relationshipPolicyFor: async () => (await read()).relationships,
       },
     };
   }
@@ -1044,7 +1048,12 @@ export class PostgreSqlCommandOwner {
       value: policies[index],
     }));
     const perception = perceptionPolicyOf(resources);
-    return { pack, perception, beliefs: worldBeliefPolicy(perception, resources) };
+    return {
+      pack,
+      perception,
+      beliefs: worldBeliefPolicy(perception, resources),
+      relationships: worldRelationshipPolicy(perception, resources),
+    };
   }
 }
 
@@ -1060,6 +1069,20 @@ export function worldBeliefPolicy(
   resources: readonly { readonly id: string; readonly version: number; readonly value: unknown }[],
 ): BeliefPolicy | undefined {
   return perception !== undefined ? beliefPolicyOf(resources) : undefined;
+}
+
+/**
+ * The relationship policy a native world's actors relate under, resolved as the scenario engine
+ * resolves it (`relationshipPolicyOf`; decided on issue 542): a world that declares cognitive actors
+ * relates under its `clockgrove.relationship-policy`, or the default (on) when it declares none; a
+ * policy that opts out turns relationships off. A world with no perception policy, such as the
+ * playground, gets none: it records no relationship.
+ */
+export function worldRelationshipPolicy(
+  perception: WorldPerceptionPolicy | undefined,
+  resources: readonly { readonly id: string; readonly version: number; readonly value: unknown }[],
+): RelationshipPolicy | undefined {
+  return perception !== undefined ? relationshipPolicyOf(resources) : undefined;
 }
 
 /**

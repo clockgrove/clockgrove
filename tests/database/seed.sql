@@ -185,6 +185,52 @@ BEGIN
 END;
 $$;
 
+-- One contract-valid relationship revision per tenant, by its world's system principal, and the
+-- actor's current relationship it leaves (issue 542), after the tenant's belief revision.
+DO $$
+BEGIN
+  IF to_regclass('clockgrove.actor_relationships') IS NOT NULL THEN
+    WITH fixture AS (
+      SELECT tenant, world, timeline, suffix, sequence,
+             jsonb_build_object('relationshipId', 'relationship:' || repeat(suffix, 64),
+               'fromActorId', 'actor-' || suffix, 'toActorId', 'actor-' || suffix || '-friend',
+               'type', 'trust', 'magnitude', 2500, 'revision', 1, 'previousRevisionId', null,
+               'cause', 'evidence',
+               'evidence', jsonb_build_object('kind', 'presence', 'perceptionId', 'perception-' || suffix || '-1',
+                 'sourceEventId', 'event-' || suffix || '-public'),
+               'reinforcedAt', 4, 'simulationTime', 4,
+               'provenance', jsonb_build_object(
+                 'ownerActorId', 'actor-' || suffix,
+                 'sources', jsonb_build_array(
+                   jsonb_build_object('kind', 'perception', 'id', 'perception-' || suffix || '-1', 'revision', 1),
+                   jsonb_build_object('kind', 'event', 'id', 'event-' || suffix || '-public', 'revision', 1)),
+                 'acquisition', 'direct-perception', 'epistemic', 'direct', 'policyVersion', 'p1',
+                 'modelVersion', 'none')) AS payload
+        FROM (VALUES ('tenant-a', 'world-a', 'timeline-a', 'a', 4), ('tenant-b', 'world-b', 'timeline-b', 'b', 3))
+          AS seeded (tenant, world, timeline, suffix, sequence)
+    ), revisions AS (
+      INSERT INTO clockgrove.cognitive_events (
+        tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type,
+        schema_version, simulation_time, privacy_class, payload, payload_hash, principal_id, command_id,
+        authority_decision_id
+      )
+      SELECT tenant, world, timeline, 'actor-' || suffix, sequence, 'relationship-revision:' || repeat(suffix, 64),
+             'RelationshipRevised', 1, 4, 'private_cognition', payload, 'hash-relationship-revision-' || suffix,
+             'system:world:' || world, 'command-' || suffix, 'authority:command-' || suffix
+        FROM fixture
+      RETURNING tenant_id, world_id, timeline_id, actor_id, event_id, payload, principal_id
+    )
+    INSERT INTO clockgrove.actor_relationships (
+      tenant_id, world_id, timeline_id, actor_id, relationship_id, to_actor_id, relationship_type, revision,
+      revision_event_id, magnitude, payload, principal_id
+    )
+    SELECT tenant_id, world_id, timeline_id, actor_id, payload ->> 'relationshipId', payload ->> 'toActorId',
+           payload ->> 'type', 1, event_id, 2500, payload, principal_id
+      FROM revisions;
+  END IF;
+END;
+$$;
+
 -- The world graph of tenant-a (0097), as its world's system principal projects it from the seeded
 -- public event: an object node located in its space node, with the edge's source evidence.
 DO $$

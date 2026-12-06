@@ -139,6 +139,7 @@ relationships?)` gives the same pairs in `relationships`, empty without the argu
 
 ## Storage
 
-Relationships have no writer yet. Both writers of `clockgrove.cognitive_events`, the generic
-cognitive append and the perception pass (`PostgreSqlPerceptionStore.record`), refuse a
-`RelationshipRevised` with `RelationshipRouteError` before any transaction.
+The world's perception pass records each revision once, as `system:world:<world>`, with its
+current-relationship row in `clockgrove.actor_relationships`
+([recording relationships](../../../docs/protocols/cognitive-events.md#recording-relationships-issue-542)).
+The generic cognitive append refuses a `RelationshipRevised` with `RelationshipRouteError`.

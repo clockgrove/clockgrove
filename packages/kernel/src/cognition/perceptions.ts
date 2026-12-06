@@ -300,9 +300,23 @@ function perceptionDraft(input: {
   };
 }
 
-/** The hash of an actor's cognitive stream: SHA-256 of the canonical `[eventId, payloadHash]` list. */
+/**
+ * SHA-256 of the canonical `[eventId, payloadHash]` list. Preserve stream order for perceptions,
+ * episodes and beliefs. Place relationship revisions last, ordered by event ID, because their
+ * positions relative to other events depend on whether the fold runs by command or replay page.
+ */
 export function cognitionHash(
-  events: readonly { readonly eventId: string; readonly payloadHash: string }[],
+  events: readonly {
+    readonly eventId: string;
+    readonly payloadHash: string;
+    readonly type?: CognitiveEventDraft["type"];
+  }[],
 ): string {
-  return `sha256:${sha256Hex(canonicalBytes(events.map((event) => [event.eventId, event.payloadHash])))}`;
+  const stream = events.filter(({ type }) => type !== "RelationshipRevised");
+  const relationships = events
+    .filter(({ type }) => type === "RelationshipRevised")
+    .sort((left, right) =>
+      left.eventId < right.eventId ? -1 : left.eventId > right.eventId ? 1 : 0,
+    );
+  return `sha256:${sha256Hex(canonicalBytes([...stream, ...relationships].map((event) => [event.eventId, event.payloadHash])))}`;
 }

@@ -127,8 +127,11 @@ ID. The lookup uses the index `cognitive_events_episode_source`, never the actor
 
 `rebuildActorCognition` (`packages/application/src/world-perception.ts`) replays a partition's
 journal from birth through a sequence with the same fold. It answers one actor's perceptions,
-episodes and, given the world's belief policy, belief revisions, with `cognitionHash`: the SHA-256 of
-the canonical `[eventId, payloadHash]` list. It equals the hash of the stored stream.
+episodes and, given the world's policies, belief and relationship revisions, with `cognitionHash`:
+the SHA-256 of the canonical `[eventId, payloadHash]` list. Compute it over the perceptions,
+episodes and beliefs in stream order, then the relationship revisions in event-ID order. This lets
+the same revisions hash identically when the live pass appends them by command and the rebuild
+appends them by replay page.
 
 ## BeliefRevised body (version 2)
 
@@ -264,26 +267,28 @@ A revision's event ID is `relationship-revision:` and the SHA-256 of canonical
 refused as `cognitive-provenance-missing`. The kernel's update policy is in
 [relationships](../../packages/kernel/docs/relationships.md).
 
-Relationships never grant authorization. Nothing writes them yet. Both writers,
-`PostgreSqlCognitiveJournal.append` and `PostgreSqlPerceptionStore.record`, refuse a
-`RelationshipRevised` with `RelationshipRouteError` (code `relationship-route`). The table's
-`event_type` check does not admit the type.
+Relationships never grant authorization.
+
+### Recording relationships (issue 542)
+
+`recordWorldPerceptions` records revisions and current rows in the same transaction as the
+batch's perceptions. `cognitive_event_relationship_reviser` requires the world's system principal
+and an allowed command in its world and timeline. Generic append returns `relationship-route`.
+`clockgrove.actor_relationships` is keyed by tenant, timeline, actor and relationship. The row's
+payload, revision, magnitude, type and target match its latest revision. The key is fixed,
+revisions only move forward and rows are retained. Reads require `private_cognition`.
+`runtime_world_cognition_reader` limits them to the world's system principal and unrevoked members.
+
+The pass reads each actor's first 256 edges by ID plus edges touched by evidence, starting at the
+last revision before the batch. Selected edges decay through the end of the command or recovery
+page. Untouched overflow edges keep their current revision. Redelivery records nothing.
+`PostgreSqlPerceptionStore.actorRelationships` returns the first 256 edges without folding their
+stream. Native parity compares revision values and IDs, with journal-derived evidence compared by
+kind.
 
 ## ConsolidationRecorded body (version 1)
 
-| Member | Meaning |
-|---|---|
-| `consolidationId` | The job ID, `consolidation:` and a SHA-256; also the event's ID |
-| `provenance` | `acquisition: "consolidation"`, `epistemic: "inferred"`; its sources are the manifest items the committed revisions cite |
-| `manifestHash` | `sha256:` hash of the job's frozen manifest |
-| `committedEventIds` | The `BeliefRevised` event IDs committed with it, sorted and unique; may be empty |
-| `simulationTime` | When the job opened |
-
-`decodeConsolidationRecorded` decodes it; a malformed body is refused as
-`cognitive-provenance-missing`. Like a belief revision, it is written only by the world's system
-principal under the belief writer rule (`cognitive_event_belief_reviser`), never by the generic
-append, which refuses it with `BeliefRouteError`. The job contract is in
-[consolidation](consolidation.md).
+See the [consolidation event contract](consolidation.md#consolidationrecorded-body-version-1).
 
 ## Storage: the actor's cognitive stream
 

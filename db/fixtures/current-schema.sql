@@ -71,6 +71,33 @@ INSERT INTO clockgrove.events (
   '{"fixture":"1"}', '{"fixture":true}', convert_to('{"schemaVersion":2}', 'UTF8')
 );
 
+-- A relationship revision by the world's system principal and the current relationship it leaves.
+WITH revision AS (
+  INSERT INTO clockgrove.cognitive_events (
+    tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type, schema_version,
+    simulation_time, privacy_class, payload, payload_hash, principal_id, command_id, authority_decision_id
+  ) VALUES (
+    'tenant-fixture', 'world-fixture', 'timeline-fixture', 'actor-fixture', 1,
+    'relationship-revision:' || repeat('f', 64), 'RelationshipRevised', 1, 0, 'private_cognition',
+    jsonb_build_object(
+      'relationshipId', 'relationship:' || repeat('f', 64), 'fromActorId', 'actor-fixture',
+      'toActorId', 'actor-fixture-friend', 'type', 'familiarity', 'magnitude', 1500, 'revision', 1,
+      'previousRevisionId', null, 'cause', 'evidence',
+      'evidence', '{"kind":"presence","perceptionId":"perception-fixture","sourceEventId":"event-fixture"}'::jsonb,
+      'reinforcedAt', 0, 'simulationTime', 0,
+      'provenance', '{"ownerActorId":"actor-fixture","sources":[{"kind":"perception","id":"perception-fixture","revision":1},{"kind":"event","id":"event-fixture","revision":1}],"acquisition":"direct-perception","epistemic":"direct","policyVersion":"p1","modelVersion":"none"}'::jsonb),
+    'sha256:relationship-fixture', 'system:world:world-fixture', 'command-fixture', 'decision-fixture'
+  )
+  RETURNING tenant_id, world_id, timeline_id, actor_id, event_id, payload, principal_id
+)
+INSERT INTO clockgrove.actor_relationships (
+  tenant_id, world_id, timeline_id, actor_id, relationship_id, to_actor_id, relationship_type, revision,
+  revision_event_id, magnitude, payload, principal_id
+)
+SELECT tenant_id, world_id, timeline_id, actor_id, payload ->> 'relationshipId', payload ->> 'toActorId',
+       payload ->> 'type', 1, event_id, 1500, payload, principal_id
+  FROM revision;
+
 INSERT INTO clockgrove.event_dispatches (
   tenant_id, world_id, timeline_id, partition_id, space_id, dispatch_id, event_id,
   channel, status, privacy_class, payload
