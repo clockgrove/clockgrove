@@ -25,6 +25,7 @@
     "LICENSE",
     "LICENSES/**",
     "mise.toml",
+    "package.json",
     "pnpm-workspace.yaml",
     "provenance.json",
     "README.md",

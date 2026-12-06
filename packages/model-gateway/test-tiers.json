@@ -2,16 +2,16 @@
   "test/decide.journey.test.ts": {
     "tier": 0,
     "seconds": 0.1,
-    "claim": "Decide on the model gateway port"
+    "claim": "Decision calls keep unpriced usage unknown, require every named question answered and price failed calls honestly"
   },
   "test/model-gateway.journey.test.ts": {
     "tier": 0,
     "seconds": 1.3,
-    "claim": "Model gateway through the AI SDK adapter"
+    "claim": "The AI SDK adapter streams replies, accounts tokens and cost by type, and falls back only before first bytes"
   },
   "test/production-route.journey.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Production model route (live)"
+    "claim": "The live production route answers through resident.conversation and records model, tokens and cost"
   }
 }

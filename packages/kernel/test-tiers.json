@@ -2,7 +2,7 @@
   "test/beliefs.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Belief update policy"
+    "claim": "A belief forms from supporting evidence, ignores a repeated episode and is marked contradicted when it fails"
   },
   "test/boundary-exchange.journey.test.ts": {
     "tier": 0,
@@ -17,68 +17,68 @@
   "test/cognition-fold.test.ts": {
     "tier": 0,
     "seconds": 0.1,
-    "claim": "FoldWorldCognition: the two-step relationship path"
+    "claim": "Folding events revises the keeper's belief in the dish from its meals, once"
   },
   "test/deterministic-seams.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Simulation time"
+    "claim": "Simulation time accepts only the 63-bit non-negative range and rejects non-bigint values without coercion"
   },
   "test/event-volume.test.ts": {
     "tier": 0,
     "seconds": 0.6,
-    "claim": "Event volume follows semantic changes"
+    "claim": "The events a run emits do not depend on how often the simulation steps"
   },
   "test/executor.test.ts": {
     "tier": 0,
     "seconds": 0.2,
-    "claim": "Kernel executor over the world registry"
+    "claim": "The kernel executor never throws on malformed input and runs its goldens and fuzz on current payloads"
   },
   "test/fnv1a64.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Fnv1a64Hex"
+    "claim": "The FNV-1a 64-bit hash keeps its pinned outputs, and IDs derived from it never change"
   },
   "test/learned-cognition.test.ts": {
     "tier": 0,
     "seconds": 0.1,
-    "claim": "Learned cognition as decision input"
+    "claim": "An actor decides on a learned belief as on the equivalent scripted one and keeps the 64 best entries"
   },
   "test/lifecycle-continuation.test.ts": {
     "tier": 0,
     "seconds": 0.5,
-    "claim": "Bounded continuation"
+    "claim": "A bounded lifecycle continuation refuses a re-rolled stream and chains to the unbounded result"
   },
   "test/lifecycle-generations.test.ts": {
     "tier": 0,
     "seconds": 0.4,
-    "claim": "Population over generations"
+    "claim": "At the population cap the dead move to the lineage instead of the birth being refused"
   },
   "test/lifecycle-kinds.test.ts": {
     "tier": 0,
     "seconds": 0.2,
-    "claim": "Kinds and mates"
+    "claim": "Kinds without a lifecycle skip aging and death, and single-kind policies and bad co-parents are refused"
   },
   "test/lifecycle.long-run.test.ts": {
     "tier": 2,
     "seconds": 9.3,
-    "claim": "Long runs: evidence",
+    "claim": "Every lifecycle horizon, 30 days to a year, runs and its evidence section passes the schema",
     "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
   },
   "test/location-rule.test.ts": {
     "tier": 0,
     "seconds": 0.5,
-    "claim": "Decision stops (item 1): moving commands (items 2 and 4)"
+    "claim": "A decision that stops a walk or moving commands put the actor in the right shelter and location"
   },
   "test/pack-fixtures.test.ts": {
     "tier": 0,
     "seconds": 0.1,
-    "claim": "Pack fixtures"
+    "claim": "Every fixture pack and every hash-changing mutation of it still builds"
   },
   "test/perception.test.ts": {
     "tier": 0,
     "seconds": 0.2,
-    "claim": "Kernel audience resolver evidence"
+    "claim": "The audience resolver covers every reason and refusal code the perception contract names"
   },
   "test/plant-yield.journey.test.ts": {
     "tier": 0,
@@ -88,12 +88,12 @@
   "test/portal.test.ts": {
     "tier": 0,
     "seconds": 0.3,
-    "claim": "Portal navigation (graph 3): movement event authority"
+    "claim": "Movement routes through an open portal, crosses on leaving the near anchor and reroutes once it closes"
   },
   "test/random-streams.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Versioned production named random streams"
+    "claim": "Named random streams match fixed upstream goldens and each name derives independently of the selected set"
   },
   "test/redecide.journey.test.ts": {
     "tier": 0,
@@ -103,7 +103,7 @@
   "test/relationships.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Relationship policy: reviseRelationship"
+    "claim": "Relationship revisions build familiarity from presence up to a cap, and policy breaches are refused at their path"
   },
   "test/resource-accounting.journey.test.ts": {
     "tier": 0,
@@ -113,22 +113,22 @@
   "test/rules-continuation.test.ts": {
     "tier": 0,
     "seconds": 0.1,
-    "claim": "EvaluateRules over world.advance continuation chains"
+    "claim": "Rule evaluation split across advance calls matches the uninterrupted run"
   },
   "test/rules-fuzz.test.ts": {
     "tier": 0,
     "seconds": 1.1,
-    "claim": "Rule AST fuzz (rule-ast-fuzz-v1)"
+    "claim": "Fuzzed rule ASTs replay from their seed, refuse invalid forms with exact codes and evaluate valid ones identically"
   },
   "test/scheduler.test.ts": {
     "tier": 0,
     "seconds": 1,
-    "claim": "Catch-up differential pairs"
+    "claim": "Catching up in bounded chained calls matches a single unbounded call over every pinned pair"
   },
   "test/sha256.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Sha256Hex"
+    "claim": "The kernel's own SHA-256 matches WebCrypto at every padding boundary"
   },
   "test/shelter-location.journey.test.ts": {
     "tier": 0,
@@ -138,7 +138,7 @@
   "test/spatial.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Anchor routing: spatial index port"
+    "claim": "Routing finds the cheapest anchor route with ascending-id tie breaks, and the spatial index agrees"
   },
   "test/surface.journey.test.ts": {
     "tier": 0,

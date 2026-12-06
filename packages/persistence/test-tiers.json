@@ -2,21 +2,21 @@
   "test/artifact-crypto.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Artifact envelope v1 and data-key wrap formats"
+    "claim": "Sealed artifact envelopes reproduce their pinned golden bytes and fail closed on wrong keys, AAD or tampering"
   },
   "test/postgres-journal.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "PostgreSQL journal adapter"
+    "claim": "The PostgreSQL journal commits before notifying, survives a lost response and maps byte mismatches to invariant errors"
   },
   "test/postgres-transaction.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "PostgreSQL transaction-local authorization"
+    "claim": "Every authority setting is installed with transaction-local set_config calls, never session-wide"
   },
   "test/postgres-world-owner.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Canonical tenant membership: native owner's transactional epoch fence"
+    "claim": "The native owner's epoch fence returns an exact decided receipt without rechecking epochs or rerunning the step"
   }
 }

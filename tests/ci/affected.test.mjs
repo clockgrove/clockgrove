@@ -13,7 +13,7 @@ import { affectedPackages, affectedSuites } from "../../scripts/ci/affected.mjs"
 
 const root = path.resolve(import.meta.dirname, "../..");
 
-async function commitChanging(file) {
+async function commitChanging(file, content = `changed by ${file}\n`) {
   const scratch = await mkdtemp(path.join(tmpdir(), "affected-"));
   const env = {
     ...process.env,
@@ -27,7 +27,7 @@ async function commitChanging(file) {
     execFileSync("git", args, { cwd: root, env, input, encoding: "utf8" }).trim();
   try {
     git(["read-tree", "HEAD"]);
-    const blob = git(["hash-object", "-w", "--stdin"], `changed by ${file}\n`);
+    const blob = git(["hash-object", "-w", "--stdin"], content);
     git(["update-index", "--add", "--cacheinfo", `100644,${blob},${file}`]);
     return git(["commit-tree", git(["write-tree"]), "-p", "HEAD", "-m", `change ${file}`]);
   } finally {
@@ -49,5 +49,18 @@ it("runs no uncached suite for a docs-only change and the runtime's for a runtim
     runtime: true,
     database: true,
     replay: false,
+  });
+});
+
+it("runs every uncached suite when the root package.json, which defines their commands, changes", async () => {
+  const manifest = JSON.parse(
+    execFileSync("git", ["show", "HEAD:package.json"], { cwd: root, encoding: "utf8" }),
+  );
+  manifest.scripts["affected-probe"] = "true";
+  const change = await commitChanging("package.json", `${JSON.stringify(manifest, null, 2)}\n`);
+  expect(affectedSuites(affectedPackages("HEAD", change))).toEqual({
+    runtime: true,
+    database: true,
+    replay: true,
   });
 });

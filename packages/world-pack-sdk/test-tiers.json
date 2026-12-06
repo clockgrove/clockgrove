@@ -2,11 +2,11 @@
   "test/migrations.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Migration declarations: planWorldPackMigration"
+    "claim": "Pack migration declarations are planned, and invalid or ambiguous ones are refused with their paths"
   },
   "test/refusals.test.ts": {
     "tier": 0,
     "seconds": 0.6,
-    "claim": "World pack refusals: pack size"
+    "claim": "An oversize or malformed world pack is refused at the exact manifest path"
   }
 }

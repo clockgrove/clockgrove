@@ -2,7 +2,7 @@
   "ci/affected.test.mjs": {
     "tier": 0,
     "seconds": 0,
-    "claim": "A docs-only change runs no uncached tier 0 suite (runtime, database, replay); a runtime source change runs the runtime and database suites"
+    "claim": "A docs-only change runs no uncached tier 0 suite (runtime, database, replay); a runtime source change runs the runtime and database suites; a root package.json change runs all three"
   },
   "ci/qualify-wave1-long-runs.test.mjs": {
     "tier": 0,
@@ -52,7 +52,7 @@
   "ci/testkit-runtime.test.mjs": {
     "tier": 0,
     "seconds": 0,
-    "claim": "@clockgrove/testkit/runtime"
+    "claim": "The test kit lends one runtime to worlds in turn, each with its own storage and clock"
   },
   "cloud/environment.journey.test.mjs": {
     "tier": 0,
@@ -62,7 +62,7 @@
   "infra/configuration.test.ts": {
     "tier": 1,
     "seconds": 12.5,
-    "claim": "Infrastructure validator: hosted deploy inputs",
+    "claim": "The infrastructure validator rejects unreviewed fields, secret-shaped values and Wrangler drift from the manifest",
     "reason": "Measured 12.5 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "infra/retire.journey.test.mjs": {
@@ -73,16 +73,16 @@
   "infra/secrets.test.mjs": {
     "tier": 0,
     "seconds": 0.9,
-    "claim": "Repository secret-value guard: derived values"
+    "claim": "The secret guard classifies pinned dependency versions without hiding credential bindings"
   },
   "replay/journal-event-goldens.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Hash-correct journal event goldens"
+    "claim": "Each committed journal event golden carries the correct hash of its payload"
   },
   "replay/journal-replay.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Journal replay"
+    "claim": "Journal replay decodes the current golden, refuses version 1 events and rejects out-of-order ingestion"
   }
 }

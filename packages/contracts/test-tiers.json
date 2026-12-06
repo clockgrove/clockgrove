@@ -27,7 +27,7 @@
   "test/owner-controls.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Owner controls"
+    "claim": "Effect approval, uncertainty and MCP installation answers decode, and the client entry exports them"
   },
   "test/protocol-conformance.test.ts": {
     "tier": 0,

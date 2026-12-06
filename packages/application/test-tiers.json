@@ -32,12 +32,12 @@
   "test/timeline-clock.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Committed timeline clock policy"
+    "claim": "The timeline clock installs paused, keeps earned backlog through pauses and clamps backwards server time"
   },
   "test/world-command-authorization.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Physical world-command authorization"
+    "claim": "Only committed participation's world-command authority admits a world command"
   },
   "test/world-provisioning.test.ts": {
     "tier": 0,

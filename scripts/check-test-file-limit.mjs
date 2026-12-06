@@ -96,12 +96,24 @@ export function limitProblems(list, baseList) {
   return problems;
 }
 
+// A claim states what the file protects: one that only repeats the file's name says nothing.
+const bare = (text) => text.toLowerCase().replace(/[^a-z0-9]/gu, "");
+const fileNames = (file) => {
+  const name = file.split("/").pop();
+  return new Set([name, name.replace(/\.test\.[cm]?[jt]sx?$/u, "")].map(bare));
+};
+
 /**
  * One problem per test file no tier list names, per listed file that is not a test file, and per
- * entry without a known tier, a claim or its measured seconds, or above tier 0 without a reason.
+ * entry without a known tier, a claim of its own or its measured seconds, or above tier 0 without
+ * a reason. A claim that repeats the file's name, or that another file also claims, is no claim.
  */
 export function tierListProblems(testFiles, entries) {
   const problems = [];
+  const claimants = new Map();
+  for (const [file, { claim }] of entries)
+    if (typeof claim === "string" && claim.trim())
+      claimants.set(claim.trim(), [...(claimants.get(claim.trim()) ?? []), file]);
   const listed = new Set(entries.map(([file]) => file));
   const present = new Set(testFiles);
   for (const file of testFiles)
@@ -116,6 +128,15 @@ export function tierListProblems(testFiles, entries) {
       problems.push(`${file}: tier ${entry.tier} is not one of ${TIERS.join(", ")}`);
     if (typeof entry.claim !== "string" || entry.claim.trim() === "")
       problems.push(`${file}: no claim`);
+    else if (fileNames(file).has(bare(entry.claim)))
+      problems.push(`${file}: its claim repeats the file name; state what it protects`);
+    else if (claimants.get(entry.claim.trim()).length > 1)
+      problems.push(
+        `${file}: its claim is also ${claimants
+          .get(entry.claim.trim())
+          .filter((other) => other !== file)
+          .join(", ")}'s; state what this file protects`,
+      );
     if (typeof entry.seconds !== "number") problems.push(`${file}: no measured seconds`);
     if (entry.tier > 0 && !entry.reason?.trim())
       problems.push(`${file}: tier ${entry.tier} needs a reason`);
@@ -158,8 +179,11 @@ export async function checkTestFileLimit(root) {
     tierListProblems(
       ["a/test/x.test.ts", "a/test/y.test.ts"],
       [
-        ["a/test/x.test.ts", { tier: 1, seconds: 2, claim: "x" }],
+        ["a/test/x.test.ts", { tier: 1, seconds: 2, claim: "Keeps x whole" }],
         ["a/test/z.test.ts", { tier: 0, seconds: 1, claim: " " }],
+        ["a/test/name.long-run.test.ts", { tier: 0, seconds: 1, claim: "Name.long-run.test.ts" }],
+        ["a/test/v.test.ts", { tier: 0, seconds: 1, claim: "Shared" }],
+        ["a/test/w.test.ts", { tier: 0, seconds: 1, claim: "Shared" }],
       ],
     ),
     [
@@ -167,6 +191,12 @@ export async function checkTestFileLimit(root) {
       "a/test/x.test.ts: tier 1 needs a reason",
       `a/test/z.test.ts: listed in a ${TIER_LIST}, but no such test file`,
       "a/test/z.test.ts: no claim",
+      `a/test/name.long-run.test.ts: listed in a ${TIER_LIST}, but no such test file`,
+      "a/test/name.long-run.test.ts: its claim repeats the file name; state what it protects",
+      `a/test/v.test.ts: listed in a ${TIER_LIST}, but no such test file`,
+      "a/test/v.test.ts: its claim is also a/test/w.test.ts's; state what this file protects",
+      `a/test/w.test.ts: listed in a ${TIER_LIST}, but no such test file`,
+      "a/test/w.test.ts: its claim is also a/test/v.test.ts's; state what this file protects",
     ],
     "tier list negative control",
   );

@@ -2,7 +2,7 @@
 // it changes, recording no receipts. Receipts, the evidence manifest and the immutable candidate are
 // built only when a release candidate is cut (a dispatched Quality run) and nightly in Qualification,
 // both through scripts/bootstrap.mjs. Imports nothing outside Node, so it runs before the install.
-// Its test commands run tier 0 only (CLOCKGROVE_TEST_TIER=0, issue 726), and the suites Turborepo
+// Its test commands run tier 0 only (CLOCKGROVE_TEST_TIER=0, issue 726), infra-validate every tier, and the suites Turborepo
 // never caches run only when scripts/ci/affected.mjs says the change can affect them, so a
 // docs-only change runs no runtime or database test (docs/runbooks/testing.md, "Test tiers").
 //
@@ -57,6 +57,17 @@ export function changeScope(changed, directory = root) {
     supplyChain: changed.some((file) => dependencyPaths.test(file)),
     infrastructure: changed.some((file) => infrastructurePaths.test(file) || closure.has(file)),
   };
+}
+
+// Commands that run every tier of their files: infra-validate runs only when a change touches the
+// infrastructure, and then its own tier 1 test (tests/infra/configuration.test.ts) is the file such a
+// change most affects, so the pull request runs it before merge rather than after.
+export const untieredCommands = new Set(["infra-validate"]);
+
+/** The environment a share's command runs in: tier 0 unless the command runs every tier. */
+export function commandEnvironment(name, environment = process.env) {
+  const { CLOCKGROVE_TEST_TIER: tier = "0", ...rest } = environment;
+  return untieredCommands.has(name) ? rest : { ...rest, CLOCKGROVE_TEST_TIER: tier || "0" };
 }
 
 // Every uncached suite runs when the change is unknown (no usable base).
@@ -120,11 +131,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.log(
       `tier ${tier}; ${commands.map(([name]) => name).join(", ") || "nothing this change can affect"}`,
     );
-    const env = { ...process.env, CLOCKGROVE_TEST_TIER: tier };
     const failed = [];
     for (const [name, argv] of commands) {
       const started = performance.now();
-      const result = spawnSync(argv[0], argv.slice(1), { cwd: root, stdio: "inherit", env });
+      const result = spawnSync(argv[0], argv.slice(1), {
+        cwd: root,
+        stdio: "inherit",
+        env: commandEnvironment(name),
+      });
       const seconds = ((performance.now() - started) / 1000).toFixed(1);
       console.log(`${name}: ${result.status === 0 ? "passed" : "failed"} in ${seconds} s`);
       if (result.status !== 0) failed.push(name);

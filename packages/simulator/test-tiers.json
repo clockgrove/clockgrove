@@ -7,7 +7,7 @@
   "test/cli/defect.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Internal defects"
+    "claim": "An internal defect exits 70 with a stderr diagnostic and no stdout result document"
   },
   "test/cli/diff.test.ts": {
     "tier": 0,
@@ -17,7 +17,7 @@
   "test/cli/end-to-end.test.ts": {
     "tier": 0,
     "seconds": 1.8,
-    "claim": "The bin entry"
+    "claim": "The installed executable exits with the same codes and result documents as the in-process command table"
   },
   "test/cli/pack.long-run.test.ts": {
     "tier": 2,
@@ -28,29 +28,29 @@
   "test/cli/pack.test.ts": {
     "tier": 0,
     "seconds": 2.3,
-    "claim": "Pack validate: pack build"
+    "claim": "Pack validate and build write one reproducible artifact, never overwrite one, and exit with the right codes"
   },
   "test/cli/scenario.long-run.test.ts": {
     "tier": 2,
     "seconds": 0.3,
-    "claim": "Simulate scenario through the executable",
+    "claim": "The scenario command replays one small scenario of another pack and matches its golden",
     "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
   },
   "test/cli/scenario.test.ts": {
     "tier": 1,
     "seconds": 7.8,
-    "claim": "Simulate scenario through the executable",
+    "claim": "The scenario command replays every small-pack scenario in Node and workerd and refuses unknown or ambiguous names",
     "reason": "Measured 7.8 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/cli/simulate.test.ts": {
     "tier": 0,
     "seconds": 4.5,
-    "claim": "Simulate seed: simulate command and advance"
+    "claim": "Seed, command and advance run a world from an artifact or directory and refuse bad projections and commands"
   },
   "test/cli/usage.test.ts": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Usage errors"
+    "claim": "Bad arguments exit 2 with status usage, a stable code and no file written"
   },
   "test/closed-world.journey.test.ts": {
     "tier": 0,
@@ -60,13 +60,13 @@
   "test/conformance/conformance.long-run.test.ts": {
     "tier": 2,
     "seconds": 134.4,
-    "claim": "Pack conformance: pack ${pack.name}",
+    "claim": "Every pack scenario replays in Node and its workerd set replays in workerd, matching the goldens",
     "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
   },
   "test/conformance/conformance.test.ts": {
     "tier": 0,
     "seconds": 7.2,
-    "claim": "Pack conformance"
+    "claim": "Every committed pack validates, builds reproducibly, seeds genesis and keeps engine sources free of pack names"
   },
   "test/conformance/external.journey.test.ts": {
     "tier": 0,
@@ -81,7 +81,7 @@
   "test/conformance/negative-controls.test.ts": {
     "tier": 0,
     "seconds": 4.2,
-    "claim": "Conformance negative controls"
+    "claim": "A mismatched or missing conformance reference fails and names the first differing event"
   },
   "test/conformance/regenerate.journey.test.ts": {
     "tier": 2,
@@ -97,7 +97,7 @@
   "test/genesis.test.ts": {
     "tier": 0,
     "seconds": 1,
-    "claim": "SeedGenesis"
+    "claim": "Seeding a world from a pack gives identical bytes for a reordered source and refuses bad input with published codes"
   },
   "test/scenario/beliefs.journey.test.ts": {
     "tier": 0,
@@ -107,7 +107,7 @@
   "test/scenario/learned-choice.journey.test.ts": {
     "tier": 0,
     "seconds": 4.7,
-    "claim": "Cognition settled by the scenario runner"
+    "claim": "Turning learning on or off in a scenario changes the hungry actor's choice as recorded"
   },
   "test/scenario/relationships.journey.test.ts": {
     "tier": 1,
@@ -118,23 +118,23 @@
   "test/scenario/rule-firing.journey.test.ts": {
     "tier": 0,
     "seconds": 2.4,
-    "claim": "Rule firings in the scenario engine"
+    "claim": "A fired rule runs its intent as a command carrying a firing ID that re-runs reproduce"
   },
   "test/scenario/scenario.test.ts": {
     "tier": 0,
     "seconds": 0.4,
-    "claim": "RunScenario refusals"
+    "claim": "A scenario with a bad document, edited pack or corrupt artifact is refused with a stable code and path"
   },
   "test/scenario/summarised.test.ts": {
     "tier": 1,
     "seconds": 13.4,
-    "claim": "Summarised recording",
+    "claim": "A summarised recording keeps a full run's outcomes with streams reduced to bounded counts and digests",
     "reason": "Measured 13.4 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/verify.test.ts": {
     "tier": 0,
     "seconds": 0.8,
-    "claim": "VerifyGenesisBundle"
+    "claim": "A genesis bundle verifies only when every field matches a fresh re-seeding and its bytes are canonical"
   },
   "test/weather-water-genesis.journey.test.ts": {
     "tier": 0,
