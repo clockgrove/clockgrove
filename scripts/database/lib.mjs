@@ -379,17 +379,25 @@ export async function applyMigrations(tools, environment, _options = {}) {
     )
   ).trim();
   assertSupportedPgvectorVersion(availableVersion, "available pgvector extension");
-  const [schema, unclaimed] = (
+  // The baseline's digest, kept as the schema's comment: a database already holding this exact
+  // baseline is left as it is, so a redeploy of an unchanged schema succeeds.
+  const hash = createHash("sha256");
+  for (const name of files)
+    hash.update(`${name}\0`).update(await readFile(path.join(schemaDirectory, name)));
+  const stamp = `clockgrove baseline sha256:${hash.digest("hex")}`;
+  const [schema, unclaimed, same] = (
     await psqlQuery(
       tools,
       environment,
       `SELECT to_regnamespace('clockgrove') IS NOT NULL,
-              shobj_description(oid, 'pg_database') IS NOT DISTINCT FROM ${literal(unclaimedBaseline)}
+              shobj_description(oid, 'pg_database') IS NOT DISTINCT FROM ${literal(unclaimedBaseline)},
+              obj_description(to_regnamespace('clockgrove'), 'pg_namespace') IS NOT DISTINCT FROM ${literal(stamp)}
          FROM pg_database WHERE datname = current_database()`,
     )
   )
     .trim()
     .split("|");
+  if (schema === "t" && same === "t" && unclaimed !== "t") return;
   if (schema === "t" && unclaimed === "t") {
     await psql(
       tools,
@@ -400,7 +408,7 @@ export async function applyMigrations(tools, environment, _options = {}) {
   }
   if (schema === "t")
     throw new Error(
-      "the database already holds the clockgrove schema; before 1.0 a database is recreated from the baseline in db/schema, never changed in place",
+      "the database already holds another clockgrove schema; before 1.0 a database is recreated from the baseline in db/schema, never changed in place",
     );
   await psql(tools, environment, "CREATE EXTENSION IF NOT EXISTS vector;");
   await verifyPgvectorVersion(tools, environment);
@@ -413,6 +421,7 @@ export async function applyMigrations(tools, environment, _options = {}) {
       "--single-transaction",
       "--command=SET ROLE clockgrove_migrator",
       ...files.map((name) => `--file=${path.join(schemaDirectory, name)}`),
+      `--command=COMMENT ON SCHEMA clockgrove IS ${literal(stamp)}`,
     ],
     // The whole baseline in one transaction takes longer than the 30 s subprocess default
     // against a fresh hosted database (the staging deploy of 6fb189b stopped at ETIMEDOUT).
