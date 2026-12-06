@@ -126,7 +126,7 @@
     "EXTERNAL_EFFECTS_QUEUE_NAME": "clockgrove-staging-external-effects",
     "RUNTIME_ORIGIN": "https://staging.clockgrove.dev",
     "PROVIDER_ENVIRONMENT": "staging",
-    "TRUSTED_ISSUERS": "[]",
+    "TRUSTED_ISSUERS": "[{\"kind\":\"shared-key\",\"issuer\":\"https://staging.clockgrove.dev/fixture-test-issuer\",\"audience\":\"clockgrove-staging-fixture\"}]",
     "CLIENT_ORIGINS": "[]",
     "SAFETY_RULES": "[]"
   },

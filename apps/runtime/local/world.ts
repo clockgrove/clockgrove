@@ -14,18 +14,23 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { provisionWorld } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
-import { initializeNamedRandomStreams, sha256Hex } from "@clockgrove/kernel";
 import { PostgreSqlWorldProvisioningStore } from "@clockgrove/persistence";
-import { createSimulatorPackPorts, previewSeedProjection } from "@clockgrove/simulator";
-import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
-import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
-import { seedProvisioningBirth } from "../src/workflows.js";
+import {
+  FIXTURE_TEST_OWNER_PRINCIPAL,
+  literal,
+  localWorldBirth,
+  localWorldSource,
+  OWNER_CEILING,
+  OWNER_GRANTS,
+  principalRows,
+} from "./hosted-fixture.js";
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
 import { readScenario, runScenario } from "./scenario.js";
 import { createTestIssuer } from "./test-issuer.js";
@@ -45,23 +50,7 @@ const EXTERNAL_EFFECTS_QUEUE = "local-external-effects";
  * retried this often before its dead-letter queue, as the engine's native research harness does.
  */
 const EXTERNAL_EFFECTS_RETRIES = 30;
-const hashPorts = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
 
-/**
- * The owner holds every grant but authoring (forks), with MCP installation, which world owners hold
- * by default (docs/protocols/mcp.md).
- */
-const OWNER_GRANTS = [
-  "runtime:world-observe",
-  "runtime:world-inspect",
-  "runtime:world-command",
-  "runtime:world-clock",
-  "runtime:world-operate",
-  "runtime:world-repair",
-  "runtime:world-purchase",
-  "runtime:mcp-install",
-];
-const OWNER_CEILING = ["public_scene", "operator_evidence", "conversation"];
 /** A player watches and acts in the world: observe and command, no operator evidence. */
 const PLAYER_GRANTS = ["runtime:world-observe", "runtime:world-command"];
 const PLAYER_CEILING = ["public_scene", "conversation"];
@@ -81,6 +70,19 @@ export interface LocalWorldOptions {
   readonly safetyRules?: readonly string[] | undefined;
   /** How long the world and its credentials last. */
   readonly sessionMs: number;
+  /**
+   * An owner of a shared-key issuer (`key`: its base64url key, at least 32 bytes), linked as a
+   * hosted deploy links its test owner (./hosted-fixture.ts).
+   */
+  readonly testOwner?:
+    | {
+        readonly issuer: { readonly issuer: string; readonly audience: string };
+        readonly subject: string;
+        readonly key: string;
+      }
+    | undefined;
+  /** Receives each line the Worker logs, instead of the console. */
+  readonly onRuntimeLog?: ((message: string) => void) | undefined;
 }
 
 /** What a client needs to connect, printed as the ready line. */
@@ -111,84 +113,17 @@ export interface LocalWorldReady {
   readonly mcp: ReturnType<typeof mcpFixtureEndpoints>;
 }
 
-interface PackSource {
-  readonly manifest: Record<string, unknown>;
-  readonly resources: Readonly<Record<string, Uint8Array>>;
-  readonly dependencyArtifacts: readonly unknown[];
-}
-
-interface RandomStreamDeclaration {
-  readonly name: string;
-  readonly seed: string;
-  readonly state: readonly number[];
-  readonly draws: number;
-}
-
 /**
- * The pack's source, with every declared random stream reseeded from `seed` (the kernel's
- * installation seeding) and the seed projection hash that seeding gives, when a seed is given.
+ * The fixture's database: `clockgrove` on a cluster of its own, a borrowed copy inside a Vitest run
+ * that serves the shared test server.
  */
-export async function localWorldSource(pack: string, seed?: string): Promise<PackSource> {
-  const source = sdkSource(await readPackDirectory(pack)) as PackSource;
-  if (seed === undefined) return source;
-  if (seed.length === 0) throw new Error("--seed must not be empty");
-  const streams = (source.manifest.randomStreams ?? []) as readonly RandomStreamDeclaration[];
-  const seeded = initializeNamedRandomStreams(
-    { version: 1, seed },
-    streams.map((stream) => stream.name),
-  );
-  const manifest = {
-    ...source.manifest,
-    randomStreams: streams.map((stream) => ({
-      ...stream,
-      seed,
-      state: (seeded[stream.name]?.state ?? []).map(Number),
-      draws: 0,
-    })),
-  };
-  const preview = await previewSeedProjection({ ...source, manifest }, hashPorts);
-  if (!preview.ok) throw new Error(`the pack cannot be seeded: ${preview.error.code}`);
-  return { ...source, manifest: { ...manifest, expectedSeedProjectionHash: preview.value.actual } };
-}
-
-/** The world a pack source seeds: its built artifact and genesis birth. */
-export async function localWorldBirth(source: PackSource) {
-  const built = await buildWorldPack(source, createSimulatorPackPorts(hashPorts));
-  if (!built.ok) throw new Error(`the pack does not build: ${built.error.code}`);
-  const { artifact } = built.value;
-  const seeded = await seedProvisioningBirth(artifact, source);
-  if (!seeded.ok) throw new Error(`the pack cannot be seeded: ${seeded.refusal.code}`);
-  return { artifact, birth: seeded.birth };
-}
-
-const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
-
-/** The identity link and memberships of one local principal, as SQL. */
-function principalRows(
-  name: string,
-  principalId: string,
-  issuer: string,
-  scope: { readonly tenantId: string; readonly worldId: string; readonly timelineId: string },
-  spaces: readonly string[],
-  grants: readonly string[],
-  ceiling: readonly string[],
-): string {
-  const subject = `local-${name}`;
-  const privacy = JSON.stringify({ version: 1, allowedCategories: ceiling });
-  return [
-    `INSERT INTO clockgrove_management.principals VALUES (${literal(principalId)}, NULL) ON CONFLICT DO NOTHING;`,
-    `INSERT INTO clockgrove_management.identity_links VALUES (${literal(issuer)}, ${literal(subject)}, ${literal(`identity-${name}`)}, ${literal(principalId)}, NULL);`,
-    `INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES (${literal(scope.tenantId)}, ${literal(principalId)}) ON CONFLICT DO NOTHING;`,
-    ...spaces.map(
-      (spaceId, index) =>
-        `INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id, principal_id, membership_id, persona_id, roles, grants, privacy_ceiling, committed_at) VALUES (${[scope.tenantId, scope.worldId, scope.timelineId, spaceId, principalId, `membership-${name}-${index}`, `persona-${name}`].map(literal).join(", ")}, ARRAY['world-member'], ARRAY[${grants.map(literal).join(",")}], ${literal(privacy)}, now());`,
-    ),
-  ].join("\n");
+function database(environment: Readonly<Record<string, string>>): string {
+  return environment.PGDATABASE ?? "clockgrove";
 }
 
 /** A runtime role's connection to the cluster on the loopback `port`. */
 function connection(environment: Readonly<Record<string, string>>, port: number, role: string) {
-  const url = new URL(`postgres://${role}@127.0.0.1:${port}/clockgrove`);
+  const url = new URL(`postgres://${role}@127.0.0.1:${port}/${database(environment)}`);
   url.password = environment.PGPASSWORD ?? ["local", "fixture"].join("-");
   return url.toString();
 }
@@ -206,12 +141,14 @@ function mcpSecretConnection(environment: Readonly<Record<string, string>>, port
 /** The admin connection the provisioning store writes through (scripts/database/lib.mjs modes). */
 function adminConnection(environment: Readonly<Record<string, string>>): string {
   if (environment.PGPASSWORD !== undefined) {
-    const url = new URL(`postgres://clockgrove_runtime@127.0.0.1:${environment.PGPORT}/clockgrove`);
+    const url = new URL(
+      `postgres://clockgrove_runtime@127.0.0.1:${environment.PGPORT}/${database(environment)}`,
+    );
     url.password = environment.PGPASSWORD;
     url.searchParams.set("sslmode", "disable");
     return url.toString();
   }
-  const url = new URL("postgres://clockgrove_runtime@localhost/clockgrove");
+  const url = new URL(`postgres://clockgrove_runtime@localhost/${database(environment)}`);
   url.searchParams.set("host", `\0${environment.PGHOST?.slice(1)}/.s.PGSQL.${environment.PGPORT}`);
   return url.toString();
 }
@@ -282,6 +219,7 @@ export async function runLocalWorld(
   ready: (line: LocalWorldReady) => void,
   stop: Promise<void>,
 ): Promise<void> {
+  const testOwner = options.testOwner;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
   const output = path.join(owner, "bundle");
   // The Worker bundles while the cluster starts; a failed bundle is reported where it is awaited.
@@ -344,6 +282,7 @@ export async function runLocalWorld(
               "owner",
               "principal-runtime",
               issuer.issuer,
+              "local-owner",
               scope,
               spaces,
               OWNER_GRANTS,
@@ -353,11 +292,26 @@ export async function runLocalWorld(
               "player",
               "principal-player",
               issuer.issuer,
+              "local-player",
               scope,
               spaces,
               PLAYER_GRANTS,
               PLAYER_CEILING,
             ),
+            ...(testOwner === undefined
+              ? []
+              : [
+                  principalRows(
+                    "fixture-test-owner",
+                    FIXTURE_TEST_OWNER_PRINCIPAL,
+                    testOwner.issuer.issuer,
+                    testOwner.subject,
+                    scope,
+                    spaces,
+                    OWNER_GRANTS,
+                    OWNER_CEILING,
+                  ),
+                ]),
           ].join("\n"),
         );
         const entry = await bundling;
@@ -376,6 +330,12 @@ export async function runLocalWorld(
               compatibilityFlags: COMPATIBILITY_FLAGS,
               resourcePersistencePath: path.join(owner, "storage"),
               cf: false,
+              ...(options.onRuntimeLog === undefined
+                ? {}
+                : {
+                    handleStructuredLogs: (log: { readonly message: string }) =>
+                      options.onRuntimeLog?.(log.message),
+                  }),
               durableObjects: {
                 MCP_OPERATOR_DO: { className: "McpOperatorDO", useSQLite: true },
                 WORLD_DO: { className: "WorldDO", useSQLite: true },
@@ -437,7 +397,15 @@ export async function runLocalWorld(
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
                 TRUSTED_ISSUERS: JSON.stringify([
                   { ...issuer.setting, claims: { ageVerified: "age_verified" } },
+                  ...(testOwner === undefined ? [] : [{ kind: "shared-key", ...testOwner.issuer }]),
                 ]),
+                ...(testOwner === undefined
+                  ? {}
+                  : {
+                      TRUSTED_ISSUER_KEYS: JSON.stringify({
+                        [testOwner.issuer.issuer]: testOwner.key,
+                      }),
+                    }),
                 CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
                 SAFETY_RULES: JSON.stringify(options.safetyRules ?? []),
                 RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),

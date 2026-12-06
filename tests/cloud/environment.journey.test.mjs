@@ -1,9 +1,12 @@
 // The cloud suite, run by `pnpm test:cloud [environment]`. Every environment plans reproducibly
 // with no pending change; `local` and `ci` own nothing. A hosted environment is also probed through
-// its deployed HTTPS origin.
+// its deployed HTTPS origin. One with a test owner (`authentication.testOwner`) is reached through
+// the client SDK with a short-lived token of its test issuer, which `TRUSTED_ISSUER_KEYS` signs.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { fixtureWorldScope } from "../../apps/runtime/local/hosted-fixture.ts";
+import { ownerJourney } from "../../apps/runtime/test/owner-journey.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
 import { withEnvironmentPlans, zeroResource } from "../../scripts/infra-plan.mjs";
 
@@ -36,4 +39,25 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: "authentication_refused" });
   });
+
+  const testOwner = config.authentication.testOwner;
+  it.runIf(testOwner !== undefined)(
+    "reaches the fixture world as its test owner, and is refused once the token expires",
+    async () => {
+      const keys = process.env.TRUSTED_ISSUER_KEYS;
+      if (!keys) throw new Error("the test owner's journey needs TRUSTED_ISSUER_KEYS");
+      const issuer = config.authentication.trustedIssuers.find(
+        (entry) => entry.issuer === testOwner.issuer,
+      );
+      await ownerJourney({
+        origin,
+        issuer,
+        subject: testOwner.subject,
+        keys,
+        scope: await fixtureWorldScope(),
+        lifetimeSeconds: 30,
+      });
+    },
+    120_000,
+  );
 });

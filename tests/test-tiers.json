@@ -57,7 +57,7 @@
   "cloud/environment.journey.test.mjs": {
     "tier": 0,
     "seconds": 0,
-    "claim": "Plans ${target} reproducibly with no pending change"
+    "claim": "Plans ${target} reproducibly with no pending change; a hosted test owner reaches the fixture world through the client SDK and is refused once its token expires"
   },
   "infra/configuration.test.ts": {
     "tier": 1,

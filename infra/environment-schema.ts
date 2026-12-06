@@ -90,6 +90,12 @@ export const environmentSchema = z
         .refine((list) => new Set(list).size === list.length, {
           message: "each safety rule is named once",
         }),
+      /**
+       * The validation deployment's test owner: the deploy provisions the fixture world and links
+       * this identity of one of the world's `shared-key` issuers to its owner. Required for staging;
+       * absent elsewhere, the deploy provisions no world.
+       */
+      testOwner: z.strictObject({ issuer: safe, subject: safe }).optional(),
     }),
     domains: z.strictObject({ runtime: domain, dnsTarget: domain }),
     // The Cloudflare plan of the zone serving `domains`: it decides which rate-limiting rule the
@@ -120,6 +126,19 @@ export const environmentSchema = z
   .superRefine((manifest, context) => {
     if (manifest.authentication.providerEnvironment !== manifest.environment)
       context.addIssue({ code: "custom", message: "authentication environment mismatch" });
+    const testOwner = manifest.authentication.testOwner;
+    if (manifest.environment === "staging" && testOwner === undefined)
+      context.addIssue({
+        code: "custom",
+        message: "staging declares a test owner of a shared-key test issuer",
+      });
+    if (
+      testOwner !== undefined &&
+      !manifest.authentication.trustedIssuers.some(
+        ({ kind, issuer }) => kind === "shared-key" && issuer === testOwner.issuer,
+      )
+    )
+      context.addIssue({ code: "custom", message: "the test owner's issuer is no shared-key issuer" });
     const names = Object.values(manifest.resources.queues).flatMap((queue) => [
       queue.name,
       queue.deadLetter,
