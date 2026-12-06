@@ -19,11 +19,12 @@ class:
 | `identity.md` | `identity` | `protected` |
 | `policy.md` | `policy` | `protected` |
 | `goals.md` | `goals` | `governed` |
+| `skills/<name>/SKILL.md` | `skill` | `governed` |
 | `working-context.md` | `working_context` | `actor_writable` |
 | `sessions/<sessionId>/summary.md` | `session_summary` | `actor_writable` |
 
-Paths are not normalised. `./policy.md`, `Policy.md` and any other path are refused
-`document_path_invalid`.
+A skill's `<name>` matches `[a-z0-9-]{1,64}`. Paths are not normalised. `./policy.md`, `Policy.md`,
+`skills/Snack/SKILL.md` and any other path are refused `document_path_invalid`.
 
 ### Change sets
 
@@ -42,7 +43,8 @@ only its refusal row, naming the code and the operation (from 1) that caused it.
 Refusal codes: `document_path_invalid`, `write_class_refused`, `document_scope_refused`,
 `document_exists`, `document_not_found`, `document_archived`, `version_conflict`,
 `document_too_large`, `change_set_too_large`, `document_limit_reached`, `version_limit_reached`,
-`change_set_reused`.
+`change_set_reused`, and for a model's skill ([skills](#skills)) `skill_section_missing`,
+`skill_citation_refused` and `skill_capability_not_granted`.
 
 The database guard `guard_actor_document_version` (`SECURITY DEFINER`) applies the rules to every
 writer:
@@ -50,11 +52,13 @@ writer:
 | Rule | SQLSTATE |
 | --- | --- |
 | A model writes only `actor_writable` documents, and only its own session's summary | `CG023` |
+| A model writes an `active` skill version only from its `running` run of that actor and session, whose context manifest is recorded | `CG023` |
 | An operator change set needs the `private_cognition` category | `CG023` |
 | A version follows its document's head; an archived document never changes | `CG024` |
 | An actor holds at most 256 documents | `CG022` |
 
-So a path a model returns can never reach a protected or governed document.
+So a path a model returns can never reach a protected or governed document, except a skill its own
+turn validated.
 
 ### Operator mute
 
@@ -97,11 +101,27 @@ Withdrawn delivery consent stops held deliveries the same way, with `consent_req
   creates or patches it in the turn's transaction as change set `<runId>:documents`. The run records
   a `validation` step: `succeeded`, or `failed` with the refusal code. A refused proposal does not fail
   the turn. The scripted fixture (`scriptedConversationReply`) proposes when the text's first line is
-  `fixture:propose <path>`; no production path parses message text into a proposal.
+  `fixture:propose <path>` (`+<n>` after the path appends `n` dots); no production path parses message text into a proposal.
 - **`document.write`:** the model can also call this capability
   ([capabilities](capabilities.md#self-capabilities)) with `path` and `content`. Its grant, call
   budget and revocation are decided first. An accepted call commits through the same change set and
-  `validation` step. A path outside `actor_writable` is refused `write_class_refused`.
+  `validation` step. A path outside `actor_writable`, a skill's included, is refused
+  `write_class_refused`.
+
+### Skills
+
+A turn's reply may propose `skills/<name>/SKILL.md`. It creates the skill or patches its head
+through the change set above, only once `skillRefusal` (`@clockgrove/application`) passes it:
+
+| Check | Refusal |
+| --- | --- |
+| A non-blank `## ` section each: `Trigger`, `Preconditions`, `Steps`, `Capabilities`, `Evidence`, `Confidence`, `Owner and scope`, `Safety class`; Evidence cites at least once | `skill_section_missing` |
+| Each Evidence item, `belief:<id>@<revision>`, `episode:<id>@<revision>` or `document:<documentId>@<version>`, names an entry the run's manifest included | `skill_citation_refused` |
+| Each Capabilities item (`- <capability>`) is held this turn | `skill_capability_not_granted` |
+
+Size and version limits apply first and last. A refusal writes nothing and fails the `validation`
+step; the turn completes. Only an operator archives a skill (`archive`, `runtime:actor-govern`);
+assembly then excludes it `document_archived`.
 
 The actor's next prompt also carries, outside the manifest:
 
@@ -205,8 +225,8 @@ where made: identity 4 KiB, scene label 256 bytes, scene digest 8 KiB, self resu
 Decision order:
 
 1. The input.
-2. Documents in kind order (identity, policy, goals, working context, session summaries; then path
-   and document ID), from their stored byte length.
+2. Documents in kind order (identity, policy, goals, skills, working context, session summaries;
+   then path and document ID), from their stored byte length.
 3. Memories in rank order (`memoryDecisions`, at most `RETRIEVAL_CANDIDATE_LIMIT`), against the
    budget less the history reserve.
 4. History newest first, against the whole budget. After one message is excluded, all older ones

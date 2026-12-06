@@ -20,6 +20,7 @@ export * from "./deliveries.js";
 export * from "./dispatch.js";
 export * from "./event-registry.js";
 export * from "./ingestion.js";
+export * from "./ingestion-extraction.js";
 export * from "./journal.js";
 export * from "./journal-reader.js";
 export * from "./journal-verification.js";

@@ -21,6 +21,7 @@ export const DOCUMENT_KINDS = [
   "identity",
   "policy",
   "goals",
+  "skill",
   "working_context",
   "session_summary",
 ] as const;
@@ -31,6 +32,7 @@ export const DOCUMENT_WRITE_CLASS: Readonly<Record<DocumentKind, WriteClass>> = 
   identity: "protected",
   policy: "protected",
   goals: "governed",
+  skill: "governed",
   working_context: "actor_writable",
   session_summary: "actor_writable",
 });
@@ -64,6 +66,8 @@ const FIXED_PATHS: Readonly<Record<string, DocumentKind>> = {
   "working-context.md": "working_context",
 };
 const SUMMARY_PATH = /^sessions\/([A-Za-z0-9._:-]{1,255})\/summary\.md$/;
+/** An actor-authored skill (issue 500): `skills/<name>/SKILL.md`, the name `[a-z0-9-]{1,64}`. */
+const SKILL_PATH = /^skills\/[a-z0-9-]{1,64}\/SKILL\.md$/;
 
 /**
  * The document a logical path names, or undefined when the path is outside the closed grammar.
@@ -73,6 +77,8 @@ export function resolveDocumentPath(path: string): DocumentPath | undefined {
   const fixed = Object.hasOwn(FIXED_PATHS, path) ? FIXED_PATHS[path] : undefined;
   if (fixed !== undefined)
     return freeze({ path, kind: fixed, writeClass: DOCUMENT_WRITE_CLASS[fixed], sessionId: null });
+  if (SKILL_PATH.test(path))
+    return freeze({ path, kind: "skill", writeClass: DOCUMENT_WRITE_CLASS.skill, sessionId: null });
   const summary = SUMMARY_PATH.exec(path);
   const sessionId = summary?.[1];
   if (sessionId === undefined || sessionId === "." || sessionId === "..") return undefined;
@@ -102,6 +108,10 @@ export const DOCUMENT_REFUSAL_CODES = [
   "document_limit_reached",
   "version_limit_reached",
   "change_set_reused",
+  // A model's skill proposal that fails its deterministic validation (issue 500).
+  "skill_section_missing",
+  "skill_citation_refused",
+  "skill_capability_not_granted",
 ] as const;
 export type DocumentRefusalCode = (typeof DOCUMENT_REFUSAL_CODES)[number];
 

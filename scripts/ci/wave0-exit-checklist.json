@@ -1,80 +1,133 @@
 {
   "wave": 0,
-  "note": "The Wave 0 exit checklist, each item with the work packet that owns its proof. Frozen when Wave 0 closed and its plan left docs/ (issue 706); scripts/ci/checklist.mjs records exactly one disposition per item. An item's optional pending names the fact it still waits on (default: the owner's focused capability evidence); proof names the receipt that can pass it, keyed here rather than by position so a reorder or insert cannot move a pass to another item.",
+  "note": "The 17 literal Wave 0 exit items from the archived plan (issue 706). The candidate evidence records provisional dispositions. The freeze command uses each item's exit recipe to settle the archived disposition.",
   "items": [
     {
       "item": "Repository layout and dependency rules are enforced.",
-      "owner": "W0-001"
+      "owner": "W0-001",
+      "exit": {
+        "commands": ["check"]
+      }
     },
     {
       "item": "Toolchain and lockfile are reproducible from a clean checkout.",
-      "owner": "W0-001"
+      "owner": "W0-001",
+      "exit": {
+        "commands": ["install"],
+        "recovery": "recovery"
+      }
     },
     {
       "item": "Canonical commands are documented and noninteractive in CI.",
-      "owner": "W0-001"
+      "owner": "W0-001",
+      "exit": {
+        "commands": ["verify-docs", "test"]
+      }
     },
     {
       "item": "Branded IDs, execution context, command/event/attribution contracts are golden-tested.",
-      "owner": "W0-002"
+      "owner": "W0-002",
+      "exit": {
+        "commands": ["test", "test-replay"]
+      }
     },
     {
       "item": "Kernel seam rejects ambient I/O/time/randomness.",
-      "owner": "W0-002"
+      "owner": "W0-002",
+      "exit": {
+        "commands": ["check"]
+      }
     },
     {
       "item": "3D spatial and durable-ActorProcess pressure fixtures compile and validate.",
-      "owner": "W0-002"
+      "owner": "W0-002",
+      "exit": {
+        "commands": ["test"]
+      }
     },
     {
       "item": "PostgreSQL migrations and command/event transaction skeleton pass duplicate/restart tests.",
-      "owner": "W0-003"
+      "owner": "W0-003",
+      "exit": {
+        "commands": ["test-db", "test-runtime"]
+      }
     },
     {
       "item": "Tenant isolation and provider-neutral authentication tests pass.",
-      "owner": "W0-005"
+      "owner": "W0-005",
+      "exit": {
+        "commands": ["test-db", "test-runtime"]
+      }
     },
     {
       "item": "Worker/DO composition route is deployed and correlated.",
       "owner": "W0-004",
-      "pending": "Hosted correlated staging route"
+      "pending": "Hosted correlated staging route",
+      "exit": {
+        "staging": true
+      }
     },
     {
       "item": "Runtime-local state can be destroyed and rehydrated without changing canonical truth.",
       "owner": "W0-010",
       "pending": "Current-candidate genuine native runtime-local storage loss; portable local/emulated recovery alone cannot qualify this item",
-      "proof": "native-recovery"
+      "proof": "native-recovery",
+      "exit": {
+        "recovery": "nativeRecovery"
+      }
     },
     {
       "item": "Model/MCP/tool ports have deterministic test adapters and no mutation authority.",
-      "owner": "W0-006"
+      "owner": "W0-006",
+      "exit": {
+        "commands": ["test", "test-runtime"]
+      }
     },
     {
       "item": "Browser diagnostic shell has readiness, reconnect, renderer-neutral projection and text fallback.",
-      "owner": "W0-007"
+      "owner": "W0-007",
+      "exit": {
+        "accepted": "Issue #665 removed the engine-owned browser shell. The client SDK and its conformance suite now own the client-facing protocol."
+      }
     },
     {
       "item": "CI checks types, boundaries, contracts, migrations, security, supply chain and browser smoke tests.",
       "owner": "W0-009",
-      "pending": "Fresh exact published-head Quality/browser/artifact facts at final Objective review"
+      "pending": "Exact-candidate Quality and supply-chain receipts, with the browser scope change recorded.",
+      "exit": {
+        "commands": ["check", "test", "test-db", "db-verify", "supply-chain"],
+        "accepted": "Issue #665 retired engine-owned browser smoke tests. The remaining Quality checks are evidenced by the candidate receipts."
+      }
     },
     {
       "item": "No secret/private deployment material exists in repository source.",
-      "owner": "W0-009"
+      "owner": "W0-009",
+      "exit": {
+        "commands": ["check", "infra-validate"]
+      }
     },
     {
       "item": "Development/staging/production environment and release-manifest contracts are defined.",
-      "owner": "W0-008"
+      "owner": "W0-008",
+      "exit": {
+        "commands": ["infra-validate"]
+      }
     },
     {
       "item": "Clean Linux bootstrap and recovery qualification pass.",
       "owner": "W0-010",
-      "proof": "local-recovery"
+      "proof": "local-recovery",
+      "exit": {
+        "recovery": "recovery"
+      }
     },
     {
       "item": "Wave 0 evidence manifest is accepted before Wave 1 product work begins.",
       "owner": "W0-010",
-      "pending": "Operator acceptance of full Wave 0 and independent exact-candidate focused review (needs-human); owned by issue 2"
+      "pending": "Maintainer acceptance of the Wave 0 manifest and its historical timing.",
+      "exit": {
+        "maintainer": true
+      }
     }
   ]
 }
