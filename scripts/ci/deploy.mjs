@@ -155,8 +155,8 @@ export function artifactKeyring(value) {
 }
 
 /**
- * The Worker secrets one `wrangler secret bulk` call publishes, read by Wrangler from stdin so no
- * value reaches an argument or a log.
+ * The secret bindings published with the Worker. The deploy passes only the input file's path to
+ * Wrangler.
  * @param {string} signingSecret
  * @param {{ MANAGEMENT_DATABASE_URL: string, WORLD_AUTHORIZATION_DATABASE_URL: string }} connections
  * @param {string | undefined} issuerKeys from `trustedIssuerKeys`
@@ -172,6 +172,23 @@ export function workerSecrets(signingSecret, connections, issuerKeys, keyring) {
     // Without it, private conversations answer 503 conversation_unavailable.
     ...(keyring === undefined ? {} : { ARTIFACT_KEYRING: keyring }),
   };
+}
+
+export async function publishWorker(phase, executable, configFile, secrets) {
+  const secretsFile = path.join(path.dirname(configFile), "worker-secrets.json");
+  // Wrangler uploads these bindings with this exact Worker version. A separate secret update
+  // edits the previously deployed version and leaves the new upload relying on inheritance.
+  await writeFile(secretsFile, JSON.stringify(secrets), { flag: "wx", mode: 0o600 });
+  try {
+    await phase(
+      "Wrangler Worker publication",
+      executable,
+      ["deploy", "--config", configFile, "--no-bundle", "--secrets-file", secretsFile],
+      { explain: (stdout, stderr) => wranglerDiagnostics(`${stdout ?? ""}\n${stderr ?? ""}`) },
+    );
+  } finally {
+    await rm(secretsFile, { force: true });
+  }
 }
 
 export function providerMessage(detail) {
@@ -600,7 +617,7 @@ async function runDeployment() {
     assert.equal(
       required("ACTIVATION_PREREQUISITES_READY"),
       "true",
-      "activation prerequisite issue 2 remains pending",
+      "activation prerequisites are not ready",
     );
     // Facts that would otherwise stop the deploy only after provisioning and migrations, checked
     // while nothing has changed.
@@ -610,6 +627,10 @@ async function runDeployment() {
       "invalid RUNTIME_SIGNING_SECRET",
     );
     const keyring = artifactKeyring(env.ARTIFACT_KEYRING);
+    const issuerKeys = trustedIssuerKeys(
+      config.authentication.trustedIssuers,
+      env.TRUSTED_ISSUER_KEYS,
+    );
     const wrangler = JSON.parse(
       await readFile(path.join(root, `infra/wrangler/${target}.json`), "utf8"),
     );
@@ -793,10 +814,6 @@ async function runDeployment() {
       wrangler.vars.TRUSTED_ISSUERS = JSON.stringify(config.authentication.trustedIssuers);
       wrangler.vars.CLIENT_ORIGINS = JSON.stringify(config.authentication.clientOrigins);
       wrangler.vars.SAFETY_RULES = JSON.stringify(config.authentication.safetyRules);
-      const issuerKeys = trustedIssuerKeys(
-        config.authentication.trustedIssuers,
-        env.TRUSTED_ISSUER_KEYS,
-      );
       assert.equal(
         config.authentication.providerEnvironment,
         target,
@@ -806,22 +823,11 @@ async function runDeployment() {
       const wranglerFile = path.join(work, "wrangler.json");
       await writeFile(wranglerFile, JSON.stringify(wrangler));
       const wranglerBin = path.join(root, "node_modules/.bin/wrangler");
-      await phase(
-        "Wrangler secret publication",
+      await publishWorker(
+        phase,
         wranglerBin,
-        ["secret", "bulk", "--config", wranglerFile],
-        {
-          input: JSON.stringify(
-            workerSecrets(env.RUNTIME_SIGNING_SECRET, connections, issuerKeys, keyring),
-          ),
-        },
-      );
-      await phase(
-        "Wrangler Worker publication",
-        wranglerBin,
-        ["deploy", "--config", wranglerFile, "--no-bundle"],
-        // Wrangler's [ERROR] lines, redacted (wranglerDiagnostics), name why Cloudflare refused.
-        { explain: (stdout, stderr) => wranglerDiagnostics(`${stdout ?? ""}\n${stderr ?? ""}`) },
+        wranglerFile,
+        workerSecrets(env.RUNTIME_SIGNING_SECRET, connections, issuerKeys, keyring),
       );
       await apply("routing");
       result.status = "passed";
