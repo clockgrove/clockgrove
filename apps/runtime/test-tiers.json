@@ -637,6 +637,11 @@
     "seconds": 11.1,
     "claim": "Native rule firings survive redelivery and owner replacement, drain pending pages, stop at their depth limit, and apply one fan-out limit to a same-time group split across chunks"
   },
+  "test/rule-inspector.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 6,
+    "claim": "The native journal links to scoped rule decisions, receipts and bounded child firings without disclosing foreign IDs"
+  },
   "test/runs.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 7.6,

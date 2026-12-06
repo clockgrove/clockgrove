@@ -56,9 +56,9 @@ recorded as one of two kinds:
 
 A row has the rule's ID and version, the trigger command (the committed command whose transition
 fired the rule), the firing time and depth (the transition's depth plus one), and the trigger
-(`{kind, key, firedAt}`). It also has the evidence (`{firingKey, outcome, eventIds, ordinal}`) and the
-intent (`{intentKey, commandType, commandVersion, command}`, with the command payload as a canonical
-node for an emitting firing).
+(`{kind, key, firedAt}`). It also has the evidence (`{firingKey, outcome, eventIds, ordinal,
+evaluation}`) and the intent (`{intentKey, commandType, commandVersion, command}`, with the command
+payload as a canonical node for an emitting firing).
 
 Only the world's system principal writes a firing, citing its trigger's committed receipt in the
 same world and timeline. Settling cites the firing's own command's terminal receipt. The database
@@ -82,6 +82,32 @@ The command takes the ordinary command path through the owner's lane (`submitRul
 `apps/runtime/src/world-commands.ts`). The kernel validates it and refuses it exactly as anyone's. Its
 events carry the firing's `ruleFiringId`. Rules never call a model.
 
+## Inspect a firing
+
+Send `POST /v1/runtime/rule-firings/read` with
+`{version: 1, tenantId, worldId, timelineId, spaceId, ruleFiringId}`. Use the `ruleFiringId`
+from a [journal event](living-yard-observation.md) with the journal's scope. The same response
+links onward through the firing's `childFiringIds`.
+
+The read needs committed participation in the requested scope, `runtime:world-inspect`, and
+`operator_evidence` in the caller's privacy ceiling. It records a `rule-firing` inspector access
+with the firing ID. An absent ID or one from another tenant, world, timeline or space gives
+404 `rule_firing_not_found` within a scope the caller can inspect.
+
+The result gives the rule's ID and version, its trigger and trigger command, firing time, depth,
+disposition, reason, recorded intent, and its command's receipt when one exists. The receipt
+result requires `public_scene`. Use the scoped journal for individual event links.
+
+`evidence.evaluation` holds the original evaluation's declared bindings, condition expression
+values, and budget with the prior firing time and candidate intent count when measured. Condition
+paths start at `$`, and integers use decimal strings in typed values. If an execution control or
+budget prevents the rule from reaching bindings or condition evaluation, the unreached field is
+null. Firings from before evidence capture omit `evaluation`.
+
+A read returns up to 64 child firing IDs in ascending ID order from the firing's committed command.
+If `after` is non-null, send it in the same request to get the next page. Pending and suppressed
+firings can still be inspected. The SQL read has a 2 s deadline.
+
 ## Execution controls
 
 Rule chains stop at each rule's `maxDepth`. The firing at the bound is recorded `suppressed` with
@@ -99,9 +125,3 @@ record `suppressed: host-disabled`, and pending commands wait until a host allow
 With `on`, disabled world or rule triggers record `suppressed: disabled`. Suppressed triggers do
 not change cooldowns. The pass reads the journal in order, so a new world setting affects later
 transitions. A pending firing already recorded can still settle. Invalid host settings fail the pass.
-
-## Not yet
-
-- The firing inspector read.
-
-Later parts of issue 526 add each of these.

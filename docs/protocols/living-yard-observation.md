@@ -228,7 +228,7 @@ link points at the receiving holder.
 
 - It answers one window of 100 partition positions, newest first
   (`PostgreSqlObjectHistoryReader.read`). It includes every event type the caller's ceiling allows,
-  each with its recorded cause (command, causation, effective actor, root action, rule firing,
+  each with its recorded cause (command, causation, effective actor, root action, [rule firing](rules.md#inspect-a-firing),
   decision trace) and no payload. It adds `journalHead` and the next older `beforeSequence` (`null`
   at the start).
 - With `replayTo`, it replays the partition to that position from the latest compatible snapshot or

@@ -46,6 +46,7 @@ export * from "./postgres-object-history.js";
 export * from "./postgres-partition-cognition.js";
 export * from "./postgres-perceptions.js";
 export * from "./postgres-rule-firings.js";
+export * from "./postgres-rule-inspector.js";
 export * from "./postgres-runs.js";
 export * from "./postgres-runtime-operations.js";
 export * from "./postgres-schedules.js";

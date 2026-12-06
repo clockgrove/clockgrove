@@ -32,7 +32,7 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "199bdd4cdb717cf984e74632999c17d3933a91bdccaef91b6d79af70dede8120",
+    "index.ts": "5d56cb59b6606783c13fa9eeb5d659839c54be924c1637da980a766aa2f5188c",
 
     "ingestion.ts": "22ec16cb72282fa279fd9b245c19bf61450345cedf9ee79374c933f9ae315e5d",
 
@@ -49,6 +49,8 @@
     "protocol.ts": "2b032d385449f0652bb3ab21147102a859cc365935a8f1a1c8602f7a372d66b3",
 
     "purchases.ts": "8be4c502ed9ad8b184c1fd0182b22386ae4d3f17e220ed757560edad1ea82e71",
+
+    "rule-firings.ts": "29e89c9575bb02d75742f8832b33eb656cb41d3ca4dc29c460e5a6c653af03e3",
 
     "run-walk.ts": "c65f9d690f675121bfedcef124c8a32574ef802c3252310306ccb2a7d2bda0cc",
 
