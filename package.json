@@ -53,6 +53,7 @@
     "test:cloud": "node scripts/test-cloud.mjs",
     "verify:supply-chain": "node scripts/supply-chain.mjs",
     "qualify:wave0": "node scripts/ci/qualify-wave0.mjs",
+    "freeze:wave0": "node scripts/ci/freeze-wave0.mjs",
     "qualify:wave1": "node scripts/ci/qualify-wave1.mjs",
     "qualify:wave1:long-runs": "node scripts/ci/qualify-wave1-long-runs.mjs",
     "qualify:wave2": "node scripts/ci/qualify-wave2.mjs",
