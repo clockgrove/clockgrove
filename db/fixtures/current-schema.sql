@@ -99,3 +99,58 @@ INSERT INTO clockgrove.snapshots (
   'space-fixture', 'snapshot-fixture', 'stream-fixture', 1, 1, repeat('0', 64),
   'artifact-fixture', 'public_scene', '{"schemaVersion":1,"codeVersion":"fixture"}'
 );
+
+-- The rule pass of the world's system principal after command-fixture committed (issue 526): one
+-- firing recorded pending, then settled by its rule command's committed receipt, and one suppressed.
+INSERT INTO clockgrove.command_receipts (
+  tenant_id, command_id, request_hash, command_bytes, target_address, status, provenance,
+  attribution, action_id, correlation_id, causation_id, expected
+) VALUES (
+  'tenant-fixture',
+  'command-fixture-rule',
+  'sha256:request-fixture-rule',
+  convert_to('{"commandId":"command-fixture-rule"}', 'UTF8'),
+  '{"version":1,"tenantId":"tenant-fixture","worldId":"world-fixture","timelineId":"timeline-fixture","kind":"world","id":"world-fixture"}',
+  'pending',
+  'attributed',
+  '{"effectiveActorId":"world-fixture","causalRootActionId":"action-fixture"}',
+  'action-fixture',
+  'correlation-fixture',
+  'command-fixture',
+  '{}'
+);
+
+INSERT INTO clockgrove.rule_firings (
+  tenant_id, world_id, timeline_id, partition_id, firing_id, rule_id, rule_version,
+  trigger_command_id, simulation_time, depth, trigger, evidence, intent, command_id, disposition,
+  reason, principal_id, settled_at
+) VALUES (
+  'tenant-fixture', 'world-fixture', 'timeline-fixture', 'partition-fixture',
+  'rule-firing:fixture-committed', 'rule-fixture', 1, 'command-fixture', 0, 0,
+  '{"eventType":"FixtureRecorded"}', '{"eventIds":["event-fixture"]}', '{"kind":"fixture"}',
+  'command-fixture-rule', 'pending', NULL, 'system:world:world-fixture', NULL
+), (
+  'tenant-fixture', 'world-fixture', 'timeline-fixture', 'partition-fixture',
+  'rule-firing:fixture-suppressed', 'rule-fixture', 1, 'command-fixture', 0, 1,
+  '{"eventType":"FixtureRecorded"}', '{"eventIds":["event-fixture"]}', NULL,
+  NULL, 'suppressed', 'depth-limit', 'system:world:world-fixture', statement_timestamp()
+);
+
+INSERT INTO clockgrove.authority_decisions (
+  tenant_id, authority_decision_id, command_id, outcome, world_id, timeline_id, action_id,
+  attribution, inputs
+) VALUES (
+  'tenant-fixture', 'decision-fixture-rule', 'command-fixture-rule', 'allow', 'world-fixture',
+  'timeline-fixture', 'action-fixture',
+  '{"effectiveActorId":"world-fixture","causalRootActionId":"action-fixture"}',
+  '{"principalId":"system:world:world-fixture","roles":[],"grants":[],"privacyCeiling":{"version":1,"allowedCategories":["public_scene"]}}'
+);
+
+UPDATE clockgrove.command_receipts
+   SET status = 'committed', result = '{"status":"accepted"}',
+       authority_decision_id = 'decision-fixture-rule', committed_at = statement_timestamp()
+ WHERE tenant_id = 'tenant-fixture' AND command_id = 'command-fixture-rule';
+
+UPDATE clockgrove.rule_firings
+   SET disposition = 'committed', settled_at = statement_timestamp()
+ WHERE tenant_id = 'tenant-fixture' AND firing_id = 'rule-firing:fixture-committed';
