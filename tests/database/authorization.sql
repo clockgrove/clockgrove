@@ -3833,14 +3833,6 @@ BEGIN
      OR (SELECT count(*) FROM clockgrove.consolidation_jobs WHERE tenant_id <> 'tenant-a') <> 0 THEN
     RAISE EXCEPTION 'private_cognition ceiling did not read exactly its own tenant consolidation jobs';
   END IF;
-  -- The world lookups of a job or its sources name worlds of the session's own tenant only.
-  IF clockgrove.consolidation_job_world('tenant-a', 'consolidation:' || repeat('a', 64)) IS DISTINCT FROM 'world-a'
-     OR clockgrove.consolidation_job_world('tenant-b', 'consolidation:' || repeat('b', 64)) IS NOT NULL
-     OR (SELECT array_agg(w) FROM clockgrove.cognitive_event_worlds('tenant-a', ARRAY['cognitive-a-1', 'cognitive-b-1']) AS w)
-          IS DISTINCT FROM ARRAY['world-a']
-     OR EXISTS (SELECT 1 FROM clockgrove.cognitive_event_worlds('tenant-b', ARRAY['cognitive-b-1'])) THEN
-    RAISE EXCEPTION 'consolidation world lookups crossed a tenant';
-  END IF;
 END;
 $$;
 ROLLBACK;

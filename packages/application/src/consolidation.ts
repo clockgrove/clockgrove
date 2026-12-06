@@ -88,15 +88,19 @@ export type ConsolidationOpened =
 export interface ConsolidationStore {
   /** Inserts the slot's job `requested`, or `skipped` reason `daily-budget-exhausted` when the world's reservations for the simulated day (floor(simulationTime/86_400_000)) plus reserveMicrousd exceed dailyBudgetMicrousd; `existing` when the slot already has a job; `busy` when another job of the actor is running. */
   open(input: ConsolidationOpen): Promise<ConsolidationOpened>;
-  read(tenantId: string, consolidationId: string): Promise<ConsolidationJobRecord | undefined>;
+  /** The job when it belongs to this scope's world, timeline and actor; otherwise absent. */
+  read(
+    scope: ConsolidationScope,
+    consolidationId: string,
+  ): Promise<ConsolidationJobRecord | undefined>;
   /** The actor's EpisodeRecorded events and the current revision of each of its beliefs (actor_beliefs) on the timeline, newest first (simulation time desc), at most `limit`. */
   sources(
     scope: ConsolidationScope,
     limit: number,
   ): Promise<readonly (ConsolidationStoredPayload & { readonly kind: "belief" | "episode" })[]>;
-  /** The stored rows of these cognitive event IDs; absent IDs are missing from the map. */
+  /** The stored rows of these cognitive event IDs of the scope's world, timeline and actor; others are missing from the map. */
   payloads(
-    tenantId: string,
+    scope: ConsolidationScope,
     eventIds: readonly string[],
   ): Promise<ReadonlyMap<string, ConsolidationStoredPayload>>;
   /** Simulation time of the actor's newest episode, and of the newest episode item in its latest committed job's manifest (null when none). */
@@ -178,10 +182,10 @@ const TERMINAL: readonly ConsolidationJobState[] = ["committed", "failed", "skip
 
 async function readJob(
   ports: ConsolidationPorts,
-  tenantId: string,
+  scope: ConsolidationScope,
   consolidationId: string,
 ): Promise<ConsolidationJobRecord> {
-  const job = await ports.store.read(tenantId, consolidationId);
+  const job = await ports.store.read(scope, consolidationId);
   if (job === undefined) throw new Error(`consolidation job ${consolidationId} not found`);
   return job;
 }
@@ -195,10 +199,10 @@ function recorded<T>(value: T | null, what: string, job: ConsolidationJobRecord)
 /** Runs the one step the job's state needs; idempotent; a thrown error is a crash to retry. */
 export async function runConsolidationStep(
   ports: ConsolidationPorts,
-  tenantId: string,
+  scope: ConsolidationScope,
   consolidationId: string,
 ): Promise<ConsolidationStepOutcome> {
-  const job = await readJob(ports, tenantId, consolidationId);
+  const job = await readJob(ports, scope, consolidationId);
   let step: ConsolidationStep;
   switch (job.state) {
     case "requested":
@@ -216,7 +220,7 @@ export async function runConsolidationStep(
     default:
       return { state: job.state };
   }
-  return { state: (await readJob(ports, tenantId, consolidationId)).state, step };
+  return { state: (await readJob(ports, scope, consolidationId)).state, step };
 }
 
 async function manifestStep(ports: ConsolidationPorts, job: ConsolidationJobRecord): Promise<void> {
@@ -373,7 +377,7 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
   const payloads = manifestPayloads(
     manifest,
     await store.payloads(
-      job.tenantId,
+      job,
       manifest.items.map((item) => item.eventId),
     ),
   );
@@ -462,26 +466,26 @@ async function commitStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
  */
 export async function failConsolidation(
   ports: ConsolidationPorts,
-  tenantId: string,
+  scope: ConsolidationScope,
   consolidationId: string,
   step: ConsolidationStep,
   code: string,
 ): Promise<ConsolidationJobState> {
-  const job = await readJob(ports, tenantId, consolidationId);
+  const job = await readJob(ports, scope, consolidationId);
   if (TERMINAL.includes(job.state)) return job.state;
   await ports.store.fail(job, step, code);
-  return (await readJob(ports, tenantId, consolidationId)).state;
+  return (await readJob(ports, scope, consolidationId)).state;
 }
 
 /** Runs the job's steps until it is committed, failed or skipped: at most one per running state. */
 export async function runConsolidation(
   ports: ConsolidationPorts,
-  tenantId: string,
+  scope: ConsolidationScope,
   consolidationId: string,
 ): Promise<ConsolidationStepOutcome> {
-  let outcome = await runConsolidationStep(ports, tenantId, consolidationId);
+  let outcome = await runConsolidationStep(ports, scope, consolidationId);
   for (let iteration = 1; iteration < 4 && !TERMINAL.includes(outcome.state); iteration += 1)
-    outcome = await runConsolidationStep(ports, tenantId, consolidationId);
+    outcome = await runConsolidationStep(ports, scope, consolidationId);
   return outcome;
 }
 

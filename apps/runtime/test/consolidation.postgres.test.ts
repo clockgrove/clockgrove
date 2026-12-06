@@ -174,15 +174,15 @@ describe("consolidation jobs over PostgreSQL", () => {
       const ids = [];
       for (const { ports } of [a, b]) {
         const id = await openJob(ports);
-        expect(await runConsolidation(ports, TENANT, id)).toEqual({
+        expect(await runConsolidation(ports, scope, id)).toEqual({
           state: "committed",
           step: "commit",
         });
         ids.push(id);
       }
       const [jobA, jobB] = await Promise.all([
-        a.ports.store.read(TENANT, ids[0]!),
-        b.ports.store.read(TENANT, ids[1]!),
+        a.ports.store.read(scope, ids[0]!),
+        b.ports.store.read(scope, ids[1]!),
       ]);
       const manifest = {
         schemaVersion: 1,
@@ -226,7 +226,7 @@ describe("consolidation jobs over PostgreSQL", () => {
 
       expect(a.decider.calls).toHaveLength(2);
       const stored = await a.ports.store.payloads(
-        TENANT,
+        scope,
         manifest.items.map((item) => item.eventId),
       );
       const replay = replayConsolidation(jobA!, stored, DEFAULT_BELIEF_POLICY);
@@ -283,9 +283,9 @@ describe("consolidation jobs over PostgreSQL", () => {
       try {
         const id = await openJob(ports);
         crash = point;
-        await expect(runConsolidation(ports, TENANT, id)).rejects.toThrow(`crash ${point}`);
-        expect((await runConsolidation(ports, TENANT, id)).state).toBe("committed");
-        expect((await ports.store.read(TENANT, id))!.committedEventIds).toEqual(REVISED);
+        await expect(runConsolidation(ports, scope, id)).rejects.toThrow(`crash ${point}`);
+        expect((await runConsolidation(ports, scope, id)).state).toBe("committed");
+        expect((await ports.store.read(scope, id))!.committedEventIds).toEqual(REVISED);
         expect(await counts(database)).toBe("7/7/1");
         const events = await committedEvents(database);
         clean ||= events;
@@ -306,8 +306,8 @@ describe("consolidation jobs over PostgreSQL", () => {
         );
       const before = await cognition();
       const id = await openJob(down.ports);
-      expect((await runConsolidation(down.ports, TENANT, id)).state).toBe("failed");
-      const job = await down.ports.store.read(TENANT, id);
+      expect((await runConsolidation(down.ports, scope, id)).state).toBe("failed");
+      const job = await down.ports.store.read(scope, id);
       expect([job!.failedStep, job!.reason]).toEqual(["decide", "consolidation-model-failed"]);
       expect(await counts(down.database)).toBe("4/4/0");
       expect(await cognition()).toBe(before);
@@ -332,7 +332,7 @@ describe("consolidation jobs over PostgreSQL", () => {
       const job = { state: "skipped", reason: "daily-budget-exhausted", reservedMicrousd: 0 };
       expect(skipped).toMatchObject({ status: "skipped", job });
       const skippedId = (skipped as { job: { consolidationId: string } }).job.consolidationId;
-      expect(await runConsolidation(ports, TENANT, skippedId)).toEqual({
+      expect(await runConsolidation(ports, scope, skippedId)).toEqual({
         state: "skipped",
       });
       expect(decider.calls).toHaveLength(0);
@@ -344,7 +344,7 @@ describe("consolidation jobs over PostgreSQL", () => {
         status: "busy",
         runningId: id,
       });
-      expect((await runConsolidation(ports, TENANT, id)).state).toBe("committed");
+      expect((await runConsolidation(ports, scope, id)).state).toBe("committed");
       expect(await openConsolidation(ports, { scope, simulationTime: 2 * DAY })).toEqual({
         status: "not-due",
       });

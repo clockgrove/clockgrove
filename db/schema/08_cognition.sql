@@ -213,17 +213,6 @@ CREATE FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_
   END
 $_$;
 
-CREATE FUNCTION clockgrove.cognitive_event_worlds(t text, ids text[]) RETURNS SETOF text
-    LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO 'pg_catalog', 'clockgrove'
-    AS $$
-  -- The worlds of a tenant's cognitive events, so a world job that knows only event IDs can take its
-  -- world's system principal; it names worlds only, of the session's own tenant.
-  SELECT DISTINCT c.world_id FROM clockgrove.cognitive_events c
-   WHERE t = clockgrove.runtime_tenant_id() AND c.tenant_id = t AND c.event_id = ANY(ids)
-   ORDER BY c.world_id
-$$;
-
 CREATE FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) RETURNS text
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
     SET search_path TO 'pg_catalog'
@@ -251,16 +240,6 @@ CREATE FUNCTION clockgrove.cognitive_search_vector(row_text text) RETURNS tsvect
     SET search_path TO 'pg_catalog'
     AS $$
   SELECT to_tsvector('pg_catalog.english'::regconfig, regexp_replace(row_text, '[^[:alnum:]]+', ' ', 'g'))
-$$;
-
-CREATE FUNCTION clockgrove.consolidation_job_world(t text, c text) RETURNS text
-    LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO 'pg_catalog', 'clockgrove'
-    AS $$
-  -- The world of a tenant's consolidation job, so its workflow, which carries only the job ID, can
-  -- take that world's system principal; it names the world only, of the session's own tenant.
-  SELECT j.world_id FROM clockgrove.consolidation_jobs j
-   WHERE t = clockgrove.runtime_tenant_id() AND j.tenant_id = t AND j.consolidation_id = c
 $$;
 
 CREATE FUNCTION clockgrove.finish_moderation_shadow(t text, s text, m text, evidence jsonb) RETURNS jsonb
@@ -1279,17 +1258,11 @@ GRANT ALL ON FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_sess
 REVOKE ALL ON FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_actor_id text, payload jsonb) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_actor_id text, payload jsonb) TO clockgrove_runtime;
 
-REVOKE ALL ON FUNCTION clockgrove.cognitive_event_worlds(t text, ids text[]) FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove.cognitive_event_worlds(t text, ids text[]) TO clockgrove_runtime;
-
 REVOKE ALL ON FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.cognitive_search_vector(row_text text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.cognitive_search_vector(row_text text) TO clockgrove_runtime;
-
-REVOKE ALL ON FUNCTION clockgrove.consolidation_job_world(t text, c text) FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove.consolidation_job_world(t text, c text) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.finish_moderation_shadow(t text, s text, m text, evidence jsonb) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.finish_moderation_shadow(t text, s text, m text, evidence jsonb) TO clockgrove_runtime;

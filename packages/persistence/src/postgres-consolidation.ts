@@ -28,7 +28,7 @@ import {
 } from "@clockgrove/contracts";
 
 import type { PostgreSqlClient } from "./postgres-transaction.js";
-import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
+import { withClientTransaction } from "./postgres-transaction.js";
 import { sha256Hex } from "./r2-bucket.js";
 
 type Row = Readonly<Record<string, unknown>>;
@@ -211,19 +211,17 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
   }
 
   async read(
-    tenantId: string,
+    scope: ConsolidationScope,
     consolidationId: string,
   ): Promise<ConsolidationJobRecord | undefined> {
-    return withClientTransaction(this.client, {}, async () => {
-      await this.client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
-      const world = await this.client.query(
-        "SELECT clockgrove.consolidation_job_world($1, $2) AS world_id",
-        [tenantId, consolidationId],
+    return this.transaction(scope.tenantId, scope.worldId, async () => {
+      const result = await this.client.query(
+        `SELECT ${JOB_COLUMNS} FROM clockgrove.consolidation_jobs
+          WHERE tenant_id = $1 AND consolidation_id = $2 AND world_id = $3 AND timeline_id = $4
+            AND actor_id = $5`,
+        [scope.tenantId, consolidationId, scope.worldId, scope.timelineId, scope.actorId],
       );
-      const worldId = optionalText(world.rows[0] as Row, "world_id");
-      if (worldId === null) return undefined;
-      await installAuthorization(this.client, systemAuthorization(tenantId, worldId));
-      const row = await this.readRow(tenantId, consolidationId);
+      const row = result.rows[0] as Row | undefined;
       return row === undefined ? undefined : decodeJob(row);
     });
   }
@@ -264,32 +262,22 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
   }
 
   async payloads(
-    tenantId: string,
+    scope: ConsolidationScope,
     eventIds: readonly string[],
   ): Promise<ReadonlyMap<string, ConsolidationStoredPayload>> {
     const stored = new Map<string, ConsolidationStoredPayload>();
     if (eventIds.length === 0) return stored;
-    return withClientTransaction(this.client, {}, async () => {
-      await this.client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
-      const worlds = await this.client.query(
-        "SELECT world_id FROM clockgrove.cognitive_event_worlds($1, $2::text[]) AS world_id",
-        [tenantId, [...eventIds]],
+    return this.transaction(scope.tenantId, scope.worldId, async () => {
+      const result = await this.client.query(
+        `SELECT event_id, payload_hash, simulation_time::text AS simulation_time, payload
+           FROM clockgrove.cognitive_events
+          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+            AND event_id = ANY($5::text[])`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId, [...eventIds]],
       );
-      for (const world of worlds.rows as Row[]) {
-        await installAuthorization(
-          this.client,
-          systemAuthorization(tenantId, text(world, "world_id")),
-        );
-        const result = await this.client.query(
-          `SELECT event_id, payload_hash, simulation_time::text AS simulation_time, payload
-             FROM clockgrove.cognitive_events
-            WHERE tenant_id = $1 AND event_id = ANY($2::text[])`,
-          [tenantId, [...eventIds]],
-        );
-        for (const row of result.rows as Row[]) {
-          const payload = decodePayload(row);
-          stored.set(payload.eventId, payload);
-        }
+      for (const row of result.rows as Row[]) {
+        const payload = decodePayload(row);
+        stored.set(payload.eventId, payload);
       }
       return stored;
     });
@@ -609,15 +597,6 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
 
   private async lock(key: string): Promise<void> {
     await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [key]);
-  }
-
-  private async readRow(tenantId: string, consolidationId: string): Promise<Row | undefined> {
-    const result = await this.client.query(
-      `SELECT ${JOB_COLUMNS} FROM clockgrove.consolidation_jobs
-        WHERE tenant_id = $1 AND consolidation_id = $2`,
-      [tenantId, consolidationId],
-    );
-    return result.rows[0] as Row | undefined;
   }
 
   private transaction<T>(
