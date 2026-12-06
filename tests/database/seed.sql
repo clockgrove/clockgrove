@@ -150,6 +150,22 @@ BEGIN
 END;
 $$;
 
+-- One requested consolidation job per tenant, opened by its world's system principal (issue 551).
+DO $$
+BEGIN
+  IF to_regclass('clockgrove.consolidation_jobs') IS NOT NULL THEN
+    INSERT INTO clockgrove.consolidation_jobs (
+      tenant_id, world_id, timeline_id, space_id, actor_id, consolidation_id, slot, simulation_time,
+      policy_version, state, reserved_microusd, principal_id
+    ) VALUES
+      ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'actor-a', 'consolidation:' || repeat('a', 64), 0, 3,
+       'consolidation@1', 'requested', 1000, 'system:world:world-a'),
+      ('tenant-b', 'world-b', 'timeline-b', 'space-b', 'actor-b', 'consolidation:' || repeat('b', 64), 0, 2,
+       'consolidation@1', 'requested', 1000, 'system:world:world-b');
+  END IF;
+END;
+$$;
+
 -- One suppressed rule firing per seeded tenant (issue 526), recorded by its world's system principal
 -- after the tenant's seeded command committed.
 DO $$

@@ -158,6 +158,11 @@
     "seconds": 0.6,
     "claim": "An actor's private cognitive events append in order, refuse a bad batch whole and stay hidden without the class"
   },
+  "test/consolidation.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2.6,
+    "claim": "A consolidation job freezes its manifest, commits byte-identical replayable proposals once across crashes, fails a downed model route without writing cognition and opens only when due, in budget and on"
+  },
   "test/context-manifest-bound.postgres.test.ts": {
     "tier": 0,
     "seconds": 0.7,

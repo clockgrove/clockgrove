@@ -1,0 +1,405 @@
+import {
+  type ConsolidationPorts,
+  type ConsolidationStore,
+  openConsolidation,
+  replayConsolidation,
+  runConsolidation,
+  runConsolidationStep,
+} from "@clockgrove/application";
+import { ConsolidationRefusal } from "@clockgrove/contracts";
+import {
+  beliefIdOf,
+  beliefRevisionId,
+  canonicalBytes,
+  checkConsolidationProposals,
+  DEFAULT_BELIEF_POLICY,
+  DEFAULT_CONSOLIDATION_POLICY,
+  sha256Hex,
+} from "@clockgrove/kernel";
+import {
+  createModelGateway,
+  decisionAlias,
+  InMemoryModelBudget,
+  ScriptedDecider,
+  type ScriptedDecisionStep,
+} from "@clockgrove/model-gateway";
+import type { PostgreSqlClient } from "@clockgrove/persistence";
+import { PostgreSqlConsolidationStore, PostgreSqlJournal } from "@clockgrove/persistence";
+import { describe, expect, it } from "vitest";
+import { gatewayShadowDecider } from "../src/decision-shadow.js";
+import {
+  type JournalDatabase,
+  journalRequest,
+  openJournalDatabase,
+  run,
+} from "./journal-request.js";
+
+const TENANT = "tenant-j-a";
+const WORLD = "world-j-a";
+const TIMELINE = "timeline-j-a";
+const KEEPER = "fixture.keeper";
+const DISH = "fixture.snack-dish";
+const scope = {
+  tenantId: TENANT,
+  worldId: WORLD,
+  timelineId: TIMELINE,
+  spaceId: "space-j-a",
+  actorId: KEEPER,
+};
+const DAY = 86_400_000;
+const hash = (value: unknown) => `sha256:${sha256Hex(canonicalBytes(value))}`;
+const json = (value: unknown) => `'${JSON.stringify(value)}'::jsonb`;
+
+const provenance = (sources: unknown[]) => ({
+  ownerActorId: KEEPER,
+  sources,
+  acquisition: "direct-perception",
+  epistemic: "direct",
+  policyVersion: "p1",
+  modelVersion: "none",
+});
+const episode = (n: number, simulationTime: number) => ({
+  episodeId: `episode-${n}`,
+  provenance: provenance([
+    { kind: "perception", id: `perception-${n}`, revision: 1 },
+    { kind: "event", id: `event-consumed-${n}`, revision: 1 },
+  ]),
+  label: "direct",
+  perceptionIds: [`perception-${n}`],
+  sourceEventId: `event-consumed-${n}`,
+  sourceEventType: "resource.consumed",
+  salience: { policyVersion: "p1", score: 5000, threshold: 1000, reason: "consumed" },
+  simulationTime,
+  place: { spaceId: "space-j-a", regionIds: [] },
+  participants: [KEEPER, DISH],
+});
+const proposition = { subject: DISH, relation: "relieves-hunger", object: KEEPER } as const;
+const BELIEF = beliefIdOf(WORLD, KEEPER, proposition);
+const belief = {
+  beliefId: BELIEF,
+  provenance: provenance([{ kind: "event", id: "episode-event-1", revision: 1 }]),
+  proposition,
+  confidence: 7500,
+  status: "active",
+  revision: 1,
+  previousRevisionId: null,
+  episodeId: "episode-1",
+  evidence: "supports",
+  simulationTime: 2000,
+};
+// The belief is older than episodes 2 and 3, so each of them is one candidate.
+const seeded = [
+  { eventId: "episode-event-1", type: "EpisodeRecorded", payload: episode(1, 1000) },
+  { eventId: beliefRevisionId(BELIEF, TIMELINE, 1), type: "BeliefRevised", payload: belief },
+  { eventId: "episode-event-2", type: "EpisodeRecorded", payload: episode(2, 3000) },
+  { eventId: "episode-event-3", type: "EpisodeRecorded", payload: episode(3, 4000) },
+] as const;
+const REVISED = [2, 3].map((revision) => beliefRevisionId(BELIEF, TIMELINE, revision)).sort();
+
+async function seed(database: JournalDatabase): Promise<void> {
+  const request = journalRequest("a", "seed", "public_scene", [
+    "public_scene",
+    "private_cognition",
+  ]);
+  await run(new PostgreSqlJournal(database.clients[0]!), request);
+  const rows = seeded.map(
+    ({ eventId, type, payload }, index) =>
+      `('${TENANT}', '${WORLD}', '${TIMELINE}', '${KEEPER}', ${index + 1}, '${eventId}', '${type}', 2,
+        ${payload.simulationTime}, 'private_cognition', ${json(payload)}, '${hash(payload)}',
+        'system:world:${WORLD}', 'command-seed', 'authority-seed')`,
+  );
+  await database.truth(
+    `INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
+       event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
+       principal_id, command_id, authority_decision_id) VALUES ${rows.join(", ")};
+     INSERT INTO clockgrove.actor_beliefs (tenant_id, world_id, timeline_id, actor_id, belief_id, revision,
+       revision_event_id, confidence, status, payload, principal_id)
+     VALUES ('${TENANT}', '${WORLD}', '${TIMELINE}', '${KEEPER}', '${BELIEF}', 1, '${seeded[1].eventId}',
+       7500, 'active', ${json(belief)}, 'system:world:${WORLD}')`,
+  );
+}
+
+const SUPPORTS: ScriptedDecisionStep = {
+  kind: "answer",
+  answer: { type: "choice", label: "supports", confidence: 0.9 },
+};
+
+/** A seeded fresh database and ports whose decider plays `script` through the model gateway. */
+async function world(
+  script: readonly ScriptedDecisionStep[] = [SUPPORTS, SUPPORTS],
+  store: (client: PostgreSqlClient) => ConsolidationStore = (client) =>
+    new PostgreSqlConsolidationStore(client),
+) {
+  const database = await openJournalDatabase(1);
+  await seed(database);
+  const alias = decisionAlias({ alias: "consolidation-evidence", model: "scripted/consolidation" });
+  const decider = new ScriptedDecider({ [alias.route.id]: script });
+  const gateway = createModelGateway({
+    aliases: [],
+    adapters: {},
+    decisionAliases: [alias],
+    decisionAdapters: { "vercel-ai-gateway": decider },
+    budget: new InMemoryModelBudget(() => 1_000_000),
+    accounting: { record: () => undefined },
+  });
+  const ports: ConsolidationPorts = {
+    store: store(database.clients[0]!),
+    decider: gatewayShadowDecider(gateway, { tenantId: TENANT, worldId: WORLD, actorId: KEEPER }),
+    policy: DEFAULT_CONSOLIDATION_POLICY,
+    beliefPolicy: DEFAULT_BELIEF_POLICY,
+  };
+  return { database, decider, ports };
+}
+
+async function openJob(ports: ConsolidationPorts, simulationTime = 10_000) {
+  const opened = await openConsolidation(ports, { scope, simulationTime });
+  if (opened.status !== "opened") throw new Error(`expected opened, got ${opened.status}`);
+  return opened.job.consolidationId;
+}
+
+const committedEvents = (database: JournalDatabase) =>
+  database.truth(
+    `SELECT string_agg(event_id || ' ' || event_type || ' ' || payload_hash || ' ' || payload::text, ';'
+       ORDER BY event_id) FROM clockgrove.cognitive_events WHERE command_id <> 'command-seed'`,
+  );
+const counts = (database: JournalDatabase) =>
+  database.truth(
+    `SELECT count(*) || '/' || count(DISTINCT event_id) || '/'
+       || count(*) FILTER (WHERE event_type = 'ConsolidationRecorded') FROM clockgrove.cognitive_events`,
+  );
+
+describe("consolidation jobs over PostgreSQL", () => {
+  it("freezes the keeper's manifest, refuses an uncited source and commits byte-identical proposals and events in two databases, replayed without a model", async () => {
+    const [a, b] = [await world(), await world()];
+    try {
+      const ids = [];
+      for (const { ports } of [a, b]) {
+        const id = await openJob(ports);
+        expect(await runConsolidation(ports, scope, id)).toEqual({
+          state: "committed",
+          step: "commit",
+        });
+        ids.push(id);
+      }
+      const [jobA, jobB] = await Promise.all([
+        a.ports.store.read(scope, ids[0]!),
+        b.ports.store.read(scope, ids[1]!),
+      ]);
+      const manifest = {
+        schemaVersion: 1,
+        consolidationId: ids[0],
+        worldId: WORLD,
+        timelineId: TIMELINE,
+        actorId: KEEPER,
+        slot: 0,
+        policyVersion: DEFAULT_CONSOLIDATION_POLICY.policyVersion,
+        beliefPolicyVersion: DEFAULT_BELIEF_POLICY.policyVersion,
+        modelVersion: "consolidation-evidence",
+        items: [...seeded].reverse().map(({ eventId, type, payload }) => ({
+          kind: type === "BeliefRevised" ? "belief" : "episode",
+          id: "beliefId" in payload ? payload.beliefId : payload.episodeId,
+          eventId,
+          revision: 1,
+          payloadHash: hash(payload),
+          simulationTime: payload.simulationTime,
+        })),
+      };
+      expect(jobA!.manifest).toEqual(manifest);
+      expect(jobA!.manifestHash).toBe(hash(manifest));
+      expect(
+        await a.database.truth(
+          "SELECT string_agg(payload ->> 'manifestHash', ',') FROM clockgrove.cognitive_events WHERE event_type = 'ConsolidationRecorded'",
+        ),
+      ).toBe(hash(manifest));
+      expect(jobA!.committedEventIds).toEqual(REVISED);
+
+      const [first] = jobA!.proposals!;
+      const uncited = { ...first!, cites: [first!.cites[0]!, "event-outside-manifest"] };
+      const check = () => checkConsolidationProposals(jobA!.manifest!, [uncited]);
+      expect(check).toThrow(ConsolidationRefusal);
+      expect(check).toThrow(expect.objectContaining({ code: "consolidation-uncited-source" }));
+
+      expect(ids[1]).toBe(ids[0]);
+      expect(JSON.stringify(jobB!.proposals)).toBe(JSON.stringify(jobA!.proposals));
+      expect(jobB!.proposalsHash).toBe(jobA!.proposalsHash);
+      expect(await committedEvents(b.database)).toBe(await committedEvents(a.database));
+      expect(await counts(a.database)).toBe("7/7/1");
+
+      expect(a.decider.calls).toHaveLength(2);
+      const stored = await a.ports.store.payloads(
+        scope,
+        manifest.items.map((item) => item.eventId),
+      );
+      const replay = replayConsolidation(jobA!, stored, DEFAULT_BELIEF_POLICY);
+      expect(replay.matches).toBe(true);
+      expect(replay.proposalsHash).toBe(jobA!.proposalsHash);
+      expect(a.decider.calls).toHaveLength(2);
+    } finally {
+      await Promise.all([a.database.close(), b.database.close()]);
+    }
+  });
+
+  it("resumes after a crash at each step to one commit, and a route down fails the job leaving cognition as it was", async () => {
+    let crash = "";
+    const once = (point: string) => {
+      if (crash === point) {
+        crash = "";
+        throw new Error(`crash ${point}`);
+      }
+    };
+    class CrashingStore extends PostgreSqlConsolidationStore {
+      override async manifest(...args: Parameters<ConsolidationStore["manifest"]>) {
+        const moved = await super.manifest(...args);
+        once("manifest");
+        return moved;
+      }
+      override async decide(...args: Parameters<ConsolidationStore["decide"]>) {
+        const moved = await super.decide(...args);
+        once("decide");
+        return moved;
+      }
+      override async checkpointDecision(
+        ...args: Parameters<ConsolidationStore["checkpointDecision"]>
+      ) {
+        const saved = await super.checkpointDecision(...args);
+        once("checkpoint");
+        return saved;
+      }
+      override async commit(...args: Parameters<ConsolidationStore["commit"]>) {
+        const outcome = await super.commit(...args);
+        once("after-commit");
+        return outcome;
+      }
+    }
+    // Throws inside the commit transaction, on the ConsolidationRecorded insert.
+    const crashingClient = (client: PostgreSqlClient): PostgreSqlClient => ({
+      query: async (text, values) => {
+        if (
+          text.includes("INSERT INTO clockgrove.cognitive_events") &&
+          values?.[5] === "ConsolidationRecorded"
+        )
+          once("in-commit");
+        return client.query(text, values);
+      },
+    });
+    let clean = "";
+    for (const point of ["manifest", "checkpoint", "decide", "in-commit", "after-commit"]) {
+      const { database, decider, ports } = await world(
+        undefined,
+        (client) => new CrashingStore(crashingClient(client)),
+      );
+      try {
+        const id = await openJob(ports);
+        crash = point;
+        await expect(runConsolidation(ports, scope, id)).rejects.toThrow(`crash ${point}`);
+        expect((await runConsolidation(ports, scope, id)).state).toBe("committed");
+        expect(decider.calls).toHaveLength(2);
+        expect((await ports.store.read(scope, id))!.committedEventIds).toEqual(REVISED);
+        expect(await counts(database)).toBe("7/7/1");
+        const events = await committedEvents(database);
+        clean ||= events;
+        expect(events).toBe(clean);
+      } finally {
+        await database.close();
+      }
+    }
+
+    const down = await world([{ kind: "http", status: 503 }]);
+    try {
+      const cognition = () =>
+        down.database.truth(
+          `SELECT (SELECT string_agg(event_id || payload_hash || payload::text, ';' ORDER BY event_id)
+                     FROM clockgrove.cognitive_events)
+               || '|' || (SELECT string_agg(belief_id || revision || revision_event_id || confidence
+                            || status || payload::text, ';') FROM clockgrove.actor_beliefs)`,
+        );
+      const before = await cognition();
+      const id = await openJob(down.ports);
+      expect((await runConsolidation(down.ports, scope, id)).state).toBe("failed");
+      const job = await down.ports.store.read(scope, id);
+      expect([job!.failedStep, job!.reason]).toEqual(["decide", "consolidation-model-failed"]);
+      expect(await counts(down.database)).toBe("4/4/0");
+      expect(await cognition()).toBe(before);
+    } finally {
+      await down.database.close();
+    }
+  });
+
+  it("refuses changed policies or model aliases before making a model call", async () => {
+    const { database, decider, ports } = await world();
+    try {
+      const changedPolicy = {
+        ...ports,
+        policy: { ...ports.policy, policyVersion: "consolidation@new" },
+      };
+      const requested = await openJob(ports);
+      expect(await runConsolidationStep(changedPolicy, scope, requested)).toEqual({
+        state: "failed",
+        step: "manifest",
+      });
+      const variants = [
+        changedPolicy,
+        { ...ports, beliefPolicy: { ...ports.beliefPolicy, policyVersion: "belief@new" } },
+        { ...ports, policy: { ...ports.policy, modelAlias: "another-model" } },
+      ];
+      for (const [index, changed] of variants.entries()) {
+        const id = await openJob(ports, (index + 1) * DAY);
+        expect(await runConsolidationStep(ports, scope, id)).toEqual({
+          state: "manifested",
+          step: "manifest",
+        });
+        expect(await runConsolidationStep(changed, scope, id)).toEqual({
+          state: "failed",
+          step: "decide",
+        });
+        expect((await ports.store.read(scope, id))?.reason).toBe("consolidation-policy-changed");
+      }
+      expect(decider.calls).toHaveLength(0);
+      expect(await counts(database)).toBe("4/4/0");
+    } finally {
+      await database.close();
+    }
+  });
+
+  it("opens at most one job per slot and actor, only when due, within the daily budget and only when on", async () => {
+    const { database, decider, ports } = await world();
+    try {
+      const off = { ...ports, policy: { ...DEFAULT_CONSOLIDATION_POLICY, consolidation: false } };
+      expect(await openConsolidation(off, { scope, simulationTime: 10_000 })).toEqual({
+        status: "off",
+      });
+
+      const poor = {
+        ...ports,
+        policy: { ...DEFAULT_CONSOLIDATION_POLICY, dailyBudgetMicrousd: 1000 },
+      };
+      const skipped = await openConsolidation(poor, { scope, simulationTime: 10_000 });
+      const job = { state: "skipped", reason: "daily-budget-exhausted", reservedMicrousd: 0 };
+      expect(skipped).toMatchObject({ status: "skipped", job });
+      const skippedId = (skipped as { job: { consolidationId: string } }).job.consolidationId;
+      expect(await runConsolidation(ports, scope, skippedId)).toEqual({
+        state: "skipped",
+      });
+      expect(decider.calls).toHaveLength(0);
+
+      const id = await openJob(ports, DAY + 10_000);
+      const again = await openConsolidation(ports, { scope, simulationTime: DAY + 20_000 });
+      expect([again.status, "job" in again && again.job.consolidationId]).toEqual(["existing", id]);
+      expect(await openConsolidation(ports, { scope, simulationTime: 2 * DAY })).toEqual({
+        status: "busy",
+        runningId: id,
+      });
+      expect((await runConsolidation(ports, scope, id)).state).toBe("committed");
+      expect(await openConsolidation(ports, { scope, simulationTime: 2 * DAY })).toEqual({
+        status: "not-due",
+      });
+      expect(
+        await database.truth(
+          "SELECT string_agg(state, ',' ORDER BY slot) FROM clockgrove.consolidation_jobs",
+        ),
+      ).toBe("skipped,committed");
+    } finally {
+      await database.close();
+    }
+  });
+});
