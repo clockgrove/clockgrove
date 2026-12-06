@@ -63,7 +63,7 @@
     "tier": 1,
     "seconds": 12.5,
     "claim": "The infrastructure validator rejects unreviewed fields, secret-shaped values and Wrangler drift from the manifest",
-    "reason": "Measured 12.5 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
+    "reason": "Measured 12.5 s locally, within reach of tier 0's per-file budget on CI's slower runners, so it runs after each merge to main."
   },
   "infra/retire.journey.test.mjs": {
     "tier": 0,
