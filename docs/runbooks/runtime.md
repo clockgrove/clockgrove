@@ -446,7 +446,7 @@ Initialization only reads; a missing ready route fails closed and creates nothin
 ### Perceptions
 
 A world whose pack installs a perception policy records each committed command's perceptions in a
-post-commit pass, with the episodes the salient ones form (`clockgrove-salience@1`,
+post-commit pass, with the episodes the salient ones form (`clockgrove-salience@2`,
 [cognitive events](../protocols/cognitive-events.md)).
 
 - The owner schedules the pass with `waitUntil`, never awaited; passes run one at a time per owner

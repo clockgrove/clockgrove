@@ -1759,7 +1759,11 @@ function runWorld(
     justDecided: ReadonlySet<string> = new Set(),
   ): boolean {
     let again = false;
-    for (const objectId of impossibleSelections(current(), unserved)) {
+    for (const objectId of impossibleSelections(current(), unserved, {
+      policy,
+      time: at,
+      learned: input.learnedCognition,
+    })) {
       const queued = decisionsOf(schedules).find(
         (candidate) => candidate.payload.objectId === objectId,
       );
@@ -4849,7 +4853,11 @@ function runContainmentCommand(
   // whose selected action it was.
   const brought: WorldScheduleMutation[] = [];
   if (type === "object.retire" || type === "resource.consume" || type === "resource.transfer") {
-    for (const objectId of impossibleSelections(final)) {
+    for (const objectId of impossibleSelections(final, new Set(), {
+      policy: input.pack.pack.policy,
+      time: state.simulationTime,
+      learned: input.learnedCognition,
+    })) {
       const queued = decisionsOf(schedules).find(
         (candidate) => candidate.payload.objectId === objectId,
       );

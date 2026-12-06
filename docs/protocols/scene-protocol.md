@@ -532,6 +532,9 @@ another scope, entity or entry than asked. Shapes are in
 `world-directory` (body `{version: 1}`; one per space), `world-readiness`, `world-status`,
 `entity`, `why`, `flashback`, `flashback/marks` and `view-trace`.
 
+`why` exclusions include `believed-unavailable`
+([utility decisions](../../packages/kernel/docs/utility-decisions.md)).
+
 ## Refusals and errors
 
 **Ticket exchange:**

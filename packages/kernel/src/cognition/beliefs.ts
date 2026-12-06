@@ -33,12 +33,14 @@ export interface BeliefPolicy {
   readonly learning: boolean;
   /** Unique and sorted. */
   readonly optOutActors: readonly string[];
-  /** Basis points, 0 to 10000, as are the four below. */
+  /** Basis points, 0 to 10000, as are the five below. */
   readonly initialConfidence: number;
   readonly reinforcement: number;
   readonly weakening: number;
   readonly contradictedBelow: number;
   readonly episodeMemoryValue: number;
+  /** The `freshness` the scorer reads for an unseen food holder the actor believes relieves hunger. */
+  readonly assumedFreshness: number;
 }
 
 /** A belief policy resource that breaks the schema, at the offending path. */
@@ -58,6 +60,7 @@ const BASIS_POINT_KEYS = [
   "weakening",
   "contradictedBelow",
   "episodeMemoryValue",
+  "assumedFreshness",
 ] as const;
 const RESOURCE_KEYS = ["type", "schemaVersion", "learning", "optOutActors", ...BASIS_POINT_KEYS];
 
@@ -99,6 +102,7 @@ export function decodeBeliefPolicy(value: unknown, policyVersion: string): Belie
     weakening: points("weakening"),
     contradictedBelow: points("contradictedBelow"),
     episodeMemoryValue: points("episodeMemoryValue"),
+    assumedFreshness: points("assumedFreshness"),
   });
 }
 
@@ -113,6 +117,7 @@ export const DEFAULT_BELIEF_POLICY_RESOURCE = Object.freeze({
   weakening: 5000,
   contradictedBelow: 3000,
   episodeMemoryValue: 0,
+  assumedFreshness: 10000,
 });
 
 export const DEFAULT_BELIEF_POLICY: BeliefPolicy = decodeBeliefPolicy(
@@ -221,16 +226,19 @@ export interface EvidenceHolder {
 /**
  * The evidence a `direct` episode of the owner consuming from a food or water holder gives: it
  * relieves hunger (food) or thirst (water), supported while the holder still holds some after the
- * meal and contradicted once it is empty. Any other episode is no evidence.
+ * meal and contradicted once it is empty. A `direct` episode of the owner arriving at a food holder
+ * (`movement.completed`) that is empty contradicts that it relieves hunger: the visit failed. Any
+ * other episode, an arrival at a holder that is not empty food among them, is no evidence.
  */
 export function episodeEvidence(
   episode: EpisodeRecordedPayload,
   ownerActorId: string,
   holder: EvidenceHolder | undefined,
 ): BeliefEvidenceInput | undefined {
+  const arrival = episode.sourceEventType === "movement.completed";
   if (
     episode.label !== "direct" ||
-    episode.sourceEventType !== "resource.consumed" ||
+    (episode.sourceEventType !== "resource.consumed" && !arrival) ||
     holder === undefined ||
     holder.resourceKind === undefined ||
     holder.objectId === ownerActorId ||
@@ -238,6 +246,10 @@ export function episodeEvidence(
     !episode.participants.includes(holder.objectId)
   )
     return undefined;
+  if (arrival)
+    return holder.resourceKind === "food" && holder.quantityAfter <= 0
+      ? { relation: "relieves-hunger", subject: holder.objectId, evidence: "contradicts" }
+      : undefined;
   return {
     relation: holder.resourceKind === "food" ? "relieves-hunger" : "relieves-thirst",
     subject: holder.objectId,
@@ -370,6 +382,11 @@ export function reviseBelief(
  * are kept, the highest value and then the ref, which is the decision's own bound (score.ts), so
  * the record does not grow with the actor's episodes. `BeliefRevised` is read at its one version.
  *
+ * When the world's policy learns (`policy.learning`, whether or not the actor opted out), the record
+ * also carries the policy's `assumedFreshness` and, in `contradicted`, each belief whose latest
+ * revision is `contradicted`, as a belief entry like those above, bounded and sorted the same way;
+ * an opted-out actor's is empty. When learning is off, the record has neither member.
+ *
  * `beliefs` must be the revisions visible on one timeline: its own and those it inherits. A belief
  * ID is the same on every timeline of a world and a payload carries no timeline, so two revisions
  * of one belief with the same number mean rows of two timelines were mixed, and are refused.
@@ -381,6 +398,7 @@ export function learnedCognition(
   policy: BeliefPolicy,
 ): LearnedCognition {
   const entries = new Map<string, LearnedEntry>();
+  const contradicted: LearnedEntry[] = [];
   if (learningOn(policy, actorId)) {
     const latest = new Map<string, BeliefRevisedPayload>();
     for (const belief of beliefs) {
@@ -394,19 +412,17 @@ export function learnedCognition(
         latest.set(belief.beliefId, belief);
     }
     for (const belief of latest.values()) {
-      if (belief.status !== "active" && belief.status !== "weakened") continue;
       const ref = `${LEARNED_REF_PREFIX}${belief.beliefId}@${belief.revision}`;
-      entries.set(
+      const made = entry(
         ref,
-        entry(
-          ref,
-          "belief",
-          actorId,
-          belief.proposition.subject,
-          belief.confidence,
-          belief.simulationTime,
-        ),
+        "belief",
+        actorId,
+        belief.proposition.subject,
+        belief.confidence,
+        belief.simulationTime,
       );
+      if (belief.status === "contradicted") contradicted.push(made);
+      else if (belief.status === "active" || belief.status === "weakened") entries.set(ref, made);
     }
     for (const episode of episodes) {
       if (episode.label !== "direct" || episode.provenance.ownerActorId !== actorId) continue;
@@ -427,22 +443,31 @@ export function learnedCognition(
       }
     }
   }
-  const byRef = (left: LearnedEntry, right: LearnedEntry) =>
-    left.ref < right.ref ? -1 : left.ref > right.ref ? 1 : 0;
-  // A decision keeps at most MAX_SCRIPTED_ENTRIES, highest value then ref (score.ts), so the
-  // record keeps the same top entries: no decision can read past them, and the record stays bounded.
-  const kept = [...entries.values()]
-    .sort((left, right) =>
-      left.value !== right.value ? right.value - left.value : byRef(left, right),
-    )
-    .slice(0, MAX_SCRIPTED_ENTRIES);
   const cognition: LearnedCognition = {
     schemaVersion: 1,
     source: "learned",
-    entries: kept.sort(byRef),
+    entries: topEntries([...entries.values()]),
+    ...(policy.learning
+      ? { assumedFreshness: policy.assumedFreshness, contradicted: topEntries(contradicted) }
+      : {}),
   };
   validateLearnedCognition(cognition);
   return cognition;
+}
+
+function byRef(left: LearnedEntry, right: LearnedEntry): number {
+  return left.ref < right.ref ? -1 : left.ref > right.ref ? 1 : 0;
+}
+
+// A decision keeps at most MAX_SCRIPTED_ENTRIES, highest value then ref (score.ts), so the
+// record keeps the same top entries: no decision can read past them, and the record stays bounded.
+function topEntries(entries: LearnedEntry[]): LearnedEntry[] {
+  return entries
+    .sort((left, right) =>
+      left.value !== right.value ? right.value - left.value : byRef(left, right),
+    )
+    .slice(0, MAX_SCRIPTED_ENTRIES)
+    .sort(byRef);
 }
 
 function entry(

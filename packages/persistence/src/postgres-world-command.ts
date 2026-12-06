@@ -517,7 +517,8 @@ function dueLearners(locked: LockedPartitionState, actorIds: readonly string[]):
 /**
  * The learned cognition a command's decisions read, as recorded when it starts: one statement, under
  * the world owner's ceiling, inside the command's transaction. For each actor, its held current
- * beliefs (`clockgrove.actor_beliefs`, `active` or `weakened`, most confident first, then belief ID)
+ * beliefs (`clockgrove.actor_beliefs`, `active` or `weakened`, most confident first, then belief ID),
+ * its `contradicted` ones in the same order (the scorer's `believed-unavailable` test),
  * and its `direct` episodes that give it an entry (labelled `direct`, its own, with another
  * participant: the rows the fold turns into entries), in episode ID order, at most
  * `LEARNED_READ_LIMIT` of each: the kernel keeps at most that many entries per actor, highest value
@@ -540,6 +541,16 @@ async function readLearnedCognition(
           ORDER BY belief.confidence DESC, belief.belief_id
           LIMIT $5
        ) AS held
+     UNION ALL
+     SELECT 'belief' AS kind, refuted.payload
+       FROM unnest($4::text[]) AS actor (actor_id)
+       CROSS JOIN LATERAL (
+         SELECT belief.payload FROM clockgrove.actor_beliefs AS belief
+          WHERE belief.tenant_id = $1 AND belief.timeline_id = $3
+            AND belief.actor_id = actor.actor_id AND belief.status = 'contradicted'
+          ORDER BY belief.confidence DESC, belief.belief_id
+          LIMIT $5
+       ) AS refuted
      UNION ALL
      SELECT 'episode' AS kind, recorded.payload
        FROM unnest($4::text[]) AS actor (actor_id)

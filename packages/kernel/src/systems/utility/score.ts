@@ -163,6 +163,91 @@ function boundCognition(entries: readonly CognitionEntry[]): readonly CognitionE
     .slice(0, MAX_SCRIPTED_ENTRIES);
 }
 
+/** The actor's effective, bounded scripted plus learned entries at `time`, as a decision reads them. */
+function effectiveCognition(
+  state: WorldState,
+  actor: WorldEntity,
+  time: SimTimeMs,
+  learned: LearnedCognition | undefined,
+): readonly CognitionEntry[] {
+  const scripted = (state.scriptedCognition?.entries ?? []).filter(
+    (item) =>
+      item.actorId === actor.objectId &&
+      item.effectiveAt <= time &&
+      attributionHolds(state, item.attributedTo, item.effectiveAt),
+  );
+  return boundCognition([
+    ...scripted,
+    ...(learned?.entries ?? []).filter(
+      (item) => item.actorId === actor.objectId && item.effectiveAt <= time,
+    ),
+  ]);
+}
+
+function sameFrameAs(
+  target: WorldEntity,
+  actor: WorldEntity,
+  position: readonly bigint[],
+): boolean {
+  return (
+    target.spaceId === actor.spaceId &&
+    target.pose.frameId === actor.pose.frameId &&
+    target.pose.frameVersion === actor.pose.frameVersion &&
+    target.pose.coordinates.length === position.length
+  );
+}
+
+/** The actor's contradicted beliefs about the target effective at `time`. */
+function contradictedFor(
+  learned: LearnedCognition | undefined,
+  actor: WorldEntity,
+  target: WorldEntity,
+  time: SimTimeMs,
+): readonly CognitionEntry[] {
+  return (learned?.contradicted ?? []).filter(
+    (item) =>
+      item.actorId === actor.objectId &&
+      item.targetObjectId === target.objectId &&
+      item.effectiveAt <= time,
+  );
+}
+
+type UnseenJudgement = "believed" | "disbelieved" | undefined;
+
+function judgeUnseen(
+  effective: readonly CognitionEntry[],
+  contradicted: readonly CognitionEntry[],
+): UnseenJudgement {
+  if (effective.some((item) => item.kind === "belief")) return "believed";
+  return contradicted.length > 0 ? "disbelieved" : undefined;
+}
+
+/**
+ * How the actor judges a food holder it cannot see, when the world's belief policy learns
+ * (`learned.assumedFreshness` present): `believed` when an effective belief about it holds,
+ * `disbelieved` when only a contradicted belief does, else undefined. Undefined too when judgement
+ * is off, the target is not food, is outside the actor's space or frame, or is perceived.
+ */
+export function unseenFoodJudgement(
+  state: WorldState,
+  actor: WorldEntity,
+  target: WorldEntity,
+  time: SimTimeMs,
+  policy: WorldBehaviorPolicy,
+  learned: LearnedCognition | undefined,
+): UnseenJudgement {
+  const utility = policy.utility;
+  if (learned?.assumedFreshness === undefined || utility === undefined) return undefined;
+  if (target.resource?.kind !== "food") return undefined;
+  const position = actorPosition(actor, time);
+  if (!sameFrameAs(target, actor, position)) return undefined;
+  if (distanceFloor(position, target.pose.coordinates) <= utility.perceptionRange) return undefined;
+  const effective = effectiveCognition(state, actor, time, learned).filter(
+    (item) => item.targetObjectId === target.objectId,
+  );
+  return judgeUnseen(effective, contradictedFor(learned, actor, target, time));
+}
+
 const EMPTY_LINEAGE = Object.freeze({ initialInside: [], exitedAtStart: [] });
 
 function isActiveFood(entity: WorldEntity): boolean {
@@ -209,18 +294,8 @@ export function scoreUtility(
   const base = { hunger, thirst, wetness, rain, health, uncomfortable, U: urgency };
   const position = actorPosition(actor, time);
   const interval = policy.decisionIntervalMs;
-  const scripted = (state.scriptedCognition?.entries ?? []).filter(
-    (item) =>
-      item.actorId === actor.objectId &&
-      item.effectiveAt <= time &&
-      attributionHolds(state, item.attributedTo, item.effectiveAt),
-  );
-  const cognition = boundCognition([
-    ...scripted,
-    ...(learned?.entries ?? []).filter(
-      (item) => item.actorId === actor.objectId && item.effectiveAt <= time,
-    ),
-  ]);
+  const cognition = effectiveCognition(state, actor, time, learned);
+  const assumedFreshness = learned?.assumedFreshness;
   const used = new Map<string, "belief" | "memory">();
   const perceptionRefs: string[] = [];
 
@@ -246,11 +321,7 @@ export function scoreUtility(
         ? ("seek-water" as const)
         : ("seek-shelter" as const);
     byTarget.set(`${kind}:${target.objectId}`, target);
-    const sameFrame =
-      target.spaceId === actor.spaceId &&
-      target.pose.frameId === actor.pose.frameId &&
-      target.pose.frameVersion === actor.pose.frameVersion &&
-      target.pose.coordinates.length === position.length;
+    const sameFrame = sameFrameAs(target, actor, position);
     const effective = cognition.filter((item) => item.targetObjectId === target.objectId);
     let expectation = 0n;
     for (const item of effective) expectation += BigInt(item.value);
@@ -284,7 +355,15 @@ export function scoreUtility(
     };
     let need: bigint;
     let excluded: string | undefined;
-    if (kind === "seek-food") {
+    // An unseen food holder is judged by what the actor believes, never by its true state.
+    const unseenFood =
+      kind === "seek-food" && assumedFreshness !== undefined && sameFrame && !perceived;
+    const contradicted = unseenFood ? contradictedFor(learned, actor, target, time) : [];
+    const judgement = unseenFood ? judgeUnseen(effective, contradicted) : undefined;
+    if (judgement !== undefined && assumedFreshness !== undefined) {
+      features.freshness = BigInt(assumedFreshness);
+      need = (hunger * BigInt(policy.hungerWeight) * features.freshness) / 10000n;
+    } else if (kind === "seek-food") {
       const perishable = policy.ecology?.perishables.find(
         (holder) => holder.objectId === target.objectId,
       );
@@ -320,7 +399,12 @@ export function scoreUtility(
       (travelMs * BigInt(utility.travelWeight) * 10000n) / interval;
     if (!sameFrame) excluded = "outside-current-space-or-frame";
     else if (!perceived && effective.length === 0) excluded = "not-perceived";
-    else if (kind !== "seek-shelter" && (target.resource?.quantity ?? 0) <= 0)
+    else if (judgement === "disbelieved") excluded = "believed-unavailable";
+    else if (
+      judgement !== "believed" &&
+      kind !== "seek-shelter" &&
+      (target.resource?.quantity ?? 0) <= 0
+    )
       excluded = "unavailable";
     else if (kind === "seek-shelter" && features.protection === 0n) excluded = "no-rain-protection";
     else if (!planned) excluded = "unreachable";
@@ -330,6 +414,9 @@ export function scoreUtility(
     } else if (perceived) {
       perceptionRefs.push(`perceived:${target.objectId}@${time}`);
     }
+    // The contradicted belief behind a `believed-unavailable` exclusion is a belief the decision read.
+    if (excluded === "believed-unavailable")
+      for (const item of contradicted) used.set(item.ref, "belief");
     candidates.push(
       Object.freeze({
         action: Object.freeze({ kind, targetObjectId: target.objectId as ObjectId }),
