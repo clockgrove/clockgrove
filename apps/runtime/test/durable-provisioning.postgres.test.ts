@@ -799,7 +799,7 @@ describe("native durable world birth", () => {
   );
 });
 
-it("retains the five unrelated Workflow shells and the exact expanded binding membership", async () => {
+it("retains the four unrelated Workflow shells and the exact expanded binding membership", async () => {
   expect(runtimeBindingManifest.workflows).toEqual({
     WORLD_CATCH_UP_WORKFLOW: "WorldCatchUpWorkflow",
     WORLD_PROVISIONING_WORKFLOW: "WorldProvisioningWorkflow",
@@ -814,7 +814,6 @@ it("retains the five unrelated Workflow shells and the exact expanded binding me
   const applicationRunId = decodeOpaqueId("unchanged-shell-run", "RunId");
   for (const [name, shell] of [
     ["WorldPackUpgradeWorkflow", new workflows.WorldPackUpgradeWorkflow()],
-    ["ConsolidationWorkflow", new workflows.ConsolidationWorkflow()],
     ["AuthoringWorkflow", new workflows.AuthoringWorkflow()],
     ["AgentJobWorkflow", new workflows.AgentJobWorkflow()],
     ["TransferRecoveryWorkflow", new workflows.TransferRecoveryWorkflow()],

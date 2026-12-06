@@ -1,4 +1,7 @@
 import {
+  type ConsolidationPorts,
+  type ConsolidationStepOutcome,
+  failConsolidation,
   failIngestion,
   type GenesisBirth,
   type IngestionPorts,
@@ -10,12 +13,19 @@ import {
   type ProvisionWorldRequest,
   provisionWorldToVerified,
   readyProvisionedWorld,
+  runConsolidationStep,
   runIngestionStep,
   settleIngestion,
   type WorldGenesisPort,
   type WorldProvisioningPorts,
 } from "@clockgrove/application";
-import type { IngestionState, IngestionStep, RunId } from "@clockgrove/contracts";
+import type {
+  ConsolidationJobState,
+  ConsolidationStep,
+  IngestionState,
+  IngestionStep,
+  RunId,
+} from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/kernel";
 import { createSimulatorPackPorts, seedGenesis } from "@clockgrove/simulator";
 import {
@@ -23,7 +33,7 @@ import {
   validateWorldPack,
   type WorldPackLimits,
 } from "@clockgrove/world-pack-sdk";
-
+import type { ConsolidationWorkflowEnvelope } from "./consolidation.js";
 import { stableWorkflowInstanceId } from "./routing.js";
 
 export interface WorkflowShellInput<TPayload = unknown> {
@@ -80,8 +90,29 @@ export class IngestionWorkflow {
     return settleIngestion(envelope, ports);
   }
 }
-export class ConsolidationWorkflow extends WorkflowShell {
-  protected override readonly workflowName = "ConsolidationWorkflow";
+/** One canonical step per attempt, with the native adapter responsible for workflow retries. */
+export class ConsolidationWorkflow {
+  step(
+    envelope: ConsolidationWorkflowEnvelope,
+    ports: ConsolidationPorts,
+    step: ConsolidationStep,
+  ): Promise<ConsolidationStepOutcome> {
+    return runConsolidationStep(ports, envelope, envelope.consolidationId, step);
+  }
+
+  fail(
+    envelope: ConsolidationWorkflowEnvelope,
+    ports: Pick<ConsolidationPorts, "store">,
+    step: ConsolidationStep,
+  ): Promise<ConsolidationJobState> {
+    return failConsolidation(
+      ports,
+      envelope,
+      envelope.consolidationId,
+      step,
+      "consolidation-step-exhausted",
+    );
+  }
 }
 export class AuthoringWorkflow extends WorkflowShell {
   protected override readonly workflowName = "AuthoringWorkflow";

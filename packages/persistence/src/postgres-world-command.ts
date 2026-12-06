@@ -502,8 +502,28 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
       });
     }
     await this.testHooks.afterCommit?.();
-    if (written?.perceptions !== undefined && result.outcome !== "rejected")
-      result = { ...result, perceptions: written.perceptions };
+    if (written?.perceptions !== undefined && result.outcome !== "rejected") {
+      const route = request.route;
+      const state = written.state;
+      result = {
+        ...result,
+        perceptions: written.perceptions,
+        ...(route === undefined || state === undefined || written.continuation != null
+          ? {}
+          : {
+              consolidationCadence: {
+                scope: {
+                  tenantId: request.command.target.tenantId,
+                  worldId: request.command.target.worldId,
+                  timelineId: request.command.target.timelineId,
+                  spaceId: route.spaceId,
+                },
+                simulationTime: state.simulationTime,
+                document: state.document,
+              },
+            }),
+      };
+    }
     if (this.notifier !== undefined) {
       try {
         await this.notifier.notify(result, eventlessContinuation);
