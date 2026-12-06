@@ -114,12 +114,15 @@ jobs:
           INFRA_STATE_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
         run: node scripts/ci/deploy.mjs
       # The deployed environment proves itself with the same commands people run: a read-only plan
-      # with no pending change, then the cloud suite (the plan twice with one change-set digest, the
-      # web shell over HTTPS, and a 401 on an unauthenticated runtime request).
+      # with no pending change, then the cloud suite (the plan twice with one change-set digest, a
+      # 401 on an unauthenticated runtime request and, where the environment names a test owner, its
+      # journey through the client SDK with a short-lived token of the test issuer).
       - name: Prove the deployed environment (read-only plan and cloud suite)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          # The test owner's journey signs its short-lived token with the test issuer's key.
+          TRUSTED_ISSUER_KEYS: ${{ secrets.TRUSTED_ISSUER_KEYS }}
           INFRA_STATE_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
           INFRA_STATE_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
         run: |
