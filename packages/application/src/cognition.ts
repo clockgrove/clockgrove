@@ -8,6 +8,8 @@ import {
   MAX_ACTOR_DOCUMENTS,
   MAX_DOCUMENT_OCTETS,
   resolveDocumentPath,
+  skillListItems,
+  skillSections,
   type WriteClass,
 } from "@clockgrove/contracts";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
@@ -693,28 +695,6 @@ export type SkillSection = (typeof SKILL_SECTIONS)[number];
 
 const SKILL_CITATION = /^(belief|episode|document):(\S+)@([1-9][0-9]{0,9})$/;
 
-/** Each `## ` section's body lines, by heading; the first of a repeated heading wins. */
-function skillSections(content: string): ReadonlyMap<string, readonly string[]> {
-  const sections = new Map<string, string[]>();
-  let current: string[] | undefined;
-  for (const line of content.split(/\r?\n/)) {
-    if (line.startsWith("## ")) {
-      const heading = line.slice(3).trim();
-      current = sections.has(heading) ? undefined : [];
-      if (current !== undefined) sections.set(heading, current);
-    } else current?.push(line);
-  }
-  return sections;
-}
-
-/** A section's list items (`- item` or `* item`), trimmed. */
-function listItems(lines: readonly string[]): string[] {
-  return lines
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith("- ") || line.startsWith("* "))
-    .map((line) => line.slice(2).trim());
-}
-
 /**
  * The deterministic validation that adopts a model's skill (issue 500), or the refusal code.
  *
@@ -736,7 +716,7 @@ export function skillRefusal(
     if (body === undefined || !body.some((line) => line.trim() !== ""))
       return "skill_section_missing";
   }
-  const citations = listItems(sections.get("Evidence") ?? []);
+  const citations = skillListItems(sections.get("Evidence") ?? []);
   if (citations.length === 0) return "skill_section_missing";
   const included = new Set(
     context.entries
@@ -746,7 +726,7 @@ export function skillRefusal(
   for (const citation of citations)
     if (!SKILL_CITATION.test(citation) || !included.has(citation)) return "skill_citation_refused";
   const held = new Set(context.capabilities);
-  for (const capability of listItems(sections.get("Capabilities") ?? []))
+  for (const capability of skillListItems(sections.get("Capabilities") ?? []))
     if (!held.has(capability)) return "skill_capability_not_granted";
   return undefined;
 }

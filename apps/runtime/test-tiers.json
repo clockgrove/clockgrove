@@ -495,7 +495,7 @@
   "test/skill-documents.postgres.test.ts": {
     "tier": 0,
     "seconds": 9.9,
-    "claim": "A turn adopts a validated SKILL.md as a governed, versioned document; each refusal is typed and writes nothing, and an operator archives it"
+    "claim": "A turn adopts a governed skill whose saved version compiles; each refusal is typed and writes nothing, and an operator archives the skill"
   },
   "test/observer-authority.postgres.test.ts": {
     "tier": 0,

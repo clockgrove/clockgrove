@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import {
   type ContextInspection,
   type DocumentVersionView,
   decodeConversationSession,
 } from "@clockgrove/contracts";
+import { compileSkillPolicy } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
   isNativeWorldOwnerChild,
@@ -124,7 +126,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
 
       // Adoption: every section present, every citation in the turn's manifest, every capability
       // held. The read names its change set, the model proposer, its run and the text's hash.
-      const v1 = skill();
+      const fixture = await readFile(
+        new URL(`../../../packages/kernel/test/fixtures/compiled-policy/${SKILL}`, import.meta.url),
+        "utf8",
+      );
+      const v1 = fixture.replace("document:fixture-goals@1", `document:${goalsId}@1`);
       expect(await propose(v1)).toBe("completed succeeded -");
       const first = await read(SKILL);
       expect(first.status).toBe(200);
@@ -138,6 +144,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
         first.body.changeSetId,
       ]).toEqual([1, "skill", "governed", "model", sha(v1), v1, `${first.body.runId}:documents`]);
       expect(first.body.runId).toMatch(/^run-/u);
+      expect(compileSkillPolicy(first.body, ["perception.list"])).toMatchObject({
+        status: "compiled",
+        artifact: {
+          source: { version: 1, sourceHash: sha(v1) },
+          requiredCapabilities: ["perception.list"],
+        },
+      });
 
       // Refusals: each typed, a failed validation step, the turn completed, nothing written.
       const refusals: [string, string][] = [
@@ -154,7 +167,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const write = await post("/v1/runtime/talk", {
         sessionId: session,
         messageId: "skill-write",
-        text: `fixture:use document.write ${JSON.stringify({ path: SKILL, content: v1 })}`,
+        text: `fixture:use document.write ${JSON.stringify({ path: SKILL, content: skill() })}`,
       });
       expect(write.status).toBe(200);
       expect(
