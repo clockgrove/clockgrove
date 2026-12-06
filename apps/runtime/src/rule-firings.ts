@@ -14,13 +14,21 @@ import {
   WORLD_KERNEL_EVENT_TYPES,
   type WorldCommandResult,
 } from "@clockgrove/application";
-import { type CommandId, decodeOpaqueId, decodeRuleFiringId } from "@clockgrove/contracts";
+import {
+  type CommandId,
+  decodeOpaqueId,
+  decodeRuleFiringId,
+  type RuleFiringEvaluation,
+  type RuleFiringValue,
+} from "@clockgrove/contracts";
 import { replayWorldEvents, type WorldEvent, type WorldState } from "@clockgrove/domain";
 import {
   evaluateRules,
   type RuleHeldGroup,
   type RuleSuppression,
+  type RuleTraceEntry,
   type RuleTransitionEvent,
+  type RuleValue,
   ruleCommandPayload,
   ruleFiringId,
   worldRegistryIdentity,
@@ -323,7 +331,7 @@ export async function recordCommittedRuleFirings(
   const emitting: RuleFiringCommand[] = [];
   for (let call = 0; ; call += 1) {
     if (call === RULE_PASS_CALLS) throw new Error("rule evaluation did not converge");
-    const outcome = evaluateRules({
+    const evaluationInput = {
       rules,
       catalog,
       transition: {
@@ -340,7 +348,8 @@ export async function recordCommittedRuleFirings(
       ...(suppression === undefined ? {} : { suppression }),
       ...(held === undefined ? {} : { heldGroup: held.group }),
       ...(continuation === undefined ? {} : { continuation }),
-    });
+    };
+    const outcome = evaluateRules(evaluationInput, { captureEvidence: true });
     // The pack's rules were validated at install; a refusal here is a defect, so the pass fails.
     if (!outcome.ok)
       throw new Error(`rule evaluation refused at ${outcome.error.path}: ${outcome.error.code}`);
@@ -382,6 +391,8 @@ export async function recordCommittedRuleFirings(
             firingKey: entry.firingKey,
             outcome: entry.outcome,
             eventIds: triggerEvent === undefined ? [] : [triggerEvent.journalEventId],
+            // JSON text preserves DSL strings with escapes PostgreSQL JSONB cannot represent.
+            evaluation: JSON.stringify(firingEvaluation(entry)),
           },
           intent: {
             intentKey,
@@ -437,4 +448,25 @@ export async function recordCommittedRuleFirings(
   if (recorded === "moved") return { continue: false };
   for (const firing of emitting) await run(firing);
   return { continue: through < to || heldGroup !== undefined };
+}
+
+function firingValue(value: RuleValue): RuleFiringValue {
+  if (typeof value === "bigint") return { type: "integer", value: value.toString() };
+  if (typeof value === "string") return { type: "string", value };
+  return { type: "boolean", value };
+}
+
+function firingEvaluation(entry: RuleTraceEntry): RuleFiringEvaluation {
+  const decision = entry.decision;
+  if (decision === undefined) throw new Error("a firing is missing its original evaluation");
+  const { bindings, condition, budget } = decision;
+  return {
+    bindings: bindings?.map(({ name, value }) => ({ name, value: firingValue(value) })) ?? null,
+    condition: condition?.map(({ path, value }) => ({ path, value: firingValue(value) })) ?? null,
+    budget: {
+      ...budget,
+      cooldownMs: budget.cooldownMs.toString(),
+      lastFiredAt: budget.lastFiredAt?.toString() ?? null,
+    },
+  };
 }
