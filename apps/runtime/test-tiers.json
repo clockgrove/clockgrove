@@ -22,6 +22,11 @@
     "claim": "An actor can propose only the commands its world declares",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/actor-household.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 8,
+    "claim": "Household facts and the speaker's relationship rank respect scope, authorization and privacy ceilings"
+  },
   "test/actor-long-session.journey.test.ts": {
     "tier": 0,
     "seconds": 0.2,

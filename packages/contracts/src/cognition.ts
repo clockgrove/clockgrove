@@ -1,4 +1,6 @@
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
+import type { RelationshipRevisedPayload } from "./cognitive-events.js";
+import type { GraphEvidenceStep } from "./graph/index.js";
 import { type CommandId, decodeOpaqueId, type ObjectId } from "./ids.js";
 import {
   array,
@@ -185,9 +187,11 @@ export const CONTEXT_SOURCE_KINDS = [
 ] as const;
 export type ContextSourceKind = (typeof CONTEXT_SOURCE_KINDS)[number];
 
-/** Why a retrieved item ranked where it did: `ts_rank` in millionths, and its place from 1. */
+/** A retrieved item's lexical score, relationship tie-break and place from 1. */
 export interface ContextRankFeatures {
   readonly score: number;
+  /** Familiarity plus affection, in basis points. Zero when no visible relationship applies. */
+  readonly relationship: number;
   readonly position: number;
 }
 
@@ -475,5 +479,67 @@ export function decodeDecisionCognitionRequest(value: unknown): DecisionCognitio
     commandId: decodeOpaqueId(v.commandId, "CommandId", `${path}.commandId`),
     draftIndex: bounded(v.draftIndex, `${path}.draftIndex`),
     page: v.page === undefined ? 0 : bounded(v.page, `${path}.page`),
+  });
+}
+
+/** Issue 558 fixes one household page at 64 edges, across public and private ties. */
+export const ACTOR_HOUSEHOLD_PAGE_SIZE = 64;
+/** The graph's stored edge-ID byte limit, including the source event's ordinal. */
+const HOUSEHOLD_EDGE_ID_MAX_BYTES = 1100;
+const HOUSEHOLD_EDGE_KINDS = ["objective", "subjective"] as const;
+
+export interface ActorHouseholdCursor {
+  readonly kind: (typeof HOUSEHOLD_EDGE_KINDS)[number];
+  readonly edgeId: string;
+}
+
+export interface ActorHouseholdRequest {
+  readonly scope: BrowserScope;
+  readonly actorId: ObjectId;
+  readonly after?: ActorHouseholdCursor;
+}
+
+export type ActorHouseholdEdge =
+  | {
+      readonly kind: "objective";
+      readonly edgeId: string;
+      readonly type: "parent-of" | "member-of";
+      readonly from: string;
+      readonly to: string;
+      readonly evidence: GraphEvidenceStep;
+    }
+  | {
+      readonly kind: "subjective";
+      readonly edgeId: string;
+      readonly revisionEventId: string;
+      readonly relationship: RelationshipRevisedPayload;
+    };
+
+export interface ActorHouseholdView {
+  readonly version: 1;
+  readonly actorId: ObjectId;
+  readonly subjective: "visible" | "withheld";
+  readonly pageSize: typeof ACTOR_HOUSEHOLD_PAGE_SIZE;
+  readonly next: ActorHouseholdCursor | null;
+  readonly edges: readonly ActorHouseholdEdge[];
+}
+
+export function decodeActorHouseholdRequest(value: unknown): ActorHouseholdRequest {
+  const path = "actorHousehold";
+  const { v, scope } = scoped(value, path, ["actorId"], ["after"]);
+  const actorId = decodeOpaqueId(v.actorId, "ObjectId", `${path}.actorId`);
+  if (v.after === undefined) return freeze({ scope, actorId });
+  const after = record(v.after, `${path}.after`);
+  exactKeys(after, ["kind", "edgeId"], [], `${path}.after`);
+  const edgeId = decodeOpaqueId(after.edgeId, "EdgeId", `${path}.after.edgeId`);
+  if (new TextEncoder().encode(edgeId).length > HOUSEHOLD_EDGE_ID_MAX_BYTES)
+    throw new ContractDecodeError(`${path}.after.edgeId`, "ID length out of range");
+  return freeze({
+    scope,
+    actorId,
+    after: freeze({
+      kind: literal(after.kind, HOUSEHOLD_EDGE_KINDS, `${path}.after.kind`),
+      edgeId,
+    }),
   });
 }

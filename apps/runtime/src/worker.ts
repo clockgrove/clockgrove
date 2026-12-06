@@ -42,6 +42,8 @@ import {
   WorldContinuationPendingError,
 } from "@clockgrove/application";
 import {
+  type ActorHouseholdRequest,
+  type ActorHouseholdView,
   type ActorMuteRequest,
   type ActorMuteView,
   type BrowserScope,
@@ -140,6 +142,7 @@ import {
   activationCall,
   activationRefusal,
 } from "./activation-routes.js";
+import { decodeActorHouseholdInput } from "./actor-household.js";
 import type { CanonicalRuntimeStateSource } from "./canonical-state.js";
 import { nowDate } from "./clock.js";
 import { consoleRuntimeLogger } from "./cloudflare-logs.js";
@@ -380,6 +383,7 @@ export interface RuntimeOwnerBindings {
    * only under `private_cognition`; audited and rate limited as the causal inspector.
    */
   readonly decisionCognition?: AuditedPort<DecisionCognitionRequest, DecisionCognitionView>;
+  readonly actorHousehold?: AuditedPort<ActorHouseholdRequest, ActorHouseholdView>;
   /** The audited runtime-state inspector, under the same grant, limit and audit. */
   readonly runtimeState?: AuditedPort<RuntimeStateInput, RuntimeStateView>;
   /** The audited operator actions under `runtime:world-operate`. */
@@ -586,6 +590,15 @@ function entryRefusal(note: RequestNote, error: unknown): Response | undefined {
   if (error instanceof InspectedEventNotFoundError) return refusal(note, "event_not_found", 404);
   if (error instanceof InspectedScheduleNotFoundError)
     return refusal(note, "schedule_not_found", 404);
+  if (error instanceof InspectorRateLimitedError)
+    return refusal(note, "inspection_rate_limited", 429);
+  return undefined;
+}
+
+function graphRefusal(note: RequestNote, error: unknown): Response | undefined {
+  if (error instanceof GraphTraversalRefusedError)
+    return refusal(note, error.code, error.code === "graph_deadline_exceeded" ? 503 : 422);
+  if (error instanceof GraphNodeNotFoundError) return refusal(note, "graph_node_not_found", 404);
   if (error instanceof InspectorRateLimitedError)
     return refusal(note, "inspection_rate_limited", 429);
   return undefined;
@@ -802,6 +815,10 @@ export class RuntimeWorker {
           decodeDecisionCognitionRequest,
           this.bindings.decisionCognition,
         ),
+      );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/actors/household")
+      return this.answer("causal_chain_inspection_answered", (note) =>
+        this.cognitionRead(request, note, decodeActorHouseholdInput, this.bindings.actorHousehold),
       );
     if (request.method === "POST" && url.pathname === "/v1/runtime/actor-documents/change")
       return this.answer("runtime_action_answered", (note) => this.documentChange(request, note));
@@ -2031,7 +2048,7 @@ export class RuntimeWorker {
     });
   }
 
-  /** A context manifest, document or decision-cognition read: the run inspector's grant, codes and audit. */
+  /** An actor cognition read under the inspector's grant and audit. */
   private cognitionRead<I extends { readonly scope: RuntimeScope }, O>(
     request: Request,
     note: RequestNote,
@@ -2056,9 +2073,7 @@ export class RuntimeWorker {
             ? refusal(note, "document_not_found", 404)
             : error instanceof DecisionNotFoundError
               ? refusal(note, "decision_not_found", 404)
-              : error instanceof InspectorRateLimitedError
-                ? refusal(note, "inspection_rate_limited", 429)
-                : undefined,
+              : graphRefusal(note, error),
       unavailable: "inspector_unavailable",
       failed: ["inspection_failed", "causal_chain_inspection_failed"],
     });
@@ -2165,14 +2180,7 @@ export class RuntimeWorker {
         note.outcome = "read";
         return jsonResponse(walk);
       },
-      refuse: (error) =>
-        error instanceof GraphTraversalRefusedError
-          ? refusal(note, error.code, error.code === "graph_deadline_exceeded" ? 503 : 422)
-          : error instanceof GraphNodeNotFoundError
-            ? refusal(note, "graph_node_not_found", 404)
-            : error instanceof InspectorRateLimitedError
-              ? refusal(note, "inspection_rate_limited", 429)
-              : undefined,
+      refuse: (error) => graphRefusal(note, error),
       unavailable: "inspector_unavailable",
       failed: ["inspection_failed", "causal_chain_inspection_failed"],
     });

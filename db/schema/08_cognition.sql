@@ -69,18 +69,42 @@ CREATE FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, row_sess
    ORDER BY foreign_row, document.path, document.document_id
 $$;
 
-CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_session_id text, row_query text) RETURNS TABLE(source_kind text, source_id text, revision integer, event_id text, content text, byte_length integer, source_hash text, rank integer)
+CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_session_id text, row_query text) RETURNS TABLE(source_kind text, source_id text, revision integer, event_id text, content text, byte_length integer, source_hash text, rank integer, relationship integer)
     LANGUAGE sql STABLE
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
   SELECT item.source_kind, item.source_id, item.revision, item.event_id, item.content,
          item.byte_length, item.source_hash,
          round(ts_rank(item.search_vector, clockgrove.actor_memory_query(row_query)) * 1000000)::integer
-           AS rank
+           AS rank,
+         coalesce(closeness.rank, 0) AS relationship
     FROM clockgrove.actor_memory_matches(row_tenant_id, row_session_id, row_query) AS match
     JOIN clockgrove.cognitive_search AS item
       ON item.tenant_id = row_tenant_id AND item.event_id = match.event_id
-   ORDER BY rank DESC, item.source_kind, item.source_id
+    JOIN clockgrove.conversation_sessions AS session
+      ON session.tenant_id = item.tenant_id AND session.session_id = row_session_id
+    -- Match selection and memory RLS still run first. Reading the payload here requires the
+    -- caller's private ceiling, as does the speaker's directional relationship table below.
+    LEFT JOIN clockgrove.cognitive_events AS event
+      ON event.tenant_id = item.tenant_id AND event.event_id = item.event_id
+    LEFT JOIN LATERAL (
+      SELECT max(subject.rank)::integer AS rank
+        FROM (
+          SELECT sum(edge.magnitude) AS rank
+            FROM clockgrove.actor_relationships AS edge
+           WHERE edge.tenant_id = session.tenant_id AND edge.world_id = session.world_id
+             AND edge.timeline_id = session.timeline_id AND edge.actor_id = session.actor_id
+             AND edge.to_actor_id <> session.actor_id
+             AND edge.relationship_type IN ('familiarity', 'affection')
+             AND CASE item.source_kind
+                   WHEN 'belief' THEN edge.to_actor_id = event.payload -> 'proposition' ->> 'subject'
+                   WHEN 'episode' THEN (event.payload -> 'participants') ? edge.to_actor_id
+                   ELSE false
+                 END
+           GROUP BY edge.to_actor_id
+        ) AS subject
+    ) AS closeness ON event.event_id IS NOT NULL
+   ORDER BY rank DESC, relationship DESC, item.source_kind, item.source_id
    LIMIT 20
 $$;
 
@@ -1109,6 +1133,8 @@ CREATE INDEX cognitive_events_direct_episodes ON clockgrove.cognitive_events USI
 CREATE INDEX cognitive_events_episode_source ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, ((payload ->> 'sourceEventId'::text))) WHERE (event_type = 'EpisodeRecorded'::text);
 
 CREATE INDEX cognitive_events_relationship_history ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, ((payload ->> 'relationshipId'::text)), (((payload ->> 'revision'::text))::integer)) WHERE ((event_type = 'RelationshipRevised'::text) AND (schema_version = 1));
+
+CREATE INDEX actor_relationships_retrieval ON clockgrove.actor_relationships (tenant_id, world_id, timeline_id, actor_id, to_actor_id) INCLUDE (magnitude) WHERE relationship_type IN ('familiarity', 'affection');
 
 CREATE INDEX cognitive_search_actor ON clockgrove.cognitive_search USING btree (tenant_id, world_id, timeline_id, actor_id, source_kind, source_id, revision);
 

@@ -90,6 +90,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { ActivationOwners } from "./activation-routes.js";
+import { PostgreSqlActorHouseholdInspector } from "./actor-household.js";
 import {
   type ActorScene,
   actorContextSettings,
@@ -1958,6 +1959,16 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         recordedWhy: (input, context) => inspector((owner) => owner.recordedWhy(input, context)),
         deny: (input, principalId, denial) =>
           inspector((owner) => owner.deny(input, principalId, denial)),
+      },
+      actorHousehold: {
+        inspect: (input, context) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlActorHouseholdInspector(client).inspect(input, context),
+          ),
+        deny: (input, principalId, denial) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlActorHouseholdInspector(client).deny(input, principalId, denial),
+          ),
       },
       decisionCognition: {
         inspect: (input, context) =>
