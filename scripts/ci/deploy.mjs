@@ -189,6 +189,20 @@ export function providerMessage(detail) {
     .trim()
     .slice(0, 200);
 }
+// Wrangler's own error lines (`✘ [ERROR] ...` and the lines under it, which carry Cloudflare's
+// message and `[code: N]`), redacted as providerMessage redacts, so a failed Wrangler step says why.
+export function wranglerDiagnostics(output) {
+  const lines = String(output ?? "").split(/\r?\n/u);
+  const found = [];
+  for (let i = 0; i < lines.length && found.length < 3; i += 1) {
+    if (!lines[i].includes("[ERROR]")) continue;
+    const said = [lines[i].replace(/^.*\[ERROR\]\s*/u, "")];
+    for (let j = i + 1; j < lines.length && !/\[(ERROR|WARNING)\]/u.test(lines[j]); j += 1)
+      if (lines[j].trim()) said.push(lines[j].trim());
+    found.push(providerMessage(`error: ${said.join(" ")}`));
+  }
+  return found.filter(Boolean).join("; ");
+}
 // The error diagnostics in OpenTofu's `-json` output.
 function tofuErrors(stdout) {
   const errors = [];

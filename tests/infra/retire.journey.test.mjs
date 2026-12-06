@@ -304,3 +304,27 @@ it("refuses a destroy plan of another deployment than the commit's", async () =>
   expect(world.changes).toEqual([]);
   expect(world.tofu.size).toBe(8);
 });
+
+it("names Wrangler's error when the Worker delete fails, with secrets redacted", async () => {
+  const world = fakeWorld();
+  const run = world.run;
+  world.run = async (executable, args, options) =>
+    path.basename(executable) === "wrangler"
+      ? {
+          status: 1,
+          signal: null,
+          stdout: "",
+          stderr: [
+            "✘ [ERROR] A request to the Cloudflare API (/accounts/0123456789abcdef0123456789abcdef/workers/scripts/rw-staging-runtime) failed.",
+            "",
+            "  This Worker is still bound by another resource. token=abc123 [code: 10064]",
+          ].join("\n"),
+        }
+      : run(executable, args, options);
+  const failure = retireWith(world, oldCommit, true);
+  await expect(failure).rejects.toThrow(
+    /Wrangler delete rw-staging-runtime failed; .*still bound by another resource\. token=<redacted> \[code: 10064\]/u,
+  );
+  await expect(failure).rejects.not.toThrow(/0123456789abcdef0123456789abcdef|abc123/u);
+  expect(world.changes).toEqual([]);
+});
