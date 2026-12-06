@@ -77,7 +77,7 @@ CREATE FUNCTION clockgrove.resolve_ready_clock_principal(p_tenant text, p_world 
        JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
        WHERE world.tenant_id = p_tenant AND world.world_id = p_world
          AND timeline.timeline_id = p_timeline AND partition.space_id = p_space
-         AND world.lifecycle_status = 'ready' AND timeline.state = 'active'
+         AND world.lifecycle_status = 'ready' AND timeline.state = 'active' AND timeline.kind = 'live'
      )
 $$;
 
@@ -119,6 +119,9 @@ CREATE FUNCTION clockgrove.snapshot_due_partitions(p_compatibility jsonb, p_inte
       FROM clockgrove.partition_states AS state
       JOIN clockgrove.worlds AS world
         ON world.tenant_id = state.tenant_id AND world.world_id = state.world_id
+      JOIN clockgrove.timelines AS timeline
+        ON timeline.tenant_id = state.tenant_id AND timeline.world_id = state.world_id
+        AND timeline.timeline_id = state.timeline_id AND timeline.kind = 'live'
       JOIN clockgrove.tenant_principals AS principal
         ON principal.tenant_id = state.tenant_id AND principal.system_world_id = state.world_id
       JOIN clockgrove_birth.pack_installations AS installation

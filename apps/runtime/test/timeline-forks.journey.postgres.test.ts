@@ -195,6 +195,13 @@ async function matchesLive(
   expect(manifest.scheduleHashes).toContainEqual({
     partitionId: partition.partitionId,
     schedulesHash: sha256Hex(canonicalBytes(partition.document.schedules)),
+    origins: await json(
+      `SELECT coalesce(jsonb_agg(jsonb_build_object('scheduleId', schedule_id,
+           'idempotencyKey', idempotency_key, 'commandId', scheduled_by_command_id)
+           ORDER BY schedule_id COLLATE "C"), '[]')
+         FROM clockgrove.partition_schedules
+        WHERE timeline_id = '${timeline}' AND partition_id = '${partition.partitionId}' AND status = 'pending'`,
+    ),
   });
   // One base snapshot per head, each a stored snapshot of that head's committed state.
   expect(

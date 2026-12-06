@@ -13,6 +13,7 @@ import {
   ForkRefusedError,
   type ForkRequest,
   type ForkResult,
+  type ForkScheduleOrigin,
   forkCommandId,
   forkManifestHash,
   forkPauseBoundMs,
@@ -72,6 +73,7 @@ interface Cut {
   >[];
   readonly beliefs: readonly Readonly<Record<"actorId" | "beliefId" | "revision", string>>[];
   readonly cursors: readonly Readonly<Record<"partitionId" | "coveredSequence", string>>[];
+  readonly scheduleOrigins: Readonly<Record<string, readonly ForkScheduleOrigin[]>>;
   readonly pack: Readonly<Record<"packId" | "packVersion" | "contentHash", string>>;
   readonly snapshot: string;
 }
@@ -115,6 +117,12 @@ const CUT = `SELECT jsonb_build_object(
   'cursors', (SELECT coalesce(jsonb_agg(jsonb_build_object('partitionId', partition_id,
       'coveredSequence', covered_sequence::text)), '[]')
      FROM clockgrove.perception_cursors WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3),
+  'scheduleOrigins', (SELECT coalesce(jsonb_object_agg(origin.partition_id, origin.items), '{}')
+     FROM (SELECT partition_id, jsonb_agg(jsonb_build_object('scheduleId', schedule_id,
+                  'idempotencyKey', idempotency_key, 'commandId', scheduled_by_command_id)) AS items
+             FROM clockgrove.partition_schedules
+            WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND status = 'pending'
+            GROUP BY partition_id) AS origin),
   'pack', (SELECT jsonb_build_object('packId', pack_id, 'packVersion', pack_version,
       'contentHash', content_hash)
      FROM clockgrove_birth.pack_installations WHERE tenant_id = $1 AND world_id = $2),
@@ -272,6 +280,7 @@ export class PostgreSqlTimelineForks {
       scheduleHashes.push({
         partitionId: scope.partitionId,
         schedulesHash: scheduleQueueHash(decoded.schedules),
+        origins: cut.scheduleOrigins[scope.partitionId] ?? [],
       });
       let ref: SnapshotRef | undefined;
       try {
