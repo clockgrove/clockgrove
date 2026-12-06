@@ -532,10 +532,8 @@ another scope, entity or entry than asked. Shapes are in
 `world-directory` (body `{version: 1}`; one per space), `world-readiness`, `world-status`,
 `entity`, `why`, `flashback`, `flashback/marks` and `view-trace`.
 
-A `why` candidate's `excludedReason` is null or one of `outside-current-space-or-frame`,
-`no-rain-protection`, `not-perceived`, `believed-unavailable` (food out of view the actor believes
-is empty; see [utility decisions](../../packages/kernel/docs/utility-decisions.md)), `unavailable` or
-`unreachable`.
+`why` exclusions include `believed-unavailable`
+([utility decisions](../../packages/kernel/docs/utility-decisions.md)).
 
 ## Refusals and errors
 
