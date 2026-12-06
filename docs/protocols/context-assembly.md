@@ -58,8 +58,7 @@ writer:
 | An actor holds at most 256 documents | `CG022` |
 
 So a path a model returns can never reach a protected or governed document, except a skill its own
-turn validated. A participant may insert an `actor_writable` or `skill` document row (RLS
-`document_writer`); its versions are held by the guard above.
+turn validated.
 
 ### Operator mute
 
@@ -102,8 +101,7 @@ Withdrawn delivery consent stops held deliveries the same way, with `consent_req
   creates or patches it in the turn's transaction as change set `<runId>:documents`. The run records
   a `validation` step: `succeeded`, or `failed` with the refusal code. A refused proposal does not fail
   the turn. The scripted fixture (`scriptedConversationReply`) proposes when the text's first line is
-  `fixture:propose <path>` (`fixture:propose <path> +<n>` appends `n` dots, so a proposal can
-  outgrow the 1 KiB message); no production path parses message text into a proposal.
+  `fixture:propose <path>` (`+<n>` after the path appends `n` dots); no production path parses message text into a proposal.
 - **`document.write`:** the model can also call this capability
   ([capabilities](capabilities.md#self-capabilities)) with `path` and `content`. Its grant, call
   budget and revocation are decided first. An accepted call commits through the same change set and
@@ -112,25 +110,18 @@ Withdrawn delivery consent stops held deliveries the same way, with `consent_req
 
 ### Skills
 
-A turn's reply may propose a skill, `skills/<name>/SKILL.md` (issue 500). It creates the skill, or
-patches its head (version 2 and on), through the model's change set `<runId>:documents` above, and
-only once a deterministic validation (`skillRefusal`, `@clockgrove/application`) passes it in the
-commit transaction. Its read names the change set, proposer `model`, the run and the source hash.
+A turn's reply may propose `skills/<name>/SKILL.md`. It creates the skill or patches its head
+through the change set above, only once `skillRefusal` (`@clockgrove/application`) passes it:
 
 | Check | Refusal |
 | --- | --- |
-| Each section is a `## ` heading line with a non-blank body: `Trigger`, `Preconditions`, `Steps`, `Capabilities`, `Evidence`, `Confidence`, `Owner and scope`, `Safety class`; Evidence holds a citation | `skill_section_missing` |
-| Each Evidence list item is `belief:<id>@<revision>`, `episode:<id>@<revision>` or `document:<documentId>@<version>`, naming an entry the run's own manifest included | `skill_citation_refused` |
-| Each Capabilities list item (`- <capability>`) is one the actor holds this turn, granted and not revoked | `skill_capability_not_granted` |
-| At most 8,192 bytes | `document_too_large` |
-| At most 1,000 versions | `version_limit_reached` |
+| A non-blank `## ` section each: `Trigger`, `Preconditions`, `Steps`, `Capabilities`, `Evidence`, `Confidence`, `Owner and scope`, `Safety class`; Evidence cites at least once | `skill_section_missing` |
+| Each Evidence item, `belief:<id>@<revision>`, `episode:<id>@<revision>` or `document:<documentId>@<version>`, names an entry the run's manifest included | `skill_citation_refused` |
+| Each Capabilities item (`- <capability>`) is held this turn | `skill_capability_not_granted` |
 
-Size is checked before the sections. A refusal is a refused change set and a failed `validation`
-step; the turn still completes and no version is written. An operator's change set writes a skill
-without this validation, as it writes any class. A model never archives a skill: the operator does,
-per skill, with the `archive` operation under `runtime:actor-govern`. Context assembly then excludes
-it `document_archived`, and every version stays readable. Skills count toward the 256 documents of
-an actor.
+Size and version limits apply first and last. A refusal writes nothing and fails the `validation`
+step; the turn completes. Only an operator archives a skill (`archive`, `runtime:actor-govern`);
+assembly then excludes it `document_archived`.
 
 The actor's next prompt also carries, outside the manifest:
 

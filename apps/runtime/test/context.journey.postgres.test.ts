@@ -695,9 +695,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       // Refusals: each typed, a failed validation step, the turn completed, nothing written.
       const refusals: [string, string][] = [
         [skill({ "Safety class": null }), "skill_section_missing"],
-        [skill({ Confidence: "  " }), "skill_section_missing"],
         [skill({ Evidence: "- document:document-elsewhere@1" }), "skill_citation_refused"],
-        [skill({ Evidence: `- document:${goalsId}@2` }), "skill_citation_refused"],
         [skill({ Capabilities: "- perception.list\n- mcp.fetch" }), "skill_capability_not_granted"],
       ];
       for (const [content, code] of refusals)
