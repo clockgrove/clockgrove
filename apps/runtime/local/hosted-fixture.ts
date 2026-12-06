@@ -9,6 +9,7 @@ import { initializeNamedRandomStreams, sha256Hex } from "@clockgrove/kernel";
 import { PostgreSqlWorldProvisioningStore } from "@clockgrove/persistence";
 import { createSimulatorPackPorts, previewSeedProjection } from "@clockgrove/simulator";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
+import { SignJWT } from "jose";
 import { Client } from "pg";
 import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
@@ -219,4 +220,29 @@ export async function provisionHostedFixtureWorld(
   } finally {
     await client.end().catch(() => undefined);
   }
+}
+
+/**
+ * A token of the environment's shared-key test issuer for its test owner (HS256, as a game backend
+ * mints one), lasting `expiresIn` seconds. `keys` is the `TRUSTED_ISSUER_KEYS` secret.
+ */
+export async function mintTestOwnerToken(
+  issuer: { readonly issuer: string; readonly audience: string },
+  subject: string,
+  keys: string,
+  expiresIn: number,
+): Promise<{ readonly token: string; readonly expiresAt: number }> {
+  const key = (JSON.parse(keys) as Record<string, string | undefined>)[issuer.issuer];
+  if (key === undefined) throw new Error(`TRUSTED_ISSUER_KEYS has no key for ${issuer.issuer}`);
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const expiresAt = issuedAt + expiresIn;
+  const token = await new SignJWT({})
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuer(issuer.issuer)
+    .setAudience(issuer.audience)
+    .setSubject(subject)
+    .setIssuedAt(issuedAt)
+    .setExpirationTime(expiresAt)
+    .sign(Buffer.from(key, "base64url"));
+  return { token, expiresAt };
 }
