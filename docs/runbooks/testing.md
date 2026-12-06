@@ -31,17 +31,17 @@ Vitest timeouts have a 30 s floor. Vitest's 5 s test and 1 s `expect.poll` defau
 
 ## Test tiers
 
-Only tier 0 blocks a merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI's shared runners run a file up to three times slower than a local machine). Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. No file runs over 60 s (owner decision): a slow file is cut, never split, sharded or given a longer deadline.
+Only tier 0 blocks a merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runners are up to 3× slower than a local machine). Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. No file runs over 60 s (owner decision): a slow file is cut, never split, sharded or given a longer deadline.
 
 - Each package's `test-tiers.json` (root: `tests/test-tiers.json`) gives each file's tier (default 0), claim, seconds and, above tier 0, a reason. A file over 30 s needs a verdict by the five questions below.
 - Every config loads `scripts/test-file-limit.mjs`, which fails a file over its tier's budget (`scripts/test-file-limit.json`) or unlisted. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
-- `pnpm check` refuses an unlisted file, missing claim or reason, raised budget; `tests/ci/test-tiers.test.mjs` checks listed seconds against budgets.
+- `pnpm check` refuses an unlisted file or a missing claim or reason; `tests/ci/test-tiers.test.mjs` checks listed seconds against budgets.
 - `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: docs-only changes run no database test.
 - Red tiers open P0 issues (tier 1: `scripts/ci/red-tier-report.mjs`).
 
 ## A slow test must earn its time
 
-Every operation needs a reason to exist now (owner decision, 2026-12-01). Before adding or keeping a test, check or job that takes more than 15 s, answer five questions. The default answer is to delete it.
+Every operation needs a reason to exist now (owner decision, 2026-12-01). Before adding or keeping a test, check or job that takes more than 30 s, answer five questions. The default answer is to delete it.
 
 1. **What decision or regression does it protect?** A decision already made needs no recurring test. Delete a spike, comparison or equality proof in the pull request that records its result.
 2. **Does it test the product or our own tooling?** A developer command or CI script gets one small check that it runs, not a journey.
