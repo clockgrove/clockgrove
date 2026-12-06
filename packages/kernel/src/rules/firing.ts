@@ -19,3 +19,36 @@ export function ruleFiringId(identity: RuleFiringIdentity): string {
     canonicalBytes([worldId, timelineId, ruleId, ruleVersion, triggerKey, intentKey]),
   )}`;
 }
+
+/**
+ * The top-level payload fields whose command contracts take a bigint (simulation times and
+ * fixed-point quantities: `world.advance`, the movement and portal commands); the kernel refuses a
+ * number there. Every other integer field takes a number.
+ */
+const BIGINT_PAYLOAD_FIELDS: ReadonlySet<string> = new Set([
+  "at",
+  "observeUntil",
+  "targetTime",
+  "unitsPerSecond",
+]);
+
+/**
+ * The command payload of a rule intent, as every executor submits it: `schemaVersion` is the
+ * intent's command version, and each rule integer is a bigint for the fields above and inside nested
+ * values, a number elsewhere when safe.
+ */
+export function ruleCommandPayload(intent: {
+  readonly commandVersion: number;
+  readonly payload: Readonly<Record<string, unknown>>;
+}): Record<string, unknown> {
+  const payload: Record<string, unknown> = { schemaVersion: intent.commandVersion };
+  for (const [key, value] of Object.entries(intent.payload))
+    payload[key] =
+      !BIGINT_PAYLOAD_FIELDS.has(key) &&
+      typeof value === "bigint" &&
+      value >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      value <= BigInt(Number.MAX_SAFE_INTEGER)
+        ? Number(value)
+        : value;
+  return payload;
+}

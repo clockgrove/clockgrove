@@ -9,7 +9,9 @@ Only invalid caller input is refused. Any other internal error throws unchanged.
 
 Packs declare rules ([collections](../../world-pack-sdk/docs/collections.md)). The simulator's
 scenario runner evaluates them and executes each intent as a world command
-([scenarios](../../simulator/docs/scenarios.md)). The live runtime does not evaluate rules.
+([scenarios](../../simulator/docs/scenarios.md)). The live runtime evaluates them after each
+committed command and submits each intent as a world command
+([rules on a live world](../../../docs/protocols/rules.md)).
 
 ## Input
 
@@ -130,6 +132,10 @@ depth plus one) and `intentKey` (`<firingKey>/<intent index>`).
 | event | the event's string `eventId`, else `<type>@<schemaVersion>/<at>/<index>` (index among the rule's matching events at that time) |
 | schedule | the occurrence `(at - offsetMs) / everyMs`, in decimal |
 | threshold, geofence | `<to>/<subjectId>` |
+
+`ruleCommandPayload(intent)` is the command payload every executor submits: `schemaVersion` is the
+intent's `commandVersion`, and each integer is a bigint for `at`, `observeUntil`, `targetTime` and
+`unitsPerSecond`, a number elsewhere when safe.
 
 The trace has one `{ruleId, ruleVersion, firedAt, triggerKey, firingKey, outcome}` per firing.
 `firingKey` is `<ruleId>@<ruleVersion>/<firedAt>/<firing ordinal>`. `outcome` is `emitted`,

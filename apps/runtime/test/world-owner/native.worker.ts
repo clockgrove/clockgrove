@@ -2,6 +2,7 @@ import type {
   ActorReplyShadowRecord,
   ConversationParticipant,
   ConversationResponder,
+  JournalExecuteResult,
   ModerationShadowPolicy,
   ShadowDecider,
   WakeTriagePolicy,
@@ -811,6 +812,34 @@ export class SpaceDO extends ProductionSpaceDO {
   async sceneHeldTest() {
     return { held: this.sceneReadHeld };
   }
+  private ruleSettleFault = false;
+  private readonly ruleResults = new Map<string, JournalExecuteResult>();
+  /** A rule pass that decided a firing's command fails before settling it, as a crash would. */
+  async ruleFaultTest(on: boolean) {
+    this.ruleSettleFault = on;
+    return { fault: on };
+  }
+  /**
+   * Delivers the committed result of `redeliver` (a command this incarnation committed) to the rule
+   * pass again, then awaits every pass, as a duplicate post-commit delivery would.
+   */
+  async rulePassesTest(redeliver: string | null) {
+    if (redeliver !== null) {
+      const result = this.ruleResults.get(redeliver);
+      if (result === undefined) throw new TypeError(`no committed result of ${redeliver}`);
+      await super.scheduleRulePass(result);
+    }
+    await this.settledRules();
+    return { settled: true };
+  }
+  protected override async scheduleRulePass(result: JournalExecuteResult) {
+    const commandId = result.events[0]?.commandId;
+    if (commandId !== undefined) this.ruleResults.set(commandId, result);
+    await super.scheduleRulePass(result);
+  }
+  protected override async ruleSettle() {
+    if (this.ruleSettleFault) throw new TypeError("native rule settle fault");
+  }
   private perceptionFault = false;
   private perceptionsStarted = 0;
   private perceptionsSettled = 0;
@@ -1290,6 +1319,8 @@ export default {
       pathname === "/scene/reads" ||
       pathname === "/scene/perception-fault" ||
       pathname === "/scene/perception-passes" ||
+      pathname === "/scene/rule-fault" ||
+      pathname === "/scene/rule-passes" ||
       pathname === "/scene/storage" ||
       pathname === "/scene/restore"
     ) {
@@ -1313,6 +1344,10 @@ export default {
         return Response.json(
           await space.perceptionFaultTest(url.searchParams.get("on") === "true"),
         );
+      if (pathname === "/scene/rule-fault")
+        return Response.json(await space.ruleFaultTest(url.searchParams.get("on") === "true"));
+      if (pathname === "/scene/rule-passes")
+        return Response.json(await space.rulePassesTest(url.searchParams.get("redeliver")));
       if (pathname === "/scene/perception-passes")
         return Response.json(await space.perceptionPassesTest());
       if (pathname === "/scene/release") return Response.json(await space.sceneReleaseTest());

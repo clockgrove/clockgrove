@@ -6,6 +6,7 @@ import type {
   EpisodeRecordedPayload,
   EventEnvelope,
   PartitionId,
+  RuleFiringId,
   SimTimeMs,
   SpaceId,
   StreamId,
@@ -31,6 +32,7 @@ import {
   createDeterministicIdSource,
   executeWorldKernel,
   learningOn,
+  RULE_FIRING_ID_PREFIX,
   restoreNamedRandomState,
   serializeNamedRandomState,
   sha256Hex,
@@ -288,6 +290,8 @@ export interface WorldCommandRequest {
    * Unprocessed environment boundaries up to `runAt` refuse with `WorldTimeWorkPendingError`.
    */
   readonly runAt?: bigint;
+  /** The rule firing whose command this is (`executeRuleCommand`); its events carry the firing's ID. */
+  readonly ruleFiringId?: RuleFiringId;
 }
 
 /**
@@ -465,6 +469,7 @@ async function runWorldCommand(
             ? { policy: perception }
             : { policy: perception, beliefs },
         folded.cognition,
+        request.ruleFiringId,
       );
       return folded.failure === undefined
         ? append
@@ -588,6 +593,7 @@ function runKernel(
   runAt?: bigint,
   perception?: { readonly policy: WorldPerceptionPolicy; readonly beliefs?: BeliefPolicy },
   learned?: LearnedCognition,
+  ruleFiringId?: RuleFiringId,
 ): WorldCommandAppend {
   if (locked.packContentHash !== behavior.contentHash) {
     throw new WorldBehaviorMismatchError(locked.packContentHash, behavior.contentHash);
@@ -691,7 +697,9 @@ function runKernel(
   const result = outcome.result;
   // Receipt-owned evidence is committed atomically with this chunk, never rebuilt on inspection.
   const drafts = result.decisionDrafts.filter((draft) => draft.kind === "routine");
-  const events = result.events.map((event, index) => draftOf(request, attribution, event, index));
+  const events = result.events.map((event, index) =>
+    draftOf(request, attribution, event, index, ruleFiringId),
+  );
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   // Private cognition is fixed at birth and stored apart (`partition_cognition`), so the state written
   // below never carries it; a kernel that changed it would lose that change, which is a defect.
@@ -856,6 +864,7 @@ function draftOf(
   attribution: AttributionEnvelope,
   event: WorldSemanticEvent,
   index: number,
+  ruleFiringId?: RuleFiringId,
 ): JournalEventDraft {
   const { command, route } = request;
   if (route === undefined) throw new TypeError("a world command always has a route");
@@ -871,6 +880,7 @@ function draftOf(
     ...(command.attribution.principalId === undefined
       ? {}
       : { principalId: command.attribution.principalId }),
+    ...(ruleFiringId === undefined ? {} : { ruleFiringId }),
     policyVersions: event.policyVersions,
     privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
     payloadHash: computePayloadHash(payload),
@@ -1045,6 +1055,75 @@ export function dueWorkAdvanceCommand(
       ...(lazy ? { lazy: true } : {}),
     },
   } as CommandEnvelope<string, unknown>;
+}
+
+/** A rule firing's command as the post-commit rule pass submits it (issue 526). */
+export interface RuleFiringCommand {
+  readonly firingId: RuleFiringId;
+  /** The committed command whose transition fired the rule. */
+  readonly triggerCommandId: CommandId;
+  readonly commandType: string;
+  /** The command payload (`ruleCommandPayload` of the intent). */
+  readonly payload: Readonly<Record<string, unknown>>;
+}
+
+/** `trusted:rule:<digest>`: a rule firing's request ID, the digest of its firing ID. */
+export function ruleCommandId(firingId: RuleFiringId): CommandId {
+  return decodeOpaqueId(
+    `${TRUSTED_ID_PREFIX}rule:${firingId.slice(RULE_FIRING_ID_PREFIX.length)}`,
+    "CommandId",
+  );
+}
+
+/**
+ * The trusted command of a rule firing. Every byte derives from the firing, so a retry sends the
+ * same bytes under the same ID and finds the first attempt's receipt. It expects no revision: it
+ * runs at whatever state the partition holds when it is submitted, after its trigger committed.
+ */
+export function ruleFiringCommand(
+  request: WorldPartitionRequest,
+  firing: RuleFiringCommand,
+): CommandEnvelope<string, unknown> {
+  const { tenantId, worldId, timelineId } = request.target;
+  const commandId = ruleCommandId(firing.firingId);
+  return {
+    schemaVersion: 1,
+    commandId,
+    type: firing.commandType,
+    target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+    expected: {},
+    issuedAt: TRUSTED_COMMAND_ISSUED_AT,
+    context: {
+      version: 1,
+      correlationId: decodeOpaqueId(commandId, "CorrelationId"),
+      requestId: commandId,
+    },
+    attribution: {
+      effectiveActorId: "clockgrove:rule",
+      causalRootActionId: decodeOpaqueId(`action:${commandId}`, "ActionId"),
+      immediateCauseId: firing.triggerCommandId,
+    },
+    payload: firing.payload,
+  } as CommandEnvelope<string, unknown>;
+}
+
+/**
+ * Submits a rule firing's command through the ordinary world command path, under the partition's
+ * system principal: the kernel validates and refuses it exactly as any command, and its events carry
+ * the firing's ID. A retry of a decided command returns its stored outcome.
+ */
+export function executeRuleCommand(
+  request: WorldPartitionRequest,
+  firing: RuleFiringCommand,
+  ports: WorldCommandPorts,
+): Promise<WorldCommandResult> {
+  return runWorldCommand(
+    {
+      ...trustedRequest(request, ruleFiringCommand(request, firing)),
+      ruleFiringId: firing.firingId,
+    },
+    ports,
+  );
 }
 
 function scopeOf(request: WorldPartitionRequest): WorldPartitionScope {

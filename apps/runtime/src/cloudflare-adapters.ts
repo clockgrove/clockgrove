@@ -42,8 +42,10 @@ import {
   type ProvisioningRefusal,
   ProvisioningStageError,
   type ProvisionWorldRequest,
+  type RuleFiringCommand,
   type RuntimeLogger,
   recordMetric,
+  ruleCommandId,
   runtimeLogRecord,
   type ShadowDecider,
   type StoredCommandProposal,
@@ -138,6 +140,8 @@ import {
   reconcileWorldCatchUp,
   reconcileWorldProvisioning,
   recordPerceptionPass,
+  recordRulePass,
+  ruleExecutionEnabled,
   runtimeLogger,
   withActivations,
   withActorCapabilityClient,
@@ -1081,6 +1085,7 @@ export class SpaceDO extends OwnerAdapter {
         worldReactionNotifier(this.environment, waitUntil).notify(result),
         activationHintNotifier(this.environment, waitUntil).notify(result),
         this.schedulePerceptionPass(result),
+        this.scheduleRulePass(result),
       ]);
     },
   };
@@ -1131,6 +1136,72 @@ export class SpaceDO extends OwnerAdapter {
     };
     this.#perceptions = this.#perceptions.then(pass);
     this.state.waitUntil(this.#perceptions);
+  }
+  #rules: Promise<void> = Promise.resolve();
+  /**
+   * The post-commit rule pass (issue 526), chained per owner like the perception pass and never
+   * awaited by the command. Each pass resumes pending firings and evaluates one committed command; a
+   * pass that moved the cursor short of the delivered command's events runs again at once. A failed or
+   * timed-out pass is logged by class; its gap and pending firings are left for the next pass. Each
+   * rule command is an owner entry of its own, so its commit schedules the pass its events need.
+   */
+  protected async scheduleRulePass(result: JournalExecuteResult): Promise<void> {
+    if (result.outcome === "rejected" || !ruleExecutionEnabled(this.environment)) return;
+    const first = result.events[0];
+    if (first === undefined) return;
+    const owner = {
+      submit: (scope: RuntimeScope, firing: RuleFiringCommand) =>
+        this.submitRuleCommand(scope, firing),
+      beforeSettle: () => this.ruleSettle(),
+    };
+    const pass = async () => {
+      try {
+        for (;;) {
+          await this.rulePass();
+          if (!(await recordRulePass(this.environment, result, owner)).continue) break;
+        }
+      } catch (error) {
+        this.logger.log(
+          runtimeLogRecord("warn", "rule_pass_failed", {
+            tenantId: first.tenantId,
+            worldId: first.worldId,
+            timelineId: first.timelineId,
+            failureClass: queueFailureClass(error),
+          }),
+        );
+      }
+    };
+    this.#rules = this.#rules.then(pass);
+    this.state.waitUntil(this.#rules);
+  }
+  /** A rule firing's command, admitted to the owner's lane as any command is. */
+  private submitRuleCommand(scope: RuntimeScope, firing: RuleFiringCommand) {
+    return this.admit(
+      { kind: "command", scope, commandId: ruleCommandId(firing.firingId) },
+      scope,
+      async () => {
+        const generation = await this.claimAlarmGeneration(scope);
+        await this.retainAlarm(scope, generation);
+        const [result, plan] = await this.withOwner(async (owner) => {
+          const result = await owner.submitRule(scope, firing, generation);
+          return [result, await owner.clockAlarmPlan(scope, this.now(), generation)] as const;
+        }, true);
+        this.hydrated([result]);
+        await this.reconcile(scope, generation, plan);
+        return result;
+      },
+    );
+  }
+  /** Runs before each rule pass; production has nothing to do, a test owner injects faults. */
+  protected async rulePass(): Promise<void> {}
+  /** Runs after a firing's command is decided, before the firing is settled; a test owner crashes here. */
+  protected async ruleSettle(): Promise<void> {}
+  /** Resolves once every rule pass has settled, including those its rule commands scheduled. */
+  protected async settledRules(): Promise<void> {
+    for (let chain = this.#rules; ; chain = this.#rules) {
+      await chain;
+      if (chain === this.#rules) return;
+    }
   }
   /** Runs before each perception pass; production has nothing to do, a test owner injects faults. */
   protected async perceptionPass(): Promise<void> {}

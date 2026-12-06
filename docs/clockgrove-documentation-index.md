@@ -21,7 +21,7 @@ The code is current behaviour. A document that disagrees with it is a bug: fix t
 | [`AGENTS.md`](../AGENTS.md#documentation-map) | Agent rules and the per-package documentation map |
 | [`README.md`](../README.md) | What Clockgrove is, quick start, where to go next |
 | [`docs/adr/`](adr/) | Accepted decisions: actor decision ladder, CORS headers, field guides and counterfactual Why, incremental wave delivery, world personas and object mobility |
-| [`docs/protocols/`](protocols/) | Wire and cross-package contracts: scene protocol, realtime projection, runtime world commands, world inputs, world observation, world graph, changesets, conversations, conversation fibers, channels, context assembly, context ingestion, cognitive events, decision shadow, runs, capabilities, MCP, timelines, usage, shared contracts |
+| [`docs/protocols/`](protocols/) | Wire and cross-package contracts: scene protocol, realtime projection, runtime world commands, rules on a live world, world inputs, world observation, world graph, changesets, conversations, conversation fibers, channels, context assembly, context ingestion, cognitive events, decision shadow, runs, capabilities, MCP, timelines, usage, shared contracts |
 | `packages/<package>/docs/` | One contract per subsystem: kernel, domain, simulator, world-pack SDK, model gateway |
 | [`docs/runbooks/`](runbooks/) | Development, testing, design checklist, database, journal and replay, runtime, infrastructure, release |
 | [`docs/policy/ai-content-disclosure.md`](policy/ai-content-disclosure.md) | How AI-made content is disclosed to players |

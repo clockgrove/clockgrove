@@ -1,0 +1,258 @@
+import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+
+import type { PostgreSqlClient } from "./postgres-transaction.js";
+import { withClientTransaction } from "./postgres-transaction.js";
+
+/** The world partition a rule pass covers. */
+export interface RulePassScope {
+  readonly tenantId: string;
+  readonly worldId: string;
+  readonly timelineId: string;
+  readonly partitionId: string;
+}
+
+/** Where the partition's rule pass stands: the last partition sequence it evaluated, and its carry. */
+export interface RulePassCursor {
+  readonly coveredSequence: bigint;
+  /** What the next pass needs of this one (the rules' cooldowns), as JSON. */
+  readonly carry: Readonly<Record<string, unknown>>;
+}
+
+/** One firing as the pass records it: pending with its rule command's ID, or suppressed. */
+export interface RuleFiringDraft {
+  readonly firingId: string;
+  readonly ruleId: string;
+  readonly ruleVersion: number;
+  readonly triggerCommandId: string;
+  readonly simulationTime: bigint;
+  readonly depth: number;
+  readonly trigger: Readonly<Record<string, unknown>>;
+  readonly evidence: Readonly<Record<string, unknown>>;
+  readonly intent: Readonly<Record<string, unknown>> | null;
+  readonly commandId: string | null;
+  readonly disposition: "pending" | "suppressed";
+  readonly reason: string | null;
+}
+
+/** A recorded firing whose command has not been settled. */
+export interface PendingRuleFiring {
+  readonly firingId: string;
+  readonly triggerCommandId: string;
+  readonly commandId: string;
+  readonly intent: Readonly<Record<string, unknown>>;
+}
+
+const text = (row: Record<string, unknown>, key: string): string => {
+  const value = row[key];
+  if (typeof value !== "string") throw new TypeError(`PostgreSQL returned a malformed ${key}`);
+  return value;
+};
+
+/**
+ * The rule pass's writes over `clockgrove.rule_firings` and `clockgrove.rule_pass_cursors` (issue
+ * 526). The caller is the world's system principal; the database admits a firing only for that
+ * principal citing its trigger's committed receipt in the same world and timeline, and settles it only
+ * from its own command's terminal receipt.
+ */
+export class PostgreSqlRuleFiringStore {
+  constructor(private readonly client: PostgreSqlClient) {}
+
+  /** The partition's cursor; undefined before its first pass. */
+  async cursor(
+    authorization: RuntimeAuthorizationContext,
+    scope: RulePassScope,
+  ): Promise<RulePassCursor | undefined> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT covered_sequence::text AS covered_sequence, carry FROM clockgrove.rule_pass_cursors
+          WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
+        [scope.tenantId, scope.timelineId, scope.partitionId],
+      );
+      const row = result.rows[0] as Record<string, unknown> | undefined;
+      if (row === undefined) return undefined;
+      return {
+        coveredSequence: BigInt(text(row, "covered_sequence")),
+        carry: row.carry as Record<string, unknown>,
+      };
+    });
+  }
+
+  /**
+   * In one transaction: locks the cursor row (inserting it at 0 when absent). When its covered
+   * sequence is not `from`, writes nothing and answers "moved". Otherwise records each firing once
+   * (a firing ID already stored is left as it is), moves the cursor to `to` with `carry` and answers
+   * "recorded". The firings keep their order (`ordinal` in their evidence) for `pending`.
+   */
+  async record(
+    authorization: RuntimeAuthorizationContext,
+    scope: RulePassScope,
+    from: bigint,
+    to: bigint,
+    carry: Readonly<Record<string, unknown>>,
+    firings: readonly RuleFiringDraft[],
+  ): Promise<"recorded" | "moved"> {
+    if (to < from) throw new RangeError("the rule pass cursor does not move backward");
+    return withClientTransaction(this.client, { authorization }, async () => {
+      await this.client.query(
+        `INSERT INTO clockgrove.rule_pass_cursors (tenant_id, world_id, timeline_id, partition_id)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (tenant_id, timeline_id, partition_id) DO NOTHING`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
+      );
+      const locked = await this.client.query(
+        `SELECT covered_sequence::text AS covered_sequence FROM clockgrove.rule_pass_cursors
+          WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3 FOR UPDATE`,
+        [scope.tenantId, scope.timelineId, scope.partitionId],
+      );
+      const row = locked.rows[0] as Record<string, unknown> | undefined;
+      if (row === undefined || BigInt(text(row, "covered_sequence")) !== from) return "moved";
+      if (firings.length > 0)
+        await this.client.query(
+          `INSERT INTO clockgrove.rule_firings (
+             tenant_id, world_id, timeline_id, partition_id, firing_id, rule_id, rule_version,
+             trigger_command_id, simulation_time, depth, trigger, evidence, intent, command_id,
+             disposition, reason, principal_id, settled_at)
+           SELECT $1, $2, $3, $4, firing.firing_id, firing.rule_id, firing.rule_version,
+                  firing.trigger_command_id, firing.simulation_time::bigint, firing.depth,
+                  firing.trigger, firing.evidence, firing.intent, firing.command_id,
+                  firing.disposition, firing.reason, $5,
+                  CASE WHEN firing.disposition = 'pending' THEN NULL ELSE statement_timestamp() END
+             FROM jsonb_to_recordset($6::jsonb) AS firing (
+                  firing_id text, rule_id text, rule_version integer, trigger_command_id text,
+                  simulation_time text, depth integer, trigger jsonb, evidence jsonb, intent jsonb,
+                  command_id text, disposition text, reason text)
+           ON CONFLICT (tenant_id, firing_id) DO NOTHING`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.partitionId,
+            authorization.principalId,
+            JSON.stringify(
+              firings.map((firing, ordinal) => ({
+                firing_id: firing.firingId,
+                rule_id: firing.ruleId,
+                rule_version: firing.ruleVersion,
+                trigger_command_id: firing.triggerCommandId,
+                simulation_time: firing.simulationTime.toString(),
+                depth: firing.depth,
+                trigger: firing.trigger,
+                evidence: { ...firing.evidence, ordinal },
+                intent: firing.intent,
+                command_id: firing.commandId,
+                disposition: firing.disposition,
+                reason: firing.reason,
+              })),
+            ),
+          ],
+        );
+      await this.client.query(
+        `UPDATE clockgrove.rule_pass_cursors
+            SET covered_sequence = $4::bigint, carry = $5::jsonb, updated_at = DEFAULT
+          WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
+        [scope.tenantId, scope.timelineId, scope.partitionId, to.toString(), JSON.stringify(carry)],
+      );
+      return "recorded";
+    });
+  }
+
+  /** The partition's pending firings, oldest first, in the order each pass recorded them. */
+  async pending(
+    authorization: RuntimeAuthorizationContext,
+    scope: RulePassScope,
+    limit: number,
+  ): Promise<readonly PendingRuleFiring[]> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT firing_id, trigger_command_id, command_id, intent FROM clockgrove.rule_firings
+          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND partition_id = $4
+            AND disposition = 'pending'
+          ORDER BY recorded_at, (evidence->>'ordinal')::integer, firing_id
+          LIMIT $5`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId, limit],
+      );
+      return (result.rows as Record<string, unknown>[]).map((row) => ({
+        firingId: text(row, "firing_id"),
+        triggerCommandId: text(row, "trigger_command_id"),
+        commandId: text(row, "command_id"),
+        intent: row.intent as Record<string, unknown>,
+      }));
+    });
+  }
+
+  /**
+   * Settles a pending firing from its command's terminal receipt: `committed`, or `refused` with the
+   * refusal's code. A firing already settled is left as it is; answers whether this call settled it.
+   */
+  async settle(
+    authorization: RuntimeAuthorizationContext,
+    tenantId: string,
+    firingId: string,
+    disposition: "committed" | "refused",
+    reason: string | null,
+  ): Promise<boolean> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `UPDATE clockgrove.rule_firings
+            SET disposition = $3, reason = $4, settled_at = statement_timestamp()
+          WHERE tenant_id = $1 AND firing_id = $2 AND disposition = 'pending'
+         RETURNING firing_id`,
+        [tenantId, firingId, disposition, reason],
+      );
+      return result.rows.length === 1;
+    });
+  }
+
+  /**
+   * A rule command's terminal receipt, found by its request ID: its status and stored result, or
+   * undefined while it is undecided or was never submitted.
+   */
+  async receipt(
+    authorization: RuntimeAuthorizationContext,
+    tenantId: string,
+    commandId: string,
+  ): Promise<{ readonly status: "committed" | "rejected"; readonly result: unknown } | undefined> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT status, result FROM clockgrove.command_receipts
+          WHERE tenant_id = $1 AND command_id = $2 AND status IN ('committed', 'rejected')`,
+        [tenantId, commandId],
+      );
+      const row = result.rows[0] as Record<string, unknown> | undefined;
+      if (row === undefined) return undefined;
+      return { status: text(row, "status") as "committed" | "rejected", result: row.result };
+    });
+  }
+
+  /** The space whose owner serializes the partition's commands. */
+  async spaceOf(
+    authorization: RuntimeAuthorizationContext,
+    scope: RulePassScope,
+  ): Promise<string | undefined> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT space_id FROM clockgrove.timeline_partitions
+          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND partition_id = $4`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
+      );
+      const row = result.rows[0] as Record<string, unknown> | undefined;
+      return row === undefined ? undefined : text(row, "space_id");
+    });
+  }
+
+  /** The causal depth of a recorded firing, read for the transition its command caused. */
+  async depth(
+    authorization: RuntimeAuthorizationContext,
+    tenantId: string,
+    firingId: string,
+  ): Promise<number | undefined> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT depth FROM clockgrove.rule_firings WHERE tenant_id = $1 AND firing_id = $2`,
+        [tenantId, firingId],
+      );
+      const row = result.rows[0] as { depth?: unknown } | undefined;
+      return typeof row?.depth === "number" ? row.depth : undefined;
+    });
+  }
+}

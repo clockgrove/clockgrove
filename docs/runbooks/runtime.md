@@ -457,6 +457,22 @@ post-commit pass, with the episodes the salient ones form (`clockgrove-salience@
   from the cursor and records what was missed, repeating until caught up.
 - A pass unsettled after 30 s is abandoned and logged failed. A lost pass costs latency only.
 
+### Rules
+
+A world whose pack declares rules reacts to each committed transition in a post-commit rule pass
+([rules protocol](../protocols/rules.md)).
+
+- The owner schedules the pass with `waitUntil`, beside the perception pass, never awaited; passes run
+  one at a time per owner as the world's system principal, each over one committed command.
+- A pass records the command's firings and moves the rule pass cursor in one transaction, then submits
+  each firing's command through the owner's lane, under `trusted:rule:<digest of the firing ID>`.
+- A failed pass logs `rule_pass_failed`. Its cursor and pending firings stay; the next pass resubmits
+  each pending firing (the retry finds its receipt) and evaluates the gap one command at a time.
+- A pass unsettled after 30 s is abandoned and logged failed.
+- The binding `RULE_EXECUTION` (`on` or `off`; unset is `on`) turns the pass on or off on the host. Any
+  other value fails each commit's pass scheduling. The native test harness sets it `off` unless a test
+  sets `NATIVE_RULE_EXECUTION=on`.
+
 ### Route-name version policy
 
 `stableRuntimeRouteName` (`apps/runtime/src/routing.ts`) names a Durable Object
@@ -709,6 +725,7 @@ follow one request.
 | `world_reactions_sweep_failed` | publication sweep, per failed principal | `channel`, `trigger`, failure class, `disposition: recovered-by-cron` |
 | `activation_hint_failed` | post-commit activation hint, per failed pass | `tenantId`, `worldId`, `timelineId`, failure class, `disposition: recovered-by-poll` |
 | `perception_pass_failed` | post-commit perception pass, per failed pass | `tenantId`, `worldId`, `timelineId`, failure class |
+| `rule_pass_failed` | post-commit rule pass, per failed pass | `tenantId`, `worldId`, `timelineId`, failure class |
 | `world_provisioning_reconcile_failed` | cron provisioning reconcile, per case | `tenantId`, `runId`, failure class, `disposition: retried-by-cron` |
 | `world_catch_up_reconcile_failed` | cron catch-up reconcile, per case | scope, `runId`, failure class, `disposition: retried-by-cron` |
 | `ingestion_reconcile_failed` | cron ingestion sweep, per request whose Workflow could not start | scope, failure class, `disposition: retried-by-cron` |
