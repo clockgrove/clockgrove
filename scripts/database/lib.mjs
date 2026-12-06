@@ -414,7 +414,9 @@ export async function applyMigrations(tools, environment, _options = {}) {
       "--command=SET ROLE clockgrove_migrator",
       ...files.map((name) => `--file=${path.join(schemaDirectory, name)}`),
     ],
-    { environment },
+    // The whole baseline in one transaction takes longer than the 30 s subprocess default
+    // against a fresh hosted database (the staging deploy of 6fb189b stopped at ETIMEDOUT).
+    { environment, timeoutMs: 300_000 },
   );
 }
 
