@@ -20,9 +20,10 @@
     "claim": "Bounds gaps, retires recovery and preserves discarded revision obligations"
   },
   "test/package.journey.contract.test.ts": {
-    "tier": 0,
-    "seconds": 1.9,
-    "claim": "Packs a tarball that installs and runs a client outside the workspace"
+    "tier": 1,
+    "seconds": 2.2,
+    "claim": "Packs a tarball that installs and runs a client outside the workspace",
+    "reason": "Took 19.4 s on CI's 4-CPU runner (2.2 s locally): two TypeScript compiles, npm pack, an npm install and a consumer compile. Made cheaper (verify stops at a checksum mismatch, so the tampered tarball is no longer installed and compiled) and moved after each merge to main; the release workflow runs the same pack and verify before any publish."
   },
   "test/recorded-scene.journey.contract.test.ts": {
     "tier": 0,
