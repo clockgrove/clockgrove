@@ -12,7 +12,6 @@ import type { CognitiveReadRange } from "@clockgrove/persistence";
 import {
   PostgreSqlCognitiveJournal,
   PostgreSqlJournal,
-  PostgreSqlPerceptionStore,
   RelationshipRouteError,
 } from "@clockgrove/persistence";
 import { describe, expect, it } from "vitest";
@@ -129,26 +128,14 @@ describe("PostgreSqlCognitiveJournal", () => {
         DEFAULT_RELATIONSHIP_POLICY,
         { worldId: "world-j-a", timelineId: "timeline-j-a" },
       )!;
-      const perceptions = new PostgreSqlPerceptionStore(database.clients[0]!);
-      const partition = {
-        tenantId: "tenant-j-a",
-        worldId: "world-j-a",
-        timelineId: "timeline-j-a",
-        partitionId: "partition-j-a",
-      };
-      for (const write of [
-        () => journal.append(owner, scope, cause, [relationship]),
-        () =>
-          perceptions.record(owner, partition, 0n, 1n, [
-            { commandId: cause.commandId, draft: relationship },
-          ]),
-      ]) {
-        const error = await write().catch((e: unknown) => e);
-        expect(error).toBeInstanceOf(RelationshipRouteError);
-        expect((error as RelationshipRouteError).code).toBe("relationship-route");
-      }
+      // Only the perception pass writes a relationship revision (issue 542): the generic append
+      // refuses it by its route.
+      const error = await journal
+        .append(owner, scope, cause, [relationship])
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(RelationshipRouteError);
+      expect((error as RelationshipRouteError).code).toBe("relationship-route");
       expect(await ids()).toEqual(["event-one", "event-two"]);
-      expect(await database.truth("SELECT count(*) FROM clockgrove.perception_cursors")).toBe("0");
 
       const { modelVersion: _omitted, ...incomplete } = provenance;
       const refusals = [

@@ -726,7 +726,14 @@ export class TurnFibers {
             next = await this.store((store) => store.resumeAfterTool!(participant, current));
             break;
           case "committing": {
-            next = await this.store((store) => store.commitTurn(participant, current));
+            // A skill the reply proposes may list only the capabilities the actor holds this turn.
+            const capabilities =
+              current.proposalArtifactId === null
+                ? undefined
+                : (await this.host.grants?.(participant, current))?.available();
+            next = await this.store((store) =>
+              store.commitTurn(participant, current, capabilities),
+            );
             if (next !== undefined) {
               // Text leaves the actor only after the reply and its governed reservation commit.
               fiber = next;

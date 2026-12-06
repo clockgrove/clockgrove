@@ -48,6 +48,7 @@ export async function recordCommittedPerceptions(
       from: first.partitionSequence - 1n,
       to: last.partitionSequence,
       ...(declared.perceptions === undefined ? {} : { perceptions: declared.perceptions }),
+      ...(declared.end === undefined ? {} : { end: declared.end }),
     },
     {
       store: new PostgreSqlPerceptionStore(client),
@@ -60,7 +61,10 @@ export async function recordCommittedPerceptions(
         JOURNAL_EVENT_REGISTRY,
       ),
     },
-    declared.beliefs,
+    {
+      ...(declared.beliefs === undefined ? {} : { beliefs: declared.beliefs }),
+      ...(declared.relationships === undefined ? {} : { relationships: declared.relationships }),
+    },
   );
   return { continue: pass.trailing && pass.progressed, recorded: pass.recorded > 0 };
 }

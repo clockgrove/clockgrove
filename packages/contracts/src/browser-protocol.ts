@@ -1247,6 +1247,7 @@ export type PublicRoutineExclusion =
   | "outside-current-space-or-frame"
   | "no-rain-protection"
   | "not-perceived"
+  | "believed-unavailable"
   | "unavailable"
   | "unreachable";
 export interface PublicRoutineFeature {
@@ -1505,6 +1506,7 @@ export function decodePublicRoutineExclusion(
     value !== "outside-current-space-or-frame" &&
     value !== "no-rain-protection" &&
     value !== "not-perceived" &&
+    value !== "believed-unavailable" &&
     value !== "unavailable" &&
     value !== "unreachable"
   )

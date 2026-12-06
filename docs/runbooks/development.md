@@ -153,6 +153,7 @@ Details are in [infrastructure.md](infrastructure.md).
 - Add a dependency with `pnpm add --ignore-scripts`, then confirm its closure declares no install script.
 - `pnpm-workspace.yaml` `overrides` pin one Zod (`zod@<4.6.7` to 4.6.7) and patched transitive releases for security advisories. Scope each override to its dependent. `dependency-cruiser.config.mjs` pins the domain's Zod path to the `zod` version; update both together.
 - TypeScript is installed side by side: `@typescript/native` is `npm:typescript@7.0.2` and owns the sole `tsc`; `typescript` is `npm:@typescript/typescript6@6.0.2` and exposes only `tsc6`. Existing `typescript` imports get the 6.x compiler API. `pnpm check` verifies this layout before the boundary checks.
+- PDF text extraction (context ingestion, #545) uses `unpdf` (MIT; bundles Mozilla pdf.js, Apache-2.0), pinned exactly in `apps/runtime`: built for Workers, no native binary or install script. Its version is recorded on every chunk (`apps/runtime/src/ingestion-pdf.ts`); raise both together.
 - Node-side Vitest configurations of `apps/runtime` alias `agents` to `test/cloudflare-native-fake.ts`, because only workerd runs the owners.
 
 ## Supply chain and contract drift
@@ -293,4 +294,4 @@ pnpm run qualify:wave0
 - Without `CI_EVIDENCE_DIR`, it creates and prints an owned evidence directory and runs the portable runtime journey over restored PostgreSQL history. Missing bootstrap, disposal and CI facts stay pending; it never reruns canonical gates or invents receipts.
 - With hydrated LFS inputs, it builds two separate local clones with frozen, script-disabled installs and compares their build inventories exactly. Unhydrated pointers leave the comparison pending.
 - In GitHub Actions it requires every canonical receipt, the run and candidate identities and the full build inventory; both clone builds must equal the CI build.
-- Items that need independent review, hosted deployment or owner setup stay pending; tracked in issue 2. No local manifest supplies them.
+- Local receipts cover the local checks. See [Freezing Wave 0](wave0-evidence.md) for the staging evidence and review that settle the exit checklist.

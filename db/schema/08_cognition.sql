@@ -203,9 +203,11 @@ CREATE FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_
         )
         FROM (SELECT CASE event_type
                        WHEN 'BeliefRevised' THEN 'beliefId'
+                       WHEN 'ConsolidationRecorded' THEN 'consolidationId'
                        WHEN 'EpisodeRecorded' THEN 'episodeId'
                        WHEN 'EvidenceReferenced' THEN 'evidenceId'
                        WHEN 'PerceptionRecorded' THEN 'perceptionId'
+                       WHEN 'RelationshipRevised' THEN 'relationshipId'
                      END AS subject,
                      payload -> 'provenance' AS provenance) AS parts
     ), false)
@@ -335,6 +337,68 @@ BEGIN
   END IF;
   IF NEW.revision <= OLD.revision THEN
     RAISE EXCEPTION 'actor belief revision only moves forward' USING ERRCODE = 'CG006';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.guard_actor_relationship() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+    OR NEW.world_id IS DISTINCT FROM OLD.world_id
+    OR NEW.timeline_id IS DISTINCT FROM OLD.timeline_id
+    OR NEW.actor_id IS DISTINCT FROM OLD.actor_id
+    OR NEW.relationship_id IS DISTINCT FROM OLD.relationship_id
+    OR NEW.to_actor_id IS DISTINCT FROM OLD.to_actor_id
+    OR NEW.relationship_type IS DISTINCT FROM OLD.relationship_type THEN
+    RAISE EXCEPTION 'actor relationship identity is immutable' USING ERRCODE = 'CG006';
+  END IF;
+  IF NEW.revision <= OLD.revision THEN
+    RAISE EXCEPTION 'actor relationship revision only moves forward' USING ERRCODE = 'CG006';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.guard_consolidation_job() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+    OR NEW.world_id IS DISTINCT FROM OLD.world_id
+    OR NEW.timeline_id IS DISTINCT FROM OLD.timeline_id
+    OR NEW.space_id IS DISTINCT FROM OLD.space_id
+    OR NEW.actor_id IS DISTINCT FROM OLD.actor_id
+    OR NEW.consolidation_id IS DISTINCT FROM OLD.consolidation_id
+    OR NEW.slot IS DISTINCT FROM OLD.slot
+    OR NEW.simulation_time IS DISTINCT FROM OLD.simulation_time
+    OR NEW.policy_version IS DISTINCT FROM OLD.policy_version
+    OR NEW.reserved_microusd IS DISTINCT FROM OLD.reserved_microusd
+    OR NEW.privacy_class IS DISTINCT FROM OLD.privacy_class
+    OR NEW.principal_id IS DISTINCT FROM OLD.principal_id
+    OR NEW.created_at IS DISTINCT FROM OLD.created_at
+    OR (OLD.manifest IS NOT NULL AND NEW.manifest IS DISTINCT FROM OLD.manifest)
+    OR (OLD.manifest_hash IS NOT NULL AND NEW.manifest_hash IS DISTINCT FROM OLD.manifest_hash)
+    OR (OLD.proposals IS NOT NULL AND NEW.proposals IS DISTINCT FROM OLD.proposals)
+    OR (OLD.proposals_hash IS NOT NULL AND NEW.proposals_hash IS DISTINCT FROM OLD.proposals_hash) THEN
+    RAISE EXCEPTION 'consolidation job identity and frozen inputs are immutable' USING ERRCODE = 'CG006';
+  END IF;
+  IF NOT (
+    (OLD.state = 'requested' AND NEW.state = 'manifested' AND NEW.decisions = '[]'::jsonb)
+    OR (OLD.state = 'requested' AND NEW.state = 'failed' AND NEW.decisions IS NULL)
+    OR (OLD.state = 'manifested' AND NEW.state = 'manifested'
+      AND jsonb_array_length(NEW.decisions) = jsonb_array_length(OLD.decisions) + 1
+      AND jsonb_typeof(NEW.decisions -> -1) = 'object'
+      AND NEW.decisions - jsonb_array_length(OLD.decisions) = OLD.decisions)
+    OR (OLD.state = 'manifested' AND NEW.state IN ('decided', 'failed')
+      AND NEW.decisions IS NOT DISTINCT FROM OLD.decisions)
+    OR (OLD.state = 'decided' AND NEW.state IN ('committed', 'failed')
+      AND NEW.decisions IS NOT DISTINCT FROM OLD.decisions)
+  ) THEN
+    RAISE EXCEPTION 'consolidation job cannot move from % to %', OLD.state, NEW.state
+      USING ERRCODE = 'CG006';
   END IF;
   RETURN NEW;
 END;
@@ -661,6 +725,19 @@ CREATE FUNCTION clockgrove.runtime_wake_triage_operator(t text, w text, tl text,
       AND m.revoked_at IS NULL AND 'runtime:world-command'=ANY(m.grants))
 $$;
 
+CREATE FUNCTION clockgrove.runtime_world_cognition_reader(row_tenant_id text, row_world_id text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT clockgrove.has_runtime_context(row_tenant_id) AND (
+    clockgrove.runtime_principal_id() = 'system:world:' || row_world_id
+    OR EXISTS (
+      SELECT 1 FROM clockgrove.world_memberships AS membership
+       WHERE membership.tenant_id = row_tenant_id AND membership.world_id = row_world_id
+         AND membership.principal_id = clockgrove.runtime_principal_id()
+         AND membership.revoked_at IS NULL))
+$$;
+
 CREATE TABLE clockgrove.actor_beliefs (
     tenant_id text NOT NULL,
     world_id text NOT NULL,
@@ -685,6 +762,33 @@ CREATE TABLE clockgrove.actor_beliefs (
 );
 
 ALTER TABLE ONLY clockgrove.actor_beliefs FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove.actor_relationships (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    actor_id text NOT NULL,
+    relationship_id text NOT NULL,
+    to_actor_id text NOT NULL,
+    relationship_type text NOT NULL,
+    revision integer NOT NULL,
+    revision_event_id text NOT NULL,
+    magnitude integer NOT NULL,
+    payload jsonb NOT NULL,
+    privacy_class text DEFAULT 'private_cognition'::text NOT NULL,
+    principal_id text NOT NULL,
+    updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT actor_relationships_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 1024))),
+    CONSTRAINT actor_relationships_magnitude_check CHECK (((magnitude >= 0) AND (magnitude <= 10000))),
+    CONSTRAINT actor_relationships_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
+    CONSTRAINT actor_relationships_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text)),
+    CONSTRAINT actor_relationships_relationship_id_check CHECK (((octet_length(relationship_id) >= 1) AND (octet_length(relationship_id) <= 1024))),
+    CONSTRAINT actor_relationships_relationship_type_check CHECK ((relationship_type = ANY (ARRAY['trust'::text, 'affection'::text, 'familiarity'::text, 'fear'::text]))),
+    CONSTRAINT actor_relationships_revision_check CHECK ((revision > 0)),
+    CONSTRAINT actor_relationships_to_actor_id_check CHECK (((octet_length(to_actor_id) >= 1) AND (octet_length(to_actor_id) <= 1024)))
+);
+
+ALTER TABLE ONLY clockgrove.actor_relationships FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE clockgrove.actor_reply_shadow (
     tenant_id text NOT NULL,
@@ -721,7 +825,7 @@ CREATE TABLE clockgrove.cognitive_events (
     authority_decision_id text NOT NULL,
     CONSTRAINT cognitive_events_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 1024))),
     CONSTRAINT cognitive_events_actor_sequence_check CHECK ((actor_sequence > 0)),
-    CONSTRAINT cognitive_events_event_type_check CHECK ((event_type = ANY (ARRAY['BeliefRevised'::text, 'EpisodeRecorded'::text, 'EvidenceReferenced'::text, 'PerceptionRecorded'::text]))),
+    CONSTRAINT cognitive_events_event_type_check CHECK ((event_type = ANY (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text, 'EpisodeRecorded'::text, 'EvidenceReferenced'::text, 'PerceptionRecorded'::text, 'RelationshipRevised'::text]))),
     CONSTRAINT cognitive_events_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
     CONSTRAINT cognitive_events_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text)),
     CONSTRAINT cognitive_events_provenance CHECK (clockgrove.cognitive_event_payload_valid(event_type, actor_id, payload)),
@@ -789,6 +893,53 @@ CREATE VIEW clockgrove.cognitive_search_journal WITH (security_invoker='true') A
    FROM (clockgrove.cognitive_events event
      CROSS JOIN LATERAL ( SELECT clockgrove.cognitive_search_text(event.event_type, event.payload) AS cognitive_search_text) text(content))
   WHERE ((event.event_type = ANY (ARRAY['BeliefRevised'::text, 'EpisodeRecorded'::text])) AND (event.schema_version = 2) AND (event.principal_id = ('system:world:'::text || event.world_id)));
+
+CREATE TABLE clockgrove.consolidation_jobs (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    space_id text NOT NULL,
+    actor_id text NOT NULL,
+    consolidation_id text NOT NULL,
+    slot bigint NOT NULL,
+    simulation_time bigint NOT NULL,
+    policy_version text NOT NULL,
+    state text NOT NULL,
+    failed_step text,
+    reason text,
+    reserved_microusd bigint NOT NULL,
+    manifest jsonb,
+    manifest_hash text,
+    decisions jsonb,
+    proposals jsonb,
+    proposals_hash text,
+    committed_event_ids jsonb,
+    command_id text,
+    authority_decision_id text,
+    privacy_class text DEFAULT 'private_cognition'::text NOT NULL,
+    principal_id text NOT NULL,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT consolidation_jobs_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 1024))),
+    CONSTRAINT consolidation_jobs_committed_event_ids_check CHECK ((jsonb_typeof(committed_event_ids) = 'array'::text)),
+    CONSTRAINT consolidation_jobs_consolidation_id_check CHECK ((consolidation_id ~ '^consolidation:[0-9a-f]{64}$'::text)),
+    CONSTRAINT consolidation_jobs_decisions_check CHECK ((jsonb_typeof(decisions) = 'array'::text) AND (jsonb_array_length(decisions) <= 64)),
+    CONSTRAINT consolidation_jobs_failed_step_check CHECK ((failed_step = ANY (ARRAY['manifest'::text, 'decide'::text, 'commit'::text]))),
+    CONSTRAINT consolidation_jobs_manifest_check CHECK ((jsonb_typeof(manifest) = 'object'::text)),
+    CONSTRAINT consolidation_jobs_manifest_hash_check CHECK ((manifest_hash ~ '^sha256:[0-9a-f]{64}$'::text)),
+    CONSTRAINT consolidation_jobs_policy_version_check CHECK (((octet_length(policy_version) >= 1) AND (octet_length(policy_version) <= 256))),
+    CONSTRAINT consolidation_jobs_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
+    CONSTRAINT consolidation_jobs_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text)),
+    CONSTRAINT consolidation_jobs_proposals_check CHECK ((jsonb_typeof(proposals) = 'array'::text)),
+    CONSTRAINT consolidation_jobs_reason_check CHECK (((octet_length(reason) >= 1) AND (octet_length(reason) <= 256))),
+    CONSTRAINT consolidation_jobs_reserved_microusd_check CHECK ((reserved_microusd >= 0)),
+    CONSTRAINT consolidation_jobs_simulation_time_check CHECK ((simulation_time >= 0)),
+    CONSTRAINT consolidation_jobs_slot_check CHECK ((slot >= 0)),
+    CONSTRAINT consolidation_jobs_state_check CHECK ((state = ANY (ARRAY['requested'::text, 'manifested'::text, 'decided'::text, 'committed'::text, 'failed'::text, 'skipped'::text]))),
+    CONSTRAINT consolidation_jobs_state_members CHECK ((((manifest IS NULL) = (manifest_hash IS NULL)) AND ((decisions IS NULL) = (manifest IS NULL)) AND ((proposals IS NULL) = (proposals_hash IS NULL)) AND ((proposals IS NULL) OR (decisions IS NOT NULL)) AND ((failed_step IS NULL) = (state <> 'failed'::text)) AND ((reason IS NULL) = (state <> ALL (ARRAY['failed'::text, 'skipped'::text]))) AND ((committed_event_ids IS NULL) = (state <> 'committed'::text)) AND ((command_id IS NULL) = (authority_decision_id IS NULL)) AND ((command_id IS NOT NULL) OR (state <> 'committed'::text)) AND ((manifest IS NOT NULL) OR (state = ANY (ARRAY['requested'::text, 'skipped'::text])) OR ((state = 'failed'::text) AND (failed_step = 'manifest'::text))) AND ((proposals IS NOT NULL) OR (state <> ALL (ARRAY['decided'::text, 'committed'::text]))) AND ((manifest IS NULL) OR (state <> ALL (ARRAY['requested'::text, 'skipped'::text]))) AND ((proposals IS NULL) OR (state <> 'manifested'::text)) AND ((state <> 'skipped'::text) OR (reserved_microusd = 0))))
+);
+
+ALTER TABLE ONLY clockgrove.consolidation_jobs FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE clockgrove.decision_cognition_reads (
     tenant_id text NOT NULL,
@@ -907,6 +1058,9 @@ ALTER TABLE ONLY clockgrove.wake_triage FORCE ROW LEVEL SECURITY;
 ALTER TABLE ONLY clockgrove.actor_beliefs
     ADD CONSTRAINT actor_beliefs_pkey PRIMARY KEY (tenant_id, timeline_id, actor_id, belief_id);
 
+ALTER TABLE ONLY clockgrove.actor_relationships
+    ADD CONSTRAINT actor_relationships_pkey PRIMARY KEY (tenant_id, timeline_id, actor_id, relationship_id);
+
 ALTER TABLE ONLY clockgrove.actor_reply_shadow
     ADD CONSTRAINT actor_reply_shadow_pkey PRIMARY KEY (tenant_id, session_id, message_id);
 
@@ -918,6 +1072,12 @@ ALTER TABLE ONLY clockgrove.cognitive_events
 
 ALTER TABLE ONLY clockgrove.cognitive_search
     ADD CONSTRAINT cognitive_search_pkey PRIMARY KEY (tenant_id, event_id);
+
+ALTER TABLE ONLY clockgrove.consolidation_jobs
+    ADD CONSTRAINT consolidation_jobs_pkey PRIMARY KEY (tenant_id, consolidation_id);
+
+ALTER TABLE ONLY clockgrove.consolidation_jobs
+    ADD CONSTRAINT consolidation_jobs_tenant_id_world_id_timeline_id_actor_id_s_key UNIQUE (tenant_id, world_id, timeline_id, actor_id, slot);
 
 ALTER TABLE ONLY clockgrove.decision_cognition_reads
     ADD CONSTRAINT decision_cognition_reads_pkey PRIMARY KEY (tenant_id, command_id, draft_index);
@@ -940,7 +1100,7 @@ ALTER TABLE ONLY clockgrove.snapshot_cognition
 ALTER TABLE ONLY clockgrove.wake_triage
     ADD CONSTRAINT wake_triage_pkey PRIMARY KEY (tenant_id, session_id, message_id);
 
-CREATE INDEX actor_beliefs_held ON clockgrove.actor_beliefs USING btree (tenant_id, timeline_id, actor_id, confidence DESC, belief_id) WHERE (status = ANY (ARRAY['active'::text, 'weakened'::text]));
+CREATE INDEX actor_beliefs_held ON clockgrove.actor_beliefs USING btree (tenant_id, timeline_id, actor_id, confidence DESC, belief_id) WHERE (status = ANY (ARRAY['active'::text, 'weakened'::text, 'contradicted'::text]));
 
 CREATE INDEX cognitive_events_belief_history ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, ((payload ->> 'beliefId'::text)), (((payload ->> 'revision'::text))::integer)) WHERE ((event_type = 'BeliefRevised'::text) AND (schema_version = 2));
 
@@ -948,9 +1108,15 @@ CREATE INDEX cognitive_events_direct_episodes ON clockgrove.cognitive_events USI
 
 CREATE INDEX cognitive_events_episode_source ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, ((payload ->> 'sourceEventId'::text))) WHERE (event_type = 'EpisodeRecorded'::text);
 
+CREATE INDEX cognitive_events_relationship_history ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, ((payload ->> 'relationshipId'::text)), (((payload ->> 'revision'::text))::integer)) WHERE ((event_type = 'RelationshipRevised'::text) AND (schema_version = 1));
+
 CREATE INDEX cognitive_search_actor ON clockgrove.cognitive_search USING btree (tenant_id, world_id, timeline_id, actor_id, source_kind, source_id, revision);
 
 CREATE INDEX cognitive_search_lexemes ON clockgrove.cognitive_search USING gin (search_vector);
+
+CREATE INDEX consolidation_jobs_day ON clockgrove.consolidation_jobs USING btree (tenant_id, world_id, timeline_id, ((simulation_time / 86400000)));
+
+CREATE UNIQUE INDEX consolidation_jobs_running ON clockgrove.consolidation_jobs USING btree (tenant_id, world_id, timeline_id, actor_id) WHERE (state = ANY (ARRAY['requested'::text, 'manifested'::text, 'decided'::text]));
 
 CREATE INDEX decision_cognition_reads_actor ON clockgrove.decision_cognition_reads USING btree (tenant_id, timeline_id, partition_id, object_id, simulation_time);
 
@@ -966,6 +1132,12 @@ CREATE TRIGGER actor_beliefs_no_delete BEFORE DELETE ON clockgrove.actor_beliefs
 
 CREATE TRIGGER actor_beliefs_no_truncate BEFORE TRUNCATE ON clockgrove.actor_beliefs FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
+CREATE TRIGGER actor_relationships_guard BEFORE UPDATE ON clockgrove.actor_relationships FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_actor_relationship();
+
+CREATE TRIGGER actor_relationships_no_delete BEFORE DELETE ON clockgrove.actor_relationships FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER actor_relationships_no_truncate BEFORE TRUNCATE ON clockgrove.actor_relationships FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
 CREATE TRIGGER actor_reply_shadow_no_delete BEFORE DELETE ON clockgrove.actor_reply_shadow FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER actor_reply_shadow_no_truncate BEFORE TRUNCATE ON clockgrove.actor_reply_shadow FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
@@ -979,6 +1151,12 @@ CREATE TRIGGER cognitive_search_no_delete BEFORE DELETE ON clockgrove.cognitive_
 CREATE TRIGGER cognitive_search_no_truncate BEFORE TRUNCATE ON clockgrove.cognitive_search FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER cognitive_search_no_update BEFORE UPDATE ON clockgrove.cognitive_search FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER consolidation_jobs_guard BEFORE UPDATE ON clockgrove.consolidation_jobs FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_consolidation_job();
+
+CREATE TRIGGER consolidation_jobs_no_delete BEFORE DELETE ON clockgrove.consolidation_jobs FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER consolidation_jobs_no_truncate BEFORE TRUNCATE ON clockgrove.consolidation_jobs FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER decision_cognition_reads_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.decision_cognition_reads FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
@@ -1008,6 +1186,12 @@ ALTER TABLE ONLY clockgrove.actor_beliefs
 ALTER TABLE ONLY clockgrove.actor_beliefs
     ADD CONSTRAINT actor_beliefs_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
 
+ALTER TABLE ONLY clockgrove.actor_relationships
+    ADD CONSTRAINT actor_relationships_tenant_id_revision_event_id_fkey FOREIGN KEY (tenant_id, revision_event_id) REFERENCES clockgrove.cognitive_events(tenant_id, event_id);
+
+ALTER TABLE ONLY clockgrove.actor_relationships
+    ADD CONSTRAINT actor_relationships_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
 ALTER TABLE ONLY clockgrove.cognitive_events
     ADD CONSTRAINT cognitive_events_tenant_id_authority_decision_id_command_i_fkey FOREIGN KEY (tenant_id, authority_decision_id, command_id) REFERENCES clockgrove.authority_decisions(tenant_id, authority_decision_id, command_id);
 
@@ -1019,6 +1203,12 @@ ALTER TABLE ONLY clockgrove.cognitive_search
 
 ALTER TABLE ONLY clockgrove.cognitive_search
     ADD CONSTRAINT cognitive_search_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
+ALTER TABLE ONLY clockgrove.consolidation_jobs
+    ADD CONSTRAINT consolidation_jobs_tenant_id_authority_decision_id_command_fkey FOREIGN KEY (tenant_id, authority_decision_id, command_id) REFERENCES clockgrove.authority_decisions(tenant_id, authority_decision_id, command_id);
+
+ALTER TABLE ONLY clockgrove.consolidation_jobs
+    ADD CONSTRAINT consolidation_jobs_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
 
 ALTER TABLE ONLY clockgrove.decision_cognition_reads
     ADD CONSTRAINT decision_cognition_reads_tenant_id_authority_decision_id_c_fkey FOREIGN KEY (tenant_id, authority_decision_id, command_id) REFERENCES clockgrove.authority_decisions(tenant_id, authority_decision_id, command_id);
@@ -1050,9 +1240,21 @@ CREATE POLICY actor_belief_writer ON clockgrove.actor_beliefs FOR INSERT WITH CH
 
 ALTER TABLE clockgrove.actor_beliefs ENABLE ROW LEVEL SECURITY;
 
+CREATE POLICY actor_relationship_mover ON clockgrove.actor_relationships FOR UPDATE USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
+   FROM clockgrove.cognitive_events revision
+  WHERE ((revision.tenant_id = actor_relationships.tenant_id) AND (revision.event_id = actor_relationships.revision_event_id) AND (revision.event_type = 'RelationshipRevised'::text) AND (revision.schema_version = 1) AND (revision.world_id = actor_relationships.world_id) AND (revision.timeline_id = actor_relationships.timeline_id) AND (revision.actor_id = actor_relationships.actor_id) AND ((revision.payload ->> 'relationshipId'::text) = actor_relationships.relationship_id) AND (((revision.payload ->> 'revision'::text))::integer = actor_relationships.revision) AND (revision.payload = actor_relationships.payload) AND (((revision.payload ->> 'magnitude'::text))::integer = actor_relationships.magnitude) AND ((revision.payload ->> 'type'::text) = actor_relationships.relationship_type) AND ((revision.payload ->> 'toActorId'::text) = actor_relationships.to_actor_id) AND (((revision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))))));
+
+CREATE POLICY actor_relationship_reader ON clockgrove.actor_relationships FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_world_cognition_reader(tenant_id, world_id)));
+
+CREATE POLICY actor_relationship_writer ON clockgrove.actor_relationships FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
+   FROM clockgrove.cognitive_events revision
+  WHERE ((revision.tenant_id = actor_relationships.tenant_id) AND (revision.event_id = actor_relationships.revision_event_id) AND (revision.event_type = 'RelationshipRevised'::text) AND (revision.schema_version = 1) AND (revision.world_id = actor_relationships.world_id) AND (revision.timeline_id = actor_relationships.timeline_id) AND (revision.actor_id = actor_relationships.actor_id) AND ((revision.payload ->> 'relationshipId'::text) = actor_relationships.relationship_id) AND (((revision.payload ->> 'revision'::text))::integer = actor_relationships.revision) AND (revision.payload = actor_relationships.payload) AND (((revision.payload ->> 'magnitude'::text))::integer = actor_relationships.magnitude) AND ((revision.payload ->> 'type'::text) = actor_relationships.relationship_type) AND ((revision.payload ->> 'toActorId'::text) = actor_relationships.to_actor_id) AND (((revision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))))));
+
+ALTER TABLE clockgrove.actor_relationships ENABLE ROW LEVEL SECURITY;
+
 ALTER TABLE clockgrove.actor_reply_shadow ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY cognitive_event_belief_reviser ON clockgrove.cognitive_events FOR INSERT WITH CHECK (((event_type = 'BeliefRevised'::text) AND (schema_version = 2) AND clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
+CREATE POLICY cognitive_event_belief_reviser ON clockgrove.cognitive_events FOR INSERT WITH CHECK (((((event_type = 'BeliefRevised'::text) AND (schema_version = 2)) OR ((event_type = 'ConsolidationRecorded'::text) AND (schema_version = 1))) AND clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
    FROM clockgrove.authority_decisions decision
   WHERE ((decision.tenant_id = cognitive_events.tenant_id) AND (decision.authority_decision_id = cognitive_events.authority_decision_id) AND (decision.command_id = cognitive_events.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = cognitive_events.world_id) AND (decision.timeline_id = cognitive_events.timeline_id))))));
 
@@ -1066,7 +1268,13 @@ CREATE POLICY cognitive_event_perceiver ON clockgrove.cognitive_events FOR INSER
 
 CREATE POLICY cognitive_event_reader ON clockgrove.cognitive_events FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
 
-CREATE POLICY cognitive_event_writer ON clockgrove.cognitive_events FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (event_type <> 'BeliefRevised'::text) AND (EXISTS ( SELECT 1
+CREATE POLICY cognitive_event_relationship_reader ON clockgrove.cognitive_events AS RESTRICTIVE FOR SELECT USING (((event_type <> 'RelationshipRevised'::text) OR clockgrove.runtime_world_cognition_reader(tenant_id, world_id)));
+
+CREATE POLICY cognitive_event_relationship_reviser ON clockgrove.cognitive_events FOR INSERT WITH CHECK (((event_type = 'RelationshipRevised'::text) AND (schema_version = 1) AND clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
+   FROM clockgrove.authority_decisions decision
+  WHERE ((decision.tenant_id = cognitive_events.tenant_id) AND (decision.authority_decision_id = cognitive_events.authority_decision_id) AND (decision.command_id = cognitive_events.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = cognitive_events.world_id) AND (decision.timeline_id = cognitive_events.timeline_id))))));
+
+CREATE POLICY cognitive_event_writer ON clockgrove.cognitive_events FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (event_type <> ALL (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text, 'RelationshipRevised'::text])) AND (EXISTS ( SELECT 1
    FROM clockgrove.authority_decisions decision
   WHERE ((decision.tenant_id = cognitive_events.tenant_id) AND (decision.authority_decision_id = cognitive_events.authority_decision_id) AND (decision.command_id = cognitive_events.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = cognitive_events.world_id) AND (decision.timeline_id = cognitive_events.timeline_id) AND COALESCE((((decision.inputs -> 'privacyCeiling'::text) -> 'allowedCategories'::text) ? 'private_cognition'::text), false))))));
 
@@ -1079,6 +1287,14 @@ CREATE POLICY cognitive_search_reader ON clockgrove.cognitive_search FOR SELECT 
 CREATE POLICY cognitive_search_writer ON clockgrove.cognitive_search FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
    FROM clockgrove.cognitive_events event
   WHERE ((event.tenant_id = cognitive_search.tenant_id) AND (event.event_id = cognitive_search.event_id) AND (event.actor_sequence = cognitive_search.actor_sequence) AND (event.schema_version = 2) AND (event.world_id = cognitive_search.world_id) AND (event.timeline_id = cognitive_search.timeline_id) AND (event.actor_id = cognitive_search.actor_id) AND (event.principal_id = cognitive_search.principal_id) AND (((event.event_type = 'BeliefRevised'::text) AND (cognitive_search.source_kind = 'belief'::text) AND ((event.payload ->> 'beliefId'::text) = cognitive_search.source_id) AND (((event.payload ->> 'revision'::text))::integer = cognitive_search.revision)) OR ((event.event_type = 'EpisodeRecorded'::text) AND (cognitive_search.source_kind = 'episode'::text) AND ((event.payload ->> 'episodeId'::text) = cognitive_search.source_id) AND (cognitive_search.revision = 1))) AND (((event.payload -> 'provenance'::text) ->> 'epistemic'::text) = cognitive_search.epistemic) AND (clockgrove.cognitive_search_text(event.event_type, event.payload) = cognitive_search.content) AND (((event.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))))));
+
+CREATE POLICY consolidation_job_mover ON clockgrove.consolidation_jobs FOR UPDATE USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id))));
+
+CREATE POLICY consolidation_job_reader ON clockgrove.consolidation_jobs FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
+
+CREATE POLICY consolidation_job_writer ON clockgrove.consolidation_jobs FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (state = ANY (ARRAY['requested'::text, 'skipped'::text]))));
+
+ALTER TABLE clockgrove.consolidation_jobs ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE clockgrove.decision_cognition_reads ENABLE ROW LEVEL SECURITY;
 
@@ -1158,6 +1374,10 @@ GRANT ALL ON FUNCTION clockgrove.finish_wake_triage(t text, s text, m text, evid
 
 REVOKE ALL ON FUNCTION clockgrove.guard_actor_belief() FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION clockgrove.guard_actor_relationship() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.guard_consolidation_job() FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION clockgrove.guard_perception_activation_cursor() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION clockgrove.guard_perception_cursor() FROM PUBLIC;
@@ -1186,15 +1406,22 @@ GRANT ALL ON FUNCTION clockgrove.runtime_actor_memory_reader(row_tenant_id text,
 REVOKE ALL ON FUNCTION clockgrove.runtime_wake_triage_operator(t text, w text, tl text, s text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.runtime_wake_triage_operator(t text, w text, tl text, s text) TO clockgrove_runtime;
 
+REVOKE ALL ON FUNCTION clockgrove.runtime_world_cognition_reader(row_tenant_id text, row_world_id text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.runtime_world_cognition_reader(row_tenant_id text, row_world_id text) TO clockgrove_runtime;
+
 GRANT UPDATE(perception_cursor) ON TABLE clockgrove.actor_activation_policies TO clockgrove_runtime;
 
 GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.actor_beliefs TO clockgrove_runtime;
+
+GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.actor_relationships TO clockgrove_runtime;
 
 GRANT SELECT,INSERT ON TABLE clockgrove.cognitive_events TO clockgrove_runtime;
 
 GRANT SELECT,INSERT ON TABLE clockgrove.cognitive_search TO clockgrove_runtime;
 
 GRANT SELECT ON TABLE clockgrove.cognitive_search_journal TO clockgrove_runtime;
+
+GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.consolidation_jobs TO clockgrove_runtime;
 
 GRANT SELECT,INSERT ON TABLE clockgrove.decision_cognition_reads TO clockgrove_runtime;
 

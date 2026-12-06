@@ -1,5 +1,6 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type {
+  EventlessContinuationCommit,
   IngestionPorts,
   IngestionWorkflowEnvelope,
   Journal,
@@ -126,6 +127,7 @@ import {
   withHyperdrivePostgreSqlClient,
 } from "./hyperdrive-postgres.js";
 import { ingestionDeletionPort, ingestionPort } from "./ingestion.js";
+import { unpdfExtractor } from "./ingestion-pdf.js";
 import {
   PostgreSqlCausalInspector,
   PostgreSqlRuntimeOperator,
@@ -820,7 +822,7 @@ export function withIngestionPorts<T>(
   const session = artifactSession(env, true);
   if (session === undefined) throw new Error("ingestion requires ARTIFACT_KEYRING");
   return session((client, artifacts) =>
-    operation({ store: new PostgreSqlIngestionStore(client), artifacts }),
+    operation({ store: new PostgreSqlIngestionStore(client), artifacts, pdf: unpdfExtractor }),
   );
 }
 
@@ -2552,6 +2554,7 @@ export async function recordRulePass(
   env: RuntimeEnvironment,
   result: JournalExecuteResult,
   owner: RulePassOwner,
+  eventlessContinuation?: EventlessContinuationCommit,
 ): Promise<{ readonly continue: boolean }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
@@ -2563,7 +2566,13 @@ export async function recordRulePass(
   try {
     return await Promise.race([
       withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-        recordCommittedRuleFirings(client, composeArtifactStore(env, client), result, owner),
+        recordCommittedRuleFirings(
+          client,
+          composeArtifactStore(env, client),
+          result,
+          owner,
+          eventlessContinuation,
+        ),
       ),
       deadline,
     ]);

@@ -1,0 +1,547 @@
+import {
+  type BeliefRevisedPayload,
+  CONSOLIDATION_LABELS,
+  type CognitiveEventDraft,
+  type ConsolidationDecision,
+  type ConsolidationJobState,
+  type ConsolidationLabel,
+  type ConsolidationManifest,
+  type ConsolidationManifestItem,
+  type ConsolidationProposal,
+  ConsolidationRefusal,
+  type ConsolidationStep,
+  decodeBeliefRevised,
+  decodeEpisodeRecorded,
+  type EpisodeRecordedPayload,
+} from "@clockgrove/contracts";
+import {
+  type BeliefPolicy,
+  type ConsolidationPayloads,
+  type ConsolidationPolicy,
+  checkConsolidationProposals,
+  consolidationCandidates,
+  consolidationDrafts,
+  consolidationJobId,
+  consolidationOn,
+  consolidationProposals,
+  consolidationProposalsHash,
+  consolidationSlot,
+  freezeConsolidationManifest,
+} from "@clockgrove/kernel";
+import type { ShadowDecider } from "./decision-shadow.js";
+
+/**
+ * Consolidation jobs (`docs/protocols/consolidation.md`): a bounded, replayable job over a frozen
+ * manifest of one actor's own cognition. The job row's state is the step cursor: each step re-reads
+ * it, runs the one step it needs and writes only from the state it expects.
+ */
+
+export interface ConsolidationScope {
+  readonly tenantId: string;
+  readonly worldId: string;
+  readonly timelineId: string;
+  readonly spaceId: string;
+  readonly actorId: string;
+}
+
+export interface ConsolidationJobRecord extends ConsolidationScope {
+  readonly consolidationId: string;
+  readonly slot: number;
+  readonly simulationTime: number;
+  readonly policyVersion: string;
+  readonly reservedMicrousd: number;
+  readonly state: ConsolidationJobState;
+  readonly failedStep: ConsolidationStep | null;
+  readonly reason: string | null;
+  readonly manifest: ConsolidationManifest | null;
+  readonly manifestHash: string | null;
+  readonly decisions: readonly ConsolidationDecision[] | null;
+  readonly proposals: readonly ConsolidationProposal[] | null;
+  readonly proposalsHash: string | null;
+  readonly committedEventIds: readonly string[] | null;
+}
+
+export interface ConsolidationStoredPayload {
+  readonly eventId: string;
+  readonly payloadHash: string;
+  readonly simulationTime: number;
+  readonly payload: Readonly<Record<string, unknown>>;
+}
+
+export interface ConsolidationOpen {
+  readonly scope: ConsolidationScope;
+  readonly consolidationId: string;
+  readonly slot: number;
+  readonly simulationTime: number;
+  readonly policyVersion: string;
+  readonly reserveMicrousd: number;
+  readonly dailyBudgetMicrousd: number;
+}
+
+export type ConsolidationOpened =
+  | {
+      readonly status: "opened" | "existing" | "skipped";
+      readonly job: ConsolidationJobRecord;
+    }
+  | { readonly status: "busy"; readonly runningId: string };
+
+export interface ConsolidationStore {
+  /** Inserts the slot's job `requested`, or `skipped` reason `daily-budget-exhausted` when the world's reservations for the simulated day (floor(simulationTime/86_400_000)) plus reserveMicrousd exceed dailyBudgetMicrousd; `existing` when the slot already has a job; `busy` when another job of the actor is running. */
+  open(input: ConsolidationOpen): Promise<ConsolidationOpened>;
+  /** The job when it belongs to this scope's world, timeline and actor; otherwise absent. */
+  read(
+    scope: ConsolidationScope,
+    consolidationId: string,
+  ): Promise<ConsolidationJobRecord | undefined>;
+  /** The actor's EpisodeRecorded events and the current revision of each of its beliefs (actor_beliefs) on the timeline, newest first (simulation time desc), at most `limit`. */
+  sources(
+    scope: ConsolidationScope,
+    limit: number,
+  ): Promise<readonly (ConsolidationStoredPayload & { readonly kind: "belief" | "episode" })[]>;
+  /** The stored rows of these cognitive event IDs of the scope's world, timeline and actor; others are missing from the map. */
+  payloads(
+    scope: ConsolidationScope,
+    eventIds: readonly string[],
+  ): Promise<ReadonlyMap<string, ConsolidationStoredPayload>>;
+  /** Simulation time of the actor's newest episode, and of the newest episode item in its latest committed job's manifest (null when none). */
+  cadence(scope: ConsolidationScope): Promise<{
+    readonly newestEpisode: number | null;
+    readonly lastConsolidatedEpisode: number | null;
+  }>;
+  /** requested → manifested; false when the row is not `requested`. */
+  manifest(
+    job: ConsolidationJobRecord,
+    manifest: ConsolidationManifest,
+    manifestHash: string,
+  ): Promise<boolean>;
+  /** Appends one answer if the job is still manifested and has exactly `index` answers. */
+  checkpointDecision(
+    job: ConsolidationJobRecord,
+    index: number,
+    decision: ConsolidationDecision,
+  ): Promise<boolean>;
+  /** manifested → decided, only when the row holds the expected number of answers. */
+  decide(
+    job: ConsolidationJobRecord,
+    decisionCount: number,
+    proposals: readonly ConsolidationProposal[],
+    proposalsHash: string,
+  ): Promise<boolean>;
+  /** decided → committed in ONE transaction: an allow authority decision for command `consolidation:<id>`, the drafts (BeliefRevised rows with their actor_beliefs projection, then ConsolidationRecorded), the job row. `heads` are each proposed belief's expected current revision; a moved head writes nothing and answers the code. "moved" when the row is not `decided`. */
+  commit(
+    job: ConsolidationJobRecord,
+    drafts: readonly CognitiveEventDraft[],
+    heads: readonly { readonly beliefId: string; readonly revision: number }[],
+  ): Promise<"committed" | "moved" | "consolidation-stale-belief">;
+  /** Fails a running job at the given state and answer count. Writes no cognitive event. */
+  fail(job: ConsolidationJobRecord, step: ConsolidationStep, code: string): Promise<boolean>;
+}
+
+export interface ConsolidationPorts {
+  readonly store: ConsolidationStore;
+  readonly decider: ShadowDecider | undefined;
+  readonly policy: ConsolidationPolicy;
+  readonly beliefPolicy: BeliefPolicy;
+}
+
+export type ConsolidationOpening =
+  | { readonly status: "off" }
+  | { readonly status: "not-due" }
+  | ConsolidationOpened;
+
+/**
+ * Opens the actor's job for the cadence slot of `simulationTime`: none when the policy leaves the
+ * actor out, or when no episode is newer than the last committed job read.
+ */
+export async function openConsolidation(
+  ports: ConsolidationPorts,
+  input: { readonly scope: ConsolidationScope; readonly simulationTime: number },
+): Promise<ConsolidationOpening> {
+  const { policy, store } = ports;
+  const { scope, simulationTime } = input;
+  if (!consolidationOn(policy, scope.actorId)) return { status: "off" };
+  const { newestEpisode, lastConsolidatedEpisode } = await store.cadence(scope);
+  if (
+    newestEpisode === null ||
+    (lastConsolidatedEpisode !== null && newestEpisode <= lastConsolidatedEpisode)
+  )
+    return { status: "not-due" };
+  const slot = consolidationSlot(simulationTime, policy);
+  return store.open({
+    scope,
+    consolidationId: consolidationJobId(scope.worldId, scope.timelineId, scope.actorId, slot),
+    slot,
+    simulationTime,
+    policyVersion: policy.policyVersion,
+    reserveMicrousd: policy.jobCeilingMicrousd,
+    dailyBudgetMicrousd: policy.dailyBudgetMicrousd,
+  });
+}
+
+export interface ConsolidationStepOutcome {
+  readonly state: ConsolidationJobState;
+  /** The step this call ran; absent when the job was already terminal. */
+  readonly step?: ConsolidationStep;
+}
+
+const TERMINAL: readonly ConsolidationJobState[] = ["committed", "failed", "skipped"];
+
+async function readJob(
+  ports: ConsolidationPorts,
+  scope: ConsolidationScope,
+  consolidationId: string,
+): Promise<ConsolidationJobRecord> {
+  const job = await ports.store.read(scope, consolidationId);
+  if (job === undefined) throw new Error(`consolidation job ${consolidationId} not found`);
+  return job;
+}
+
+function recorded<T>(value: T | null, what: string, job: ConsolidationJobRecord): T {
+  if (value === null)
+    throw new Error(`consolidation job ${job.consolidationId} in ${job.state} has no ${what}`);
+  return value;
+}
+
+/** Runs the one step the job's state needs; idempotent; a thrown error is a crash to retry. */
+export async function runConsolidationStep(
+  ports: ConsolidationPorts,
+  scope: ConsolidationScope,
+  consolidationId: string,
+): Promise<ConsolidationStepOutcome> {
+  const job = await readJob(ports, scope, consolidationId);
+  let step: ConsolidationStep;
+  switch (job.state) {
+    case "requested":
+      step = "manifest";
+      await manifestStep(ports, job);
+      break;
+    case "manifested":
+      step = "decide";
+      await decideStep(ports, job);
+      break;
+    case "decided":
+      step = "commit";
+      await commitStep(ports, job);
+      break;
+    default:
+      return { state: job.state };
+  }
+  return { state: (await readJob(ports, scope, consolidationId)).state, step };
+}
+
+async function manifestStep(ports: ConsolidationPorts, job: ConsolidationJobRecord): Promise<void> {
+  if (ports.policy.policyVersion !== job.policyVersion) {
+    await ports.store.fail(job, "manifest", "consolidation-policy-changed");
+    return;
+  }
+  const sources = await ports.store.sources(job, ports.policy.maxManifestItems);
+  const items: ConsolidationManifestItem[] = sources.map((source) => {
+    const belief = source.kind === "belief" ? decodeBeliefRevised(source.payload) : undefined;
+    return {
+      kind: source.kind,
+      id: belief?.beliefId ?? decodeEpisodeRecorded(source.payload).episodeId,
+      eventId: source.eventId,
+      revision: belief?.revision ?? 1,
+      payloadHash: source.payloadHash,
+      simulationTime: source.simulationTime,
+    };
+  });
+  const { manifest, manifestHash } = freezeConsolidationManifest(
+    {
+      consolidationId: job.consolidationId,
+      worldId: job.worldId,
+      timelineId: job.timelineId,
+      actorId: job.actorId,
+      slot: job.slot,
+      policyVersion: job.policyVersion,
+      beliefPolicyVersion: ports.beliefPolicy.policyVersion,
+      modelVersion: ports.policy.modelAlias,
+    },
+    items,
+    ports.policy.maxManifestItems,
+  );
+  await ports.store.manifest(job, manifest, manifestHash);
+}
+
+/** Each manifest item's stored payload, decoded; undefined when one is missing or changed. */
+function manifestPayloads(
+  manifest: ConsolidationManifest,
+  stored: ReadonlyMap<string, ConsolidationStoredPayload>,
+): ConsolidationPayloads | undefined {
+  const payloads = new Map<string, EpisodeRecordedPayload | BeliefRevisedPayload>();
+  for (const item of manifest.items) {
+    const row = stored.get(item.eventId);
+    if (row === undefined || row.payloadHash !== item.payloadHash) return undefined;
+    payloads.set(
+      item.eventId,
+      item.kind === "belief"
+        ? decodeBeliefRevised(row.payload)
+        : decodeEpisodeRecorded(row.payload),
+    );
+  }
+  return payloads;
+}
+
+const OPTIONS: Readonly<Record<ConsolidationLabel, string>> = {
+  supports: "the episode is evidence the belief holds",
+  contradicts: "the episode is evidence the belief does not hold",
+  unrelated: "the episode says nothing about the belief",
+};
+
+const INSTRUCTIONS =
+  "Decide whether this remembered episode is evidence about this belief of the same actor. Answer with exactly one option label.";
+
+function question(belief: BeliefRevisedPayload, episode: EpisodeRecordedPayload): string {
+  const { subject, relation, object } = belief.proposition;
+  return [
+    `Belief: ${subject} ${relation} ${object}; confidence ${belief.confidence}/10000; status ${belief.status}; revision ${belief.revision} at simulation time ${belief.simulationTime}.`,
+    `Episode: ${episode.sourceEventType} at simulation time ${episode.simulationTime}; participants ${episode.participants.join(", ")}; label ${episode.label}.`,
+  ].join("\n");
+}
+
+type Judged =
+  | { readonly kind: "decision"; readonly decision: ConsolidationDecision }
+  | { readonly kind: "failed" };
+
+async function judge(
+  ports: ConsolidationPorts,
+  callId: string,
+  belief: BeliefRevisedPayload,
+  episode: EpisodeRecordedPayload,
+): Promise<Judged> {
+  const { policy, decider } = ports;
+  const base = {
+    pointId: "consolidation-evidence",
+    callId,
+    beliefId: belief.beliefId,
+    episodeId: episode.episodeId,
+    modelAlias: policy.modelAlias,
+    confidenceThreshold: policy.confidenceThreshold,
+  } as const;
+  if (decider === undefined)
+    return {
+      kind: "decision",
+      decision: {
+        ...base,
+        model: "none",
+        status: "cant-tell",
+        answer: null,
+        label: "unrelated",
+        confidenceBp: null,
+        cause: "no-decision-model",
+        latencyMs: null,
+        costMicrousd: null,
+      },
+    };
+  let result: Awaited<ReturnType<ShadowDecider["pick"]>>;
+  try {
+    result = await decider.pick({
+      alias: policy.modelAlias,
+      callId,
+      state: question(belief, episode),
+      options: OPTIONS,
+      instructions: INSTRUCTIONS,
+    });
+  } catch {
+    return { kind: "failed" };
+  }
+  if (result.status === "failed") return { kind: "failed" };
+  const accounting = {
+    model: result.model,
+    latencyMs: Math.round(result.latencyMs),
+    costMicrousd: result.costMicrousd,
+  };
+  const confidenceBp = result.confidence === null ? null : Math.round(result.confidence * 10000);
+  if (!(CONSOLIDATION_LABELS as readonly string[]).includes(result.label))
+    return {
+      kind: "decision",
+      decision: {
+        ...base,
+        ...accounting,
+        status: "cant-tell",
+        answer: null,
+        label: "unrelated",
+        confidenceBp,
+        cause: "unknown-label",
+      },
+    };
+  const answer = result.label as ConsolidationLabel;
+  const low = confidenceBp === null || confidenceBp < policy.confidenceThreshold;
+  return {
+    kind: "decision",
+    decision: {
+      ...base,
+      ...accounting,
+      status: low ? "low-confidence" : "picked",
+      answer,
+      label: low ? "unrelated" : answer,
+      confidenceBp,
+      cause: low ? "below-confidence-threshold" : answer,
+    },
+  };
+}
+
+async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord): Promise<void> {
+  const { store, policy } = ports;
+  const manifest = recorded(job.manifest, "manifest", job);
+  if (
+    policy.policyVersion !== manifest.policyVersion ||
+    ports.beliefPolicy.policyVersion !== manifest.beliefPolicyVersion ||
+    policy.modelAlias !== manifest.modelVersion
+  ) {
+    await store.fail(job, "decide", "consolidation-policy-changed");
+    return;
+  }
+  const payloads = manifestPayloads(
+    manifest,
+    await store.payloads(
+      job,
+      manifest.items.map((item) => item.eventId),
+    ),
+  );
+  if (payloads === undefined) {
+    await store.fail(job, "decide", "consolidation-manifest-changed");
+    return;
+  }
+  const eventIdOf = (kind: ConsolidationManifestItem["kind"], id: string): string => {
+    const item = manifest.items.find((each) => each.kind === kind && each.id === id);
+    if (item === undefined)
+      throw new Error(`consolidation candidate ${kind} ${id} not in manifest`);
+    return item.eventId;
+  };
+  const candidates = consolidationCandidates(manifest, payloads, policy.maxDecisions);
+  const decisions = [...recorded(job.decisions, "decisions", job)];
+  for (const candidate of candidates.slice(decisions.length)) {
+    const index = decisions.length;
+    const judged = await judge(
+      ports,
+      `${job.consolidationId}:${index}`,
+      payloads.get(eventIdOf("belief", candidate.beliefId)) as BeliefRevisedPayload,
+      payloads.get(eventIdOf("episode", candidate.episodeId)) as EpisodeRecordedPayload,
+    );
+    if (judged.kind === "failed") {
+      await store.fail({ ...job, decisions }, "decide", "consolidation-model-failed");
+      return;
+    }
+    if (!(await store.checkpointDecision(job, index, judged.decision))) return;
+    decisions.push(judged.decision);
+  }
+  let proposals: readonly ConsolidationProposal[];
+  try {
+    proposals = consolidationProposals({
+      manifest,
+      payloads,
+      decisions,
+      beliefPolicy: ports.beliefPolicy,
+      simulationTime: job.simulationTime,
+    });
+    checkConsolidationProposals(manifest, proposals);
+  } catch (error) {
+    if (!(error instanceof ConsolidationRefusal)) throw error;
+    await store.fail({ ...job, decisions }, "decide", error.code);
+    return;
+  }
+  await store.decide(job, decisions.length, proposals, consolidationProposalsHash(proposals));
+}
+
+/** The models the job's decisions were answered by, sorted and joined, or `none`. */
+function decisionModels(decisions: readonly ConsolidationDecision[]): string {
+  const models = [...new Set(decisions.map((decision) => decision.model))]
+    .filter((model) => model !== "none")
+    .sort();
+  return models.length === 0 ? "none" : models.join(",");
+}
+
+async function commitStep(ports: ConsolidationPorts, job: ConsolidationJobRecord): Promise<void> {
+  const manifest = recorded(job.manifest, "manifest", job);
+  const manifestHash = recorded(job.manifestHash, "manifest hash", job);
+  const proposals = recorded(job.proposals, "proposals", job);
+  const decisions = recorded(job.decisions, "decisions", job);
+  try {
+    checkConsolidationProposals(manifest, proposals);
+  } catch (error) {
+    if (!(error instanceof ConsolidationRefusal)) throw error;
+    await ports.store.fail(job, "commit", error.code);
+    return;
+  }
+  const drafts = consolidationDrafts(
+    manifest,
+    manifestHash,
+    proposals,
+    job.simulationTime,
+    decisionModels(decisions),
+  );
+  const heads = [...new Set(proposals.map((proposal) => proposal.beliefId))].map((beliefId) => {
+    const item = manifest.items.find((each) => each.kind === "belief" && each.id === beliefId);
+    if (item === undefined) throw new Error(`proposed belief ${beliefId} not in manifest`);
+    return { beliefId, revision: item.revision };
+  });
+  const outcome = await ports.store.commit(job, drafts, heads);
+  if (outcome === "consolidation-stale-belief") await ports.store.fail(job, "commit", outcome);
+}
+
+/**
+ * Records `failed` at `step` with `code` (the workflow's last word when retries are exhausted) and
+ * answers the job's state after it; a job no longer running is left as it is.
+ */
+export async function failConsolidation(
+  ports: ConsolidationPorts,
+  scope: ConsolidationScope,
+  consolidationId: string,
+  step: ConsolidationStep,
+  code: string,
+): Promise<ConsolidationJobState> {
+  const job = await readJob(ports, scope, consolidationId);
+  if (TERMINAL.includes(job.state)) return job.state;
+  await ports.store.fail(job, step, code);
+  return (await readJob(ports, scope, consolidationId)).state;
+}
+
+/** Runs the job's steps until it is committed, failed or skipped: at most one per running state. */
+export async function runConsolidation(
+  ports: ConsolidationPorts,
+  scope: ConsolidationScope,
+  consolidationId: string,
+): Promise<ConsolidationStepOutcome> {
+  let outcome = await runConsolidationStep(ports, scope, consolidationId);
+  for (let iteration = 1; iteration < 4 && !TERMINAL.includes(outcome.state); iteration += 1)
+    outcome = await runConsolidationStep(ports, scope, consolidationId);
+  return outcome;
+}
+
+/**
+ * Recomputes a decided or committed job's proposals from its recorded manifest and decisions alone,
+ * never asking a model; `matches` when they hash to the recorded `proposalsHash`.
+ */
+export function replayConsolidation(
+  job: ConsolidationJobRecord,
+  stored: ReadonlyMap<string, ConsolidationStoredPayload>,
+  beliefPolicy: BeliefPolicy,
+): {
+  readonly proposals: readonly ConsolidationProposal[];
+  readonly proposalsHash: string;
+  readonly matches: boolean;
+} {
+  const manifest = recorded(job.manifest, "manifest", job);
+  const expectedHash = recorded(job.proposalsHash, "proposals hash", job);
+  if (beliefPolicy.policyVersion !== manifest.beliefPolicyVersion)
+    throw new ConsolidationRefusal(
+      "consolidation-policy-changed",
+      `the belief policy does not match the frozen manifest for ${job.consolidationId}`,
+    );
+  const payloads = manifestPayloads(manifest, stored);
+  if (payloads === undefined)
+    throw new ConsolidationRefusal(
+      "consolidation-manifest-changed",
+      `a source of ${job.consolidationId} is missing or no longer matches its frozen hash`,
+    );
+  const proposals = consolidationProposals({
+    manifest,
+    payloads,
+    decisions: recorded(job.decisions, "decisions", job),
+    beliefPolicy,
+    simulationTime: job.simulationTime,
+  });
+  const proposalsHash = consolidationProposalsHash(proposals);
+  return { proposals, proposalsHash, matches: proposalsHash === expectedHash };
+}

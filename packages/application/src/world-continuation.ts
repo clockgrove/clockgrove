@@ -44,6 +44,17 @@ export function continuationIdPrefix(originCommandId: string): string {
   return `${TRUSTED_ID_PREFIX}continue:${originCommandId}:`;
 }
 
+/** Derives the next receipt ID from the ID of a command whose kernel call stopped. */
+export function nextContinuationCommandId(commandId: CommandId): CommandId {
+  const prefix = `${TRUSTED_ID_PREFIX}continue:`;
+  if (!commandId.startsWith(prefix)) return continuationCommandId(commandId, 1);
+  const boundary = commandId.lastIndexOf(":");
+  const chunk = Number(commandId.slice(boundary + 1));
+  if (boundary <= prefix.length || !Number.isSafeInteger(chunk) || chunk < 1)
+    throw new TypeError("malformed continuation command ID");
+  return continuationCommandId(commandId.slice(prefix.length, boundary), chunk + 1);
+}
+
 export function encodeWorldContinuation(record: WorldContinuationRecord): EncodedWorldContinuation {
   const value = { kind: CONTINUATION_KIND, version: CONTINUATION_VERSION, ...record };
   return {

@@ -12,7 +12,11 @@ import {
   type WorldLearningRead,
 } from "@clockgrove/application";
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
-import { DEFAULT_BELIEF_POLICY, perceptionPolicyOf } from "@clockgrove/kernel";
+import {
+  DEFAULT_BELIEF_POLICY,
+  DEFAULT_RELATIONSHIP_POLICY,
+  perceptionPolicyOf,
+} from "@clockgrove/kernel";
 import { expect, it, vi } from "vitest";
 import { RuntimeWorker } from "../src/worker.js";
 import {
@@ -22,6 +26,7 @@ import {
   worldBeliefPolicy,
   worldCommandBytes,
   worldCommandRpc,
+  worldRelationshipPolicy,
 } from "../src/world-commands.js";
 import { authenticationFixture } from "./auth-fixture.js";
 import { trustedTestContext } from "./trusted-context.js";
@@ -501,6 +506,25 @@ it("resolves a world's belief policy as the scenario engine does", () => {
   expect(worldBeliefPolicy(perceptionPolicyOf(off), off)?.learning).toBe(false);
   expect(worldBeliefPolicy(undefined, [belief])).toBeUndefined();
   expect(worldBeliefPolicy(undefined, [])).toBeUndefined();
+});
+
+// Issue 542 (decided): relationships resolve as the scenario engine resolves them: on by default,
+// off when the world opts out, nothing for a world with no perception policy.
+it("resolves a world's relationship policy as the scenario engine does", () => {
+  const relationship = policy("relationship", "fixture.relationship");
+  const both = [perception, relationship];
+  expect(worldRelationshipPolicy(perceptionPolicyOf(both), both)?.policyVersion).toBe(
+    "fixture.relationship@1",
+  );
+  expect(worldRelationshipPolicy(perceptionPolicyOf([perception]), [perception])).toEqual(
+    DEFAULT_RELATIONSHIP_POLICY,
+  );
+  const off = [
+    perception,
+    { ...relationship, value: { ...(relationship.value as object), relationships: "off" } },
+  ];
+  expect(worldRelationshipPolicy(perceptionPolicyOf(off), off)?.relationships).toBe(false);
+  expect(worldRelationshipPolicy(undefined, [relationship])).toBeUndefined();
 });
 
 // Issue 498 (owner decision: learning is opt-out): a perception-only world asks the journal for the

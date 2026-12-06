@@ -19,6 +19,7 @@ these cognitive types:
 | `EvidenceReferenced` | A reference from a belief to its evidence | `evidenceId` | 1 |
 | `BeliefRevised` | A revision of the actor's confidence in a proposition | `beliefId` | 2 |
 | `RelationshipRevised` | A revision of the actor's feeling toward another actor | `relationshipId` | 1 |
+| `ConsolidationRecorded` | One committed consolidation job of the actor | `consolidationId` | 1 |
 
 Every payload carries `provenance` and the type's subject member, a non-empty opaque ID. Each
 type has exactly the one schema version above, and its body always decodes; any other version is
@@ -84,11 +85,12 @@ commits ([runtime runbook](../runbooks/runtime.md)).
 same pure fold that produces perceptions. The live pass, gap recovery and a rebuild therefore form
 the same episodes.
 
-`SALIENCE_POLICY` (`clockgrove-salience@1`) scores a perception:
+`SALIENCE_POLICY` (`clockgrove-salience@2`) scores a perception:
 
 | Term | Value |
 |---|---|
 | Event weight | `resource.consumed` 3; `resource.transferred`, `resource.offered`, `object.created`, `object.retired` 2; `containment.put`, `containment.removed`, `containment.transferred` 1; other types 0 |
+| Empty arrival | `movement.completed` perceived with a target weighs 2 instead: the perception pass names as its target the empty, active food holder the arriving actor's `seek-food` names, at the actor's coordinates in its space and frame |
 | Participant bonus | +2 when the actor is the event's actor or direct target (reason `participant`, else `witness`) |
 | Reduced detail | −1 at `reduced` |
 | Detail `none` | Score 0, reason `unperceived` |
@@ -96,7 +98,10 @@ the same episodes.
 
 The score never goes below 0. At or above the threshold, the perception forms one `direct` episode
 (acquisition `direct-perception`, model version `none`). It asserts only what was perceived: time,
-place and, at `full`, the event's actor and target. Changing any number is a new policy version.
+place and, at `full`, the event's actor and target. Changing any number is a new policy version;
+version 2 added the empty-arrival weight. So an actor arriving at the empty holder it sought scores
+4 and forms a `direct` episode with the holder, which contradicts its belief that the holder
+relieves hunger ([evidence](../../packages/kernel/docs/beliefs.md#evidence)); a witness scores 2.
 
 ### The episode validator
 
@@ -122,8 +127,11 @@ ID. The lookup uses the index `cognitive_events_episode_source`, never the actor
 
 `rebuildActorCognition` (`packages/application/src/world-perception.ts`) replays a partition's
 journal from birth through a sequence with the same fold. It answers one actor's perceptions,
-episodes and, given the world's belief policy, belief revisions, with `cognitionHash`: the SHA-256 of
-the canonical `[eventId, payloadHash]` list. It equals the hash of the stored stream.
+episodes and, given the world's policies, belief and relationship revisions, with `cognitionHash`:
+the SHA-256 of the canonical `[eventId, payloadHash]` list. Compute it over the perceptions,
+episodes and beliefs in stream order, then the relationship revisions in event-ID order. This lets
+the same revisions hash identically when the live pass appends them by command and the rebuild
+appends them by replay page.
 
 ## BeliefRevised body (version 2)
 
@@ -259,10 +267,28 @@ A revision's event ID is `relationship-revision:` and the SHA-256 of canonical
 refused as `cognitive-provenance-missing`. The kernel's update policy is in
 [relationships](../../packages/kernel/docs/relationships.md).
 
-Relationships never grant authorization. Nothing writes them yet. Both writers,
-`PostgreSqlCognitiveJournal.append` and `PostgreSqlPerceptionStore.record`, refuse a
-`RelationshipRevised` with `RelationshipRouteError` (code `relationship-route`). The table's
-`event_type` check does not admit the type.
+Relationships never grant authorization.
+
+### Recording relationships (issue 542)
+
+`recordWorldPerceptions` records revisions and current rows in the same transaction as the
+batch's perceptions. `cognitive_event_relationship_reviser` requires the world's system principal
+and an allowed command in its world and timeline. Generic append returns `relationship-route`.
+`clockgrove.actor_relationships` is keyed by tenant, timeline, actor and relationship. The row's
+payload, revision, magnitude, type and target match its latest revision. The key is fixed,
+revisions only move forward and rows are retained. Reads require `private_cognition`.
+`runtime_world_cognition_reader` limits them to the world's system principal and unrevoked members.
+
+The pass reads each actor's first 256 edges by ID plus edges touched by evidence, starting at the
+last revision before the batch. Selected edges decay through the end of the command or recovery
+page. Untouched overflow edges keep their current revision. Redelivery records nothing.
+`PostgreSqlPerceptionStore.actorRelationships` returns the first 256 edges without folding their
+stream. Native parity compares revision values and IDs, with journal-derived evidence compared by
+kind.
+
+## ConsolidationRecorded body (version 1)
+
+See the [consolidation event contract](consolidation.md#consolidationrecorded-body-version-1).
 
 ## Storage: the actor's cognitive stream
 

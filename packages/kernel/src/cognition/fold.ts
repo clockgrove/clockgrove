@@ -319,22 +319,28 @@ function holderOf(
   return undefined;
 }
 
-/** Every actor's `learnedCognition`, merged into one record sorted by ref. */
+/**
+ * Every actor's `learnedCognition`, merged into one record sorted by ref; when the policy learns,
+ * with the policy's `assumedFreshness` and every actor's `contradicted` beliefs, sorted by ref.
+ */
 export function worldLearnedCognition(
   actorIds: readonly string[],
   beliefs: readonly BeliefRevisedPayload[],
   episodes: readonly EpisodeRecordedPayload[],
   policy: BeliefPolicy,
 ): LearnedCognition {
-  const entries: LearnedEntry[] = actorIds.flatMap(
-    (actorId) => learnedCognition(actorId, beliefs, episodes, policy).entries,
-  );
+  const byRef = (left: LearnedEntry, right: LearnedEntry) =>
+    left.ref < right.ref ? -1 : left.ref > right.ref ? 1 : 0;
+  const learned = actorIds.map((actorId) => learnedCognition(actorId, beliefs, episodes, policy));
+  const entries: LearnedEntry[] = learned.flatMap((cognition) => cognition.entries);
+  const contradicted: LearnedEntry[] = learned.flatMap((cognition) => cognition.contradicted ?? []);
   const cognition: LearnedCognition = {
     schemaVersion: 1,
     source: "learned",
-    entries: entries.sort((left, right) =>
-      left.ref < right.ref ? -1 : left.ref > right.ref ? 1 : 0,
-    ),
+    entries: entries.sort(byRef),
+    ...(policy.learning
+      ? { assumedFreshness: policy.assumedFreshness, contradicted: contradicted.sort(byRef) }
+      : {}),
   };
   validateLearnedCognition(cognition);
   return cognition;

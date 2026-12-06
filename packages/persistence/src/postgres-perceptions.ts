@@ -1,13 +1,17 @@
 import type { HeldPerception, RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
+  ACTOR_RELATIONSHIP_READ_LIMIT,
   EpisodeRefusedError,
   episodeRefusal,
   JOURNAL_EVENT_REGISTRY,
   verifyCognitiveEvents,
 } from "@clockgrove/application";
-import type { BeliefRevisedPayload, CognitiveEventDraft } from "@clockgrove/contracts";
+import type {
+  BeliefRevisedPayload,
+  CognitiveEventDraft,
+  RelationshipRevisedPayload,
+} from "@clockgrove/contracts";
 
-import { RelationshipRouteError } from "./postgres-cognitive-journal.js";
 import { asWorldOwner } from "./postgres-partition-cognition.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
@@ -109,6 +113,106 @@ export class PostgreSqlPerceptionStore {
   }
 
   /**
+   * The relationship history the fold needs (`PerceptionStorePort.relationshipHistory`): for each edge
+   * the actors hold, read from their current-relationship rows (`clockgrove.actor_relationships`, at
+   * most `ACTOR_RELATIONSHIP_READ_LIMIT` per actor, by relationship ID) and each named edge, its
+   * revisions from the last one before `from` (or from revision 1), ascending. One statement; each
+   * edge is one probe of `cognitive_events_relationship_history` for its last revision before `from`
+   * and one range of it from there, so the read does not grow with the edge's age.
+   */
+  async relationshipHistory(
+    authorization: RuntimeAuthorizationContext,
+    scope: PerceptionCursorScope,
+    request: {
+      readonly actorIds: readonly string[];
+      readonly touched: readonly { readonly actorId: string; readonly relationshipId: string }[];
+      readonly from: number;
+    },
+  ): Promise<
+    readonly { readonly timelineId: string; readonly payload: RelationshipRevisedPayload }[]
+  > {
+    if (request.actorIds.length === 0 && request.touched.length === 0) return [];
+    return withClientTransaction(this.client, { authorization }, async () =>
+      asWorldOwner(this.client, authorization, async () => {
+        const result = await this.client.query(
+          `WITH edge AS (
+             SELECT held.actor_id, held.relationship_id
+               FROM unnest($4::text[]) AS actor (actor_id)
+               CROSS JOIN LATERAL (
+                 SELECT current.actor_id, current.relationship_id
+                   FROM clockgrove.actor_relationships AS current
+                  WHERE current.tenant_id = $1 AND current.timeline_id = $3
+                    AND current.actor_id = actor.actor_id
+                  ORDER BY current.relationship_id
+                  LIMIT $8
+               ) AS held
+             UNION
+             SELECT touched.actor_id, touched.relationship_id
+               FROM unnest($5::text[], $6::text[]) AS touched (actor_id, relationship_id)
+           )
+           SELECT revision.timeline_id, revision.payload
+             FROM edge
+             CROSS JOIN LATERAL (
+               SELECT event.timeline_id, event.payload, (event.payload->>'revision')::integer AS number
+                 FROM clockgrove.cognitive_events AS event
+                WHERE event.tenant_id = $1 AND event.world_id = $2 AND event.timeline_id = $3
+                  AND event.actor_id = edge.actor_id
+                  AND event.payload->>'relationshipId' = edge.relationship_id
+                  AND event.event_type = 'RelationshipRevised' AND event.schema_version = 1
+                  AND (event.payload->>'revision')::integer >= coalesce((
+                    SELECT (before.payload->>'revision')::integer
+                      FROM clockgrove.cognitive_events AS before
+                     WHERE before.tenant_id = $1 AND before.world_id = $2 AND before.timeline_id = $3
+                       AND before.actor_id = edge.actor_id
+                       AND before.payload->>'relationshipId' = edge.relationship_id
+                       AND before.event_type = 'RelationshipRevised' AND before.schema_version = 1
+                       AND before.simulation_time < $7::bigint
+                     ORDER BY (before.payload->>'revision')::integer DESC
+                     LIMIT 1), 1)
+             ) AS revision
+            ORDER BY edge.relationship_id, revision.number`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            [...request.actorIds],
+            request.touched.map((edge) => edge.actorId),
+            request.touched.map((edge) => edge.relationshipId),
+            request.from.toString(),
+            ACTOR_RELATIONSHIP_READ_LIMIT,
+          ],
+        );
+        return (result.rows as { timeline_id: string; payload: RelationshipRevisedPayload }[]).map(
+          (row) => ({ timelineId: row.timeline_id, payload: row.payload }),
+        );
+      }),
+    );
+  }
+
+  /**
+   * An actor's current relationships on the scope's timeline, read from its current-relationship
+   * rows (`clockgrove.actor_relationships`) without folding its cognitive stream: each the latest
+   * revision of one edge, at most `ACTOR_RELATIONSHIP_READ_LIMIT`, by relationship ID. Read under the
+   * caller's own ceiling: a caller without `private_cognition` reads none (row-level security).
+   */
+  async actorRelationships(
+    authorization: RuntimeAuthorizationContext,
+    scope: Omit<PerceptionCursorScope, "partitionId">,
+    actorId: string,
+  ): Promise<readonly RelationshipRevisedPayload[]> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT payload FROM clockgrove.actor_relationships
+          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+          ORDER BY relationship_id
+          LIMIT $5`,
+        [scope.tenantId, scope.worldId, scope.timelineId, actorId, ACTOR_RELATIONSHIP_READ_LIMIT],
+      );
+      return (result.rows as { payload: RelationshipRevisedPayload }[]).map((row) => row.payload);
+    });
+  }
+
+  /**
    * In one transaction under the world owner's raised ceiling: locks the cursor row (inserting it at 0
    * when absent). When its `covered_sequence` is not `from`, writes nothing and answers "moved".
    * Otherwise records each perception once, at its actor's next sequence, and each episode a
@@ -116,9 +220,8 @@ export class PostgreSqlPerceptionStore {
    * with nothing committed), and each belief revision once with its belief's current-belief row
    * (`clockgrove.actor_beliefs`, migration 0095); each inserted belief revision and episode gets its
    * search row (`clockgrove.cognitive_search`, migration 0098); moves the cursor to `to` and answers
-   * "recorded".
-   * A `RelationshipRevised` is refused before any transaction (`RelationshipRouteError`): relationships
-   * have no writer yet.
+   * "recorded". Each relationship revision is recorded once with its edge's current-relationship row
+   * (`clockgrove.actor_relationships`, issue 542).
    */
   async record(
     authorization: RuntimeAuthorizationContext,
@@ -128,8 +231,6 @@ export class PostgreSqlPerceptionStore {
     perceptions: readonly RecordedPerceptionRow[],
   ): Promise<"recorded" | "moved"> {
     if (to < from) throw new RangeError("the perception cursor does not move backward");
-    if (perceptions.some((row) => row.draft.type === "RelationshipRevised"))
-      throw new RelationshipRouteError();
     verifyCognitiveEvents(
       perceptions.map((row) => row.draft),
       JOURNAL_EVENT_REGISTRY,
@@ -159,6 +260,8 @@ export class PostgreSqlPerceptionStore {
           const inserted = await this.insert(authorization, scope, row);
           if (inserted !== undefined && row.draft.type === "BeliefRevised")
             await this.projectBelief(authorization, scope, row.draft);
+          if (inserted !== undefined && row.draft.type === "RelationshipRevised")
+            await this.projectRelationship(authorization, scope, row.draft);
         }
         await this.client.query(
           `UPDATE clockgrove.perception_cursors
@@ -223,6 +326,43 @@ export class PostgreSqlPerceptionStore {
         draft.eventId,
         payload.confidence,
         payload.status,
+        JSON.stringify(draft.payload),
+        authorization.principalId,
+      ],
+    );
+  }
+
+  /**
+   * Moves the edge's current-relationship row to this revision, in the transaction that inserted the
+   * revision (the row policy admits no other); an older revision never moves it back.
+   */
+  private async projectRelationship(
+    authorization: RuntimeAuthorizationContext,
+    scope: PerceptionCursorScope,
+    draft: CognitiveEventDraft,
+  ): Promise<void> {
+    const payload = draft.payload as unknown as RelationshipRevisedPayload;
+    await this.client.query(
+      `INSERT INTO clockgrove.actor_relationships (
+         tenant_id, world_id, timeline_id, actor_id, relationship_id, to_actor_id, relationship_type,
+         revision, revision_event_id, magnitude, payload, principal_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)
+       ON CONFLICT (tenant_id, timeline_id, actor_id, relationship_id) DO UPDATE
+         SET revision = EXCLUDED.revision, revision_event_id = EXCLUDED.revision_event_id,
+             magnitude = EXCLUDED.magnitude, payload = EXCLUDED.payload,
+             principal_id = EXCLUDED.principal_id, updated_at = DEFAULT
+       WHERE actor_relationships.revision < EXCLUDED.revision`,
+      [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        draft.actorId,
+        payload.relationshipId,
+        payload.toActorId,
+        payload.type,
+        payload.revision,
+        draft.eventId,
+        payload.magnitude,
         JSON.stringify(draft.payload),
         authorization.principalId,
       ],

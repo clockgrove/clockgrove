@@ -6,6 +6,7 @@ import {
   decodeOpaqueId,
   decodePrivacyCategory,
   type IngestionAuthorityMode,
+  type IngestionFailureReason,
   type IngestionMediaType,
   type IngestionRefreshPolicy,
   type IngestionRejectionReason,
@@ -26,6 +27,13 @@ import {
   ArtifactNotFoundError,
   type ArtifactStore,
 } from "./artifacts.js";
+import {
+  chunkIngestionExtraction,
+  extractIngestionSource,
+  type IngestionChunkSpan,
+  type IngestionPdfExtractor,
+  ingestionExtractableCharacters,
+} from "./ingestion-extraction.js";
 import { lifecycleRecord } from "./lifecycle-workflows.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 
@@ -186,7 +194,35 @@ export interface IngestionRequestRecord {
   readonly state: IngestionState;
   readonly failedStep?: IngestionStep;
   readonly rejectionReason?: IngestionRejectionReason;
+  readonly failureReason?: IngestionFailureReason;
   readonly artifactId?: ArtifactId;
+  /** Recorded by the extract step. */
+  readonly extraction?: IngestionExtractionRecord;
+}
+
+/** What the extract step recorded: the extractor that the chunks must come from, and the text's size. */
+export interface IngestionExtractionRecord {
+  readonly extractor: string;
+  readonly extractorVersion: string;
+  /** Non-whitespace code points of the extracted text: the coverage denominator. */
+  readonly extractableCharacters: number;
+}
+
+/** A chunk to write: its span; its hash is the store's, its provenance the request row's. */
+export interface IngestionChunkWrite extends IngestionChunkSpan {
+  readonly ordinal: number;
+}
+
+/** A stored chunk with its provenance (`clockgrove.ingestion_chunks`). */
+export interface IngestionChunkRecord extends IngestionChunkWrite {
+  /** Lowercase SHA-256 hex of the content's UTF-8 bytes. */
+  readonly contentSha256: string;
+  readonly requestId: string;
+  readonly artifactId: ArtifactId;
+  /** The source artifact's SHA-256 hex. */
+  readonly sourceSha256: string;
+  readonly extractor: string;
+  readonly extractorVersion: string;
 }
 
 export interface IngestionEventRecord {
@@ -198,7 +234,7 @@ export interface IngestionEventRecord {
   readonly commandId: CommandId;
   readonly authorityDecisionId: AuthorityDecisionId;
   readonly step?: IngestionStep;
-  readonly reason?: IngestionRejectionReason;
+  readonly reason?: IngestionRejectionReason | IngestionFailureReason;
 }
 
 export type IngestionTransition =
@@ -213,11 +249,36 @@ export type IngestionTransition =
       readonly to: "artifact_stored";
       readonly artifactId: ArtifactId;
     }
-  | { readonly from: "artifact_stored"; readonly to: "available" }
   | {
-      readonly from: "requested" | "policy_validated" | "artifact_stored";
+      readonly from: "artifact_stored";
+      readonly to: "extracted";
+      readonly extraction: IngestionExtractionRecord;
+    }
+  | {
+      readonly from: "extracted";
+      readonly to: "chunked";
+      readonly chunks: readonly IngestionChunkWrite[];
+    }
+  | { readonly from: "chunked"; readonly to: "coverage_verified" }
+  | { readonly from: "coverage_verified"; readonly to: "available" }
+  | {
+      readonly from: "chunked";
+      readonly to: "failed";
+      readonly step: "coverage";
+      readonly reason: IngestionFailureReason;
+      readonly artifactId?: undefined;
+    }
+  | {
+      readonly from:
+        | "requested"
+        | "policy_validated"
+        | "artifact_stored"
+        | "extracted"
+        | "chunked"
+        | "coverage_verified";
       readonly to: "failed";
       readonly step: IngestionStep;
+      readonly reason?: undefined;
       /**
        * A failed store step's derived artifact ID: recorded when an artifact row holds it (its put
        * committed but the `artifact_stored` transition never did), so the request cites the stored
@@ -352,6 +413,16 @@ export interface IngestionStore {
     authorization: RuntimeAuthorizationContext,
     envelope: IngestionWorkflowEnvelope,
   ): Promise<IngestionSettlement>;
+  /** `clockgrove.ingestion_coverage_met`: whether the chunks cover the policy's floor. */
+  coverageMet(
+    authorization: RuntimeAuthorizationContext,
+    envelope: IngestionWorkflowEnvelope,
+  ): Promise<boolean>;
+  /** The request's chunks in ordinal order. */
+  chunks(
+    authorization: RuntimeAuthorizationContext,
+    envelope: IngestionWorkflowEnvelope,
+  ): Promise<readonly IngestionChunkRecord[]>;
   /** `base` while it is not tombstoned, else `base:<n + 1>` after `n` tombstoned generations. */
   currentArtifactId(
     authorization: RuntimeAuthorizationContext,
@@ -363,6 +434,7 @@ export interface IngestionStore {
 export interface IngestionPorts {
   readonly store: IngestionStore;
   readonly artifacts: ArtifactStore & ArtifactEraser;
+  readonly pdf: IngestionPdfExtractor;
 }
 
 export type IngestionStepOutcome =
@@ -372,14 +444,20 @@ export type IngestionStepOutcome =
 const STEP_STATE = {
   policy: "requested",
   store: "policy_validated",
-  publish: "artifact_stored",
+  extract: "artifact_stored",
+  chunk: "extracted",
+  coverage: "chunked",
+  publish: "coverage_verified",
 } as const satisfies Record<IngestionStep, IngestionState>;
 
 /** The step the current state needs, or undefined when the workflow has nothing left to do. */
 export function ingestionStepFor(state: IngestionState): IngestionStep | undefined {
   if (state === "requested") return "policy";
   if (state === "policy_validated") return "store";
-  if (state === "artifact_stored") return "publish";
+  if (state === "artifact_stored") return "extract";
+  if (state === "extracted") return "chunk";
+  if (state === "chunked") return "coverage";
+  if (state === "coverage_verified") return "publish";
   return undefined;
 }
 
@@ -427,9 +505,58 @@ async function stepFrom(
       });
       return { disposition: "continue" };
     }
-    case "artifact_stored":
+    case "artifact_stored": {
+      const extraction = await extractIngestionSource(
+        record.mediaType,
+        await storedSource(ports, authorization, record),
+        ports.pdf,
+      );
       await ports.store.transition(authorization, envelope, {
         from: "artifact_stored",
+        to: "extracted",
+        extraction: {
+          extractor: extraction.extractor,
+          extractorVersion: extraction.extractorVersion,
+          extractableCharacters: ingestionExtractableCharacters(extraction),
+        },
+      });
+      return { disposition: "continue" };
+    }
+    case "extracted": {
+      // Chunks are a projection of the source and the extractor version recorded at extraction.
+      const extraction = await extractIngestionSource(
+        record.mediaType,
+        await storedSource(ports, authorization, record),
+        ports.pdf,
+      );
+      if (
+        extraction.extractor !== record.extraction?.extractor ||
+        extraction.extractorVersion !== record.extraction.extractorVersion
+      )
+        throw new Error(`ingestion request ${record.requestId} was extracted by another version`);
+      const chunks = chunkIngestionExtraction(extraction).chunks.map((chunk, ordinal) => ({
+        ...chunk,
+        ordinal,
+      }));
+      await ports.store.transition(authorization, envelope, {
+        from: "extracted",
+        to: "chunked",
+        chunks,
+      });
+      return { disposition: "continue" };
+    }
+    case "chunked":
+      await ports.store.transition(
+        authorization,
+        envelope,
+        (await ports.store.coverageMet(authorization, envelope))
+          ? { from: "chunked", to: "coverage_verified" }
+          : { from: "chunked", to: "failed", step: "coverage", reason: "coverage" },
+      );
+      return { disposition: "continue" };
+    case "coverage_verified":
+      await ports.store.transition(authorization, envelope, {
+        from: "coverage_verified",
         to: "available",
       });
       return { disposition: "continue" };
@@ -478,6 +605,25 @@ async function storeSource(
     retentionClass: "durable",
   });
   return ref.artifactId;
+}
+
+/** The stored source bytes the request cites. */
+async function storedSource(
+  ports: IngestionPorts,
+  authorization: RuntimeAuthorizationContext,
+  record: IngestionRequestRecord,
+): Promise<Uint8Array> {
+  if (record.artifactId === undefined)
+    throw new Error(`ingestion request ${record.requestId} cites no artifact`);
+  const stored = await ports.artifacts.get(authorization, {
+    tenantId: record.tenantId,
+    worldId: record.worldId,
+    timelineId: record.timelineId,
+    partitionId: record.partitionId,
+    spaceId: record.spaceId,
+    artifactId: record.artifactId,
+  });
+  return stored.bytes;
 }
 
 function requestArtifactId(record: IngestionRequestRecord): Promise<ArtifactId> {

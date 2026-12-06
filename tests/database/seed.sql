@@ -150,6 +150,22 @@ BEGIN
 END;
 $$;
 
+-- One requested consolidation job per tenant, opened by its world's system principal (issue 551).
+DO $$
+BEGIN
+  IF to_regclass('clockgrove.consolidation_jobs') IS NOT NULL THEN
+    INSERT INTO clockgrove.consolidation_jobs (
+      tenant_id, world_id, timeline_id, space_id, actor_id, consolidation_id, slot, simulation_time,
+      policy_version, state, reserved_microusd, principal_id
+    ) VALUES
+      ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'actor-a', 'consolidation:' || repeat('a', 64), 0, 3,
+       'consolidation@1', 'requested', 1000, 'system:world:world-a'),
+      ('tenant-b', 'world-b', 'timeline-b', 'space-b', 'actor-b', 'consolidation:' || repeat('b', 64), 0, 2,
+       'consolidation@1', 'requested', 1000, 'system:world:world-b');
+  END IF;
+END;
+$$;
+
 -- One suppressed rule firing per seeded tenant (issue 526), recorded by its world's system principal
 -- after the tenant's seeded command committed.
 DO $$
@@ -165,6 +181,52 @@ BEGIN
            '{"eventType":"PublicFixture"}', jsonb_build_object('eventIds', jsonb_build_array('event-' || suffix || '-public')),
            'suppressed', 'depth-limit', 'system:world:world-' || suffix, statement_timestamp()
       FROM (VALUES ('tenant-a', 'a'), ('tenant-b', 'b')) AS seeded (tenant, suffix);
+  END IF;
+END;
+$$;
+
+-- One contract-valid relationship revision per tenant, by its world's system principal, and the
+-- actor's current relationship it leaves (issue 542), after the tenant's belief revision.
+DO $$
+BEGIN
+  IF to_regclass('clockgrove.actor_relationships') IS NOT NULL THEN
+    WITH fixture AS (
+      SELECT tenant, world, timeline, suffix, sequence,
+             jsonb_build_object('relationshipId', 'relationship:' || repeat(suffix, 64),
+               'fromActorId', 'actor-' || suffix, 'toActorId', 'actor-' || suffix || '-friend',
+               'type', 'trust', 'magnitude', 2500, 'revision', 1, 'previousRevisionId', null,
+               'cause', 'evidence',
+               'evidence', jsonb_build_object('kind', 'presence', 'perceptionId', 'perception-' || suffix || '-1',
+                 'sourceEventId', 'event-' || suffix || '-public'),
+               'reinforcedAt', 4, 'simulationTime', 4,
+               'provenance', jsonb_build_object(
+                 'ownerActorId', 'actor-' || suffix,
+                 'sources', jsonb_build_array(
+                   jsonb_build_object('kind', 'perception', 'id', 'perception-' || suffix || '-1', 'revision', 1),
+                   jsonb_build_object('kind', 'event', 'id', 'event-' || suffix || '-public', 'revision', 1)),
+                 'acquisition', 'direct-perception', 'epistemic', 'direct', 'policyVersion', 'p1',
+                 'modelVersion', 'none')) AS payload
+        FROM (VALUES ('tenant-a', 'world-a', 'timeline-a', 'a', 4), ('tenant-b', 'world-b', 'timeline-b', 'b', 3))
+          AS seeded (tenant, world, timeline, suffix, sequence)
+    ), revisions AS (
+      INSERT INTO clockgrove.cognitive_events (
+        tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type,
+        schema_version, simulation_time, privacy_class, payload, payload_hash, principal_id, command_id,
+        authority_decision_id
+      )
+      SELECT tenant, world, timeline, 'actor-' || suffix, sequence, 'relationship-revision:' || repeat(suffix, 64),
+             'RelationshipRevised', 1, 4, 'private_cognition', payload, 'hash-relationship-revision-' || suffix,
+             'system:world:' || world, 'command-' || suffix, 'authority:command-' || suffix
+        FROM fixture
+      RETURNING tenant_id, world_id, timeline_id, actor_id, event_id, payload, principal_id
+    )
+    INSERT INTO clockgrove.actor_relationships (
+      tenant_id, world_id, timeline_id, actor_id, relationship_id, to_actor_id, relationship_type, revision,
+      revision_event_id, magnitude, payload, principal_id
+    )
+    SELECT tenant_id, world_id, timeline_id, actor_id, payload ->> 'relationshipId', payload ->> 'toActorId',
+           payload ->> 'type', 1, event_id, 2500, payload, principal_id
+      FROM revisions;
   END IF;
 END;
 $$;

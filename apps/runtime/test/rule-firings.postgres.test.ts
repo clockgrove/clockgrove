@@ -66,9 +66,74 @@ const CHAIN =
 
 it.skipIf(!parent)(
   "runs the fixture pack's rules on the native owner",
-  () => runNativeWorldOwnerProcess(FILE, "fixture", { timeoutMs: 150_000 }),
+  () =>
+    runNativeWorldOwnerProcess(FILE, "fixture", {
+      timeoutMs: 150_000,
+      testNamePattern: "stops the mutually triggering|settles a firing whose command",
+    }),
   180_000,
 );
+
+it.skipIf(!parent)("checks a continuation group on the native owner", () =>
+  runNativeWorldOwnerProcess(FILE, "fixture/reference+rule-fanout", {
+    testNamePattern: "holds a same-time group",
+  }),
+);
+
+it.skipIf(parent)("holds a same-time group across chunks and an owner restart", async () => {
+  await withNativeWorldOwner(async (owner) => {
+    const at = BigInt(
+      await owner.sql(
+        "SELECT min(due_at) FROM clockgrove.partition_schedules WHERE kind = 'world.decision'",
+      ),
+    );
+    const pendingChunk = () =>
+      owner.sql("SELECT coalesce(continuation_command_id, '') FROM clockgrove.partition_states");
+    const command = advanceCommand(owner.world, "group-advance", at, null, {
+      maxInputs: 1,
+      maxEvents: 256,
+    });
+    expect((await owner.submit(command)).status).toBe(200);
+    await settle(owner);
+    expect(await pendingChunk()).not.toBe("");
+    expect(await owner.sql("SELECT carry ? 'held' FROM clockgrove.rule_pass_cursors")).toBe("t");
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.rule_firings WHERE rule_id = 'fixture.on-choice'",
+      ),
+    ).toBe("0");
+    await owner.replace(true);
+    for (let chunk = 0; chunk < 8 && (await pendingChunk()) !== ""; chunk += 1) {
+      expect((await owner.request("/resume", owner.scope)).status).toBe(200);
+      await settle(owner);
+    }
+    expect(await pendingChunk()).toBe("");
+    expect(await owner.sql("SELECT carry ? 'held' FROM clockgrove.rule_pass_cursors")).toBe("f");
+    expect(
+      await owner.sql(
+        `SELECT count(*) || '/' || count(DISTINCT command_id) FROM clockgrove.events
+         WHERE event_type = 'routine.selected' AND simulation_time = ${at}`,
+      ),
+    ).toBe("3/3");
+    const effects = () =>
+      owner.sql(
+        `SELECT count(*) || '/' || count(*) FILTER (WHERE disposition = 'suppressed' AND reason = 'fanout')
+         || '/' || count(*) FILTER (WHERE event.command_id = firing.trigger_command_id)
+         FROM clockgrove.rule_firings firing
+         JOIN clockgrove.events event ON event.event_id = firing.evidence->'eventIds'->>0
+         WHERE firing.rule_id = 'fixture.on-choice' AND firing.simulation_time = ${at}`,
+      );
+    expect(await effects()).toBe("3/3/3");
+    await settle(
+      owner,
+      await owner.sql(
+        `SELECT command_id FROM clockgrove.events WHERE event_type = 'routine.selected'
+         AND simulation_time = ${at} ORDER BY partition_sequence DESC LIMIT 1`,
+      ),
+    );
+    expect(await effects()).toBe("3/3/3");
+  });
+});
 
 it.skipIf(parent)(
   "stops the mutually triggering rules at their depth bound and stores a redelivered firing once",
@@ -78,6 +143,30 @@ it.skipIf(parent)(
       await settle(owner);
       expect(await chain(owner)).toBe(CHAIN);
       expect(await once(owner)).toBe("0/4/4/0/true");
+
+      // The cursor already covers rise. A terminal receipt lets all seeded firings settle without
+      // submitting commands or creating a later rule pass from new events.
+      await owner.sql(
+        `INSERT INTO clockgrove.rule_firings (
+           tenant_id, world_id, timeline_id, partition_id, firing_id, rule_id, rule_version,
+           trigger_command_id, simulation_time, depth, trigger, evidence, intent, command_id,
+           disposition, principal_id
+         )
+         SELECT tenant_id, world_id, timeline_id, partition_id, 'rule-firing:recovery-' || n,
+                'fixture.pending-recovery', rule_version, trigger_command_id, simulation_time,
+                depth, trigger, evidence, intent, command_id, 'pending', principal_id
+           FROM (SELECT * FROM clockgrove.rule_firings WHERE disposition = 'committed' LIMIT 1) AS firing
+           CROSS JOIN generate_series(1, 65) AS n`,
+      );
+      const eventCount = await owner.sql("SELECT count(*) FROM clockgrove.events");
+      await settle(owner, "rise");
+      expect(
+        await owner.sql(
+          `SELECT count(*) || '/' || count(*) FILTER (WHERE disposition = 'committed')
+             FROM clockgrove.rule_firings WHERE rule_id = 'fixture.pending-recovery'`,
+        ),
+      ).toBe("65/65");
+      expect(await owner.sql("SELECT count(*) FROM clockgrove.events")).toBe(eventCount);
       // The same committed transition delivered again records and submits nothing more.
       await settle(owner, "rise");
       expect(await chain(owner)).toBe(CHAIN);

@@ -78,20 +78,21 @@ export class PostgreSqlRuleFiringStore {
   }
 
   /**
-   * In one transaction: locks the cursor row (inserting it at 0 when absent). When its covered
-   * sequence is not `from`, writes nothing and answers "moved". Otherwise records each firing once
+   * In one transaction: locks the cursor row (inserting it at 0 when absent). When its sequence
+   * or carry differs from `from`, writes nothing and answers "moved". Otherwise records each firing once
    * (a firing ID already stored is left as it is), moves the cursor to `to` with `carry` and answers
    * "recorded". The firings keep their order (`ordinal` in their evidence) for `pending`.
    */
   async record(
     authorization: RuntimeAuthorizationContext,
     scope: RulePassScope,
-    from: bigint,
+    from: RulePassCursor,
     to: bigint,
     carry: Readonly<Record<string, unknown>>,
     firings: readonly RuleFiringDraft[],
   ): Promise<"recorded" | "moved"> {
-    if (to < from) throw new RangeError("the rule pass cursor does not move backward");
+    if (to < from.coveredSequence)
+      throw new RangeError("the rule pass cursor does not move backward");
     return withClientTransaction(this.client, { authorization }, async () => {
       await this.client.query(
         `INSERT INTO clockgrove.rule_pass_cursors (tenant_id, world_id, timeline_id, partition_id)
@@ -100,12 +101,18 @@ export class PostgreSqlRuleFiringStore {
         [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
       );
       const locked = await this.client.query(
-        `SELECT covered_sequence::text AS covered_sequence FROM clockgrove.rule_pass_cursors
-          WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3 FOR UPDATE`,
-        [scope.tenantId, scope.timelineId, scope.partitionId],
+        `SELECT 1 FROM clockgrove.rule_pass_cursors
+          WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
+            AND covered_sequence = $4::bigint AND carry = $5::jsonb FOR UPDATE`,
+        [
+          scope.tenantId,
+          scope.timelineId,
+          scope.partitionId,
+          from.coveredSequence.toString(),
+          JSON.stringify(from.carry),
+        ],
       );
-      const row = locked.rows[0] as Record<string, unknown> | undefined;
-      if (row === undefined || BigInt(text(row, "covered_sequence")) !== from) return "moved";
+      if (locked.rows.length === 0) return "moved";
       if (firings.length > 0)
         await this.client.query(
           `INSERT INTO clockgrove.rule_firings (
@@ -204,7 +211,7 @@ export class PostgreSqlRuleFiringStore {
   }
 
   /**
-   * A rule command's terminal receipt, found by its request ID: its status and stored result, or
+   * A command's terminal receipt, found by its request ID: its status and result value, or
    * undefined while it is undecided or was never submitted.
    */
   async receipt(
@@ -214,7 +221,7 @@ export class PostgreSqlRuleFiringStore {
   ): Promise<{ readonly status: "committed" | "rejected"; readonly result: unknown } | undefined> {
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
-        `SELECT status, result FROM clockgrove.command_receipts
+        `SELECT status, result->'value' AS result FROM clockgrove.command_receipts
           WHERE tenant_id = $1 AND command_id = $2 AND status IN ('committed', 'rejected')`,
         [tenantId, commandId],
       );

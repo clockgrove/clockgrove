@@ -24,6 +24,7 @@ import {
   decodeCatchUpWorkflowEnvelope,
   decodeIngestionWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
+  type EventlessContinuationCommit,
   INGESTION_STEP_RETRIES,
   type IngestionPorts,
   type IngestionWorkflowEnvelope,
@@ -1079,13 +1080,13 @@ export class SpaceDO extends OwnerAdapter {
   }
   /** Each hint only schedules its work; one failing never skips the other. */
   private readonly committed: JournalPostCommitNotifier = {
-    notify: async (result) => {
+    notify: async (result, eventlessContinuation) => {
       const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
       await Promise.allSettled([
         worldReactionNotifier(this.environment, waitUntil).notify(result),
         activationHintNotifier(this.environment, waitUntil).notify(result),
         this.schedulePerceptionPass(result),
-        this.scheduleRulePass(result),
+        this.scheduleRulePass(result, eventlessContinuation),
       ]);
     },
   };
@@ -1145,9 +1146,12 @@ export class SpaceDO extends OwnerAdapter {
    * timed-out pass is logged by class; its gap and pending firings are left for the next pass. Each
    * rule command is an owner entry of its own, so its commit schedules the pass its events need.
    */
-  protected async scheduleRulePass(result: JournalExecuteResult): Promise<void> {
+  protected async scheduleRulePass(
+    result: JournalExecuteResult,
+    eventlessContinuation?: EventlessContinuationCommit,
+  ): Promise<void> {
     if (result.outcome === "rejected" || !ruleExecutionEnabled(this.environment)) return;
-    const first = result.events[0];
+    const first = result.events[0] ?? eventlessContinuation?.scope;
     if (first === undefined) return;
     const owner = {
       submit: (scope: RuntimeScope, firing: RuleFiringCommand) =>
@@ -1158,7 +1162,10 @@ export class SpaceDO extends OwnerAdapter {
       try {
         for (;;) {
           await this.rulePass();
-          if (!(await recordRulePass(this.environment, result, owner)).continue) break;
+          if (
+            !(await recordRulePass(this.environment, result, owner, eventlessContinuation)).continue
+          )
+            break;
         }
       } catch (error) {
         this.logger.log(

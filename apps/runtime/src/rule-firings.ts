@@ -1,10 +1,12 @@
 import {
   decodeCanonicalNode,
+  type EventlessContinuationCommit,
   encodeCanonicalNode,
   JOURNAL_EVENT_REGISTRY,
   type JournalExecuteResult,
   JournalRangeReader,
   JournalRouteNotFoundError,
+  nextContinuationCommandId,
   plainValue,
   type RuleFiringCommand,
   replayToSequence,
@@ -16,6 +18,8 @@ import { type CommandId, decodeOpaqueId, decodeRuleFiringId } from "@clockgrove/
 import { replayWorldEvents, type WorldEvent, type WorldState } from "@clockgrove/domain";
 import {
   evaluateRules,
+  type RuleHeldGroup,
+  type RuleTransitionEvent,
   ruleCommandPayload,
   ruleFiringId,
   worldRegistryIdentity,
@@ -63,6 +67,18 @@ interface DeclaredRule {
   readonly intents: readonly { readonly commandType: string; readonly commandVersion: number }[];
 }
 
+interface HeldTransition {
+  readonly group: RuleHeldGroup;
+  readonly nextCommandId: CommandId;
+  readonly depth: number;
+}
+
+type SourcedRuleEvent = RuleTransitionEvent & {
+  readonly eventId: string;
+  readonly triggerCommandId: CommandId;
+  readonly journalEventId: string;
+};
+
 /**
  * The post-commit rule pass (issue 526), run as the world's system principal outside the command's
  * transaction, after `recordCommittedPerceptions`'s pattern. It first resumes the partition's pending
@@ -71,20 +87,21 @@ interface DeclaredRule {
  * committed command after its cursor, one command per pass: it records every firing (emitting, or
  * suppressed by depth, fanout or cooldown) and moves the cursor in one transaction, then submits each
  * emitting firing's command in order and settles the firing. A pass that fails leaves the cursor or the
- * pending firings for the next pass. It resolves `continue: true` while the cursor trails the
- * delivered command's events after a pass that moved it.
+ * pending firings for the next pass. It resolves `continue: true` after a full pending page or while
+ * the cursor trails the delivered command's events after a pass that moved it.
  */
 export async function recordCommittedRuleFirings(
   client: PostgreSqlClient,
   artifacts: PostgreSqlArtifactStore,
   result: JournalExecuteResult,
   owner: RulePassOwner,
+  eventlessContinuation?: EventlessContinuationCommit,
 ): Promise<{ readonly continue: boolean }> {
   const first = result.events[0];
   const last = result.events.at(-1);
-  if (result.outcome === "rejected" || first === undefined || last === undefined)
-    return { continue: false };
-  const { tenantId, worldId, timelineId, partitionId } = first;
+  const route = first ?? eventlessContinuation?.scope;
+  if (result.outcome === "rejected" || route === undefined) return { continue: false };
+  const { tenantId, worldId, timelineId, partitionId } = route;
   const scope = { tenantId, worldId, timelineId, partitionId };
   const authorization = {
     tenantId,
@@ -120,7 +137,8 @@ export async function recordCommittedRuleFirings(
   };
   // A pending firing's command may have been decided before its pass stopped: its receipt, found by
   // the request ID the firing ID derives, settles it without a second submission.
-  for (const pending of await store.pending(authorization, scope, RULE_PASS_PENDING)) {
+  const pendingPage = await store.pending(authorization, scope, RULE_PASS_PENDING);
+  for (const pending of pendingPage) {
     const receipt = await store.receipt(authorization, tenantId, pending.commandId);
     if (receipt !== undefined) {
       await settle(pending.firingId, receipt.status === "rejected", receipt.result);
@@ -134,11 +152,27 @@ export async function recordCommittedRuleFirings(
       payload: plainValue(decodeCanonicalNode(intent.command as never)) as Record<string, unknown>,
     });
   }
+  if (pendingPage.length === RULE_PASS_PENDING) return { continue: true };
 
-  const cursor = await store.cursor(authorization, scope);
-  const covered = cursor?.coveredSequence ?? 0n;
-  const to = last.partitionSequence;
-  if (covered >= to) return { continue: false };
+  const cursor = (await store.cursor(authorization, scope)) ?? { coveredSequence: 0n, carry: {} };
+  const { carry, coveredSequence: covered } = cursor;
+  const to = last?.partitionSequence ?? eventlessContinuation!.partitionSequence;
+  const held =
+    carry.held === undefined
+      ? undefined
+      : (plainValue(decodeCanonicalNode(carry.held as never)) as HeldTransition);
+  const nextReceipt =
+    held === undefined
+      ? undefined
+      : await store.receipt(authorization, tenantId, held.nextCommandId);
+  const nextValue =
+    nextReceipt?.status === "committed"
+      ? (nextReceipt.result as { readonly complete?: boolean; readonly eventCount?: number })
+      : undefined;
+  // Empty chunks are represented only by their receipts. Read them in order before advancing
+  // past the held group, even when a later command has already delivered its events.
+  const emptyChunk = nextValue?.eventCount === 0 ? held : undefined;
+  if (covered >= to && emptyChunk === undefined) return { continue: false };
 
   // The next command's events: the run of events after the cursor that share its command ID.
   const events = new JournalRangeReader(
@@ -147,7 +181,7 @@ export async function recordCommittedRuleFirings(
   );
   const partition = { tenantId, timelineId, partitionId };
   const command: Awaited<ReturnType<JournalRangeReader["readPartition"]>> = [];
-  for (let from = covered + 1n; from <= to; from += RULE_PASS_PAGE) {
+  for (let from = covered + 1n; emptyChunk === undefined && from <= to; from += RULE_PASS_PAGE) {
     const end = from + RULE_PASS_PAGE - 1n < to ? from + RULE_PASS_PAGE - 1n : to;
     const page = await events.readPartition(partition, { from, to: end });
     const commandId = command[0]?.commandId ?? page[0]?.commandId;
@@ -156,9 +190,11 @@ export async function recordCommittedRuleFirings(
     if (run !== -1 || page.length === 0) break;
   }
   const head = command[0];
-  const through = command.at(-1)?.partitionSequence;
-  if (head === undefined || through === undefined) return { continue: false };
-  const carry = cursor?.carry ?? {};
+  const commandId = emptyChunk?.nextCommandId ?? head?.commandId;
+  if (commandId === undefined) return { continue: false };
+  if (held !== undefined && commandId !== held.nextCommandId)
+    throw new Error("a held rule group must be resumed by its continuation");
+  const through = command.at(-1)?.partitionSequence ?? covered;
 
   // The installed pack's rules (its content hash is the replay's); a pack without rules has no rows.
   const installed = await new PostgreSqlWorldOwnerReader(client)
@@ -172,14 +208,18 @@ export async function recordCommittedRuleFirings(
   ) as DeclaredRule[];
   const kernelEvents = command
     .filter((event) => KERNEL_EVENT_TYPES.has(event.type))
-    .map(
-      (event) =>
-        plainValue(
-          decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),
-        ) as WorldEvent,
-    );
-  if (installed === undefined || rules.length === 0 || kernelEvents.length === 0) {
-    const moved = await store.record(authorization, scope, covered, through, carry, []);
+    .map((source) => ({
+      source,
+      event: plainValue(
+        decodeCanonicalNode((source.payload as { kernelEvent: never }).kernelEvent),
+      ) as WorldEvent & { readonly eventId: string },
+    }));
+  if (
+    installed === undefined ||
+    rules.length === 0 ||
+    (kernelEvents.length === 0 && held === undefined)
+  ) {
+    const moved = await store.record(authorization, scope, cursor, through, carry, []);
     return { continue: moved === "recorded" && through < to };
   }
 
@@ -190,16 +230,40 @@ export async function recordCommittedRuleFirings(
     birth: new PostgreSqlWorldProvisioningStore(client),
     decodeResource,
   });
-  const after: WorldState = replayWorldEvents(before.state, kernelEvents as never);
+  const after: WorldState = replayWorldEvents(
+    before.state,
+    kernelEvents.map(({ event }) => event) as never,
+  );
+  const ruleEvents: readonly SourcedRuleEvent[] = kernelEvents.map(({ source, event }) => ({
+    ...event,
+    payload: { ...event.payload },
+    triggerCommandId: source.commandId,
+    journalEventId: source.eventId,
+  }));
   // A rule command's transition runs at its firing's depth; any other command's at 0.
-  const cause = head.ruleFiringId;
+  const cause = head?.ruleFiringId;
   const level =
-    cause === undefined ? 0 : ((await store.depth(authorization, tenantId, cause)) ?? 0);
+    held?.depth ??
+    (cause === undefined ? 0 : ((await store.depth(authorization, tenantId, cause)) ?? 0));
+  const receiptValue =
+    held === undefined
+      ? ((await store.receipt(authorization, tenantId, commandId))?.result as
+          | { readonly complete?: boolean }
+          | undefined)
+      : nextValue;
+  const holdEnd = receiptValue?.complete === false;
+  const byKernelId = new Map(
+    [...((held?.group.events ?? []) as readonly SourcedRuleEvent[]), ...ruleEvents].map((event) => [
+      event.eventId,
+      event,
+    ]),
+  );
   const catalog = worldRegistryIdentity().commands.map(([type, version]) => ({ type, version }));
   const declared = new Map(rules.map((rule) => [`${rule.id}@${rule.version}`, rule]));
   let cooldowns: unknown =
     carry.cooldowns === undefined ? [] : plainValue(decodeCanonicalNode(carry.cooldowns as never));
   let continuation: unknown;
+  let heldGroup: RuleHeldGroup | undefined;
   const firings: RuleFiringDraft[] = [];
   const emitting: RuleFiringCommand[] = [];
   for (let call = 0; ; call += 1) {
@@ -212,10 +276,12 @@ export async function recordCommittedRuleFirings(
         to: after.simulationTime,
         before: before.state,
         after,
-        events: kernelEvents,
+        events: ruleEvents,
       },
       cooldowns: cooldowns as never,
       depth: level,
+      holdEnd,
+      ...(held === undefined ? {} : { heldGroup: held.group }),
       ...(continuation === undefined ? {} : { continuation }),
     });
     // The pack's rules were validated at install; a refusal here is a defect, so the pass fails.
@@ -244,18 +310,21 @@ export async function recordCommittedRuleFirings(
           }),
         );
         const payload = intent === undefined ? undefined : ruleCommandPayload(intent);
+        const triggerEvent =
+          rule.trigger.kind === "event" ? byKernelId.get(entry.triggerKey) : undefined;
+        const triggerCommandId = triggerEvent?.triggerCommandId ?? commandId;
         firings.push({
           firingId,
           ruleId: entry.ruleId,
           ruleVersion: entry.ruleVersion,
-          triggerCommandId: head.commandId,
+          triggerCommandId,
           simulationTime: entry.firedAt,
           depth: level + 1,
           trigger: { kind: rule.trigger.kind, key: entry.triggerKey, firedAt: `${entry.firedAt}` },
           evidence: {
             firingKey: entry.firingKey,
             outcome: entry.outcome,
-            eventIds: rule.trigger.kind === "event" ? [entry.triggerKey] : [],
+            eventIds: triggerEvent === undefined ? [] : [triggerEvent.journalEventId],
           },
           intent: {
             intentKey,
@@ -270,25 +339,39 @@ export async function recordCommittedRuleFirings(
         if (payload !== undefined)
           emitting.push({
             firingId,
-            triggerCommandId: head.commandId as CommandId,
+            triggerCommandId,
             commandType: intentDeclared.commandType,
             payload,
           });
       });
     }
     cooldowns = evaluated.cooldowns;
-    if (evaluated.complete) break;
+    if (evaluated.complete) {
+      heldGroup = evaluated.heldGroup;
+      break;
+    }
     continuation = evaluated.continuation;
   }
   const recorded = await store.record(
     authorization,
     scope,
-    covered,
+    cursor,
     through,
-    { cooldowns: encodeCanonicalNode(cooldowns) },
+    {
+      cooldowns: encodeCanonicalNode(cooldowns),
+      ...(heldGroup === undefined
+        ? {}
+        : {
+            held: encodeCanonicalNode({
+              group: heldGroup,
+              nextCommandId: nextContinuationCommandId(commandId),
+              depth: level,
+            }),
+          }),
+    },
     firings,
   );
   if (recorded === "moved") return { continue: false };
   for (const firing of emitting) await run(firing);
-  return { continue: through < to };
+  return { continue: through < to || heldGroup !== undefined };
 }

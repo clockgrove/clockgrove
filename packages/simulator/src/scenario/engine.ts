@@ -376,7 +376,10 @@ export async function executePlan(
   let episodes: EpisodeRecordedPayload[] = [];
   const beliefHistory: BeliefHistoryRevision[] = [];
   const latestBeliefs = new Map<string, BeliefRevisedPayload>();
-  let learned: LearnedCognition | undefined;
+  let learned =
+    cognitive?.belief.learning === true
+      ? worldLearnedCognition(cognitive.perception.actors, [], [], cognitive.belief)
+      : undefined;
   // Each relationship edge's revisions, trimmed before each call to those the fold can still need:
   // the revisions at or after the state's time, and the one before them (`trimRelationshipHistory`).
   // An edge's evidence and decay revisions are bounded by the perceptions that form it.
@@ -944,7 +947,7 @@ export async function executePlan(
       }),
       schedules,
       ...(continuation === undefined ? {} : { continuation }),
-      ...(reads === undefined || reads.entries.length === 0 ? {} : { learnedCognition: reads }),
+      ...(reads === undefined ? {} : { learnedCognition: reads }),
     } as unknown as WorldKernelInput;
   }
 

@@ -2,6 +2,7 @@ import type {
   ActorReplyShadowRecord,
   ConversationParticipant,
   ConversationResponder,
+  EventlessContinuationCommit,
   JournalExecuteResult,
   ModerationShadowPolicy,
   ShadowDecider,
@@ -832,10 +833,13 @@ export class SpaceDO extends ProductionSpaceDO {
     await this.settledRules();
     return { settled: true };
   }
-  protected override async scheduleRulePass(result: JournalExecuteResult) {
+  protected override async scheduleRulePass(
+    result: JournalExecuteResult,
+    eventlessContinuation?: EventlessContinuationCommit,
+  ) {
     const commandId = result.events[0]?.commandId;
     if (commandId !== undefined) this.ruleResults.set(commandId, result);
-    await super.scheduleRulePass(result);
+    await super.scheduleRulePass(result, eventlessContinuation);
   }
   protected override async ruleSettle() {
     if (this.ruleSettleFault) throw new TypeError("native rule settle fault");

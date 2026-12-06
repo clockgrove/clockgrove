@@ -7,7 +7,9 @@ import {
   type PerceptionRecordedPayload,
 } from "@clockgrove/contracts";
 import {
+  entityIsActive,
   replayWorldEvents,
+  sameCoordinates,
   type WorldEvent,
   type WorldState,
   worldEventRole,
@@ -156,7 +158,8 @@ export function perceiveWorldEvent(
     return id !== null && entities.some((entity) => entity.objectId === id) ? id : null;
   };
   const actorId = role("actor");
-  const targetId = role("target");
+  const targetId =
+    event.type === "movement.completed" ? emptyArrivalOf(state, actorId) : role("target");
   const spaceOf = (id: string | null): string | null => {
     const entity =
       id === null ? undefined : entities.find((candidate) => candidate.objectId === id);
@@ -206,6 +209,28 @@ export function perceiveWorldEvent(
     if (episode !== undefined) formed.push({ commandId: source.commandId, draft: episode });
   }
   return result;
+}
+
+/**
+ * The empty food holder an actor seeking food arrived at, read after its `movement.completed`: the
+ * active holder its `seek-food` names, in its space, frame and coordinates. The arrival's target, so
+ * the actor perceives the failed visit; null when it arrived anywhere else.
+ */
+function emptyArrivalOf(state: WorldState, actorId: string | null): string | null {
+  const actor = state.entities.find((entity) => entity.objectId === actorId);
+  const action = actor?.selectedAction;
+  if (actor === undefined || action?.kind !== "seek-food") return null;
+  const holder = state.entities.find((entity) => entity.objectId === action.targetObjectId);
+  return holder !== undefined &&
+    entityIsActive(holder) &&
+    holder.resource?.kind === "food" &&
+    holder.resource.quantity <= 0 &&
+    holder.spaceId === actor.spaceId &&
+    holder.pose.frameId === actor.pose.frameId &&
+    holder.pose.frameVersion === actor.pose.frameVersion &&
+    sameCoordinates(holder.pose.coordinates, actor.pose.coordinates)
+    ? holder.objectId
+    : null;
 }
 
 function compareText(left: string, right: string): number {
@@ -275,9 +300,23 @@ function perceptionDraft(input: {
   };
 }
 
-/** The hash of an actor's cognitive stream: SHA-256 of the canonical `[eventId, payloadHash]` list. */
+/**
+ * SHA-256 of the canonical `[eventId, payloadHash]` list. Preserve stream order for perceptions,
+ * episodes and beliefs. Place relationship revisions last, ordered by event ID, because their
+ * positions relative to other events depend on whether the fold runs by command or replay page.
+ */
 export function cognitionHash(
-  events: readonly { readonly eventId: string; readonly payloadHash: string }[],
+  events: readonly {
+    readonly eventId: string;
+    readonly payloadHash: string;
+    readonly type?: CognitiveEventDraft["type"];
+  }[],
 ): string {
-  return `sha256:${sha256Hex(canonicalBytes(events.map((event) => [event.eventId, event.payloadHash])))}`;
+  const stream = events.filter(({ type }) => type !== "RelationshipRevised");
+  const relationships = events
+    .filter(({ type }) => type === "RelationshipRevised")
+    .sort((left, right) =>
+      left.eventId < right.eventId ? -1 : left.eventId > right.eventId ? 1 : 0,
+    );
+  return `sha256:${sha256Hex(canonicalBytes([...stream, ...relationships].map((event) => [event.eventId, event.payloadHash])))}`;
 }

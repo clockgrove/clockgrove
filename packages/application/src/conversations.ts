@@ -319,10 +319,15 @@ export interface ConversationStore {
     participant: ConversationParticipant,
     fiber: TurnFiber,
   ): Promise<TurnFiber | undefined>;
-  /** Commits the message, the reply and the turn with `finalizing`, in one transaction. */
+  /**
+   * Commits the message, the reply and the turn with `finalizing`, in one transaction.
+   * `capabilities` are the capabilities the actor holds this turn (granted, not revoked): a skill
+   * the reply proposes may list only those (issue 500). Omitted, it may list none.
+   */
   commitTurn(
     participant: ConversationParticipant,
     fiber: TurnFiber,
+    capabilities?: readonly string[],
   ): Promise<TurnFiber | undefined>;
   /** Ends the turn: `completed` releases it; `failed` also fails its run with the refusal code. */
   endTurn(

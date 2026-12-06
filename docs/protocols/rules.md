@@ -16,19 +16,27 @@ A pass:
 
 1. Resumes the partition's pending firings, oldest first, at most 64. A firing whose command has a
    terminal receipt is settled from it. Any other is submitted again, under the same request ID.
+   A full page schedules another pass before the next transition is evaluated.
 2. Reads the partition's rule pass cursor and the next committed command after it, one command per
    pass. The command's transition runs from the state replayed to the cursor to that state with the
    command's kernel events applied.
 3. Evaluates the installed pack's rules over the transition, with the cooldowns the previous pass
    carried and the transition's depth: the depth of the firing whose command it is, or 0.
 4. In one transaction, records each firing and moves the cursor past the command, carrying the new
-   cooldowns. A cursor another pass moved first writes nothing.
+   cooldowns and any unfinished group. A pass writes only if the cursor's sequence and carry still
+   match what it read.
 5. Submits each emitting firing's command in evaluation order, and settles the firing from the
    outcome.
 
 A pass that moved the cursor short of the delivered command's events runs again at once. A pass that
 fails or exceeds its 30 s deadline logs `rule_pass_failed`. Its cursor and pending firings stay, and
 the next pass picks them up. A world without rules moves the cursor and records nothing.
+
+When a simulation chunk stops midway through a group, the kernel holds its last time's event and
+schedule triggers. The cursor stores the group and its next continuation receipt. The following
+chunk resumes the group, so the rule's fan-out limit covers all triggers at that time. A chunk
+without events can finish a held group. Event firings still cite the command that committed the
+trigger event.
 
 The pass follows `recordCommittedPerceptions` (`apps/runtime/src/perceptions.ts`). Its budget is the
 perception pass's: one pass per committed command, each with that deadline.
