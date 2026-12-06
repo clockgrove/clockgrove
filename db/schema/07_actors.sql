@@ -318,9 +318,21 @@ BEGIN
      OR NEW.session_id IS DISTINCT FROM document.session_id THEN
     RAISE EXCEPTION 'a version belongs to a committed change set of its actor' USING ERRCODE = 'CG023';
   END IF;
-  IF change.proposer = 'model' AND (document.write_class <> 'actor_writable'
+  -- A model writes its actor-writable documents, and an active version of a skill (issue 500) only
+  -- from a running run of that actor and session whose context manifest is recorded: the turn the
+  -- application validated the skill against, in this transaction.
+  IF change.proposer = 'model' AND (
+       (document.write_class <> 'actor_writable' AND NOT (
+          document.kind = 'skill' AND NEW.state = 'active' AND EXISTS (
+            SELECT 1 FROM clockgrove.agent_runs AS run
+              JOIN clockgrove.context_manifests AS manifest
+                ON manifest.tenant_id = run.tenant_id AND manifest.run_id = run.run_id
+             WHERE run.tenant_id = change.tenant_id AND run.run_id = change.run_id
+               AND run.status = 'running' AND run.actor_id = document.actor_id
+               AND run.session_id = change.session_id AND run.world_id = document.world_id
+               AND run.timeline_id = document.timeline_id)))
      OR (document.session_id IS NOT NULL AND document.session_id <> change.session_id)) THEN
-    RAISE EXCEPTION 'a model proposal writes only its actor-writable documents'
+    RAISE EXCEPTION 'a model proposal writes only its actor-writable documents and validated skills'
       USING ERRCODE = 'CG023';
   END IF;
   IF change.proposer = 'operator' AND NOT clockgrove.privacy_allows('private_cognition') THEN
@@ -780,15 +792,16 @@ CREATE TABLE clockgrove.actor_documents (
     CONSTRAINT actor_documents_current_version_check CHECK (((current_version >= 0) AND (current_version <= 1000))),
     CONSTRAINT actor_documents_document_id_check CHECK (((octet_length(document_id) >= 1) AND (octet_length(document_id) <= 128))),
     CONSTRAINT actor_documents_kind CHECK ((kind =
-CASE path
-    WHEN 'identity.md'::text THEN 'identity'::text
-    WHEN 'policy.md'::text THEN 'policy'::text
-    WHEN 'goals.md'::text THEN 'goals'::text
-    WHEN 'working-context.md'::text THEN 'working_context'::text
+CASE
+    WHEN (path = 'identity.md'::text) THEN 'identity'::text
+    WHEN (path = 'policy.md'::text) THEN 'policy'::text
+    WHEN (path = 'goals.md'::text) THEN 'goals'::text
+    WHEN (path = 'working-context.md'::text) THEN 'working_context'::text
+    WHEN (path ~ '^skills/[a-z0-9-]{1,64}/SKILL\.md$'::text) THEN 'skill'::text
     ELSE 'session_summary'::text
 END)),
-    CONSTRAINT actor_documents_kind_check CHECK ((kind = ANY (ARRAY['identity'::text, 'policy'::text, 'goals'::text, 'working_context'::text, 'session_summary'::text]))),
-    CONSTRAINT actor_documents_path_check CHECK (((path = ANY (ARRAY['identity.md'::text, 'policy.md'::text, 'goals.md'::text, 'working-context.md'::text])) OR (path ~ '^sessions/[A-Za-z0-9._:-]{1,255}/summary\.md$'::text))),
+    CONSTRAINT actor_documents_kind_check CHECK ((kind = ANY (ARRAY['identity'::text, 'policy'::text, 'goals'::text, 'skill'::text, 'working_context'::text, 'session_summary'::text]))),
+    CONSTRAINT actor_documents_path_check CHECK (((path = ANY (ARRAY['identity.md'::text, 'policy.md'::text, 'goals.md'::text, 'working-context.md'::text])) OR (path ~ '^skills/[a-z0-9-]{1,64}/SKILL\.md$'::text) OR (path ~ '^sessions/[A-Za-z0-9._:-]{1,255}/summary\.md$'::text))),
     CONSTRAINT actor_documents_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text)),
     CONSTRAINT actor_documents_session CHECK ((((kind = 'session_summary'::text) = (session_id IS NOT NULL)) AND ((session_id IS NULL) OR (path = (('sessions/'::text || session_id) || '/summary.md'::text))))),
     CONSTRAINT actor_documents_state_check CHECK ((state = ANY (ARRAY['active'::text, 'archived'::text]))),
@@ -797,6 +810,7 @@ CASE kind
     WHEN 'identity'::text THEN 'protected'::text
     WHEN 'policy'::text THEN 'protected'::text
     WHEN 'goals'::text THEN 'governed'::text
+    WHEN 'skill'::text THEN 'governed'::text
     ELSE 'actor_writable'::text
 END)),
     CONSTRAINT actor_documents_write_class_check CHECK ((write_class = ANY (ARRAY['protected'::text, 'governed'::text, 'actor_writable'::text])))
