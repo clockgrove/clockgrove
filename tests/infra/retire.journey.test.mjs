@@ -328,3 +328,34 @@ it("names Wrangler's error when the Worker delete fails, with secrets redacted",
   await expect(failure).rejects.not.toThrow(/0123456789abcdef0123456789abcdef|abc123/u);
   expect(world.changes).toEqual([]);
 });
+
+it("names how Wrangler ended when it printed no [ERROR] line", async () => {
+  const world = fakeWorld();
+  const run = world.run;
+  world.run = async (executable, args, options) =>
+    path.basename(executable) === "wrangler"
+      ? {
+          status: 1,
+          signal: null,
+          stdout: "",
+          stderr: "Unknown argument: force secret=hunter2hunter2\n",
+        }
+      : run(executable, args, options);
+  await expect(retireWith(world, oldCommit, true)).rejects.toThrow(
+    "Wrangler delete rw-staging-runtime failed; exit 1, Unknown argument: force secret=<redacted>",
+  );
+  world.run = async (executable, args, options) =>
+    path.basename(executable) === "wrangler"
+      ? {
+          status: null,
+          signal: null,
+          error: Object.assign(new Error("spawn"), { code: "ENOENT" }),
+          stdout: "",
+          stderr: "",
+        }
+      : run(executable, args, options);
+  await expect(retireWith(world, oldCommit, true)).rejects.toThrow(
+    "Wrangler delete rw-staging-runtime failed; ENOENT, no output",
+  );
+  expect(world.changes).toEqual([]);
+});

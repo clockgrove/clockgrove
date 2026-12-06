@@ -201,7 +201,10 @@ export function wranglerDiagnostics(output) {
       if (lines[j].trim()) said.push(lines[j].trim());
     found.push(providerMessage(`error: ${said.join(" ")}`));
   }
-  return found.filter(Boolean).join("; ");
+  if (found.length) return found.filter(Boolean).join("; ");
+  // No [ERROR] line: the last lines Wrangler wrote, redacted the same way.
+  const tail = lines.filter((line) => line.trim()).slice(-3);
+  return tail.length ? providerMessage(`error: ${tail.join(" ")}`) : "";
 }
 // The error diagnostics in OpenTofu's `-json` output.
 function tofuErrors(stdout) {
