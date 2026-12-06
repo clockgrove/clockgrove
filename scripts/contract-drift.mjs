@@ -140,11 +140,14 @@ export async function contractSources(root) {
 export const INVENTORY = "scripts/contracts.generated.json";
 export const SCENE_SPEC = "docs/protocols/scene-protocol.md";
 export const PINNED_SOURCES = [
+  "packages/contracts/schema/scene-connection.mjs",
   "packages/contracts/src/scene-protocol.ts",
   "packages/contracts/src/scene-connection.ts",
   "packages/contracts/src/scene-interactions.ts",
   "packages/contracts/src/scene-arrival.ts",
   "packages/contracts/src/scene-surfaces.ts",
+  "packages/contracts/src/scene-versions.ts",
+  "packages/contracts/src/scene-wire.ts",
   "packages/contracts/src/browser-protocol.ts",
   "packages/contracts/src/spatial-units.ts",
   "packages/client/src/scene-stream.ts",

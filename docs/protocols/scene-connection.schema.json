@@ -1,0 +1,238 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Clockgrove scene connection",
+  "description": "Generated from the scene connection wire contracts.",
+  "$defs": {
+    "TicketRequest": {
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+        },
+        "worldId": {
+          "type": "string",
+          "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+        },
+        "timelineId": {
+          "type": "string",
+          "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+        },
+        "spaceId": {
+          "type": "string",
+          "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+        }
+      },
+      "required": [
+        "tenantId",
+        "worldId",
+        "timelineId",
+        "spaceId"
+      ],
+      "additionalProperties": false
+    },
+    "TicketResponse": {
+      "type": "object",
+      "properties": {
+        "ticket": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,4096}$"
+        },
+        "expiresAt": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expiresInMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "authenticationExpiresInMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "ticket",
+        "expiresAt",
+        "expiresInMs",
+        "authenticationExpiresInMs"
+      ],
+      "additionalProperties": false
+    },
+    "Compatibility": {
+      "type": "object",
+      "properties": {
+        "projectionVersion": {
+          "type": "number",
+          "const": 2
+        },
+        "clientVersion": {
+          "type": "number",
+          "const": 1
+        }
+      },
+      "required": [
+        "projectionVersion",
+        "clientVersion"
+      ],
+      "additionalProperties": false
+    },
+    "Resume": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "type": {
+          "type": "string",
+          "const": "resume"
+        },
+        "lastAppliedRevision": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]*)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "type",
+        "lastAppliedRevision"
+      ],
+      "additionalProperties": false
+    },
+    "Ack": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "type": {
+          "type": "string",
+          "const": "ack"
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]*)$"
+        },
+        "connectionVersion": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "type",
+        "revision",
+        "connectionVersion"
+      ],
+      "additionalProperties": false
+    },
+    "Recovery": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "type": {
+          "type": "string",
+          "const": "recovery"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "snapshot_required",
+            "revision_unavailable",
+            "backpressure",
+            "runtime_restarted"
+          ]
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "type",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "Disconnect": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "type": {
+          "type": "string",
+          "const": "disconnect"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "malformed_control",
+            "unsupported_protocol",
+            "unauthorized",
+            "stale_authority_epoch",
+            "authentication_expired",
+            "internal_error"
+          ]
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "type",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "ClientControl": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Resume"
+        },
+        {
+          "$ref": "#/$defs/Ack"
+        }
+      ]
+    },
+    "ServerControl": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Recovery"
+        },
+        {
+          "$ref": "#/$defs/Disconnect"
+        }
+      ]
+    }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/$defs/ClientControl"
+    },
+    {
+      "$ref": "#/$defs/ServerControl"
+    },
+    {
+      "$ref": "#/$defs/TicketRequest"
+    },
+    {
+      "$ref": "#/$defs/TicketResponse"
+    },
+    {
+      "$ref": "#/$defs/Compatibility"
+    }
+  ]
+}

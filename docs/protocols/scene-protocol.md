@@ -637,8 +637,9 @@ Full frames, including patches and frames beyond 2^53, are in the fixture and in
 
 ## Pinned contracts
 
-[`scripts/contracts.generated.json`](../../scripts/contracts.generated.json) records under
-`sceneSpecification` a digest of each source this document describes and of this document.
-For a protocol change, update this document, then run
-`node scripts/contract-drift.mjs . --generate`; it refuses a changed source while this document is
-unchanged. See [contract inventory version](shared-contracts.md#contract-inventory-version).
+The [generated connection schema](scene-connection.schema.json) covers client and server controls,
+ticket exchange and compatibility. Regenerate it with its dependency-free SDK validators and types via
+`node scripts/scene-connection-schema.mjs --generate`.
+
+The [contract inventory](../../scripts/contracts.generated.json) pins this document and its sources.
+For a protocol change, update this document and run `node scripts/contract-drift.mjs . --generate`.

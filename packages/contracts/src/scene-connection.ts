@@ -20,11 +20,21 @@ import {
   type SceneConnectionMetadata,
 } from "./scene-protocol.js";
 import {
+  type DisconnectReason,
+  type RecoveryReason,
+  validateAck,
+  validateDisconnect,
+  validateRecovery,
+  validateResume,
+  validateTicketRequest,
+  validateTicketResponse,
+} from "./scene-wire.generated.js";
+import { decodeSceneWire } from "./scene-wire.js";
+import {
   array,
   ContractDecodeError,
   exactKeys,
   literal,
-  nonNegativeInteger,
   record,
   string,
   unsignedDecimal,
@@ -58,11 +68,7 @@ export interface ConnectionTicket {
   readonly expiresAt: number;
   /** Milliseconds the ticket had left when the server issued it. */
   readonly expiresInMs: number;
-  /**
-   * Milliseconds the token's authentication had left when the server issued the ticket: a socket
-   * opened with it is closed (`disconnect/authentication_expired`) once that passes, so the SDK
-   * reconnects with a fresh token before then.
-   */
+  /** Milliseconds until authentication expires, when the server closes the socket. */
   readonly authenticationExpiresInMs: number;
 }
 
@@ -76,22 +82,19 @@ export interface ConnectionTicket {
  */
 export const IDENTITY_LINK_ROUTE = "/v1/identity-links";
 
+export function decodeConnectionTicketRequest(value: unknown): BrowserScope {
+  const { tenantId, worldId, timelineId, spaceId } = decodeSceneWire<BrowserScope>(
+    validateTicketRequest,
+    value,
+    "scope",
+  );
+  return { tenantId, worldId, timelineId, spaceId };
+}
+
 export function decodeConnectionTicket(value: unknown, path = "ticket"): ConnectionTicket {
-  const v = record(value, path);
-  exactKeys(v, ["ticket", "expiresAt", "expiresInMs", "authenticationExpiresInMs"], [], path);
-  const ticket = string(v.ticket, `${path}.ticket`);
-  // A subprotocol is an HTTP token; a JWT's base64url segments and dots all are.
-  if (!/^[A-Za-z0-9_.-]{1,4096}$/u.test(ticket))
-    throw new ContractDecodeError(`${path}.ticket`, "expected an opaque ticket");
-  return {
-    ticket,
-    expiresAt: nonNegativeInteger(v.expiresAt, `${path}.expiresAt`),
-    expiresInMs: nonNegativeInteger(v.expiresInMs, `${path}.expiresInMs`),
-    authenticationExpiresInMs: nonNegativeInteger(
-      v.authenticationExpiresInMs,
-      `${path}.authenticationExpiresInMs`,
-    ),
-  };
+  const { ticket, expiresAt, expiresInMs, authenticationExpiresInMs } =
+    decodeSceneWire<ConnectionTicket>(validateTicketResponse, value, path);
+  return { ticket, expiresAt, expiresInMs, authenticationExpiresInMs };
 }
 
 /**
@@ -237,19 +240,8 @@ export interface SceneAcknowledgementControl {
   readonly connectionVersion: number;
 }
 
-export type SceneRecoveryReason =
-  | "snapshot_required"
-  | "revision_unavailable"
-  | "backpressure"
-  | "runtime_restarted";
-export type SceneDisconnectReason =
-  | "malformed_control"
-  | "unsupported_protocol"
-  | "unauthorized"
-  | "stale_authority_epoch"
-  /** The token the connection was opened with has expired; reconnect at once with a fresh one. */
-  | "authentication_expired"
-  | "internal_error";
+export type SceneRecoveryReason = RecoveryReason;
+export type SceneDisconnectReason = DisconnectReason;
 
 export interface SceneRecoveryControl {
   readonly protocolVersion: typeof SCENE_PROTOCOL_VERSION;
@@ -281,54 +273,40 @@ export function decodeSceneConnectionControl(
     );
   }
   const protocolVersion = SCENE_PROTOCOL_VERSION;
+  // SDK callers and the encoder may already hold a decoded control. JSON only carries strings.
   switch (v.type) {
-    case "resume":
-      exactKeys(v, ["protocolVersion", "type", "lastAppliedRevision"], [], path);
+    case "resume": {
+      const wire =
+        typeof v.lastAppliedRevision === "bigint"
+          ? { ...v, lastAppliedRevision: v.lastAppliedRevision.toString() }
+          : v;
+      const { lastAppliedRevision } = decodeSceneWire<{ lastAppliedRevision: string | null }>(
+        validateResume,
+        wire,
+        path,
+      );
       return {
         protocolVersion,
         type: v.type,
-        lastAppliedRevision:
-          v.lastAppliedRevision === null
-            ? null
-            : unsignedDecimal(v.lastAppliedRevision, `${path}.lastAppliedRevision`),
+        lastAppliedRevision: lastAppliedRevision === null ? null : BigInt(lastAppliedRevision),
       };
-    case "ack":
-      exactKeys(v, ["protocolVersion", "type", "revision", "connectionVersion"], [], path);
-      return {
-        protocolVersion,
-        type: v.type,
-        revision: unsignedDecimal(v.revision, `${path}.revision`),
-        connectionVersion: nonNegativeInteger(v.connectionVersion, `${path}.connectionVersion`),
-      };
-    case "recovery":
-      exactKeys(v, ["protocolVersion", "type", "reason"], [], path);
-      return {
-        protocolVersion,
-        type: v.type,
-        reason: literal(
-          v.reason,
-          ["snapshot_required", "revision_unavailable", "backpressure", "runtime_restarted"],
-          `${path}.reason`,
-        ),
-      };
-    case "disconnect":
-      exactKeys(v, ["protocolVersion", "type", "reason"], [], path);
-      return {
-        protocolVersion,
-        type: v.type,
-        reason: literal(
-          v.reason,
-          [
-            "malformed_control",
-            "unsupported_protocol",
-            "unauthorized",
-            "stale_authority_epoch",
-            "authentication_expired",
-            "internal_error",
-          ],
-          `${path}.reason`,
-        ),
-      };
+    }
+    case "ack": {
+      const wire = typeof v.revision === "bigint" ? { ...v, revision: v.revision.toString() } : v;
+      const { revision, connectionVersion } = decodeSceneWire<{
+        revision: string;
+        connectionVersion: number;
+      }>(validateAck, wire, path);
+      return { protocolVersion, type: v.type, revision: BigInt(revision), connectionVersion };
+    }
+    case "recovery": {
+      const { reason } = decodeSceneWire<SceneRecoveryControl>(validateRecovery, v, path);
+      return { protocolVersion, type: v.type, reason };
+    }
+    case "disconnect": {
+      const { reason } = decodeSceneWire<SceneDisconnectControl>(validateDisconnect, v, path);
+      return { protocolVersion, type: v.type, reason };
+    }
     default:
       throw new ContractDecodeError(`${path}.type`, "unsupported connection control");
   }
