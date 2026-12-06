@@ -3,6 +3,7 @@ import type {
   EncodedPartitionState,
   EncodedScheduleItem,
   EncodedWorldContinuation,
+  EventlessContinuationCommit,
   JournalExecuteRequest,
   JournalExecuteResult,
   JournalPostCommitNotifier,
@@ -254,6 +255,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     let lockWaitMs: number | undefined;
     // What the step handed to `append_command`; unset when the command was already decided.
     let written: WorldCommandAppend | undefined;
+    let eventlessContinuation: EventlessContinuationCommit | undefined;
     let learnedFailure: LearnedReadFailure | undefined;
     const family = commandFamily(request.command);
     try {
@@ -392,6 +394,15 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             clockPolicy,
             ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
           });
+          if (
+            locked.continuation !== undefined &&
+            stepped.outcome === "committed" &&
+            stepped.events.length === 0
+          )
+            eventlessContinuation = {
+              scope: { ...key, worldId: request.command.target.worldId },
+              partitionSequence: locked.coveredHeadSequence,
+            };
           learnedFailure ??= stepped.learnedReadFailure;
           idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;
           if (stage === "after-kernel") throw new WorldCommandFaultInjectedError(stage);
@@ -495,7 +506,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
       result = { ...result, perceptions: written.perceptions };
     if (this.notifier !== undefined) {
       try {
-        await this.notifier.notify(result);
+        await this.notifier.notify(result, eventlessContinuation);
       } catch {
         // Dispatch intent is already canonical; reconciliation owns recovery.
       }

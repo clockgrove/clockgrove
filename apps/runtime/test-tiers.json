@@ -602,6 +602,11 @@
     "claim": "A keeper turn about food retrieves its belief and episode, scoped, budgeted and reproducibly",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/rule-firings.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 11.1,
+    "claim": "Native rule firings survive redelivery and owner replacement, drain pending pages, stop at their depth limit, and apply one fan-out limit to a same-time group split across chunks"
+  },
   "test/runs.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 7.6,

@@ -225,11 +225,20 @@ interface PackVariant {
   readonly base: string;
   /** Rewrites of decoded resources, by manifest path. */
   readonly rewrites: Readonly<Record<string, (resource: unknown) => unknown>>;
-  /** Committed like lamp-hall's, so a change to what the variant seeds fails loudly. */
-  readonly expectedSeedProjectionHash: string;
+  /** Override the base fixture's committed seed projection hash when a rewrite changes genesis. */
+  readonly expectedSeedProjectionHash?: string;
 }
 
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
+  "fixture/reference+rule-fanout": {
+    base: "fixture/reference",
+    rewrites: {
+      "rules/on-choice.json": (resource) => {
+        const { budget, ...rule } = resource as { budget: Record<string, unknown> };
+        return { ...rule, budget: { ...budget, cooldownMs: 0n } };
+      },
+    },
+  },
   /**
    * Issue 630: the activations journey's needs-crossing claim on tens of events rather than a
    * 70-day world. One simulated day past the epoch carries the companion's hunger crossing (it
@@ -292,7 +301,8 @@ async function variantSource(variant: PackVariant): Promise<PackSource> {
         : value,
     ]),
   );
-  manifest.expectedSeedProjectionHash = variant.expectedSeedProjectionHash;
+  if (variant.expectedSeedProjectionHash !== undefined)
+    manifest.expectedSeedProjectionHash = variant.expectedSeedProjectionHash;
   return { manifest, resources, dependencyArtifacts: [] };
 }
 

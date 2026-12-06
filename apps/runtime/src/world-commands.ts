@@ -16,6 +16,7 @@ import {
   decodeClockCommand,
   denyDecision,
   encodeCanonicalNode,
+  executeRuleCommand,
   executeWorldCommand,
   isClockCommand,
   isTrustedId,
@@ -30,6 +31,7 @@ import {
   perceptionPolicyOf,
   plainValue,
   type RelationshipPolicy,
+  type RuleFiringCommand,
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationDenial,
   type RuntimeFailureClass,
@@ -737,6 +739,38 @@ export class PostgreSqlCommandOwner {
         ...this.behaviorPorts(authorization, scope),
         dueWork: new PostgreSqlDueWorkReader(this.client),
         metrics: this.metrics,
+      },
+    );
+  }
+
+  /**
+   * A rule firing's command (issue 526), submitted by the post-commit rule pass under the world's
+   * system principal through the ordinary command path, at the partition's stored time, fenced by the
+   * owner's generation. A retry of a decided command returns its stored outcome.
+   */
+  async submitRule(scope: RuntimeScope, firing: RuleFiringCommand, ownerGeneration?: bigint) {
+    const owner = await this.reader.clockOwner(scope, ownerGeneration);
+    if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+    const { authorization } = owner;
+    return executeRuleCommand(
+      {
+        authorization,
+        target: scope,
+        route: { partitionId: owner.partitionId, spaceId: scope.spaceId, streamId: owner.streamId },
+      },
+      firing,
+      {
+        journal: new PostgreSqlWorldCommandJournal(
+          this.client,
+          this.notifier,
+          {},
+          undefined,
+          { routingEpoch: owner.routingEpoch, authorityEpoch: owner.routingEpoch },
+          undefined,
+          ownerGeneration,
+          this.metrics,
+        ),
+        ...this.behaviorPorts(authorization, scope),
       },
     );
   }

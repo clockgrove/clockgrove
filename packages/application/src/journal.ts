@@ -17,6 +17,7 @@ import type {
 } from "@clockgrove/contracts";
 
 import type { RuntimeAuthorizationContext } from "./persistence.js";
+import type { WorldPartitionScope } from "./world-command.js";
 import type { WorldCommandPerceptions } from "./world-perception.js";
 
 /**
@@ -128,7 +129,16 @@ export function readsStoredOutcomes(journal: Journal): journal is Journal & Jour
 
 /** Best-effort notification after PostgreSQL truth is committed. */
 export interface JournalPostCommitNotifier {
-  notify(result: JournalExecuteResult): Promise<void>;
+  notify(
+    result: JournalExecuteResult,
+    eventlessContinuation?: EventlessContinuationCommit,
+  ): Promise<void>;
+}
+
+/** An eventless continuation has no event envelope from which to recover its partition. */
+export interface EventlessContinuationCommit {
+  readonly scope: WorldPartitionScope;
+  readonly partitionSequence: bigint;
 }
 
 export type JournalRevisionConflictKind =

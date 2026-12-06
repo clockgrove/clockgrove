@@ -1,5 +1,6 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type {
+  EventlessContinuationCommit,
   IngestionPorts,
   IngestionWorkflowEnvelope,
   Journal,
@@ -164,6 +165,7 @@ import {
   runtimeRouteName,
   stableWorkflowInstanceId,
 } from "./routing.js";
+import { type RulePassOwner, recordCommittedRuleFirings } from "./rule-firings.js";
 import { PostgreSqlRunInspector } from "./runs.js";
 import { SCENE_JOIN_HEADER, signSceneJoin } from "./scene-connections.js";
 import {
@@ -1132,6 +1134,8 @@ export interface RuntimeEnvironment {
    * only makes a check read less; a test sets it to read a cursor across pages.
    */
   readonly ACTIVATION_EVENT_PAGE?: string;
+  /** Pack rule execution on this host (issue 526): `off` runs no rule pass; unset or `on` runs it. */
+  readonly RULE_EXECUTION?: string;
   /** The production model route's keys (the actor); without either, the actor answers from the scripted fixture. */
   readonly ANTHROPIC_API_KEY?: string;
   readonly AI_GATEWAY_API_KEY?: string;
@@ -2524,6 +2528,51 @@ export async function recordPerceptionPass(
     return await Promise.race([
       withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
         recordCommittedPerceptions(client, composeArtifactStore(env, client), result),
+      ),
+      deadline,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * One post-commit rule pass (issue 526) on its own connection, as the world's system principal
+ * (`recordCommittedRuleFirings`): resumes the partition's pending firings, then records and submits the
+ * firings of the next committed command. It has the perception pass's deadline, `HINT_PASS_DEADLINE_MS`;
+ * a pass cut by it leaves its cursor or pending firings for the next.
+ */
+/** Whether this host runs the post-commit rule pass: on unless `RULE_EXECUTION` is `off`. */
+export function ruleExecutionEnabled(env: Pick<RuntimeEnvironment, "RULE_EXECUTION">): boolean {
+  const setting = env.RULE_EXECUTION ?? "on";
+  if (setting !== "on" && setting !== "off")
+    throw new TypeError("RULE_EXECUTION must be on or off");
+  return setting === "on";
+}
+
+export async function recordRulePass(
+  env: RuntimeEnvironment,
+  result: JournalExecuteResult,
+  owner: RulePassOwner,
+  eventlessContinuation?: EventlessContinuationCommit,
+): Promise<{ readonly continue: boolean }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(Object.assign(new Error("rule pass deadline"), { code: "ETIMEDOUT" })),
+      HINT_PASS_DEADLINE_MS,
+    );
+  });
+  try {
+    return await Promise.race([
+      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+        recordCommittedRuleFirings(
+          client,
+          composeArtifactStore(env, client),
+          result,
+          owner,
+          eventlessContinuation,
+        ),
       ),
       deadline,
     ]);

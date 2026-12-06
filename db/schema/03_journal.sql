@@ -775,6 +775,23 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION clockgrove.guard_rule_pass_cursor() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+    OR NEW.world_id IS DISTINCT FROM OLD.world_id
+    OR NEW.timeline_id IS DISTINCT FROM OLD.timeline_id
+    OR NEW.partition_id IS DISTINCT FROM OLD.partition_id THEN
+    RAISE EXCEPTION 'rule pass cursor identity is immutable' USING ERRCODE = 'CG006';
+  END IF;
+  IF NEW.covered_sequence < OLD.covered_sequence THEN
+    RAISE EXCEPTION 'rule pass cursor does not move backward' USING ERRCODE = 'CG006';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
 CREATE FUNCTION clockgrove.guard_timeline_fork() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -1077,6 +1094,23 @@ CREATE TABLE clockgrove.rule_firings (
 
 ALTER TABLE ONLY clockgrove.rule_firings FORCE ROW LEVEL SECURITY;
 
+-- The post-commit rule pass's cursor of one partition (issue 526): the partition sequence its
+-- committed transitions have been evaluated through, and the carry the rule pass resumes from.
+CREATE TABLE clockgrove.rule_pass_cursors (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    partition_id text NOT NULL,
+    covered_sequence bigint DEFAULT 0 NOT NULL,
+    carry jsonb DEFAULT '{}'::jsonb NOT NULL,
+    updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT rule_pass_cursors_carry_check CHECK ((jsonb_typeof(carry) = 'object'::text)),
+    CONSTRAINT rule_pass_cursors_covered_sequence_check CHECK ((covered_sequence >= 0)),
+    CONSTRAINT rule_pass_cursors_partition_id_check CHECK (((octet_length(partition_id) >= 1) AND (octet_length(partition_id) <= 1024)))
+);
+
+ALTER TABLE ONLY clockgrove.rule_pass_cursors FORCE ROW LEVEL SECURITY;
+
 CREATE TABLE clockgrove.streams (
     tenant_id text NOT NULL,
     world_id text NOT NULL,
@@ -1124,6 +1158,9 @@ ALTER TABLE ONLY clockgrove.fork_manifests
 
 ALTER TABLE ONLY clockgrove.rule_firings
     ADD CONSTRAINT rule_firings_pkey PRIMARY KEY (tenant_id, firing_id);
+
+ALTER TABLE ONLY clockgrove.rule_pass_cursors
+    ADD CONSTRAINT rule_pass_cursors_pkey PRIMARY KEY (tenant_id, timeline_id, partition_id);
 
 ALTER TABLE ONLY clockgrove.streams
     ADD CONSTRAINT streams_pkey PRIMARY KEY (tenant_id, timeline_id, stream_id);
@@ -1187,6 +1224,12 @@ CREATE TRIGGER rule_firings_no_delete BEFORE DELETE ON clockgrove.rule_firings F
 
 CREATE TRIGGER rule_firings_no_truncate BEFORE TRUNCATE ON clockgrove.rule_firings FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
+CREATE TRIGGER rule_pass_cursors_guard BEFORE UPDATE ON clockgrove.rule_pass_cursors FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_rule_pass_cursor();
+
+CREATE TRIGGER rule_pass_cursors_no_delete BEFORE DELETE ON clockgrove.rule_pass_cursors FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+CREATE TRIGGER rule_pass_cursors_no_truncate BEFORE TRUNCATE ON clockgrove.rule_pass_cursors FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
 CREATE TRIGGER runtime_operator_actions_immutable_rows BEFORE UPDATE ON clockgrove.runtime_operator_actions FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER runtime_operator_actions_immutable_truncate BEFORE TRUNCATE ON clockgrove.runtime_operator_actions FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
@@ -1237,6 +1280,9 @@ ALTER TABLE ONLY clockgrove.rule_firings
 ALTER TABLE ONLY clockgrove.rule_firings
     ADD CONSTRAINT rule_firings_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
 
+ALTER TABLE ONLY clockgrove.rule_pass_cursors
+    ADD CONSTRAINT rule_pass_cursors_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
+
 ALTER TABLE ONLY clockgrove.streams
     ADD CONSTRAINT streams_tenant_id_world_id_timeline_id_partition_id_space__fkey FOREIGN KEY (tenant_id, world_id, timeline_id, partition_id, space_id) REFERENCES clockgrove.timeline_partitions(tenant_id, world_id, timeline_id, partition_id, space_id);
 
@@ -1272,6 +1318,14 @@ CREATE POLICY rule_firing_writer ON clockgrove.rule_firings FOR INSERT WITH CHEC
 
 ALTER TABLE clockgrove.rule_firings ENABLE ROW LEVEL SECURITY;
 
+CREATE POLICY rule_pass_cursor_mover ON clockgrove.rule_pass_cursors FOR UPDATE USING ((clockgrove.has_runtime_context(tenant_id) AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id)))) WITH CHECK ((clockgrove.has_runtime_context(tenant_id) AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id))));
+
+CREATE POLICY rule_pass_cursor_reader ON clockgrove.rule_pass_cursors FOR SELECT USING (clockgrove.has_runtime_context(tenant_id));
+
+CREATE POLICY rule_pass_cursor_writer ON clockgrove.rule_pass_cursors FOR INSERT WITH CHECK ((clockgrove.has_runtime_context(tenant_id) AND (clockgrove.runtime_principal_id() = ('system:world:'::text || world_id))));
+
+ALTER TABLE clockgrove.rule_pass_cursors ENABLE ROW LEVEL SECURITY;
+
 ALTER TABLE clockgrove.streams ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation ON clockgrove.command_receipts USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
@@ -1300,6 +1354,8 @@ REVOKE ALL ON FUNCTION clockgrove.guard_dispatch_consumption() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION clockgrove.guard_rule_firing() FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION clockgrove.guard_rule_pass_cursor() FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION clockgrove.guard_timeline_fork() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION clockgrove.limit_branches() FROM PUBLIC;
@@ -1326,5 +1382,7 @@ GRANT SELECT,USAGE ON SEQUENCE clockgrove.events_journal_position_seq TO clockgr
 GRANT SELECT,INSERT ON TABLE clockgrove.fork_manifests TO clockgrove_runtime;
 
 GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.rule_firings TO clockgrove_runtime;
+
+GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.rule_pass_cursors TO clockgrove_runtime;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.streams TO clockgrove_runtime;

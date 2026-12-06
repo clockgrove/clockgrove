@@ -181,3 +181,10 @@ UPDATE clockgrove.command_receipts
 UPDATE clockgrove.rule_firings
    SET disposition = 'committed', settled_at = statement_timestamp()
  WHERE tenant_id = 'tenant-fixture' AND firing_id = 'rule-firing:fixture-committed';
+
+-- The rule pass's cursor of the fixture partition (issue 526), moved past command-fixture's transition.
+INSERT INTO clockgrove.rule_pass_cursors (
+  tenant_id, world_id, timeline_id, partition_id, covered_sequence, carry
+) VALUES (
+  'tenant-fixture', 'world-fixture', 'timeline-fixture', 'partition-fixture', 1, '{}'
+);

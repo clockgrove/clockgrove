@@ -88,6 +88,7 @@ const OWN_RUNTIME: Readonly<Record<string, string>> = {
   "apps/runtime/test/queue-lifecycle.postgres.test.ts": BOTH,
   "apps/runtime/test/reply-governance.journey.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/research.journey.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/rule-firings.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/scene-delivery.postgres.test.ts": RESTARTS,
   "apps/runtime/test/timeline-clock.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/turn-fibers.journey.postgres.test.ts": BOTH,
@@ -808,6 +809,8 @@ export async function withNativeWorldOwner(
         ...(process.env.NATIVE_USAGE_ADMISSION_ORIGIN
           ? { NATIVE_USAGE_ADMISSION_ORIGIN: process.env.NATIVE_USAGE_ADMISSION_ORIGIN }
           : {}),
+        // Journeys that predate native rules run without them; a rule journey opts in.
+        RULE_EXECUTION: process.env.NATIVE_RULE_EXECUTION ?? "off",
         NATIVE_PROVISIONING_FAULTS_DISABLED: provisioningFaultsDisabled,
         NATIVE_OWNER_SESSION: ownerSession,
         NATIVE_CLOCK_OFFSET_MS: String(started.clock.offsetMs),

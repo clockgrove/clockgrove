@@ -46,6 +46,7 @@ import {
   type RuleTraceEntry,
   resolveAudience,
   restoreNamedRandomState,
+  ruleCommandPayload,
   ruleFiringId,
   type ScheduledItem,
   serializeNamedRandomState,
@@ -223,30 +224,6 @@ interface PendingFiring {
 /** Event and schedule rules fire at their trigger's own time; threshold and geofence rules at an endpoint. */
 const isFlowRule = (rule: RuleDefinition): boolean =>
   rule.trigger.kind === "event" || rule.trigger.kind === "schedule";
-
-/**
- * The top-level payload fields whose command contracts take a bigint (simulation times and
- * fixed-point quantities: `world.advance`, the movement and portal commands); the kernel refuses a
- * number there. Every other integer field takes a number.
- */
-const BIGINT_PAYLOAD_FIELDS: ReadonlySet<string> = new Set([
-  "at",
-  "observeUntil",
-  "targetTime",
-  "unitsPerSecond",
-]);
-
-/**
- * A rule's integer as the command payload value its contract takes: a bigint for the fields above
- * and inside nested values, a number elsewhere when safe.
- */
-const payloadValue = (key: string, value: unknown): unknown =>
-  !BIGINT_PAYLOAD_FIELDS.has(key) &&
-  typeof value === "bigint" &&
-  value >= BigInt(Number.MIN_SAFE_INTEGER) &&
-  value <= BigInt(Number.MAX_SAFE_INTEGER)
-    ? Number(value)
-    : value;
 
 const sortedCounts = (counts: ReadonlyMap<string, number>): Record<string, number> =>
   Object.fromEntries([...counts].sort(([left], [right]) => compareText(left, right)));
@@ -1271,9 +1248,7 @@ export async function executePlan(
       }
       treeCommands += 1;
       ranFirings.set(firingId, state.simulationTime);
-      const payload: Rec = { schemaVersion: intent.commandVersion };
-      for (const [key, value] of Object.entries(intent.payload))
-        payload[key] = payloadValue(key, value);
+      const payload = ruleCommandPayload(intent) as Rec;
       const command = makeCommand(idFor(`rule:${firingId}`), intent.commandType, payload);
       const outer = { depth, runningFiring };
       depth = firing.depth;
