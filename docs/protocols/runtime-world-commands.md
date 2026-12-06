@@ -1,7 +1,7 @@
 # Runtime world commands
 
 `POST /v1/runtime/commands` submits one bounded world command through the authenticated Worker, the
-WorldDO coordinator and the world's single partition SpaceDO. PostgreSQL owns commit authority.
+WorldDO coordinator and the addressed space's partition SpaceDO. PostgreSQL owns commit authority.
 Native memory and SQLite hold only recoverable projection state.
 
 ## Request
@@ -40,6 +40,18 @@ vectors pin the derivation. Full policy: [runtime runbook](../runbooks/runtime.m
   command or catch-up. The bump must wake every ready partition or record the maintainer's
   acceptance of that stall.
 - A version bump is a reviewed change that updates the golden route vectors.
+
+## Rule controls
+
+`DisableRule` and `EnableRule` accept `{ schemaVersion: 1, ruleId? }` in the same command envelope.
+Omit `ruleId` to set the world timeline's switch for all partitions. Supply a namespaced rule ID
+to change that rule's setting. World-wide disable takes precedence over per-rule settings.
+
+Both commands require committed world participation and `runtime:world-operate`. They can run
+while the clock is paused or a continuation is pending. They commit one `RuleControlChanged`
+event with `{ ruleId: string | null, enabled: boolean }`. An exact retry returns the original
+receipt. The command keeps the physical state hash, revision, schedules and continuation.
+See [execution controls](rules.md#execution-controls) for the effect on firings.
 
 ## Timeline clock controls
 

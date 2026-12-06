@@ -19,6 +19,7 @@ import { replayWorldEvents, type WorldEvent, type WorldState } from "@clockgrove
 import {
   evaluateRules,
   type RuleHeldGroup,
+  type RuleSuppression,
   type RuleTransitionEvent,
   ruleCommandPayload,
   ruleFiringId,
@@ -50,6 +51,8 @@ const SUPPRESSED: ReadonlyMap<string, string> = new Map([
   ["depth-exceeded", "depth"],
   ["fanout-exceeded", "fanout"],
   ["cooldown", "cooldown"],
+  ["disabled", "disabled"],
+  ["host-disabled", "host-disabled"],
 ]);
 
 /** What the post-commit pass needs of its owner: submitting a rule command, and test seams. */
@@ -72,6 +75,8 @@ interface HeldTransition {
   readonly nextCommandId: CommandId;
   /** Causal depth of the command that opened the continuation. */
   readonly depth: number;
+  /** Journal position of the most recent chunk with events. */
+  readonly journalPosition?: bigint;
 }
 
 interface CarriedRuleDepth {
@@ -91,7 +96,7 @@ type SourcedRuleEvent = RuleTransitionEvent & {
  * firings: each resubmits its command under the request ID its firing ID derives, which finds the
  * first attempt's receipt, and is settled from it. It then evaluates the pack's rules over the next
  * committed command after its cursor, one command per pass: it records every firing (emitting, or
- * suppressed by depth, fanout or cooldown) and moves the cursor in one transaction, then submits each
+ * suppressed by a control, depth, fanout or cooldown) and moves the cursor in one transaction, then submits each
  * emitting firing's command in order and settles the firing. A pass that fails leaves the cursor or the
  * pending firings for the next pass. It resolves `continue: true` after a full pending page or while
  * the cursor trails the delivered command's events after a pass that moved it.
@@ -102,6 +107,7 @@ export async function recordCommittedRuleFirings(
   result: JournalExecuteResult,
   owner: RulePassOwner,
   eventlessContinuation?: EventlessContinuationCommit,
+  hostEnabled = true,
 ): Promise<{ readonly continue: boolean }> {
   const first = result.events[0];
   const last = result.events.at(-1);
@@ -143,7 +149,9 @@ export async function recordCommittedRuleFirings(
   };
   // A pending firing's command may have been decided before its pass stopped: its receipt, found by
   // the request ID the firing ID derives, settles it without a second submission.
-  const pendingPage = await store.pending(authorization, scope, RULE_PASS_PENDING);
+  const pendingPage = hostEnabled
+    ? await store.pending(authorization, scope, RULE_PASS_PENDING)
+    : [];
   for (const pending of pendingPage) {
     const receipt = await store.receipt(authorization, tenantId, pending.commandId);
     if (receipt !== undefined) {
@@ -198,9 +206,13 @@ export async function recordCommittedRuleFirings(
   const head = command[0];
   const commandId = emptyChunk?.nextCommandId ?? head?.commandId;
   if (commandId === undefined) return { continue: false };
-  if (held !== undefined && commandId !== held.nextCommandId)
-    throw new Error("a held rule group must be resumed by its continuation");
   const through = command.at(-1)?.partitionSequence ?? covered;
+  if (held !== undefined && commandId !== held.nextCommandId) {
+    if (command.some((event) => KERNEL_EVENT_TYPES.has(event.type)))
+      throw new Error("a held rule group must be resumed by its continuation");
+    const moved = await store.record(authorization, scope, cursor, through, carry, []);
+    return { continue: moved === "recorded" && through < to };
+  }
 
   // The installed pack's rules (its content hash is the replay's); a pack without rules has no rows.
   const installed = await new PostgreSqlWorldOwnerReader(client)
@@ -284,6 +296,25 @@ export async function recordCommittedRuleFirings(
   );
   const catalog = worldRegistryIdentity().commands.map(([type, version]) => ({ type, version }));
   const declared = new Map(rules.map((rule) => [`${rule.id}@${rule.version}`, rule]));
+  const journalPosition = head?.journalPosition ?? held?.journalPosition;
+  const controls = hostEnabled
+    ? await store.controlsAt(
+        authorization,
+        scope,
+        rules.map((rule) => rule.id),
+        journalPosition,
+        covered,
+      )
+    : [];
+  const disabledRuleIds = controls.flatMap(({ ruleId, enabled }) =>
+    enabled || ruleId === null ? [] : [ruleId],
+  );
+  let suppression: RuleSuppression | undefined;
+  if (!hostEnabled) suppression = { reason: "host-disabled" };
+  else if (controls.some(({ ruleId, enabled }) => ruleId === null && !enabled))
+    suppression = { reason: "disabled" };
+  else if (disabledRuleIds.length > 0)
+    suppression = { reason: "disabled", ruleIds: disabledRuleIds };
   let cooldowns: unknown =
     carry.cooldowns === undefined ? [] : plainValue(decodeCanonicalNode(carry.cooldowns as never));
   let continuation: unknown;
@@ -306,6 +337,7 @@ export async function recordCommittedRuleFirings(
       depth,
       startDepth,
       holdEnd,
+      ...(suppression === undefined ? {} : { suppression }),
       ...(held === undefined ? {} : { heldGroup: held.group }),
       ...(continuation === undefined ? {} : { continuation }),
     });
@@ -396,6 +428,7 @@ export async function recordCommittedRuleFirings(
               group: heldGroup,
               nextCommandId: nextContinuationCommandId(commandId),
               depth,
+              ...(journalPosition === undefined ? {} : { journalPosition }),
             }),
           }),
     },

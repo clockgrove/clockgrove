@@ -90,6 +90,7 @@ const OWN_RUNTIME: Readonly<Record<string, string>> = {
   "apps/runtime/test/queue-lifecycle.postgres.test.ts": BOTH,
   "apps/runtime/test/reply-governance.journey.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/research.journey.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/rule-controls.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/rule-firings.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/scene-delivery.postgres.test.ts": RESTARTS,
   "apps/runtime/test/timeline-clock.postgres.test.ts": LOSES_STORAGE,
@@ -612,8 +613,8 @@ export async function withNativeWorldOwner(
     context = undefined as object | undefined,
     /** The world's approver (`WORLD_APPROVER`) over its `runtime.json`; `null` configures none. */
     approver = undefined as object | null | undefined,
-    /** Journeys written for the rule-less owner leave this off. */
-    ruleExecution = process.env.NATIVE_RULE_EXECUTION ?? "off",
+    /** Journeys that do not exercise rules skip the native worker's rule pass. */
+    ruleExecution = process.env.NATIVE_RULE_EXECUTION ?? "skip",
   } = {},
 ): Promise<void> {
   const inherited = process.env[fixtureVariable];
@@ -826,7 +827,8 @@ export async function withNativeWorldOwner(
         ...(process.env.NATIVE_USAGE_ADMISSION_ORIGIN
           ? { NATIVE_USAGE_ADMISSION_ORIGIN: process.env.NATIVE_USAGE_ADMISSION_ORIGIN }
           : {}),
-        RULE_EXECUTION: ruleExecution,
+        RULE_EXECUTION: ruleExecution === "skip" ? "on" : ruleExecution,
+        NATIVE_SKIP_RULE_PASS: ruleExecution === "skip",
         NATIVE_PROVISIONING_FAULTS_DISABLED: provisioningFaultsDisabled,
         NATIVE_OWNER_SESSION: ownerSession,
         NATIVE_CLOCK_OFFSET_MS: String(started.clock.offsetMs),

@@ -51,7 +51,11 @@ import {
   type EncodedDecisionCognitionReads,
   routineCognitionReads,
 } from "./decision-cognition-reads.js";
-import { CLOCK_POLICY_CHANGED, JOURNAL_EVENT_REGISTRY } from "./event-registry.js";
+import {
+  CLOCK_POLICY_CHANGED,
+  JOURNAL_EVENT_REGISTRY,
+  RULE_CONTROL_CHANGED,
+} from "./event-registry.js";
 import type {
   JournalAuthorityDecision,
   JournalDispatchIntent,
@@ -75,6 +79,7 @@ import {
   scheduleChanges,
 } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
+import { decodeRuleControl, isRuleControlCommand, type RuleControl } from "./rule-controls.js";
 import type { ClockCommand, TimelineClockPolicy } from "./timeline-clock.js";
 import {
   decodeClockCommand,
@@ -405,9 +410,13 @@ export async function executeWorldCommand(
     (isClockCommand(request.command.type)
       ? decodeClockCommand(request.command.type, request.command.payload)
       : undefined);
+  const ruleControl = isRuleControlCommand(request.command.type)
+    ? decodeRuleControl(request.command.type, request.command.payload)
+    : undefined;
   return runWorldCommand(
     { ...request, ...(clockCommand === undefined ? {} : { clockCommand }) },
     ports,
+    ruleControl,
   );
 }
 
@@ -415,11 +424,14 @@ export async function executeWorldCommand(
 async function runWorldCommand(
   request: WorldCommandRequest,
   ports: WorldCommandPorts,
+  ruleControl?: RuleControl,
 ): Promise<WorldCommandResult> {
   const { authorization, command, commandBytes, route, authorityDecision } = request;
   const kernel = ports.kernel ?? executeWorldKernel;
   const behavior =
-    authorityDecision.outcome === "allow" && request.clockCommand === undefined
+    authorityDecision.outcome === "allow" &&
+    request.clockCommand === undefined &&
+    ruleControl === undefined
       ? await ports.behavior.behaviorFor({
           tenantId: command.target.tenantId,
           worldId: command.target.worldId,
@@ -468,6 +480,9 @@ async function runWorldCommand(
         if (request.trustedWallTime === undefined)
           throw new TypeError("trusted clock wall time required");
         return runClock(journalRequest, request.clockCommand, request.trustedWallTime(), locked);
+      }
+      if (ruleControl !== undefined) {
+        return appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl);
       }
       if (behavior === undefined) throw new TypeError("a denied command never runs the kernel");
       const folded: FoldedLearned =
@@ -556,17 +571,32 @@ function runClock(
     locked.document.state.simulationTime,
     wallTime,
   );
+  return appendControl(
+    request,
+    locked,
+    CLOCK_POLICY_CHANGED,
+    {
+      reason: request.command.type,
+      previousVersion: locked.clockPolicy.version.toString(),
+      clockPolicy: encodeCanonicalNode(clockPolicy),
+    },
+    clockPolicy,
+  );
+}
+
+function appendControl(
+  request: JournalExecuteRequest,
+  locked: LockedPartitionState,
+  type: typeof CLOCK_POLICY_CHANGED | typeof RULE_CONTROL_CHANGED,
+  payload: object,
+  clockPolicy?: TimelineClockPolicy,
+): WorldCommandAppend {
   const route = request.route;
-  if (route === undefined) throw new TypeError("clock command route required");
-  const payload = {
-    reason: request.command.type,
-    previousVersion: locked.clockPolicy.version.toString(),
-    clockPolicy: encodeCanonicalNode(clockPolicy),
-  };
+  if (route === undefined) throw new TypeError("control command route required");
   const event: JournalEventDraft = {
     schemaVersion: 2,
     eventId: decodeOpaqueId(`${request.command.commandId}:event:0`, "EventId"),
-    type: CLOCK_POLICY_CHANGED,
+    type,
     ...route,
     simulationTime: locked.document.state.simulationTime,
     correlationId: request.command.context.correlationId,
@@ -574,7 +604,7 @@ function runClock(
       ...request.command.attribution,
       authorityDecisionId: request.authorityDecision.authorityDecisionId,
     },
-    policyVersions: { clock: clockPolicy.version.toString() },
+    policyVersions: clockPolicy === undefined ? {} : { clock: clockPolicy.version.toString() },
     privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
     payloadHash: computePayloadHash(payload),
     payload,
@@ -584,7 +614,7 @@ function runClock(
   return {
     outcome: "committed",
     events: [event],
-    clockPolicy,
+    ...(clockPolicy === undefined ? {} : { clockPolicy }),
     state,
     schedules: { done: [], put: [] },
     continuation:
@@ -598,7 +628,7 @@ function runClock(
       complete: locked.continuation === undefined,
       eventCount: 1,
       stateHash: state.stateHash,
-      clockPolicy: encodeCanonicalNode(clockPolicy),
+      ...(clockPolicy === undefined ? {} : { clockPolicy: encodeCanonicalNode(clockPolicy) }),
     },
     projectionDelta: null,
   };

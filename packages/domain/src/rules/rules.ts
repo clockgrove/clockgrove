@@ -136,6 +136,10 @@ function oneOf<T extends string>(value: unknown, path: string, allowed: readonly
 }
 
 const RULE_ID = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/;
+
+export function isRuleId(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 128 && RULE_ID.test(value);
+}
 const NAME = /^[a-z][A-Za-z0-9]*$/;
 const KEY = /^[a-z][A-Za-z0-9_]*$/;
 
@@ -339,8 +343,7 @@ export function validateRuleDefinition(
   if (r["schemaVersion"] !== RULE_SCHEMA_VERSION)
     fail(`${path}.schemaVersion`, `expected ${RULE_SCHEMA_VERSION}`, "rule.schema-version");
   const id = r["id"];
-  if (typeof id !== "string" || id.length > 128 || !RULE_ID.test(id))
-    fail(`${path}.id`, "expected a namespaced dotted identifier", "rule.type");
+  if (!isRuleId(id)) fail(`${path}.id`, "expected a namespaced dotted identifier", "rule.type");
   const version = intInRange(r["version"], `${path}.version`, 1, Number.MAX_SAFE_INTEGER);
   const trigger = parseTrigger(r["trigger"], `${path}.trigger`);
 
