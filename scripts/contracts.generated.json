@@ -14,9 +14,11 @@
 
     "cognition.ts": "2c6f4e44067c644b8d997795d67bcd5ff25bcd1859085ce13f16295c7018d18b",
 
-    "cognitive-events.ts": "bc2660e439a1c4a4529769c7b3dbd4161fe47f745d1c53886622f2b15cda7e63",
+    "cognitive-events.ts": "403e333bccfd4f71de91a6be8714166ed2ae82fd64b6df952bf203d866fb2f5e",
 
     "conformance.ts": "e9acbf2dd7a648754751a0678256be6ebbb596dfc63cfc73a35579f4fa10b9a1",
+
+    "consolidation.ts": "f520642f02cd1f11c3ca407b345b1d7b9f096300a15f2f5d1066ee2d5cf31d0d",
 
     "conversations.ts": "16b494cd1cef80b4410e2193c6bd79be823c382207bfc0b57f29378588a9dfc5",
 
@@ -30,7 +32,7 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "b4f8ffcb3ce8b95cd49e00e5e0a96e9a212e45978c7b92a6c461e07272b112cc",
+    "index.ts": "7fd7aa5e97eaf13786bd35ddc2131053c5a196eaa76dfd098b66250a33854c8f",
 
     "ingestion.ts": "7b9eed537cac0939e7982d4cb89bc28c2959c28a74fdd57fec988f7216df9ae9",
 
