@@ -768,11 +768,6 @@ async function runDeployment() {
         "provider environment mismatch",
       );
       wrangler.account_id = config.safeIds.cloudflareAccountId;
-      wrangler.assets = {
-        directory: path.join(evidenceDirectory, "build/web"),
-        binding: "ASSETS",
-        run_worker_first: ["/v1/*"],
-      };
       const wranglerFile = path.join(work, "wrangler.json");
       await writeFile(wranglerFile, JSON.stringify(wrangler));
       const wranglerBin = path.join(root, "node_modules/.bin/wrangler");
