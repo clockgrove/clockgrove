@@ -6,10 +6,10 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { root } from "../../scripts/ci/evidence.mjs";
-import { withEnvironmentPlans, zeroResource } from "../../scripts/infra-plan.mjs";
 import { fixtureWorldScope, mintTestOwnerToken } from "../../apps/runtime/local/hosted-fixture.ts";
 import { ApiRefusal, WorldClient } from "../../packages/client/src/index.ts";
+import { root } from "../../scripts/ci/evidence.mjs";
+import { withEnvironmentPlans, zeroResource } from "../../scripts/infra-plan.mjs";
 
 const target = process.env.CLOCKGROVE_CLOUD_ENVIRONMENT;
 if (!target) throw new Error("run the cloud suite with pnpm test:cloud [environment]");

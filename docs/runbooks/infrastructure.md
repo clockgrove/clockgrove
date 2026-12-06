@@ -82,7 +82,7 @@ Each `infra/environments/<environment>.json` holds resource names, domains, `clo
 - `local` and `ci` plan offline without credentials and must be empty.
 - `development` and `staging` need `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, routing metadata and the [state settings](#opentofu-state).
 
-`pnpm test:cloud [environment]` (default `staging`) plans twice and expects the same digest and no change. On a hosted environment it also expects the origin to answer over HTTPS and refuse an unauthenticated runtime request with 401.
+`pnpm test:cloud [environment]` (default `staging`) plans twice and expects the same digest and no change. On a hosted environment it also expects the origin to answer over HTTPS and refuse an unauthenticated runtime request with 401. Where the environment names `authentication.testOwner`, it needs `TRUSTED_ISSUER_KEYS`: it mints a 30-second token of the test issuer for the test owner, reads the fixture world's status through `@clockgrove/client` and expects the answer for that world's scope, then repeats the request after the token expires and expects 401.
 
 ## Setting up a hosted environment
 
