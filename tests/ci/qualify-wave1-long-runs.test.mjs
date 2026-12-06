@@ -138,8 +138,11 @@ it("fails a long run whose reference differs or is missing and keeps its actual 
   const stale = path.join(root, "worlds/fixture/reference/long-runs/goldens/long-run-30-days.json");
   const roomy = { durationMs: 600_000, peakMemoryBytes: 8 * 2 ** 30 };
   const evidence = path.join(directory, "references-evidence");
+  // The reference check reads one runtime's bundle; Node and workerd identity is proven above, so
+  // these runs use Node alone and the file stays inside its tier-0 budget.
   const outcome = await qualifyLongRuns({
     directory: evidence,
+    runtimes: ["node"],
     plan: [
       {
         ...(await shortRun("fixture/reference", 8_640_000_000n, 48, 24n * HOUR)),
@@ -150,10 +153,7 @@ it("fails a long run whose reference differs or is missing and keeps its actual 
         referenceFile: path.join(directory, "absent.json"),
       },
     ],
-    budgets: {
-      "clockgrove.fixture-hall long-run-30-days node": roomy,
-      "clockgrove.fixture-hall long-run-30-days workers": roomy,
-    },
+    budgets: { "clockgrove.fixture-hall long-run-30-days node": roomy },
     concurrency: 2,
     log: () => {},
   });
