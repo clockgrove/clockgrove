@@ -34,7 +34,7 @@ The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stay
 
 The unit of deployment is a world pack with a pinned Clockgrove, in the developer's own cloud accounts. The deploy tooling ([`release.yml`](../../.github/workflows/release.yml), [`deploy.mjs`](../../scripts/ci/deploy.mjs)) deploys only this repository's qualified main commits; deploying a developer's own pack is not built yet.
 
-Each `infra/environments/<environment>.json` holds resource names, domains, `cloudflareZonePlan`, `safeIds` (Cloudflare account and zone IDs), retention, budgets, compatibility date, model aliases and `authentication`. Unknown fields are refused. Zero IDs and `example.org` domains are placeholders to replace before planning. A zone allows one entry-point ruleset per phase, so each hosted environment needs its own zone.
+Each `infra/environments/<environment>.json` holds resource names, domains, `cloudflareZonePlan`, `safeIds` (Cloudflare account and zone IDs), retention, budgets, compatibility date, model aliases and `authentication`. Unknown fields are refused. Zero IDs and `example.org` domains are placeholders, replaced before planning. A zone allows one entry-point ruleset per phase, so each hosted environment needs its own zone.
 
 `cloudflareZonePlan` (`free`, or `paid` for Pro and up) picks the rate-limit rule; Free allows only the Path field and 10-second periods ([Cloudflare rate limiting](https://developers.cloudflare.com/waf/rate-limiting-rules/#availability)):
 
@@ -127,7 +127,7 @@ The deploy withholds output that may hold secrets. What it prints names the caus
 | `Cloudflare account workers.dev subdomain unavailable …` | No workers.dev subdomain | Step 3a |
 | `database migrations` fails with `available pgvector extension must be exactly one of …; found <version>` | Neon ships an unaccepted pgvector version | Add it to `supportedPgvectorVersions` in `scripts/database/lib.mjs` |
 | `database migrations` fails with `the database already holds another clockgrove schema; …` | The environment was deployed with another baseline; a database is recreated from the baseline, never changed ([database runbook](database.md)) | Delete the Neon database (its data is lost), then dispatch again |
-| `fixture world provisioning failed; <reason>` | The fixture world or its test owner could not be set up: a pack refusal code, a link of the test owner's issuer and subject to another principal, a PostgreSQL SQLSTATE and constraint, or an error class (such as `ProvisioningCaseFailedError`) | A pack refusal is fixed in `worlds/fixture`; a conflicting link is removed or `authentication.testOwner` changed; then dispatch again, which finishes a part-way setup |
+| `fixture world provisioning failed; <reason>` | What `<reason>` names | Fix it; dispatch again |
 | No successful dispatched Quality run | No candidate cut or finished | [Cut one](release.md#release-candidates) |
 
 ### Moving a deployment to the Clockgrove names
@@ -144,7 +144,7 @@ The hand-dispatched **Retire a deployment** workflow (`.github/workflows/retire.
 4. **Destroy the old resources.** It empties the three buckets and applies a reviewed `tofu plan -destroy` without `prevent_destroy`. It refuses a plan deleting a name the commit did not deploy.
 5. **Check.** No old name but the metrics dataset remains in Cloudflare or Neon.
 
-A dry run only lists; review it, then dispatch with `dry_run` off. Stopped midway, dispatch again. See [Held lock](#held-lock) and [Lost state](#lost-state).
+A dry run only lists; review it, then dispatch without `dry_run`. Stopped midway, dispatch again. See [Held lock](#held-lock) and [Lost state](#lost-state).
 
 6. **Deploy** as in [Setting up a hosted environment](#setting-up-a-hosted-environment), step 8; set hand-set secrets again.
 7. **Verify.** `pnpm infra:plan staging` shows no change; `pnpm test:cloud staging` passes.
@@ -170,7 +170,7 @@ The deploy runs on a fresh GitHub-hosted `ubuntu-26.04` VM, with a 45-minute tim
 
 ### OpenTofu state
 
-`development` and `staging` keep state in R2 through the S3-compatible backend at `<environment>/terraform.tfstate`, endpoint `https://<cloudflareAccountId>.r2.cloudflarestorage.com`. A lock object, written with R2 conditional writes, stops concurrent runs. State has no OpenTofu encryption; R2 encrypts at rest and only the bucket-scoped token reaches it.
+`development` and `staging` keep state in R2 through the S3-compatible backend at `<environment>/terraform.tfstate`, endpoint `https://<cloudflareAccountId>.r2.cloudflarestorage.com`. An R2 conditional-write lock object stops concurrent runs. State has no OpenTofu encryption; R2 encrypts at rest and only the bucket-scoped token reaches it.
 
 | Name | Kind | Value |
 | --- | --- | --- |
@@ -178,7 +178,7 @@ The deploy runs on a fresh GitHub-hosted `ubuntu-26.04` VM, with a 45-minute tim
 | `INFRA_STATE_ACCESS_KEY_ID` | Environment secret | The bucket-scoped token's access key ID. |
 | `INFRA_STATE_SECRET_ACCESS_KEY` | Environment secret | The bucket-scoped token's secret access key. |
 
-- Plans run in a temporary copy of `infra/`, removed after.
+- Plans run in a temporary `infra/` copy, removed after.
 - After each successful apply the deploy writes `<environment>/backups/<UTC time>-<stage>-<commit>.tfstate` and keeps the newest 15.
 
 `pnpm infra:state <command> <environment>` (`development` or `staging`, state settings in the shell) never prints state:
@@ -212,7 +212,7 @@ Then run `pnpm exec wrangler secret delete AUTH_DATABASE_URL --config infra/wran
 
 The Neon project, Turnstile widget and Access service token lack unique names. When state does not record one, the deploy and `infra:plan` look it up by name and refuse if it exists.
 
-To recover, restore the newest backup:
+Restore the newest backup:
 
 ```bash
 pnpm infra:state backups staging
@@ -225,15 +225,15 @@ Resources a later failed apply created are not in the backup; `tofu import` each
 
 An interrupted run leaves `<environment>/terraform.tfstate.tflock`. The deploy and `infra:plan` refuse with its holder, age and ID. Nothing clears it automatically.
 
-Clear it only when no deploy, `infra:plan` or `test:cloud` runs against that environment: `pnpm infra:state unlock staging <lock ID>`. Handle resources an interrupted apply created as under [Lost state](#lost-state).
+Clear it only when nothing (deploy, `infra:plan`, `test:cloud`) runs against that environment: `pnpm infra:state unlock staging <lock ID>`. Handle resources an interrupted apply created as under [Lost state](#lost-state).
 
 After `stopped: no result within <n> s` at an OpenTofu call:
 
-1. If OpenTofu was killed after the grace, the lock is held; clear it as above once it is 60 minutes old. Otherwise OpenTofu released it; confirm with `pnpm infra:state lock staging`.
+1. If OpenTofu was killed after the grace, the lock is held; clear it once 60 minutes old. Otherwise OpenTofu released it; confirm with `pnpm infra:state lock staging`.
 2. For a provision call, check the Neon project's operations (console or `GET /projects/<id>/operations`). The provider waits forever on one that ended `failed`, `cancelled` or `skipped`; dispatch only once Neon resolved it.
 3. Dispatch again. A timed-out call is never retried within a deploy.
 
-`not started: ... budget` means earlier calls were slow; find why, then dispatch again.
+`not started: ... budget`: earlier calls were slow; find why, dispatch again.
 
 #### Database and publication timeouts
 
