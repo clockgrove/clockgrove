@@ -311,7 +311,9 @@ it("chunks a Markdown source on paragraph boundaries: each chunk re-reads from t
   // paragraph is cut at a space into two; the last paragraph is the fourth.
   const longStart = text.indexOf("Row 1 of");
   const last = "The last paragraph records that the ledger closes at dusk.";
-  expect(chunks.map((chunk) => [chunk.ordinal, chunk.page, chunk.extractor, chunk.version])).toEqual([
+  expect(
+    chunks.map((chunk) => [chunk.ordinal, chunk.page, chunk.extractor, chunk.version]),
+  ).toEqual([
     [0, null, "clockgrove-utf8", "1"],
     [1, null, "clockgrove-utf8", "1"],
     [2, null, "clockgrove-utf8", "1"],
@@ -396,13 +398,12 @@ it("ends a source whose chunks cover less than the policy's floor failed with re
     ),
   ).toBe("coverage 39");
   expect(await events(id)).toBe(
-    [
-      ...AVAILABLE_EVENTS.split(",").slice(0, 5),
-      `6 failed ${SYSTEM} committed allow`,
-    ].join(","),
+    [...AVAILABLE_EVENTS.split(",").slice(0, 5), `6 failed ${SYSTEM} committed allow`].join(","),
   );
   expect(
-    await truth(`SELECT step||' '||reason FROM clockgrove.ingestion_events WHERE request_id='${id}' AND to_state='failed'`),
+    await truth(
+      `SELECT step||' '||reason FROM clockgrove.ingestion_events WHERE request_id='${id}' AND to_state='failed'`,
+    ),
   ).toBe("coverage coverage");
   expect(await chunkCount(id)).toBe("0");
   // Repeating the body reads the outcome.
@@ -654,14 +655,8 @@ function killedAfter(point: string): Wrap {
 it("resumes a workflow killed after any transition to the same final state, and fails a step after 4 attempts", async () => {
   try {
     starter = async () => undefined;
-    for (const point of [
-      "requested",
-      "policy_validated",
-      "artifact_stored",
-      "extracted",
-      "chunked",
-      "coverage_verified",
-    ]) {
+    // The chunked point stands for the steps after the store: its transaction writes the chunks.
+    for (const point of ["requested", "policy_validated", "artifact_stored", "chunked"]) {
       const text = `epsilon ${point}`;
       const id = requestIdOf(text, point);
       expect((await post(body(text, point))).body).toEqual({

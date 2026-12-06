@@ -61,15 +61,25 @@ export interface IngestionChunkSpan {
 
 export interface IngestionChunking {
   readonly chunks: readonly IngestionChunkSpan[];
-  /** Non-whitespace code points of every extracted text. */
-  readonly extractableCharacters: number;
 }
 
 const WHITESPACE = /\s/u;
 
-function nonWhitespace(text: string): number {
+/** Whether the code unit at `index` is `\s` whitespace; ASCII without a regular expression. */
+function isWhitespace(text: string, index: number): boolean {
+  const code = text.charCodeAt(index);
+  if (code < 0x80) return code === 0x20 || (code >= 0x09 && code <= 0x0d);
+  return WHITESPACE.test(text[index] as string);
+}
+
+/** Non-whitespace code points of `text.slice(start, end)`. */
+function nonWhitespace(text: string, start = 0, end = text.length): number {
   let count = 0;
-  for (const character of text) if (!WHITESPACE.test(character)) count += 1;
+  for (let index = start; index < end; index += 1) {
+    const code = text.charCodeAt(index);
+    // A low surrogate ends a code point its high surrogate already counted.
+    if ((code < 0xdc00 || code > 0xdfff) && !isWhitespace(text, index)) count += 1;
+  }
   return count;
 }
 
@@ -135,7 +145,7 @@ function pieces(text: string, paragraph: Paragraph, limit: number): Paragraph[] 
     let lastSpace = -1;
     while (index < paragraph.end && points < limit) {
       const code = text.charCodeAt(index);
-      if (index > start && WHITESPACE.test(text[index] as string)) lastSpace = index;
+      if (index > start && isWhitespace(text, index)) lastSpace = index;
       index += code >= 0xd800 && code <= 0xdbff ? 2 : 1;
       points += 1;
     }
@@ -146,9 +156,17 @@ function pieces(text: string, paragraph: Paragraph, limit: number): Paragraph[] 
     const cut = lastSpace > start ? lastSpace : index;
     out.push({ start, end: text.slice(start, cut).trimEnd().length + start });
     start = cut;
-    while (start < paragraph.end && WHITESPACE.test(text[start] as string)) start += 1;
+    while (start < paragraph.end && isWhitespace(text, start)) start += 1;
   }
   return out;
+}
+
+/** Non-whitespace code points of every extracted text: the coverage denominator. */
+export function ingestionExtractableCharacters(extraction: IngestionExtraction): number {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let count = 0;
+  for (const page of extraction.pages) count += nonWhitespace(decoder.decode(page.bytes));
+  return count;
 }
 
 /**
@@ -161,10 +179,8 @@ export function chunkIngestionExtraction(extraction: IngestionExtraction): Inges
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const limit = INGESTION_CHUNK_MAX_CHARACTERS;
   const chunks: IngestionChunkSpan[] = [];
-  let extractableCharacters = 0;
   for (const page of extraction.pages) {
     const text = decoder.decode(page.bytes);
-    extractableCharacters += nonWhitespace(text);
     const spans: Paragraph[] = [];
     let open: Paragraph | undefined;
     for (const paragraph of paragraphs(text)) {
@@ -201,9 +217,9 @@ export function chunkIngestionExtraction(extraction: IngestionExtraction): Inges
         byteStart: advance(span.start),
         byteEnd: advance(span.end),
         content,
-        characters: nonWhitespace(content),
+        characters: nonWhitespace(text, span.start, span.end),
       });
     }
   }
-  return { chunks, extractableCharacters };
+  return { chunks };
 }

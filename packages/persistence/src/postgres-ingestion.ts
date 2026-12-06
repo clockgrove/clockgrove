@@ -66,8 +66,8 @@ const REQUEST_COLUMNS = `request_id, tenant_id, world_id, timeline_id, space_id,
   authority_mode, retention, refresh, client_request_key, state, failed_step, rejection_reason,
   failure_reason, artifact_id, request_hash, extractor, extractor_version, extractable_characters`;
 
-/** Chunks per INSERT statement (decision: keeps each statement's arrays small). */
-const CHUNK_BATCH = 500;
+/** Chunks per INSERT statement (decision: at most about 4 MB of content per statement). */
+const CHUNK_BATCH = 2_000;
 
 const utf8 = new TextEncoder();
 
@@ -441,7 +441,8 @@ export class PostgreSqlIngestionStore implements IngestionStore {
         change.to,
         {
           step: change.to === "failed" ? change.step : null,
-          reason: change.to === "rejected" || change.to === "failed" ? (change.reason ?? null) : null,
+          reason:
+            change.to === "rejected" || change.to === "failed" ? (change.reason ?? null) : null,
           artifactId,
           extraction: change.to === "extracted" ? change.extraction : null,
         },
@@ -465,11 +466,12 @@ export class PostgreSqlIngestionStore implements IngestionStore {
            byte_end, content, content_sha256, characters, privacy_class, principal_id)
          SELECT q.tenant_id, q.world_id, q.timeline_id, q.request_id, c.ordinal, q.artifact_id,
                 q.source_sha256, q.extractor, q.extractor_version, c.page, c.byte_start, c.byte_end,
-                c.content, c.content_sha256, c.characters, q.privacy_class, $3
+                c.content, encode(sha256(convert_to(c.content, 'UTF8')), 'hex'), c.characters,
+                q.privacy_class, $3
            FROM clockgrove.ingestion_requests AS q
           CROSS JOIN unnest($4::integer[], $5::integer[], $6::integer[], $7::integer[], $8::text[],
-                            $9::text[], $10::integer[])
-                AS c (ordinal, page, byte_start, byte_end, content, content_sha256, characters)
+                            $9::integer[])
+                AS c (ordinal, page, byte_start, byte_end, content, characters)
           WHERE q.tenant_id = $1 AND q.request_id = $2`,
         [
           envelope.tenantId,
@@ -480,7 +482,6 @@ export class PostgreSqlIngestionStore implements IngestionStore {
           batch.map((chunk) => chunk.byteStart),
           batch.map((chunk) => chunk.byteEnd),
           batch.map((chunk) => chunk.content),
-          batch.map((chunk) => chunk.contentSha256),
           batch.map((chunk) => chunk.characters),
         ],
       );

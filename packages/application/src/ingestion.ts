@@ -32,6 +32,7 @@ import {
   extractIngestionSource,
   type IngestionChunkSpan,
   type IngestionPdfExtractor,
+  ingestionExtractableCharacters,
 } from "./ingestion-extraction.js";
 import { lifecycleRecord } from "./lifecycle-workflows.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
@@ -207,15 +208,15 @@ export interface IngestionExtractionRecord {
   readonly extractableCharacters: number;
 }
 
-/** A chunk to write: its span and its own hash; provenance comes from the request row. */
+/** A chunk to write: its span; its hash is the store's, its provenance the request row's. */
 export interface IngestionChunkWrite extends IngestionChunkSpan {
   readonly ordinal: number;
-  /** Lowercase SHA-256 hex of the content's UTF-8 bytes. */
-  readonly contentSha256: string;
 }
 
 /** A stored chunk with its provenance (`clockgrove.ingestion_chunks`). */
 export interface IngestionChunkRecord extends IngestionChunkWrite {
+  /** Lowercase SHA-256 hex of the content's UTF-8 bytes. */
+  readonly contentSha256: string;
   readonly requestId: string;
   readonly artifactId: ArtifactId;
   /** The source artifact's SHA-256 hex. */
@@ -516,7 +517,7 @@ async function stepFrom(
         extraction: {
           extractor: extraction.extractor,
           extractorVersion: extraction.extractorVersion,
-          extractableCharacters: chunkIngestionExtraction(extraction).extractableCharacters,
+          extractableCharacters: ingestionExtractableCharacters(extraction),
         },
       });
       return { disposition: "continue" };
@@ -533,13 +534,10 @@ async function stepFrom(
         extraction.extractorVersion !== record.extraction.extractorVersion
       )
         throw new Error(`ingestion request ${record.requestId} was extracted by another version`);
-      const chunks: IngestionChunkWrite[] = [];
-      for (const [ordinal, chunk] of chunkIngestionExtraction(extraction).chunks.entries())
-        chunks.push({
-          ...chunk,
-          ordinal,
-          contentSha256: await ingestionSourceSha256(utf8.encode(chunk.content)),
-        });
+      const chunks = chunkIngestionExtraction(extraction).chunks.map((chunk, ordinal) => ({
+        ...chunk,
+        ordinal,
+      }));
       await ports.store.transition(authorization, envelope, {
         from: "extracted",
         to: "chunked",
