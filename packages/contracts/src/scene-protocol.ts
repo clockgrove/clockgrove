@@ -19,6 +19,13 @@ import type { InteractionSummary } from "./scene-interactions.js";
 import { decodeInteractionSummary } from "./scene-interactions.js";
 import { decodeSceneSurfaces, type SceneSurfaces } from "./scene-surfaces.js";
 import {
+  SCENE_CLIENT_VERSION,
+  SCENE_PROJECTION_VERSION,
+  SCENE_PROTOCOL_VERSION,
+} from "./scene-versions.js";
+import { validateCompatibility } from "./scene-wire.generated.js";
+import { decodeSceneWire } from "./scene-wire.js";
+import {
   array,
   ContractDecodeError,
   exactKeys,
@@ -33,11 +40,7 @@ import {
   w3cTraceparent,
 } from "./validation.js";
 
-/** Successor freeze versions are independent of diagnostic v1 and HTTP LivingScene v1. */
-export const SCENE_PROTOCOL_VERSION = 1;
-/** The one projection version. Decoders accept it alone; any other is `unsupported_projection_version`. */
-export const SCENE_PROJECTION_VERSION = 2;
-export const SCENE_CLIENT_VERSION = 1;
+export { SCENE_CLIENT_VERSION, SCENE_PROJECTION_VERSION, SCENE_PROTOCOL_VERSION };
 export type SceneLane = "projection" | "transient" | "operator";
 export interface SceneEnvelope<T> extends BrowserScope {
   readonly protocolVersion: number;
@@ -51,7 +54,7 @@ export interface SceneEnvelope<T> extends BrowserScope {
 }
 export interface SceneCompatibility {
   readonly projectionVersion: typeof SCENE_PROJECTION_VERSION;
-  readonly clientVersion: 1;
+  readonly clientVersion: typeof SCENE_CLIENT_VERSION;
 }
 export type SceneCompatibilityCode =
   | "unsupported_protocol_version"
@@ -93,11 +96,8 @@ export function decodeSceneCompatibility(
       SCENE_CLIENT_VERSION,
       `${path}.clientVersion`,
     );
-  exactKeys(v, ["projectionVersion", "clientVersion"], [], path);
-  return {
-    projectionVersion: SCENE_PROJECTION_VERSION,
-    clientVersion: 1,
-  };
+  decodeSceneWire(validateCompatibility, v, path);
+  return { projectionVersion: SCENE_PROJECTION_VERSION, clientVersion: SCENE_CLIENT_VERSION };
 }
 export interface SceneAudience {
   readonly kind: "observer";
