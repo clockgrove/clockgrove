@@ -1,0 +1,175 @@
+import { type BeliefCheckShadowRecord, beliefCheckShadowReport } from "@clockgrove/application";
+import type { ScriptedDecisionStep } from "@clockgrove/model-gateway";
+import { expect, it, vi } from "vitest";
+import { advanceCommand } from "../world-fixture.js";
+import {
+  inspectNativeWorldOwner,
+  isNativeWorldOwnerChild,
+  type NativeWorldOwner,
+  runNativeWorldOwnerProcess,
+  withNativeWorldOwner,
+} from "../world-owner/native-harness.js";
+
+const FILE = "apps/runtime/test/decision-evidence/belief-check.postgres.test.ts";
+
+async function settle(owner: NativeWorldOwner) {
+  const query = new URLSearchParams(owner.scope);
+  expect((await owner.request(`/scene/perception-passes?${query}`, null)).status).toBe(200);
+}
+
+async function meals(owner: NativeWorldOwner) {
+  let ordinal = 0;
+  const eat = async (quantity: number) =>
+    owner.submit({
+      ...advanceCommand(
+        owner.world,
+        `meal-${ordinal++}`,
+        0n,
+        BigInt(await owner.sql("SELECT revision::text FROM clockgrove.partition_states")),
+      ),
+      type: "resource.consume",
+      payload: {
+        schemaVersion: 1,
+        consumerId: "fixture.keeper",
+        objectId: "fixture.snack-dish",
+        kind: "food",
+        quantity,
+      },
+    });
+  let at = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
+  let meal = await eat(1);
+  for (let step = 0; meal.status !== 200 && step < 20; step += 1) {
+    at += 21_600_000n;
+    const advanced = await owner.submit(
+      advanceCommand(owner.world, `before-meal-${step}`, at, null),
+    );
+    expect(advanced.status, JSON.stringify(advanced.body)).toBe(200);
+    await settle(owner);
+    meal = await eat(1);
+  }
+  expect(meal.status, JSON.stringify(meal.body)).toBe(200);
+  await settle(owner);
+  let emptied = await eat(8);
+  for (let quantity = 7; emptied.status !== 200 && quantity > 0; quantity -= 1)
+    emptied = await eat(quantity);
+  expect(emptied.status, JSON.stringify(emptied.body)).toBe(200);
+  await settle(owner);
+  return stateAndBeliefs(owner);
+}
+
+async function stateAndBeliefs(owner: NativeWorldOwner) {
+  return {
+    state: (await inspectNativeWorldOwner(owner)).partition.document,
+    stateHash: await owner.sql("SELECT state_hash FROM clockgrove.partition_states"),
+    beliefs: await owner.sql(
+      `SELECT json_agg(payload ORDER BY actor_id, payload->>'beliefId', (payload->>'revision')::int)
+         FROM clockgrove.cognitive_events WHERE event_type = 'BeliefRevised'`,
+    ),
+  };
+}
+
+async function advancePastMeal(owner: NativeWorldOwner) {
+  const at = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
+  const command = advanceCommand(owner.world, "after-meal", at + 1n, null);
+  expect((await owner.submit(command)).status).toBe(200);
+  await settle(owner);
+  return stateAndBeliefs(owner);
+}
+
+const evidence = async (owner: NativeWorldOwner): Promise<BeliefCheckShadowRecord[]> =>
+  JSON.parse(
+    await owner.sql(
+      `SELECT coalesce(json_agg(payload ORDER BY partition_sequence), '[]') FROM clockgrove.events
+        WHERE event_type = 'DecisionShadowRecorded' AND payload->>'pointId' = 'belief-check'
+          AND privacy_class = 'operator_evidence'`,
+    ),
+  );
+
+it.skipIf(isNativeWorldOwnerChild())(
+  "runs belief checks in the native owner",
+  async () => {
+    await runNativeWorldOwnerProcess(FILE, "fixture/reference");
+  },
+  120_000,
+);
+
+it.skipIf(!isNativeWorldOwnerChild())(
+  "journals the Choice and Boolean while keeping the same beliefs and replayed state with shadow off or on",
+  async () => {
+    const script: ScriptedDecisionStep = {
+      kind: "answer",
+      answer: { type: "choice", label: "contradicts", confidence: 0.9 },
+      answers: { novel: { type: "boolean", label: "true", confidence: 0.9 } },
+      costUsd: 0.000028,
+    };
+    vi.stubEnv("BELIEF_CHECK_SHADOW_CONFIG", undefined);
+    vi.stubEnv("NATIVE_BELIEF_CHECK_SHADOW_SCRIPT", JSON.stringify(script));
+    try {
+      await withNativeWorldOwner(async (owner) => {
+        const calls = () =>
+          owner.logs().filter((line) => line.includes("native-belief-check-called"));
+        const baseline = await meals(owner);
+        expect(baseline.beliefs).toContain('"evidence": "contradicts"');
+        const advanced = await advancePastMeal(owner);
+        expect(await evidence(owner)).toEqual([]);
+        expect(calls()).toEqual([]);
+
+        vi.stubEnv(
+          "BELIEF_CHECK_SHADOW_CONFIG",
+          JSON.stringify({
+            policyVersion: "fixture-v1",
+            modelAlias: "fixture.belief-check",
+            model: "perplexity/pplx-decider-v1.2",
+            confidenceThreshold: 6500,
+            maxCalls: 2,
+            maxCostMicrousd: 100,
+            maxBatchMicrousd: 200,
+          }),
+        );
+        await owner.reset();
+        expect(await meals(owner)).toEqual(baseline);
+        await expect
+          .poll(
+            async () => ({
+              count: (await evidence(owner)).length,
+              calls: calls().length,
+              errors: owner.logs().filter((line) => line.includes("belief_check_shadow_failed")),
+            }),
+            { timeout: 30_000 },
+          )
+          .toEqual({ count: 1, calls: 1, errors: [] });
+        const records = await evidence(owner);
+        expect(records[0]).toMatchObject({
+          objectId: "fixture.keeper",
+          features: {
+            sourceEventType: "resource.consumed",
+            relation: "relieves-hunger",
+            resourceKind: "food",
+            quantityAfter: 0,
+            previousEvidence: "supports",
+          },
+          baseline: { choice: "contradicts", novel: true },
+          shadow: { status: "picked", choice: "contradicts", novel: true, confidenceBp: 9000 },
+          costMicrousd: 28,
+          latencyMs: expect.any(Number),
+        });
+        expect(beliefCheckShadowReport(records).points[0]).toMatchObject({
+          decisions: 1,
+          picked: 1,
+          agreementRate: 1,
+          noveltyAgreementRate: 1,
+          costMicrousd: 28,
+        });
+        expect(calls()).toHaveLength(1);
+        expect(await advancePastMeal(owner)).toEqual(advanced);
+        await owner.replace(true);
+        expect(await stateAndBeliefs(owner)).toEqual(advanced);
+        expect(await evidence(owner)).toEqual(records);
+        expect(calls()).toHaveLength(1);
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+  90_000,
+);

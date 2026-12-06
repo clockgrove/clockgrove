@@ -1,5 +1,6 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type {
+  BeliefCheckSubject,
   EventlessContinuationCommit,
   IngestionPorts,
   IngestionWorkflowEnvelope,
@@ -51,6 +52,7 @@ import {
   type QueueEnvelope,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import type { DecisionAdapter } from "@clockgrove/model-gateway";
 import {
   activationEventPage,
   activationEventSubscribers,
@@ -97,6 +99,7 @@ import {
   type PerceptionFocus,
   rankedEntities,
 } from "./actor-model.js";
+import { type BeliefCheckRoute, recordBeliefChecks } from "./belief-check-shadow.js";
 import {
   type CanonicalRuntimeStateSource,
   PostgreSqlCanonicalRuntimeStateSource,
@@ -1094,6 +1097,8 @@ export interface RuntimeEnvironment {
   /** The world owner's approver of protected writes, `{"principal":…}` or `{"role":…}` (issue 359). */
   readonly WORLD_APPROVER?: string;
   readonly WAKE_TRIAGE_CONFIG?: string;
+  /** Enables bounded belief checks after perception commits. */
+  readonly BELIEF_CHECK_SHADOW_CONFIG?: string;
   /** The world owner's pack size raises, JSON such as `{"resources":2048}`; absent, the defaults. */
   readonly WORLD_PACK_LIMITS?: string;
   readonly MODERATION_SHADOW_CONFIG?: string;
@@ -2516,7 +2521,11 @@ export function worldReactionNotifier(
 export async function recordPerceptionPass(
   env: RuntimeEnvironment,
   result: JournalExecuteResult,
-): Promise<{ readonly continue: boolean; readonly recorded: boolean }> {
+): Promise<{
+  readonly continue: boolean;
+  readonly recorded: boolean;
+  readonly beliefChecks?: readonly BeliefCheckSubject[];
+}> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -2527,13 +2536,34 @@ export async function recordPerceptionPass(
   try {
     return await Promise.race([
       withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-        recordCommittedPerceptions(client, composeArtifactStore(env, client), result),
+        recordCommittedPerceptions(
+          client,
+          composeArtifactStore(env, client),
+          result,
+          env.BELIEF_CHECK_SHADOW_CONFIG !== undefined,
+        ),
       ),
       deadline,
     ]);
   } finally {
     clearTimeout(timer);
   }
+}
+
+export function recordBeliefCheckPass(
+  env: RuntimeEnvironment,
+  route: BeliefCheckRoute,
+  subjects: readonly BeliefCheckSubject[],
+  adapter?: DecisionAdapter,
+): Promise<void> {
+  return recordBeliefChecks(
+    (operation) =>
+      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation),
+    env,
+    route,
+    subjects,
+    adapter,
+  );
 }
 
 /**

@@ -35,6 +35,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   createModelGateway,
+  type DecisionAdapter,
   decisionAlias,
   InMemoryModelBudget,
   type ModelGateway,
@@ -302,6 +303,7 @@ interface AlarmTestControl {
   readonly startBudget?: boolean;
 }
 interface NativeEnvironment extends RuntimeEnvironment {
+  readonly NATIVE_BELIEF_CHECK_SHADOW_SCRIPT?: string;
   readonly PROVISIONING_ENTRY: Pick<WorldProvisioningEntrypoint, "launch">;
   readonly NATIVE_PROVISIONING_FAULTS_DISABLED: boolean;
   /** One per `withNativeWorldOwner` call, kept across its restarts (`replace`). */
@@ -871,6 +873,17 @@ export class SpaceDO extends ProductionSpaceDO {
     } finally {
       this.perceptionsSettled += 1;
     }
+  }
+  protected override beliefCheckAdapter(): DecisionAdapter | undefined {
+    const source = (this.environment as NativeEnvironment).NATIVE_BELIEF_CHECK_SHADOW_SCRIPT;
+    if (source === undefined) return undefined;
+    const step = JSON.parse(source) as ScriptedDecisionStep;
+    return {
+      decide: (call) => {
+        console.log("native-belief-check-called");
+        return new ScriptedDecider({ [call.route.id]: [step] }).decide(call);
+      },
+    };
   }
   private sceneReads = 0;
   async sceneReadsTest() {
