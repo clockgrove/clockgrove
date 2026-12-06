@@ -10,8 +10,8 @@ name: Quality
 # Qualification builds the same evidence as an early warning. Decision (owner, 2026-12-01): no
 # per-PR job runs 10 minutes or more. Test tiers (docs/runbooks/testing.md, "Test tiers", issue
 # 726): the change checks run tier 0 only, and the runtime, database and replay suites only when
-# scripts/ci/affected.mjs says the change can affect them. Tier 1 (the tier1 job) runs after each
-# push to main, and a red tier 1 opens a P0 issue (tier1-report). Tier 2 is qualification.yml.
+# scripts/ci/affected.mjs says the change can affect them. Tier 1 runs after each push to main in
+# tier1.yml, and a red tier 1 opens a P0 issue there. Tier 2 is qualification.yml.
 on:
   pull_request:
   push:
@@ -245,54 +245,3 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             jq -e '.extensions.missingCommands - ["test:runtime"] == []' "$CI_EVIDENCE_DIR/evidence-manifest.json"
           fi
-
-  # Tier 1 (issue 726): the real-stack journeys, after each merge to main and never on a pull
-  # request, so it blocks no merge. 10 minutes is its total budget; a file over 60 s fails the run
-  # and names the file (scripts/test-file-limit.mjs).
-  tier1:
-    if: ${{ github.event_name == 'push' }}
-    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
-    timeout-minutes: 20
-    steps:
-      - name: Check out the commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          lfs: true
-          persist-credentials: false
-
-      - name: Set up pinned toolchain
-        uses: ./.github/actions/toolchain
-
-      - name: Install the locked dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      - name: Run tier 1
-        timeout-minutes: 10
-        run: pnpm run test:tier1
-
-  # A red tier 1 opens one P0 issue, or comments on the open one, as soon as the run fails.
-  tier1-report:
-    needs: tier1
-    if: ${{ failure() && github.event_name == 'push' }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      issues: write
-    steps:
-      - name: Check out the report script
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up repository Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24.21.0
-          package-manager-cache: false
-
-      - name: Open or update the tier 1 P0 issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: node scripts/ci/red-tier-report.mjs --tier 1
