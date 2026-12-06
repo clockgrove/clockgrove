@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, it } from "vitest";
 import { assertCommitOnMain } from "../../scripts/ci/candidate-on-main.mjs";
+import { canonicalCommands } from "../../scripts/ci/canonical-commands.mjs";
 import { changeScope, commandEnvironment, shareCommands } from "../../scripts/ci/change-checks.mjs";
 import { checklist, validateExitChecklist } from "../../scripts/ci/checklist.mjs";
 import {
@@ -20,6 +21,7 @@ import {
   recordCommand,
   validateEvidence,
 } from "../../scripts/ci/evidence.mjs";
+import { wave0Dispositions, wave0StagingUrl } from "../../scripts/ci/freeze-wave0.mjs";
 import {
   installedNativeTools,
   validateNativeRecoveryProof,
@@ -781,6 +783,65 @@ it("the Wave 0 checklist keys its special cases by item, not position", async ()
   expect(() => validateExitChecklist(twice)).toThrow("must carry proof native-recovery");
   expect(() => validateExitChecklist([{ item: "x", owner: "y", proof: "other" }])).toThrow(
     "unknown checklist proof other",
+  );
+});
+
+it("freezes all 17 Wave 0 dispositions only with passing staging and candidate evidence", () => {
+  const candidate = { commit: "c".repeat(40) };
+  const run = {
+    id: 12345,
+    path: ".github/workflows/release.yml",
+    event: "workflow_dispatch",
+    head_repository: { full_name: "clockgrove/clockgrove" },
+  };
+  const job = {
+    name: "staging / deploy",
+    conclusion: "success",
+    steps: [
+      {
+        name: "Prove the deployed environment (read-only plan and cloud suite)",
+        conclusion: "success",
+      },
+    ],
+  };
+  const artifacts = { artifacts: [{ name: `deployment-staging-${candidate.commit}` }] };
+  const staging = wave0StagingUrl(run, { jobs: [job] }, artifacts, candidate);
+  expect(() =>
+    wave0StagingUrl(run, { jobs: [{ ...job, steps: [] }] }, artifacts, candidate),
+  ).toThrow("staging deployment and cloud suite must both pass");
+  expect(() => wave0StagingUrl(run, { jobs: [job] }, artifacts, { commit: "d" })).toThrow(
+    "staging run did not retain this candidate's deployment evidence",
+  );
+  const recovery = (artifact) => ({
+    disposition: "passed",
+    artifact,
+    command: ["node"],
+    digest: "d",
+  });
+  const qualification = {
+    candidate,
+    commands: canonicalCommands.map(([, command]) => ({
+      command,
+      status: "passed",
+      outputDigest: "d",
+    })),
+    artifacts: canonicalCommands.map(([name]) => ({ path: `${name}.log`, digest: "d" })),
+    nativeRecovery: { status: "passed", evidence: ["native-recovery.json"] },
+    recovery: { status: "passed", evidence: ["local-recovery.json"] },
+    wave0Checklist: [recovery("native-recovery.json"), recovery("local-recovery.json")],
+  };
+  const acceptance = { commit: candidate.commit, review: "review", reason: "historical timing" };
+  const dispositions = wave0Dispositions(qualification, staging, acceptance);
+  expect(dispositions).toHaveLength(17);
+  expect(dispositions.map(({ disposition }) => disposition).sort()).toEqual([
+    ...Array(3).fill("accepted"),
+    ...Array(14).fill("passed"),
+  ]);
+  expect(() => wave0Dispositions(qualification, staging, { ...acceptance, commit: "d" })).toThrow(
+    "maintainer acceptance candidate mismatch",
+  );
+  expect(() => wave0Dispositions({ ...qualification, artifacts: [] }, staging, acceptance)).toThrow(
+    "Missing passing evidence for check",
   );
 });
 

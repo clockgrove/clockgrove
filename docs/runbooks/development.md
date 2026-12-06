@@ -293,4 +293,4 @@ pnpm run qualify:wave0
 - Without `CI_EVIDENCE_DIR`, it creates and prints an owned evidence directory and runs the portable runtime journey over restored PostgreSQL history. Missing bootstrap, disposal and CI facts stay pending; it never reruns canonical gates or invents receipts.
 - With hydrated LFS inputs, it builds two separate local clones with frozen, script-disabled installs and compares their build inventories exactly. Unhydrated pointers leave the comparison pending.
 - In GitHub Actions it requires every canonical receipt, the run and candidate identities and the full build inventory; both clone builds must equal the CI build.
-- Items that need independent review, hosted deployment or owner setup stay pending; tracked in issue 2. No local manifest supplies them.
+- Local receipts cover the local checks. See [Freezing Wave 0](wave0-evidence.md) for the staging evidence and review that settle the exit checklist.
