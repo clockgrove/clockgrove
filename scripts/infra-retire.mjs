@@ -311,6 +311,22 @@ export async function retire(target, commit, options = {}) {
     // What steps 3 and 4 delete.
     const scripts = new Set((await cloudflare.list(`${account}/workers/scripts`)).map((s) => s.id));
     const workerExists = scripts.has(wrangler.name);
+    // Cloudflare refuses to delete a Worker that still consumes a Queue (code 10064), so step 3
+    // first removes it from every Queue's consumers.
+    const consumers = workerExists
+      ? (await cloudflare.list(`${account}/queues`)).flatMap((queue) =>
+          (queue.consumers ?? [])
+            .filter(
+              (consumer) =>
+                (consumer.script ?? consumer.script_name ?? consumer.service) === wrangler.name,
+            )
+            .map((consumer) => ({
+              queue: queue.queue_name,
+              queueId: queue.queue_id,
+              consumerId: consumer.consumer_id,
+            })),
+        )
+      : [];
     const workflowNames = new Set((wrangler.workflows ?? []).map(({ name }) => name));
     const workflows = (await cloudflare.list(`${account}/workflows`))
       .map(({ name }) => name)
@@ -326,6 +342,7 @@ export async function retire(target, commit, options = {}) {
         })
       ).map(({ key }) => key);
     log(`Worker: ${workerExists ? wrangler.name : `${wrangler.name} (already gone)`}`);
+    for (const { queue } of consumers) log(`Queue consumer: ${queue} -> ${wrangler.name}`);
     for (const name of workflows) log(`Workflow: ${name}`);
     for (const [bucket, keys] of Object.entries(objects)) {
       log(`bucket ${bucket}: ${keys.length} objects`);
@@ -378,7 +395,11 @@ export async function retire(target, commit, options = {}) {
         return;
       }
 
-      // Step 3: the Worker, then any of its Workflows Wrangler leaves.
+      // Step 3: the Worker's Queue consumers, the Worker, then any of its Workflows Wrangler leaves.
+      for (const { queue, queueId, consumerId } of consumers) {
+        await cloudflare.delete(`${account}/queues/${queueId}/consumers/${consumerId}`);
+        log(`removed ${wrangler.name} from the consumers of Queue ${queue}`);
+      }
       if (workerExists)
         await step(
           run,

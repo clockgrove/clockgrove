@@ -139,7 +139,7 @@ The hand-dispatched **Retire a deployment** workflow (`.github/workflows/retire.
 
 1. **Hold deploys.** It refuses a live Guarded release run or held lock.
 2. **Back up.** It prints the newest state backup key.
-3. **Delete the old Worker** and its Workflows.
+3. **Delete the old Worker** and its Workflows, after detaching it from its Queues (Cloudflare refuses otherwise, code 10064).
 4. **Destroy the old resources.** It empties the three buckets and applies a reviewed `tofu plan -destroy` without `prevent_destroy`. It refuses a plan deleting a name the commit did not deploy.
 5. **Check.** No old name but the metrics dataset remains in Cloudflare or Neon.
 
