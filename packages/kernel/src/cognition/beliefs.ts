@@ -214,6 +214,7 @@ export interface BeliefEvidenceInput {
   readonly relation: BeliefRelation;
   readonly subject: string;
   readonly evidence: BeliefEvidence;
+  readonly testimonyConfidence?: number;
 }
 
 /** The food or water holder an episode's other participant is, read after the episode's event. */
@@ -324,7 +325,24 @@ export function reviseBelief(
   const previous = last?.payload;
   let confidence: number;
   let status: BeliefStatus;
-  if (evidence.evidence === "supports") {
+  const testimony = evidence.testimonyConfidence;
+  if (testimony !== undefined) {
+    if (
+      !Number.isInteger(testimony) ||
+      testimony < 0 ||
+      testimony > 10000 ||
+      evidence.evidence !== "supports"
+    )
+      throw new RangeError("testimony is supporting evidence in integer basis points");
+    if (
+      testimony === 0 ||
+      (previous !== undefined && previous.provenance.epistemic !== "hearsay") ||
+      (previous !== undefined && previous.confidence >= testimony)
+    )
+      return undefined;
+    confidence = testimony;
+    status = "active";
+  } else if (evidence.evidence === "supports") {
     confidence =
       previous === undefined
         ? policy.initialConfidence
@@ -345,8 +363,8 @@ export function reviseBelief(
         id,
         revision: at,
       })),
-      acquisition: "direct-perception",
-      epistemic: "direct",
+      acquisition: testimony === undefined ? "direct-perception" : "testimony",
+      epistemic: testimony === undefined ? "direct" : "hearsay",
       policyVersion: policy.policyVersion,
       modelVersion: "none",
     },

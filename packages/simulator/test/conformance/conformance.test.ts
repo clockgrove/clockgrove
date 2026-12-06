@@ -37,7 +37,7 @@ const RUNTIME_TIMEOUT = 240000;
  * them all here.
  */
 const PR_SCENARIOS: Readonly<Record<string, readonly string[]>> = {
-  reference: ["food-decay-and-conservation"],
+  reference: ["food-decay-and-conservation", "porch-testimony"],
   playground: ["weathered-rock"],
 };
 const everyScenario = process.env.CLOCKGROVE_CONFORMANCE_EVERY_SCENARIO === "1";

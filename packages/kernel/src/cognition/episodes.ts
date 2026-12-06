@@ -14,7 +14,8 @@ import { sha256Hex } from "../perception/sha256.js";
  * The versioned salience policy (Wave 6 §8, RW-0605): which perceptions of structured world events
  * matter enough to become an episode. A perception scores its event type's weight, plus the
  * participant bonus when the actor was the event's actor or direct target, less the reduced-detail
- * penalty; at or above the threshold it forms one `direct` episode. A `movement.completed` perceived
+ * penalty. At or above the threshold it forms an episode, `hearsay` for Tell and `direct` for
+ * other experiences. A `movement.completed` perceived
  * with a target, an actor arriving at the empty food holder it sought, weighs `emptyArrivalWeight`
  * instead, so the arriving actor forms an episode of it and a witness does not. A perception at detail
  * `none` (an event missed through inattention) scores 0. Changing any number here is a new version;
@@ -35,6 +36,7 @@ export const SALIENCE_POLICY = Object.freeze({
     "resource.consumed": 3,
     "resource.offered": 2,
     "resource.transferred": 2,
+    "social.told": 4,
   } as Readonly<Record<string, number>>),
 });
 
@@ -80,6 +82,7 @@ export function formEpisode(perception: CognitiveEventDraft): CognitiveEventDraf
   const participants = [seen.actorId, seen.targetId].filter(
     (id, index, all): id is string => id !== undefined && all.indexOf(id) === index,
   );
+  const testimony = perceived.sourceEventType === "social.told";
   const payload: EpisodeRecordedPayload = {
     episodeId,
     provenance: {
@@ -88,12 +91,12 @@ export function formEpisode(perception: CognitiveEventDraft): CognitiveEventDraf
         { kind: "perception", id: perceived.perceptionId, revision: perceived.sourceRevision },
         { kind: "event", id: perceived.sourceEventId, revision: perceived.sourceRevision },
       ],
-      acquisition: "direct-perception",
-      epistemic: "direct",
+      acquisition: testimony ? "testimony" : "direct-perception",
+      epistemic: testimony ? "hearsay" : "direct",
       policyVersion: SALIENCE_POLICY.version,
       modelVersion: "none",
     },
-    label: "direct",
+    label: testimony ? "hearsay" : "direct",
     perceptionIds: [perceived.perceptionId],
     sourceEventId: perceived.sourceEventId,
     sourceEventType: perceived.sourceEventType,

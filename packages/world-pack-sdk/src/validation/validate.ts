@@ -386,7 +386,7 @@ function checkRelationshipPolicy(value: unknown, actorIds: ReadonlySet<string>, 
       "types",
       "evidence",
     ],
-    [],
+    ["strangerTrust"],
     loc,
     "INVALID_POLICY",
   );
@@ -400,6 +400,8 @@ function checkRelationshipPolicy(value: unknown, actorIds: ReadonlySet<string>, 
   if (record.relationships !== "on" && record.relationships !== "off")
     bad("relationships", 'expected "on" or "off"');
   checkOptOutActors(record.optOutActors, actorIds, bad);
+  if (record.strangerTrust !== undefined)
+    integerIn("strangerTrust", record.strangerTrust, 0, 10000);
   const interval = record.decayIntervalMs;
   if (!Number.isSafeInteger(interval) || (interval as number) <= 0)
     bad("decayIntervalMs", "expected a positive safe integer of simulation milliseconds");

@@ -1,5 +1,6 @@
 import type {
   AttributionEnvelope,
+  BeliefRelation,
   ObjectId,
   PartitionId,
   PolicyVersionSet,
@@ -281,6 +282,14 @@ export type WorldEvent = WorldEventScope &
               payload: Readonly<{ objectId: ObjectId }> & WorldNeeds;
             }>
           | Readonly<{ type: "time.advanced"; payload: Readonly<Record<string, never>> }>
+          | Readonly<{
+              type: "social.told";
+              payload: Readonly<{
+                recipientId: string;
+                subjectId: string;
+                relation: BeliefRelation;
+              }>;
+            }>
           | BoundaryExchangeEventData
           | PurchaseEventData
           | ProcessCommandEventData
@@ -592,6 +601,8 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     simulationTime: event.simulationTime,
   };
   switch (event.type) {
+    case "social.told":
+      return createWorldState(advanced);
     case "surface.interacted":
       requireEntity(state, event.payload.actorId);
       return createWorldState({ ...advanced, surfaces: reduceSurfaceEvent(state, event) });
