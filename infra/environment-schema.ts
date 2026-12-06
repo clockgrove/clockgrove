@@ -91,9 +91,9 @@ export const environmentSchema = z
           message: "each safety rule is named once",
         }),
       /**
-       * The validation deployment's test owner (issue 2): the deploy provisions the fixture world and
-       * links this identity of one of the world's `shared-key` issuers to its owner. Absent, the deploy
-       * provisions no world.
+       * The validation deployment's test owner: the deploy provisions the fixture world and links
+       * this identity of one of the world's `shared-key` issuers to its owner. Required for staging;
+       * absent elsewhere, the deploy provisions no world.
        */
       testOwner: z.strictObject({ issuer: safe, subject: safe }).optional(),
     }),
@@ -127,6 +127,11 @@ export const environmentSchema = z
     if (manifest.authentication.providerEnvironment !== manifest.environment)
       context.addIssue({ code: "custom", message: "authentication environment mismatch" });
     const testOwner = manifest.authentication.testOwner;
+    if (manifest.environment === "staging" && testOwner === undefined)
+      context.addIssue({
+        code: "custom",
+        message: "staging declares a test owner of a shared-key test issuer",
+      });
     if (
       testOwner !== undefined &&
       !manifest.authentication.trustedIssuers.some(

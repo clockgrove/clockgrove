@@ -96,6 +96,19 @@ describe("infrastructure validator", () => {
       false,
       false,
     ]);
+    // Staging declares a test owner of a shared-key test issuer; the other environments need none.
+    for (const name of ["local", "ci", "development", "staging", "production"])
+      expect([
+        name,
+        environmentSchema.safeParse(await readJson(root, `infra/environments/${name}.json`))
+          .success,
+      ]).toEqual([name, true]);
+    const staging = await readJson(root, "infra/environments/staging.json");
+    const { testOwner: _, ...withoutOwner } = staging.authentication;
+    for (const authentication of [{ ...withoutOwner, trustedIssuers: [] }, withoutOwner])
+      expect(() => environmentSchema.parse({ ...staging, authentication })).toThrow(
+        /staging declares a test owner of a shared-key test issuer/u,
+      );
     const origins = (clientOrigins: unknown[]) =>
       environmentSchema.safeParse({
         ...base,
