@@ -1,4 +1,4 @@
-import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import { decodeCanonicalNode, type RuntimeAuthorizationContext } from "@clockgrove/application";
 
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
@@ -218,16 +218,36 @@ export class PostgreSqlRuleFiringStore {
     authorization: RuntimeAuthorizationContext,
     tenantId: string,
     commandId: string,
-  ): Promise<{ readonly status: "committed" | "rejected"; readonly result: unknown } | undefined> {
+    includeType = false,
+  ): Promise<
+    | {
+        readonly status: "committed" | "rejected";
+        readonly result: unknown;
+        readonly type?: string;
+      }
+    | undefined
+  > {
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
-        `SELECT status, result->'value' AS result FROM clockgrove.command_receipts
+        `SELECT status, result->'value' AS result,
+                CASE WHEN $3 THEN convert_from(command_bytes, 'UTF8') END AS bytes
+           FROM clockgrove.command_receipts
           WHERE tenant_id = $1 AND command_id = $2 AND status IN ('committed', 'rejected')`,
-        [tenantId, commandId],
+        [tenantId, commandId, includeType],
       );
       const row = result.rows[0] as Record<string, unknown> | undefined;
       if (row === undefined) return undefined;
-      return { status: text(row, "status") as "committed" | "rejected", result: row.result };
+      let type: string | undefined;
+      if (includeType) {
+        const [, node] = JSON.parse(text(row, "bytes")) as [string, unknown];
+        const stored = decodeCanonicalNode(node) as { type?: string; command?: { type: string } };
+        type = stored.command?.type ?? stored.type;
+      }
+      return {
+        status: text(row, "status") as "committed" | "rejected",
+        result: row.result,
+        ...(type === undefined ? {} : { type }),
+      };
     });
   }
 

@@ -1,14 +1,21 @@
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeCanonicalNode } from "@clockgrove/application";
 import type { CommandEnvelope } from "@clockgrove/contracts";
 import {
   canonicalBytes,
   executeWorldKernel,
+  ruleCommandPayload,
   sha256Hex,
   type WorldKernelInput,
   type WorldKernelOutcome,
 } from "@clockgrove/kernel";
-import { runScenario, type ScenarioKernelDriver } from "@clockgrove/simulator";
+import {
+  runScenario,
+  type ScenarioKernelCallContext,
+  type ScenarioKernelDriver,
+} from "@clockgrove/simulator";
+import { parseReference, scenarioReference } from "../../../../packages/simulator/cli/reference.js";
 import { REPO_ROOT } from "../../../../packages/simulator/cli/repo.js";
 import { decodeCanonicalBytes } from "../../../../packages/simulator/src/canonical-decode.js";
 import { scenarioDocument } from "../journal-parity.js";
@@ -19,9 +26,8 @@ import type { NativeWorldOwner } from "./native-harness.js";
 // every continuation chunk to the trusted owner RPC, and every restart step to a replaced runtime
 // that has lost its local storage. The engine still steps with the pure kernel; the native side is
 // checked where it is authoritative: the final state hash PostgreSQL holds, against a pure run's.
-// The native owner executes no pack rules until the native-owner Objective (issue 525), so both runs
-// record rule intents without running them, and the reference is the pure run with rules off, not
-// the golden, which runs them (docs/w7-rule-golden-review.md).
+// In rule parity the simulator advances its own state through its own firing commands, and the
+// native owner executes its installed rules in the post-commit pass.
 // Live decisions read the beliefs the owner's post-commit perception pass has recorded by their
 // command's start (issue 498), and the pass may lag; the driver lets it settle after each command
 // and continuation chunk, as the scenario engine settles cognition after each step. A run whose
@@ -46,6 +52,8 @@ export interface NativeRunParity {
   readonly learned?: { readonly actual: string; readonly expected: string };
   /** The run's relationship revisions, native and golden; absent when the golden records none. */
   readonly relationships?: { readonly actual: string; readonly expected: string };
+  /** The native journal's firings and commands versus the committed rule-chain reference. */
+  readonly firings?: { readonly actual: string; readonly expected: string };
 }
 
 class NativeDriver implements ScenarioKernelDriver {
@@ -60,9 +68,13 @@ class NativeDriver implements ScenarioKernelDriver {
   constructor(
     private readonly owner: NativeWorldOwner,
     private readonly ready: Promise<void>,
+    private readonly rules: boolean,
   ) {}
 
-  async call(input: WorldKernelInput): Promise<WorldKernelOutcome | undefined> {
+  async call(
+    input: WorldKernelInput,
+    context?: ScenarioKernelCallContext,
+  ): Promise<WorldKernelOutcome | undefined> {
     await this.ready;
     const call = input as unknown as {
       readonly input: { readonly command: CommandEnvelope<string, unknown> };
@@ -70,6 +82,7 @@ class NativeDriver implements ScenarioKernelDriver {
     };
     const { command } = call.input;
     const pure = executeWorldKernel(input);
+    if (context?.ruleFiringId !== undefined) return pure;
     if (call.continuation !== undefined) {
       const resumed = await this.owner.request("/resume", {
         ...this.owner.scope,
@@ -94,15 +107,19 @@ class NativeDriver implements ScenarioKernelDriver {
     this.answered.set(command.commandId, body);
     if ((response.status === 200) !== pure.ok)
       throw new Error(
-        `${command.commandId}: native ${response.status} ${body}, pure ok=${pure.ok}`,
+        `${command.commandId} (${command.type} ${stable(command.payload)} at ${stable(command.expected)}): native ${response.status} ${body}, pure ok=${pure.ok}${this.rules ? `\nNative revision: ${await this.owner.sql("SELECT revision FROM clockgrove.partition_states")}\n${await nativeFirings(this.owner)}` : ""}`,
       );
     this.commands += 1;
     return pure;
   }
 
-  /** Awaits the owner's perception passes scheduled so far. */
+  /** Awaits native reactions before sending the next command. */
   private async settle(): Promise<void> {
     const query = new URLSearchParams(this.owner.scope).toString();
+    if (this.rules) {
+      const rules = await this.owner.request(`/scene/rule-passes?${query}`, null);
+      if (rules.status !== 200) throw new Error(`rule passes status ${rules.status}`);
+    }
     const settled = await this.owner.request(`/scene/perception-passes?${query}`, null);
     if (settled.status !== 200) throw new Error(`perception passes status ${settled.status}`);
   }
@@ -247,6 +264,90 @@ function records(list: unknown, path: string): Rec[] {
   return list as Rec[];
 }
 
+/** Each engine assigns its own command and event IDs. Compare effects as a multiset. */
+function ruleLines(firings: readonly Rec[]): string {
+  return firings.map(stable).sort().join("\n");
+}
+
+function referenceFirings(run: Rec): string {
+  return ruleLines(
+    records((run.rules as Rec).firings, "rules.firings").map((firing) => {
+      const intent = firing.intent as {
+        readonly commandType: string;
+        readonly commandVersion: number;
+        readonly payload?: Rec;
+      };
+      return {
+        ruleId: firing.ruleId,
+        version: firing.ruleVersion,
+        at: (firing.trigger as Rec).firedAt,
+        kind: (firing.trigger as Rec).kind,
+        depth: firing.depth,
+        disposition: firing.disposition,
+        reason: firing.reason ?? firing.code ?? null,
+        commandType: intent.commandType,
+        commandVersion: intent.commandVersion,
+        command:
+          intent.payload === undefined
+            ? null
+            : {
+                type: intent.commandType,
+                payload: ruleCommandPayload({ ...intent, payload: intent.payload }),
+              },
+        receipt:
+          firing.disposition === "refused"
+            ? "rejected"
+            : firing.commandId === null
+              ? null
+              : "committed",
+        eventCount: firing.events ?? 0,
+        linked: true,
+      };
+    }),
+  );
+}
+
+async function nativeFirings(owner: NativeWorldOwner): Promise<string> {
+  const firings = JSON.parse(
+    await owner.sql(`
+    SELECT coalesce(json_agg(jsonb_build_object(
+      'ruleId', f.rule_id, 'version', f.rule_version, 'at', f.simulation_time::text,
+      'kind', f.trigger->>'kind', 'depth', f.depth, 'disposition', f.disposition,
+      'reason', f.reason, 'commandType', f.intent->'commandType',
+      'commandVersion', f.intent->'commandVersion',
+      'command', convert_from(r.command_bytes, 'UTF8')::jsonb, 'receipt', r.status,
+      'eventCount', coalesce(cardinality(r.canonical_event_ids), 0),
+      'linked', origin.status = 'committed' AND f.principal_id = 'system:world:' || f.world_id
+        AND (f.command_id IS NULL OR (
+          f.command_id = 'trusted:rule:' || substring(f.firing_id from 13)
+          AND r.attribution->>'immediateCauseId' = f.trigger_command_id
+          AND r.attribution->>'effectiveActorId' = 'clockgrove:rule'
+          AND cardinality(r.canonical_event_ids) = (
+            SELECT count(*) FROM clockgrove.events e
+             WHERE e.tenant_id = f.tenant_id AND e.command_id = f.command_id
+               AND e.event_id = ANY(r.canonical_event_ids)
+               AND convert_from(e.event_bytes, 'UTF8')::jsonb->>'ruleFiringId' = f.firing_id
+          )
+        ))
+    )), '[]') FROM clockgrove.rule_firings f
+      JOIN clockgrove.command_receipts origin
+        ON origin.tenant_id = f.tenant_id AND origin.command_id = f.trigger_command_id
+      LEFT JOIN clockgrove.command_receipts r
+        ON r.tenant_id = f.tenant_id AND r.command_id = f.command_id
+  `),
+  ) as Rec[];
+  return ruleLines(
+    firings.map(({ command, ...firing }) => {
+      const stored =
+        command === null ? null : (decodeCanonicalNode((command as unknown[])[1]) as Rec);
+      return {
+        ...firing,
+        command: stored === null ? null : { type: stored.type, payload: stored.payload },
+      };
+    }),
+  );
+}
+
 /** A reference run's beliefs and decisions; undefined when the run records no belief. */
 function referenceLearned(run: Rec | undefined): string | undefined {
   const cognition = run?.cognition as Rec | undefined;
@@ -294,13 +395,19 @@ async function nativeLearned(owner: NativeWorldOwner): Promise<string> {
 }
 
 /**
- * Runs every plan of `worlds/<pack>/<directory>/<scenario>` through the native owner, with rule
- * execution off, and checks each against the pure kernel's run of the same document.
+ * Runs every plan of `worlds/<pack>/<directory>/<scenario>` through the native owner and checks
+ * each against the pure kernel's run of the same document.
  */
 export async function nativeScenarioParity(
   owner: NativeWorldOwner,
   scenario: string,
-  directory: "scenarios" | "long-runs" = "scenarios",
+  {
+    directory = "scenarios",
+    rules = false,
+  }: {
+    readonly directory?: "scenarios" | "long-runs";
+    readonly rules?: boolean;
+  } = {},
 ): Promise<NativeRunParity[]> {
   const pack = owner.packName;
   const { document: recorded } = await scenarioDocument(
@@ -311,16 +418,29 @@ export async function nativeScenarioParity(
   // therefore runs such a document (the Wave 1 long runs, which opt out for their small-step-vs-
   // aggregate equivalence, not checked here) under the world's policy too, so both sides learn alike.
   const { learning: _optOut, ...learning } = recorded as Rec;
-  const document: Rec = { ...learning, rules: "off" };
+  const document: Rec = rules ? learning : { ...learning, rules: "off" };
   const reference = await pureReference(owner, document);
+  const golden = rules
+    ? parseReference(await readFile(join(REPO_ROOT, "worlds", pack, "goldens", `${scenario}.json`)))
+    : undefined;
+  if (golden === null) throw new Error(`the ${scenario} rule golden is not a scenario reference`);
+  const pureRules = rules ? scenarioReference(canonicalBytes(reference)).runs : [];
   const pure = new Map(
     (reference.runs as Rec[]).map((run) => [String(run.name), String(run.finalStateHash)]),
   );
   const pureRecorded = new Map((reference.runs as Rec[]).map((run) => [String(run.name), run]));
   const learned = new Map<string, string>();
   const related = new Map<string, string>();
+  const fired = new Map<string, string>();
   const drivers = new Map<string, NativeDriver>();
   const actual = new Map<string, string>();
+  const record = async (run: string) => {
+    actual.set(run, await finalHash(owner));
+    learned.set(run, await nativeLearned(owner));
+    related.set(run, await nativeRelationships(owner));
+    if (rules) fired.set(run, await nativeFirings(owner));
+    drivers.get(run)!.ms = performance.now() - drivers.get(run)!.started;
+  };
   // Each run starts from the provisioned world: genesis fixes the command and event IDs.
   await owner.reset();
   let chain = Promise.resolve();
@@ -334,30 +454,34 @@ export async function nativeScenarioParity(
         last = run;
         if (previous !== undefined)
           chain = chain.then(async () => {
-            actual.set(previous, await finalHash(owner));
-            learned.set(previous, await nativeLearned(owner));
-            related.set(previous, await nativeRelationships(owner));
-            drivers.get(previous)!.ms = performance.now() - drivers.get(previous)!.started;
+            await record(previous);
             await owner.reset();
           });
         chain.catch(() => undefined);
-        const driver = new NativeDriver(owner, chain);
+        const driver = new NativeDriver(owner, chain, rules);
         drivers.set(run, driver);
         return driver;
       },
     },
   );
   await chain;
-  if (last !== undefined) {
-    actual.set(last, await finalHash(owner));
-    learned.set(last, await nativeLearned(owner));
-    related.set(last, await nativeRelationships(owner));
-    drivers.get(last)!.ms = performance.now() - drivers.get(last)!.started;
-  }
+  if (last !== undefined) await record(last);
   if (!ran.ok) throw new Error(`the native run refused: ${ran.error.code} ${ran.error.path}`);
   return [...drivers].map(([run, driver]) => {
-    const expected = referenceLearned(pureRecorded.get(run));
-    const expectedRelationships = referenceRelationships(pureRecorded.get(run));
+    const recorded = pureRecorded.get(run);
+    const expected = referenceLearned(recorded);
+    const expectedRelationships = referenceRelationships(recorded);
+    const goldenRun = golden?.runs.find(({ name }) => name === run);
+    let firings: NativeRunParity["firings"];
+    if (rules) {
+      if (
+        recorded === undefined ||
+        goldenRun === undefined ||
+        pureRules.find(({ name }) => name === run)?.parts.rules !== goldenRun.parts.rules
+      )
+        throw new Error(`the pure run of ${scenario}:${run} disagrees with its rule golden`);
+      firings = { actual: fired.get(run) ?? "missing", expected: referenceFirings(recorded) };
+    }
     return {
       pack,
       scenario,
@@ -368,7 +492,8 @@ export async function nativeScenarioParity(
       restarts: driver.restarts,
       ms: Math.round(driver.ms),
       actual: actual.get(run) ?? "missing",
-      expected: pure.get(run) ?? "missing",
+      expected: goldenRun?.finalStateHash ?? pure.get(run) ?? "missing",
+      ...(firings === undefined ? {} : { firings }),
       ...(expected === undefined
         ? {}
         : { learned: { actual: learned.get(run) ?? "missing", expected } }),
@@ -438,6 +563,13 @@ export function reportNativeParity(runs: readonly NativeRunParity[]): string[] {
         `native-owner relationship parity ${id}: ${same ? "match" : `MISMATCH\nactual:\n${run.relationships.actual}\nexpected:\n${run.relationships.expected}`}\n`,
       );
       if (!same) mismatches.push(`${id} relationship revisions differ from the golden`);
+    }
+    if (run.firings !== undefined) {
+      const same = run.firings.actual === run.firings.expected;
+      process.stdout.write(
+        `native-owner rule parity ${id}: ${same ? "match" : `MISMATCH\nactual:\n${run.firings.actual}\nexpected:\n${run.firings.expected}`}\n`,
+      );
+      if (!same) mismatches.push(`${id} rule firings or their commands differ from the golden`);
     }
   }
   return mismatches;
