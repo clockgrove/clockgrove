@@ -85,7 +85,7 @@ const fingerprint = (owner: NativeWorldOwner) =>
     `SELECT count(*) || '/' || md5(string_agg(actor_id || ':' || actor_sequence || ':' || event_id, ',' ORDER BY actor_id, actor_sequence))
        || '/' || (SELECT covered_sequence FROM clockgrove.perception_cursors)
        || '/' || (SELECT bool_and(top = n) FROM (SELECT max(actor_sequence) top, count(*) n FROM clockgrove.cognitive_events GROUP BY actor_id) s)
-       || '/' || count(DISTINCT (actor_id, payload->>'sourceEventId'))
+       || '/' || count(DISTINCT (actor_id, payload->>'sourceEventId')) FILTER (WHERE event_type <> 'RelationshipRevised')
      FROM clockgrove.cognitive_events`,
   );
 
@@ -204,7 +204,9 @@ fixtureIt(
       await walk(owner, "m3", "fixture.keeper", 9_000n);
       later = await walk(owner, "m4", "fixture.companion", 9_100n);
       expect(await settle(owner)).toEqual({ started: 4, settled: 4 });
-      expect(await fingerprint(owner)).toMatch(/^57\/\w+\/44\/true\/57$/u);
+      // 57 perceptions of 57 distinct experiences, and 4 relationship revisions (issue 542): the
+      // keeper and the companion each see the other arrive, which moves trust and familiarity.
+      expect(await fingerprint(owner)).toMatch(/^61\/\w+\/44\/true\/57$/u);
       // The keeper's own movement.started: the keeper is the event's actor, the others are in the space
       // and in range; the dependent is privacy-reduced and learns neither who nor what.
       expect(await perceptions(owner, "payload->>'sourceEventId' = 'm1:event:0'")).toBe(
@@ -269,7 +271,7 @@ fixtureIt(
   async () => {
     await withFixtureOwner(async (owner) => {
       const before = await fingerprint(owner);
-      expect(before).toMatch(/^57\/\w+\/44\/true\/57$/u);
+      expect(before).toMatch(/^61\/\w+\/44\/true\/57$/u);
       expect((await owner.submit(later)).status).toBe(200);
       await settle(owner);
       expect(await fingerprint(owner)).toBe(before);
@@ -332,7 +334,8 @@ fixtureIt(
       expect(await fingerprint(owner)).toMatch(/^\d+\/\w+\/\d+\/true\/\d+$/u);
       expect(
         await owner.sql(
-          `SELECT (SELECT count(*) FROM clockgrove.cognitive_events) = (SELECT count(DISTINCT (actor_id, payload->>'sourceEventId')) FROM clockgrove.cognitive_events)
+          `SELECT (SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type <> 'RelationshipRevised')
+                  = (SELECT count(DISTINCT (actor_id, payload->>'sourceEventId')) FROM clockgrove.cognitive_events WHERE event_type <> 'RelationshipRevised')
              AND (SELECT covered_sequence FROM clockgrove.perception_cursors) = (SELECT max(partition_sequence) FROM clockgrove.events)`,
         ),
       ).toBe("t");
@@ -1404,7 +1407,7 @@ fixtureIt(
         await owner.sql(
           `SELECT ((SELECT covered_sequence FROM clockgrove.perception_cursors) = (SELECT max(partition_sequence) FROM clockgrove.events))
                || '/' || ((SELECT count(*) FROM clockgrove.cognitive_events WHERE command_id = 'held-1') > 0)
-               || '/' || (count(*) = count(DISTINCT (actor_id, event_type, payload->>'sourceEventId', payload->>'beliefId', payload->>'episodeId')))
+               || '/' || (count(*) = count(DISTINCT (actor_id, event_type, payload->>'sourceEventId', payload->>'beliefId', payload->>'episodeId', payload->>'relationshipId', payload->>'revision')))
              FROM clockgrove.cognitive_events WHERE command_id IN ('held-1', 'held-2')`,
         ),
       ).toBe("true/true/true");
