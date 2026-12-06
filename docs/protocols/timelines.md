@@ -10,9 +10,8 @@
 
 - **`live`.** A world has exactly one, written at birth: the world's canonical history. Every
   reader of state, events, schedules or cognition names the timeline it reads.
-- **`branch`.** A preview timeline forked from live, with a `parent_timeline_id` and a fork
-  manifest. A branch has no partitions, streams, events or state of its own yet. A command or
-  reader that names a branch finds no route.
+- **`branch`.** A live fork with a `parent_timeline_id` and manifest. Its physical partitions
+  start empty. Runtime branch routing is pending.
 
 Branch IDs are new opaque IDs. Entity IDs (actors, objects, spaces) are the same on every timeline;
 an actor address carries its `timelineId` (`packages/contracts/src/actor-address.ts`).
@@ -25,11 +24,9 @@ an actor address carries its `timelineId` (`packages/contracts/src/actor-address
 { "version": 1, "forkRequestId": "...", "tenantId": "...", "worldId": "...", "parentTimelineId": "..." }
 ```
 
-- **Authority.** The trusted context must be scoped to the live timeline, hold a world membership
-  and the `runtime:world-author` grant, and have `private_cognition` in its ceiling: the cut and
-  manifest name cognitive events and belief revisions, read under the caller's own ceiling.
-  `runtime:world-command` alone never forks. A missing grant or category is
-  `AuthorizationRefusedError` and records nothing.
+- **Authority.** Forking requires a trusted live membership with `runtime:world-author` and
+  a `private_cognition` ceiling for the cut's cognitive events and beliefs. Missing authority
+  gives `AuthorizationRefusedError` and records nothing.
 - **Who holds `runtime:world-author`.** No birth, session or command grants it. An operator adds it
   to the member's `clockgrove.world_memberships.grants`, as for `runtime:world-clock`
   ([runtime runbook](../runbooks/runtime.md)).
@@ -89,7 +86,7 @@ they vary with load.
 | `beliefRevisions` | Per actor: each belief's `actor_beliefs` revision |
 | `perceptionCursors` | Per partition: the cursor's covered sequence, or `null` |
 | `randomState` | Per partition: the named random streams (algorithm, version, state, draws), validated by `validateNamedRandomState` |
-| `scheduleHashes` | Per partition: the hash of the pending schedule set (`partition_schedules`) |
+| `scheduleHashes` | Per partition: pending queue hash and each item's original scheduling command |
 | `pack` | The installed pack's ID, version and content hash |
 | `policyVersions` | The snapshot compatibility set (kernel and registry versions) and each partition's clock policy version |
 | `baseSnapshots` | Per partition: the snapshot at the head, or the latest stored one before it when the head cannot be snapshotted (an open continuation), or none |
@@ -98,11 +95,15 @@ A world with no cognition records empty `cognitiveHeads` and `beliefRevisions`.
 
 ## Verifying a branch's physical state
 
-`PostgreSqlBranchTimelines.verifyReplay` requires a member's `runtime:world-inspect` grant.
-It checks the manifest hash under `private_cognition` and replays under `public_scene`. It
-reaches the fork cut from the pinned snapshot or birth and applies any branch events. Exact
-mode compares the recorded head hash. Diagnostic mode also checks snapshot and cut hashes
-against replay from birth. The read creates no partition.
+`PostgreSqlBranchTimelines.verifyReplay` requires `runtime:world-inspect`. It checks the
+`private_cognition` manifest hash, then replays `public_scene` from the pinned snapshot or
+birth through the cut and branch events. Exact mode compares the branch head hash.
+Diagnostic mode also verifies snapshot and cut hashes against replay from birth.
+
+`materialize` requires the live space's `runtime:world-command` grant. It atomically installs
+one partition's physical state, stream heads and pending queue from a snapshot at the cut.
+Schedule origins remain attributed to their original commands. Concurrent retries reuse the
+partition. Branches stay outside automatic clock and snapshot maintenance.
 
 ## Refusals
 
@@ -114,6 +115,8 @@ against replay from birth. The read creates no partition.
 | `fork_request_conflict` | The fork request ID was used with another request. |
 | `timeline_missing` | The inspector's scope has no matching branch manifest. |
 | `branch_partition_missing` | The cut has no partition in the inspector's scope. |
+| `branch_base_incomplete` | The cut has no snapshot covering its head for a first write. |
+| `branch_archived` | The branch is archived and cannot be materialized. |
 | `manifest_hash_mismatch` | The manifest's identity or hash fails verification. |
 | `branch_base_mismatch` | The snapshot or replay disagrees with the cut. |
 
@@ -122,10 +125,8 @@ decision whose reason code is the refusal code, so a retry gets the same refusal
 
 ## Writers and bounds
 
-- The forking principal writes the branch `timelines` row and its `fork_manifests` row in one
-  transaction, which also records the allowing decision. The database admits the rows only for the
-  session principal, citing an allowing decision recorded in the same transaction whose grants hold
-  `runtime:world-author`. The read ceiling is never write authority.
+- The forking principal writes the branch and manifest with an allowing
+  `runtime:world-author` decision in the same transaction.
 - A branch commits only with its manifest (a deferred constraint trigger). A timeline's parent and
   kind never change.
 - A world holds at most 8 non-archived branches (decision: bound storage until retention lands). A

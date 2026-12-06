@@ -112,8 +112,8 @@
   },
   "test/branch-replay.postgres.test.ts": {
     "tier": 0,
-    "seconds": 4.3,
-    "claim": "Replays a branch's pinned fork cut after live advances without creating a branch partition"
+    "seconds": 2.1,
+    "claim": "Replays an untouched branch and copies its pinned physical state and schedule provenance once"
   },
   "test/canonical-outage.postgres.test.ts": {
     "tier": 2,

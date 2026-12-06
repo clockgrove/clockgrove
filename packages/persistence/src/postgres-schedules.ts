@@ -111,12 +111,11 @@ function continuationOf(value: unknown): EncodedWorldContinuation | undefined {
   };
 }
 
-/** Inserts the birth queue as pending rows of the world's first partition state (inside WorldReady). */
-export async function insertBirthSchedules(
+/** Inserts a verified initial queue as pending rows in the caller's partition transaction. */
+export async function insertInitialSchedules(
   client: PostgreSqlClient,
   scope: PartitionKey & { readonly worldId: string; readonly spaceId: string },
-  commandId: string,
-  schedules: readonly EncodedScheduleItem[],
+  schedules: readonly (EncodedScheduleItem & { readonly scheduledByCommandId: string })[],
 ): Promise<void> {
   if (schedules.length === 0) return;
   await client.query(
@@ -129,15 +128,14 @@ export async function insertBirthSchedules(
        put.item->>'ownerPartitionId', (put.item->>'dueAt')::bigint, (put.item->>'priority')::bigint,
        put.item->>'tieBreakKey', put.item->>'kind', (put.item->>'payloadVersion')::integer,
        put.item->>'catchUpClass', put.item->>'supersedes', put.item->'item', put.item->>'itemHash',
-       'pending', $6
-       FROM jsonb_array_elements($7::jsonb) AS put(item)`,
+       'pending', put.item->>'scheduledByCommandId'
+       FROM jsonb_array_elements($6::jsonb) AS put(item)`,
     [
       scope.tenantId,
       scope.worldId,
       scope.timelineId,
       scope.partitionId,
       scope.spaceId,
-      commandId,
       encodeSchedules(schedules),
     ],
   );
