@@ -131,7 +131,7 @@ describe("experience forms a revisable belief that changes a later choice", () =
       [8726400000n, "fixture.snack-dish", [`learned:${DISH_BELIEF}@1`], [`learned:${MEAL}`]],
       // The keeper walks on to the dish it still believes in; the first re-check after the
       // emptying's revision finds the belief contradicted and turns it to the trash can.
-      [8726400500n, "fixture.trash-can", [`learned:${DISH_BELIEF}@2`], [`learned:${MEAL}`]],
+      [8726400500n, "fixture.trash-can", [`learned:${DISH_BELIEF}@2`], []],
     ]);
     expect(keeper(control.decisions)).toEqual([[8726400000n, "fixture.trash-can", [], []]]);
     expect(
@@ -282,7 +282,8 @@ describe("an unseen food holder is judged by what the keeper believes", () => {
     if (!result.ok) throw new Error("stale-snack-dish refused with learning off");
     const off = (result.value.bundle as Rec).runs[0] as Rec;
     const dish = dishOf(at(off, 8726400000n));
-    expect([dish.excludedReason, dish.features.freshness]).toEqual(["unavailable", 0n]);
+    // No belief forms, so the dish out of view stays `not-perceived`, as before this change.
+    expect([dish.excludedReason, dish.features.freshness]).toEqual(["not-perceived", 0n]);
     expect(at(off, 8726400000n).selectedAction).not.toEqual(DISH);
   });
 });
