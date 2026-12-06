@@ -651,11 +651,12 @@ describe("trusted issuer keys", () => {
     const staging = await readJson(root, "infra/environments/staging.json");
     const issuers = staging.authentication.trustedIssuers;
     const keys = JSON.stringify({ [staging.authentication.testOwner.issuer]: key });
+    const url = (host: string) => `postgresql://${host}.example.test/world`;
     const secrets = workerSecrets(
       "s".repeat(32),
       {
-        MANAGEMENT_DATABASE_URL: "postgresql://management.example.test/world",
-        WORLD_AUTHORIZATION_DATABASE_URL: "postgresql://authorization.example.test/world",
+        MANAGEMENT_DATABASE_URL: url("management"),
+        WORLD_AUTHORIZATION_DATABASE_URL: url("authorization"),
       },
       trustedIssuerKeys(issuers, keys),
       undefined,
