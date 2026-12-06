@@ -104,6 +104,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'cognitive_events', 'journal_append'),
   ('clockgrove', 'perception_cursors', 'insert_update'),
   ('clockgrove', 'actor_beliefs', 'insert_update'),
+  ('clockgrove', 'actor_relationships', 'insert_update'),
   ('clockgrove', 'rule_firings', 'insert_update'),
   ('clockgrove', 'graph_nodes', 'append_only'),
   ('clockgrove', 'graph_edges', 'insert_update'),
@@ -321,7 +322,7 @@ BEGIN
       END IF;
       expected_rows := CASE WHEN table_name IN (
         'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.cognitive_search',
-        'clockgrove.partition_cognition',
+        'clockgrove.actor_relationships', 'clockgrove.partition_cognition',
         'clockgrove.graph_nodes', 'clockgrove.graph_edges', 'clockgrove.graph_evidence',
         'clockgrove.snapshot_cognition', 'clockgrove.decision_cognition_reads', 'clockgrove.fork_manifests', 'clockgrove.artifact_references',
         'clockgrove.artifact_data_keys', 'clockgrove.snapshots',
@@ -763,14 +764,15 @@ BEGIN
       END;
       -- Moving a visible row into another tenant is refused (by the privilege, the policy check, or
       -- for provisioning cases the immutable-identity trigger).
-      -- Perception cursors, actor beliefs, graph edges and rule firings admit an UPDATE only by the
-      -- world's system principal (0091, 0095, 0097, issue 526), so this session's UPDATE reaches no row;
+      -- Perception cursors, actor beliefs and relationships, graph edges and rule firings admit an UPDATE
+      -- only by the world's system principal (0091, 0095, issue 542, 0097, issue 526), so this session's
+      -- UPDATE reaches no row;
       -- moving none is the refusal.
       BEGIN
         EXECUTE format('UPDATE %s SET tenant_id = %L', target, foreign_tenant);
         GET DIAGNOSTICS affected = ROW_COUNT;
-        IF target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.graph_edges',
-                      'clockgrove.rule_firings')
+        IF target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs',
+                      'clockgrove.actor_relationships', 'clockgrove.graph_edges', 'clockgrove.rule_firings')
            AND affected = 0 THEN
           RAISE EXCEPTION 'no world-principal row reachable' USING ERRCODE = 'insufficient_privilege';
         END IF;
@@ -837,10 +839,11 @@ BEGIN
        ORDER BY schema_name, table_name
     LOOP
       target := format('%I.%I', surface.schema_name, surface.table_name);
-      -- Actor beliefs and rule firings are seeded for the seeded tenants only, and the world graph for
-      -- tenant-a only (a node pair, one edge and its evidence), not by the hostile fixture.
-      IF target IN ('clockgrove.actor_beliefs', 'clockgrove.graph_nodes', 'clockgrove.graph_edges',
-                    'clockgrove.graph_evidence', 'clockgrove.rule_firings') AND context.tenant_id <> 'tenant-a' THEN
+      -- Actor beliefs and relationships and rule firings are seeded for the seeded tenants only, and the
+      -- world graph for tenant-a only (a node pair, one edge and its evidence), not by the hostile fixture.
+      IF target IN ('clockgrove.actor_beliefs', 'clockgrove.actor_relationships', 'clockgrove.graph_nodes',
+                    'clockgrove.graph_edges', 'clockgrove.graph_evidence', 'clockgrove.rule_firings')
+         AND context.tenant_id <> 'tenant-a' THEN
         expected := 0;
       ELSIF target = 'clockgrove.graph_nodes' THEN
         expected := CASE WHEN context.member THEN 2 ELSE 0 END;
@@ -862,10 +865,12 @@ BEGIN
             EXECUTE format('UPDATE %s SET updated_at = DEFAULT', target);
           END IF;
           GET DIAGNOSTICS affected = ROW_COUNT;
-          -- Only the world's system principal moves a perception cursor (0091) or an actor belief
-          -- (0095), closes a graph edge (0097) or settles a rule firing (issue 526); no context here is.
+          -- Only the world's system principal moves a perception cursor (0091), an actor belief (0095)
+          -- or relationship (issue 542), closes a graph edge (0097) or settles a rule firing (issue 526);
+          -- no context here is.
           IF affected <> (CASE WHEN target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs',
-                                               'clockgrove.graph_edges', 'clockgrove.rule_firings')
+                                               'clockgrove.actor_relationships', 'clockgrove.graph_edges',
+                                               'clockgrove.rule_firings')
                             THEN 0 ELSE expected END) THEN
             RAISE EXCEPTION 'blind UPDATE of % as % reached % rows, expected %',
               target, context::text, affected, expected;
@@ -3190,9 +3195,9 @@ BEGIN
     RAISE EXCEPTION 'a ceiling without private_cognition read cognitive events';
   END IF;
   PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
-  -- Two seeded perceptions and one seeded belief revision (0095).
-  IF (SELECT count(*) FROM clockgrove.cognitive_events) <> 3
-     OR (SELECT count(*) FROM clockgrove.cognitive_events WHERE tenant_id = 'tenant-a') <> 3
+  -- Two seeded perceptions, one seeded belief revision (0095) and one relationship revision (542).
+  IF (SELECT count(*) FROM clockgrove.cognitive_events) <> 4
+     OR (SELECT count(*) FROM clockgrove.cognitive_events WHERE tenant_id = 'tenant-a') <> 4
      OR (SELECT count(*) FROM clockgrove.cognitive_events WHERE tenant_id = 'tenant-b') <> 0 THEN
     RAISE EXCEPTION 'private_cognition ceiling did not read exactly its own tenant cognitive events';
   END IF;
@@ -3229,7 +3234,7 @@ BEGIN
         event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
         principal_id, command_id, authority_decision_id)
       VALUES (CASE attempt.label WHEN 'foreign tenant' THEN 'tenant-b' ELSE 'tenant-a' END,
-        'world-a', 'timeline-a', 'actor-a', 4, 'cognitive-new', 'PerceptionRecorded', 2, 3,
+        'world-a', 'timeline-a', 'actor-a', 5, 'cognitive-new', 'PerceptionRecorded', 2, 3,
         attempt.class, attempt.payload, 'hash-new',
         CASE attempt.label WHEN 'forged principal' THEN 'principal-b' ELSE 'principal-a' END,
         'command-a',
@@ -3265,7 +3270,7 @@ BEGIN
       INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
         event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
         principal_id, command_id, authority_decision_id)
-      VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 4, 'cognitive-new', attempt.event_type,
+      VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 5, 'cognitive-new', attempt.event_type,
         attempt.version, 3, 'private_cognition',
         (good - 'perceptionId') || jsonb_build_object(attempt.subject, 'subject-new'), 'hash-new',
         'principal-a', 'command-a', 'authority:command-a');
@@ -3292,7 +3297,7 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   SELECT count(*) INTO affected FROM clockgrove.cognitive_events;
-  IF affected <> 3 THEN
+  IF affected <> 4 THEN
     RAISE EXCEPTION 'cognitive events changed: % rows', affected;
   END IF;
 END;
@@ -3419,7 +3424,7 @@ BEGIN
       INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
         event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
         principal_id, command_id, authority_decision_id)
-      VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 4, 'cognitive-new', 'PerceptionRecorded',
+      VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 5, 'cognitive-new', 'PerceptionRecorded',
         attempt.version, 3, 'private_cognition', body, 'hash-new',
         CASE attempt.principal WHEN 'system:world:world-b' THEN 'system:world:world-b' ELSE attempt.principal END,
         attempt.command, 'authority:' || attempt.command);
@@ -3446,14 +3451,16 @@ BEGIN
   FOR attempt IN SELECT * FROM (VALUES
     ('world principal', 'system:world:world-a', 'EpisodeRecorded', 'episodeId', 2, 'inserted'),
     ('ordinary principal', 'principal-a', 'EpisodeRecorded', 'episodeId', 2, 'insufficient_privilege'),
-    ('belief', 'system:world:world-a', 'BeliefRevised', 'beliefId', 1, 'insufficient_privilege')
+    ('belief', 'system:world:world-a', 'BeliefRevised', 'beliefId', 1, 'insufficient_privilege'),
+    ('relationship', 'system:world:world-a', 'RelationshipRevised', 'relationshipId', 2, 'insufficient_privilege'),
+    ('ordinary relationship', 'principal-a', 'RelationshipRevised', 'relationshipId', 1, 'insufficient_privilege')
   ) AS t (label, principal, event_type, subject, version, expected) LOOP
     PERFORM pg_temp.act_as('tenant-a', attempt.principal, full_ceiling);
     BEGIN
       INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
         event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
         principal_id, command_id, authority_decision_id)
-      VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 5, 'cognitive-other', attempt.event_type,
+      VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 6, 'cognitive-other', attempt.event_type,
         attempt.version, 3, 'private_cognition',
         (body - 'perceptionId') || jsonb_build_object(attempt.subject, 'subject-new'), 'hash-new',
         attempt.principal, 'command-public', 'authority:command-public');
@@ -3534,7 +3541,7 @@ BEGIN
       INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
         event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
         principal_id, command_id, authority_decision_id)
-      VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 4, 'belief-revision-new', 'BeliefRevised',
+      VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 5, 'belief-revision-new', 'BeliefRevised',
         attempt.version, 4, 'private_cognition', body || jsonb_build_object('beliefId', belief_new),
         'hash-new', attempt.principal, attempt.command, 'authority:' || attempt.command);
       IF attempt.expected = 'inserted' THEN
@@ -3564,10 +3571,10 @@ BEGIN
     event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
     principal_id, command_id, authority_decision_id)
   VALUES
-    ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 4, 'belief-revision-new', 'BeliefRevised', 2, 4,
+    ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 5, 'belief-revision-new', 'BeliefRevised', 2, 4,
      'private_cognition', body || jsonb_build_object('beliefId', belief_new), 'hash-new',
      'system:world:world-a', 'command-public', 'authority:command-public'),
-    ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 5, 'belief-revision-a-2', 'BeliefRevised', 2, 4,
+    ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 6, 'belief-revision-a-2', 'BeliefRevised', 2, 4,
      'private_cognition', revised, 'hash-a-2', 'system:world:world-a', 'command-public',
      'authority:command-public');
 
@@ -3645,7 +3652,7 @@ BEGIN
   INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
     event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
     principal_id, command_id, authority_decision_id)
-  VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 6, 'belief-revision-a-3', 'BeliefRevised', 2, 4,
+  VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 7, 'belief-revision-a-3', 'BeliefRevised', 2, 4,
     'private_cognition', revised || jsonb_build_object('revision', 3, 'confidence', 4000,
       'status', 'weakened', 'previousRevisionId', 'belief-revision-a-2', 'episodeId', 'episode-new-3'),
     'hash-a-3', 'system:world:world-a', 'command-public', 'authority:command-public');
@@ -3944,6 +3951,293 @@ BEGIN
   IF (SELECT count(*) FROM clockgrove.rule_firings) <> 0 THEN
     RAISE EXCEPTION 'a principal of another tenant read rule firings';
   END IF;
+END;
+$$;
+ROLLBACK;
+
+-- Relationship revisions (issue 542): only the world's system principal records RelationshipRevised at
+-- version 1, citing an allowed decision of its own world whatever ceiling that decision ran under; the
+-- 0088 writer route admits no relationship revision for any principal. The actor_relationships
+-- projection is private_cognition, written and moved only by that principal beside a revision this
+-- same transaction inserted, only forward, never off its key, counterpart or type, and never deleted.
+-- Relationship reads are also world-scoped (runtime_world_cognition_reader): the world's system
+-- principal or an unrevoked member of the world.
+BEGIN;
+DO $$
+DECLARE
+  no_cognition text := '{"version":1,"allowedCategories":["public_scene","operator_evidence","conversation"]}';
+  full_ceiling text := '{"version":1,"allowedCategories":["public_scene","private_cognition"]}';
+  relationship_new text := 'relationship:' || repeat('c', 64);
+  relationship_a text := 'relationship:' || repeat('a', 64);
+  body jsonb := '{"fromActorId":"actor-a","toActorId":"actor-c","type":"trust","magnitude":3000,"revision":1,"previousRevisionId":null,"cause":"evidence","evidence":{"kind":"presence","perceptionId":"perception-a-2","sourceEventId":"event-a-public"},"reinforcedAt":5,"simulationTime":5,"provenance":{"ownerActorId":"actor-a","sources":[{"kind":"perception","id":"perception-a-2","revision":1},{"kind":"event","id":"event-a-public","revision":1}],"acquisition":"direct-perception","epistemic":"direct","policyVersion":"p1","modelVersion":"none"}}';
+  revised jsonb;
+  decayed jsonb;
+  seeded jsonb;
+  attempt record;
+  command text;
+  affected bigint;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
+  -- Three commands this transaction decides: one allowed under a public_scene ceiling, one denied,
+  -- and one allowed in another world of the tenant.
+  INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status) VALUES ('tenant-a', 'world-x', 'ready');
+  INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id) VALUES ('tenant-a', 'world-x', 'timeline-x');
+  FOREACH command IN ARRAY ARRAY['command-public', 'command-denied', 'command-xworld'] LOOP
+    INSERT INTO clockgrove.command_receipts
+      SELECT (jsonb_populate_record(NULL::clockgrove.command_receipts, to_jsonb(receipt) ||
+        jsonb_build_object('command_id', command, 'status', 'pending', 'authority_decision_id', null,
+          'committed_at', null, 'canonical_event_ids', '[]'::jsonb))).*
+      FROM clockgrove.command_receipts AS receipt
+      WHERE tenant_id = 'tenant-a' AND command_id = 'command-a';
+    INSERT INTO clockgrove.authority_decisions
+      SELECT (jsonb_populate_record(NULL::clockgrove.authority_decisions, to_jsonb(decision) ||
+        jsonb_build_object('authority_decision_id', 'authority:' || command, 'command_id', command,
+          'outcome', CASE command WHEN 'command-denied' THEN 'deny' ELSE 'allow' END,
+          'reason_code', CASE command WHEN 'command-denied' THEN 'denied' ELSE null END,
+          'world_id', CASE command WHEN 'command-xworld' THEN 'world-x' ELSE 'world-a' END,
+          'timeline_id', CASE command WHEN 'command-xworld' THEN 'timeline-x' ELSE 'timeline-a' END,
+          'inputs', decision.inputs || '{"privacyCeiling":{"version":1,"allowedCategories":["public_scene"]}}'::jsonb))).*
+      FROM clockgrove.authority_decisions AS decision
+      WHERE tenant_id = 'tenant-a' AND command_id = 'command-a';
+  END LOOP;
+
+  -- The seeded command-a decision is principal-a's own, allowed under a private_cognition ceiling:
+  -- the 0088 writer policy admits other cognitive types citing it, never this one.
+  FOR attempt IN SELECT * FROM (VALUES
+    ('world principal', 'system:world:world-a', full_ceiling, 'command-public', 1, 'good', 'inserted'),
+    ('world principal, version 2', 'system:world:world-a', full_ceiling, 'command-public', 2, 'good', 'insufficient_privilege'),
+    ('world principal, no private_cognition', 'system:world:world-a', no_cognition, 'command-public', 1, 'good', 'insufficient_privilege'),
+    ('ordinary principal', 'principal-a', full_ceiling, 'command-public', 1, 'good', 'insufficient_privilege'),
+    ('ordinary principal, read ceiling', 'principal-a', no_cognition, 'command-a', 1, 'good', 'insufficient_privilege'),
+    ('ordinary principal, own private decision', 'principal-a', full_ceiling, 'command-a', 1, 'good', 'insufficient_privilege'),
+    ('another world principal', 'system:world:world-b', full_ceiling, 'command-public', 1, 'good', 'insufficient_privilege'),
+    ('other world''s own principal', 'system:world:world-x', full_ceiling, 'command-xworld', 1, 'good', 'insufficient_privilege'),
+    ('denied decision', 'system:world:world-a', full_ceiling, 'command-denied', 1, 'good', 'insufficient_privilege'),
+    ('foreign world decision', 'system:world:world-a', full_ceiling, 'command-xworld', 1, 'good', 'insufficient_privilege'),
+    ('unknown decision', 'system:world:world-a', full_ceiling, 'command-unrun', 1, 'good', 'insufficient_privilege'),
+    -- The payload validator reads relationshipId as the type's subject.
+    ('wrong subject', 'system:world:world-a', full_ceiling, 'command-public', 1, 'wrong subject', 'check_violation'),
+    ('foreign owner', 'system:world:world-a', full_ceiling, 'command-public', 1, 'foreign owner', 'check_violation')
+  ) AS t (label, principal, ceiling, command, version, payload_kind, expected) LOOP
+    PERFORM pg_temp.act_as('tenant-a', attempt.principal, attempt.ceiling);
+    BEGIN
+      INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
+        event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
+        principal_id, command_id, authority_decision_id)
+      VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 5, 'relationship-revision-new', 'RelationshipRevised',
+        attempt.version, 5, 'private_cognition',
+        CASE attempt.payload_kind
+          WHEN 'wrong subject' THEN body || jsonb_build_object('beliefId', relationship_new)
+          WHEN 'foreign owner' THEN jsonb_set(body || jsonb_build_object('relationshipId', relationship_new),
+            '{provenance,ownerActorId}', '"actor-x"')
+          ELSE body || jsonb_build_object('relationshipId', relationship_new)
+        END,
+        'hash-new', attempt.principal, attempt.command, 'authority:' || attempt.command);
+      IF attempt.expected = 'inserted' THEN
+        RAISE EXCEPTION 'accepted' USING ERRCODE = 'XX998';
+      END IF;
+      RAISE EXCEPTION 'relationship revision inserted: %', attempt.label USING ERRCODE = 'XX999';
+    EXCEPTION
+      WHEN SQLSTATE 'XX998' THEN NULL;
+      WHEN insufficient_privilege THEN
+        IF attempt.expected <> 'insufficient_privilege' THEN
+          RAISE EXCEPTION 'relationship revision % refused as insufficient_privilege', attempt.label;
+        END IF;
+      WHEN check_violation THEN
+        IF attempt.expected <> 'check_violation' THEN
+          RAISE EXCEPTION 'relationship revision % refused as check_violation', attempt.label;
+        END IF;
+    END;
+  END LOOP;
+  IF NOT clockgrove.cognitive_event_payload_valid('RelationshipRevised', 'actor-a',
+           body || jsonb_build_object('relationshipId', relationship_new))
+     OR clockgrove.cognitive_event_payload_valid('RelationshipRevised', 'actor-a', body) THEN
+    RAISE EXCEPTION 'the payload validator did not read relationshipId as the subject';
+  END IF;
+
+  -- Two revisions this transaction records, outside any subtransaction as the reviser does: a new
+  -- relationship's first revision and the seeded relationship's second.
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', full_ceiling);
+  SELECT payload INTO seeded FROM clockgrove.cognitive_events
+   WHERE event_id = 'relationship-revision:' || repeat('a', 64);
+  revised := seeded || jsonb_build_object('magnitude', 4000, 'revision', 2,
+    'previousRevisionId', 'relationship-revision:' || repeat('a', 64), 'reinforcedAt', 5, 'simulationTime', 5);
+  INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
+    event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
+    principal_id, command_id, authority_decision_id)
+  VALUES
+    ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 5, 'relationship-revision-new', 'RelationshipRevised', 1, 5,
+     'private_cognition', body || jsonb_build_object('relationshipId', relationship_new), 'hash-new',
+     'system:world:world-a', 'command-public', 'authority:command-public'),
+    ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 6, 'relationship-revision-a-2', 'RelationshipRevised', 1, 5,
+     'private_cognition', revised, 'hash-a-2', 'system:world:world-a', 'command-public',
+     'authority:command-public');
+
+  FOR attempt IN SELECT * FROM (VALUES
+    ('another principal', 'principal-a', full_ceiling, 'relationship-revision-new', 1, 'same', 3000, 'trust', 'actor-c'),
+    ('another world principal', 'system:world:world-b', full_ceiling, 'relationship-revision-new', 1, 'same', 3000, 'trust', 'actor-c'),
+    ('no private_cognition', 'system:world:world-a', no_cognition, 'relationship-revision-new', 1, 'same', 3000, 'trust', 'actor-c'),
+    ('earlier transaction revision', 'system:world:world-a', full_ceiling, 'relationship-revision:' || repeat('a', 64), 1, 'seeded', 2500, 'trust', 'actor-a-friend'),
+    ('payload differs', 'system:world:world-a', full_ceiling, 'relationship-revision-new', 1, 'forged', 3000, 'trust', 'actor-c'),
+    ('revision differs', 'system:world:world-a', full_ceiling, 'relationship-revision-new', 2, 'same', 3000, 'trust', 'actor-c'),
+    ('foreign revision relationship', 'system:world:world-a', full_ceiling, 'relationship-revision-a-2', 1, 'same', 3000, 'trust', 'actor-c'),
+    -- The read columns must equal the cited payload.
+    ('magnitude column differs', 'system:world:world-a', full_ceiling, 'relationship-revision-new', 1, 'same', 10000, 'trust', 'actor-c'),
+    ('type column differs', 'system:world:world-a', full_ceiling, 'relationship-revision-new', 1, 'same', 3000, 'fear', 'actor-c'),
+    ('toActorId column differs', 'system:world:world-a', full_ceiling, 'relationship-revision-new', 1, 'same', 3000, 'trust', 'actor-d')
+  ) AS t (label, principal, ceiling, revision_event, revision, payload_kind, magnitude, relationship_type, to_actor)
+  LOOP
+    PERFORM pg_temp.act_as('tenant-a', attempt.principal, attempt.ceiling);
+    BEGIN
+      INSERT INTO clockgrove.actor_relationships (tenant_id, world_id, timeline_id, actor_id, relationship_id,
+        to_actor_id, relationship_type, revision, revision_event_id, magnitude, payload, principal_id)
+      VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a',
+        CASE attempt.payload_kind WHEN 'seeded' THEN relationship_a ELSE relationship_new END,
+        attempt.to_actor, attempt.relationship_type, attempt.revision, attempt.revision_event,
+        attempt.magnitude,
+        CASE attempt.payload_kind
+          WHEN 'seeded' THEN seeded
+          WHEN 'forged' THEN body || jsonb_build_object('relationshipId', relationship_new, 'magnitude', 10000)
+          ELSE body || jsonb_build_object('relationshipId', relationship_new)
+        END,
+        attempt.principal);
+      RAISE EXCEPTION 'actor relationship inserted: %', attempt.label USING ERRCODE = 'XX999';
+    EXCEPTION
+      WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+
+  -- Beside its own revision, the world's system principal writes the relationship.
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', full_ceiling);
+  INSERT INTO clockgrove.actor_relationships (tenant_id, world_id, timeline_id, actor_id, relationship_id,
+    to_actor_id, relationship_type, revision, revision_event_id, magnitude, payload, principal_id)
+  VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', relationship_new, 'actor-c', 'trust', 1,
+    'relationship-revision-new', 3000, body || jsonb_build_object('relationshipId', relationship_new),
+    'system:world:world-a');
+
+  -- Another principal moves no relationship, even to a revision this transaction recorded.
+  FOREACH command IN ARRAY ARRAY['principal-a', 'system:world:world-b'] LOOP
+    PERFORM pg_temp.act_as('tenant-a', command, full_ceiling);
+    UPDATE clockgrove.actor_relationships
+       SET revision = 2, revision_event_id = 'relationship-revision-a-2', magnitude = 4000, payload = revised
+     WHERE relationship_id = relationship_a;
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 0
+       OR (SELECT revision FROM clockgrove.actor_relationships WHERE relationship_id = relationship_a) <> 1 THEN
+      RAISE EXCEPTION '% moved an actor relationship', command;
+    END IF;
+  END LOOP;
+
+  -- The world's system principal moves it forward to that revision, never back and never off its key,
+  -- counterpart or type.
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', full_ceiling);
+  UPDATE clockgrove.actor_relationships
+     SET revision = 2, revision_event_id = 'relationship-revision-a-2', magnitude = 4000, payload = revised
+   WHERE relationship_id = relationship_a;
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 1
+     OR (SELECT revision FROM clockgrove.actor_relationships WHERE relationship_id = relationship_a) <> 2 THEN
+    RAISE EXCEPTION 'the world''s system principal did not move its actor relationship';
+  END IF;
+  BEGIN
+    UPDATE clockgrove.actor_relationships
+       SET revision = 1, revision_event_id = 'relationship-revision:' || repeat('a', 64), magnitude = 2500,
+           payload = seeded
+     WHERE relationship_id = relationship_a;
+    RAISE EXCEPTION 'actor relationship moved backward' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN SQLSTATE 'CG006' THEN NULL;
+  END;
+  FOR attempt IN SELECT * FROM (VALUES
+    ('actor_id', 'UPDATE clockgrove.actor_relationships SET actor_id = ''actor-moved'' WHERE relationship_id = $1'),
+    ('relationship_id', 'UPDATE clockgrove.actor_relationships SET relationship_id = ''relationship:moved'' WHERE relationship_id = $1'),
+    ('to_actor_id', 'UPDATE clockgrove.actor_relationships SET to_actor_id = ''actor-d'' WHERE relationship_id = $1'),
+    ('relationship_type', 'UPDATE clockgrove.actor_relationships SET relationship_type = ''fear'' WHERE relationship_id = $1'),
+    ('world_id', 'UPDATE clockgrove.actor_relationships SET world_id = ''world-x'' WHERE relationship_id = $1')
+  ) AS t (label, statement) LOOP
+    BEGIN
+      EXECUTE attempt.statement USING relationship_a;
+      RAISE EXCEPTION 'actor relationship % changed', attempt.label USING ERRCODE = 'XX999';
+    EXCEPTION WHEN SQLSTATE 'CG006' THEN NULL;
+    END;
+  END LOOP;
+  -- A move to a third revision this transaction records (a decay) keeps magnitude equal to that
+  -- revision's payload.
+  decayed := revised || jsonb_build_object('revision', 3, 'magnitude', 3500, 'cause', 'decay', 'evidence', null,
+    'previousRevisionId', 'relationship-revision-a-2', 'simulationTime', 9)
+    || jsonb_build_object('provenance', (revised -> 'provenance') || '{"acquisition":"consolidation"}'::jsonb);
+  INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence,
+    event_id, event_type, schema_version, simulation_time, privacy_class, payload, payload_hash,
+    principal_id, command_id, authority_decision_id)
+  VALUES ('tenant-a', 'world-a', 'timeline-a', 'actor-a', 7, 'relationship-revision-a-3', 'RelationshipRevised', 1, 9,
+    'private_cognition', decayed, 'hash-a-3', 'system:world:world-a', 'command-public', 'authority:command-public');
+  BEGIN
+    UPDATE clockgrove.actor_relationships
+       SET revision = 3, revision_event_id = 'relationship-revision-a-3', magnitude = 10000, payload = decayed
+     WHERE relationship_id = relationship_a;
+    RAISE EXCEPTION 'actor relationship moved with a forged magnitude' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  -- A forward move that names no revision of this transaction is refused.
+  BEGIN
+    UPDATE clockgrove.actor_relationships SET revision = 3 WHERE relationship_id = relationship_a;
+    RAISE EXCEPTION 'actor relationship moved without its revision' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  UPDATE clockgrove.actor_relationships
+     SET revision = 3, revision_event_id = 'relationship-revision-a-3', magnitude = 3500, payload = decayed
+   WHERE relationship_id = relationship_a;
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 1 THEN
+    RAISE EXCEPTION 'the world''s system principal did not move its relationship to a decay revision';
+  END IF;
+  BEGIN
+    DELETE FROM clockgrove.actor_relationships;
+    RAISE EXCEPTION 'actor relationships deleted' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    TRUNCATE clockgrove.actor_relationships;
+    RAISE EXCEPTION 'actor relationships truncated' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Reads: none without private_cognition; with it, only the session's tenant.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', no_cognition);
+  IF (SELECT count(*) FROM clockgrove.actor_relationships) <> 0
+     OR (SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type = 'RelationshipRevised') <> 0 THEN
+    RAISE EXCEPTION 'a ceiling without private_cognition read relationships';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-b', 'principal-b', full_ceiling);
+  IF (SELECT count(*) FROM clockgrove.actor_relationships WHERE tenant_id <> 'tenant-b') <> 0
+     OR (SELECT count(*) FROM clockgrove.actor_relationships) <> 1
+     OR (SELECT count(*) FROM clockgrove.cognitive_events
+          WHERE event_type = 'RelationshipRevised' AND tenant_id <> 'tenant-b') <> 0 THEN
+    RAISE EXCEPTION 'another tenant read tenant-a relationships';
+  END IF;
+  -- Within the tenant, relationships are read only in their own world: by its system principal or an
+  -- unrevoked member (principal-a), never by another world's system principal or a principal without
+  -- a membership, though both still read the tenant's other cognitive events (two perceptions and a
+  -- belief revision).
+  PERFORM pg_temp.act_as('tenant-a', 'principal-outsider', full_ceiling);
+  INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-outsider');
+  FOREACH command IN ARRAY ARRAY['system:world:world-x', 'principal-outsider'] LOOP
+    PERFORM pg_temp.act_as('tenant-a', command, full_ceiling);
+    IF (SELECT count(*) FROM clockgrove.actor_relationships) <> 0
+       OR (SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type = 'RelationshipRevised') <> 0
+       OR (SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type <> 'RelationshipRevised') <> 3 THEN
+      RAISE EXCEPTION '% read world-a relationships, or lost its other cognitive events', command;
+    END IF;
+  END LOOP;
+  FOREACH command IN ARRAY ARRAY['system:world:world-a', 'principal-a'] LOOP
+    PERFORM pg_temp.act_as('tenant-a', command, full_ceiling);
+    IF (SELECT count(*) FROM clockgrove.actor_relationships) <> 2
+       OR (SELECT count(*) FROM clockgrove.actor_relationships WHERE tenant_id <> 'tenant-a') <> 0
+       OR (SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type = 'RelationshipRevised') <> 4
+       OR (SELECT count(*) FROM clockgrove.cognitive_events
+            WHERE event_type = 'RelationshipRevised' AND tenant_id <> 'tenant-a') <> 0 THEN
+      RAISE EXCEPTION '% did not read exactly its own world''s relationships', command;
+    END IF;
+  END LOOP;
 END;
 $$;
 ROLLBACK;

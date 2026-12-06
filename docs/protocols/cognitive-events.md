@@ -279,6 +279,10 @@ Nobody else writes them:
   payload, magnitude, type and target. A trigger keeps the key fixed and moves the revision only
   forward; rows are never deleted. So a row always equals the latest revision of its edge, and can
   be rebuilt from the journal.
+- Reads are world-scoped. Beside a `private_cognition` ceiling of the row's tenant, a reader of a
+  `RelationshipRevised` or an `actor_relationships` row must be the world's system principal or hold
+  an unrevoked membership in the row's world (`clockgrove.runtime_world_cognition_reader`; the
+  restrictive `cognitive_event_relationship_reader` leaves every other event type as it was).
 
 The command perceives its events with `seekingFood` and hands the pass the simulation time it left
 the world at. The pass reads, before locking the cursor, the stored history of every edge the
