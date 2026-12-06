@@ -1,0 +1,68 @@
+name: Tier 1
+
+# Tier 1 (docs/runbooks/testing.md, "Test tiers", issue 726): the real-stack journeys after each
+# push to main. It is its own workflow, not a job in quality.yml, because it opens an issue: a
+# workflow that runs on pull_request keeps every job's token read-only, so branch code never runs
+# with a token that can write.
+on:
+  push:
+    branches: [main]
+
+# A newer push to main supersedes a waiting run, never a running one.
+concurrency:
+  group: tier1-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Tier 1 (issue 726): the real-stack journeys, after each merge to main and never on a pull
+  # request, so it blocks no merge. 10 minutes is its total budget; a file over 60 s fails the run
+  # and names the file (scripts/test-file-limit.mjs).
+  tier1:
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 20
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Run tier 1
+        timeout-minutes: 10
+        run: pnpm run test:tier1
+
+  # A red tier 1 opens one P0 issue, or comments on the open one, as soon as the run fails.
+  tier1-report:
+    needs: tier1
+    if: ${{ failure() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the report script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up repository Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.21.0
+          package-manager-cache: false
+
+      - name: Open or update the tier 1 P0 issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/ci/red-tier-report.mjs --tier 1
