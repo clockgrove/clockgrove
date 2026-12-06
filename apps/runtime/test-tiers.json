@@ -8,7 +8,7 @@
     "tier": 1,
     "seconds": 14.3,
     "claim": "Keeps waking a heartbeat and an hourly intention across days, and never repeats a causal root",
-    "reason": "Measured 14.3 s locally, too close to tier 0's 15 s on CI's 2-core runners; its claim is about the stack."
+    "reason": "Measured 14.3 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/activations.journey.postgres.test.ts": {
     "tier": 1,
@@ -58,7 +58,7 @@
     "tier": 1,
     "seconds": 11.5,
     "claim": "Composes exact human approvals with real actor waits, single dispatch, revocation and operator safe retries",
-    "reason": "Measured 11.5 s locally, too close to tier 0's 15 s on CI's 2-core runners; its claim is about the stack."
+    "reason": "Measured 11.5 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/approved-write.journey.postgres.test.ts": {
     "tier": 1,
@@ -85,7 +85,7 @@
     "tier": 1,
     "seconds": 8.8,
     "claim": "Native one millisecond admission cap",
-    "reason": "Measured 8.8 s locally, too close to tier 0's 15 s on CI's 2-core runners; its claim is about the stack."
+    "reason": "Measured 8.8 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/autonomous-parity.long-run.test.ts": {
     "tier": 2,
@@ -103,7 +103,7 @@
     "tier": 1,
     "seconds": 9.7,
     "claim": "Native committed alarm recovery",
-    "reason": "Measured 9.7 s locally, too close to tier 0's 15 s on CI's 2-core runners; its claim is about the stack."
+    "reason": "Measured 9.7 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/canonical-outage.postgres.test.ts": {
     "tier": 2,
@@ -497,7 +497,7 @@
     "tier": 1,
     "seconds": 9,
     "claim": "Runtime-state inspector and operator actions",
-    "reason": "Measured 9.0 s locally, too close to tier 0's 15 s on CI's 2-core runners; its claim is about the stack."
+    "reason": "Measured 9.0 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/owner-metrics.postgres.test.ts": {
     "tier": 0,
@@ -542,7 +542,7 @@
     "tier": 1,
     "seconds": 16,
     "claim": "Production world-reactions native Queue lifecycle",
-    "reason": "Measured 16.0 s locally, too close to tier 0's 15 s on CI's 2-core runners; its claim is about the stack."
+    "reason": "Measured 16.0 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/recorded-why.journey.postgres.test.ts": {
     "tier": 1,
@@ -560,7 +560,7 @@
     "tier": 1,
     "seconds": 9.4,
     "claim": "Governs encrypted queued research against malicious HTTP fixtures and reconciles lost attempts without resend",
-    "reason": "Measured 9.4 s locally, too close to tier 0's 15 s on CI's 2-core runners; its claim is about the stack."
+    "reason": "Measured 9.4 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/research.journey.postgres.test.ts": {
     "tier": 1,
@@ -601,7 +601,7 @@
     "tier": 1,
     "seconds": 8.7,
     "claim": "Native authenticated hibernatable scene admission",
-    "reason": "Measured 8.7 s locally, too close to tier 0's 15 s on CI's 2-core runners; its claim is about the stack."
+    "reason": "Measured 8.7 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/scene-delivery.postgres.test.ts": {
     "tier": 2,
@@ -631,7 +631,7 @@
     "tier": 1,
     "seconds": 15.9,
     "claim": "Journal-backed native timeline clock",
-    "reason": "Measured 15.9 s locally, too close to tier 0's 15 s on CI's 2-core runners; its claim is about the stack."
+    "reason": "Measured 15.9 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/timeline-forks.journey.postgres.test.ts": {
     "tier": 2,
@@ -716,7 +716,7 @@
     "tier": 1,
     "seconds": 10,
     "claim": "World graph traversal",
-    "reason": "Measured 10.0 s locally, too close to tier 0's 15 s on CI's 2-core runners; its claim is about the stack."
+    "reason": "Measured 10.0 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/world-graph.postgres.test.ts": {
     "tier": 2,
@@ -743,7 +743,7 @@
     "tier": 1,
     "seconds": 9.8,
     "claim": "Owns the authenticated public MCP native isolation attack proof",
-    "reason": "Measured 9.8 s locally, too close to tier 0's 15 s on CI's 2-core runners; its claim is about the stack."
+    "reason": "Measured 9.8 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/world-mcp-reads.postgres.test.ts": {
     "tier": 0,
@@ -786,7 +786,7 @@
     "tier": 1,
     "seconds": 13.5,
     "claim": "World provisioning into PostgreSQL",
-    "reason": "Measured 13.5 s locally, too close to tier 0's 15 s on CI's 2-core runners; its claim is about the stack."
+    "reason": "Measured 13.5 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/world-readiness.postgres.test.ts": {
     "tier": 2,

@@ -58,7 +58,7 @@
     "tier": 1,
     "seconds": 12.5,
     "claim": "Infrastructure validator: hosted deploy inputs",
-    "reason": "Measured 12.5 s locally, too close to tier 0's 15 s on CI's 2-core runners; its claim is about the stack."
+    "reason": "Measured 12.5 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "infra/retire.journey.test.mjs": {
     "tier": 0,
