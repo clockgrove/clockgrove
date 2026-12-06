@@ -1,0 +1,98 @@
+name: Retire a deployment
+
+# Retires what one commit deployed to a hosted environment: the runbook's "Moving a deployment to
+# the Clockgrove names" steps 1 to 5 (docs/runbooks/infrastructure.md), with the environment's own
+# secrets and after its required reviewer approves. A dry run, the default, only lists.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Hosted environment to retire (development or staging)
+        required: true
+        type: string
+      commit:
+        description: The exact commit (40 characters) that deployed it
+        required: true
+        type: string
+      dry_run:
+        description: List everything that would be deleted and change nothing
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+
+# The deploy's group: no deploy starts while a retire runs.
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  # Checks the GitHub environment and its required reviewer before any job names it, so a mistyped
+  # name never creates an unprotected environment.
+  admit:
+    runs-on: ubuntu-26.04
+    outputs:
+      environment: ${{ steps.admit.outputs.environment }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.21.0
+          package-manager-cache: false
+      - id: admit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPOSITORY_DEPLOYMENT_ENABLED: ${{ vars.REPOSITORY_DEPLOYMENT_ENABLED }}
+          ADMISSION_ENVIRONMENT: ${{ inputs.environment }}
+        run: node scripts/ci/select-candidate.mjs --admit-environment "$ADMISSION_ENVIRONMENT"
+
+  retire:
+    needs: admit
+    if: ${{ needs.admit.outputs.environment == inputs.environment && (inputs.environment == 'development' || inputs.environment == 'staging') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    environment:
+      name: ${{ inputs.environment }}
+    env:
+      RETIRE_ENVIRONMENT: ${{ inputs.environment }}
+      RETIRE_COMMIT: ${{ inputs.commit }}
+      RETIRE_DRY_RUN: ${{ inputs.dry_run }}
+      INFRA_STATE_BUCKET: ${{ vars.INFRA_STATE_BUCKET }}
+    steps:
+      # Full history, so the retired commit's infra/ can be read.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.21.0
+          package-manager-cache: false
+      # No cache restore in a job that holds deployment credentials.
+      - name: Install the pinned pnpm and OpenTofu
+        run: |
+          corepack enable
+          scripts/ci/toolchain.sh opentofu
+      - name: Install dependencies without scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Retire (a dry run unless dry_run is off)
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          INFRA_STATE_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
+          INFRA_STATE_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! "$RETIRE_COMMIT" =~ ^[a-f0-9]{40}$ ]]; then
+            echo 'commit must be an exact lowercase 40-character SHA' >&2
+            exit 1
+          fi
+          delete=()
+          if [[ "$RETIRE_DRY_RUN" == "false" ]]; then delete=(--delete); fi
+          pnpm run infra:retire "$RETIRE_ENVIRONMENT" "$RETIRE_COMMIT" "${delete[@]}"
