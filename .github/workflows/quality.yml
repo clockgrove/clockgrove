@@ -1,26 +1,26 @@
 name: Quality
 
-# Per-PR and main gate: the fast canonical commands (check, test, the database suites) and the
-# candidate build. A pull request runs the dependency and infrastructure checks only when its change
-# touches them, and its gate is the result of its shares; a main push runs everything and builds the
-# evidence manifest. Decision (owner, 2026-12-01): no per-PR job runs 10 minutes or more, so
-# test:runtime runs only in qualification.yml (nightly and on dispatch),
-# with pnpm test:long-run and full Wave qualification.
-# Parallel jobs run shares of the canonical commands, each recording its receipts; the required
-# quality job fails unless every share passed, and on a main push merges the receipts into one
-# evidence manifest.
+# Per-PR and main gate, and the release candidate cut. A pull request or a main push checks the
+# change, not the release: scripts/ci/change-checks.mjs runs the fast canonical commands (check,
+# verify:docs, test, the database suites), adds the supply-chain check only when the lockfile
+# changes and the infrastructure checks only when infrastructure files change, and records no
+# receipts (issue 725). Cutting a release candidate (Actions > Quality > Run workflow on main) runs
+# every share through scripts/bootstrap.mjs with receipts, builds the immutable candidate and merges
+# the receipts into the evidence manifest; the Guarded release takes only such a run. Nightly
+# Qualification builds the same evidence as an early warning. Decision (owner, 2026-12-01): no
+# per-PR job runs 10 minutes or more, so test:runtime runs only in qualification.yml.
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 # A pull request's newer push supersedes its running check. A push to main never cancels the main
-# run in progress: a release deploys only from a main commit whose Quality run succeeded, and with
-# merges landing faster than a run, cancelling would leave no qualified commit at all. GitHub keeps
-# one pending run per group, so a burst of merges still skips to the newest commit.
+# run in progress, and a cut candidate neither cancels nor waits on a push run: the event name is in
+# the group. GitHub keeps one pending run per group, so a burst of merges skips to the newest commit.
 concurrency:
-  group: quality-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  group: quality-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -35,17 +35,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Each share installs first; only the checks share records the install receipt.
-          - share: checks
-            commands: install,check,verify-docs,infra-validate,supply-chain
-          - share: tests
-            commands: test
-          - share: database
-            commands: test-db,test-replay,db-verify
-          # The immutable candidate build runs once, in its own share.
-          - share: build
-            commands: ""
+        # The immutable candidate build runs once, in its own share, and only for a cut candidate.
+        share: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["checks","tests","database","build"]' || '["checks","tests","database"]') }}
     steps:
       - name: Record runner facts
         env:
@@ -54,13 +45,15 @@ jobs:
         run: printf 'runner=%s label=%s cpus=%s\n' "$RUNNER_NAME" "$RUNNER_LABEL" "$(nproc)"
 
       - name: Initialize runner-local evidence directory
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         run: printf 'CI_EVIDENCE_DIR=%s/quality-evidence\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
-      - name: Check out candidate with Git LFS
+      # A pull request's checks share needs no LFS media and only its merge commit's parents.
+      - name: Check out the commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          lfs: true
-          fetch-depth: 0
+          lfs: ${{ matrix.share != 'checks' || github.event_name == 'workflow_dispatch' }}
+          fetch-depth: ${{ (matrix.share == 'checks' && github.event_name == 'pull_request') && 2 || 0 }}
           persist-credentials: false
 
       # A pull request's checkout is its merge into current main, and a merge queue's is its commit on
@@ -74,33 +67,36 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" != push ]; then base="$(git rev-parse --verify HEAD^1)"; fi
           printf 'CONTRACT_BASE_COMMIT=%s\n' "$base" >> "$GITHUB_ENV"
 
+      - name: Set up repository Node.js
+        if: ${{ matrix.share == 'checks' && github.event_name != 'workflow_dispatch' }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.21.0
+          package-manager-cache: false
+
+      # The supply-chain check runs only when the lockfile (or its checker) changes; infrastructure
+      # validation, the plan and the cloud suite only when infrastructure files change, as
+      # scripts/ci/change-checks.mjs decides. The nightly advisory scan in qualification.yml finds
+      # new advisories, so one no longer turns every open pull request red.
+      - name: Choose the checks this change runs
+        id: scope
+        if: ${{ matrix.share == 'checks' && github.event_name != 'workflow_dispatch' }}
+        run: node scripts/ci/change-checks.mjs scope "$CONTRACT_BASE_COMMIT"
+
+      # PostgreSQL, pgvector and OpenTofu: the checks share needs them only for the infrastructure
+      # checks or a cut candidate.
       - name: Set up pinned toolchain
+        if: ${{ matrix.share != 'checks' || github.event_name == 'workflow_dispatch' || steps.scope.outputs.infrastructure == 'true' }}
         uses: ./.github/actions/toolchain
 
-      - name: Install the locked dependencies
-        if: ${{ !contains(matrix.commands, 'install') }}
-        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Enable committed pnpm toolchain
+        if: ${{ matrix.share == 'checks' && github.event_name != 'workflow_dispatch' }}
+        run: corepack enable
 
-      # A pull request runs what its change can affect. The licence, SBOM and advisory checks run
-      # when it touches a dependency manifest; infrastructure validation, the plan and the cloud suite
-      # run when it touches infrastructure, their tests, any script or a dependency manifest. Main pushes and the nightly run always run all of them, so a new
-      # advisory turns main red once, not every open pull request.
-      - name: Choose what this pull request's checks share runs
-        if: ${{ matrix.share == 'checks' && github.event_name == 'pull_request' }}
-        run: |
-          changed="$(git diff --name-only "$CONTRACT_BASE_COMMIT" HEAD)"
-          commands=install,check,verify-docs,supply-chain
-          if ! printf '%s\n' "$changed" | grep -Eq '(^|/)package\.json$|^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$|^\.npmrc$|^scripts/supply-chain\.mjs$'; then
-            printf 'CLOCKGROVE_SUPPLY_CHAIN_SCOPE=tree\n' >> "$GITHUB_ENV"
-          fi
-          # Every script counts: infra:validate, infra:plan and test:cloud import shared scripts
-          # (scripts/lib/opentofu.mjs, scripts/ci/*), and a list of them would drift.
-          if printf '%s\n' "$changed" | grep -Eq '^infra/|^tests/(infra|cloud)/|^scripts/|^\.github/|(^|/)package\.json$|^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$'; then
-            commands="$commands,infra-validate"
-            printf 'RUN_INFRASTRUCTURE=true\n' >> "$GITHUB_ENV"
-          fi
-          printf 'SHARE_COMMANDS=%s\n' "$commands" >> "$GITHUB_ENV"
-          printf 'checks share runs: %s\n' "$commands"
+      # A cut candidate's checks share installs through bootstrap, which records the install receipt.
+      - name: Install the locked dependencies
+        if: ${{ matrix.share != 'checks' || github.event_name != 'workflow_dispatch' }}
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       # Turbo's task cache (docs/runbooks/testing.md, "Reused results"). A pull request restores the
       # cache main's latest run of this share saved and only reads it, so its tasks replay main's
@@ -118,11 +114,24 @@ jobs:
         if: ${{ github.event_name == 'pull_request' }}
         run: printf 'TURBO_CACHE=local:r\n' >> "$GITHUB_ENV"
 
-      - name: Bootstrap canonical local capability (${{ matrix.share }})
-        if: ${{ matrix.commands != '' }}
+      - name: Run the change checks (${{ matrix.share }})
+        if: ${{ github.event_name != 'workflow_dispatch' }}
         env:
-          ALL_COMMANDS: ${{ matrix.commands }}
-        run: node scripts/bootstrap.mjs "$CI_EVIDENCE_DIR" --only "${SHARE_COMMANDS:-$ALL_COMMANDS}"
+          SHARE: ${{ matrix.share }}
+        run: node scripts/ci/change-checks.mjs run "$SHARE" "$CONTRACT_BASE_COMMIT"
+
+      # A cut candidate records every share's receipts; only its checks share records the install.
+      - name: Bootstrap canonical local capability (${{ matrix.share }})
+        if: ${{ github.event_name == 'workflow_dispatch' && matrix.share != 'build' }}
+        env:
+          SHARE: ${{ matrix.share }}
+        run: |
+          case "$SHARE" in
+            checks) commands=install,check,verify-docs,infra-validate,supply-chain ;;
+            tests) commands=test ;;
+            database) commands=test-db,test-replay,db-verify ;;
+          esac
+          node scripts/bootstrap.mjs "$CI_EVIDENCE_DIR" --only "$commands"
 
       # Turbo stores only tasks that passed, so a failed share still saves its passing results.
       - name: Save the Turbo cache for pull requests
@@ -134,17 +143,17 @@ jobs:
 
       # Read-only and credential-free: the ci environment owns no cloud resources.
       - name: Zero-resource infrastructure plan and cloud suite
-        if: ${{ matrix.share == 'checks' && (github.event_name != 'pull_request' || env.RUN_INFRASTRUCTURE == 'true') }}
+        if: ${{ matrix.share == 'checks' && github.event_name == 'workflow_dispatch' }}
         run: |
           pnpm run infra:plan ci
           pnpm run test:cloud ci
 
       - name: Build immutable candidate artifacts
-        if: ${{ matrix.share == 'build' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && matrix.share == 'build' }}
         run: node scripts/ci/evidence.mjs run "$CI_EVIDENCE_DIR" build node scripts/ci/build.mjs "$CI_EVIDENCE_DIR/build"
 
       - name: Retain this share's receipts for the quality job
-        if: ${{ always() && !cancelled() }}
+        if: ${{ always() && !cancelled() && github.event_name == 'workflow_dispatch' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: quality-receipts-${{ matrix.share }}
@@ -166,13 +175,14 @@ jobs:
         run: printf 'runner=%s label=%s cpus=%s\n' "$RUNNER_NAME" "$RUNNER_LABEL" "$(nproc)"
 
       - name: Initialize runner-local evidence directory
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         run: printf 'CI_EVIDENCE_DIR=%s/quality-evidence\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
-      # A pull request's gate is the result of its shares, nothing more. The evidence manifest is
-      # built from the receipts only for a main push (owner decision, 2026-12-01: release evidence is
-      # built for releases, not for every pull request).
+      # A pull request's or a main push's gate is the result of its shares, nothing more. The
+      # evidence manifest is built from the receipts only for a cut release candidate (owner
+      # decision, 2026-12-01, and issue 725: release evidence is built for releases).
       - name: Check out candidate with Git LFS
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
@@ -186,21 +196,21 @@ jobs:
           base="$PUSH_BEFORE"
           if [ "$GITHUB_EVENT_NAME" != push ]; then base="$(git rev-parse --verify HEAD^1)"; fi
           printf 'CONTRACT_BASE_COMMIT=%s\n' "$base" >> "$GITHUB_ENV"
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ github.event_name == 'workflow_dispatch' }}
 
       - name: Set up repository Node.js
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.21.0
           package-manager-cache: false
 
       - name: Install the locked dependencies
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         run: corepack enable && pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Collect every share's receipts
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: quality-receipts-*
@@ -209,7 +219,7 @@ jobs:
 
       - name: Generate evidence from actual CI results
         id: evidence
-        if: ${{ always() && !cancelled() && github.event_name == 'push' }}
+        if: ${{ always() && !cancelled() && github.event_name == 'workflow_dispatch' }}
         run: node scripts/ci/evidence.mjs generate "$CI_EVIDENCE_DIR" "$CI_EVIDENCE_DIR/build"
 
       - name: Retain candidate evidence and useful failure artifacts
@@ -221,7 +231,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # On a main push, a canonical command no share recorded stays in the manifest's
+      # On a cut candidate, a canonical command no share recorded stays in the manifest's
       # missingCommands; test:runtime is Qualification's, so this gate does not
       # require it.
       - name: Require every share to pass
@@ -229,6 +239,6 @@ jobs:
           RESULT: ${{ needs.commands.result }}
         run: |
           test "$RESULT" = success
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             jq -e '.extensions.missingCommands - ["test:runtime"] == []' "$CI_EVIDENCE_DIR/evidence-manifest.json"
           fi
