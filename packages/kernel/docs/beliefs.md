@@ -5,23 +5,23 @@ then supplies beliefs and episodes to routine decisions. Each revision records `
 
 ## The policy resource
 
-A world pack may install one `clockgrove.belief-policy` resource (schema version 1; the
-[world-pack SDK](../../world-pack-sdk/docs/source-and-compatibility.md) checks it structurally) with
-exactly these members:
+A pack may install one `clockgrove.belief-policy` resource, validated by the
+[world-pack SDK](../../world-pack-sdk/docs/source-and-compatibility.md).
 
 | Member | Meaning | Default |
 | --- | --- | --- |
 | `type`, `schemaVersion` | `clockgrove.belief-policy`, `1` | |
 | `learning` | `on` or `off` for the whole world | `on` |
 | `optOutActors` | unique, sorted actor ids whose learning is off | none |
-| `initialConfidence` | confidence of a belief's first revision | 7500 |
+| `initialConfidence` | confidence of a firsthand belief's first revision | 7500 |
+| `testimonyConfidence` | required testimony confidence before trust weighting | `7500` |
 | `reinforcement` | confidence a supporting episode adds | 1000 |
 | `weakening` | confidence a contradicting episode removes | 5000 |
 | `contradictedBelow` | a weakened belief below this is `contradicted` | 3000 |
 | `episodeMemoryValue` | value of an episode's memory entry | 0 |
 | `assumedFreshness` | `freshness` of unseen, believed food | 10000 |
 
-The last six are integer basis points, 0 to 10000.
+Numeric settings are integer basis points, 0 to 10000.
 
 - `decodeBeliefPolicy(value, policyVersion)` throws `BeliefPolicyError` (a `RangeError` with a
   `path`) on any breach.
