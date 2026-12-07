@@ -1,11 +1,8 @@
 # Context ingestion
 
-A principal hands a world a source (a text, PDF or voice memo file) with a declared scope, privacy class,
-authority mode, retention and refresh policy. The source is checked against the requester's grants,
-stored as an immutable encrypted artifact, and processed durably. Its [chunks](#chunks) trace to
-exact spans and become searchable after coverage verification and publication. Ingestion records
-attributed evidence. Packs can admit weather reports through the
-[captured observation protocol](captured-observations.md).
+Sources become immutable encrypted artifacts and searchable attributed [chunks](#chunks) after
+grant checks, durable processing and coverage verification. Packs admit weather reports through
+[captured observations](captured-observations.md).
 
 ## Request
 
@@ -39,7 +36,7 @@ carries it, and no other grant implies it.
 | `clientRequestKey` | 1 to 128 characters of `[A-Za-z0-9._:-]` |
 | `source.mediaType` | `text/plain`, `text/markdown` (valid UTF-8), `application/pdf` (starts `%PDF-`), `audio/ogg` (Opus) or `audio/mp4` (AAC) |
 
-After session verification the route reads and parses the body once. Sources can contain at most
+After verification the route parses once. Sources can contain at most
 20 MiB decoded (20,971,520 bytes). Bodies over `INGESTION_MAX_REQUEST_BYTES` (base64 of 20 MiB plus
 64 KiB) return 413 before parsing or grant checks, whether detected by Content-Length or streaming.
 Estimated peak memory: 56 MB for the route and 100 MB for storage, within the 128 MB isolate limit.
@@ -162,18 +159,14 @@ Steps retry 3 times with exponential backoff from 1 s. Index retries start at 10
 Queue batch to arrive. Exhausted retries record `failed`; a new `clientRequestKey` retries the
 request. Workflow steps re-read the state and resume from a committed transition after a lost reply.
 
-A put can leave an unreferenced bucket object: an attempt killed between the bucket write and the row
-insert, or two store steps racing on the same missing artifact. Each is one sealed copy, at most
-20 MiB, under `durable/<tenant>/sha256/`; nothing removes it. A store step whose put committed but
-whose `artifact_stored` transition failed every attempt records `failed` with the artifact ID.
+Interrupted or racing puts can leave unreferenced sealed objects (at most 20 MiB) under
+`durable/<tenant>/sha256/`; nothing removes them. Exhausted post-put transition retries record
+`failed` with the artifact ID.
 
-A request's Workflow instance ID frames its tenant and request ID
-([runtime runbook](../runbooks/runtime.md)). A repeat of an open request restarts an instance that
-errored, terminated or completed. The cron sweep (`clockgrove.open_ingestion_requests`,
-`reconcileOpenIngestion`) restarts each request no step has moved for 15 minutes, 25 a run: open
-requests, and `available` or `failed` ones whose end is due. Each pick is stamped in
-`clockgrove.ingestion_reconcile_picks`, and the least recently picked go first, so stuck requests
-never starve newer ones.
+Workflow IDs frame tenant and request ([runtime runbook](../runbooks/runtime.md)). Repeats restart
+finished instances. The sweep (`clockgrove.open_ingestion_requests`, `reconcileOpenIngestion`)
+restarts 25 stalled requests per run after 15 minutes, including due ends. Append-only
+`clockgrove.ingestion_reconcile_picks` stamps picks; oldest picks run first.
 
 ### Ends
 
@@ -196,13 +189,11 @@ A request's chunks and search rows are deleted in the transaction that moves it 
 end. An ended request's recorded transcript is cleared in that same transaction; its receipt keeps
 only the transcript hash. A late Queue delivery leaves them erased.
 
-An artifact is tombstoned (`clockgrove.artifact_tombstones`, via
-`clockgrove.tombstone_ingestion_artifact`, by the world's system principal) once no request from
-`artifact_stored` to `available` cites it. The store then refuses every read with `ArtifactTombstonedError`,
-and any put at its ID. The settle step erases the bucket object after the tombstone commits, and
-again on every replay. `clockgrove.artifact_references` stays append-only, so the row and its content
-hash remain. The Workflow's store (`ingestionArtifactStore`, inline limit 0) keeps every source as a
-bucket object. Each ended request's history, events and source hash stay.
+The world's system principal calls `clockgrove.tombstone_ingestion_artifact` once no live request
+cites the artifact. Tombstones refuse reads (`ArtifactTombstonedError`) and puts. Settle erases bucket
+objects after commit and on replay. Append-only `clockgrove.artifact_references`, request history,
+events and source hashes remain. `ingestionArtifactStore` uses inline limit 0: all sources are bucket
+objects.
 
 ## Chunks
 
@@ -221,16 +212,12 @@ Re-reading the stored artifact at the range (a PDF: its page, extracted by the r
 gives bytes whose SHA-256 is the chunk's. A PDF's text lives in compressed content streams, so no
 range of the file itself holds it.
 
-Splitting is deterministic. A paragraph is a maximal run of lines that are not blank. Paragraphs are
-packed in order into a chunk while its span, from the first paragraph's start to the last's end, is
-at most 2,000 code points. A longer paragraph is cut into chunks of its own at the last whitespace
-before 2,000 code points, or at 2,000 when there is none. A paragraph holding U+0000, which a
-PostgreSQL `text` cannot store, is left out, uncovered.
+Deterministic splitting packs nonblank-line paragraphs into 2,000-code-point spans. Longer paragraphs
+split at the last whitespace within that bound, otherwise at the bound. U+0000 paragraphs remain
+uncovered because PostgreSQL text cannot store them.
 
-Chunks are a projection of the source and the extractor version. Only the world's system principal
-writes them, for its request in `extracted`, citing the request's artifact, hash and recorded
-extractor; only it reads them; it deletes them once the request has failed or ended. They are never
-updated.
+Only the world's system principal writes immutable chunks for an `extracted` request, citing its
+artifact, hash and recorded extractor. Only it reads them; failure or ending deletes them.
 
 `clockgrove.source_search_candidates` ranks `cognitive_search` rows of kind `source` after checking
 the source is available and the reader has committed membership in the requested target space
@@ -240,30 +227,23 @@ chunk ordinal, index version and chunk hash. Turn-time retrieval remains a separ
 
 ## Voice memos
 
-Issue #546 bounds voice memos to ten minutes (600,000 ms). Before recording a request, the runtime
-uses pinned `music-metadata` 13.0.5 to parse actual bytes, validate Ogg Opus or MP4 AAC, and measure
-duration. Unknown duration, another codec, video or malformed media answers `unsupported_media_type`
-(415); audio over ten minutes answers `audio_too_long` (413). Neither refusal stores a request.
+Issue #546 limits audio to 600,000 ms. Pinned music-metadata 13.0.5 validates actual Ogg Opus/MP4 AAC
+bytes and duration before recording: malformed media, unknown duration, video or another codec yields
+415 `unsupported_media_type`; excessive duration yields 413 `audio_too_long`. Neither stores a request.
 
-Extraction calls the model gateway transcription port once: live runs use `elevenlabs/scribe-v2`
-through the pinned AI SDK 7.0.187 and Gateway 4.0.160, resolving the same `AI_GATEWAY_API_KEY` as
-decisions. The adapter requests ElevenLabs word timestamps, with speaker identification and audio
-event tagging disabled. Offline runs without the credential use explicitly named `scripted-transcription`
-version `1` (a fixed demonstration transcript); CI supplies a finite scripted transcript. These are
-scripted evidence, not a live transcription claim.
+Extraction uses `elevenlabs/scribe-v2` through AI SDK 7.0.187/Gateway 4.0.160 with the decision
+credential `AI_GATEWAY_API_KEY`, word timestamps, and no speaker identification or event tagging.
+Without credentials, `scripted-transcription` version `1` supplies demonstration evidence; CI scripts
+finite transcripts. These do not claim live transcription.
 
-The extract transaction records the transcript's words and millisecond timings on the request along
-with the transcriber model, adapter version and extractable character count. Serialized transcript
-data uses the existing 20 MiB source-payload ceiling. Chunking and workflow
-replay read that committed transcript and make no model call. Provider failures, missing timestamps or
-invalid word timing consume the workflow's existing retries, then end `failed` at `extract` with reason
-`transcription_unavailable`. The encrypted audio stays readable. Retrying with a new `clientRequestKey`
-reuses those immutable bytes and can complete when transcription recovers.
+The extract transaction records words, millisecond timings, model, adapter version and character count,
+bounded by the existing 20 MiB payload ceiling. Chunking and replay consume that record without
+model calls. Provider or timing failures exhaust existing retries, ending `failed` at `extract` with
+`transcription_unavailable`. Encrypted audio remains readable; a new `clientRequestKey` retries it.
 
-Words are joined with single spaces and packed in order into spans of at most 30,000 ms or 2,000
-Unicode code points. Chunk byte ranges refer to that recorded text. Each chunk records `start_ms`,
-`end_ms`, source audio SHA-256, transcriber model and version, its own text SHA-256 and the source's
-`authority_mode`. Every word must have ordered integral timestamps within the ten-minute bound;
-an individual word beyond either chunk bound fails extraction. PostgreSQL enforces span bounds,
-hash and authority provenance. Participant testimony remains attributed testimony: a claim such as
-“the mayor is dead” can be retrieved and changes no world event, belief or graph fact.
+Ordered words join with single spaces into spans bounded by 30,000 ms and 2,000 Unicode code points.
+Byte ranges reference recorded text. Each chunk retains `start_ms`, `end_ms`, audio SHA-256,
+transcriber/version, text SHA-256 and source `authority_mode`. Integral ordered timestamps must fit
+the audio limit; an oversized word fails extraction. PostgreSQL enforces bounds, hashes and authority.
+Participant testimony such as “the mayor is dead” remains retrievable testimony without changing
+world events, beliefs or graph facts.
