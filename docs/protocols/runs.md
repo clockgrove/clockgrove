@@ -1,9 +1,7 @@
 # Run and step evidence
 
-Every cognitive attempt the runtime makes for an actor has one durable run in PostgreSQL. A run
-holds ordered steps; each run and step reaches exactly one terminal disposition. Raw model input and
-output are protected artifacts; metadata never holds raw text. Each claim of a Talk turn by its
-owner is one run ([conversations](conversations.md), [turn fibers](conversation-fibers.md)).
+Each actor cognition attempt has a durable PostgreSQL run with ordered steps. Each
+[Talk turn claim](conversation-fibers.md) opens one run. Raw model text stays in protected artifacts. See [conversations](conversations.md).
 
 ## Runs and steps
 
@@ -18,7 +16,7 @@ A run (`clockgrove.agent_runs`, `db/schema/07_actors.sql`) records:
 - `prompt`, its protected model input.
 
 A step (`run_steps`) has a number from 1 and a `kind`: `context_retrieval`, `model_attempt`,
-`policy_evaluation`, `tool_proposal`, `approval`, `tool_execution`, `world_command_proposal`, `validation`, `commit` or
+`policy_evaluation`, `policy_shadow`, `tool_proposal`, `approval`, `tool_execution`, `world_command_proposal`, `validation`, `commit` or
 `delivery`. It records `status`, `outcomeCode`, model or tool identity, and what it led to: a
 `commandId` (followed by the [causal chain](../runbooks/runtime.md)) or an `outputMessageId`. It
 records `inputTokens`, `outputTokens` and `costMicrousd` where known; `null` means unknown, not zero.
@@ -169,14 +167,14 @@ and an approved retry has its own call and effect identity.
 
 ## Deterministic policy evidence
 
-The existing run step writer records a `policy_evaluation` step with no model calls. Its
-`evaluationId` is `policy-evaluation:` followed by the SHA-256 of the canonical activation ID.
-The tenant and evaluation ID are unique across attempts. A retry reads the existing record,
-including after its run finishes; it does not append another step. The private-cognition input
-artifact holds the compiled artifact, binding version and frozen input manifest with the
-bound evaluation and result hash. Inspectors without the participant privacy ceiling see its
-artifact ID but cannot read the payload. Outcomes are `evaluated`, `novel`, `stale`, `expired`
-or `retired`; all are succeeded recording steps, including abstentions and invalidations.
+The run writer records one model-free `policy_evaluation` step per tenant and activation,
+including on retry. Its `evaluationId` is `policy-evaluation:` plus the SHA-256 of the canonical
+activation ID. Its private input retains the artifact, binding version, frozen manifest, evaluation
+and result hash. Inspectors without payload access see the artifact ID only. Recording succeeds for
+all outcomes: `evaluated`, `novel`, `stale`, `expired` and `retired`. Policy proposals require
+ordinary command validation and the transaction’s allowing authority decision.
 
-This evidence does not authorize a command. Policy proposals still require the ordinary
-command validator and its transaction's allowing authority decision.
+Pack sampling can add one `policy_shadow` step per policy answer. Its private input references the
+evaluation. Its private output retains fresh candidate features, options, model outcome and
+comparison (`agreeing`, `disagreeing` or `failed`). Only the policy proposal can commit. The
+durable claim prevents repeat calls on recovery. Run abandonment closes unfinished shadows.

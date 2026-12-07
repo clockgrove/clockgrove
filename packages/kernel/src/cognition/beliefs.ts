@@ -33,6 +33,8 @@ export interface BeliefPolicy {
   readonly learning: boolean;
   /** Policy adoption lifetime in simulation milliseconds (#501). */
   readonly bindingLifetime: number;
+  /** Optional policy wake shadow sampling, in basis points; absent means disabled. */
+  readonly policyShadowSampleBp?: number;
   /** Unique and sorted. */
   readonly optOutActors: readonly string[];
   /** Confidence values are integer basis points, 0 to 10000. */
@@ -84,7 +86,9 @@ export function decodeBeliefPolicy(value: unknown, policyVersion: string): Belie
     return bad("policy", "expected an object");
   const input = value as Record<string, unknown>;
   const keys = Object.keys(input);
-  for (const key of keys) if (!RESOURCE_KEYS.includes(key)) bad(`policy.${key}`, "unknown member");
+  for (const key of keys)
+    if (!RESOURCE_KEYS.includes(key) && key !== "policyShadowSampleBp")
+      bad(`policy.${key}`, "unknown member");
   for (const key of RESOURCE_KEYS) if (!keys.includes(key)) bad(`policy.${key}`, "missing member");
   if (input.type !== BELIEF_POLICY_TYPE) bad("policy.type", `expected ${BELIEF_POLICY_TYPE}`);
   if (input.schemaVersion !== 1) bad("policy.schemaVersion", "expected schema version 1");
@@ -96,6 +100,14 @@ export function decodeBeliefPolicy(value: unknown, policyVersion: string): Belie
     input.bindingLifetime <= 0
   )
     bad("policy.bindingLifetime", "expected positive safe simulation milliseconds");
+  if (
+    input.policyShadowSampleBp !== undefined &&
+    (typeof input.policyShadowSampleBp !== "number" ||
+      !Number.isInteger(input.policyShadowSampleBp) ||
+      input.policyShadowSampleBp < 0 ||
+      input.policyShadowSampleBp > 10000)
+  )
+    bad("policy.policyShadowSampleBp", "expected integer basis points from 0 to 10000");
   const optOut = input.optOutActors;
   if (!Array.isArray(optOut)) return bad("policy.optOutActors", "expected a list of actor ids");
   optOut.forEach((actor: unknown, index) => {
@@ -112,6 +124,9 @@ export function decodeBeliefPolicy(value: unknown, policyVersion: string): Belie
   };
   return Object.freeze({
     policyVersion,
+    ...(input.policyShadowSampleBp === undefined
+      ? {}
+      : { policyShadowSampleBp: input.policyShadowSampleBp as number }),
     learning: input.learning === "on",
     bindingLifetime: input.bindingLifetime as number,
     optOutActors: Object.freeze([...(optOut as string[])]),
