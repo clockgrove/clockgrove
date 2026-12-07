@@ -24,6 +24,7 @@ export const SCENARIOS = [
   ["fixture/reference", "fence-gap-portal"],
   ["fixture/reference", "food-decay-and-conservation"],
   ["fixture/reference", "learned-snack-dish"],
+  ["fixture/reference", "memory-answers"],
   ["fixture/reference", "months-fast-forward"],
   ["fixture/reference", "porch-testimony"],
   ["fixture/reference", "rain-shelter-comfort"],

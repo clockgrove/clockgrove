@@ -7,7 +7,12 @@ export {
   NOTHING_BILLED,
   ProviderFailure,
 } from "./adapter.js";
-export { AiSdkDecisionAdapter, AiSdkRouteAdapter, environmentCredentials } from "./ai-sdk.js";
+export {
+  AiSdkDecisionAdapter,
+  AiSdkRouteAdapter,
+  AiSdkTranscriptionAdapter,
+  environmentCredentials,
+} from "./ai-sdk.js";
 export * from "./aliases.js";
 export * from "./breaker.js";
 export * from "./budget.js";

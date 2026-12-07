@@ -54,6 +54,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { DecisionAdapter } from "@clockgrove/model-gateway";
+import { AiSdkTranscriptionAdapter } from "@clockgrove/model-gateway";
 import {
   activationEventPage,
   activationEventSubscribers,
@@ -134,6 +135,7 @@ import {
   withHyperdrivePostgreSqlClient,
 } from "./hyperdrive-postgres.js";
 import { ingestionDeletionPort, ingestionPort } from "./ingestion.js";
+import { scriptedVoiceMemo, validateIngestionAudio } from "./ingestion-audio.js";
 import { unpdfExtractor } from "./ingestion-pdf.js";
 import {
   PostgreSqlCausalInspector,
@@ -845,6 +847,7 @@ export function withIngestionPorts<T>(
     | "METRICS"
     | "HYPERDRIVE"
     | "COGNITIVE_INDEXING_QUEUE"
+    | "AI_GATEWAY_API_KEY"
     | "WORLD_AUTHORIZATION_DATABASE_URL"
     | "WORLD_DO"
   >,
@@ -857,6 +860,12 @@ export function withIngestionPorts<T>(
       store: new PostgreSqlIngestionStore(client),
       artifacts,
       pdf: unpdfExtractor,
+      audioDuration: validateIngestionAudio,
+      transcription: env.AI_GATEWAY_API_KEY
+        ? new AiSdkTranscriptionAdapter((reference) =>
+            reference === "AI_GATEWAY_API_KEY" ? env.AI_GATEWAY_API_KEY : undefined,
+          )
+        : scriptedVoiceMemo,
       externalObservations: capturedObservationPorts(client, {
         withOwner: (callback) => withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", callback),
         worldAuthority: {
