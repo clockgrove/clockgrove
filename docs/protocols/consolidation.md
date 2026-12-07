@@ -46,8 +46,7 @@ will apply them through the existing bounded job.
 
 A job's ID is `consolidation:` and the SHA-256 of canonical
 `["consolidation", worldId, timelineId, actorId, slot]`, where `slot` is
-`floor(simulationTime / cadenceMs)`. Each actor gets at most one job per slot, and only when it has
-an episode newer than its last committed manifest. At most one job per actor runs at a time
+`floor(simulationTime / cadenceMs)`. Each actor gets at most one job per slot, when it has at least one episode. Quiet actors remain eligible: maintenance must not require a new reinforcing episode. At most one job per actor runs at a time
 (`requested`, `manifested` or `decided`).
 
 A job that would push the world's reservations for the simulated day past `dailyBudgetMicrousd` is
@@ -211,3 +210,20 @@ principal on the read ceiling reads and never writes.
 
 `pnpm test:consolidation` runs the pure, PostgreSQL and native Workflow tests, including a
 failed decision route while physical commands continue to commit.
+
+## Deterministic maintenance primitive
+
+`consolidationMaintenanceDrafts` accepts frozen actor evidence and returns append-only drafts.
+Its input is bounded by `maxManifestItems`; an oversized input is refused. Revision histories must
+be complete, contiguous from revision 1; incomplete history is refused rather than guessing a
+reinforcement date or summary span. The persistence integration must freeze this evidence before
+calling the primitive; the current job still commits its existing model proposals only.
+
+The primitive weakens each due belief once per invocation, clamping confidence at zero. Evidence
+support resets the reinforcement clock; maintenance revisions do not. The most recent decay prevents
+a second decay within the configured interval. It summarizes revisions since the last consolidated
+head when their count exceeds `revisionLimit`, including a decay emitted in the same pass.
+Episodes strictly older than the horizon and strictly below the floor receive deterministic
+accessibility events, except those already marked inaccessible. These drafts cite their source and
+the owning consolidation. Earlier evidence is neither rewritten nor removed. Callers append the
+owning `ConsolidationRecorded` in the same atomic commit (persistence integration follows).

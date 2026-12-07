@@ -440,7 +440,12 @@ export function learnedCognition(
         belief.simulationTime,
       );
       if (belief.status === "contradicted") contradicted.push(made);
-      else if (belief.status === "active" || belief.status === "weakened") entries.set(ref, made);
+      else if (
+        belief.status === "active" ||
+        belief.status === "weakened" ||
+        belief.status === "consolidated"
+      )
+        entries.set(ref, made);
     }
     for (const episode of episodes) {
       if (episode.label !== "direct" || episode.provenance.ownerActorId !== actorId) continue;
