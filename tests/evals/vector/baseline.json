@@ -1,13 +1,13 @@
 {
   "suite": "vector",
-  "corpusHash": "be847fe714fcea1f73869255475c790aac50e62fde66804eb83f7e193d07a922",
+  "corpusHash": "daa45b907a7af6ef69d4ff891ef37c943fd71c48e63e8267e550ade8e62519ae",
   "route": {
     "alias": "memory.embedding",
     "version": "google/gemini-embedding-001/1536/truncate-l2-v1",
     "model": "google/gemini-embedding-001",
     "dimension": 1536
   },
-  "ordering": "Authorized SQL order; semantic enrichment does not change lexical order in this foundation.",
+  "ordering": "Authorized scope; lexical rank, relationship and exact cosine descending, then original stable identity order.",
   "costPer1000Items": {
     "currency": "USD",
     "value": 0,
@@ -15,24 +15,24 @@
   },
   "indexSize": {
     "embeddingIndexBytes": 16384,
-    "embeddingTableBytes": 73728
+    "embeddingTableBytes": 81920
   },
   "hnswEnabled": false,
   "metrics": {
     "lexical": {
-      "recallAtK": 0.3333333333333333,
+      "recallAtK": 0.25,
       "latencyMs": {
-        "p50": 4.461,
-        "p95": 7.912,
-        "samples": 15
+        "p50": 4.285,
+        "p95": 5.174,
+        "samples": 20
       }
     },
     "lexicalVector": {
-      "recallAtK": 0.3333333333333333,
+      "recallAtK": 0.5,
       "latencyMs": {
-        "p50": 5.074,
-        "p95": 9.223,
-        "samples": 15
+        "p50": 4.637,
+        "p95": 6.541,
+        "samples": 20
       }
     }
   },
@@ -40,13 +40,19 @@
     {
       "id": "query-0",
       "k": 1,
-      "expected": ["belief-x"],
+      "expected": [
+        "belief-x"
+      ],
       "lexical": {
-        "returned": ["belief-x"],
+        "returned": [
+          "belief-x"
+        ],
         "recallAtK": 1
       },
       "lexicalVector": {
-        "returned": ["belief-x"],
+        "returned": [
+          "belief-x"
+        ],
         "recallAtK": 1
       },
       "hnsw": null
@@ -54,13 +60,19 @@
     {
       "id": "query-1",
       "k": 1,
-      "expected": ["episode-x"],
+      "expected": [
+        "episode-x"
+      ],
       "lexical": {
-        "returned": ["belief-x"],
+        "returned": [
+          "belief-x"
+        ],
         "recallAtK": 0
       },
       "lexicalVector": {
-        "returned": ["belief-x"],
+        "returned": [
+          "belief-x"
+        ],
         "recallAtK": 0
       },
       "hnsw": null
@@ -68,14 +80,40 @@
     {
       "id": "query-2",
       "k": 1,
-      "expected": ["memory-x-branch"],
+      "expected": [
+        "memory-x-branch"
+      ],
       "lexical": {
-        "returned": ["belief-x"],
+        "returned": [
+          "belief-x"
+        ],
         "recallAtK": 0
       },
       "lexicalVector": {
-        "returned": ["belief-x"],
+        "returned": [
+          "belief-x"
+        ],
         "recallAtK": 0
+      },
+      "hnsw": null
+    },
+    {
+      "id": "lexical-tie",
+      "k": 1,
+      "expected": [
+        "episode-x"
+      ],
+      "lexical": {
+        "returned": [
+          "belief-x"
+        ],
+        "recallAtK": 0
+      },
+      "lexicalVector": {
+        "returned": [
+          "episode-x"
+        ],
+        "recallAtK": 1
       },
       "hnsw": null
     }

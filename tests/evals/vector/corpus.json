@@ -4,7 +4,12 @@
   "authorizedIds": ["belief-x", "episode-x", "memory-x-branch"],
   "items": [
     {
-      "eventId": "memory-x-belief-2",
+      "eventId": "memory-x-branch-belief",
+      "text": "belief snack-dish holds food (active, confidence 5000)",
+      "coordinate": 0
+    },
+    {
+      "eventId": "memory-x-sibling-belief",
       "text": "belief snack-dish holds food (active, confidence 5000)",
       "coordinate": 0
     },
@@ -42,6 +47,14 @@
       "coordinate": 2,
       "k": 1,
       "expected": ["memory-x-branch"],
+      "forbidden": ["memory-x-sibling", "memory-x-late", "episode-x-heard"]
+    },
+    {
+      "id": "lexical-tie",
+      "text": "food delta",
+      "coordinate": 1,
+      "k": 1,
+      "expected": ["episode-x"],
       "forbidden": ["memory-x-sibling", "memory-x-late", "episode-x-heard"]
     }
   ]

@@ -23,21 +23,26 @@ export async function evaluateVector(embed, { hnsw = false } = {}) {
       await applySqlFile(tools, environment, `tests/database/${fixture}`);
     await applySqlFile(tools, environment, "tests/evals/vector/fixture.sql");
     const sql = (query) => psqlQuery(tools, environment, query, { viaStdin: true });
-    const context = (principal) => `SET LOCAL ROLE clockgrove_runtime;
+    const context = (principal, category = "conversation") => `SET LOCAL ROLE clockgrove_runtime;
       SELECT set_config('app.tenant_id','tenant-a',true),
       set_config('app.principal_id',${literal(principal)},true),
-      set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["conversation"]}',true);`;
-    const itemRows = JSON.parse(
-      (
-        await sql(
-          `SELECT jsonb_agg(to_jsonb(i)) FROM clockgrove.cognitive_search i WHERE event_id LIKE 'memory-%'`,
-        )
-      ).trim(),
-    );
+      set_config('app.privacy_ceiling',${literal(JSON.stringify({ version: 1, allowedCategories: [category] }))},true);`;
+    const jsonLine = (answer) =>
+      JSON.parse(
+        answer
+          .trim()
+          .split("\n")
+          .find((line) => line.startsWith("{") || line.startsWith("[")),
+      );
     let route;
-    for (const row of itemRows) {
-      const item = corpus.items.find((item) => item.eventId === row.event_id);
-      if (!item) continue;
+    for (const item of corpus.items) {
+      const worldWriter = context("system:world:world-a", "private_cognition");
+      const row = jsonLine(
+        await sql(`BEGIN; ${worldWriter}
+        SELECT to_jsonb(i) FROM clockgrove.cognitive_search i
+         WHERE i.tenant_id='tenant-a' AND i.world_id='world-a' AND i.event_id=${literal(item.eventId)};
+        COMMIT;`),
+      );
       assert.equal(row.content, item.text, "embedding input must match canonical indexed content");
       const embedded = await embed(item.text);
       route ??= embedded;
@@ -63,9 +68,14 @@ export async function evaluateVector(embed, { hnsw = false } = {}) {
       const embedded = await embed(query.text);
       const vector = literal(JSON.stringify(embedded.vector));
       const base = `'tenant-a','session-m1','actor',${literal(query.text)}`;
+      const routeArgs = `${literal(route.alias)},${literal(route.version)}`;
+      const vectorCandidates = `clockgrove.turn_vector_candidates(${base},${routeArgs},${vector}::public.vector)`;
       const calls = {
         lexical: `clockgrove.turn_retrieval_candidates(${base})`,
-        lexicalVector: `clockgrove.turn_vector_candidates(${base},${literal(route.alias)},${literal(route.version)},${vector}::public.vector)`,
+        // Within the authorized scope, use semantic as the third feature; retain SQL identity order for ties.
+        lexicalVector: `(SELECT coalesce(jsonb_agg(item ORDER BY (item->>'rank')::integer DESC,
+          (item->>'relationship')::integer DESC, (item->>'semantic')::double precision DESC NULLS LAST,
+          ordinal),'[]'::jsonb) FROM jsonb_array_elements(${vectorCandidates}) WITH ORDINALITY AS c(item,ordinal))`,
       };
       const observed = {};
       for (const [mode, call] of Object.entries(calls)) {
@@ -76,12 +86,7 @@ export async function evaluateVector(embed, { hnsw = false } = {}) {
             found AS MATERIALIZED (SELECT ${call} rows FROM started)
             SELECT jsonb_build_object('rows',rows,'ms',extract(epoch FROM (clock_timestamp()-(SELECT at FROM started)))*1000) FROM found;
             COMMIT;`);
-          const value = JSON.parse(
-            result
-              .trim()
-              .split("\n")
-              .find((line) => line.startsWith("{")),
-          );
+          const value = jsonLine(result);
           if (repeat > 0) samples[mode].push(Number(value.ms));
           observed[mode] = value.rows;
         }
@@ -116,30 +121,39 @@ export async function evaluateVector(embed, { hnsw = false } = {}) {
       );
       let approximate = null;
       if (hnsw) {
-        // Copy only identities already admitted by the owner, before evaluating any ANN distance.
-        const keys = observed.lexicalVector.map(
-          (item) => `${item.source_kind}:${item.source_id}:${item.revision}`,
-        );
-        const answer = await sql(`BEGIN;
-          CREATE TEMP TABLE authorized_vectors AS SELECT source_id,embedding FROM clockgrove.cognitive_embeddings
-          WHERE tenant_id='tenant-a' AND world_id='world-a' AND alias=${literal(route.alias)} AND version=${literal(route.version)}
-          AND source_kind||':'||source_id||':'||revision::text IN (${keys.map(literal).join(",")});
+        const keys = observed.lexicalVector.map((item) => [
+          item.source_kind,
+          item.source_id,
+          item.revision,
+          item.chunk_ordinal ?? 0,
+          item.source_hash,
+        ]);
+        const orderedKeys = (order) => `(SELECT jsonb_agg(item_key) FROM
+          (SELECT item_key FROM authorized_vectors ORDER BY ${order} LIMIT ${query.k}) top_k)`;
+        const distance = `embedding OPERATOR(public.<=>) ${vector}::public.vector`;
+        const answer = await sql(`BEGIN; ${context("principal-a")}
+          CREATE TEMP TABLE authorized_vectors AS SELECT item_key, embedding::public.vector(1536) AS embedding
+          FROM clockgrove.eval_turn_vectors(${base},${routeArgs});
           CREATE INDEX vector_eval_hnsw ON authorized_vectors USING hnsw (embedding public.vector_cosine_ops);
           SET LOCAL enable_seqscan=off;
-          EXPLAIN (FORMAT JSON) SELECT source_id FROM authorized_vectors ORDER BY embedding OPERATOR(public.<=>) ${vector}::public.vector LIMIT ${query.k};
-          SELECT jsonb_build_object('returned',(SELECT jsonb_agg(source_id) FROM (SELECT source_id FROM authorized_vectors ORDER BY embedding OPERATOR(public.<=>) ${vector}::public.vector LIMIT ${query.k}) a),
-          'exact',(SELECT jsonb_agg(source_id) FROM (SELECT source_id FROM authorized_vectors ORDER BY (embedding OPERATOR(public.<=>) ${vector}::public.vector)+0,source_id LIMIT ${query.k}) e),
-          'indexBytes',pg_relation_size('vector_eval_hnsw'));
+          EXPLAIN (FORMAT JSON) SELECT item_key FROM authorized_vectors ORDER BY ${distance} LIMIT ${query.k};
+          SELECT jsonb_build_object('candidates',(SELECT jsonb_agg(item_key) FROM authorized_vectors),
+            'returned',${orderedKeys(distance)},'exact',${orderedKeys(`(${distance})+0, item_key`)},
+            'indexBytes',pg_relation_size('vector_eval_hnsw'));
           ROLLBACK;`);
         assert.ok(answer.includes('"Index Name": "vector_eval_hnsw"'), "comparison must use HNSW");
-        approximate = JSON.parse(
+        const { candidates, ...comparison } = JSON.parse(
           answer
             .trim()
             .split("\n")
             .find((line) => line.startsWith("{")),
         );
+        approximate = comparison;
+        const sortedKeys = (items) => items.map((key) => JSON.stringify(key)).sort();
+        assert.deepEqual(sortedKeys(candidates), sortedKeys(keys), "ANN candidate identities");
+        const returned = new Set(sortedKeys(approximate.returned));
         approximate.recallAgainstExact =
-          approximate.exact.filter((id) => approximate.returned.includes(id)).length /
+          sortedKeys(approximate.exact).filter((key) => returned.has(key)).length /
           approximate.exact.length;
       }
       queries.push({
@@ -149,6 +163,19 @@ export async function evaluateVector(embed, { hnsw = false } = {}) {
         ...metrics,
         hnsw: approximate,
       });
+    }
+    // Ordinary empty result and session nonparticipant use the same scoring adapters.
+    for (const [principal, text] of [
+      ["principal-a", "unmatchedquartz"],
+      ["principal-a2", corpus.queries[0].text],
+    ]) {
+      const search = `'tenant-a','session-m1','actor',${literal(text)}`;
+      const base = `${search},${literal(route.alias)},${literal(route.version)}`;
+      const control = await sql(`BEGIN; ${context(principal)}
+        SELECT jsonb_build_array(clockgrove.turn_retrieval_candidates(${search}),clockgrove.turn_vector_candidates(${base},${literal(JSON.stringify(route.vector))}::public.vector),
+          (SELECT count(*) FROM clockgrove.eval_turn_vectors(${base})));
+        ROLLBACK;`);
+      assert.deepEqual(jsonLine(control), [[], [], 0]);
     }
     const indexSize = JSON.parse(
       (
@@ -183,7 +210,7 @@ export async function evaluateVector(embed, { hnsw = false } = {}) {
         dimension: route.dimension,
       },
       ordering:
-        "Authorized SQL order; semantic enrichment does not change lexical order in this foundation.",
+        "Authorized scope; lexical rank, relationship and exact cosine descending, then original stable identity order.",
       costPer1000Items: {
         currency: "USD",
         value: 0,
