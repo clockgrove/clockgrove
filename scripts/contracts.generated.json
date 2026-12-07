@@ -12,7 +12,11 @@
 
     "client.ts": "6afd83b70cc0ac9cffdd16d69a5d5d385557300328b6b92bf13cd632470ccb03",
 
+<<<<<<< HEAD
     "cognition.ts": "aa4c87c3c41880fd2abacafb63df9c26728993a26cddb9f12af2b404b3fc4151",
+=======
+    "cognition.ts": "2c603469f58098d374b44dc21ac77d074f868989d2a50bfc33a1af698f722444",
+>>>>>>> 8d96fc83 (i2: Refresh manifest inventory and fit protocol word budget)
 
     "cognitive-events.ts": "d8dd07ce99cc3a4cfb595fb7654226281451ded8b4c7d94dd98cbd410c87f449",
 
