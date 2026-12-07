@@ -79,12 +79,15 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
     -- caller's private ceiling, as does the speaker's directional relationship table below.
     LEFT JOIN clockgrove.cognitive_events AS event
       ON event.tenant_id = item.tenant_id AND event.event_id = item.event_id
+     AND clockgrove.runtime_can_access(event.tenant_id,event.privacy_class)
     LEFT JOIN LATERAL (
       SELECT max(subject.rank)::integer AS rank
         FROM (
           SELECT sum(edge.magnitude) AS rank
             FROM clockgrove.actor_relationships AS edge
-           WHERE edge.tenant_id = session.tenant_id AND edge.world_id = session.world_id
+           WHERE clockgrove.runtime_can_access(edge.tenant_id,edge.privacy_class)
+             AND clockgrove.runtime_world_cognition_reader(edge.tenant_id,edge.world_id)
+             AND edge.tenant_id = session.tenant_id AND edge.world_id = session.world_id
              AND edge.timeline_id = session.timeline_id AND edge.actor_id = session.actor_id
              AND edge.to_actor_id <> session.actor_id
              AND edge.relationship_type IN ('familiarity', 'affection')
@@ -115,6 +118,17 @@ CREATE FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_
      AND item.actor_sequence <= scope.through_sequence
    WHERE item.search_vector @@ clockgrove.actor_memory_query(row_query)
      AND (item.source_kind = 'episode' AND item.epistemic = 'direct'
+          AND NOT EXISTS (
+            SELECT 1 FROM scope AS accessibility_scope
+            JOIN clockgrove.cognitive_events AS accessibility
+              ON accessibility.tenant_id = row_tenant_id
+             AND accessibility.world_id = accessibility_scope.world_id
+             AND accessibility.timeline_id = accessibility_scope.timeline_id
+             AND accessibility.actor_id = accessibility_scope.actor_id
+             AND accessibility.actor_sequence <= accessibility_scope.through_sequence
+           WHERE accessibility.event_type = 'EpisodeAccessibilityChanged'
+             AND accessibility.payload ->> 'episodeId' = item.source_id
+             AND accessibility.payload ->> 'accessibility' = 'inaccessible')
           OR item.source_kind = 'belief'
              AND NOT EXISTS (
                SELECT 1

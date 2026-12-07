@@ -89,6 +89,10 @@ A driver that calls the pure kernel leaves the bundle byte-identical. The journa
 (`apps/runtime/test/journal-parity.ts`) uses one to run the same plans through the world-command use
 cases against PostgreSQL. A driver that is not a function is `MALFORMED_INPUT` at `ports.driver`.
 
+An optional `ports.onRelationshipRevision(run, eventId, payload)` observes each settled revision
+in plan order, including in summarised recording. The payload is a frozen copy. Observers can
+compare an external relationship ledger while preserving the canonical bundle.
+
 ## Variants
 
 `variants` lists `{ name, steps }` plans run from the same genesis state. The main plan is `main`;

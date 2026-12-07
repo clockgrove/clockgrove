@@ -108,6 +108,7 @@ export function freezeConsolidationManifest(
       }),
     );
   const manifest: ConsolidationManifest = Object.freeze({
+    ...(header.maintenance === undefined ? {} : { maintenance: header.maintenance }),
     schemaVersion: 1,
     consolidationId: header.consolidationId,
     worldId: header.worldId,

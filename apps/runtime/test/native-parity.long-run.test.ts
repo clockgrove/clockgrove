@@ -8,12 +8,16 @@ import {
 import { nativeScenarioParity, reportNativeParity } from "./world-owner/native-parity.js";
 
 // pnpm test:long-run (qualification, not per-PR CI): every committed Wave 1 scenario and variant of
-// both packs, and each pack's 30-day long run, through the native owner, one bounded native process
-// per pack, the two in parallel. The per-PR subset is
+// each pack, and its 30-day long run, through bounded native processes. The per-PR subset is
 // native-parity.postgres.test.ts.
 
 const FILE = "apps/runtime/test/native-parity.long-run.test.ts";
 const PACKS = [...new Set(SCENARIOS.map(([pack]) => pack))];
+// These goldens include state changes made by rule-authored commands. Replay their firings natively.
+const RULE_SCENARIOS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["fixture", ["rule-chain"]],
+  ["mirror-room", ["mirror-room-surviving-testimony", "mirror-room-traces"]],
+]);
 
 describe.concurrent("Wave 1 scenarios through the native owner match the pure simulator (long run)", () => {
   for (const pack of PACKS)
@@ -34,7 +38,8 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
     async () => {
       await withNativeWorldOwner(async (owner) => {
         const scenarios = SCENARIOS.filter(
-          ([pack, scenario]) => pack === owner.packName && scenario !== "rule-chain",
+          ([pack, scenario]) =>
+            pack === owner.packName && !RULE_SCENARIOS.get(pack)?.includes(scenario),
         );
         const runs = [];
         for (const [, scenario] of scenarios)
@@ -50,24 +55,28 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
     1_200_000,
   );
 
-  it.skipIf(isNativeWorldOwnerChild())(
-    "runs the fixture rule-chain scenario natively",
-    () =>
-      runNativeWorldOwnerProcess(FILE, "fixture", {
-        vitestConfig: "apps/runtime/vitest.long-run.config.ts",
-        testNamePattern: "matches the rule-chain golden with native rule execution",
-      }),
-    150_000,
-  );
+  for (const pack of RULE_SCENARIOS.keys())
+    it.skipIf(isNativeWorldOwnerChild())(
+      `runs the ${pack} rule scenarios natively`,
+      () =>
+        runNativeWorldOwnerProcess(FILE, pack, {
+          vitestConfig: "apps/runtime/vitest.long-run.config.ts",
+          testNamePattern: "matches the committed rule goldens with native rule execution",
+        }),
+      150_000,
+    );
 
   it.skipIf(!isNativeWorldOwnerChild())(
-    "matches the rule-chain golden with native rule execution",
+    "matches the committed rule goldens with native rule execution",
     async () => {
       await withNativeWorldOwner(
         async (owner) => {
-          expect(
-            reportNativeParity(await nativeScenarioParity(owner, "rule-chain", { rules: true })),
-          ).toEqual([]);
+          const scenarios = RULE_SCENARIOS.get(owner.packName);
+          if (!scenarios) throw new Error(`no rule scenarios registered for ${owner.packName}`);
+          for (const scenario of scenarios)
+            expect(
+              reportNativeParity(await nativeScenarioParity(owner, scenario, { rules: true })),
+            ).toEqual([]);
         },
         { ruleExecution: "on" },
       );
