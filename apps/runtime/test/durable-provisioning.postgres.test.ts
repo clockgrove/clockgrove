@@ -53,6 +53,15 @@ interface NativeBirthOwner extends NativeWorldOwner {
   restore(): Promise<void>;
 }
 
+function waitForBirthCase(owner: NativeWorldOwner, status: "ready" | "verified") {
+  return waitForOwnerSql(
+    owner.sql,
+    "SELECT status FROM clockgrove_birth.provisioning_cases",
+    status,
+    1000,
+  );
+}
+
 /**
  * The native owner over one PostgreSQL connection for the file's checks, instead of a `psql`
  * process per query (issue 634). Rows read as `psql --tuples-only --no-align` prints them; the
@@ -146,15 +155,9 @@ describe("native durable world birth", () => {
     "recovers every canonical commit boundary and reconciles lost execution history without duplicate birth effects",
     async () => {
       await withNativeBirthOwner(async (owner) => {
-        expect(
-          await owner.request("/provisioning/status", {
-            id: "not-yet-started",
-            workflow: "readiness",
-          }),
-        ).toEqual({
-          status: 404,
-          body: { error: "instance.not_found" },
-        });
+        const missing = { id: "not-yet-started", workflow: "readiness" };
+        const observed = await owner.request("/provisioning/status", missing);
+        expect(observed).toEqual({ status: 404, body: { error: "instance.not_found" } });
         const reference = await seedGenesis(
           { artifact: owner.world.artifact, source: owner.world.source },
           { sha256: sha256Hex },
@@ -216,12 +219,7 @@ describe("native durable world birth", () => {
                 params: launch.envelope,
               }),
             ).toEqual({ status: 200, body: { id: redeliveryId } });
-            await waitForOwnerSql(
-              owner.sql,
-              "SELECT status FROM clockgrove_birth.provisioning_cases",
-              "ready",
-              1000,
-            );
+            await waitForBirthCase(owner, "ready");
             expect(await owner.request("/provisioning/faults", {})).toEqual({
               status: 200,
               body: interrupted,
@@ -475,12 +473,7 @@ describe("native durable world birth", () => {
         });
         expect(launched.status).toBe(200);
         const launch = launched.body as Launch;
-        await waitForOwnerSql(
-          owner.sql,
-          "SELECT status FROM clockgrove_birth.provisioning_cases",
-          "verified",
-          1000,
-        );
+        await waitForBirthCase(owner, "verified");
         await owner.sql(`INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
         VALUES ('${owner.scope.tenantId}','${owner.scope.worldId}','${owner.scope.timelineId}','${owner.scope.spaceId}','principal-runtime','birth-member','birth-persona',ARRAY['world-member'],ARRAY['runtime:world-command'],'{"version":1,"allowedCategories":["public_scene"]}',now())`);
         const before = await owner.durable();
@@ -683,12 +676,7 @@ describe("native durable world birth", () => {
         // Restore provider availability; no repeat creation or manual reconciliation follows.
         await owner.replace(false, true);
         expect(await owner.reconcileDispatches()).toEqual({ outcome: "ok", noRetry: false });
-        await waitForOwnerSql(
-          owner.sql,
-          "SELECT status FROM clockgrove_birth.provisioning_cases",
-          "ready",
-          1000,
-        );
+        await waitForBirthCase(owner, "ready");
         // Literal vectors for the existing version-1 framed Workflow identity contract.
         await waitForNativeWorkflow(
           owner,
@@ -789,12 +777,7 @@ describe("native durable world birth", () => {
         await owner.replace(false, true);
         await owner.reconcileDispatches().catch(() => undefined);
         await waitForNativeWorkflow(owner, launch.instanceId, "complete");
-        await waitForOwnerSql(
-          owner.sql,
-          "SELECT status FROM clockgrove_birth.provisioning_cases",
-          "ready",
-          1000,
-        );
+        await waitForBirthCase(owner, "ready");
         await waitForNativeWorkflow(owner, launch.readinessInstanceId, "complete", "readiness");
         expect(await owner.sql(COUNTS)).toBe(EXPECTED_COUNTS);
         expect(
