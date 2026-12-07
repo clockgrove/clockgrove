@@ -47,7 +47,8 @@ async function nativeLog(hash = (golden) => golden) {
         await readFile(path.join(root, "worlds", pack, "goldens", name), "utf8"),
       ).runs)
         lines.push([`${pack}/${name.slice(0, -5)}:${run.name}`, hash(run.finalStateHash)]);
-    lines.push([`${pack}/long-run-30-days:main`, digest(pack)]);
+    for (const plan of ["main", "aggregate"])
+      lines.push([`${pack}/long-run-30-days:${plan}`, digest(`${pack}/${plan}`)]);
   }
   return lines
     .map(
@@ -120,11 +121,9 @@ it("passes local items from receipts, defers and reviews by the plan, and keeps 
 });
 
 it("compares every native-owner run with its golden and records the load curves' unobserved budget as pending", async () => {
-  await writeReceipt(
-    "test-long-run",
-    RECEIPTS.find(([name]) => name === "test-long-run")[1],
-    await nativeLog(),
-  );
+  const command = RECEIPTS.find(([name]) => name === "test-long-run")[1];
+  const completeLog = await nativeLog();
+  await writeReceipt("test-long-run", command, completeLog);
   const curves = path.join(directory, "load-curves");
   await mkdir(curves, { recursive: true });
   await writeReceipt(LOAD_CURVES[0], [...LOAD_CURVES[1], curves]);
@@ -141,16 +140,40 @@ it("compares every native-owner run with its golden and records the load curves'
   );
   const manifest = await validate(await build());
   expect(manifest.scenarios.status).toBe("passed");
+  const drop = (rows, id) => rows.filter(({ run }) => run !== id);
+  for (const change of [
+    (m) => {
+      m.scenarios.soak = drop(m.scenarios.soak, "fixture/long-run-30-days:aggregate");
+    },
+    (m) => {
+      m.scenarios.runs = drop(m.scenarios.runs, "fixture/rule-chain:uninterrupted");
+    },
+    (m) => {
+      m.scenarios.soak.push(m.scenarios.soak[0]);
+    },
+    (m) => {
+      m.scenarios.runs.push(m.scenarios.runs[0]);
+    },
+    (m) => {
+      m.scenarios.soak[0].run = "fixture/long-run-30-days:unexpected";
+    },
+  ])
+    await refuses(manifest, change, "native scenario parity status");
   await refuses(manifest, (m) => (m.scenarios.runs[0].finalStateHash = digest("x")), "match");
   expect(manifest.loadCurves.budgets[0].disposition).toEqual({ status: "pending", issues: [] });
   expect(manifest.exitChecklist[17].hosted.local).toBe("passed");
   expect(manifest.exitChecklist[17].disposition).toBe("pending");
 
-  await writeReceipt(
-    "test-long-run",
-    RECEIPTS.find(([name]) => name === "test-long-run")[1],
-    await nativeLog(() => digest("other")),
-  );
+  const aggregate = completeLog
+    .split("\n")
+    .find((line) => line.includes("fixture/long-run-30-days:aggregate:"));
+  expect(aggregate).toBeDefined();
+  await writeReceipt("test-long-run", command, completeLog.replace(`${aggregate}\n`, ""));
+  expect((await validate(await build())).scenarios.status).toBe("incomplete");
+  await writeReceipt("test-long-run", command, `${completeLog}${aggregate}\n`);
+  await expect(build()).rejects.toThrow("reported twice");
+
+  await writeReceipt("test-long-run", command, await nativeLog(() => digest("other")));
   await expect(build()).rejects.toThrow("golden mismatch under a passing test:long-run");
 });
 

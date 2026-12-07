@@ -6,12 +6,13 @@
 // can supply hosted evidence. The manifest never claims more than its evidence shows.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { runtimeCommands } from "../check-runtime-commands.mjs";
 import { sameCommand } from "./canonical-commands.mjs";
-import { digest } from "./evidence.mjs";
+import { digest, root as repositoryRoot } from "./evidence.mjs";
 import { RECEIPTS, receipt } from "./qualify-wave1-manifest.mjs";
 import { LOAD_CURVES_FILE } from "./qualify-wave3-load-curves.mjs";
 import { worldPackDirectories } from "./world-packs.mjs";
@@ -123,23 +124,38 @@ async function goldenRuns(root) {
   return found;
 }
 
+/** The main run and each authored alternate of every exercised pack's 30-day scenario. */
+function requiredSoakRuns(root, goldens) {
+  const packs = new Set(goldens.map(({ run }) => run.slice(0, run.lastIndexOf("/"))));
+  return [...packs].flatMap((pack) => {
+    const file = path.join(root, "worlds", pack, "long-runs", "long-run-30-days.json");
+    const document = JSON.parse(readFileSync(file, "utf8"));
+    return ["main", ...(document.variants ?? []).map(({ name }) => name)].map(
+      (plan) => `${pack}/long-run-30-days:${plan}`,
+    );
+  });
+}
+
+function reportsEveryRun(rows, required) {
+  const reported = new Set(rows.map(({ run }) => run));
+  return (
+    rows.length === required.length &&
+    reported.size === required.length &&
+    required.every((id) => reported.has(id))
+  );
+}
+
 /**
  * Native scenario parity's status from its own facts: `passed` needs every committed golden run
- * reported once and on its golden's hash, each pack's 30-day soak on its pure run, and a passed
+ * reported once and on its golden's hash, every plan of each pack's 30-day soak on its pure run, and a passed
  * test:long-run receipt.
  */
-export function scenarioStatus({ goldens, runs, soak }, longRunStatus) {
+export function scenarioStatus({ goldens, runs, soak }, longRunStatus, root = repositoryRoot) {
   if (longRunStatus === "missing") return "missing";
   const golden = new Map(goldens.map((entry) => [entry.run, entry.finalStateHash]));
-  const reported = new Set(runs.map((entry) => entry.run));
-  const packs = new Set(goldens.map((entry) => entry.run.slice(0, entry.run.lastIndexOf("/"))));
   const complete =
-    reported.size === runs.length &&
-    reported.size === golden.size &&
-    [...reported].every((run) => golden.has(run)) &&
-    [...packs].every((pack) =>
-      soak.some((entry) => entry.run.startsWith(`${pack}/long-run-30-days:`)),
-    );
+    reportsEveryRun(runs, [...golden.keys()]) &&
+    reportsEveryRun(soak, requiredSoakRuns(root, goldens));
   const failed =
     longRunStatus === "failed" ||
     runs.some((entry) => entry.finalStateHash !== golden.get(entry.run)) ||
@@ -209,7 +225,12 @@ async function scenarios(root, directory, longRun) {
         ...counts,
       });
   }
-  return { goldens, status: scenarioStatus({ goldens, runs, soak }, longRun.status), runs, soak };
+  return {
+    goldens,
+    status: scenarioStatus({ goldens, runs, soak }, longRun.status, root),
+    runs,
+    soak,
+  };
 }
 
 const readOptional = (file) =>
@@ -618,7 +639,7 @@ export async function validateWave3Manifest(manifest, root) {
     );
   assert.equal(
     status,
-    scenarioStatus(manifest.scenarios, receiptStatus(manifest, "test-long-run")),
+    scenarioStatus(manifest.scenarios, receiptStatus(manifest, "test-long-run"), root),
     "native scenario parity status exceeds its runs",
   );
   const { checklist, hosted } = await literalItems(root);
