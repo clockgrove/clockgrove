@@ -220,57 +220,72 @@ async function graphContradictions(
   policy: InstalledGraphExtractionPolicy,
   proposals: readonly import("@clockgrove/contracts").GraphExtractionProposal[],
 ): Promise<NonNullable<GraphExtractionRecord["contradictions"]>> {
-  // Bound comparison context to the source workload (#559); overflow never commits partial assessment.
-  const facts = await withClientTransaction(
-    client,
-    { authorization: scope.authorization },
-    async () => {
-      const result = await client.query(
-        `SELECT edge.from_node AS subject,edge.edge_type AS predicate,edge.to_node AS object,edge.source_event_id AS evidence
+  if (proposals.every((p) => p.content.kind !== "claim")) return [];
+  const contradictions: NonNullable<GraphExtractionRecord["contradictions"]>[number][] = [];
+  const seen = new Set<string>();
+  let cursor = "";
+  for (;;) {
+    const facts = await withClientTransaction(
+      client,
+      { authorization: scope.authorization },
+      async () => {
+        const result = await client.query(
+          `SELECT edge.edge_id AS id,edge.from_node AS subject,edge.edge_type AS predicate,edge.to_node AS object,edge.source_event_id AS evidence
       FROM clockgrove.graph_edges edge WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
       AND edge.edge_type IN ('located-in','parent-of','member-of') AND edge.valid_to IS NULL
       AND (edge.access_class='public_scene' OR edge.access_class=$4)
       AND EXISTS (SELECT 1 FROM clockgrove.events evidence WHERE evidence.tenant_id=edge.tenant_id AND evidence.event_id=edge.source_event_id AND (evidence.privacy_class='public_scene' OR evidence.space_id=$5))
-      ORDER BY edge.edge_id LIMIT 513`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.privacyClass, scope.spaceId],
-      );
-      return result.rows as readonly {
-        subject: string;
-        predicate: string;
-        object: string;
-        evidence: string;
-      }[];
-    },
-  );
-  if (facts.length > GRAPH_MAX_SOURCE_PROPOSALS)
-    throw new Error("graph comparison context exceeds proposal workload bound");
-  if (facts.length === 0 || proposals.every((p) => p.content.kind !== "claim")) return [];
-  const outcome = await gateway.generateObject({
-    alias: policy.alias.alias,
-    callId: `graph-contradictions:${scope.sourceId}`,
-    attribution: {
-      tenantId: scope.tenantId,
-      worldId: scope.worldId,
-      actorId: scope.authorization.principalId,
-      principalId: scope.authorization.principalId,
-    },
-    system:
-      "Identify source claims that contradict the supplied canonical world facts. Return only proposal IDs and evidence IDs from the supplied lists. An absent or uncertain relationship is not a contradiction.",
-    messages: [{ role: "user", text: JSON.stringify({ proposals, facts }) }],
-    schema: z
-      .array(z.object({ proposalId: z.string(), evidenceEventId: z.string() }).strict())
-      .max(GRAPH_MAX_SOURCE_PROPOSALS),
-  });
-  if (outcome.status !== "completed") throw new Error("graph contradiction assessment unavailable");
-  const seen = new Set<string>();
-  return outcome.value.filter((item) => {
-    if (
-      seen.has(item.proposalId) ||
-      !proposals.some((p) => p.proposalId === item.proposalId && p.content.kind === "claim") ||
-      !facts.some((f) => f.evidence === item.evidenceEventId)
-    )
-      return false;
-    seen.add(item.proposalId);
-    return true;
-  });
+      AND edge.edge_id > $6 ORDER BY edge.edge_id LIMIT 512`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.privacyClass,
+            scope.spaceId,
+            cursor,
+          ],
+        );
+        return result.rows as readonly {
+          id: string;
+          subject: string;
+          predicate: string;
+          object: string;
+          evidence: string;
+        }[];
+      },
+    );
+    if (facts.length === 0) return contradictions;
+    const outcome = await gateway.generateObject({
+      alias: policy.alias.alias,
+      callId: `graph-contradictions:${scope.sourceId}:${cursor}`,
+      attribution: {
+        tenantId: scope.tenantId,
+        worldId: scope.worldId,
+        actorId: scope.authorization.principalId,
+        principalId: scope.authorization.principalId,
+      },
+      system:
+        "Identify source claims that contradict the supplied canonical world facts. Return only proposal IDs and evidence IDs from the supplied lists. An absent or uncertain relationship is not a contradiction.",
+      messages: [{ role: "user", text: JSON.stringify({ proposals, facts }) }],
+      schema: z
+        .array(z.object({ proposalId: z.string(), evidenceEventId: z.string() }).strict())
+        .max(GRAPH_MAX_SOURCE_PROPOSALS),
+    });
+    if (outcome.status !== "completed")
+      throw new Error("graph contradiction assessment unavailable");
+    contradictions.push(
+      ...outcome.value.filter((item) => {
+        if (
+          seen.has(item.proposalId) ||
+          !proposals.some((p) => p.proposalId === item.proposalId && p.content.kind === "claim") ||
+          !facts.some((f) => f.evidence === item.evidenceEventId)
+        )
+          return false;
+        seen.add(item.proposalId);
+        return true;
+      }),
+    );
+    if (facts.length < 512) return contradictions;
+    cursor = facts[facts.length - 1]!.id;
+  }
 }
