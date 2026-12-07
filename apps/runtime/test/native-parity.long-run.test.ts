@@ -18,8 +18,17 @@ const FILE = "apps/runtime/test/native-parity.long-run.test.ts";
 const PACKS = [...new Set(SCENARIOS.map(([pack]) => pack))];
 // These goldens include state changes made by rule-authored commands. Replay their firings natively.
 const RULE_SCENARIOS: ReadonlyMap<string, readonly string[]> = new Map([
-  ["fixture", ["rule-chain"]],
+  ["fixture", ["rule-chain", "neutral-conformance"]],
+  ["fixture/reference", ["cedar-growth"]],
+  ["playground", ["weathered-rock"]],
   ["mirror-room", ["mirror-room-surviving-testimony", "mirror-room-traces"]],
+]);
+
+// These plans also retain their original independent rules-off comparison.
+const RULE_CONTROLS = new Set([
+  "fixture/neutral-conformance",
+  "fixture/reference/cedar-growth",
+  "playground/weathered-rock",
 ]);
 
 describe.concurrent("Wave 1 scenarios through the native owner match the pure simulator (long run)", () => {
@@ -29,6 +38,7 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
       async () => {
         await runNativeWorldOwnerProcess(FILE, pack, {
           vitestConfig: "apps/runtime/vitest.long-run.config.ts",
+          inheritOutput: "bounded",
           timeoutMs: 1_200_000,
           testNamePattern: "matches every golden run",
         });
@@ -42,27 +52,26 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
       await withNativeParityOwner(async (owner) => {
         const scenarios = SCENARIOS.filter(
           ([pack, scenario]) =>
-            pack === owner.packName && !RULE_SCENARIOS.get(pack)?.includes(scenario),
+            pack === owner.packName &&
+            (!RULE_SCENARIOS.get(pack)?.includes(scenario) ||
+              RULE_CONTROLS.has(`${pack}/${scenario}`)),
         );
-        const runs = [];
-        for (const [, scenario] of scenarios)
-          runs.push(...(await nativeScenarioParity(owner, scenario)));
-        expect(new Set(runs.map((run) => run.scenario)).size).toBe(scenarios.length);
-        // The 30-day run is the one that chains continuation chunks (fixture pack).
-        runs.push(
-          ...(await nativeScenarioParity(owner, "long-run-30-days", { directory: "long-runs" })),
-        );
-        // The Wave 3 manifest needs one real native result per committed golden. Cedar's
-        // rules-off controls still assert every comparison, under their own evidence label.
-        const mismatches = runs.flatMap((run) =>
-          reportNativeParity(
-            [run],
-            run.pack === "fixture/reference" && run.scenario === "cedar-growth"
-              ? "rules-off control"
-              : "parity",
-          ),
-        );
-        expect(mismatches).toEqual([]);
+        const covered = new Set<string>();
+        const mismatches: string[] = [];
+        for (const [, scenario] of scenarios) {
+          const runs = await nativeScenarioParity(owner, scenario);
+          for (const run of runs) covered.add(run.scenario);
+          // Only a rules-on result is the canonical manifest row for a rule-controlled scenario.
+          const label = RULE_CONTROLS.has(`${owner.packName}/${scenario}`)
+            ? "rules-off control"
+            : "parity";
+          mismatches.push(...reportNativeParity(runs, label));
+        }
+        expect(covered.size).toBe(scenarios.length);
+        const soak = await nativeScenarioParity(owner, "long-run-30-days", {
+          directory: "long-runs",
+        });
+        expect([...mismatches, ...reportNativeParity(soak)]).toEqual([]);
       });
     },
     1_200_000,
@@ -70,10 +79,7 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
 
   // Cedar retains both plans in ordinary native parity above. Additionally exercise its live
   // forgetting decisions with independently submitted public commands and the actual rule owner.
-  for (const [pack, scenarios] of [
-    ...RULE_SCENARIOS,
-    ["fixture/reference", ["cedar-growth"]] as const,
-  ]) {
+  for (const [pack, scenarios] of RULE_SCENARIOS) {
     const cedar = pack === "fixture/reference";
     const proof = `matches the committed ${pack} rule goldens with native rule execution`;
     it.skipIf(isNativeWorldOwnerChild())(
@@ -81,6 +87,7 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
       () =>
         runNativeWorldOwnerProcess(FILE, pack, {
           vitestConfig: "apps/runtime/vitest.long-run.config.ts",
+          inheritOutput: "bounded",
           testNamePattern: proof,
           ...(cedar ? { timeoutMs: 1_200_000 } : {}),
         }),

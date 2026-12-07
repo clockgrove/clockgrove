@@ -262,7 +262,7 @@ export async function runNativeWorldOwnerProcess(
   {
     vitestConfig = defaultVitestConfig,
     timeoutMs = 120_000,
-    inheritOutput = false,
+    inheritOutput = false as boolean | "bounded",
     queues = false,
     provision = true,
     /** Runs on the provisioned database before it becomes the pristine copy `reset` restores. */
@@ -405,13 +405,14 @@ export async function runNativeWorldOwnerProcess(
                 timeoutMs,
                 // Issue 457: echoed live rather than inherited, so the child's stderr (its failed
                 // assertion) is in the message below when it exits non-zero.
-                echo: inheritOutput,
+                echo: inheritOutput === true,
+                tee: inheritOutput === "bounded",
                 env: { ...inherited, [fixtureVariable]: JSON.stringify(native) },
               },
             );
             if (!inheritOutput) process.stdout.write(result.stdout + result.stderr);
-            // An echoed child's output is already in the log in full; `ownedSubprocess` returns
-            // only its last 16 KiB, where Vitest reports the failed test.
+            // Forwarded output is already in the log. The bounded mode retains the original
+            // output cap and full captured stderr for a failed native comparison.
             expect(result.error, result.stderr).toBeUndefined();
             expect(result.status, result.stderr).toBe(0);
           }, connections);
