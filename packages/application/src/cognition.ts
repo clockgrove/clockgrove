@@ -2,6 +2,7 @@ import {
   ACTOR_MEMORY_CANDIDATE_LIMIT,
   type ContextExclusionRule,
   type ContextManifestEntry,
+  type ContextRankFeatures,
   type ContextSection,
   type DocumentKind,
   type DocumentOperation,
@@ -147,7 +148,7 @@ export interface MemoryCandidate {
   /** `ts_rank` in millionths. */
   readonly score: number;
   readonly relationship: number;
-  readonly semantic?: number;
+  readonly semantic?: ContextRankFeatures["semantic"];
   /** An installed disclosure rule matched this memory before budgeting. */
   readonly withheldBy?: string;
 }
@@ -606,7 +607,9 @@ export async function assembleContext(
   const excludedScopes = new Set(inputs.excludedScopes ?? []);
   // Empty scopes explain retrieval alongside context candidates. A bare input stays input-only.
   const markEmptyScopes =
-    inputs.recordedEmptyScopes ?? (inputs.retrieved !== "unavailable" && drafts.length > 1);
+    inputs.recordedEmptyScopes ??
+    (inputs.retrieved !== "unavailable" &&
+      drafts.some(({ entry }) => entry.source !== "input" && entry.source !== "retrieval"));
   const scopeMarkers = (
     ["session", "actor", "relationship", "space", "neighbourhood", "world"] as const
   ).filter(
