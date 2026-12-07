@@ -43,7 +43,7 @@ import {
   validateSceneTransientCue,
   validateVisibleSpace,
 } from "./scene-wire.generated.js";
-import { decodeSceneWire } from "./scene-wire.js";
+import { decodeSceneWire, wireValue } from "./scene-wire.js";
 import {
   array,
   ContractDecodeError,
@@ -57,14 +57,6 @@ import {
   utcTimestamp,
   w3cTraceparent,
 } from "./validation.js";
-
-function wireValue(value: unknown): unknown {
-  if (typeof value === "bigint") return value.toString();
-  if (Array.isArray(value)) return value.map(wireValue);
-  if (typeof value === "object" && value !== null)
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, wireValue(item)]));
-  return value;
-}
 
 export { SCENE_CLIENT_VERSION, SCENE_PROJECTION_VERSION, SCENE_PROTOCOL_VERSION };
 export type SceneLane = "projection" | "transient" | "operator";

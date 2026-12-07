@@ -11,6 +11,15 @@ export interface WireValidator {
   readonly errors?: readonly WireIssue[] | null;
 }
 
+/** Preserve object keys when presenting decoded SDK bigints to a JSON wire validator. */
+export function wireValue(value: unknown): unknown {
+  if (typeof value === "bigint") return value.toString();
+  if (Array.isArray(value)) return value.map(wireValue);
+  if (typeof value === "object" && value !== null)
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, wireValue(item)]));
+  return value;
+}
+
 /** Adapts a compiled wire validator to the public contract error surface without echoing input. */
 export function decodeSceneWire<T>(validate: WireValidator, value: unknown, path: string): T {
   if (validate(value)) return value as T;

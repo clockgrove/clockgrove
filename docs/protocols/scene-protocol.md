@@ -20,10 +20,8 @@ Frames are UTF-8 JSON text; a binary frame is an error.
 ## Value conventions
 
 - **ID:** non-empty string, no outer whitespace. Opaque: compare, never parse.
-- **Revision:** string, canonical unsigned decimal (`"0"`, `"25"`), unbounded. Examples exceed
-  2^53: use a 64-bit unsigned or big integer, never a double.
-- **Simulation time:** revision form; simulated milliseconds since the timeline began, at the
-  world clock's speed.
+- **Revision:** unbounded canonical unsigned decimal string (`"0"`, `"25"`). Use arbitrary-precision integers or compare by length then lexically.
+- **Simulation time:** same form, in simulated milliseconds since the timeline began.
 - **Signed decimal:** string, canonical decimal, optional `-`. Coordinates, origins, gravity,
   transforms.
 - **Timestamp:** RFC 3339 UTC with `Z` and an optional 1 to 9 digit fraction
@@ -31,9 +29,8 @@ Frames are UTF-8 JSON text; a binary frame is an error.
 - **Integer:** JSON integer within ±(2^53 − 1). **Basis points:** integer 0 to 10000 (100 %).
 - **Colour:** `#rrggbb`, lowercase. **SHA-256:** 64 lowercase hex characters.
 
-Fields are required unless optional. An absent optional field is omitted, never `null`, unless
-stated. Objects are closed: decoders refuse unknown or missing fields, wrong types and empty
-strings, and a client should too.
+Reject unknown fields, missing required fields, wrong types and empty strings. Omit absent optional
+fields unless explicitly nullable. SDK surface objects also reject unknown fields valued `undefined`.
 
 ## Versions and compatibility
 
@@ -602,9 +599,8 @@ Socket refusals are the [server controls](#server-controls) and
 
 ## Arrival milestones
 
-A client reports arrival as a boot state `{requestId, progress, state, ...}`: client state, shared
-so every client reports the same steps. `progress` is `{completed, total, resumeToken}`, `total` 6,
-`completed` as listed:
+A client reports `{requestId, progress, state, ...}`. The SDK accepts a decoded scene’s bigint
+revision. Wire revisions are decimal strings. Progress is `{completed, total, resumeToken}` with total 6.
 
 - 0 `route_resolving` (`route`); 1 `identity_resolved`, 2 `membership_authorized`,
   3 `joining_space` (`scope`).
