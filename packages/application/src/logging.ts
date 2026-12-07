@@ -63,13 +63,7 @@ export type RuntimeLogEvent =
 export type RuntimeLogLevel = "info" | "warn" | "error";
 
 /** The canonical environments (`PROVIDER_ENVIRONMENT`); anything else is `unconfigured`. */
-export type RuntimeLogEnvironment =
-  | "local"
-  | "ci"
-  | "development"
-  | "staging"
-  | "production"
-  | "unconfigured";
+export type RuntimeLogEnvironment = "local" | "ci" | "development" | "staging" | "unconfigured";
 
 /** How a request's authorization ended. `not_evaluated`: answered before authorization. */
 export type RuntimeAuthorizationResult =
@@ -118,6 +112,7 @@ export type RuntimeResponseCode =
   | "rule_firing_not_found"
   | "manifest_not_found"
   | "document_not_found"
+  | "policy_binding_not_found"
   | "decision_not_found"
   | "conversation_not_found"
   | "inspection_rate_limited"
@@ -151,6 +146,7 @@ export type RuntimeResponseCode =
   | "invalid_ingestion_request"
   | "unsupported_media_type"
   | "source_too_large"
+  | "audio_too_long"
   | "ingestion_request_conflict"
   | "world_source_limit_reached"
   | "invalid_ingestion_deletion"
@@ -295,13 +291,7 @@ export class InMemoryRuntimeLogger implements RuntimeLogger {
   }
 }
 
-const RUNTIME_ENVIRONMENTS: readonly string[] = [
-  "local",
-  "ci",
-  "development",
-  "staging",
-  "production",
-];
+const RUNTIME_ENVIRONMENTS: readonly string[] = ["local", "ci", "development", "staging"];
 
 /**
  * Stamps every record with the release and environment the runtime is composed with. Composition

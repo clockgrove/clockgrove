@@ -166,12 +166,6 @@ export const requiredSecrets = Object.fromEntries([
   ["ARTIFACT_KEYRING", "runtime/artifact-encryption"],
 ]);
 
-// Development and staging keep OpenTofu state in an R2 bucket reached with these credentials.
-// Production's state design is decided before production is enabled, so it declares neither.
-const productionSecrets = Object.fromEntries(
-  Object.entries(requiredSecrets).filter(([name]) => !name.startsWith("INFRA_STATE_")),
-);
-
 export async function checkInfrastructure(root) {
   const surface = deploymentSurface(
     await readFile(path.join(root, "apps/runtime/src/cloudflare-entry.ts"), "utf8"),
@@ -196,9 +190,7 @@ export async function checkInfrastructure(root) {
       Object.fromEntries(declaration.secrets.map(({ name, consumer }) => [name, consumer])),
       ["local", "ci"].includes(environment)
         ? {}
-        : environment === "production"
-          ? productionSecrets
-          : requiredSecrets,
+        : requiredSecrets,
     );
     const configPath = `infra/wrangler/${environment}.json`;
     verifyWrangler(await readJson(root, configPath), manifest, surface, root, configPath);

@@ -1,4 +1,4 @@
-import type { DisclosureMemoryKind } from "@clockgrove/contracts";
+import type { DisclosureMemoryKind, VoiceMode } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import type { WorldPackArtifactRef } from "@clockgrove/world-pack-sdk";
 import type { GenesisBundle } from "../genesis.js";
@@ -49,7 +49,8 @@ export interface ScenarioMemoryCitation {
   readonly revision: number;
 }
 
-export interface ScenarioMemoryAnswer {
+export interface ScenarioAnswer {
+  readonly mode: Extract<VoiceMode, "cognitive" | "interpreted">;
   readonly step: string;
   readonly actor: string;
   readonly question: string;
@@ -92,8 +93,8 @@ export interface ScenarioRun {
     readonly disposition?: "recorded-not-executed";
   };
   readonly perception: RecordList;
-  /** Present on runs whose plan asks at least one actor a question. */
-  readonly answers?: readonly ScenarioMemoryAnswer[];
+  /** Present on runs whose plan asks at least one question. */
+  readonly answers?: readonly ScenarioAnswer[];
   /**
    * Present only for a pack that declares cognitive actors: the perception, belief and relationship
    * policy versions, and each `direct` episode and belief revision settled after a kernel call, in order,

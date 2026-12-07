@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -52,6 +53,19 @@ import { restore } from "../../scripts/infra-state.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const fixture = () => readJson(root, "infra/environments/development.json");
 
+describe("canonical environment CLI", () => {
+  it("refuses production exactly like another unknown environment", () => {
+    for (const name of ["production", "unknown-environment"]) {
+      const result = spawnSync(process.execPath, ["scripts/infra-plan.mjs", name], {
+        cwd: fileURLToPath(new URL("../../", import.meta.url)),
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("unknown environment");
+    }
+  });
+});
+
 describe("infrastructure validator", () => {
   it("rejects unreviewed fields and secret-shaped values in environment manifests", async () => {
     const base = await fixture();
@@ -67,7 +81,7 @@ describe("infrastructure validator", () => {
     expect(() =>
       environmentSchema.parse({
         ...base,
-        authentication: { ...base.authentication, providerEnvironment: "production" },
+        authentication: { ...base.authentication, providerEnvironment: "staging" },
       }),
     ).toThrow(/authentication environment mismatch/u);
     const issuer = { kind: "oidc", issuer: "https://idp.example.test", audience: "world" };
@@ -99,7 +113,7 @@ describe("infrastructure validator", () => {
       false,
     ]);
     // Staging declares a test owner of a shared-key test issuer; the other environments need none.
-    for (const name of ["local", "ci", "development", "staging", "production"])
+    for (const name of ["local", "ci", "development", "staging"])
       expect([
         name,
         environmentSchema.safeParse(await readJson(root, `infra/environments/${name}.json`))

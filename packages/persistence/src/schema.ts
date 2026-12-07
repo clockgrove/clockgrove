@@ -308,3 +308,56 @@ export const clockAdmissions = clockgrove.table(
     }),
   ],
 );
+
+export const compiledPolicyArtifacts = clockgrove.table(
+  "compiled_policy_artifacts",
+  {
+    tenantId: text("tenant_id").notNull(),
+    worldId: text("world_id").notNull(),
+    artifactHash: text("artifact_hash").notNull(),
+    artifactBytes: bytea("artifact_bytes").notNull(),
+    principalId: text("principal_id").notNull(),
+    privacyClass: text("privacy_class").notNull().default("private_cognition"),
+  },
+  (table) => [primaryKey({ columns: [table.tenantId, table.worldId, table.artifactHash] })],
+);
+
+export const actorPolicyBindings = clockgrove.table(
+  "actor_policy_bindings",
+  {
+    tenantId: text("tenant_id").notNull(),
+    worldId: text("world_id").notNull(),
+    timelineId: text("timeline_id").notNull(),
+    actorId: text("actor_id").notNull(),
+    bindingId: text("binding_id").notNull(),
+    artifactHash: text("artifact_hash").notNull(),
+    sourceDocumentId: text("source_document_id").notNull(),
+    sourceVersion: integer("source_version").notNull(),
+    sourceHash: text("source_hash").notNull(),
+    adoptionOrdinal: bigint("adoption_ordinal", { mode: "number" }).notNull(),
+    beliefCitations: jsonb("belief_citations").notNull(),
+    confidence: integer("confidence").notNull(),
+    validityEnvelope: jsonb("validity_envelope").notNull(),
+    adoptedAt: bigint("adopted_at", { mode: "bigint" }).notNull(),
+    expiresAt: bigint("expires_at", { mode: "bigint" }).notNull(),
+    principalId: text("principal_id").notNull(),
+    privacyClass: text("privacy_class").notNull().default("private_cognition"),
+  },
+  (table) => [primaryKey({ columns: [table.tenantId, table.bindingId] })],
+);
+
+export const actorPolicyRetirements = clockgrove.table(
+  "actor_policy_retirements",
+  {
+    tenantId: text("tenant_id").notNull(),
+    bindingId: text("binding_id").notNull(),
+    worldId: text("world_id").notNull(),
+    timelineId: text("timeline_id").notNull(),
+    actorId: text("actor_id").notNull(),
+    spaceId: text("space_id").notNull(),
+    principalId: text("principal_id").notNull(),
+    retiredAt: bigint("retired_at", { mode: "bigint" }).notNull(),
+    privacyClass: text("privacy_class").notNull().default("private_cognition"),
+  },
+  (table) => [primaryKey({ columns: [table.tenantId, table.bindingId] })],
+);

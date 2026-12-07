@@ -9,7 +9,7 @@ type Rec = Record<string, any>;
 
 // The reference pack's keeper eats at the trash can, then decides hungry at 8766586047; the belief
 // that meal forms settles before that call.
-const TRASH_CAN_BELIEF = "belief:f594a2a4903822776ec763a39403d99bb483bc10c83cf2fc4b5d25136cc01366";
+const TRASH_CAN_BELIEF = "belief:56aeb149417b269ff8eb87165cedafafebec27b581fbe2fb1531d4f3bc68033a";
 
 let source: unknown;
 let artifact: unknown;

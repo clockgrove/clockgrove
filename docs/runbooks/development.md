@@ -129,7 +129,7 @@ Each manifest gives every exit item one disposition; validation recomputes each 
 
 | Command | What it does |
 | --- | --- |
-| `pnpm run infra:validate` | Offline OpenTofu validation and Wrangler dry-runs for all five environments; no credentials. Offline it needs the provider mirror `scripts/ci/toolchain.sh opentofu-providers` fills. Run it after infrastructure or runtime entry changes. |
+| `pnpm run infra:validate` | Offline OpenTofu validation and Wrangler dry-runs for all four environments; no credentials. Offline it needs the provider mirror `scripts/ci/toolchain.sh opentofu-providers` fills. Run it after infrastructure or runtime entry changes. |
 | `pnpm infra:plan <environment>` | Read-only plan of `local`, `ci`, `development` or `staging`; never applies. `local` and `ci` plan offline and must be empty. |
 | `pnpm test:cloud [environment]` | Default `staging`. Checks the plan is reproducible with no pending change and, on a hosted environment, probes the deployed origin. |
 | `pnpm infra:state <command> <environment>` | Reports or clears a hosted environment's state lock, lists or restores state backups. |
@@ -219,7 +219,7 @@ pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hour
 **The ready line.** When the world accepts connections, the command prints one JSON line on stdout, its only stdout output. Progress and runtime logs go to stderr.
 
 ```json
-{"event":"clockgrove.world.ready","version":1,"origin":"http://127.0.0.1:8787","scene":"ws://127.0.0.1:8787/v1/projection","scope":{"tenantId":"…","worldId":"…","timelineId":"…","spaceId":"fixture.neighborhood"},"spaces":["fixture.neighborhood","fixture.zz-household-store"],"pack":{"id":"clockgrove.fixture-hall","version":"1.6.0","contentHash":"…"},"seed":null,"scenario":null,"clock":{"running":false,"advance":"http://127.0.0.1:8787/v1/runtime/clock/advance"},"owner":{"principalId":"principal-runtime","credential":"…"},"player":{"principalId":"principal-player","credential":"…"},"mcp":{"anonymous":"https://mcp.fixture.clockgrove.test/anonymous","static":{"url":"https://mcp.fixture.clockgrove.test/static","token":"local-mcp-fixture-token"},"oauth":{"url":"https://mcp.fixture.clockgrove.test/oauth","issuer":"https://mcp.fixture.clockgrove.test/issuer"}}}
+{"event":"clockgrove.world.ready","version":1,"origin":"http://127.0.0.1:8787","scene":"ws://127.0.0.1:8787/v1/projection","scope":{"tenantId":"…","worldId":"…","timelineId":"…","spaceId":"fixture.neighborhood"},"spaces":["fixture.neighborhood","fixture.zz-household-store"],"pack":{"id":"clockgrove.fixture-hall","version":"1.7.0","contentHash":"…"},"seed":null,"scenario":null,"clock":{"running":false,"advance":"http://127.0.0.1:8787/v1/runtime/clock/advance"},"owner":{"principalId":"principal-runtime","credential":"…"},"player":{"principalId":"principal-player","credential":"…"},"mcp":{"anonymous":"https://mcp.fixture.clockgrove.test/anonymous","static":{"url":"https://mcp.fixture.clockgrove.test/static","token":"local-mcp-fixture-token"},"oauth":{"url":"https://mcp.fixture.clockgrove.test/oauth","issuer":"https://mcp.fixture.clockgrove.test/issuer"}}}
 ```
 
 | Field | Meaning |

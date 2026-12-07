@@ -1,5 +1,6 @@
 import type { DocumentVersionRef } from "./cognition.js";
-import type { ObjectId } from "./ids.js";
+import type { ObjectId, TenantId, TimelineId, WorldId } from "./ids.js";
+import type { SimTimeMs } from "./protocol.js";
 
 /** #487 applies the 32-rule bound to declarations and comparisons as well. */
 export const MAX_COMPILED_POLICY_ITEMS = 32;
@@ -78,3 +79,39 @@ export interface CompiledPolicyEvaluation {
   readonly outcome: CompiledPolicyOutcome;
   readonly resultHash: string;
 }
+
+/** The actor-local scope of an adopted policy. */
+export interface PolicyBindingScope {
+  readonly tenantId: TenantId;
+  readonly worldId: WorldId;
+  readonly timelineId: TimelineId;
+  readonly actorId: ObjectId;
+}
+
+export interface PolicyBeliefCitation {
+  readonly eventId: string;
+  readonly beliefId: string;
+  readonly revision: number;
+  readonly confidence: number;
+}
+
+export type PolicyBindingState =
+  | Readonly<{ status: "active" }>
+  | Readonly<{ status: "stale"; reason: "source-superseded" | "belief-contradicted" }>
+  | Readonly<{ status: "expired" }>
+  | Readonly<{ status: "retired" }>;
+
+/** Immutable adoption evidence with its state derived at the requested simulation time. */
+export type PolicyBindingView = PolicyBindingScope &
+  PolicyBindingState &
+  Readonly<{
+    bindingId: string;
+    artifactHash: string;
+    source: Omit<DocumentVersionRef, "state">;
+    adoptionOrdinal: number;
+    beliefCitations: readonly PolicyBeliefCitation[];
+    confidence: number;
+    validityEnvelope: readonly unknown[];
+    adoptedAt: SimTimeMs;
+    expiresAt: SimTimeMs;
+  }>;

@@ -7,6 +7,7 @@ import {
   jsonSchema,
   Output,
   streamText,
+  transcribe,
 } from "ai";
 import {
   httpFailureBilling,
@@ -25,7 +26,7 @@ import type {
   DecisionCall,
   DecisionQuestion,
 } from "./decision.js";
-import type { CredentialResolver } from "./port.js";
+import type { AudioTranscription, CredentialResolver, TranscriptionPort } from "./port.js";
 
 /** Credential references resolve from the process environment only when a call is made. */
 export const environmentCredentials: CredentialResolver = (reference) => {
@@ -237,4 +238,47 @@ function reportedCost(metadata: unknown): number | null {
   const cost = (metadata as { gateway?: { cost?: unknown } } | undefined)?.gateway?.cost;
   const value = typeof cost === "string" || typeof cost === "number" ? Number(cost) : Number.NaN;
   return Number.isFinite(value) ? value : null;
+}
+
+/** Pinned Scribe route through the same gateway credential as decision models. */
+export class AiSdkTranscriptionAdapter implements TranscriptionPort {
+  constructor(
+    private readonly credentials: CredentialResolver,
+    private readonly fetch?: typeof globalThis.fetch,
+  ) {}
+
+  async transcribe(
+    request: Parameters<TranscriptionPort["transcribe"]>[0],
+  ): Promise<AudioTranscription> {
+    const apiKey = this.credentials("AI_GATEWAY_API_KEY");
+    if (!apiKey) throw new Error("transcription_unavailable");
+    const provider = createGateway({ apiKey, ...(this.fetch ? { fetch: this.fetch } : {}) });
+    const result = await transcribe({
+      model: provider.transcription("elevenlabs/scribe-v2"),
+      audio: request.audio,
+      // Gateway 4.0.160 does not forward the shared timestampGranularities option.
+      providerOptions: {
+        elevenlabs: { timestampsGranularity: "word", diarize: false, tagAudioEvents: false },
+      },
+      maxRetries: 0,
+      // Bound provider waits independently of the Workflow's existing retries.
+      abortSignal: AbortSignal.timeout(240_000),
+    }).catch(() => {
+      // SDK errors can include the encoded audio or provider body; Workflow history keeps a code.
+      throw new Error("transcription_unavailable");
+    });
+    if (result.words === undefined || (result.text.trim() && result.words.length === 0))
+      throw new Error("transcription_unavailable");
+    return {
+      model: "elevenlabs/scribe-v2",
+      version: "ai-7.0.187/gateway-4.0.160",
+      words: (result.words ?? [])
+        .filter((word) => word.text.trim().length > 0)
+        .map((word) => ({
+          text: word.text,
+          startMs: Math.floor(word.startSecond * 1000),
+          endMs: Math.ceil(word.endSecond * 1000),
+        })),
+    };
+  }
 }

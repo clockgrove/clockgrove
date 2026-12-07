@@ -214,3 +214,21 @@ its accounting record. When Vercel AI Gateway reports its charge, the pinned pri
 It runs only with `CLOCKGROVE_MODEL_LIVE=1` and a provider key, through
 `pnpm --filter @clockgrove/model-gateway test:live`. Turbo's strict environment mode strips both from
 `pnpm test`, so it always skips there.
+
+## Transcription
+
+`TranscriptionPort` accepts bounded Ogg Opus or MP4 AAC bytes and returns project-owned words with
+integral start/end milliseconds, model ID and adapter version. `AiSdkTranscriptionAdapter` uses the
+official pinned SDK `transcribe` and `createGateway().transcription("elevenlabs/scribe-v2")`, resolving
+`AI_GATEWAY_API_KEY` exactly as decision routes do. The SDK detects the media type from bytes.
+
+Gateway 4.0.160 does not forward shared `timestampGranularities`; the adapter instead sends the
+official ElevenLabs option `timestampsGranularity: "word"` in `providerOptions.elevenlabs`.
+It disables diarization and audio event tagging. SDK retries are zero; ingestion's Workflow owns
+retries. A call is bounded to 240 seconds so an unavailable provider cannot leave a step waiting
+indefinitely. This is an operational bound, below the platform's default step timeout.
+
+`ScriptedTranscriber` consumes a finite list of recorded replies or unavailable outcomes. Exhaustion
+fails; it never invents another reply. Runtime composition with no model credential supplies a fixed,
+explicitly named scripted demonstration transcript. Ingestion records the completed word result in
+PostgreSQL before chunking, so replay reads evidence and never invokes the provider again.

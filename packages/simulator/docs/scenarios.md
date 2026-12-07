@@ -126,8 +126,12 @@ advance ends. The reference `differential-perception` scenario pins this.
 When the pack's `clockgrove.perception-policy` declares cognitive actors, the runner settles their
 cognition after every kernel call (each command, retry, advance chunk and continuation), before the next.
 
-An `{ kind: "ask", key, actor, question }` step reads the actor's settled cognition without a kernel
-call. It takes up to 20 of the actor's current beliefs and direct episodes that match the question.
+An `{ kind: "ask", key, actor, question }` step reads the named object without a kernel call.
+An object with `clockgrove.conversation-mode` set to `interpreted` answers with its current
+coordinates, frame and space. This scripted description uses physical state alone, including
+movement at the step's simulation time. Cognitive actors answer from settled cognition.
+Each answer records its `mode` (`interpreted` or `cognitive`). The cognitive route takes up to 20
+of the actor's current beliefs and direct episodes that match the question.
 The simulator counts shared lowercase alphanumeric words of at least three characters, then breaks
 ties by memory kind and ID. It applies the pack's disclosure rules and records `answers` with the
 scripted answer, cited memory revisions and withheld rule IDs. Runtime search uses PostgreSQL rank.

@@ -27,6 +27,14 @@ export interface DisclosureRule {
 
 export interface ActorDisclosure {
   readonly actorId: string;
+  readonly retrievalScopes?: readonly (
+    | "session"
+    | "actor"
+    | "relationship"
+    | "space"
+    | "neighbourhood"
+    | "world"
+  )[];
   readonly withhold: readonly DisclosureRule[];
 }
 
@@ -110,7 +118,7 @@ function decodeRule(value: unknown, path: string): DisclosureRule {
 
 function decodeActor(value: unknown, path: string): ActorDisclosure {
   const actor = record(value, path);
-  exactKeys(actor, ["actorId", "withhold"], [], path);
+  exactKeys(actor, ["actorId", "withhold"], ["retrievalScopes"], path);
   const actorId = decodeOpaqueId(actor.actorId, "ObjectId", `${path}.actorId`);
   const withhold = uniqueList(
     actor.withhold,
@@ -120,7 +128,27 @@ function decodeActor(value: unknown, path: string): ActorDisclosure {
     decodeRule,
     (rule) => rule.id,
   );
-  return freeze({ actorId, withhold });
+  const retrievalScopes =
+    actor.retrievalScopes === undefined
+      ? undefined
+      : uniqueList(
+          actor.retrievalScopes,
+          `${path}.retrievalScopes`,
+          0,
+          6,
+          (value, at) =>
+            literal(
+              value,
+              ["session", "actor", "relationship", "space", "neighbourhood", "world"] as const,
+              at,
+            ),
+          (scope) => scope,
+        );
+  return freeze({
+    actorId,
+    withhold,
+    ...(retrievalScopes === undefined ? {} : { retrievalScopes }),
+  });
 }
 
 /** Decodes the immutable pack resource. The SDK separately checks its pack references. */

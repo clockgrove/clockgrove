@@ -193,8 +193,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
         text,
       });
       // The manifest hash, computed here from the contract in `docs/protocols/context-assembly.md`:
-      // SHA-256 of the canonical session, input, revision, budget and entries (history newest first,
-      // then the input), independent of the assembler.
+      // SHA-256 of the canonical session, input, revision, budget and entries. History is newest
+      // first, followed by the input and the two empty retrieval scopes recorded for this turn.
       const said = [
         ["m1", "caretaker", "Find the acorns."],
         ["m1:reply", "actor", REPLY(1)],
@@ -220,6 +220,23 @@ it.skipIf(!isNativeWorldOwnerChild())(
         promptOrder: index + 1,
       });
       const entries = said.map(entry);
+      const emptyScopes = ["relationship", "neighbourhood"].map((scope) => ({
+        source: "retrieval",
+        sourceId: scope,
+        version: 0,
+        label: scope,
+        scope,
+        writeClass: null,
+        sessionId: null,
+        state: "active",
+        sourceHash: null,
+        tokens: 0,
+        decision: "excluded",
+        rule: "scope_empty",
+        section: null,
+        trust: "untrusted",
+        promptOrder: null,
+      }));
       const manifestHash = createHash("sha256")
         .update(
           canonicalBytes({
@@ -227,7 +244,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             inputMessageId: "m3",
             inputRevision: 4,
             tokenBudget: 4096,
-            entries: [...entries.slice(0, 4).reverse(), entries[4]],
+            entries: [...entries.slice(0, 4).reverse(), entries[4], ...emptyScopes],
           }),
         )
         .digest("hex");

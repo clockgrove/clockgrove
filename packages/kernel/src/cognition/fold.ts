@@ -389,8 +389,8 @@ function testimonyEvidence(
   const speakerBelief = histories.get(speakerBeliefId)?.at(-1)?.payload;
   const base =
     speakerBelief?.provenance.epistemic === "hearsay"
-      ? Math.min(beliefs.policy.initialConfidence, speakerBelief.confidence)
-      : beliefs.policy.initialConfidence;
+      ? Math.min(beliefs.policy.testimonyConfidence, speakerBelief.confidence)
+      : beliefs.policy.testimonyConfidence;
   return {
     relation,
     subject: subjectId,

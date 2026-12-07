@@ -5,32 +5,33 @@ then supplies beliefs and episodes to routine decisions. Each revision records `
 
 ## The policy resource
 
-A world pack may install one `clockgrove.belief-policy` resource (schema version 1; the
-[world-pack SDK](../../world-pack-sdk/docs/source-and-compatibility.md) checks it structurally) with
-exactly these members:
+A pack may install one `clockgrove.belief-policy` resource, validated by the
+[world-pack SDK](../../world-pack-sdk/docs/source-and-compatibility.md).
 
 | Member | Meaning | Default |
 | --- | --- | --- |
 | `type`, `schemaVersion` | `clockgrove.belief-policy`, `1` | |
-| `learning` | `on` or `off` for the whole world | `on` |
+| `learning` | `on` or `off` worldwide | `on` |
 | `optOutActors` | unique, sorted actor ids whose learning is off | none |
-| `initialConfidence` | confidence of a belief's first revision | 7500 |
+| `initialConfidence` | confidence of a firsthand belief's first revision | 7500 |
+| `testimonyConfidence` | required testimony confidence before trust weighting | `7500` |
 | `reinforcement` | confidence a supporting episode adds | 1000 |
 | `weakening` | confidence a contradicting episode removes | 5000 |
 | `contradictedBelow` | a weakened belief below this is `contradicted` | 3000 |
 | `episodeMemoryValue` | value of an episode's memory entry | 0 |
+| `bindingLifetime` | adopted policy lifetime in simulation milliseconds | 86400000 |
 | `assumedFreshness` | `freshness` of unseen, believed food | 10000 |
 
-The last six are integer basis points, 0 to 10000.
+Confidence and freshness use integer basis points (0–10000). `bindingLifetime` requires a positive safe integer.
+Default and fixture policies reconsider daily.
 
 - `decodeBeliefPolicy(value, policyVersion)` throws `BeliefPolicyError` (a `RangeError` with a
-  `path`) on any breach.
-- `beliefPolicyOf(installed)` returns the one installed policy, versioned `<id>@<version>`. A second
-  one throws.
-- A pack without one gets `DEFAULT_BELIEF_POLICY`, decoded from `DEFAULT_BELIEF_POLICY_RESOURCE` at
-  version `clockgrove.default-belief-policy@1`.
-- `learningOn(policy, actorId)` is true when learning is on and the actor is not opted out. An actor
-  with learning off forms no revisions and gets no learned entries.
+  `path`) for invalid input.
+- `beliefPolicyOf(installed)` returns the sole installed policy as `<id>@<version>`, or throws
+  on multiple policies. Without one it decodes `DEFAULT_BELIEF_POLICY_RESOURCE` as
+  `DEFAULT_BELIEF_POLICY`, version `clockgrove.default-belief-policy@1`.
+- `learningOn(policy, actorId)` requires learning on and no actor opt-out. Otherwise the actor
+  forms no revisions and gets no learned entries.
 
 Why the defaults:
 

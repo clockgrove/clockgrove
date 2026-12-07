@@ -33,6 +33,9 @@ BEGIN
         AND (NEW.extractor, NEW.extractor_version, NEW.extractable_characters)
           IS DISTINCT FROM (OLD.extractor, OLD.extractor_version, OLD.extractable_characters))
     OR (OLD.extractor IS NULL AND NEW.extractor IS NOT NULL AND NEW.state <> 'extracted')
+    OR (NEW.transcript IS DISTINCT FROM OLD.transcript AND NOT (
+      (OLD.transcript IS NULL AND NEW.state = 'extracted')
+      OR (NEW.transcript IS NULL AND NEW.state IN ('superseded', 'retired', 'deleted'))))
     OR (NEW.observation IS DISTINCT FROM OLD.observation
         AND (OLD.observation IS NOT NULL OR NEW.state <> 'observation_recorded'))
     OR (NEW.observation_interpretation IS DISTINCT FROM OLD.observation_interpretation
@@ -459,7 +462,7 @@ CREATE TABLE clockgrove.context_manifests (
     entries jsonb NOT NULL,
     privacy_class text DEFAULT 'conversation'::text NOT NULL,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
-    CONSTRAINT context_manifests_entries_check CHECK (((jsonb_typeof(entries) = 'array'::text) AND ((jsonb_array_length(entries) >= 1) AND (jsonb_array_length(entries) <= 341)))),
+    CONSTRAINT context_manifests_entries_check CHECK (((jsonb_typeof(entries) = 'array'::text) AND ((jsonb_array_length(entries) >= 1) AND (jsonb_array_length(entries) <= 383)))),
     CONSTRAINT context_manifests_input_revision_check CHECK ((input_revision >= 0)),
     CONSTRAINT context_manifests_manifest_hash_check CHECK ((manifest_hash ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT context_manifests_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
@@ -499,6 +502,11 @@ CREATE TABLE clockgrove.ingestion_chunks (
     extractor text NOT NULL,
     extractor_version text NOT NULL,
     page integer,
+    start_ms integer,
+    end_ms integer,
+    authority_mode text NOT NULL,
+    CONSTRAINT ingestion_chunks_time CHECK ((start_ms IS NULL) = (end_ms IS NULL)
+      AND (start_ms IS NULL OR (start_ms >= 0 AND end_ms >= start_ms AND end_ms <= 600000 AND end_ms - start_ms <= 30000))),
     byte_start integer NOT NULL,
     byte_end integer NOT NULL,
     content text NOT NULL,
@@ -541,7 +549,7 @@ CREATE TABLE clockgrove.ingestion_events (
     CONSTRAINT ingestion_events_reason CHECK (
 CASE to_state
     WHEN 'rejected'::text THEN ((reason IS NOT NULL) AND (reason = ANY (ARRAY['ingest_grant_not_held'::text, 'privacy_class_not_granted'::text, 'authority_mode_not_granted'::text, 'target_scope_not_readable'::text, 'world_source_limit_reached'::text])))
-    WHEN 'failed'::text THEN ((reason IS NULL) OR ((reason = 'coverage'::text) AND (step = 'coverage'::text)))
+    WHEN 'failed'::text THEN (reason IS NULL OR (reason = 'coverage' AND step = 'coverage') OR (reason = 'transcription_unavailable' AND step = 'extract'))
     ELSE (reason IS NULL)
 END),
     CONSTRAINT ingestion_events_sequence_check CHECK ((sequence >= 1)),
@@ -587,6 +595,7 @@ CREATE TABLE clockgrove.ingestion_requests (
     extractor text,
     extractor_version text,
     extractable_characters integer,
+    transcript jsonb,
     failure_reason text,
     observation jsonb,
     observation_interpretation jsonb,
@@ -610,8 +619,9 @@ CASE
     WHEN (state = ANY (ARRAY['failed'::text, 'deleted'::text])) THEN true
     ELSE (extractor IS NOT NULL)
 END)),
+    CONSTRAINT ingestion_requests_transcript CHECK ((transcript IS NOT NULL) = (media_type IN ('audio/ogg', 'audio/mp4') AND extractor IS NOT NULL AND state NOT IN ('superseded', 'retired', 'deleted')) AND (transcript IS NULL OR (jsonb_typeof(transcript) = 'array' AND octet_length(transcript::text) <= 20971520))),
     CONSTRAINT ingestion_requests_extractor_check CHECK (((octet_length(extractor) >= 1) AND (octet_length(extractor) <= 64) AND (octet_length(extractor_version) >= 1) AND (octet_length(extractor_version) <= 64) AND (extractable_characters >= 0))),
-    CONSTRAINT ingestion_requests_failure_reason CHECK (((failure_reason IS NULL) OR ((failure_reason = 'coverage'::text) AND (state = 'failed'::text) AND (failed_step = 'coverage'::text)))),
+    CONSTRAINT ingestion_requests_failure_reason CHECK (failure_reason IS NULL OR (state = 'failed' AND ((failure_reason = 'coverage' AND failed_step = 'coverage') OR (failure_reason = 'transcription_unavailable' AND failed_step = 'extract' AND media_type IN ('audio/ogg', 'audio/mp4'))))),
     CONSTRAINT ingestion_requests_failed_step CHECK (((state = 'failed'::text) = (failed_step IS NOT NULL))),
     CONSTRAINT ingestion_requests_failed_step_check CHECK ((failed_step = ANY (ARRAY['policy'::text, 'store'::text, 'extract'::text, 'chunk'::text, 'index'::text, 'coverage'::text, 'observe'::text, 'publish'::text]))),
     CONSTRAINT ingestion_requests_observation CHECK (
@@ -627,7 +637,7 @@ END)),
         AND (observation_interpretation IS NULL
              OR ((observation_interpretation->>'status' = 'stale')
                  IS NOT DISTINCT FROM (observation->>'freshness' = 'stale')))),
-    CONSTRAINT ingestion_requests_media_type_check CHECK ((media_type = ANY (ARRAY['text/plain'::text, 'text/markdown'::text, 'application/pdf'::text]))),
+    CONSTRAINT ingestion_requests_media_type_check CHECK ((media_type = ANY (ARRAY['text/plain'::text, 'text/markdown'::text, 'application/pdf'::text, 'audio/ogg'::text, 'audio/mp4'::text]))),
     CONSTRAINT ingestion_requests_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
     CONSTRAINT ingestion_requests_privacy_class_check CHECK ((privacy_class = ANY (ARRAY['private_cognition'::text, 'conversation'::text, 'operator_evidence'::text]))),
     CONSTRAINT ingestion_requests_refresh_check CHECK ((refresh = ANY (ARRAY['none'::text, 'supersede'::text]))),
@@ -747,7 +757,7 @@ CREATE POLICY ingestion_chunk_remover ON clockgrove.ingestion_chunks FOR DELETE 
 
 CREATE POLICY ingestion_chunk_writer ON clockgrove.ingestion_chunks FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
    FROM clockgrove.ingestion_requests request
-  WHERE ((request.tenant_id = ingestion_chunks.tenant_id) AND (request.request_id = ingestion_chunks.request_id) AND (request.world_id = ingestion_chunks.world_id) AND (request.timeline_id = ingestion_chunks.timeline_id) AND (request.privacy_class = ingestion_chunks.privacy_class) AND (request.state = 'extracted'::text) AND (request.artifact_id = ingestion_chunks.artifact_id) AND (request.source_sha256 = ingestion_chunks.source_sha256) AND (request.extractor = ingestion_chunks.extractor) AND (request.extractor_version = ingestion_chunks.extractor_version) AND ((ingestion_chunks.page IS NULL) = (request.media_type <> 'application/pdf'::text)))))));
+  WHERE ((request.tenant_id = ingestion_chunks.tenant_id) AND (request.request_id = ingestion_chunks.request_id) AND (request.world_id = ingestion_chunks.world_id) AND (request.timeline_id = ingestion_chunks.timeline_id) AND (request.privacy_class = ingestion_chunks.privacy_class) AND (request.state = 'extracted'::text) AND (request.artifact_id = ingestion_chunks.artifact_id) AND (request.source_sha256 = ingestion_chunks.source_sha256) AND (request.extractor = ingestion_chunks.extractor) AND (request.extractor_version = ingestion_chunks.extractor_version) AND (request.authority_mode = ingestion_chunks.authority_mode) AND ((ingestion_chunks.start_ms IS NOT NULL) = (request.media_type IN ('audio/ogg', 'audio/mp4'))) AND ((ingestion_chunks.page IS NULL) = (request.media_type <> 'application/pdf'::text)))))));
 
 ALTER TABLE clockgrove.ingestion_chunks ENABLE ROW LEVEL SECURITY;
 
@@ -812,7 +822,25 @@ CREATE POLICY ingestion_request_requester ON clockgrove.ingestion_requests FOR I
 
 ALTER TABLE clockgrove.ingestion_requests ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY manifest_reader ON clockgrove.context_manifests FOR SELECT USING (((clockgrove.runtime_can_access(tenant_id, 'operator_evidence'::text) OR (clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id))) AND ((NOT ((entries @> '[{"source": "belief"}]'::jsonb) OR (entries @> '[{"source": "episode"}]'::jsonb))) OR clockgrove.runtime_can_access(tenant_id, 'private_cognition'::text) OR clockgrove.runtime_conversation_participant(tenant_id, session_id))));
+CREATE FUNCTION clockgrove.manifest_sources_readable(t text,w text,tl text,s text,entries jsonb)
+ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+ SET search_path TO 'pg_catalog','clockgrove' AS $$
+ SELECT NOT EXISTS (
+   SELECT 1 FROM jsonb_array_elements(entries) entry
+    WHERE entry->>'source'='source' AND NOT EXISTS (
+      SELECT 1 FROM clockgrove.ingestion_requests request
+       WHERE request.tenant_id=t AND request.world_id=w AND request.timeline_id=tl
+         AND request.request_id=entry->>'sourceId'
+         AND request.privacy_class IN ('public_scene','conversation','private_cognition')
+         AND (request.target_world OR s=ANY(request.target_space_ids))
+         AND clockgrove.ingestion_source_search_readable(t,w,tl,request.request_id,request.privacy_class,s)
+    )
+ )
+$$;
+REVOKE ALL ON FUNCTION clockgrove.manifest_sources_readable(text,text,text,text,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.manifest_sources_readable(text,text,text,text,jsonb) TO clockgrove_runtime;
+
+CREATE POLICY manifest_reader ON clockgrove.context_manifests FOR SELECT USING (((clockgrove.runtime_can_access(tenant_id, 'operator_evidence'::text) OR (clockgrove.runtime_can_access(tenant_id, privacy_class) AND clockgrove.runtime_conversation_participant(tenant_id, session_id))) AND ((NOT ((entries @> '[{"source": "belief"}]'::jsonb) OR (entries @> '[{"source": "episode"}]'::jsonb))) OR clockgrove.runtime_can_access(tenant_id, 'private_cognition'::text) OR clockgrove.runtime_conversation_participant(tenant_id, session_id))) AND clockgrove.manifest_sources_readable(tenant_id,world_id,timeline_id,space_id,entries));
 
 CREATE POLICY manifest_relationship_reader ON clockgrove.context_manifests AS RESTRICTIVE FOR SELECT
   USING (NOT jsonb_path_exists(entries, '$[*].rank.relationship ? (@ > 0)')
@@ -874,3 +902,54 @@ GRANT SELECT,INSERT ON TABLE clockgrove.ingestion_deletions TO clockgrove_runtim
 GRANT SELECT,INSERT ON TABLE clockgrove.ingestion_events TO clockgrove_runtime;
 
 GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.ingestion_requests TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.turn_source_authorized(t text,sid text) RETURNS boolean
+ LANGUAGE sql STABLE SECURITY DEFINER
+ SET search_path TO 'pg_catalog','clockgrove' AS $$
+ SELECT clockgrove.has_runtime_context(t)
+   AND clockgrove.runtime_conversation_participant(t,sid)
+   AND EXISTS (
+     SELECT 1 FROM clockgrove.conversation_sessions session
+     JOIN clockgrove.world_memberships membership
+       ON membership.tenant_id=session.tenant_id AND membership.world_id=session.world_id
+      AND membership.timeline_id=session.timeline_id AND membership.space_id=session.space_id
+      AND membership.principal_id=clockgrove.runtime_principal_id()
+     WHERE session.tenant_id=t AND session.session_id=sid AND session.state<>'deleted'
+       AND membership.revoked_at IS NULL AND membership.committed_at<=statement_timestamp()
+       AND 'runtime:world-observe'=ANY(membership.grants)
+   )
+$$;
+REVOKE ALL ON FUNCTION clockgrove.turn_source_authorized(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.turn_source_authorized(text,text) TO clockgrove_runtime;
+
+-- Turn source candidates use the same publication and membership authorization as source search.
+CREATE FUNCTION clockgrove.turn_source_candidates(t text, sid text, q text, allowed_scopes text[] DEFAULT NULL)
+ RETURNS TABLE(source_kind text, source_id text, revision integer, chunk_ordinal integer,
+               content text, byte_length integer, source_hash text, rank integer,
+               relationship integer, scope text)
+ LANGUAGE sql STABLE SET search_path TO 'pg_catalog', 'clockgrove' AS $$
+ WITH turn AS MATERIALIZED (
+   SELECT s.* FROM clockgrove.conversation_sessions s
+    WHERE s.tenant_id=t AND s.session_id=sid AND s.state <> 'deleted'
+      AND clockgrove.turn_source_authorized(t,sid)
+ ), authorized AS MATERIALIZED (
+   SELECT i.* FROM turn s JOIN clockgrove.cognitive_search i
+     ON i.tenant_id=t AND i.world_id=s.world_id AND i.timeline_id=s.timeline_id
+    WHERE i.source_kind='source' AND i.privacy_class IN ('public_scene','conversation','private_cognition')
+      AND (allowed_scopes IS NULL OR (CASE WHEN i.target_world THEN 'world' ELSE 'space' END)=ANY(allowed_scopes))
+      AND (i.target_world OR s.space_id=ANY(i.target_space_ids))
+      AND clockgrove.ingestion_source_search_readable(t,s.world_id,s.timeline_id,i.source_id,i.privacy_class,s.space_id)
+ ), ranked AS (
+   SELECT i.*, round(ts_rank(i.search_vector,clockgrove.actor_memory_query(q))*1000000)::integer AS score,
+     CASE WHEN i.target_world THEN 'world' ELSE 'space' END AS candidate_scope
+    FROM authorized i WHERE i.search_vector @@ clockgrove.actor_memory_query(q)
+ ), bounded AS (
+   SELECT ranked.*, row_number() OVER(PARTITION BY candidate_scope ORDER BY score DESC,source_id,chunk_ordinal) AS position
+   FROM ranked
+ )
+ SELECT 'source',source_id,revision,chunk_ordinal,content,byte_length,source_hash,score,0,candidate_scope
+ FROM bounded WHERE position<=20
+ ORDER BY CASE candidate_scope WHEN 'space' THEN 1 ELSE 2 END,position
+$$;
+REVOKE ALL ON FUNCTION clockgrove.turn_source_candidates(text,text,text,text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.turn_source_candidates(text,text,text,text[]) TO clockgrove_runtime;

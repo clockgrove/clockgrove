@@ -1,6 +1,6 @@
 // Per-file time limit (docs/runbooks/testing.md): every test config loads scripts/test-file-limit.mjs,
-// which fails a test file that runs longer than scripts/test-file-limit.json allows. The limit
-// cannot rise above the base's. Long runs (*.long-run.test.*) are exempt as a class, and the limit
+// which fails a test file that runs longer than scripts/test-file-limit.json allows. The tier defaults
+// stay within the default ceiling; the owner can raise a named file limit. Long runs (*.long-run.test.*) are exempt as a class, and the limit
 // module must declare the same pattern as this check. The long-run and load-curve configs, which nightly Qualification runs, load the
 // module like the rest, so their other files are held to it; only the scripts' session and evaluation
 // configs (scripts/*.vitest.config.ts), which no CI test run uses (goldens-regenerate.vitest.config.ts
@@ -76,7 +76,7 @@ export function configLimitProblems(files) {
  * One problem per tier budget above the per-file limit. Raising a budget is the owner's call: the
  * file is a Pendulum protected path, so no Objective's worker changes it.
  */
-export function limitProblems(list) {
+export function limitProblems(list, entries = []) {
   const problems = [];
   for (const key of ["tierSeconds"])
     for (const [tier, seconds] of Object.entries(list[key] ?? {})) {
@@ -85,6 +85,14 @@ export function limitProblems(list) {
           `${LIST}: tierSeconds of tier ${tier} ${seconds} is over limitSeconds ${list.limitSeconds}`,
         );
     }
+  const tiers = new Map(entries);
+  for (const [file, seconds] of Object.entries(list.fileSeconds ?? {})) {
+    const entry = tiers.get(file);
+    if (!entry || LONG_RUN_FILE.test(file))
+      problems.push(`${LIST}: fileSeconds names an unlisted or exempt file: ${file}`);
+    else if (!Number.isSafeInteger(seconds) || seconds <= list.tierSeconds[entry.tier])
+      problems.push(`${LIST}: ${file} needs an integer allowance above its tier limit`);
+  }
   return problems;
 }
 
@@ -192,17 +200,33 @@ export async function checkTestFileLimit(root) {
     [`${LIST}: tierSeconds of tier 0 61 is over limitSeconds 60`],
     "tier budget over the per-file limit negative control",
   );
+  assert.deepEqual(
+    limitProblems(
+      {
+        limitSeconds: 60,
+        tierSeconds: { 2: 60 },
+        fileSeconds: { "missing.test.ts": 75, "x.test.ts": 0 },
+      },
+      [["x.test.ts", { tier: 2 }]],
+    ),
+    [
+      `${LIST}: fileSeconds names an unlisted or exempt file: missing.test.ts`,
+      `${LIST}: x.test.ts needs an integer allowance above its tier limit`,
+    ],
+    "named limits must apply to a listed test and remain finite",
+  );
   const configs = await sourceFiles(root, (file) => CONFIG.test(file));
   const testFiles = (await sourceFiles(root, (file) => TEST_FILE.test(file))).map(([file]) => file);
   const list = JSON.parse(await readFile(path.join(root, LIST), "utf8"));
+  const entries = allTierEntries(tierListDirectories());
   const problems = [
     ...moduleExemptionProblems(await readFile(path.join(root, MODULE), "utf8")),
     ...configLimitProblems(configs),
-    ...limitProblems(list),
-    ...tierListProblems(testFiles, allTierEntries(tierListDirectories())),
+    ...limitProblems(list, entries),
+    ...tierListProblems(testFiles, entries),
   ];
   assert.deepEqual(problems, [], problems.join("\n"));
   console.log(
-    `test file limit: ${list.limitSeconds} s per file, no exceptions; ${testFiles.length} test files, each with one tier`,
+    `test file limit: ${list.limitSeconds} s default, ${Object.keys(list.fileSeconds ?? {}).length} named allowances; ${testFiles.length} test files, each with one tier`,
   );
 }

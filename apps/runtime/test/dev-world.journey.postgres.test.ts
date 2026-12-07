@@ -93,7 +93,8 @@ async function processesNaming(directory: string): Promise<string[]> {
 // endpoint and credentials, the plain-text client connects with the player's and says something,
 // and SIGTERM exits 0 with nothing left in its temporary directory and no process of its own. The
 // owner installs, reviews and revokes the world's local MCP server through the protocol alone.
-it("runs pnpm dev:world for the plain-text client and an MCP installation, and leaves nothing behind", async () => {
+// These journeys use separate temporary roots, clusters and ports. Their CLI processes can run together.
+it.concurrent("runs pnpm dev:world for the plain-text client and an MCP installation, and leaves nothing behind", async () => {
   const temporary = await mkdtemp(path.join(tmpdir(), "dev-world-run-"));
   const GAME_PAGE = "http://localhost:5173";
   const world = spawn(
@@ -130,7 +131,7 @@ it("runs pnpm dev:world for the plain-text client and an MCP installation, and l
       spaces: ["fixture.neighborhood", "fixture.zz-household-store"],
       pack: {
         id: "clockgrove.fixture-hall",
-        version: "1.6.0",
+        version: "1.7.0",
         contentHash: expect.stringMatching(/^[0-9a-f]{64}$/u),
       },
       seed: null,
@@ -288,7 +289,7 @@ it("runs pnpm dev:world for the plain-text client and an MCP installation, and l
 // player's credential receives the patches on its one socket, and the same seed and advances give
 // the same revisions. The player may not advance it. The last world's launcher is killed outright;
 // the world still removes everything it made.
-it("starts the same world for the same --seed and advances it the same way", async () => {
+it.concurrent("starts the same world for the same --seed and advances it the same way", async () => {
   const hashes = [];
   const advances = [];
   for (const seed of ["client-test", "client-test", "another"]) {

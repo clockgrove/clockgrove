@@ -63,3 +63,19 @@ export class ScriptedModelProvider implements RouteAdapter {
     };
   }
 }
+
+import type { AudioTranscription, TranscriptionPort } from "./port.js";
+
+/** Finite transcription script for offline runs and CI; exhaustion is unavailable. */
+export class ScriptedTranscriber implements TranscriptionPort {
+  readonly calls: Parameters<TranscriptionPort["transcribe"]>[0][] = [];
+  constructor(private readonly steps: (AudioTranscription | "unavailable")[]) {}
+  async transcribe(
+    request: Parameters<TranscriptionPort["transcribe"]>[0],
+  ): Promise<AudioTranscription> {
+    this.calls.push(request);
+    const step = this.steps.shift();
+    if (step === undefined || step === "unavailable") throw new Error("transcription_unavailable");
+    return step;
+  }
+}

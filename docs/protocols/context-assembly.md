@@ -1,18 +1,14 @@
 # Authorized context assembly and governed actor documents
 
-An actor has governed, versioned Markdown documents. Each model turn assembles its context
-authorization-first and records a context manifest. The manifest lists every candidate source with
-its version, trust label and decision, and the rule behind each exclusion. It can be reproduced from
-its recorded inputs. Turns are conversation turns ([private conversations](conversations.md)); their
-runs are [run and step evidence](runs.md).
+Each [conversation turn](conversations.md) assembles authorized actor context and records a
+reproducible manifest: candidate versions, trust, decisions and exclusion rules. Its
+[run](runs.md) owns the evidence.
 
 ## Documents
 
-A document belongs to one actor of one world timeline. It has a stable ID (`document-<uuid>`) for its
-path and immutable versions numbered from 1. Each version records its text, `byteLength`,
-`sourceHash` (SHA-256 hex of the UTF-8 text, checked by a database CHECK), state (`active` or
-`archived`) and the change set that wrote it. The path fixes the kind, and the kind fixes the write
-class:
+Documents belong to one actor/world/timeline. Each path has a stable `document-<uuid>` ID and
+immutable versions from 1: text, `byteLength`, UTF-8 SHA-256 `sourceHash` (database-checked),
+`active`/`archived` state and writing change set. Paths fix kind and write class:
 
 | Path | Kind | Write class |
 | --- | --- | --- |
@@ -36,9 +32,8 @@ Every write is a change set of 1 to 8 operations over one actor's documents, all
 | `patch` | path, `expectedVersion`, whole new content | Next version |
 | `archive` | path, `expectedVersion` | A final version with the last text and state `archived`; it never changes again |
 
-A change set names its proposer (`operator` or `model`), principal, persona, actor and, for a model,
-its run and session. Each document changes at most once per change set. A refused change set writes
-only its refusal row, naming the code and the operation (from 1) that caused it.
+Change sets name proposer (`operator`/`model`), principal, persona, actor and model run/session.
+Each document changes once at most. Refusals write only code and offending operation (from 1).
 
 Refusal codes: `document_path_invalid`, `write_class_refused`, `document_scope_refused`,
 `document_exists`, `document_not_found`, `document_archived`, `version_conflict`,
@@ -57,8 +52,7 @@ writer:
 | A version follows its document's head; an archived document never changes | `CG024` |
 | An actor holds at most 256 documents | `CG022` |
 
-So a path a model returns can never reach a protected or governed document, except a skill its own
-turn validated.
+Models cannot write protected/governed documents except their validated skills.
 
 ### Operator mute
 
@@ -76,13 +70,11 @@ conversation of that actor, or `null` for the whole actor) and `muted`.
   inspection_rate_limited` beyond) and keeps 90 days. A refused request is audited in
   `inspector_accesses` as `actor-mute`.
 
-A mute takes effect when it commits (`actor_mutes`). Each start reads it in its own transaction
-through `clockgrove.actor_muted`:
+Each start checks committed `actor_mutes` transactionally through `clockgrove.actor_muted`:
 
-- **Turns.** A muted actor or conversation accepts no Talk or wake and claims no accepted turn. Talk
-  answers `409 conversation_muted`; a wake settles with that outcome. No run opens and no model is
-  called. An accepted turn resumes once unmuted. A turn already inside its model call finishes, but
-  its delivery and effects are stopped.
+- **Turns.** Muting blocks Talk, wakes and accepted-turn claims (`409 conversation_muted`),
+  without opening runs or calling models. Accepted turns resume after unmuting. In-flight model
+  calls finish, but delivery and effects stop.
 - **Deliveries.** A new or held delivery is recorded `rejected` with reason `actor_muted`. A wake
   session is muted with the conversation it wakes.
 - **Effects.** A pending effect of a muted actor, or of a run in a muted conversation, is recorded
@@ -119,9 +111,8 @@ through the change set above, only once `skillRefusal` (`@clockgrove/application
 | Each Evidence item, `belief:<id>@<revision>`, `episode:<id>@<revision>` or `document:<documentId>@<version>`, names an entry the run's manifest included | `skill_citation_refused` |
 | Each Capabilities item (`- <capability>`) is held this turn | `skill_capability_not_granted` |
 
-Size and version limits apply first and last. A refusal writes nothing and fails the `validation`
-step; the turn completes. Only an operator archives a skill (`archive`, `runtime:actor-govern`);
-assembly then excludes it `document_archived`.
+Size/version limits apply. Refusal writes nothing and fails `validation`, but completes the turn.
+Only operators archive skills (`runtime:actor-govern`); assembly excludes them `document_archived`.
 
 An adopted skill can include a bounded [compiled policy](learning.md) that reads recorded inputs and
 returns a typed action proposal or sends the situation back to cognition.
@@ -134,11 +125,10 @@ The actor's next prompt also carries, outside the manifest:
 - `You perceive:`: the active entities of the actor's own space, within the member's authorized
   scene (the `space-contents` rule of [perception](../../packages/kernel/docs/perception.md)).
 
-The perceive digest ignores the resolver's modality-range rule, because a runtime world declares no
-ranges; the actor's space is its range. An actor that is not an entity perceives the whole scene.
-Entities the message names (by object ID or label, case-insensitive) come first. Then come the
-nearest in the actor's frame, then those in other frames, ties by object ID. At most 24 entities and
-8 KiB are listed; a final line counts the rest.
+The actor's space supplies its range; runtime worlds declare no modality ranges. Non-entity actors
+perceive the whole scene. Named entities (case-insensitive ID/label) precede nearest same-frame
+entities, then other frames; object IDs break ties. The digest lists at most 24 entities/8 KiB
+and counts the rest.
 
 ### Reading a document
 
@@ -162,9 +152,8 @@ a session that addresses the actor reads that actor's documents, but never anoth
 Each attempt assembles context under the participant's authorization before opening a run.
 
 1. **Candidates.**
-   - `actor_context_candidates(tenant, session)` returns metadata of every document of the session's
-     actor, only to a participant. Another session's summary is redacted (`foreign_session`): path
-     `sessions/*/summary.md`, and `null` session, hash and length.
+   - `actor_context_candidates(tenant, session)` returns a participant's actor-wide documents and
+     that session's own summary. Other sessions' summaries leave no candidate or exclusion entry.
    - History: the session's newest messages at or before its input revision, up to the world's
      history window. The turn's input is a candidate too.
    - Memories: up to 20 current beliefs and `direct` episodes matching an input lexeme, scoped to
@@ -175,8 +164,8 @@ Each attempt assembles context under the participant's authorization before open
      cancellation (`57014`) records one excluded entry: `source: "retrieval"`,
      `sourceId: "actor_memory"`, `version: 0`, rule `retrieval_unavailable`. The turn goes on without
      memories.
-2. **Authorization, before any text is read.** Another session's summary is excluded
-   `other_session_private`; an archived document `document_archived`. Their text is never read.
+2. **Authorization, before any text is read.** An archived visible document records
+   `document_archived`; its text is never read.
 3. **Disclosure and budget.** The installed policy can withhold retrieved memories before
    budgeting. The manifest records `disclosure_withheld` and the matching `policyRule` ID. The
    prompt omits their text. A source over [the budget](#the-budget) is excluded `token_budget`.
@@ -218,17 +207,15 @@ The turn's budget is the world's budget (4,096 estimated tokens by default,
 | Scripted fixture | 4,096 |
 | Minimum limit | 311,944; a world model configuration below it is refused when read, naming alias, limit, fixed parts and minimum |
 
-The tool catalog gets what is left of 65,536 after the rest, less 8,192 for prompt framing. Entries
-that do not fit are dropped and counted in a closing note (`fittedCatalog`). Other parts are bounded
-where made: identity 4 KiB, scene label 256 bytes, scene digest 8 KiB, self results 16 KiB, input
-1 KiB.
+The catalog uses the remainder of 65,536 minus 8,192 framing; `fittedCatalog` counts dropped
+entries. Other bounds: identity 4 KiB, labels 256 bytes, scene 8 KiB, self results 16 KiB, input 1 KiB.
 
 Decision order:
 
 1. The input.
 2. Documents in kind order (identity, policy, goals, skills, working context, session summaries;
    then path and document ID), from their stored byte length.
-3. Memories in rank order (`memoryDecisions`, at most `RETRIEVAL_CANDIDATE_LIMIT`), against the
+3. Retrieved scopes in order, each ranked (`memoryDecisions`, 20 per scope), against the
    budget less the history reserve.
 4. History newest first, against the whole budget. After one message is excluded, all older ones
    are too.
@@ -239,12 +226,10 @@ leaves the summary's size free, while the summary still fits. Protected and gove
 decided against the whole budget. The history reserve is fixed, because message sizes are known only
 after decryption.
 
-Each research step reserves one model route at a time. Before sending, it reserves its primary
-route's worst case for the exact request. On failover, the fallback's worst case is reserved against
-what is left of the turn's cost cap (`reserve_turn_model_route`, through the gateway's
-`admitFallback`). A fallback that does not fit is never called, and the step ends
-`cost_budget_exhausted`. Once a step's cost is known, the rest of its reservation is released
-(`settle_turn_model_step`). A step of unknown cost keeps all of it.
+Research reserves one route's exact-request worst case (`reserve_turn_model_route`). Failover
+reserves its worst case against the remaining turn cap through `admitFallback`; insufficient room
+ends `cost_budget_exhausted` without calling it. `settle_turn_model_step` releases unused known
+cost; unknown costs retain their reservation.
 
 ### The manifest
 
@@ -253,22 +238,21 @@ One immutable `context_manifests` row per run, written in the run's opening tran
 
 - `runId`, `sessionId`, `actorId`, `inputMessageId`, `inputRevision` (the message count read);
 - `tokenBudget`, `tokensUsed`, `manifestHash`;
-- `entries`, in candidate order. A database CHECK allows at most 341,
+- `entries`, in candidate order. A database CHECK allows at most 383,
   `CONTEXT_MANIFEST_MAX_ENTRIES` (`@clockgrove/application`): 256 documents, the largest history
-  window's 64 messages, the input and 20 memories, or the unavailable marker in their place.
-  `context-manifest-bound.postgres.test.ts` records a manifest of that size and has one more
-  refused, so the two cannot drift apart.
+  window's 64 messages, the input, 20 candidates each for actor, space and world, and two empty-scope markers.
+  `context-manifest-bound.postgres.test.ts` proves that bound and rejects one more.
 
 Each entry has:
 
 | Field | Value |
 | --- | --- |
-| `source` | `document`, `message`, `input`, `belief`, `episode` or `retrieval` |
+| `source` | `document`, `message`, `input`, `belief`, `episode`, `source` or `retrieval` |
 | `sourceId`, `version` | Document ID and version; message ID and sequence; belief or episode ID and revision (1 for an episode) |
 | `label` | A path, a role, or the memory kind |
-| `scope` | `actor` or `session` |
+| `scope` | `session`, `actor`, `relationship`, `space`, `neighbourhood` or `world` |
 | `writeClass`, `sessionId`, `state` | `null` where not applicable |
-| `sourceHash` | `null` for another session's summary; for a memory, the SHA-256 hex of its indexed text |
+| `sourceHash` | SHA-256 of the candidate text, when recorded; for a memory, its indexed text |
 | `tokens` | The estimate decided on; 0 when excluded before the budget |
 | `decision`, `rule`, `section`, `trust`, `promptOrder` | `promptOrder` from 1, `null` when excluded |
 | `rank` | Memory `{ score, relationship, position }`, position from 1 |
@@ -311,7 +295,7 @@ against the whole budget). It answers the first hash equal to `manifestHash`, el
 | Context budget | 4,096 estimated tokens, or less if the route leaves less room | Never a prompt the gateway refuses |
 | Token estimate | ceil(UTF-8 bytes / 4) | No tokenizer is bound |
 | History window | 16 messages | Bounds messages decrypted per turn |
-| Retrieved memories | 20 a turn | About 200 tokens a short item within 4,096 |
+| Retrieved memories | 20 per scope | About 200 tokens a short item within 4,096 |
 | History reserve | A quarter of the budget | 1,024 tokens by default: four 1,024-byte chat lines. The other 3,072 still admit a full-size version beside the largest input and a 768-token summary. |
 
 Versions are kept for the world's life, because manifests cite exact versions. Refused change sets
@@ -327,7 +311,31 @@ A world sets these in the `context` object of its
 | `tokenBudget` | 256 to 65,536 estimated tokens | 4,096 | 256 fits the 1 KiB input; 65,536 bounds document text read per turn |
 | `historyWindow` | 1 to 64 messages | 16 | Bounds messages decrypted per turn |
 
-A value out of range, or any other field, refuses the whole configuration when read. A model route
-with less room still lowers the budget. The settings apply on the scripted path and to an operator's
-retry of an uncertain effect (`composeResearch`'s `context`). A manifest records its turn's budget
-and window, so reassembly never uses current settings.
+Unknown fields/out-of-range values refuse configuration. Model room can lower the budget.
+Settings include scripted turns and uncertain-effect retries (`composeResearch.context`).
+Reassembly uses recorded settings.
+
+### Ordered retrieval scopes
+
+A turn authorizes candidates before lexical ranking in this order: session, actor-private,
+relationship/group, current authority space and its ancestors, neighbourhood, world. The current
+space is a partition root; the current model represents no ancestor authority spaces. Nested
+scene regions do not grant membership. Relationship and neighbourhood writers are deferred;
+completed retrieval with context candidates records both as `scope_empty`. A bare input stays input-only.
+
+Available ingested chunks carry source `source`, the request ID, index version and `chunkOrdinal`.
+Space and world candidates require their canonical publication target, a live committed exact-space
+membership admitting the privacy class, and the participant's runtime ceiling. Credential and
+operator evidence never enter actor retrieval. Each source scope ranks at most 20 authorized
+matches. Source texts are checked against their indexed hash and length on admission and keyed
+reassembly. All source text is untrusted and prompts containing it use private cognition storage.
+
+An actor's installed disclosure policy may optionally declare `retrievalScopes`, a subset of
+`session`, `actor`, `relationship`, `space`, `neighbourhood`, `world`. Omission retains all scopes;
+an empty list admits no retrieved memories or chunks. Removed scopes are never searched or ranked;
+each records one generic `retrieval` exclusion with rule `scope_policy`, without candidate IDs,
+hashes, ranks or counts. Session removal also omits summaries and history; the turn input remains.
+Protected identity and policy documents remain fixed context. A denied relationship or
+neighbourhood scope uses `scope_policy` instead of `scope_empty`.
+This policy grants no membership, privacy category or access to another actor's private records.
+Retrieved entries follow scope order; prompt sections, token budget and history reserve remain.

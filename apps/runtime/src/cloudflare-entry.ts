@@ -56,6 +56,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { DecisionAdapter } from "@clockgrove/model-gateway";
+import { AiSdkTranscriptionAdapter } from "@clockgrove/model-gateway";
 import {
   activationEventPage,
   activationEventSubscribers,
@@ -137,6 +138,7 @@ import {
   withHyperdrivePostgreSqlClient,
 } from "./hyperdrive-postgres.js";
 import { ingestionDeletionPort, ingestionPort } from "./ingestion.js";
+import { scriptedVoiceMemo, validateIngestionAudio } from "./ingestion-audio.js";
 import { unpdfExtractor } from "./ingestion-pdf.js";
 import {
   PostgreSqlCausalInspector,
@@ -158,6 +160,11 @@ import {
 import type { OwnerActivation } from "./owner-activation.js";
 import type { SpaceDO as PortableSpaceDO } from "./owners.js";
 import { recordCommittedPerceptions } from "./perceptions.js";
+import {
+  type PolicyBindingRetireRequest,
+  type PolicyBindingsRequest,
+  PostgreSqlPolicyBindingInspector,
+} from "./policy-bindings.js";
 import {
   ingestionIndexConsumer,
   QueueMessageRefusedError,
@@ -878,6 +885,7 @@ export function withIngestionPorts<T>(
     | "METRICS"
     | "HYPERDRIVE"
     | "COGNITIVE_INDEXING_QUEUE"
+    | "AI_GATEWAY_API_KEY"
     | "WORLD_AUTHORIZATION_DATABASE_URL"
     | "WORLD_DO"
   >,
@@ -890,6 +898,12 @@ export function withIngestionPorts<T>(
       store: new PostgreSqlIngestionStore(client),
       artifacts,
       pdf: unpdfExtractor,
+      audioDuration: validateIngestionAudio,
+      transcription: env.AI_GATEWAY_API_KEY
+        ? new AiSdkTranscriptionAdapter((reference) =>
+            reference === "AI_GATEWAY_API_KEY" ? env.AI_GATEWAY_API_KEY : undefined,
+          )
+        : scriptedVoiceMemo,
       externalObservations: capturedObservationPorts(client, {
         withOwner: (callback) => withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", callback),
         worldAuthority: {
@@ -981,6 +995,38 @@ export function composeRunInspector(
   return {
     walk: { inspect: (input, context) => inspector((runs) => runs.walk(input, context)), deny },
     search: { inspect: (input, context) => inspector((runs) => runs.search(input, context)), deny },
+  };
+}
+
+/** Private policy inspection and governed retirement on the canonical database. */
+export function composePolicyBindings(
+  env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
+): Pick<RuntimeOwnerBindings, "policyBindings" | "policyBindingRetire"> {
+  if (env.HYPERDRIVE === undefined) return {};
+  const session = <T>(operation: (inspector: PostgreSqlPolicyBindingInspector) => Promise<T>) =>
+    withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+      operation(new PostgreSqlPolicyBindingInspector(client)),
+    );
+  return {
+    policyBindings: {
+      inspect: (input: PolicyBindingsRequest, context: TrustedContext) =>
+        session((inspector) => inspector.inspect(input, context)),
+      deny: (
+        input: PolicyBindingsRequest,
+        principalId: PrincipalId,
+        denial: RuntimeAuthorizationDenial | undefined,
+      ) => session((inspector) => inspector.deny(input, principalId, denial)),
+    },
+    policyBindingRetire: {
+      inspect: (input: PolicyBindingRetireRequest, context: TrustedContext) =>
+        session((inspector) => inspector.retire(input, context)),
+      deny: (
+        input: PolicyBindingRetireRequest,
+        principalId: PrincipalId,
+        denial: RuntimeAuthorizationDenial | undefined,
+      ) =>
+        session((inspector) => inspector.deny(input, principalId, denial, "actor-policy-retire")),
+    },
   };
 }
 
@@ -1785,11 +1831,7 @@ function defaultRuntimeComposition(
       [env.WORLD_AUTHORIZATION_DATABASE_URL, "clockgrove_world_reader"],
     ])
       assertReaderConnection(connection, role!);
-    if (
-      !["local", "ci", "development", "staging", "production"].includes(
-        env.PROVIDER_ENVIRONMENT ?? "",
-      )
-    )
+    if (!["local", "ci", "development", "staging"].includes(env.PROVIDER_ENVIRONMENT ?? ""))
       throw new Error("invalid authentication configuration");
     const managementStorage = new URL(env.MANAGEMENT_DATABASE_URL!);
     const worldStorage = new URL(env.WORLD_AUTHORIZATION_DATABASE_URL!);
@@ -2056,6 +2098,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         deny: (input, principalId, denial) =>
           inspector((owner) => owner.deny(input, principalId, denial)),
       },
+      ...composePolicyBindings(env),
       inspector: {
         inspect: (input, context) => inspector((owner) => owner.inspect(input, context)),
         recordedWhy: (input, context) => inspector((owner) => owner.recordedWhy(input, context)),

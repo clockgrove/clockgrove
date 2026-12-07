@@ -68,7 +68,8 @@ export type { RuntimeOperatorActionOutcome } from "@clockgrove/persistence";
 /**
  * Reading a causal chain needs its own grant; `runtime:world-command` never implies it. It also
  * admits a decision's cognition chain (`/v1/runtime/decision-cognition`, issue 499), whose content
- * further needs `private_cognition`. It stays read-only and implies no action.
+ * further needs `private_cognition`. The policy-bindings endpoint also needs this grant and
+ * `private_cognition`; policy-binding-retire needs `runtime:actor-govern`. Inspection stays read-only and implies no action.
  */
 export const INSPECT_GRANT = "runtime:world-inspect";
 /** Public observation is independent of operator inspection and mutation. */

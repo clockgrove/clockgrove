@@ -268,7 +268,7 @@ is not offered over HTTP.
 - **Retention.** 90 days per tenant, matching the Analytics Engine metrics. Each access retires up to
   100 of its tenant's expired rows in the same transaction. No role holds DELETE.
 
-**Other read routes.** All need current membership. None changes canonical state.
+**Other read routes.** Members only. [Policy binding inspection and retirement](../protocols/learning.md).
 
 | Route | Grant and ceiling | Notes |
 | --- | --- | --- |
@@ -668,7 +668,7 @@ record as one object to `console.error`/`warn`/`log`, which
 [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) indexes and
 Logpush exports in `workers_trace_events` `Logs`. `InMemoryRuntimeLogger` serves tests.
 `releaseRuntimeLogger` stamps every record with `codeVersion` (currently `wave0`) and `environment`
-(`PROVIDER_ENVIRONMENT`: `local`, `ci`, `development`, `staging`, `production`, else `unconfigured`).
+(`PROVIDER_ENVIRONMENT`: `local`, `ci`, `development`, `staging`, else `unconfigured`).
 
 A record is `{ schemaVersion, level, event, timestamp, codeVersion, environment }` plus, where known,
 only these fields:
@@ -1261,12 +1261,12 @@ a new identifier.
 
 ## Local world scenarios
 
-`pnpm dev:world --scenario <name>` starts the local world in a state its pack names.
+`pnpm dev:world --scenario <name>` starts the local world in a pack-defined state.
 
-- A scenario is `<pack>/local-scenarios/<name>.json`, outside the hashed content.
-- `apps/runtime/local/scenario.ts` runs it before the ready line, which then includes
-  `"scenario": "<name>"`. A failed step prints the step, status and answer on stderr and exits 1.
-- The runner only sends client requests; it never writes to the database.
+- Store scenarios outside hashed content at `<pack>/local-scenarios/<name>.json`.
+- `apps/runtime/local/scenario.ts` runs it before printing `"scenario": "<name>"` in the ready line.
+  On failure it prints the step, status and answer to stderr, then exits 1.
+- The runner uses only client requests.
 - Actors answer from the scripted fixture (`scriptedConversationReply`,
   `apps/runtime/src/conversations.ts`), scripted by Talk texts `fixture:offer <objectId> <kind>`,
   `fixture:stale-offer <objectId> <kind>` and `fixture:use <capability> <json>`.
@@ -1284,12 +1284,11 @@ conversation with `fixture.keeper`:
 | `approvals` | Installation `fixture`, `lookup` reviewed `external-write` and bound. Heartbeat `approvals-unanswered` left an approved call `tool_uncertain` (`resolve` it). Heartbeat `approvals-cedar` left a call `approval_waiting` (`decide` it). | `/v1/runtime/effects/approvals`, `/v1/runtime/effects/uncertain`, `/v1/runtime/turns/status` |
 | `research` | `lookup` reviewed `read`; heartbeat `research-lookup` called it with effects held, so the turn is `tool_waiting` for the whole session. | `/v1/runtime/activations/inspect`, `/v1/runtime/turns/status`, the runs routes |
 
-Scenarios call tools from heartbeat activations (`nextWakeAt` 1): an owner's own Talk cannot, since
-research admits a person's call only with that tool's capability. `fixture:use` proposes one call per
-turn. A turn waiting on an undecided approval is not claimed again (`TurnFibers.run`).
+Scenarios call tools from heartbeats (`nextWakeAt` 1). Owner Talk lacks the tool capability
+research requires. `fixture:use` proposes one call per turn. `TurnFibers.run` skips turns awaiting approval.
 
-**A pack's own scenario.** One JSON object: `scenarioVersion` 1, a one-sentence `description` and 1
-to 64 `steps`, run in order.
+**Pack scenario format.** A JSON object with `scenarioVersion` 1, a one-sentence `description`
+and 1–64 ordered `steps`.
 
 | Step field | Meaning |
 | --- | --- |
@@ -1316,8 +1315,7 @@ variable fails its step. Use fixed IDs so runs repeat.
 }
 ```
 
-`apps/runtime/test/dev-world-scenarios.journey.postgres.test.ts` (`test:db`) proves each fixture
-scenario through `@clockgrove/client`.
+`pnpm test:db` tests each scenario through `@clockgrove/client`. The approvals scenario runs alone. The others start five worlds concurrently.
 
 ## Local world clock
 

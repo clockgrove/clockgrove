@@ -12,10 +12,7 @@ assert.equal(
 );
 assert(environment.GITHUB_TOKEN?.trim(), "deployment admission: missing GITHUB_TOKEN");
 const admitEnvironment = async (target) => {
-  assert(
-    ["development", "staging"].includes(target),
-    "deployment admission: unknown environment; production is disabled",
-  );
+  assert(["development", "staging"].includes(target), "deployment admission: unknown environment");
   const label = `deployment admission: ${target}`;
   let setup;
   try {

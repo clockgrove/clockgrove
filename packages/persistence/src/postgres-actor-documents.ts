@@ -3,7 +3,6 @@ import {
   type MemoryCandidate,
   memoryKey,
   operationRefusal,
-  RETRIEVAL_CANDIDATE_LIMIT,
   type RuntimeAuthorizationContext,
   type SkillValidationContext,
   tokensOfBytes,
@@ -118,7 +117,7 @@ export class PostgreSqlActorDocuments {
     }
   }
 
-  /** Metadata of every document of the session's actor, before any text is read (0037). */
+  /** Metadata of the actor documents visible in this session, before any text is read. */
   async candidates(tenantId: string, sessionId: string): Promise<readonly DocumentCandidate[]> {
     const found = await this.client.query(
       `SELECT * FROM clockgrove.actor_context_candidates($1, $2)`,
@@ -192,31 +191,47 @@ export class PostgreSqlActorDocuments {
     await this.client.query("SAVEPOINT actor_memory_retrieval");
     try {
       await bound();
-      const found = await this.client.query(
-        `SELECT source_kind, source_id, revision, byte_length, source_hash, rank, relationship,
-                CASE WHEN $4::boolean THEN content END AS disclosure_text
-           FROM clockgrove.actor_memory_candidates($1, $2, $3)`,
-        [tenantId, sessionId, query, disclosure !== undefined],
+      const actorAllowed =
+        disclosure?.retrievalScopes === undefined || disclosure.retrievalScopes.includes("actor");
+      const actorRows = actorAllowed
+        ? await this.client.query(
+            `SELECT source_kind,source_id,revision,byte_length,source_hash,rank,relationship,
+          CASE WHEN $4::boolean THEN content END AS disclosure_text,
+          'actor' AS scope, NULL::integer AS chunk_ordinal
+         FROM clockgrove.actor_memory_candidates($1,$2,$3)`,
+            [tenantId, sessionId, query, disclosure !== undefined],
+          )
+        : { rows: [] };
+      await bound();
+      const sourceRows = await this.client.query(
+        `SELECT source_kind,source_id,revision,byte_length,source_hash,rank,relationship,
+          NULL AS disclosure_text,scope,chunk_ordinal
+         FROM clockgrove.turn_source_candidates($1,$2,$3,$4::text[])`,
+        [tenantId, sessionId, query, disclosure?.retrievalScopes ?? null],
       );
-      const candidates: MemoryCandidate[] = (found.rows as Row[])
-        .slice(0, RETRIEVAL_CANDIDATE_LIMIT)
-        .map((row) => {
-          const kind = row.source_kind as MemoryCandidate["kind"];
-          const withheldBy =
-            disclosure === undefined
+      const found = { rows: [...actorRows.rows, ...sourceRows.rows] };
+      const candidates: MemoryCandidate[] = (found.rows as Row[]).map((row) => {
+        const kind = row.source_kind as MemoryCandidate["kind"];
+        const withheldBy =
+          disclosure?.retrievalScopes !== undefined &&
+          !disclosure.retrievalScopes.includes(row.scope as "actor" | "space" | "world")
+            ? "scope_policy"
+            : disclosure === undefined || kind === "source"
               ? undefined
               : withholdingRule(disclosure, kind, String(row.disclosure_text));
-          return {
-            kind,
-            sourceId: String(row.source_id),
-            revision: Number(row.revision),
-            sourceHash: String(row.source_hash),
-            tokens: tokensOfBytes(Number(row.byte_length)),
-            score: Number(row.rank),
-            relationship: Number(row.relationship),
-            ...(withheldBy === undefined ? {} : { withheldBy }),
-          };
-        });
+        return {
+          kind,
+          scope: row.scope as "actor" | "space" | "world",
+          ...(row.chunk_ordinal === null ? {} : { chunkOrdinal: Number(row.chunk_ordinal) }),
+          sourceId: String(row.source_id),
+          revision: Number(row.revision),
+          sourceHash: String(row.source_hash),
+          tokens: tokensOfBytes(Number(row.byte_length)),
+          score: Number(row.rank),
+          relationship: Number(row.relationship),
+          ...(withheldBy === undefined ? {} : { withheldBy }),
+        };
+      });
       await bound();
       return { candidates, texts: await this.memories(tenantId, sessionId, admit(candidates)) };
     } catch {
@@ -238,7 +253,7 @@ export class PostgreSqlActorDocuments {
   ): Promise<ReadonlyMap<string, string>> {
     if (cited.length === 0) return new Map();
     const found = await this.client.query(
-      `SELECT item.source_kind, item.source_id, item.revision, item.content
+      `SELECT item.source_kind, item.source_id, item.revision, item.content, NULL::integer AS chunk_ordinal
          FROM clockgrove.actor_memory_scope($1, $2) AS scope
          JOIN clockgrove.cognitive_search AS item
            ON item.tenant_id = $1 AND item.world_id = scope.world_id
@@ -246,13 +261,27 @@ export class PostgreSqlActorDocuments {
           AND item.actor_sequence <= scope.through_sequence
          JOIN unnest($3::text[], $4::text[], $5::integer[]) AS wanted (source_kind, source_id, revision)
            ON wanted.source_kind = item.source_kind AND wanted.source_id = item.source_id
-          AND wanted.revision = item.revision`,
+          AND wanted.revision = item.revision
+         UNION ALL
+         SELECT item.source_kind,item.source_id,item.revision,item.content,item.chunk_ordinal
+         FROM clockgrove.conversation_sessions session
+         JOIN clockgrove.cognitive_search item
+           ON item.tenant_id=$1 AND item.world_id=session.world_id AND item.timeline_id=session.timeline_id
+         JOIN unnest($3::text[], $4::text[], $5::integer[], $6::integer[]) wanted(source_kind,source_id,revision,ordinal)
+           ON wanted.source_kind='source' AND item.source_kind='source'
+          AND wanted.source_id=item.source_id AND wanted.revision=item.revision AND wanted.ordinal=item.chunk_ordinal
+         WHERE session.tenant_id=$1 AND session.session_id=$2
+           AND item.privacy_class IN ('public_scene','conversation','private_cognition')
+           AND clockgrove.runtime_conversation_participant($1,$2)
+           AND (item.target_world OR session.space_id=ANY(item.target_space_ids))
+           AND clockgrove.ingestion_source_search_readable($1,session.world_id,session.timeline_id,item.source_id,item.privacy_class,session.space_id)`,
       [
         tenantId,
         sessionId,
         cited.map((memory) => memory.kind),
         cited.map((memory) => memory.sourceId),
         cited.map((memory) => memory.revision),
+        cited.map((memory) => memory.chunkOrdinal ?? null),
       ],
     );
     return new Map(
@@ -261,6 +290,7 @@ export class PostgreSqlActorDocuments {
           kind: row.source_kind as MemoryCandidate["kind"],
           sourceId: String(row.source_id),
           revision: Number(row.revision),
+          ...(row.chunk_ordinal == null ? {} : { chunkOrdinal: Number(row.chunk_ordinal) }),
         }),
         String(row.content),
       ]),
