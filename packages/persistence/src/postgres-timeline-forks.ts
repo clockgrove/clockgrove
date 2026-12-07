@@ -1,6 +1,7 @@
 import {
   type ArtifactStore,
   AuthorizationRefusedError,
+  BranchRefusedError,
   branchTimelineId,
   buildForkManifest,
   type CommittedPartitionState,
@@ -534,7 +535,15 @@ export class PostgreSqlTimelineForks {
         [fork.request.tenantId, fork.commandId],
       )
     ).rows[0] as Row | undefined;
-    if (stored === undefined) throw new TypeError("a committed fork has its manifest");
+    if (stored === undefined) {
+      const { rows } = await this.client.query(
+        "SELECT 1 FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
+        [fork.request.tenantId, fork.request.worldId, fork.branchId],
+      );
+      // A retained live receipt still reserves this request ID after its preview is retired.
+      if (!rows.length) throw new BranchRefusedError("timeline_missing");
+      throw new TypeError("a committed fork has its manifest");
+    }
     return {
       branchTimelineId: decodeOpaqueId(stored.branch_timeline_id, "TimelineId"),
       manifest: stored.manifest as ForkManifest,

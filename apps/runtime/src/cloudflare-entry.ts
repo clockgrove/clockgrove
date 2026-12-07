@@ -2695,6 +2695,8 @@ export async function sweepPartitionSnapshots(
         });
       }
     }
+    // Preserve the live snapshot pass even when an expired branch cannot yet drain.
+    await composeBranchTimelines(env, client).retireNextArchived();
     return counts;
   });
 }
