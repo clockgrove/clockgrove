@@ -197,6 +197,683 @@
       ],
       "additionalProperties": false
     },
+    "WorldBootState": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "state": {
+              "type": "string",
+              "const": "route_resolving"
+            },
+            "progress": {
+              "type": "object",
+              "properties": {
+                "completed": {
+                  "type": "number",
+                  "const": 0
+                },
+                "total": {
+                  "type": "number",
+                  "const": 6
+                },
+                "resumeToken": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "completed",
+                "total",
+                "resumeToken"
+              ],
+              "additionalProperties": false
+            },
+            "route": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "requestId",
+            "state",
+            "progress",
+            "route"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "state": {
+              "type": "string",
+              "const": "identity_resolved"
+            },
+            "progress": {
+              "type": "object",
+              "properties": {
+                "completed": {
+                  "type": "number",
+                  "const": 1
+                },
+                "total": {
+                  "type": "number",
+                  "const": 6
+                },
+                "resumeToken": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "completed",
+                "total",
+                "resumeToken"
+              ],
+              "additionalProperties": false
+            },
+            "scope": {
+              "type": "object",
+              "properties": {
+                "tenantId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "worldId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "timelineId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "spaceId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                }
+              },
+              "required": [
+                "tenantId",
+                "worldId",
+                "timelineId",
+                "spaceId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "requestId",
+            "state",
+            "progress",
+            "scope"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "state": {
+              "type": "string",
+              "const": "membership_authorized"
+            },
+            "progress": {
+              "type": "object",
+              "properties": {
+                "completed": {
+                  "type": "number",
+                  "const": 2
+                },
+                "total": {
+                  "type": "number",
+                  "const": 6
+                },
+                "resumeToken": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "completed",
+                "total",
+                "resumeToken"
+              ],
+              "additionalProperties": false
+            },
+            "scope": {
+              "type": "object",
+              "properties": {
+                "tenantId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "worldId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "timelineId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "spaceId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                }
+              },
+              "required": [
+                "tenantId",
+                "worldId",
+                "timelineId",
+                "spaceId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "requestId",
+            "state",
+            "progress",
+            "scope"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "state": {
+              "type": "string",
+              "const": "joining_space"
+            },
+            "progress": {
+              "type": "object",
+              "properties": {
+                "completed": {
+                  "type": "number",
+                  "const": 3
+                },
+                "total": {
+                  "type": "number",
+                  "const": 6
+                },
+                "resumeToken": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "completed",
+                "total",
+                "resumeToken"
+              ],
+              "additionalProperties": false
+            },
+            "scope": {
+              "type": "object",
+              "properties": {
+                "tenantId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "worldId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "timelineId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "spaceId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                }
+              },
+              "required": [
+                "tenantId",
+                "worldId",
+                "timelineId",
+                "spaceId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "requestId",
+            "state",
+            "progress",
+            "scope"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "state": {
+              "type": "string",
+              "const": "snapshot_ready"
+            },
+            "progress": {
+              "type": "object",
+              "properties": {
+                "completed": {
+                  "type": "number",
+                  "const": 4
+                },
+                "total": {
+                  "type": "number",
+                  "const": 6
+                },
+                "resumeToken": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "completed",
+                "total",
+                "resumeToken"
+              ],
+              "additionalProperties": false
+            },
+            "scope": {
+              "type": "object",
+              "properties": {
+                "tenantId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "worldId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "timelineId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "spaceId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                }
+              },
+              "required": [
+                "tenantId",
+                "worldId",
+                "timelineId",
+                "spaceId"
+              ],
+              "additionalProperties": false
+            },
+            "projectionRevision": {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]*)$"
+            }
+          },
+          "required": [
+            "requestId",
+            "state",
+            "progress",
+            "scope",
+            "projectionRevision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "state": {
+              "type": "string",
+              "const": "critical_assets_ready"
+            },
+            "progress": {
+              "type": "object",
+              "properties": {
+                "completed": {
+                  "type": "number",
+                  "const": 5
+                },
+                "total": {
+                  "type": "number",
+                  "const": 6
+                },
+                "resumeToken": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "completed",
+                "total",
+                "resumeToken"
+              ],
+              "additionalProperties": false
+            },
+            "scope": {
+              "type": "object",
+              "properties": {
+                "tenantId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "worldId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "timelineId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "spaceId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                }
+              },
+              "required": [
+                "tenantId",
+                "worldId",
+                "timelineId",
+                "spaceId"
+              ],
+              "additionalProperties": false
+            },
+            "projectionRevision": {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]*)$"
+            }
+          },
+          "required": [
+            "requestId",
+            "state",
+            "progress",
+            "scope",
+            "projectionRevision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "state": {
+              "type": "string",
+              "const": "scene_ready"
+            },
+            "progress": {
+              "type": "object",
+              "properties": {
+                "completed": {
+                  "type": "number",
+                  "const": 6
+                },
+                "total": {
+                  "type": "number",
+                  "const": 6
+                },
+                "resumeToken": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "completed",
+                "total",
+                "resumeToken"
+              ],
+              "additionalProperties": false
+            },
+            "scope": {
+              "type": "object",
+              "properties": {
+                "tenantId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "worldId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "timelineId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "spaceId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                }
+              },
+              "required": [
+                "tenantId",
+                "worldId",
+                "timelineId",
+                "spaceId"
+              ],
+              "additionalProperties": false
+            },
+            "projectionRevision": {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]*)$"
+            },
+            "terminal": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "requestId",
+            "state",
+            "progress",
+            "scope",
+            "projectionRevision",
+            "terminal"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "state": {
+              "type": "string",
+              "const": "text_ready"
+            },
+            "progress": {
+              "type": "object",
+              "properties": {
+                "completed": {
+                  "type": "number",
+                  "const": 6
+                },
+                "total": {
+                  "type": "number",
+                  "const": 6
+                },
+                "resumeToken": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "completed",
+                "total",
+                "resumeToken"
+              ],
+              "additionalProperties": false
+            },
+            "scope": {
+              "type": "object",
+              "properties": {
+                "tenantId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "worldId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "timelineId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "spaceId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                }
+              },
+              "required": [
+                "tenantId",
+                "worldId",
+                "timelineId",
+                "spaceId"
+              ],
+              "additionalProperties": false
+            },
+            "projectionRevision": {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]*)$"
+            },
+            "terminal": {
+              "type": "boolean",
+              "const": true
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "assets_unavailable",
+                "renderer_unavailable"
+              ]
+            }
+          },
+          "required": [
+            "requestId",
+            "state",
+            "progress",
+            "scope",
+            "projectionRevision",
+            "terminal",
+            "reason"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "state": {
+              "type": "string",
+              "const": "text_ready"
+            },
+            "progress": {
+              "type": "object",
+              "properties": {
+                "completed": {
+                  "type": "number",
+                  "const": 6
+                },
+                "total": {
+                  "type": "number",
+                  "const": 6
+                },
+                "resumeToken": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "completed",
+                "total",
+                "resumeToken"
+              ],
+              "additionalProperties": false
+            },
+            "scope": {
+              "type": "object",
+              "properties": {
+                "tenantId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "worldId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "timelineId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                },
+                "spaceId": {
+                  "type": "string",
+                  "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+                }
+              },
+              "required": [
+                "tenantId",
+                "worldId",
+                "timelineId",
+                "spaceId"
+              ],
+              "additionalProperties": false
+            },
+            "projectionRevision": {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]*)$"
+            },
+            "terminal": {
+              "type": "boolean",
+              "const": true
+            },
+            "reason": {
+              "type": "string",
+              "const": "presentation_refused"
+            },
+            "refusal": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "requestId",
+            "state",
+            "progress",
+            "scope",
+            "projectionRevision",
+            "terminal",
+            "reason",
+            "refusal"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "ClientControl": {
       "oneOf": [
         {
@@ -233,6 +910,9 @@
     },
     {
       "$ref": "#/$defs/Compatibility"
+    },
+    {
+      "$ref": "#/$defs/WorldBootState"
     }
   ]
 }
