@@ -273,3 +273,29 @@ it("documents exactly the golden bytes, which the first test proves are the enco
   );
   expect(examples).toEqual(await Promise.all(goldens));
 });
+
+it("enforces the published semantic examples after standard schema validation", async () => {
+  const { Ajv2020: Ajv } = await import("ajv/dist/2020.js");
+  const schema = JSON.parse(
+    await readFile(
+      new URL("../../../docs/protocols/scene-connection.schema.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const examples: { name: string; valid: boolean; message: unknown }[] = JSON.parse(
+    await readFile(
+      new URL("../../../docs/protocols/scene-semantic-examples.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const validate = new Ajv({ strictTypes: false }).compile(schema);
+  for (const example of examples) {
+    expect(validate(example.message), example.name).toBe(true);
+    if (example.valid)
+      expect(() => decodeObserverSceneMessage(example.message), example.name).not.toThrow();
+    else
+      expect(() => decodeObserverSceneMessage(example.message), example.name).toThrow(
+        ContractDecodeError,
+      );
+  }
+});

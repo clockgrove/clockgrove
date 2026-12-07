@@ -677,11 +677,15 @@ export class PostgreSqlCommandOwner {
       owner = next;
       if (stop) break;
     }
-    const complete =
-      owner.simulationTime >= through &&
-      !owner.continuation &&
-      (owner.nextDueAt === null || owner.nextDueAt > through);
-    return { commands, simulationTime: owner.simulationTime, revision: owner.revision, complete };
+    const complete = clockAdvanceComplete(owner, through);
+    return {
+      commands,
+      simulationTime: owner.simulationTime,
+      revision: owner.revision,
+      complete,
+      through,
+      paused: !owner.policy.running,
+    };
   }
 
   /**
@@ -1175,6 +1179,15 @@ type Activation = Readonly<{
   admit: boolean;
   ownerGeneration?: bigint;
 }>;
+
+/** Whether the space reached the local target and drained all work due through it. */
+export function clockAdvanceComplete(owner: ClockOwnerState, through: bigint): boolean {
+  return (
+    owner.simulationTime >= through &&
+    !owner.continuation &&
+    (owner.nextDueAt === null || owner.nextDueAt > through)
+  );
+}
 
 /** The deadline a due-work step advances to: the next one, never behind the stored time. */
 function nextThrough(owner: ClockOwnerState): bigint {

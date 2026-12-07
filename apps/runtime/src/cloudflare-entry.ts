@@ -1,7 +1,6 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type {
   BeliefCheckSubject,
-  EventlessContinuationCommit,
   IngestionPorts,
   IngestionWorkflowEnvelope,
   Journal,
@@ -180,7 +179,11 @@ import {
   runtimeRouteName,
   stableWorkflowInstanceId,
 } from "./routing.js";
-import { type RulePassOwner, recordCommittedRuleFirings } from "./rule-firings.js";
+import {
+  type RulePassOwner,
+  type RulePassTarget,
+  recordCommittedRuleFirings,
+} from "./rule-firings.js";
 import { PostgreSqlRuleFiringInspector } from "./rule-inspector.js";
 import { PostgreSqlRunInspector } from "./runs.js";
 import { SCENE_JOIN_HEADER, signSceneJoin } from "./scene-connections.js";
@@ -2684,7 +2687,7 @@ export function recordBeliefCheckPass(
  * a pass cut by it leaves its cursor or pending firings for the next.
  */
 /** Whether this host may submit rule commands: on unless `RULE_EXECUTION` is `off`. */
-function ruleExecutionEnabled(env: Pick<RuntimeEnvironment, "RULE_EXECUTION">): boolean {
+export function ruleExecutionEnabled(env: Pick<RuntimeEnvironment, "RULE_EXECUTION">): boolean {
   const setting = env.RULE_EXECUTION ?? "on";
   if (setting !== "on" && setting !== "off")
     throw new TypeError("RULE_EXECUTION must be on or off");
@@ -2693,9 +2696,8 @@ function ruleExecutionEnabled(env: Pick<RuntimeEnvironment, "RULE_EXECUTION">): 
 
 export async function recordRulePass(
   env: RuntimeEnvironment,
-  result: JournalExecuteResult,
+  target: RulePassTarget,
   owner: RulePassOwner,
-  eventlessContinuation?: EventlessContinuationCommit,
 ): Promise<{ readonly continue: boolean }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
@@ -2710,9 +2712,8 @@ export async function recordRulePass(
         recordCommittedRuleFirings(
           client,
           composeArtifactStore(env, client),
-          result,
+          target,
           owner,
-          eventlessContinuation,
           ruleExecutionEnabled(env),
         ),
       ),

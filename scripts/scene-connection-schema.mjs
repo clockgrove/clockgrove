@@ -8,6 +8,8 @@ import { z } from "zod";
 import { arrivalSchemas } from "../packages/contracts/schema/scene-arrival.mjs";
 import { connectionSchemas } from "../packages/contracts/schema/scene-connection.mjs";
 
+import { projectionSchemas } from "../packages/contracts/schema/scene-projection.mjs";
+
 const ajvLicense = await readFile(new URL("../node_modules/ajv/LICENSE", import.meta.url), "utf8");
 
 const regenerate = "node scripts/scene-connection-schema.mjs --generate";
@@ -18,15 +20,15 @@ const output = {
 const reference = (name) => ({ $ref: `#/$defs/${name}` });
 
 function sceneConnectionFiles() {
-  const definitions = Object.fromEntries(
-    Object.entries({ ...connectionSchemas, ...arrivalSchemas }).map(([name, schema]) => {
-      const { $schema: _dialect, ...definition } = z.toJSONSchema(schema, {
-        target: "draft-2020-12",
-        io: "input",
-      });
-      return [name, definition];
+  const generated = z.toJSONSchema(
+    z.strictObject({
+      ...connectionSchemas,
+      ...arrivalSchemas,
+      ...projectionSchemas,
     }),
+    { target: "draft-2020-12", io: "input", reused: "ref" },
   );
+  const definitions = { ...generated.$defs, ...generated.properties };
   const schema = {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     title: "Clockgrove scene connection",
@@ -43,12 +45,24 @@ function sceneConnectionFiles() {
       "TicketResponse",
       "Compatibility",
       "WorldBootState",
+      "SceneSnapshotMessage",
+      "ScenePatchMessage",
+      "SceneCueMessage",
+      "SceneOperatorMessage",
     ].map(reference),
   };
-  const ajv = new Ajv({ ownProperties: true, code: { source: true, esm: true, lines: true } });
+  const ajv = new Ajv({
+    strictTypes: false,
+    ownProperties: true,
+    inlineRefs: false,
+    code: { source: true, esm: true, lines: true },
+  });
   ajv.addSchema(schema, "scene-connection");
   const exports = Object.fromEntries(
-    Object.keys(definitions).map((name) => [`validate${name}`, `scene-connection#/$defs/${name}`]),
+    Object.keys({ ...connectionSchemas, ...arrivalSchemas, ...projectionSchemas }).map((name) => [
+      `validate${name}`,
+      `scene-connection#/$defs/${name}`,
+    ]),
   );
   // Inline Ajv's maintained Unicode helper so minLength keeps code-point semantics
   // without adding a runtime dependency to the published SDK.
