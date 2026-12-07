@@ -336,11 +336,11 @@ export function evaluateBoundPolicy(
   });
   const inputManifest = freezeCompiledPolicyInputs(manifest.values);
   const evaluation = {
-    schemaVersion: 1 as const,
+    schemaVersion: 1,
     artifactHash: compiled.artifactHash,
     inputManifestHash: sha256Hex(canonicalBytes(inputManifest)),
-    evaluatorVersion: COMPILED_POLICY_EVALUATOR_VERSION as typeof COMPILED_POLICY_EVALUATOR_VERSION,
-  };
+    evaluatorVersion: COMPILED_POLICY_EVALUATOR_VERSION,
+  } as const;
   const outcome: BoundPolicyOutcome =
     binding.status === "stale"
       ? { status: "invalidated", reason: "stale" }
