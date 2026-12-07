@@ -909,3 +909,23 @@ it("names structured Teach fields in actor instructions", () => {
     '"topic":<instruction topic>,"learningGoal":<learning goal>,"evidence":[<source event id>]',
   );
 });
+
+it("exposes a one-unit demonstration through the installed actor command grant", () => {
+  const grants = CAPABILITY_REGISTRY.grantsFor(["runtime:world-command"], {
+    commands: ["social.demonstrate"],
+    callsPerTurn: 1,
+  });
+  const fields = {
+    type: "social.demonstrate",
+    recipientId: "young",
+    objectId: "dish",
+    kind: "food",
+  };
+  expect(grants.authorize({ capability: "world.command", input: fields }).accepted).toBe(true);
+  expect(
+    grants.authorize({ capability: "world.command", input: { ...fields, quantity: 2 } }).accepted,
+  ).toBe(false);
+  expect(actorSystem(grants, undefined)).toContain(
+    '"type":"social.demonstrate","recipientId":<actor id>,"objectId":<resource holder>,"kind":<food or water>',
+  );
+});

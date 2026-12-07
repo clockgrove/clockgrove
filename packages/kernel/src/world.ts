@@ -505,6 +505,10 @@ export type PortalKernelInput = Omit<WorldKernelInput, "input"> & {
   readonly input: KernelStimulus<PortalCommand>;
 };
 
+export type DemonstrateKernelInput = Omit<WorldKernelInput, "input"> & {
+  readonly input: KernelStimulus<CommandEnvelope<"social.demonstrate", DemonstratePayload>>;
+};
+
 export type TeachKernelInput = Omit<WorldKernelInput, "input"> & {
   readonly input: KernelStimulus<CommandEnvelope<"social.teach", TeachPayload>>;
 };
@@ -3683,6 +3687,13 @@ export interface TellPayload {
   readonly relation: BeliefRelation;
 }
 
+export interface DemonstratePayload {
+  readonly schemaVersion: 1;
+  readonly recipientId: string;
+  readonly objectId: string;
+  readonly kind: "food" | "water";
+}
+
 export interface TeachPayload extends TellPayload {
   readonly topic: string;
   readonly learningGoal: string;
@@ -3773,6 +3784,81 @@ function tellPresence({ state, input, command }: WorldPrecondition): string | un
     : "payload.recipientId";
 }
 
+function validateDemonstratePayload(payload: unknown): void {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
+  const fields = payload as Record<string, unknown>;
+  for (const key of Object.keys(fields))
+    if (!["schemaVersion", "recipientId", "objectId", "kind"].includes(key)) invalid("payload");
+  if (fields.schemaVersion !== 1) invalid("payload.schemaVersion");
+  for (const key of ["recipientId", "objectId"] as const) {
+    const id = fields[key];
+    if (typeof id !== "string" || id.length === 0 || id.length > 512 || id.trim() !== id)
+      invalid(`payload.${key}`);
+  }
+  if (fields.kind !== "food" && fields.kind !== "water") invalid("payload.kind");
+}
+
+function runDemonstrate(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const { input, command, state } = context;
+  const { recipientId, objectId, kind } = context.payload as DemonstratePayload;
+  const performer = state.entities.find(
+    (entity) => entity.objectId === input.attribution.effectiveActorId,
+  );
+  if (performer?.needs === undefined || !entityIsActive(performer))
+    throw new RefusalSignal(refusal("precondition-failed", "input.attribution"));
+  const recipient = state.entities.find((entity) => entity.objectId === recipientId);
+  if (recipient?.needs === undefined || !entityIsActive(recipient) || recipient === performer)
+    throw new RefusalSignal(refusal("precondition-failed", "payload.recipientId"));
+
+  const holder = state.entities.find((entity) => entity.objectId === objectId);
+  if (
+    holder === undefined ||
+    !entityIsActive(holder) ||
+    holder.spaceId !== performer.spaceId ||
+    holder.pose.frameId !== performer.pose.frameId ||
+    holder.pose.frameVersion !== performer.pose.frameVersion ||
+    !sameCoordinates(
+      actorPosition(performer, state.simulationTime),
+      actorPosition(holder, state.simulationTime),
+    )
+  )
+    throw new RefusalSignal(refusal("precondition-failed", "payload.objectId"));
+  const consume = executeWorldKernel({
+    ...input,
+    input: {
+      kind: "command",
+      command: {
+        ...command,
+        type: "resource.consume",
+        payload: {
+          schemaVersion: 1,
+          objectId: objectId as ObjectId,
+          kind,
+          quantity: 1,
+          consumerId: performer.objectId,
+        },
+      },
+    },
+  });
+  if (!consume.ok) throw new RefusalSignal(consume.error);
+  const physical = consume.result.events.find((event) => event.type === "resource.consumed");
+  if (physical === undefined) throw new Error("accepted demonstration has no consumption event");
+  for (const event of consume.result.events) context.emit(event);
+  context.emit({
+    type: "social.demonstrated",
+    schemaVersion: 1,
+    tenantId: state.tenantId,
+    worldId: state.worldId,
+    timelineId: state.timelineId,
+    partitionId: state.partitionId,
+    simulationTime: state.simulationTime,
+    attribution: decodeAttributionEnvelope(input.attribution),
+    policyVersions: input.policies.policyVersions,
+    payload: { recipientId, objectId, kind, consumptionKernelEventId: physical.eventId },
+  });
+  return socialCommandResult(context, consume.result);
+}
+
 function runTell(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
   const { state, input } = context;
   const { recipientId, subjectId, relation } = context.payload as TellPayload;
@@ -3804,9 +3890,17 @@ function runTell(context: WorldContext): HandlerOutput<WorldState, WorldHandlerE
       payload: { recipientId, subjectId, relation },
     });
   }
+  return socialCommandResult(context);
+}
+
+function socialCommandResult(
+  context: WorldContext,
+  physical?: Pick<WorldKernelResult, "schedules" | "scheduleMutations">,
+): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const { state, input } = context;
   const final = context.workingState();
   return {
-    scheduleMutations: [],
+    scheduleMutations: physical?.scheduleMutations ?? [],
     projectionDelta: {
       schemaVersion: 1,
       partitionId: state.partitionId,
@@ -3815,7 +3909,7 @@ function runTell(context: WorldContext): HandlerOutput<WorldState, WorldHandlerE
       delta: final,
     },
     extra: {
-      schedules: input.schedules,
+      schedules: physical?.schedules ?? input.schedules,
       complete: true,
       stage: "scheduled",
       inputIdentity: "",
@@ -3906,6 +4000,14 @@ function buildWorldKernel(): WorldKernelCreation {
     });
     if (!registered.ok) return Object.freeze({ ok: false, error: registered.error });
   }
+  const demonstrate = commands.register({
+    type: "social.demonstrate",
+    version: 1,
+    owner: WORLD_OWNER,
+    expectedRevision: "required",
+    validatePayload: validateDemonstratePayload,
+    handler: runDemonstrate,
+  });
   const teach = commands.register({
     type: "social.teach",
     version: 1,
@@ -3961,7 +4063,7 @@ function buildWorldKernel(): WorldKernelCreation {
         : "payload.subjectId";
     },
   });
-  for (const registration of [tell, teach, tellPresent, tellSubject])
+  for (const registration of [tell, teach, demonstrate, tellPresent, tellSubject])
     if (!registration.ok) return Object.freeze({ ok: false, error: registration.error });
   const movementChecks = registerMovementChecks(preconditions, invariants);
   if (!movementChecks.ok) return Object.freeze({ ok: false, error: movementChecks.error });
@@ -4126,7 +4228,8 @@ export function executeWorldKernel(
     | MovementKernelInput
     | PortalKernelInput
     | TellKernelInput
-    | TeachKernelInput,
+    | TeachKernelInput
+    | DemonstrateKernelInput,
   options: ExecuteOptions = PRODUCTION,
 ): WorldKernelOutcome {
   const input = candidate as WorldKernelInput;
