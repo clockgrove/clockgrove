@@ -3,14 +3,20 @@ import { readFileSync } from "node:fs";
 
 import {
   ArtifactTombstonedError,
+  decodeCanonicalNode,
   type IngestionPorts,
   type IngestionTransition,
   type IngestionWorkflowEnvelope,
   ingestionIndexMessage,
   ingestionSystemAuthorization,
+  JOURNAL_EVENT_REGISTRY,
+  JournalRangeReader,
+  verifyPartitionReplay,
 } from "@clockgrove/application";
 import {
   decodeOpaqueId,
+  EXTERNAL_OBSERVATION_POLICY_TYPE,
+  type ExternalObservationPolicy,
   INGESTION_MAX_LIVE_SOURCES_PER_WORLD,
   INGESTION_MAX_REQUEST_BYTES,
   OPERATOR_AUTHORITY_MODES,
@@ -22,10 +28,14 @@ import {
   type PostgreSqlClient,
   PostgreSqlIngestionStore,
   PostgreSqlInspectorAudit,
+  PostgreSqlJournalRangeSource,
+  PostgreSqlSnapshotStore,
   PostgreSqlWorldAuthorizationReader,
+  PostgreSqlWorldProvisioningStore,
   WebCryptoKeyring,
   withClientTransaction,
 } from "@clockgrove/persistence";
+import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   applyMigrations,
@@ -40,16 +50,21 @@ import {
   startIngestionWorkflow,
   worldReactionConsumers,
 } from "../src/cloudflare-entry.js";
+import { capturedObservationPorts } from "../src/external-observations.js";
 import { ingestionDeletionPort, ingestionPort } from "../src/ingestion.js";
 import { unpdfExtractor } from "../src/ingestion-pdf.js";
 import { ingestionIndexConsumer } from "../src/queues.js";
 import { ingestionWorkflowInstanceId } from "../src/routing.js";
 import { RuntimeWorker } from "../src/worker.js";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { observationAuthenticator } from "./living-hall-fixture.js";
 import {
   connectionString,
   type DatabaseFixture,
   holdCluster,
+  packWorld,
+  provisionTestWorld,
+  testWorld,
   truthOf,
   withClient,
 } from "./world-fixture.js";
@@ -1256,4 +1271,283 @@ it("refuses a request with 429 once the world holds 1,000 open or live requests,
     "UPDATE clockgrove.ingestion_requests SET state='failed', failed_step='policy', staged_source=NULL WHERE client_request_key='cap-1'",
   );
   expect((await post(body("kappa", "kappa"))).status).toBe(202);
+}, 60_000);
+
+it("records captured weather with its pinned time mapping, retries its command receipt and skips stale evidence", async () => {
+  const principalId = "principal-a";
+  const adapterId = "fixture.weather-capture";
+  const sourceId = "fixture.weather-mast";
+  const resource = {
+    id: "fixture.captured-observations",
+    path: "policies/captured-observations.json",
+    version: 1,
+  };
+  const policy = encodeResource({
+    type: EXTERNAL_OBSERVATION_POLICY_TYPE,
+    schemaVersion: 1,
+    adapterId,
+    adapterVersion: 1,
+    sourceId,
+    principalId: decodeOpaqueId(principalId, "PrincipalId"),
+    maxAgeMs: 3000,
+    timeMapping: "pack-clock",
+  } satisfies ExternalObservationPolicy);
+  const base = (await testWorld()).source;
+  const manifest = base.manifest as { policies: readonly unknown[] };
+  const packed = await packWorld({
+    ...base,
+    manifest: {
+      ...manifest,
+      policies: [...manifest.policies, { ...resource, sha256: sha(Buffer.from(policy)) }],
+    },
+    resources: { ...base.resources, [resource.path]: policy },
+  });
+  if (packed.behavior === null) throw new Error("fixture pack behavior required");
+  const provisioned = await provisionTestWorld(
+    cluster.fixture,
+    { ...packed, behavior: packed.behavior },
+    principalId,
+  );
+  const scope = { ...provisioned.partition.target, spaceId: provisioned.partition.route.spaceId };
+  const arrival = "2026-01-01T00:00:05.000Z";
+  await truth(`
+    INSERT INTO clockgrove.world_memberships
+      (tenant_id, world_id, timeline_id, space_id, principal_id, membership_id, persona_id,
+       roles, grants, privacy_ceiling, committed_at)
+    VALUES ('${scope.tenantId}', '${scope.worldId}', '${scope.timelineId}', '${scope.spaceId}',
+       '${principalId}', 'membership-captured-weather', 'persona-captured-weather',
+       ARRAY['world-member'], ARRAY['runtime:world-ingest','runtime:world-operate','runtime:world-command'],
+       '{"version":1,"allowedCategories":["public_scene","conversation"]}', now());
+    CREATE FUNCTION public.fixture_captured_arrival() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      NEW.created_at := '${arrival}';
+      RETURN NEW;
+    END $$;
+    CREATE TRIGGER fixture_captured_arrival BEFORE INSERT ON clockgrove.ingestion_requests
+      FOR EACH ROW WHEN (NEW.world_id = '${scope.worldId}')
+      EXECUTE FUNCTION public.fixture_captured_arrival();
+  `);
+
+  const withRuntime = <T>(callback: (client: PostgreSqlClient) => Promise<T>) =>
+    withClient(cluster.fixture.environment, callback);
+  const withOwner = <T>(callback: (owner: PostgreSqlCommandOwner) => Promise<T>) =>
+    withRuntime((client) => callback(new PostgreSqlCommandOwner(client)));
+  let submissions = 0;
+  let normalized = 0;
+  let loseResponse = true;
+  const wrap: Wrap = (ports) => ({
+    ...ports,
+    externalObservations: {
+      policy: (authorization, record) =>
+        withRuntime((client) => {
+          normalized += 1;
+          return capturedObservationPorts(client, dependencies).policy(authorization, record);
+        }),
+      propose: (record, observation, commandId) =>
+        withRuntime((client) =>
+          capturedObservationPorts(client, dependencies).propose(record, observation, commandId),
+        ),
+    },
+  });
+  const dependencies: Parameters<typeof capturedObservationPorts>[1] = {
+    withOwner,
+    worldAuthority: {
+      resolveWorld: (principal, target) =>
+        withClient(
+          cluster.fixture.environment,
+          (client) =>
+            new PostgreSqlWorldAuthorizationReader(client).resolveWorld(principal, target),
+          cluster.fixture.environment.PGDATABASE,
+          "clockgrove_world_reader",
+        ),
+    },
+    submit: async (input, context) => {
+      submissions += 1;
+      const result = await withOwner((owner) =>
+        owner.submit(input, context, () => BigInt(Date.parse("2026-01-01T00:00:00.000Z"))),
+      );
+      if (loseResponse) {
+        loseResponse = false;
+        throw new Error("simulated lost response after the world command committed");
+      }
+      return result;
+    },
+  };
+
+  starter = async () => undefined;
+  const capture = async (bytes: string | Buffer, key: string) => {
+    const response = await post(
+      body(bytes, key, {
+        ...scope,
+        targetSpaceIds: [scope.spaceId],
+        authorityMode: "trusted-external-observation",
+      }),
+    );
+    expect(response.status).toBe(202);
+    expect(started?.worldId).toBe(scope.worldId);
+    return started!;
+  };
+  const recorded = (envelope: IngestionWorkflowEnvelope) =>
+    withRuntime(async (client) => {
+      const record = await new PostgreSqlIngestionStore(client).read(
+        ingestionSystemAuthorization(envelope),
+        envelope,
+      );
+      if (record === undefined) throw new Error("fixture request not readable");
+      return record;
+    });
+  const resultHash = () =>
+    truth(`
+    SELECT state_hash FROM clockgrove.partition_states
+      WHERE tenant_id='${scope.tenantId}' AND partition_id='${provisioned.partition.route.partitionId}'`);
+  const weatherEvents = () =>
+    truth(`
+    SELECT count(*) FROM clockgrove.events
+      WHERE tenant_id='${scope.tenantId}' AND world_id='${scope.worldId}' AND event_type='weather.changed'`);
+  try {
+    const raw = fixture("captured-rain.json");
+    const fresh = await capture(raw, "captured-rain-fresh");
+    expect(await run(fresh, wrap)).toBe("available");
+    const first = await recorded(fresh);
+    const artifactId = first.artifactId;
+    if (artifactId === undefined) throw new Error("captured source artifact is missing");
+    expect(await artifact(artifactId)).toBe("1 aes-256-gcm-v1");
+    expect(await events(fresh.requestId)).toContain(
+      `8 observation_recorded system:world:${scope.worldId} committed allow`,
+    );
+    const stored = await withRuntime((client) =>
+      healthy(client).artifacts.get(ingestionSystemAuthorization(fresh), {
+        ...scope,
+        partitionId: first.partitionId,
+        artifactId,
+      }),
+    );
+    expect(Buffer.from(stored.bytes)).toEqual(raw);
+    expect(first.observation).toMatchObject({
+      rawArtifactId: first.artifactId,
+      rawSha256: sha(raw),
+      kind: "rain-intensity",
+      value: 7200,
+      unit: "basis-points",
+      observedAt: "2026-01-01T00:00:04.000Z",
+      arrivedAt: arrival,
+      adapterId,
+      adapterVersion: 1,
+      sourceId,
+      freshness: "fresh",
+      mapping: {
+        policyRef: `${resource.id}@1`,
+        simulationEpoch: "100000",
+        simulationTime: "104000",
+        rate: "1",
+      },
+    });
+    expect(first.observationInterpretation).toMatchObject({
+      observationId: first.observation?.observationId,
+      principalId,
+      status: "accepted",
+    });
+    const command = first.observationInterpretation;
+    if (command?.status !== "accepted") throw new Error("fixture proposal did not commit");
+    const weather = JSON.parse(
+      await truth(`
+      SELECT jsonb_build_object('principalId', attribution->>'principalId',
+                                'simulationTime', simulation_time, 'kernel', payload->'kernelEvent')
+        FROM clockgrove.events WHERE command_id='${command.commandId}' AND event_type='weather.changed'`),
+    );
+    expect(weather).toMatchObject({ principalId, simulationTime: 100000 });
+    expect(decodeCanonicalNode(weather.kernel)).toMatchObject({ payload: { rainIntensity: 7200 } });
+    expect(submissions).toBe(1);
+    expect(normalized).toBe(1);
+    const hash = await resultHash();
+    expect(hash).toMatch(/^[a-f0-9]{64}$/u);
+    expect(await run(fresh, wrap)).toBe("available");
+    expect(await recorded(fresh)).toEqual(first);
+    expect(await resultHash()).toBe(hash);
+    const replay = await withRuntime((client) => {
+      const authorization = {
+        ...ingestionSystemAuthorization(fresh),
+        privacyCeiling: {
+          version: 1,
+          allowedCategories: [
+            "public_scene",
+            "private_cognition",
+            "conversation",
+            "operator_evidence",
+          ],
+        },
+      } as const;
+      return verifyPartitionReplay(
+        authorization,
+        { ...scope, partitionId: provisioned.partition.route.partitionId },
+        "exact",
+        {
+          events: new JournalRangeReader(
+            new PostgreSqlJournalRangeSource(client, authorization),
+            JOURNAL_EVENT_REGISTRY,
+          ),
+          birth: new PostgreSqlWorldProvisioningStore(client),
+          snapshots: new PostgreSqlSnapshotStore(client),
+          artifacts: new PostgreSqlArtifactStore(client),
+          decodeResource,
+        },
+      );
+    });
+    expect(replay.mismatches).toEqual([]);
+    expect(replay.full.stateHash).toBe(hash);
+    expect(normalized).toBe(1);
+
+    const duplicate = await capture(raw, "captured-rain-duplicate");
+    expect(await run(duplicate, wrap)).toBe("available");
+    expect((await recorded(duplicate)).observationInterpretation).toEqual(command);
+    expect(submissions).toBe(1);
+
+    const stale = await capture(
+      raw.toString().replace("2026-01-01T00:00:04", "2025-12-31T23:00:00"),
+      "captured-rain-stale",
+    );
+    expect(await run(stale, wrap)).toBe("available");
+    const staleRecord = await recorded(stale);
+    expect(staleRecord.observation).toMatchObject({
+      freshness: "stale",
+      mapping: { simulationTime: "0" },
+    });
+    expect(staleRecord.observationInterpretation).toEqual({
+      status: "stale",
+      principalId,
+      observationId: staleRecord.observation?.observationId,
+    });
+
+    await truth(`
+      UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-command')
+       WHERE tenant_id='${scope.tenantId}' AND membership_id='membership-captured-weather'`);
+    const refused = await capture(
+      raw.toString().replace("00:00:04", "00:00:03").replace("7200", "7130"),
+      "captured-rain-refused",
+    );
+    expect(await run(refused, wrap)).toBe("available");
+    const recordedRefusal = await recorded(refused);
+    expect(recordedRefusal.observation?.freshness).toBe("fresh");
+    expect(recordedRefusal.observationInterpretation).toMatchObject({
+      status: "refused",
+      principalId,
+      observationId: recordedRefusal.observation?.observationId,
+      reason: "runtime-grant-missing",
+    });
+    const refusal = recordedRefusal.observationInterpretation;
+    if (refusal?.status !== "refused") throw new Error("fixture proposal was not refused");
+    expect(
+      await truth(`
+      SELECT concat_ws(' ', outcome, reason_code, attribution->>'principalId')
+        FROM clockgrove.authority_decisions WHERE command_id='${refusal.commandId}'`),
+    ).toBe(`deny runtime-grant-missing ${principalId}`);
+    expect(submissions).toBe(1);
+    expect(await weatherEvents()).toBe("1");
+    expect(await resultHash()).toBe(hash);
+  } finally {
+    starter = realRun;
+    await truth(
+      "DROP TRIGGER fixture_captured_arrival ON clockgrove.ingestion_requests; DROP FUNCTION public.fixture_captured_arrival()",
+    );
+  }
 }, 60_000);
