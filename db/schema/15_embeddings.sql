@@ -62,17 +62,25 @@ CREATE FUNCTION clockgrove.turn_vector_candidates(t text,sid text,scope_name tex
  route_alias text,route_version text,query_embedding public.vector(1536)) RETURNS jsonb
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
 DECLARE candidates jsonb; candidate jsonb; session_row clockgrove.conversation_sessions%ROWTYPE;
- distance double precision; result jsonb := '[]'::jsonb;
+ origin_timeline text; distance double precision; result jsonb := '[]'::jsonb;
 BEGIN
  -- Run authorization before reading any embedding, including when the candidate list is empty.
  candidates := clockgrove.turn_retrieval_candidates(t,sid,scope_name,q);
  SELECT * INTO session_row FROM clockgrove.conversation_sessions WHERE tenant_id=t AND session_id=sid;
  IF query_embedding IS NULL OR public.vector_norm(query_embedding)=0 THEN RETURN candidates; END IF;
  FOR candidate IN SELECT value FROM jsonb_array_elements(candidates) LOOP
+  origin_timeline := session_row.timeline_id;
+  IF scope_name='actor' THEN
+   SELECT i.timeline_id INTO origin_timeline
+   FROM clockgrove.actor_memory_candidates(t,sid,q) a
+   JOIN clockgrove.cognitive_search i ON i.tenant_id=t AND i.event_id=a.event_id
+   WHERE a.source_kind=candidate->>'source_kind' AND a.source_id=candidate->>'source_id'
+    AND a.revision=(candidate->>'revision')::integer AND a.source_hash=candidate->>'source_hash';
+  END IF;
   -- A primary-key lookup per already authorized candidate keeps distance evaluation out of other scopes.
   SELECT e.embedding OPERATOR(public.<=>) query_embedding INTO distance
   FROM clockgrove.cognitive_embeddings e
-  WHERE e.tenant_id=t AND e.world_id=session_row.world_id AND e.timeline_id=session_row.timeline_id
+  WHERE e.tenant_id=t AND e.world_id=session_row.world_id AND e.timeline_id=origin_timeline
    AND e.source_kind=candidate->>'source_kind' AND e.source_id=candidate->>'source_id'
    AND e.revision=(candidate->>'revision')::integer
    AND e.chunk_ordinal=coalesce((candidate->>'chunk_ordinal')::integer,0)
