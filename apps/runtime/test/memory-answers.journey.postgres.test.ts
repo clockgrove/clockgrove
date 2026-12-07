@@ -1,6 +1,7 @@
 import {
   openConsolidation,
   type RuntimeAuthorizationContext,
+  runConsolidation,
   runConsolidationStep,
 } from "@clockgrove/application";
 import {
@@ -146,7 +147,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         };
         const allowed = { text: allowedText, cites: [allowedEvent.trim()] };
         const privateFact = { text: `${BELIEF}.`, cites: [withheldEvent.trim()] };
-        const refs: DocumentVersionRef[] = [];
+        const refs: Pick<DocumentVersionRef, "documentId" | "version">[] = [];
         for (const [name, sentences] of [
           ["meal", [allowed]],
           ["private-meal", [allowed, privateFact]],
@@ -162,19 +163,53 @@ it.skipIf(!isNativeWorldOwnerChild())(
           if (result.status !== "committed") throw new Error(JSON.stringify(result));
           refs.push(...result.documents);
         }
+        const generated = await runConsolidation(
+          {
+            ...ports,
+            summarize: async ({ manifest }) => {
+              expect(manifest.items.map((item) => item.eventId)).toEqual(
+                expect.arrayContaining([allowedEvent.trim(), withheldEvent.trim()]),
+              );
+              return { sentences: [allowed] };
+            },
+          },
+          scope,
+          consolidationId,
+        );
+        expect(generated.state).toBe("committed");
+        const generatedId = (
+          await owner.sql(
+            "SELECT document_id FROM clockgrove.actor_documents WHERE path='summaries/consolidation.md'",
+          )
+        ).trim();
+        refs.push({ documentId: generatedId, version: 1 });
+        const direct = await documents.summarize(system, {
+          ...scope,
+          principalId,
+          consolidationId,
+          changeSetId: "keeper-summary-meal-revision",
+          path: "summaries/meal.md",
+          expectedVersion: 1,
+          proposal: { sentences: [allowed] },
+        });
+        if (direct.status !== "committed") throw new Error(JSON.stringify(direct));
+        refs.push(...direct.documents);
         const readAs = (reader: RuntimeAuthorizationContext) =>
           withClientTransaction(client, { authorization: reader }, () =>
             documents.contents(tenantId, refs),
           );
-        expect((await readAs(system)).size).toBe(2);
+        expect((await readAs(system)).size).toBe(4);
         const publicTexts = await readAs({
           tenantId,
           principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
           privacyCeiling: { version: 1, allowedCategories: ["conversation"] },
         });
-        expect([...publicTexts.values()]).toEqual([
-          `${allowedText} [event:${allowedEvent.trim()}]`,
-        ]);
+        expect(publicTexts.size).toBe(2);
+        for (const version of [1, 2]) {
+          expect(publicTexts.get(`${direct.documents[0]!.documentId}@${version}`)).toBe(
+            `${allowedText} [event:${allowedEvent.trim()}]`,
+          );
+        }
       });
       const answer =
         "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood. I am withholding something I remember.";
@@ -207,9 +242,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(prompt?.text).toContain(`[event:${allowedEvent.trim()}]`);
       expect(prompt?.text).not.toContain(BELIEF);
       expect(prompt?.text).not.toContain(withheldEvent.trim());
-      expect(manifest.entries.some((entry) => entry.label === "summaries/private-meal.md")).toBe(
-        false,
-      );
+      expect(
+        manifest.entries.some((entry) =>
+          ["summaries/private-meal.md", "summaries/consolidation.md"].includes(entry.label ?? ""),
+        ),
+      ).toBe(false);
       expect(JSON.parse(prompt?.text ?? "{}").withheld).toBe(1);
       expect(await ask(keeper, "meal-2")).toBe(answer);
 
