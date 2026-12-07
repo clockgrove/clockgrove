@@ -141,11 +141,6 @@ export function decodeConsolidationPolicy(
     revisionLimit: integer("revisionLimit", 1, Number.MAX_SAFE_INTEGER, "a positive integer"),
     dailyBudgetMicrousd: integer(
       "dailyBudgetMicrousd",
-      "decayIntervalMs",
-      "decayAmount",
-      "accessibilityHorizonMs",
-      "salienceFloor",
-      "revisionLimit",
       0,
       Number.MAX_SAFE_INTEGER,
       "a non-negative integer",

@@ -134,6 +134,7 @@ it("declares and validates the simulation-time forgetting policy", () => {
     ["accessibilityHorizonMs", -1],
     ["salienceFloor", 1.5],
     ["revisionLimit", 0],
+    ["dailyBudgetMicrousd", -1],
   ] as const) {
     expect(() => decodeConsolidationPolicy({ ...resource, [key]: value }, "p@1")).toThrow();
     const missing: Record<string, unknown> = { ...resource };
