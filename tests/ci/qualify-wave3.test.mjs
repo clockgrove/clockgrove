@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { digest } from "../../scripts/ci/evidence.mjs";
+import foodPublic from "../../scripts/ci/food-public-command-reference.json" with { type: "json" };
 import {
   buildWave3Manifest,
   LOAD_CURVES,
@@ -45,15 +46,20 @@ async function nativeLog(hash = (golden) => golden) {
     for (const name of await readdir(path.join(root, "worlds", pack, "goldens")))
       for (const run of JSON.parse(
         await readFile(path.join(root, "worlds", pack, "goldens", name), "utf8"),
-      ).runs)
-        lines.push([`${pack}/${name.slice(0, -5)}:${run.name}`, hash(run.finalStateHash)]);
+      ).runs) {
+        const id = `${pack}/${name.slice(0, -5)}:${run.name}`;
+        lines.push([
+          id,
+          hash(id === foodPublic.run ? foodPublic.finalStateHash : run.finalStateHash),
+        ]);
+      }
     for (const plan of ["main", "aggregate"])
       lines.push([`${pack}/long-run-30-days:${plan}`, digest(`${pack}/${plan}`)]);
   }
   return lines
     .map(
       ([id, actual]) =>
-        `@clockgrove/runtime:test:long-run: native-owner parity ${id}: match actual ${actual} expected ${actual} (4 commands, 0 continuation chunks, 0 retries, 1 restarts, 9 ms)\n`,
+        `@clockgrove/runtime:test:long-run: native-owner ${id === foodPublic.run ? "public-command parity" : "parity"} ${id}: match actual ${actual} expected ${actual} (4 commands, 0 continuation chunks, 0 retries, 1 restarts, 9 ms)\n`,
     )
     .join("");
 }
@@ -138,6 +144,31 @@ it("compares every native-owner run with its golden and records the load curves'
   await writeFile(path.join(curves, "wave3-load-curves.json"), JSON.stringify(data));
   const manifest = await validate(await build());
   expect(manifest.scenarios.status).toBe("passed");
+  await refuses(
+    manifest,
+    (m) => {
+      m.scenarios.soak[0].boundary = "public-command";
+    },
+    "unexpected soak boundary",
+  );
+  const publicRow = (m) => m.scenarios.runs.find(({ run }) => run === foodPublic.run);
+  const authored = manifest.scenarios.goldens.find(
+    ({ run }) => run === foodPublic.run,
+  ).finalStateHash;
+  await refuses(
+    manifest,
+    (m) => {
+      delete publicRow(m).boundary;
+    },
+    "match",
+  );
+  await refuses(
+    manifest,
+    (m) => {
+      publicRow(m).finalStateHash = authored;
+    },
+    "match",
+  );
   const rejectsParity = (change) =>
     refuses(manifest, (m) => change(m.scenarios), "native scenario parity status");
   for (const [group, id] of [
@@ -167,7 +198,7 @@ it("compares every native-owner run with its golden and records the load curves'
   await expect(build()).rejects.toThrow("reported twice");
 
   await writeReceipt("test-long-run", command, await nativeLog(() => digest("other")));
-  await expect(build()).rejects.toThrow("golden mismatch under a passing test:long-run");
+  await expect(build()).rejects.toThrow("golden mismatch");
 });
 
 it("refuses a receipt whose log digest or candidate does not match", async () => {

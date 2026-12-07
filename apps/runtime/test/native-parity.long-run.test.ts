@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import foodPublic from "../../../scripts/ci/food-public-command-reference.json" with {
+  type: "json",
+};
 import { SCENARIOS } from "./journal-long-runs.js";
 import { runDifferentialObserverPolicy } from "./world-owner/differential-perception.js";
 import {
@@ -33,6 +36,7 @@ const RULE_SCENARIOS: ReadonlyMap<string, readonly string[]> = new Map([
 // These plans also retain their original independent rules-off comparison.
 const RULE_CONTROLS = new Set([
   "fixture/neutral-conformance",
+  "fixture/reference/food-decay-and-conservation",
   "fixture/reference/differential-perception",
   "fixture/reference/stale-snack-dish",
   ...[...REFERENCE_PUBLIC_READS.keys()].map((scenario) => `fixture/reference/${scenario}`),
@@ -113,6 +117,27 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
       (owner) => runDifferentialObserverPolicy(owner, policy),
     );
   }
+
+  ruleProof(
+    "runs the food public commands natively",
+    "fixture/reference",
+    "pins the food public-command boundary",
+    async (owner) => {
+      const runs = await nativeScenarioParity(owner, "food-decay-and-conservation", {
+        rules: true,
+        onRoutineDecisions(_run, decisions) {
+          const { payload, simulationTime } = foodPublic.decisionEvent;
+          const wakes = decisions.filter(
+            (d) => d.objectId === payload.objectId && d.simulationTime === BigInt(simulationTime),
+          );
+          expect(wakes).toMatchObject([
+            { selectedAction: payload.action, beliefRefs: foodPublic.decisionBeliefRefs },
+          ]);
+        },
+      });
+      expect(reportNativeParity(runs, "public-command parity")).toEqual([]);
+    },
+  );
 
   ruleProof(
     "runs the stale snack decisions natively",

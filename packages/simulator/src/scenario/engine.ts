@@ -147,6 +147,7 @@ export interface PlanContext {
   ) => void;
   /** The kernel driver of each plan, by run name; absent for the pure kernel. */
   readonly driver?: (run: string) => ScenarioKernelDriver;
+  readonly advanceReadBoundary?: "authored" | "public-command";
   /** Internal, for tests at the bound: a lower reaction-tree budget; absent for the default. */
   readonly ruleTreeBudget?: number;
   readonly disclosure?: DisclosurePolicy;
@@ -1589,6 +1590,10 @@ export async function executePlan(
         heldLearned = lookAhead ? { value: learned } : null;
         try {
           for (let part = 0; ; part += 1) {
+            // Each independently submitted command freezes its own learned inputs, including
+            // its continuations. An authored chunk keeps the snapshot taken before this loop.
+            if (lookAhead && ctx.advanceReadBoundary === "public-command")
+              heldLearned = { value: learned };
             const now = state.simulationTime;
             const horizon = predicted.find((time) => time > now && time < target) ?? target;
             const partCommand = (to: bigint): WorldCommand =>

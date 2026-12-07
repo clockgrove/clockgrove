@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { createHash, type Hash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -24,6 +25,9 @@ import {
 import { parseReference, scenarioReference } from "../../../../packages/simulator/cli/reference.js";
 import { REPO_ROOT } from "../../../../packages/simulator/cli/repo.js";
 import { decodeCanonicalBytes } from "../../../../packages/simulator/src/canonical-decode.js";
+import foodPublic from "../../../../scripts/ci/food-public-command-reference.json" with {
+  type: "json",
+};
 import { scenarioDocument } from "../journal-parity.js";
 import {
   type NativeResponse,
@@ -119,14 +123,15 @@ export class NativeDriver implements ScenarioKernelDriver {
       command.type === "social.tell" ? await this.tell(command) : await this.owner.submit(command);
     await this.settle();
     const body = JSON.stringify(response.body);
+    const answer = JSON.stringify([response.status, response.body]);
     const first = this.answered.get(command.commandId);
     if (first !== undefined) {
       // An exact retry: the owner answers from the stored receipt, as the Journal driver records it.
-      if (body !== first) throw new Error(`retry of ${command.commandId} answered differently`);
+      if (answer !== first) throw new Error(`retry of ${command.commandId} answered differently`);
       this.retries += 1;
       return undefined;
     }
-    this.answered.set(command.commandId, body);
+    this.answered.set(command.commandId, answer);
     if ((response.status === 200) !== pure.ok)
       throw new Error(
         `${command.commandId} (${command.type} ${stable(command.payload)} at ${stable(command.expected)}): native ${response.status} ${body}, pure ok=${pure.ok}${this.rules ? `\nNative revision: ${await this.owner.sql("SELECT revision FROM clockgrove.partition_states")}\n${await nativeFirings(this.owner)}` : ""}`,
@@ -563,74 +568,16 @@ function referenceConsolidations(run: Rec | undefined): string {
     .join("\n");
 }
 
-/** Replay the same public advance horizons as independent scenario steps. Rule-split parts of an
- * authored fast-forward ordinarily share one frozen learned read. The actual native driver submits
- * each part as its own command. Its read evidence therefore comes from these public cut points, all
- * derived from the independent pure transcript, before any native request or database read. */
-async function publicCommandLearned(
-  owner: NativeWorldOwner,
-  document: Rec,
-  plan: string,
-  recorded: ReadonlyMap<string, Rec>,
-): Promise<string> {
-  const authored = recorded.get(plan);
-  const sourcePlan =
-    plan === "main"
-      ? document
-      : records(document.variants ?? [], "variants").find((variant) => variant.name === plan);
-  if (!authored || !sourcePlan) throw new Error(`missing public-command plan: ${plan}`);
-  const originals = records(sourcePlan.steps, "steps");
-  const transcript = records(authored.commands, "commands");
-  if (originals.length !== transcript.length)
-    throw new Error("the public-command evidence requires one transcript entry per authored step");
-  const steps: Rec[] = [];
-  for (const [index, source] of originals.entries()) {
-    const command = transcript[index]!;
-    if (source.key !== command.step || source.kind !== command.role)
-      throw new Error(`public-command transcript differs at authored step ${index}`);
-    if (
-      source.kind === "command" &&
-      source.type === command.type &&
-      source.version === command.version
-    ) {
-      steps.push(source);
-      continue;
-    }
-    if (
-      source.kind !== "advance" ||
-      source.mode !== "fast-forward" ||
-      command.type !== "world.advance"
-    )
-      throw new Error(`unsupported public-command step: ${source.key}`);
-    const payload = command.payload as Rec;
-    const parts = records(command.partCommands ?? [payload], "advance parts");
-    if (
-      parts.length !== (command.parts ?? 1) ||
-      parts.length === 0 ||
-      parts.some(({ targetTime }) => typeof targetTime !== "bigint") ||
-      parts.at(-1)?.targetTime !== source.to ||
-      payload.targetTime !== source.to
-    )
-      throw new Error(`incomplete public-command cut sequence: ${source.key}`);
-    for (const { targetTime } of parts)
-      steps.push({
-        kind: "advance",
-        key: `public-${steps.length}`,
-        mode: "fast-forward",
-        to: targetTime,
-        maxInputs: payload.maxInputs,
-        maxEvents: payload.maxEvents,
-      });
-  }
-  const { reference } = await pureReference(owner, {
-    ...document,
-    steps,
-    variants: [],
-    assertions: [],
-    equivalences: [],
-  });
-  const [perCommand] = records(reference.runs, "public-command runs");
-  if (!perCommand) throw new Error("the public-command replay produced no run");
+/** All plans except the food contract must retain their authored physical and decision evidence. */
+function publicCommandLearned(authored: Rec, perCommand: Rec, plan: string): string {
+  const cuts = (run: Rec) =>
+    records(run.commands, "commands").map(({ step, role, commandId, payload, partCommands }) => [
+      step,
+      role,
+      commandId,
+      payload,
+      partCommands,
+    ]);
   const physical = (run: Rec) =>
     records(run.events, "events")
       .map(({ type, simulationTime, payload }) => stable([type, simulationTime, payload]))
@@ -644,6 +591,7 @@ async function publicCommandLearned(
   const beliefs = (run: Rec) =>
     beliefHistory(records((run.cognition as Rec).beliefs, "beliefs")).join("\n");
   if (
+    stable(cuts(authored)) !== stable(cuts(perCommand)) ||
     authored.finalStateHash !== perCommand.finalStateHash ||
     physical(authored) !== physical(perCommand) ||
     choices(authored) !== choices(perCommand) ||
@@ -689,7 +637,11 @@ export async function nativeScenarioParity(
   // aggregate equivalence, not checked here) under the world's policy too, so both sides learn alike.
   const { learning: declaredLearning, ...learning } = recorded as Rec;
   const document: Rec = rules ? learning : { ...learning, rules: "off" };
-  const { reference, learningRuns, relationships } = await pureReference(owner, document);
+  const publicFood = rules && `${pack}/${scenario}:main` === foodPublic.run;
+  if (publicFood && records(document.variants ?? [], "variants").length)
+    throw new Error("the public food contract covers main only");
+  const boundary = publicFood ? "public-command" : "authored";
+  const { reference, learningRuns, relationships } = await pureReference(owner, document, boundary);
   // Rule and public-command proofs need the individual firings and advance part transcripts.
   const referenceDocument =
     document.recording === "summarised" && (rules || publicCommandReads !== undefined)
@@ -708,13 +660,16 @@ export async function nativeScenarioParity(
     (reference.runs as Rec[]).map((run) => [String(run.name), String(run.finalStateHash)]),
   );
   const pureRecorded = new Map((detailed.runs as Rec[]).map((run) => [String(run.name), run]));
-  const candidates = publicCommandReads !== undefined;
+  const candidates = publicFood || publicCommandReads !== undefined;
   const publicLearned = new Map<string, string>();
-  for (const plan of publicCommandReads ?? []) {
-    publicLearned.set(
-      plan,
-      await publicCommandLearned(owner, referenceDocument, plan, pureRecorded),
-    );
+  if (publicCommandReads?.length) {
+    const replay = await pureReference(owner, referenceDocument, "public-command");
+    for (const plan of publicCommandReads) {
+      const commandRun = records(replay.reference.runs, "public runs").find((r) => r.name === plan);
+      const authored = pureRecorded.get(plan);
+      if (!authored || !commandRun) throw new Error(`missing public-command plan: ${plan}`);
+      publicLearned.set(plan, publicCommandLearned(authored, commandRun, plan));
+    }
   }
   const learned = new Map<string, string>();
   const consolidations = new Map<string, string>();
@@ -741,6 +696,7 @@ export async function nativeScenarioParity(
     { artifact: owner.world.artifact, source: owner.world.source, scenario: document },
     {
       sha256: async (bytes) => sha256Hex(bytes),
+      advanceReadBoundary: boundary,
       driver: (run) => {
         const previous = last;
         last = run;
@@ -767,6 +723,58 @@ export async function nativeScenarioParity(
         `${pack}/${scenario} failed assertions: ${failed.map(({ id }) => id).join(", ")}`,
       );
   }
+  if (publicFood) {
+    const plan = pureRecorded.get("main")!;
+    const targets = (run: Rec) =>
+      Object.fromEntries(
+        records(run.commands, "commands")
+          .filter((c) => c.role === "advance")
+          .map((c) => [c.step, records(c.partCommands, "parts").map((p) => String(p.targetTime))]),
+      );
+    const authored = (await pureReference(owner, document)).reference;
+    const [original] = records(authored.runs, "authored runs");
+    assert.ok(original);
+    assert.deepEqual(targets(original), foodPublic.advanceTargets);
+    assert.deepEqual(targets(plan), foodPublic.advanceTargets);
+    assert.equal(
+      stable(scenarioReference(canonicalBytes(authored))),
+      stable(golden),
+      "authored food golden",
+    );
+    assert.equal(plan.finalStateHash, foodPublic.finalStateHash);
+    const { tenantId, worldId, timelineId, spaceId } = owner.scope;
+    const stored = await owner.withSqlClient((client) =>
+      client.query(
+        `SELECT payload->'kernelEvent' AS event FROM clockgrove.events
+       WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND payload ? 'kernelEvent'
+       ORDER BY journal_position`,
+        [tenantId, worldId, timelineId, spaceId],
+      ),
+    );
+    const native = stored.rows.map((row) => decodeCanonicalNode((row as Rec).event) as Rec);
+    const physical = (event: Rec) => [event.type, event.simulationTime, event.payload];
+    assert.equal(native.length, foodPublic.eventCount);
+    assert.equal(
+      stable(native.map(physical)),
+      stable(records(plan.events, "events").map(physical)),
+    );
+    const pin = foodPublic.decisionEvent;
+    const event = native[pin.eventIndex]!;
+    assert.equal(event.commandId, pin.commandId);
+    assert.equal(stable(physical(event)), stable([pin.type, pin.simulationTime, pin.payload]));
+    // The pure kernel refuses the repeated expected revision. The native owner serves its
+    // original HTTP status and receipt content (NativeDriver.call) with no second event.
+    const replay = records(ran.value.bundle.runs, "native runs")[0]!;
+    const retry = records(replay.commands, "commands").find((c) => c.step === "eat-one-again");
+    const failed = ran.value.bundle.assertions
+      .filter((a) => !a.passed)
+      .map((a) => a.id)
+      .sort();
+    assert.equal((retry?.outcome as Rec)?.status, "stored");
+    assert.equal(drivers.get("main")?.retries, 1);
+    assert.deepEqual(failed, ["retry-refusal-code", "retry-refused"]);
+    assert.ok(records(reference.assertions, "pure assertions").every((a) => a.passed));
+  }
   return [...drivers].map(([run, driver]) => {
     const recorded = pureRecorded.get(run);
     const learning = learningRuns.get(run) ?? recorded;
@@ -780,7 +788,8 @@ export async function nativeScenarioParity(
       if (
         recorded === undefined ||
         goldenRun === undefined ||
-        pureRules.find(({ name }) => name === run)?.parts.rules !== goldenRun.parts.rules
+        (!publicFood &&
+          pureRules.find(({ name }) => name === run)?.parts.rules !== goldenRun.parts.rules)
       )
         throw new Error(`the pure run of ${scenario}:${run} disagrees with its rule golden`);
       firings = { actual: fired.get(run) ?? "missing", expected: referenceFirings(recorded) };
@@ -795,7 +804,9 @@ export async function nativeScenarioParity(
       restarts: driver.restarts,
       ms: Math.round(driver.ms),
       actual: actual.get(run) ?? "missing",
-      expected: goldenRun?.finalStateHash ?? pure.get(run) ?? "missing",
+      expected: publicFood
+        ? foodPublic.finalStateHash
+        : (goldenRun?.finalStateHash ?? pure.get(run) ?? "missing"),
       ...(firings === undefined ? {} : { firings }),
       ...(actualCuts || expectedCuts
         ? { consolidations: { actual: actualCuts, expected: expectedCuts } }
@@ -816,7 +827,11 @@ export async function nativeScenarioParity(
 }
 
 /** Compare the native ledger with the original plan, even when it digests its event history. */
-async function pureReference(owner: NativeWorldOwner, document: Rec) {
+async function pureReference(
+  owner: NativeWorldOwner,
+  document: Rec,
+  advanceReadBoundary: "public-command" | "authored" = "authored",
+) {
   const observed = new Map<string, RelationshipRevisions>();
   type Lists = { decisions: Rec[]; episodes: Rec[]; beliefs: Rec[]; consolidations: Rec[] };
   const lists = new Map<string, Lists>();
@@ -832,6 +847,7 @@ async function pureReference(owner: NativeWorldOwner, document: Rec) {
     { artifact: owner.world.artifact, source: owner.world.source, scenario: document },
     {
       sha256: async (bytes) => sha256Hex(bytes),
+      advanceReadBoundary,
       onRelationshipRevision(run, eventId, payload) {
         const revisions = observed.get(run) ?? new RelationshipRevisions();
         revisions.add({ eventId, ...payload });
@@ -878,7 +894,7 @@ async function pureReference(owner: NativeWorldOwner, document: Rec) {
 /** Prints each run's coverage identity and hashes; returns the mismatches. */
 export function reportNativeParity(
   runs: readonly NativeRunParity[],
-  evidence: "parity" | "rules-off control" = "parity",
+  evidence: "parity" | "public-command parity" | "rules-off control" = "parity",
 ): string[] {
   const mismatches: string[] = [];
   for (const run of runs) {

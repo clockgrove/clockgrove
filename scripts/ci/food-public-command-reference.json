@@ -1,0 +1,27 @@
+{
+  "run": "fixture/reference/food-decay-and-conservation:main",
+  "finalStateHash": "8ccfd131bbd21daa9665a9b6cdc35e5a9873a2dcb1a4fa0cdad2be4832a8faa5",
+  "eventCount": 336,
+  "advanceTargets": {
+    "first-delivery": ["8640000000", "8683200000"],
+    "spoilage": ["8726400000", "8769600000"],
+    "second-delivery": ["8791200000", "8812800000", "8899200000", "8942400000"],
+    "depleted": ["8985600000", "9028800000", "9050400000", "9072000000"]
+  },
+  "decisionEvent": {
+    "eventIndex": 81,
+    "commandId": "commandid_167b5c0914e85333",
+    "type": "routine.selected",
+    "payload": {
+      "objectId": "fixture.keeper",
+      "action": {
+        "kind": "seek-food",
+        "targetObjectId": "fixture.trash-can"
+      }
+    },
+    "simulationTime": "8766586047"
+  },
+  "decisionBeliefRefs": [
+    "learned:belief:56aeb149417b269ff8eb87165cedafafebec27b581fbe2fb1531d4f3bc68033a@1"
+  ]
+}

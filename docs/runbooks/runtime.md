@@ -429,10 +429,11 @@ and drains that backlog; new work goes through normal admission.
 
 ### Native-owner scenario parity
 
-Pack scenarios run through the native owner and must end on the golden's final state hash (the pure
-run's for a long run). Commands go to `POST /v1/runtime/commands`, chunks to the trusted owner RPC, and
-restart steps replace the runtime with local storage lost. Each run starts from a fresh database copy
-and prints `pack/scenario:run`, its command, chunk, retry and restart counts, and both hashes.
+Native runs check the committed hash for their command boundary. Food decay retains its authored
+golden. Its [public-command reference](../../scripts/ci/food-public-command-reference.json) pins twelve
+advance parts and the keeper’s trash-can choice at event 82. Soaks check the pure hash.
+Commands use `POST /v1/runtime/commands`, continuations use trusted owner RPC, and restarts discard
+local storage. Each fresh database run reports both hashes and command, chunk, retry and restart counts.
 
 | Command | File | Runs |
 | --- | --- | --- |
