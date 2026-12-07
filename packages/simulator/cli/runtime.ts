@@ -178,6 +178,7 @@ export class WorkersSession {
         modules: true,
         scriptPath: join(output, entries[0]!),
         compatibilityDate: "2026-10-01",
+        cf: false,
       }),
     ) as MiniflareLike;
   }

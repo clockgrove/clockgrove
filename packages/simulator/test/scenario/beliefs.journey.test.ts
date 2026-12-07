@@ -205,26 +205,18 @@ describe("an unseen food holder is judged by what the keeper believes", () => {
   let main: Rec;
   let control: Rec;
 
-  it("gives the first kernel call the belief policy before the world has learned any entries", async () => {
-    const inputs: WorldKernelInput[] = [];
+  let firstInput: WorldKernelInput | undefined;
+
+  beforeAll(async () => {
     const result = await run("stale-snack-dish", {
       driver: () => ({
         call: async (input: WorldKernelInput) => {
-          inputs.push(input);
+          firstInput ??= input;
           return executeWorldKernel(input);
         },
       }),
     });
     expect(result.ok).toBe(true);
-    expect(inputs[0]?.learnedCognition).toMatchObject({
-      entries: [],
-      contradicted: [],
-      assumedFreshness: 7500,
-    });
-  });
-
-  beforeAll(async () => {
-    const result = await run("stale-snack-dish");
     if (!result.ok) throw new Error(`stale-snack-dish refused: ${JSON.stringify(result.error)}`);
     const reference = pack.goldens.find((entry) => entry.name === "stale-snack-dish")?.bytes;
     if (reference === undefined) throw new Error("the stale-snack-dish reference is missing");
@@ -235,6 +227,14 @@ describe("an unseen food holder is judged by what the keeper believes", () => {
     expect(bundle.assertions.filter((entry: Rec) => !entry.passed)).toEqual([]);
     [main, control] = bundle.runs as [Rec, Rec];
   }, 120_000);
+
+  it("gives the first kernel call the belief policy before the world has learned any entries", () => {
+    expect(firstInput?.learnedCognition).toMatchObject({
+      entries: [],
+      contradicted: [],
+      assumedFreshness: 7500,
+    });
+  });
 
   it("selects the emptied dish out of sight by its active belief, at the policy's assumed freshness", () => {
     const decision = at(main, 8726400000n);
