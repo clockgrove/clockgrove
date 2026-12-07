@@ -769,8 +769,8 @@ export function citedSummaryContent(
     if (
       typeof sentence?.text !== "string" ||
       sentence.text.trim() !== sentence.text ||
-      !/^[^\r\n[\]]+[.!?]$/.test(sentence.text) ||
-      /[.!?]\s/.test(sentence.text) ||
+      !/^[^\r\n\u0085\u2028\u2029[\]]+[.!?]$/.test(sentence.text) ||
+      /[!?]|\.(?![a-zA-Z0-9])/u.test(sentence.text.slice(0, -1)) ||
       !Array.isArray(sentence.cites) ||
       sentence.cites.length === 0 ||
       new Set(sentence.cites).size !== sentence.cites.length ||
