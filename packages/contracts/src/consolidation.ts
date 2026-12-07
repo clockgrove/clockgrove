@@ -197,7 +197,16 @@ export interface ConsolidationAudience {
   readonly id: string;
 }
 
+/** Public immutable household edge fields, cited through their canonical source event. */
+export interface ConsolidationFamilyFact {
+  readonly edgeId: string;
+  readonly type: "parent-of" | "member-of";
+  readonly from: string;
+  readonly to: string;
+}
+
 export interface ConsolidationPublicSource {
+  readonly familyFacts?: readonly ConsolidationFamilyFact[];
   readonly eventId: string;
   readonly payloadHash: string;
   readonly simulationTime: number;

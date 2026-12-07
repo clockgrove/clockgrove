@@ -1355,7 +1355,7 @@ CREATE POLICY cognitive_search_writer ON clockgrove.cognitive_search FOR INSERT 
 
 CREATE POLICY consolidation_job_mover ON clockgrove.consolidation_jobs FOR UPDATE USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id))));
 
-CREATE POLICY consolidation_job_reader ON clockgrove.consolidation_jobs FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
+
 
 CREATE POLICY consolidation_job_writer ON clockgrove.consolidation_jobs FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (state = ANY (ARRAY['requested'::text, 'skipped'::text]))));
 
@@ -1832,7 +1832,17 @@ BEGIN
     AND (SELECT count(*)=count(DISTINCT item->>'eventId') FROM jsonb_array_elements(m->'publicSources') item)
     AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(m->'publicSources') item
       WHERE NOT clockgrove.shared_consolidation_source(t,w,tl,s,k,i,item->>'eventId',item->>'payloadHash')
-         OR NOT EXISTS (SELECT 1 FROM clockgrove.events e WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.event_id=item->>'eventId' AND e.simulation_time::text=item->>'simulationTime')),false);
+         OR (item ? 'familyFacts' AND (k<>'family' OR jsonb_typeof(item->'familyFacts')<>'array'))
+         OR NOT EXISTS (SELECT 1 FROM clockgrove.events e WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.event_id=item->>'eventId' AND e.simulation_time::text=item->>'simulationTime')
+         OR EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(item->'familyFacts','[]'::jsonb)) fact
+           WHERE NOT EXISTS (SELECT 1 FROM clockgrove.graph_edges edge
+             WHERE edge.tenant_id=t AND edge.world_id=w AND edge.timeline_id=tl
+               AND edge.edge_id=fact->>'edgeId' AND edge.edge_type=fact->>'type'
+               AND edge.from_node=fact->>'from' AND edge.to_node=fact->>'to'
+               AND edge.source_event_id=item->>'eventId' AND edge.access_class='public_scene' AND edge.valid_to IS NULL
+               AND (edge.from_node=i AND edge.edge_type IN ('parent-of','member-of') OR edge.to_node=i AND edge.edge_type='parent-of'))))
+    AND (SELECT coalesce(sum(jsonb_array_length(coalesce(item->'familyFacts','[]'::jsonb))),0)<=512
+      FROM jsonb_array_elements(m->'publicSources') item),false);
 END $$;
 
 CREATE FUNCTION clockgrove.scoped_summary_reader(t text,w text,tl text,d text,v integer DEFAULT NULL) RETURNS boolean
@@ -1870,3 +1880,10 @@ CREATE POLICY shared_change_write_guard ON clockgrove.document_change_sets AS RE
 
 CREATE INDEX consolidation_public_events ON clockgrove.events
   (tenant_id,world_id,timeline_id,simulation_time DESC,event_id) WHERE privacy_class='public_scene';
+
+CREATE POLICY consolidation_job_reader ON clockgrove.consolidation_jobs FOR SELECT USING (
+  clockgrove.runtime_can_access(tenant_id, privacy_class)
+  AND clockgrove.runtime_world_cognition_reader(tenant_id,world_id)
+  AND (clockgrove.runtime_principal_id()='system:world:'||world_id
+    OR (actor_id IS NOT NULL OR clockgrove.valid_shared_consolidation_manifest(
+      tenant_id,world_id,timeline_id,space_id,audience_kind,audience_id,manifest))));

@@ -300,10 +300,15 @@ export async function startDueConsolidation(
       }
     }
     if (policy.consolidation && env.AI_GATEWAY_API_KEY) {
+      const families = await store.dueFamilies(
+        scope,
+        actorIds,
+        consolidationSlot(simulationTime, policy),
+      );
       const audiences = [
         { kind: "space", id: scope.spaceId },
         { kind: "world", id: scope.worldId },
-        ...actorIds.slice(0, CONSOLIDATION_PAGE).map((id) => ({ kind: "family" as const, id })),
+        ...families.map((id) => ({ kind: "family" as const, id })),
       ] as const;
       let familyOpened = false;
       for (const audience of audiences) {

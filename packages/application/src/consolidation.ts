@@ -88,6 +88,7 @@ export interface ConsolidationStoredPayload {
   readonly eventId: string;
   readonly payloadHash: string;
   readonly simulationTime: number;
+  readonly familyFacts?: import("@clockgrove/contracts").ConsolidationPublicSource["familyFacts"];
   readonly payload: Readonly<Record<string, unknown>>;
 }
 
@@ -341,11 +342,14 @@ async function manifestStep(ports: ConsolidationPorts, job: ConsolidationJobReco
         : {
             audience: job.audience,
             publicSources:
-              sources.publicSources?.map(({ eventId, payloadHash, simulationTime }) => ({
-                eventId,
-                payloadHash,
-                simulationTime,
-              })) ?? [],
+              sources.publicSources?.map(
+                ({ eventId, payloadHash, simulationTime, familyFacts }) => ({
+                  ...(familyFacts === undefined ? {} : { familyFacts }),
+                  eventId,
+                  payloadHash,
+                  simulationTime,
+                }),
+              ) ?? [],
           }),
       slot: job.slot,
       policyVersion: job.policyVersion,
@@ -388,6 +392,7 @@ function manifestPayloads(
       row === undefined ||
       row.payloadHash !== item.payloadHash ||
       row.simulationTime !== item.simulationTime ||
+      canonicalHash(row.familyFacts ?? []) !== canonicalHash(item.familyFacts ?? []) ||
       row.payloadHash !== canonicalHash(row.payload)
     )
       return undefined;
@@ -581,7 +586,14 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
         sources:
           manifest.audience === undefined
             ? payloads
-            : new Map([...stored].map(([id, source]) => [id, source.payload])),
+            : new Map(
+                [...stored].map(([id, source]) => [
+                  id,
+                  source.familyFacts === undefined
+                    ? source.payload
+                    : { payload: source.payload, familyFacts: source.familyFacts },
+                ]),
+              ),
       });
       citedSummaryContent(summary, manifest);
     } catch {

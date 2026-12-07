@@ -200,6 +200,28 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     });
   }
 
+  /** Select due families before paging, so satisfied early actors cannot starve later ones. */
+  async dueFamilies(
+    scope: Omit<ConsolidationScope, "actorId">,
+    actorIds: readonly string[],
+    slot: number,
+  ): Promise<readonly string[]> {
+    return this.transaction(scope.tenantId, scope.worldId, async () => {
+      const result = await this.client.query(
+        `SELECT actor.id FROM unnest($4::text[]) actor(id)
+         WHERE NOT EXISTS (SELECT 1 FROM clockgrove.consolidation_jobs job
+           WHERE job.tenant_id=$1 AND job.world_id=$2 AND job.timeline_id=$3
+             AND job.actor_id IS NULL AND job.audience_kind='family' AND job.audience_id=actor.id
+             AND (job.slot=$5 OR job.state IN ('requested','manifested','decided'))
+             AND NOT (job.state IN ('requested','manifested','decided')
+               AND job.updated_at<=statement_timestamp()-interval '15 minutes'))
+         ORDER BY actor.id LIMIT 16`,
+        [scope.tenantId, scope.worldId, scope.timelineId, actorIds, slot],
+      );
+      return result.rows.map((row) => text(row as Row, "id"));
+    });
+  }
+
   /** Same bounded recovery age and slot satisfaction for each public audience. */
   async dueShared(scope: ConsolidationJobScope, slot: number): Promise<boolean | string> {
     if (scope.actorId !== null || scope.audience === undefined)
@@ -844,10 +866,44 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           simulationTime,
         ],
       );
+      const facts = new Map<string, NonNullable<ConsolidationStoredPayload["familyFacts"]>>();
+      if (audience.kind === "family") {
+        const edges = await this.client.query(
+          `SELECT source_event_id,edge_id,edge_type,from_node,to_node FROM clockgrove.graph_edges
+           WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
+             AND source_event_id=ANY($4::text[]) AND access_class='public_scene' AND valid_to IS NULL
+             AND (from_node=$5 AND edge_type IN ('parent-of','member-of') OR to_node=$5 AND edge_type='parent-of')
+           ORDER BY source_event_id,edge_id LIMIT 512`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            found.rows.map((row) => text(row as Row, "event_id")),
+            audience.id,
+          ],
+        );
+        for (const row of edges.rows as Row[]) {
+          const eventId = text(row, "source_event_id");
+          facts.set(eventId, [
+            ...(facts.get(eventId) ?? []),
+            {
+              edgeId: text(row, "edge_id"),
+              type: member(row, "edge_type", ["parent-of", "member-of"] as const),
+              from: text(row, "from_node"),
+              to: text(row, "to_node"),
+            },
+          ]);
+        }
+      }
       return new Map(
         (found.rows as Row[]).map((row) => {
           const source = decodePayload(row);
-          return [source.eventId, source];
+          return [
+            source.eventId,
+            audience.kind === "family"
+              ? { ...source, familyFacts: facts.get(source.eventId) ?? [] }
+              : source,
+          ];
         }),
       );
     });

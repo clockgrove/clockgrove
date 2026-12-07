@@ -315,7 +315,11 @@ facts are inspected. Family follows the public `parent-of` and `member-of` sourc
 [household view](world-graph.md#household-read); subjective relationships grant no access.
 
 The shared manifest has empty actor `items`, no maintenance history and bounded `publicSources`
-with literal event IDs, stored payload hashes and simulation times. Selection reads only
+with literal event IDs, stored payload hashes and simulation times. Family sources additionally freeze
+at most 512 public household edge facts across the manifest, with edge ID, type and endpoints.
+These facts accompany the unchanged canonical event payload in model input, so a genesis
+provisioning marker can cite its seeded parent and household facts. Every frozen edge must remain
+public, active, linked to that source event and within the selected family before adoption. Selection reads only
 canonical `public_scene` physical journal events in the world and timeline. Private actor and
 relationship cognition cannot enter either a shared model prompt or its citations. Deciding
 rereads and checks every frozen input before the model. Adoption rechecks every frozen input,
@@ -332,15 +336,17 @@ Readers need a `public_scene` ceiling and live, committed exact-space membership
 `runtime:world-observe` grant in **every frozen source's space**. Family inspection additionally
 requires `runtime:world-inspect`. A family tie grants no access. World summaries do not grant
 world-wide read authority from membership in just one space. The same predicate protects
-candidate metadata, text, citations and historical versions. Revocation and unavailable sources
+candidate metadata, text, citations, raw job inputs and outputs, and historical versions.
+Historical context manifests reauthorize every shared document entry's exact version, whether
+included or excluded; input-only evidence remains readable under its existing policy. Revocation and unavailable sources
 hide output before delivery. Participant context admits at most 16 shared candidates within its
 existing total 256-document bound, with actor documents first. Context labels retain actual scope
 (family uses the existing relationship scope), remain untrusted evidence and respect actor
 disclosure policy. `scopedSummaries` provides bounded authorized reads through the governed module.
 
 Native cadence opens at most 13 actor and three shared jobs per hint: space, world and the first
-due family in the bounded actor page. Satisfied family slots are skipped, so later hints progress
-to subsequent families. All workflow envelopes retain actual scope for retries. Shared model
+due family selected from the actor candidates before applying the 16-family page limit. Satisfied
+family slots are skipped before paging, so later hints progress to subsequent families. All workflow envelopes retain actual scope for retries. Shared model
 attribution names its audience and has no actor owner; committed replay uses recorded output and
 makes no model call.
 

@@ -303,6 +303,20 @@ describe("consolidation jobs over PostgreSQL", () => {
             "public-parent-one",
             "public-parent-two",
           ]);
+          if (input.job.audience?.kind === "family") {
+            expect(input.sources.get("public-parent-one")).toEqual({
+              payload: { actor: KEEPER, fact: "The keeper is a parent." },
+              familyFacts: [
+                { edgeId: "family-one", type: "parent-of", from: KEEPER, to: "fixture.child" },
+              ],
+            });
+            expect(
+              input.manifest.publicSources?.find((source) => source.eventId === "public-parent-one")
+                ?.familyFacts,
+            ).toEqual([
+              { edgeId: "family-one", type: "parent-of", from: KEEPER, to: "fixture.child" },
+            ]);
+          }
           expect(input.manifest.items).toEqual([]);
           expect(input.manifest.maintenance).toBeUndefined();
           return consolidationSummaryRoute(gateway, {
@@ -337,6 +351,17 @@ describe("consolidation jobs over PostgreSQL", () => {
         await runConsolidation(shared, sharedScope, id);
       }
       expect(provider.calls).toHaveLength(3);
+      const rawJobs = async (auth: ReturnType<typeof reader>) =>
+        withClientTransaction(
+          client,
+          { authorization: auth },
+          async () =>
+            (
+              await client.query(
+                "SELECT consolidation_id,manifest,summary FROM clockgrove.consolidation_jobs WHERE actor_id IS NULL AND state='committed'",
+              )
+            ).rows.length,
+        );
       for (const offset of [1, 2]) {
         const malicious = {
           ...shared,
@@ -385,6 +410,14 @@ describe("consolidation jobs over PostgreSQL", () => {
         ),
       );
       expect(await documents.scopedSummaries(reader("b", ["public_scene"]), scope)).toEqual([]);
+      expect(await rawJobs(reader("a", ["public_scene", "private_cognition"]))).toBe(3);
+      expect(await rawJobs(reader("b", ["public_scene", "private_cognition"]))).toBe(0);
+      expect(
+        await rawJobs({
+          ...reader("a", ["public_scene", "private_cognition"]),
+          principalId: decodeOpaqueId("excluded-tenant-principal", "PrincipalId"),
+        }),
+      ).toBe(0);
       expect(await documents.scopedSummaries(reader("a", ["private_cognition"]), scope)).toEqual(
         [],
       );
@@ -522,9 +555,50 @@ describe("consolidation jobs over PostgreSQL", () => {
       expect(worldDocument.content).toBe("A traveler reports rain. [event:public-other-space]");
       await publish("public-new-local", false, 32_000, "The keeper reports sunshine.");
       await advanceWorldSummary(2, 1);
+      for (const [name, decision] of [
+        ["included", "included"],
+        ["excluded", "excluded"],
+        ["input", "included"],
+        ["missing", "excluded"],
+      ] as const) {
+        const entries =
+          name === "input"
+            ? [{ source: "input", sourceId: "question", version: 1 }]
+            : [
+                {
+                  source: "document",
+                  sourceId:
+                    name === "missing" ? "missing-shared-document" : worldDocument.documentId,
+                  version: 2,
+                  label: "summaries/consolidation.md",
+                  decision,
+                },
+              ];
+        await database.truth(`INSERT INTO clockgrove.agent_runs
+          (tenant_id,run_id,world_id,timeline_id,partition_id,space_id,session_id,actor_id,principal_id,persona_id,activation,input_message_id,root_run_id,model,prompt_version,input_revision,summary)
+          VALUES ('${TENANT}','history-${name}','${WORLD}','${TIMELINE}','partition-j-a','space-j-a','shared-context','${KEEPER}','principal-j-a','persona-shared','conversation_message','question-${name}','history-${name}','fixture','fixture',0,'history');
+          INSERT INTO clockgrove.context_manifests
+          (tenant_id,run_id,session_id,world_id,timeline_id,space_id,actor_id,input_message_id,input_revision,token_budget,tokens_used,manifest_hash,entries)
+          VALUES ('${TENANT}','history-${name}','shared-context','${WORLD}','${TIMELINE}','space-j-a','${KEEPER}','question-${name}',0,4096,1,'${"a".repeat(64)}',${json(entries)})`);
+      }
+      const historical = () =>
+        withClientTransaction(
+          client,
+          { authorization: reader("a", ["public_scene", "operator_evidence"]) },
+          async () =>
+            (await client.query("SELECT run_id FROM clockgrove.context_manifests ORDER BY run_id"))
+              .rows,
+        );
+      expect(await historical()).toEqual([
+        { run_id: "history-excluded" },
+        { run_id: "history-included" },
+        { run_id: "history-input" },
+      ]);
       await database.truth(
         "UPDATE clockgrove.world_memberships SET revoked_at=now() WHERE membership_id='member-other'",
       );
+      expect(await historical()).toEqual([{ run_id: "history-input" }]);
+      expect(await rawJobs(reader("a", ["public_scene", "private_cognition"]))).toBe(4);
       await withClientTransaction(client, { authorization: sharedReader }, async () => {
         expect(
           [
@@ -551,6 +625,50 @@ describe("consolidation jobs over PostgreSQL", () => {
         `UPDATE clockgrove.world_memberships SET revoked_at=now() WHERE tenant_id='${TENANT}'`,
       );
       expect(await documents.scopedSummaries(reader("a", ["public_scene"]), scope)).toEqual([]);
+      expect(await rawJobs(reader("a", ["public_scene", "private_cognition"]))).toBe(0);
+      const system = {
+        ...reader("a", ["public_scene", "private_cognition"]),
+        principalId: decodeOpaqueId(`system:world:${WORLD}`, "PrincipalId"),
+      };
+      expect(await rawJobs(system)).toBe(5);
+      expect(
+        (await shared.store.read(
+          scopes[0]!,
+          (
+            await withClientTransaction(
+              client,
+              { authorization: system },
+              async () =>
+                (
+                  await client.query(
+                    "SELECT consolidation_id FROM clockgrove.consolidation_jobs WHERE audience_kind='space' AND state='committed'",
+                  )
+                ).rows[0] as { consolidation_id: string },
+            )
+          ).consolidation_id,
+        ))!.state,
+      ).toBe("committed");
+      const families = Array.from({ length: 17 }, (_, i) => `family-${String(i).padStart(2, "0")}`);
+      await database.truth(`INSERT INTO clockgrove.consolidation_jobs
+        (tenant_id,world_id,timeline_id,space_id,actor_id,audience_kind,audience_id,consolidation_id,slot,simulation_time,policy_version,reserved_microusd,state,reason,principal_id)
+        SELECT '${TENANT}','${WORLD}','${TIMELINE}','space-j-a',NULL,'family','family-'||lpad(i::text,2,'0'),
+          'consolidation:'||repeat(md5(i::text),2),0,0,'fixture',0,'skipped','daily-budget-exhausted','system:world:${WORLD}' FROM generate_series(0,15) i`);
+      expect(
+        await new PostgreSqlConsolidationStore(client).dueFamilies(scope, families, 0),
+      ).toEqual(["family-16"]);
+      const recoveryId = `consolidation:${"d".repeat(64)}`;
+      await database.truth(`INSERT INTO clockgrove.consolidation_jobs
+        (tenant_id,world_id,timeline_id,space_id,actor_id,audience_kind,audience_id,consolidation_id,slot,simulation_time,policy_version,reserved_microusd,state,principal_id,updated_at)
+        VALUES ('${TENANT}','${WORLD}','${TIMELINE}','space-j-a',NULL,'family','family-16','${recoveryId}',0,0,'${shared.policy.policyVersion}',0,'requested','system:world:${WORLD}',now()-interval '16 minutes')`);
+      const recoveryScope: ConsolidationJobScope = {
+        ...scope,
+        actorId: null,
+        audience: { kind: "family", id: "family-16" },
+      };
+      expect(await new PostgreSqlConsolidationStore(client).dueShared(recoveryScope, 0)).toBe(
+        recoveryId,
+      );
+      expect((await runConsolidation(shared, recoveryScope, recoveryId)).state).toBe("committed");
       // Bypass the application's manifest builder. SQL must reject an uncited private model input.
       const store = new PostgreSqlConsolidationStore(client);
       for (const [offset, eventId, payload] of [
