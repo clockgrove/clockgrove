@@ -1,7 +1,6 @@
 # Scene protocol specification
 
-The wire protocol between a Clockgrove world and a client in any engine: the scene socket, its
-messages and controls, a scene client's HTTP commands, and every refusal.
+The world/client wire protocol: scene socket messages, controls, HTTP commands and refusals.
 
 - Server design: [realtime projection](realtime-projection.md).
 - TypeScript client: [`@clockgrove/client`](../../packages/client/README.md), with the contracts'

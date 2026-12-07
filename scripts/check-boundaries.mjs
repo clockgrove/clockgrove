@@ -73,8 +73,8 @@ async function assertCompilerResolution() {
   assert.deepEqual(Object.keys(nativeManifest.bin), ["tsc"]);
   const shimPath = path.join(repositoryRoot, "node_modules/.bin/tsc");
   const shim = await readFile(shimPath, "utf8");
-  const target = shim.match(/^# cmd-shim-target=(.+)$/mu)?.[1];
-  assert(target, "installed tsc shim must declare its executable target");
+  const target = shim.match(/"\$basedir_abs\/(\.\.\/@typescript\/native\/bin\/tsc)"/u)?.[1];
+  assert(target, "installed tsc shim must execute the native compiler relative to its directory");
   assert.equal(
     await realpath(path.resolve(path.dirname(shimPath), target)),
     await realpath(path.resolve(nativeRoot, nativeManifest.bin.tsc)),
