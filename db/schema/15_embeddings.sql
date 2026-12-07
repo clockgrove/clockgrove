@@ -38,11 +38,11 @@ CREATE FUNCTION clockgrove.write_cognitive_embedding(item jsonb) RETURNS boolean
 DECLARE e clockgrove.cognitive_embeddings%ROWTYPE; inserted integer;
 BEGIN
  e := jsonb_populate_record(NULL::clockgrove.cognitive_embeddings,item);
- IF NOT clockgrove.has_runtime_context(e.tenant_id)
-  OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:'||e.world_id
+ IF clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:'||e.world_id
   OR e.principal_id IS DISTINCT FROM clockgrove.runtime_principal_id()
   OR NOT EXISTS (SELECT 1 FROM clockgrove.cognitive_search i
    WHERE i.tenant_id=e.tenant_id AND i.world_id=e.world_id AND i.timeline_id=e.timeline_id
+    AND clockgrove.runtime_can_access(i.tenant_id,i.privacy_class)
     AND i.source_kind=e.source_kind AND i.source_id=e.source_id AND i.revision=e.revision
     AND coalesce(i.chunk_ordinal,0)=e.chunk_ordinal AND i.source_hash=e.source_hash) THEN
   RAISE EXCEPTION 'embedding write denied' USING ERRCODE='42501';
