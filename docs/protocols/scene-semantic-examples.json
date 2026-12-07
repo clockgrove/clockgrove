@@ -1742,5 +1742,233 @@
         }
       }
     }
+  },
+  {
+    "name": "distinct interaction action kinds passes",
+    "decoder": "decodeInteractionSummary",
+    "valid": true,
+    "message": {
+      "entityId": "object",
+      "mode": "inspectable",
+      "actions": [
+        {
+          "kind": "inspect",
+          "availability": "enabled"
+        }
+      ]
+    }
+  },
+  {
+    "name": "distinct interaction action kinds fails",
+    "decoder": "decodeInteractionSummary",
+    "valid": false,
+    "message": {
+      "entityId": "object",
+      "mode": "inspectable",
+      "actions": [
+        {
+          "kind": "inspect",
+          "availability": "enabled"
+        },
+        {
+          "kind": "inspect",
+          "availability": "enabled"
+        }
+      ]
+    }
+  },
+  {
+    "name": "distinct directory spaces passes",
+    "decoder": "decodeWorldDirectory",
+    "valid": true,
+    "message": {
+      "version": 1,
+      "entries": [
+        {
+          "tenantId": "tenant",
+          "worldId": "world",
+          "timelineId": "timeline",
+          "spaceId": "hall",
+          "worldLabel": "World",
+          "spaceLabel": "Hall"
+        }
+      ]
+    }
+  },
+  {
+    "name": "distinct directory spaces fails",
+    "decoder": "decodeWorldDirectory",
+    "valid": false,
+    "message": {
+      "version": 1,
+      "entries": [
+        {
+          "tenantId": "tenant",
+          "worldId": "world",
+          "timelineId": "timeline",
+          "spaceId": "hall",
+          "worldLabel": "World",
+          "spaceLabel": "Hall"
+        },
+        {
+          "tenantId": "tenant",
+          "worldId": "world",
+          "timelineId": "timeline",
+          "spaceId": "hall",
+          "worldLabel": "World",
+          "spaceLabel": "Hall"
+        }
+      ]
+    }
+  },
+  {
+    "name": "calendar arithmetic passes",
+    "decoder": "decodeWorldStatus",
+    "valid": true,
+    "message": {
+      "tenantId": "tenant",
+      "worldId": "world",
+      "timelineId": "timeline",
+      "spaceId": "hall",
+      "version": 1,
+      "privacyClass": "public_scene",
+      "revision": "1",
+      "clock": {
+        "simulationTime": "25",
+        "runState": "running",
+        "speed": 1,
+        "dayLengthMs": "10",
+        "day": "3",
+        "timeOfDayMs": "5"
+      },
+      "feed": []
+    }
+  },
+  {
+    "name": "calendar arithmetic fails",
+    "decoder": "decodeWorldStatus",
+    "valid": false,
+    "message": {
+      "tenantId": "tenant",
+      "worldId": "world",
+      "timelineId": "timeline",
+      "spaceId": "hall",
+      "version": 1,
+      "privacyClass": "public_scene",
+      "revision": "1",
+      "clock": {
+        "simulationTime": "25",
+        "runState": "running",
+        "speed": 1,
+        "dayLengthMs": "10",
+        "day": "2",
+        "timeOfDayMs": "5"
+      },
+      "feed": []
+    }
+  },
+  {
+    "name": "UTF-8 speech octet limit passes",
+    "decoder": "decodeSayRequest",
+    "valid": true,
+    "message": {
+      "tenantId": "tenant",
+      "worldId": "world",
+      "timelineId": "timeline",
+      "spaceId": "hall",
+      "version": 1,
+      "messageId": "message",
+      "actorId": "actor",
+      "text": "Hello"
+    }
+  },
+  {
+    "name": "UTF-8 speech octet limit fails",
+    "decoder": "decodeSayRequest",
+    "valid": false,
+    "message": {
+      "tenantId": "tenant",
+      "worldId": "world",
+      "timelineId": "timeline",
+      "spaceId": "hall",
+      "version": 1,
+      "messageId": "message",
+      "actorId": "actor",
+      "text": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+    }
+  },
+  {
+    "name": "diagnostic revision advance passes",
+    "decoder": "decodeProjectionMessage",
+    "valid": true,
+    "message": {
+      "version": 1,
+      "type": "patch",
+      "correlationId": "correlation",
+      "scope": {
+        "tenantId": "tenant",
+        "worldId": "world",
+        "timelineId": "timeline",
+        "spaceId": "hall"
+      },
+      "fromRevision": 2,
+      "revision": 3,
+      "entities": []
+    }
+  },
+  {
+    "name": "diagnostic revision advance fails",
+    "decoder": "decodeProjectionMessage",
+    "valid": false,
+    "message": {
+      "version": 1,
+      "type": "patch",
+      "correlationId": "correlation",
+      "scope": {
+        "tenantId": "tenant",
+        "worldId": "world",
+        "timelineId": "timeline",
+        "spaceId": "hall"
+      },
+      "fromRevision": 2,
+      "revision": 2,
+      "entities": []
+    }
+  },
+  {
+    "name": "calendar-valid UTC timestamp passes",
+    "decoder": "decodePublicSpeech",
+    "valid": true,
+    "message": {
+      "type": "public_speech",
+      "messageId": "message",
+      "scope": {
+        "tenantId": "tenant",
+        "worldId": "world",
+        "timelineId": "timeline",
+        "spaceId": "hall"
+      },
+      "speakerId": "actor",
+      "text": "Hello",
+      "sentAt": "2026-02-28T12:00:00Z"
+    }
+  },
+  {
+    "name": "calendar-valid UTC timestamp fails",
+    "decoder": "decodePublicSpeech",
+    "valid": false,
+    "message": {
+      "type": "public_speech",
+      "messageId": "message",
+      "scope": {
+        "tenantId": "tenant",
+        "worldId": "world",
+        "timelineId": "timeline",
+        "spaceId": "hall"
+      },
+      "speakerId": "actor",
+      "text": "Hello",
+      "sentAt": "2026-02-30T12:00:00Z"
+    }
   }
 ]
