@@ -925,5 +925,10 @@
     "tier": 0,
     "seconds": 2,
     "claim": "Validates durable policy proposal authorization, exact action, actor, retry identity and private decision writer"
+  },
+  "test/vector-eval.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 6.5,
+    "claim": "Measures fixed vector recall, SQL latency and projection size, with an explicit temporary HNSW comparison flag"
   }
 }

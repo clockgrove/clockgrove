@@ -1,0 +1,83 @@
+{
+  "suite": "vector",
+  "corpusHash": "be847fe714fcea1f73869255475c790aac50e62fde66804eb83f7e193d07a922",
+  "route": {
+    "alias": "memory.embedding",
+    "version": "google/gemini-embedding-001/1536/truncate-l2-v1",
+    "model": "google/gemini-embedding-001",
+    "dimension": 1536
+  },
+  "ordering": "Authorized SQL order; semantic enrichment does not change lexical order in this foundation.",
+  "costPer1000Items": {
+    "currency": "USD",
+    "value": 0,
+    "basis": "ScriptedEmbeddingAdapter; no provider calls; excludes host and storage costs"
+  },
+  "indexSize": {
+    "embeddingIndexBytes": 16384,
+    "embeddingTableBytes": 73728
+  },
+  "hnswEnabled": false,
+  "metrics": {
+    "lexical": {
+      "recallAtK": 0.3333333333333333,
+      "latencyMs": {
+        "p50": 4.461,
+        "p95": 7.912,
+        "samples": 15
+      }
+    },
+    "lexicalVector": {
+      "recallAtK": 0.3333333333333333,
+      "latencyMs": {
+        "p50": 5.074,
+        "p95": 9.223,
+        "samples": 15
+      }
+    }
+  },
+  "queries": [
+    {
+      "id": "query-0",
+      "k": 1,
+      "expected": ["belief-x"],
+      "lexical": {
+        "returned": ["belief-x"],
+        "recallAtK": 1
+      },
+      "lexicalVector": {
+        "returned": ["belief-x"],
+        "recallAtK": 1
+      },
+      "hnsw": null
+    },
+    {
+      "id": "query-1",
+      "k": 1,
+      "expected": ["episode-x"],
+      "lexical": {
+        "returned": ["belief-x"],
+        "recallAtK": 0
+      },
+      "lexicalVector": {
+        "returned": ["belief-x"],
+        "recallAtK": 0
+      },
+      "hnsw": null
+    },
+    {
+      "id": "query-2",
+      "k": 1,
+      "expected": ["memory-x-branch"],
+      "lexical": {
+        "returned": ["belief-x"],
+        "recallAtK": 0
+      },
+      "lexicalVector": {
+        "returned": ["belief-x"],
+        "recallAtK": 0
+      },
+      "hnsw": null
+    }
+  ]
+}
