@@ -146,7 +146,7 @@ export interface MemoryCandidate {
   /** `ts_rank` in millionths. */
   readonly score: number;
   readonly relationship: number;
-  readonly semantic?: number;
+  readonly semantic?: string;
   /** An installed disclosure rule matched this memory before budgeting. */
   readonly withheldBy?: string;
 }

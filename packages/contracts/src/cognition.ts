@@ -227,7 +227,8 @@ export type ContextSourceKind = (typeof CONTEXT_SOURCE_KINDS)[number];
 
 /** A retrieved item's lexical score, relationship tie-break and place from 1. */
 export interface ContextRankFeatures {
-  readonly semantic?: number;
+  /** Round-trippable decimal cosine score for the canonical manifest. */
+  readonly semantic?: string;
   readonly score: number;
   /** Familiarity plus affection, in basis points. Zero when no visible relationship applies. */
   readonly relationship: number;

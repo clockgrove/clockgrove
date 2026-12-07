@@ -493,7 +493,7 @@ export class PostgreSqlActorDocuments {
           tokens: tokensOfBytes(Number(row.byte_length)),
           score: Number(row.rank),
           relationship: Number(row.relationship),
-          ...(row.semantic == null ? {} : { semantic: Number(row.semantic) }),
+          ...(row.semantic == null ? {} : { semantic: String(row.semantic) }),
           ...(withheldBy === undefined ? {} : { withheldBy }),
         };
       });

@@ -57,9 +57,15 @@ it("indexes queue hints idempotently and delivers authorized semantic or lexical
     let calls = 0;
     const adapter = new ScriptedEmbeddingAdapter((text) => {
       calls++;
-      return Array.from({ length: 1536 }, (_, index) =>
-        index === (text.startsWith("episode") ? 1 : 0) ? 1 : 0,
-      );
+      const vector = Array<number>(1536).fill(0);
+      if (text === "food") {
+        // A normalized 3-4-5 query has fractional cosine against both indexed axes.
+        vector[0] = 4;
+        vector[1] = 3;
+      } else {
+        vector[text.startsWith("episode") ? 1 : 0] = 1;
+      }
+      return vector;
     });
     const route = { ...EMBEDDING_ROUTE, embed: adapter.embed.bind(adapter) };
     const projection = new PostgreSqlCognitiveEmbeddings(client);
@@ -212,7 +218,11 @@ it("indexes queue hints idempotently and delivers authorized semantic or lexical
         ["belief-x", "episode-x", "memory-x-branch"].sort(),
       );
       expect(semantic.candidates.map(({ semantic, ...item }) => item)).toEqual(lexical.candidates);
-      expect(semantic.candidates.map(({ semantic }) => semantic)).toEqual([1, 0, 0]);
+      expect(semantic.candidates.map((item) => Number(item.semantic))).toEqual([
+        expect.closeTo(0.8),
+        expect.closeTo(0.6),
+        expect.closeTo(0.6),
+      ]);
       expect(
         JSON.parse(
           await sql(
@@ -265,6 +275,12 @@ it("indexes queue hints idempotently and delivers authorized semantic or lexical
         const manifest = await withClientTransaction(client, { authorization: participant }, () =>
           new PostgreSqlContextManifests(client).find(scope, { runId: fiber.runId! }),
         );
+        for (const entry of manifest!.manifest.entries.filter((entry) => entry.rank)) {
+          const candidate = semantic.candidates.find((item) => item.sourceId === entry.sourceId);
+          if (!candidate) throw new Error(`unknown ranked source ${entry.sourceId}`);
+          expect(entry.rank?.semantic).toBe(available ? candidate.semantic : undefined);
+          if (available) expect(typeof entry.rank?.semantic).toBe("string");
+        }
         expect(await store.reassemble(participant, scope, manifest!.manifest)).toBe(
           manifest!.manifest.manifestHash,
         );
