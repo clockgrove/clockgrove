@@ -47,6 +47,9 @@ CREATE FUNCTION clockgrove.observable_world_readiness(tenant_id text, world_id t
     FROM clockgrove.world_memberships AS membership
     JOIN clockgrove.worlds AS world
       ON world.tenant_id = membership.tenant_id AND world.world_id = membership.world_id
+    JOIN clockgrove.timelines AS timeline
+      ON timeline.tenant_id=membership.tenant_id AND timeline.world_id=membership.world_id
+        AND timeline.timeline_id=membership.timeline_id AND timeline.kind='live'
    WHERE membership.principal_id = current_setting('app.principal_id', true)
      AND membership.tenant_id = observable_world_readiness.tenant_id
      AND membership.world_id = observable_world_readiness.world_id

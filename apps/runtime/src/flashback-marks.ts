@@ -1,9 +1,4 @@
-import {
-  JOURNAL_EVENT_REGISTRY,
-  JournalRangeReader,
-  JournalReadIntegrityError,
-  type StoredEvent,
-} from "@clockgrove/application";
+import { JournalReadIntegrityError, type StoredEvent } from "@clockgrove/application";
 import {
   FLASHBACK_MARK_BOUNDS,
   type FlashbackMarkMoment,
@@ -13,8 +8,14 @@ import {
   type ObjectId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { type PostgreSqlClient, PostgreSqlJournalRangeSource } from "@clockgrove/persistence";
-import { kernelPayloadOf, livingSceneOf, PostgreSqlLivingSceneReader } from "./observation.js";
+import {
+  type PostgreSqlBranchTimelines,
+  type PostgreSqlClient,
+  PostgreSqlObjectHistoryReader,
+  PostgreSqlWorldOwnerReader,
+} from "@clockgrove/persistence";
+import { readObservedHistory } from "./history-replay.js";
+import { kernelPayloadOf, livingSceneOf } from "./observation.js";
 import { PostgreSqlCommandOwner } from "./world-commands.js";
 
 /**
@@ -23,7 +24,14 @@ import { PostgreSqlCommandOwner } from "./world-commands.js";
  * Read-only; an object-hosted zone is listed only when its host is in the observed space's public scene.
  */
 export class PostgreSqlFlashbackMarksReader {
-  constructor(private readonly client: PostgreSqlClient) {}
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly reader = new PostgreSqlWorldOwnerReader(client),
+    private readonly branches?: Pick<
+      PostgreSqlBranchTimelines,
+      "readHistoryCut" | "readHistoryStart"
+    >,
+  ) {}
 
   async read(
     request: FlashbackMarksRequest,
@@ -41,10 +49,14 @@ export class PostgreSqlFlashbackMarksReader {
         : "objectId" in request
           ? { objectId: request.objectId }
           : { regionId: request.regionId };
-    const owner = new PostgreSqlCommandOwner(this.client);
-    const { stored, authorization } = await new PostgreSqlLivingSceneReader(
+    const owner = new PostgreSqlCommandOwner(this.client, undefined, undefined, this.reader);
+    const { stored, authorization, cut } = await readObservedHistory(
+      this.client,
       owner.reader,
-    ).hydrateObserved(scope, context);
+      context,
+      scope,
+      this.branches,
+    );
     const { policy } = await owner.behavior(authorization, scope);
     const present = new Set<string>(
       livingSceneOf(scope, stored.document.state).entities.map((entity) => entity.objectId),
@@ -67,18 +79,16 @@ export class PostgreSqlFlashbackMarksReader {
     const found = new Map<string, FlashbackMarkMoment[]>(listed.map(({ zone }) => [zone.id, []]));
     let status: FlashbackMarks["status"] = "read";
     if (listed.length > 0 && head > 0n) {
-      const reader = new JournalRangeReader(
-        new PostgreSqlJournalRangeSource(this.client, authorization),
-        JOURNAL_EVENT_REGISTRY,
-      );
       try {
-        const events = await reader.readPartition(
+        const events = await new PostgreSqlObjectHistoryReader(this.client, cut).readRange(
+          authorization,
           {
             tenantId: scope.tenantId,
             timelineId: scope.timelineId,
             partitionId: stored.partitionId,
           },
-          { from, to: head },
+          from,
+          head,
         );
         for (const event of events.toSorted((a, b) =>
           a.partitionSequence < b.partitionSequence ? 1 : -1,

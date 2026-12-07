@@ -11,7 +11,6 @@ import {
   type ReplayStart,
   type RuntimeAuthorizationDenial,
   replayBirth,
-  replayPartition,
   type StoredEvent,
   snapshotCompatibility,
 } from "@clockgrove/application";
@@ -38,11 +37,15 @@ import {
 } from "@clockgrove/domain";
 import {
   type HydratedWorldOwner,
+  type PostgreSqlBranchTimelines,
   type PostgreSqlClient,
   PostgreSqlJournalRangeSource,
+  PostgreSqlObjectHistoryReader,
   PostgreSqlSnapshotStore,
+  PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
 } from "@clockgrove/persistence";
+import { readObservedHistory, replayHistory } from "./history-replay.js";
 import type { CausalEntryInput } from "./inspector.js";
 import {
   concernedObjectId,
@@ -50,7 +53,6 @@ import {
   feedSentence,
   kernelPayloadOf,
   livingSceneOf,
-  PostgreSqlLivingSceneReader,
   sceneProjectionOf,
 } from "./observation.js";
 import { decideSceneAudience } from "./scene-audience.js";
@@ -64,6 +66,7 @@ export interface FlashbackEvidenceSource {
   flashbackEvidence(
     input: CausalEntryInput,
     context: TrustedExecutionContext,
+    branches?: Pick<PostgreSqlBranchTimelines, "readHistoryCut">,
   ): Promise<{ readonly why: RecordedWhy; readonly events: readonly StoredEvent[] }>;
   deny(
     input: CausalEntryInput,
@@ -102,6 +105,11 @@ export class PostgreSqlFlashbackReader {
     private readonly client: PostgreSqlClient,
     private readonly evidence: FlashbackEvidenceSource,
     private readonly options: FlashbackReaderOptions,
+    private readonly reader = new PostgreSqlWorldOwnerReader(client),
+    private readonly branches?: Pick<
+      PostgreSqlBranchTimelines,
+      "readHistoryCut" | "readHistoryStart"
+    >,
   ) {}
 
   /** The Worker's audited port: an event or command entry, refused like Why when it is neither. */
@@ -141,11 +149,14 @@ export class PostgreSqlFlashbackReader {
     const { why, events } = await this.evidence.flashbackEvidence(
       { scope, ...entry, includeResourceCauses: true },
       context,
+      this.branches,
     );
-    const owner = new PostgreSqlCommandOwner(this.client);
-    const { stored, authorization } = await new PostgreSqlLivingSceneReader(
-      owner.reader,
-    ).hydrateObserved(scope, context);
+    const owner = new PostgreSqlCommandOwner(this.client, undefined, undefined, this.reader);
+    const {
+      stored,
+      authorization,
+      cut: fork,
+    } = await readObservedHistory(this.client, owner.reader, context, scope, this.branches);
     const own = events
       .filter(
         (event) =>
@@ -189,11 +200,17 @@ export class PostgreSqlFlashbackReader {
       artifacts: this.options.artifacts,
     };
 
+    const history = new PostgreSqlObjectHistoryReader(this.client, fork);
     let replay: FlashbackReplay;
     let frames: FlashbackFrame[] = [];
     let momentState: { state: WorldState; sequence: bigint } | undefined;
     try {
-      const window = await this.window(reader, partitionScope, stored, own[0]!, last);
+      const window = await this.window(
+        (from, to) => history.readRange(authorization, partitionScope, from, to),
+        stored,
+        own[0]!,
+        last,
+      );
       const momentIndex = window.blocks.findIndex((block) => block.end === last.partitionSequence);
       const selected = window.blocks.slice(
         Math.max(0, momentIndex - FLASHBACK_BOUNDS.framesBefore),
@@ -205,7 +222,16 @@ export class PostgreSqlFlashbackReader {
       // at its end would already hold the events after the moment).
       const earliest =
         momentEvent.partitionSequence < first.end ? momentEvent.partitionSequence : first.end;
-      const start = await this.start(authorization, partitionScope, stored, earliest, ports);
+      const prefix = fork && earliest < fork.coveredPartitionSequence;
+      const base = fork && !prefix && (await this.branches?.readHistoryStart(authorization, scope));
+      const startScope = prefix
+        ? { ...partitionScope, timelineId: fork.parentTimelineId }
+        : partitionScope;
+      const start = base
+        ? earliest - base.coveredPartitionSequence <= BigInt(FLASHBACK_BOUNDS.catchUpEvents)
+          ? base
+          : undefined
+        : await this.start(authorization, startScope, stored, earliest, ports);
       if (start === undefined) replay = { status: "beyond-catch-up-bound" };
       else {
         // Past the start, replay stops `windowEvents` after `earliest`: a frame ending later (the
@@ -216,13 +242,21 @@ export class PostgreSqlFlashbackReader {
         let reached: ReplayStart = start;
         let eventsReplayed = 0;
         const to = async (sequence: bigint) => {
-          const result = await replayPartition(partitionScope, reached, sequence, ports);
-          eventsReplayed += result.eventsApplied;
-          reached = { state: result.state, coveredPartitionSequence: sequence };
-          return result.state;
+          const { source, view } = await replayHistory(
+            partitionScope,
+            reached,
+            sequence,
+            ports,
+            fork,
+          );
+          eventsReplayed += view.eventsApplied;
+          reached = source;
+          return view.state;
         };
         for (const block of selected) {
-          const inBlock = block.commandId === momentEvent.commandId;
+          const inBlock =
+            block.commandId === momentEvent.commandId &&
+            block.events[0]?.timelineId === momentEvent.timelineId;
           // An event inside its command is shown at its own journaled sequence, then the command's end.
           if (inBlock && momentEvent.partitionSequence < block.end) {
             const state = await to(momentEvent.partitionSequence);
@@ -320,9 +354,11 @@ export class PostgreSqlFlashbackReader {
    * read is not its command's last; the moment's own block always ends in the window.
    */
   private async window(
-    reader: JournalRangeReader,
-    partition: Parameters<JournalRangeReader["readPartition"]>[0],
-    stored: HydratedWorldOwner,
+    readRange: (from: bigint, to: bigint) => Promise<readonly StoredEvent[]>,
+    stored: Pick<
+      HydratedWorldOwner,
+      "coveredHeadSequence" | "packContentHash" | "spaceId" | "packId" | "packVersion"
+    >,
     first: StoredEvent,
     last: StoredEvent,
   ): Promise<{ blocks: CommandBlock[]; truncated: boolean }> {
@@ -332,11 +368,15 @@ export class PostgreSqlFlashbackReader {
       last.partitionSequence,
       head,
     );
-    const read = await reader.readPartition(partition, { from, to });
+    const read = await readRange(from, to);
     const blocks: { commandId: CommandId; events: StoredEvent[]; end: bigint }[] = [];
     for (const event of read) {
       const open = blocks.at(-1);
-      if (open !== undefined && open.commandId === event.commandId) {
+      if (
+        open !== undefined &&
+        open.commandId === event.commandId &&
+        open.events[0]?.timelineId === event.timelineId
+      ) {
         open.events.push(event);
         open.end = event.partitionSequence;
       } else
@@ -358,7 +398,10 @@ export class PostgreSqlFlashbackReader {
   private async start(
     authorization: Parameters<typeof replayBirth>[0],
     scope: Parameters<typeof replayBirth>[1],
-    stored: HydratedWorldOwner,
+    stored: Pick<
+      HydratedWorldOwner,
+      "coveredHeadSequence" | "packContentHash" | "spaceId" | "packId" | "packVersion"
+    >,
     target: bigint,
     ports: Parameters<typeof replayBirth>[2] & {
       snapshots: PostgreSqlSnapshotStore;
@@ -396,7 +439,10 @@ export class PostgreSqlFlashbackReader {
   }
 
   private frame(
-    stored: HydratedWorldOwner,
+    stored: Pick<
+      HydratedWorldOwner,
+      "coveredHeadSequence" | "packContentHash" | "spaceId" | "packId" | "packVersion"
+    >,
     state: WorldState,
     sequence: bigint,
     commandId: CommandId,

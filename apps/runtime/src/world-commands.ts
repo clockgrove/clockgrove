@@ -293,14 +293,12 @@ export function worldAuthorization(context: TrustedExecutionContext): RuntimeAut
 }
 
 export class PostgreSqlCommandOwner {
-  readonly reader: PostgreSqlWorldOwnerReader;
   constructor(
     private readonly client: PostgreSqlClient,
     private readonly metrics: RuntimeMetrics = NO_METRICS,
     private readonly notifier?: JournalPostCommitNotifier,
-  ) {
-    this.reader = new PostgreSqlWorldOwnerReader(client);
-  }
+    readonly reader = new PostgreSqlWorldOwnerReader(client),
+  ) {}
   async stored(input: WorldCommandInput, principalId: import("@clockgrove/contracts").PrincipalId) {
     return (await this.storedWithAttribution(input, principalId))?.result;
   }

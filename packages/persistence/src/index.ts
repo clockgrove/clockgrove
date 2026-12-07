@@ -20,6 +20,7 @@ export * from "./postgres-actor-mutes.js";
 export * from "./postgres-actor-processes.js";
 export * from "./postgres-approved-effects.js";
 export * from "./postgres-artifacts.js";
+export * from "./postgres-branch-inspection-schedule.js";
 export * from "./postgres-catch-up-workflows.js";
 export * from "./postgres-clock-admissions.js";
 export * from "./postgres-cognitive-journal.js";

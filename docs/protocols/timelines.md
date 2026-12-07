@@ -8,13 +8,10 @@
 
 ## Timeline kinds
 
-- **`live`.** A world has exactly one, written at birth: the world's canonical history. Every
-  reader of state, events, schedules or cognition names the timeline it reads.
-- **`branch`.** A live fork with a `parent_timeline_id` and manifest. Its physical partitions
-  start empty. An authorized physical command materializes the addressed partition on first write.
+- **`live`.** Each world's canonical history begins at birth. State, event, schedule and cognition reads carry its timeline.
+- **`branch`.** A live fork records its `parent_timeline_id` and manifest. Its first authorized write materializes only the addressed partition.
 
-Branch IDs are new opaque IDs. Entity IDs (actors, objects, spaces) are the same on every timeline;
-an actor address carries its `timelineId` (`packages/contracts/src/actor-address.ts`).
+Branches have opaque IDs. Actors, objects and spaces keep their IDs across timelines. Actor addresses carry `timelineId` (`packages/contracts/src/actor-address.ts`).
 
 ## Forking
 
@@ -70,16 +67,16 @@ outside the document.
 |---|---|
 | `schemaVersion` | `1` |
 | `tenantId`, `worldId`, `parentTimelineId`, `branchTimelineId`, `forkRequestId` | Identity |
-| `forkSimulationTime` | The largest partition simulation time at the cut |
-| `ruleBaseline` | Rule controls, committed cooldown/depth by partition, and partitions with unfinished rule work |
-| `physicalMembershipHash` | Digest of the database-derived physical command membership at the cut |
+| `forkSimulationTime` | Maximum partition time |
+| `ruleBaseline` | Controls, cooldowns, depth and unsettled partitions |
+| `physicalMembershipHash` | Digest of the database-derived physical command and read membership at the cut |
 | `partitionHeads` | Space, route and kernel partitions, sequence, routing epoch, revision, time, parent and branch state hashes |
-| `cognitiveHeads` | Per actor with a cognitive stream: head actor sequence, its event ID and the command it cites |
+| `cognitiveHeads` | Actor sequence, event ID and cited command |
 | `beliefRevisions` | Per actor: each belief's `actor_beliefs` revision |
 | `perceptionCursors` | Per partition: the cursor's covered sequence, or `null` |
 | `randomState` | Per partition: the named random streams (algorithm, version, state, draws), validated by `validateNamedRandomState` |
-| `scheduleHashes` | Parent and branch queue hashes and original scheduling commands |
-| `pack` | The installed pack's ID, version and content hash |
+| `scheduleHashes` | Parent and branch queue hashes, scheduling commands, and the stream, queue and random state for reads across an incomplete snapshot |
+| `pack` | Pack ID, version and hash |
 | `policyVersions` | The snapshot compatibility set (kernel and registry versions) and each partition’s full clock policy and version |
 | `baseSnapshots` | Per partition: the snapshot at the head, or the latest stored one before it when the head cannot be snapshotted (an open continuation), or none |
 
@@ -92,7 +89,9 @@ A world with no cognition records empty `cognitiveHeads` and `beliefRevisions`.
 birth. It verifies the parent and branch baseline hashes before applying branch events.
 Exact mode compares the branch head hash. Diagnostic mode also replays the parent from birth.
 
-The direct physical command endpoint checks fork-pinned membership, persona and grants.
+Physical commands, scene observations and physical inspectors check fork-pinned membership,
+persona and grants. Reads require current grants and both pinned and current privacy categories.
+Delivery rechecks membership. Untouched partitions remain unmaterialized. Journal and flashback join the verified public parent prefix to branch events. Why resolves pinned scheduling commands and branch-local completions.
 Manifest publication rechecks the barrier's membership digest. Later grants cannot expand
 access. Revocation, bans and loss of a required grant or public ceiling deny access.
 
@@ -126,10 +125,8 @@ Rejected fork receipts retain the decision and reason for retries, except `fork_
 
 - The forking principal writes the branch and manifest with an allowing
   `runtime:world-author` decision in the same transaction.
-- A branch commits only with its manifest (a deferred constraint trigger). A timeline's parent and
-  kind never change.
-- A per-world advisory lock enforces the limit of 8 non-archived branches, including concurrent
-  forks.
+- A deferred constraint requires the manifest at commit. Parent and kind are immutable.
+- A per-world advisory lock caps active branches at 8.
 - A branch holds at most 100,000 own events. Its partitions share one event counter and admission
   lock. The append and counter move together. Exact decided receipts can still be retried.
 - Manifests are immutable and `private_cognition`. They are kept until branch retention lands
