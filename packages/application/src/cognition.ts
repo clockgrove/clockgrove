@@ -192,6 +192,8 @@ export interface ContextInputs {
   readonly retrieved?: readonly MemoryCandidate[] | "unavailable";
   /** Whether the installed pack declares a disclosure policy for this cognitive actor. */
   readonly declaresDisclosure?: true;
+  /** Reassembly preserves whether the manifest recorded empty-scope evidence. */
+  readonly recordedEmptyScopes?: boolean;
   /** Scopes the installed actor policy removes before candidate lookup. */
   readonly excludedScopes?: readonly ContextManifestEntry["scope"][];
 }
@@ -565,13 +567,15 @@ export async function assembleContext(
     order: 6,
   });
   const excludedScopes = new Set(inputs.excludedScopes ?? []);
+  // Empty scopes explain retrieval alongside context candidates. A bare input stays input-only.
+  const markEmptyScopes =
+    inputs.recordedEmptyScopes ?? (inputs.retrieved !== "unavailable" && drafts.length > 1);
   const scopeMarkers = (
     ["session", "actor", "relationship", "space", "neighbourhood", "world"] as const
   ).filter(
     (scope) =>
       excludedScopes.has(scope) ||
-      ((inputs.retrieved === undefined || memories.length > 0) &&
-        (scope === "relationship" || scope === "neighbourhood")),
+      (markEmptyScopes && (scope === "relationship" || scope === "neighbourhood")),
   );
   for (const scope of scopeMarkers)
     drafts.push({
@@ -664,7 +668,7 @@ export function recordedInputs(
   const messages: MessageCandidate[] = [];
   const memories: { readonly memory: MemoryCandidate; readonly position: number }[] = [];
   let unavailable = false;
-  let emptyScopeMarkers = false;
+  let recordedEmptyScopes = false;
   const excludedScopes: ContextManifestEntry["scope"][] = [];
   for (const entry of manifest.entries) {
     if (entry.source === "document") {
@@ -716,7 +720,7 @@ export function recordedInputs(
     } else if (entry.source === "retrieval" && entry.rule === "scope_policy")
       excludedScopes.push(entry.scope);
     else if (entry.source === "retrieval" && entry.rule === "scope_empty")
-      emptyScopeMarkers = true;
+      recordedEmptyScopes = true;
     else if (entry.source === "retrieval" && entry.rule === "retrieval_unavailable")
       unavailable = true;
   }
@@ -733,7 +737,8 @@ export function recordedInputs(
     ...(excludedScopes.length ? { excludedScopes } : {}),
     // The recorded history entries are the turn's window, whatever the world's window was.
     historyWindow: messages.length,
-    ...(emptyScopeMarkers && memories.length === 0 && !unavailable ? {} : { retrieved }),
+    recordedEmptyScopes,
+    retrieved,
   };
 }
 

@@ -322,7 +322,7 @@ A turn authorizes candidates before lexical ranking in this order: session, acto
 relationship/group, current authority space and its ancestors, neighbourhood, world. The current
 space is a partition root; the current model represents no ancestor authority spaces. Nested
 scene regions do not grant membership. Relationship and neighbourhood writers are deferred;
-each still records an excluded `retrieval` marker with its scope and `scope_empty` rule.
+completed retrieval with context candidates records both as `scope_empty`. A bare input stays input-only.
 
 Available ingested chunks carry source `source`, the request ID, index version and `chunkOrdinal`.
 Space and world candidates require their canonical publication target, a live committed exact-space
