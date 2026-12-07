@@ -975,6 +975,8 @@ CREATE TABLE clockgrove.run_steps (
     reasoning_tokens integer,
     model_calls integer,
     evaluation_id text,
+    policy_proposal_hash text,
+    CONSTRAINT run_steps_policy_proposal_hash_check CHECK (policy_proposal_hash IS NULL OR (kind = 'policy_evaluation' AND outcome_code = 'evaluated' AND policy_proposal_hash ~ '^[0-9a-f]{64}$')),
     CONSTRAINT run_steps_evaluation_id_unique UNIQUE (tenant_id, evaluation_id),
     CONSTRAINT run_steps_evaluation_id_check CHECK (evaluation_id IS NULL OR evaluation_id ~ '^policy-evaluation:[0-9a-f]{64}$'),
     CONSTRAINT run_steps_policy_evaluation_check CHECK ((kind = 'policy_evaluation') = (evaluation_id IS NOT NULL) AND (kind <> 'policy_evaluation' OR (input_artifact_id IS NOT NULL AND input_privacy_class IS NOT NULL AND input_privacy_class = 'private_cognition' AND outcome_code IS NOT NULL AND outcome_code IN ('evaluated','novel','stale','expired','retired') AND status = 'succeeded' AND model_calls IS NOT NULL AND model_calls = 0))),

@@ -236,7 +236,7 @@ export interface DecisionTrace {
   readonly inputRevision: bigint;
   readonly simulationTime: SimTimeMs;
   readonly policyVersion: string;
-  readonly selectionTier: "reflex" | "utility";
+  readonly selectionTier: "reflex" | "utility" | "policy";
   readonly candidates: readonly RoutineCandidate[];
   readonly selectedAction: RoutineAction;
   readonly perceptionRefs: readonly string[];

@@ -20,6 +20,7 @@ import type {
 } from "@clockgrove/application";
 import {
   CanonicalNodeError,
+  canonicalBytes,
   commandFamily,
   createTimelineClockPolicy,
   decodeCanonicalNode,
@@ -44,7 +45,6 @@ import {
   decodeBeliefRevised,
   decodeEpisodeRecorded,
 } from "@clockgrove/contracts";
-
 import type { JournalFailureStage } from "./postgres-journal.js";
 import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
 import {
@@ -57,6 +57,7 @@ import { encodeSchedules, readContinuation, readPendingSchedules } from "./postg
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
+import { sha256Hex } from "./r2-bucket.js";
 
 /** Every fault point of a world command: the SQL stages, plus the gap after the kernel call. */
 export type WorldCommandFailureStage = JournalFailureStage | "after-kernel";
@@ -361,6 +362,44 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         // its routine decisions read of it is written apart from the receipt; both run under the world
         // owner's ceiling, which is restored before `append_command` writes the receipt and events.
         // The step is synchronous and does no I/O.
+        let policyProposalAuthorized = false;
+        if (request.command.type === "actor.policy-propose") {
+          const candidate = request.command.payload;
+          const payload =
+            typeof candidate === "object" && candidate !== null && !Array.isArray(candidate)
+              ? (candidate as { evaluationId?: unknown; proposal?: unknown })
+              : {};
+          if (
+            typeof payload.evaluationId === "string" &&
+            payload.proposal !== undefined &&
+            request.command.commandId ===
+              payload.evaluationId.replace("policy-evaluation:", "policy-command:")
+          ) {
+            const proposalHash = await sha256Hex(canonicalBytes(payload.proposal));
+            const matching = await this.client.query(
+              `SELECT 1 FROM clockgrove.run_steps step
+                  JOIN clockgrove.agent_runs run USING (tenant_id,run_id,session_id)
+                  JOIN clockgrove.conversation_sessions session USING (tenant_id,session_id)
+                  WHERE step.tenant_id=$1 AND step.evaluation_id=$2 AND step.kind='policy_evaluation'
+                    AND step.outcome_code='evaluated' AND step.status='succeeded'
+                    AND step.policy_proposal_hash=$3 AND run.world_id=$4 AND run.timeline_id=$5
+                    AND run.partition_id=$6 AND run.actor_id=$7 AND run.principal_id=$8
+                    AND session.actor_id=run.actor_id AND session.world_id=run.world_id
+                    AND session.timeline_id=run.timeline_id`,
+              [
+                key.tenantId,
+                payload.evaluationId,
+                proposalHash,
+                request.command.target.worldId,
+                key.timelineId,
+                key.partitionId,
+                request.command.attribution.effectiveActorId,
+                request.authorization.principalId,
+              ],
+            );
+            policyProposalAuthorized = matching.rows.length === 1;
+          }
+        }
         const append = await asWorldOwner(this.client, request.authorization, async () => {
           const cognition = await readPartitionCognition(this.client, key);
           const locked = decodeLockedPartitionState(
@@ -393,6 +432,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           const stepStarted = Date.now();
           const stepped = step({
             ...locked,
+            policyProposalAuthorized,
             clockPolicy,
             ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
           });
@@ -412,6 +452,43 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           await insertDecisionCognitionReads(this.client, key, writer, reads);
           return stepped;
         });
+        if (request.command.type === "actor.policy-propose" && append.outcome === "committed") {
+          const payload = request.command.payload as { evaluationId: string };
+          const document = {
+            kind: "clockgrove.decision-cognition-reads",
+            version: 1,
+            objectId: request.command.attribution.effectiveActorId,
+            inputRevision: BigInt(
+              (append.projectionDelta as { fromRevision: string }).fromRevision,
+            ),
+            simulationTime: BigInt(
+              (append.stableResult as { simulationTime: string }).simulationTime,
+            ),
+            reads: [],
+            evaluationId: payload.evaluationId,
+          };
+          await insertDecisionCognitionReads(
+            this.client,
+            key,
+            {
+              commandId: request.command.commandId,
+              principalId: request.authorization.principalId,
+              authorityDecisionId: request.authorityDecision.authorityDecisionId,
+            },
+            [
+              {
+                draftIndex: 0,
+                objectId: request.command.attribution.effectiveActorId,
+                simulationTime: BigInt(
+                  (append.stableResult as { simulationTime: string }).simulationTime,
+                ),
+                documentVersion: 1,
+                document: encodeCanonicalNode(document),
+                readsHash: await sha256Hex(canonicalBytes(document)),
+              },
+            ],
+          );
+        }
         const appended = await this.client.query(
           `SELECT clockgrove.append_command($1::jsonb, $2::text) AS result`,
           [encodeAppend(request, append), appendStage],
