@@ -31,9 +31,8 @@ Repository facts for contributors, human or agent.
   pnpm install --frozen-lockfile --ignore-scripts
   ```
 
-- Install before checks. Repair stale copied dependencies or compiler shim metadata with
-  `pnpm -r install --frozen-lockfile --ignore-scripts --force`. A normal frozen install
-  can retain executable shims whose absolute targets name a previous checkout.
+- Repair stale compiler shims after relocating a checkout with
+  `pnpm -r install --frozen-lockfile --ignore-scripts --force`.
 - If an install script not approved under `allowBuilds` runs, stop and report it to the maintainer ([Dependency install scripts](#dependency-install-scripts)).
 - Work in the checkout you were given. Extra git worktrees each need their own install.
 
