@@ -89,11 +89,14 @@ export async function extractIngestionSource(
   bytes: Uint8Array,
   pdf: IngestionPdfExtractor,
   transcription?: IngestionTranscriptionPort,
+  durationMs?: number,
 ): Promise<IngestionExtraction> {
   if (mediaType === "audio/ogg" || mediaType === "audio/mp4") {
     if (transcription === undefined) throw new Error("transcription_unavailable");
     const result = await transcription.transcribe({ audio: bytes, mediaType });
     const transcript = decodeIngestionTranscript(result.words);
+    if (durationMs === undefined || transcript.some((word) => word.endMs > durationMs))
+      throw new Error("invalid transcription timestamp");
     return {
       extractor: result.model,
       extractorVersion: result.version,

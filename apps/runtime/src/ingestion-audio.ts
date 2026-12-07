@@ -4,10 +4,15 @@ import {
   IngestionMediaTypeError,
   type IngestionRequestInput,
 } from "@clockgrove/contracts";
-import { parseBuffer } from "music-metadata";
+
+import { parseBuffer, parseFromTokenizer } from "music-metadata";
+
+import { fromBuffer } from "strtok3";
 
 /** Verifies the actual audio bytes before a request, artifact or provider call can be created. */
-export async function validateIngestionAudio(input: IngestionRequestInput): Promise<void> {
+export async function validateIngestionAudio(
+  input: IngestionRequestInput,
+): Promise<number | undefined> {
   if (input.mediaType !== "audio/ogg" && input.mediaType !== "audio/mp4") return;
   let format: Awaited<ReturnType<typeof parseBuffer>>["format"];
   try {
@@ -18,6 +23,13 @@ export async function validateIngestionAudio(input: IngestionRequestInput): Prom
     ));
   } catch {
     throw new IngestionMediaTypeError("invalid voice memo");
+  }
+  if (input.mediaType === "audio/ogg") {
+    const tokenizer = fromBuffer(input.source);
+    delete tokenizer.fileInfo.size;
+    await parseFromTokenizer(tokenizer, { duration: true, skipCovers: true });
+    if (tokenizer.position !== input.source.length)
+      throw new IngestionMediaTypeError("expected a single complete Ogg logical stream");
   }
   const valid =
     input.mediaType === "audio/ogg"
@@ -34,4 +46,5 @@ export async function validateIngestionAudio(input: IngestionRequestInput): Prom
     throw new IngestionAudioTooLongError();
   if (input.mediaType === "audio/mp4" && format.trackInfo?.length !== 1)
     throw new IngestionMediaTypeError("expected a single AAC audio track");
+  return (format.duration as number) * 1000;
 }

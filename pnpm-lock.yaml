@@ -248,6 +248,9 @@ importers:
       jose:
         specifier: 6.2.19
         version: 6.2.19
+      strtok3:
+        specifier: 10.8.0
+        version: 10.8.0
       music-metadata:
         specifier: 13.0.5
         version: 13.0.5(supports-color@10.2.2)

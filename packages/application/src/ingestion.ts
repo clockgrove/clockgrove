@@ -557,6 +557,10 @@ export interface IngestionPorts {
   readonly artifacts: ArtifactStore & ArtifactEraser;
   readonly pdf: IngestionPdfExtractor;
   readonly transcription?: IngestionTranscriptionPort;
+  readonly audioDuration?: (
+    mediaType: IngestionMediaType,
+    bytes: Uint8Array,
+  ) => Promise<number | undefined>;
   readonly externalObservations?: ExternalObservationPorts;
   readonly enqueueIndex: (
     messages: readonly QueueEnvelope<IngestionIndexPayload>[],
@@ -632,11 +636,14 @@ async function stepFrom(
       return { disposition: "continue" };
     }
     case "artifact_stored": {
+      const bytes = await storedSource(ports, authorization, record);
+      const durationMs = await ports.audioDuration?.(record.mediaType, bytes);
       const extraction = await extractIngestionSource(
         record.mediaType,
-        await storedSource(ports, authorization, record),
+        bytes,
         ports.pdf,
         ports.transcription,
+        durationMs,
       );
       await ports.store.transition(authorization, envelope, {
         from: "artifact_stored",
@@ -654,11 +661,7 @@ async function stepFrom(
       // A voice memo is chunked only from its committed transcript, never another model call.
       const extraction: IngestionExtraction =
         record.extraction?.transcript === undefined
-          ? await extractIngestionSource(
-              record.mediaType,
-              await storedSource(ports, authorization, record),
-              ports.pdf,
-            )
+          ? await extractIngestionSource(record.mediaType, bytes, ports.pdf)
           : {
               extractor: record.extraction.extractor,
               extractorVersion: record.extraction.extractorVersion,
@@ -723,7 +726,7 @@ async function stepFrom(
         ports.externalObservations,
         authorization,
         record,
-        await storedSource(ports, authorization, record),
+        bytes,
       );
       await ports.store.transition(authorization, envelope, {
         from: "coverage_verified",

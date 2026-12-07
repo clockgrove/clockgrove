@@ -135,6 +135,7 @@ import {
   withHyperdrivePostgreSqlClient,
 } from "./hyperdrive-postgres.js";
 import { ingestionDeletionPort, ingestionPort } from "./ingestion.js";
+import { validateIngestionAudio } from "./ingestion-audio.js";
 import { unpdfExtractor } from "./ingestion-pdf.js";
 import {
   PostgreSqlCausalInspector,
@@ -859,6 +860,10 @@ export function withIngestionPorts<T>(
       store: new PostgreSqlIngestionStore(client),
       artifacts,
       pdf: unpdfExtractor,
+      audioDuration: (mediaType, source) =>
+        validateIngestionAudio({ mediaType, source } as Parameters<
+          typeof validateIngestionAudio
+        >[0]),
       transcription: env.AI_GATEWAY_API_KEY
         ? new AiSdkTranscriptionAdapter((reference) =>
             reference === "AI_GATEWAY_API_KEY" ? env.AI_GATEWAY_API_KEY : undefined,

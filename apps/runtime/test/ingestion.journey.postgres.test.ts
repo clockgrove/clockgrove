@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-
 import {
   ArtifactTombstonedError,
   decodeCanonicalNode,
@@ -53,6 +52,7 @@ import {
 } from "../src/cloudflare-entry.js";
 import { capturedObservationPorts } from "../src/external-observations.js";
 import { ingestionDeletionPort, ingestionPort } from "../src/ingestion.js";
+import { validateIngestionAudio } from "../src/ingestion-audio.js";
 import { unpdfExtractor } from "../src/ingestion-pdf.js";
 import { ingestionIndexConsumer } from "../src/queues.js";
 import { ingestionWorkflowInstanceId } from "../src/routing.js";
@@ -88,6 +88,8 @@ const healthy = (client: PostgreSqlClient): IngestionPorts => ({
   store: new PostgreSqlIngestionStore(client),
   artifacts: ingestionArtifactStore(client, { keyring, bucket, eraser: bucket }),
   pdf: unpdfExtractor,
+  audioDuration: (mediaType, source) =>
+    validateIngestionAudio({ mediaType, source } as Parameters<typeof validateIngestionAudio>[0]),
   async enqueueIndex(messages) {
     await withClient(cluster.fixture.environment, async (queueClient) => {
       const store = new PostgreSqlIngestionStore(queueClient);
@@ -643,6 +645,9 @@ it("refuses actual audio over ten minutes and malformed audio before storing or 
     status: 415,
     body: { error: "unsupported_media_type" },
   });
+  expect(
+    await post(audioBody(Buffer.concat([fixture("memo.ogg"), fixture("too-long.ogg")]), "chained")),
+  ).toEqual({ status: 415, body: { error: "unsupported_media_type" } });
   expect(await rows()).toBe(before);
 }, 60_000);
 
@@ -1870,5 +1875,27 @@ it("records captured weather with its pinned time mapping, retries its command r
     await truth(
       "DROP TRIGGER fixture_captured_arrival ON clockgrove.ingestion_requests; DROP FUNCTION public.fixture_captured_arrival()",
     );
+  }
+}, 60_000);
+
+it("rejects provider timestamps beyond the immutable AAC source before extraction commits", async () => {
+  const transcriber = new ScriptedTranscriber([
+    {
+      model: "scripted-transcription",
+      version: "1",
+      words: [{ text: "impossible", startMs: 0, endMs: 5000 }],
+    },
+  ]);
+  starter = (envelope) => run(envelope, (ports) => ({ ...ports, transcription: transcriber }));
+  try {
+    const audio = fixture("memo.m4a");
+    await post(audioBody(audio, "impossible-time", "audio/mp4"));
+    expect(
+      await truth(
+        `SELECT state FROM clockgrove.ingestion_requests WHERE request_id = '${requestIdOf(audio, "impossible-time")}'`,
+      ),
+    ).toBe("failed");
+  } finally {
+    starter = realRun;
   }
 }, 60_000);
