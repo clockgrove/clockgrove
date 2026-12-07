@@ -169,5 +169,4 @@ Proposals: attribution; decisions require `runtime:world-operate`.
 
 ### Text extraction
 
-`GraphExtractionRecorded` stores proposals and contradiction evidence for model-free replay.
-PostgreSQL commits accepted claims with the record. World facts remain unchanged.
+`GraphExtractionRecorded` stores proposals, accepted claim IDs and contradictions; replay ignores live policy. Batches fit gateway limits. PostgreSQL commits claims atomically; world facts persist.

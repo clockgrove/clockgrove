@@ -20,6 +20,7 @@ export interface GraphExtractionInput {
 export interface GraphExtractionRecord {
   readonly status: "completed" | "unavailable";
   readonly proposals: readonly GraphExtractionProposal[];
+  readonly acceptedClaimIds: readonly string[];
   readonly contradictions?: readonly {
     readonly proposalId: string;
     readonly evidenceEventId: string;
@@ -46,7 +47,7 @@ export async function extractGraphProposals(
   const previous = await ports.recorded();
   if (previous?.status === "completed") return previous;
   const value = await ports.propose(input);
-  if (value === undefined) return { status: "unavailable", proposals: [] };
+  if (value === undefined) return { status: "unavailable", proposals: [], acceptedClaimIds: [] };
   const source: GraphExtractionSource = {
     sourceHash: input.sourceHash,
     extractor: policy.extractor,
@@ -60,6 +61,12 @@ export async function extractGraphProposals(
   const record: GraphExtractionRecord = {
     status: "completed",
     proposals,
+    acceptedClaimIds: proposals
+      .filter(
+        (proposal) =>
+          proposal.content.kind === "claim" && graphProposalMeetsPolicy(proposal, policy),
+      )
+      .map((proposal) => proposal.proposalId),
     ...(contradictions === undefined ? {} : { contradictions }),
   };
   await ports.commit(record);

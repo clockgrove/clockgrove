@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {
+  extractGraphProposals,
   type IngestionPorts,
   type IngestionWorkflowEnvelope,
   ingestionRequestId,
@@ -12,6 +13,7 @@ import {
   runIngestionStep,
 } from "@clockgrove/application";
 import { decodeGraphExtractionProposals, decodeOpaqueId } from "@clockgrove/contracts";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   createModelGateway,
   InMemoryModelBudget,
@@ -23,6 +25,7 @@ import {
   ingestionArtifactStore,
   MemoryR2Bucket,
   PostgreSqlIngestionStore,
+  PostgreSqlInspectorAudit,
   PostgreSqlJournalRangeSource,
   PostgreSqlWorldGraphStore,
   PostgreSqlWorldProvisioningStore,
@@ -36,7 +39,9 @@ import {
   type InstalledGraphExtractionPolicy,
   runSourceGraphExtraction,
 } from "../src/graph-extraction.js";
+import { ingestionPort } from "../src/ingestion.js";
 import { unpdfExtractor } from "../src/ingestion-pdf.js";
+import { testPlayerCaller } from "./trusted-context.js";
 import {
   type DatabaseFixture,
   packWorld,
@@ -60,7 +65,7 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
       alias: {
         alias: "graph.extract",
         policyVersion: "fixture@1",
-        maxInputTokens: 100000,
+        maxInputTokens: 45000,
         maxOutputTokens: 4096,
         timeouts: { firstByteMs: 1000, idleMs: 1000, totalMs: 5000 },
         routes: [
@@ -151,6 +156,11 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
         confidence: 100,
         content: { kind: "identity-link", mention: "The mayor", targetId: "fixture.keeper" },
       },
+      {
+        span: { byteStart: 0, byteEnd: 30 },
+        confidence: 5000,
+        content: { kind: "claim", statement: "A tentative source claim." },
+      },
     ];
     const decoded = await decodeGraphExtractionProposals(outputs, {
       sourceHash,
@@ -187,25 +197,57 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
         },
       );
     });
+    await sql(`INSERT INTO clockgrove.graph_nodes
+      SELECT tenant_id,world_id,timeline_id,'fixture.large-fact-'||n,'object',first_event_id,access_class,principal_id
+      FROM (SELECT * FROM clockgrove.graph_nodes WHERE node_kind='object' ORDER BY node_id LIMIT 1) node
+      CROSS JOIN generate_series(1,513) n`);
+    await sql(`INSERT INTO clockgrove.graph_edges
+      (tenant_id,world_id,timeline_id,edge_id,edge_type,from_node,to_node,source_event_id,valid_from,recorded_from,access_class,principal_id)
+      SELECT tenant_id,world_id,timeline_id,'zz-graph-size-'||lpad(n::text,4,'0'),edge_type,
+      'fixture.large-fact-'||n,to_node,source_event_id,valid_from,recorded_from,access_class,principal_id
+      FROM (SELECT * FROM clockgrove.graph_edges WHERE edge_type='located-in' ORDER BY edge_id LIMIT 1) fact
+      CROSS JOIN generate_series(1,513) n`);
     const factsBefore = await sql(
       "SELECT coalesce(json_agg(e ORDER BY edge_id),'[]')::text FROM clockgrove.graph_edges e WHERE edge_type IN ('located-in','parent-of','member-of')",
     );
     const evidence = await sql(
       "SELECT source_event_id FROM clockgrove.graph_edges WHERE edge_type='located-in' ORDER BY edge_id LIMIT 1",
     );
-    const provider = new ScriptedModelProvider({
+    const extractionProvider = new ScriptedModelProvider({
       "fixture-graph": [
         { kind: "reply", chunks: [JSON.stringify(outputs)], inputTokens: 10, outputTokens: 10 },
-        {
-          kind: "reply",
-          chunks: [
-            JSON.stringify([{ proposalId: decoded[0]!.proposalId, evidenceEventId: evidence }]),
-          ],
-          inputTokens: 10,
-          outputTokens: 10,
-        },
       ],
     });
+    const compared: string[] = [];
+    const calls: unknown[] = [];
+    const provider = {
+      calls,
+      stream(call: import("@clockgrove/model-gateway").RouteCall) {
+        calls.push(call);
+        if (call.system.startsWith("Extract attributed")) return extractionProvider.stream(call);
+        const input = JSON.parse(call.messages[0]!.text);
+        compared.push(...input.facts.map((fact: { id: string }) => fact.id));
+        const lastPage = input.facts.some(
+          (fact: { id: string }) => fact.id === "zz-graph-size-0513",
+        );
+        return new ScriptedModelProvider({
+          "fixture-graph": [
+            {
+              kind: "reply",
+              chunks: [
+                JSON.stringify(
+                  lastPage
+                    ? [{ proposalId: decoded[0]!.proposalId, evidenceEventId: evidence }]
+                    : [],
+                ),
+              ],
+              inputTokens: 10,
+              outputTokens: 10,
+            },
+          ],
+        }).stream(call);
+      },
+    };
     const gateway = createModelGateway({
       aliases: [policy.alias],
       adapters: { "vercel-ai-gateway": provider },
@@ -265,10 +307,47 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
         ),
       ).toBe(text);
       enabled = true;
-      await runIngestionStep(envelope, ports);
-      await runIngestionStep(envelope, ports);
-      expect(provider.calls).toHaveLength(2);
-      expect(await sql("SELECT count(*) FROM clockgrove.graph_proposals")).toBe("2");
+      const repeat = ingestionPort({
+        withStore: async (operation) => operation(store),
+        withAudit: async (operation) => operation(new PostgreSqlInspectorAudit(client)),
+        startWorkflow: async (retry) => {
+          await runIngestionStep(retry, ports);
+        },
+      });
+      const context = constructTrustedExecutionContext({
+        ...testPlayerCaller,
+        version: 1,
+        ...scope,
+        principalId: auth.principalId,
+        worldMembershipId: "graph-source-member",
+        personaId: "graph-persona",
+        roles: [],
+        grants: ["runtime:world-ingest"],
+        privacyCeiling: auth.privacyCeiling,
+        correlationId: requestId,
+        requestId,
+        codeVersion: "test",
+        protocolVersion: 1,
+      });
+      const repeatInput = {
+        scope,
+        targetSpaceIds: [scope.spaceId],
+        source,
+        mediaType: "text/plain" as const,
+        privacyClass: "conversation" as const,
+        authorityMode: "unverified-artifact" as const,
+        retention: "durable" as const,
+        refresh: "none" as const,
+        clientRequestKey: "graph-document",
+      };
+      await repeat.inspect(repeatInput, context);
+      const completedCalls = provider.calls.length;
+      await repeat.inspect(repeatInput, context);
+      expect(provider.calls.length).toBe(completedCalls);
+      expect(compared.filter((id) => id.startsWith("zz-graph-size-"))).toHaveLength(513);
+      expect(new Set(compared).size).toBe(compared.length);
+      expect(provider.calls.length).toBeGreaterThan(3);
+      expect(await sql("SELECT count(*) FROM clockgrove.graph_proposals")).toBe("3");
       expect(await sql("SELECT statement FROM clockgrove.graph_claims")).toBe(
         "The snack dish is in the attic.",
       );
@@ -283,13 +362,11 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
       expect(await sql("SELECT count(*) FROM clockgrove.graph_proposal_decisions")).toBe("0");
       expect(
         await sql(
-          "SELECT byte_start||'|'||byte_end||'|'||extractor||'|'||extractor_version||'|'||confidence FROM clockgrove.graph_proposals WHERE content->>'kind'='claim'",
+          "SELECT byte_start||'|'||byte_end||'|'||extractor||'|'||extractor_version||'|'||confidence FROM clockgrove.graph_proposals WHERE confidence=9500",
         ),
       ).toBe("0|31|fixture-scripted|1|9500");
       expect(
-        await sql(
-          "SELECT proposal_id FROM clockgrove.graph_proposals WHERE content->>'kind'='claim'",
-        ),
+        await sql("SELECT proposal_id FROM clockgrove.graph_proposals WHERE confidence=9500"),
       ).toBe(decoded[0]!.proposalId);
       const proposalScope = { ...scope, sourceId: requestId, accessClass: "conversation" };
       expect(
@@ -308,6 +385,19 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
           "SELECT json_build_object('partitionId',partition_id,'streamId',stream_id,'simulationTime',simulation_time::text)::text FROM clockgrove.events WHERE event_type='GraphExtractionRecorded'",
         ),
       );
+      const replay = await extractGraphProposals(
+        { sourceHash, pages: [{ text }] },
+        { ...policy, claimConfidenceFloor: 0 },
+        {
+          recorded: async () => recorded,
+          propose: async () => {
+            throw new Error("replay called a model");
+          },
+          commit: async () => {
+            throw new Error("replay recalculated policy");
+          },
+        },
+      );
       await commitGraphExtraction(
         client,
         {
@@ -321,9 +411,10 @@ it("ingests text, gates attributed claims, journals contradictions and replays w
             privacyCeiling: { version: 1, allowedCategories: ["conversation", "public_scene"] },
           },
         },
-        recorded,
-        policy,
+        replay,
       );
+      expect(await sql("SELECT count(*) FROM clockgrove.graph_claims")).toBe("1");
+      expect(recorded.acceptedClaimIds).toEqual([decoded[0]!.proposalId]);
       expect(
         await sql(
           "SELECT count(*) FROM clockgrove.events WHERE event_type='GraphExtractionRecorded'",

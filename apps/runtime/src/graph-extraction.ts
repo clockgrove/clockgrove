@@ -1,5 +1,10 @@
 import type { GraphExtractionInput } from "@clockgrove/application";
-import { type ModelAttribution, type ModelGateway, z } from "@clockgrove/model-gateway";
+import {
+  inputTokenBound,
+  type ModelAttribution,
+  type ModelGateway,
+  z,
+} from "@clockgrove/model-gateway";
 
 /** Provider-neutral structured gateway adapter; source attribution is added by the application decoder. */
 export function graphExtractionRoute(options: {
@@ -168,7 +173,7 @@ export async function runSourceGraphExtraction(
         },
       }),
       contradictions: (proposals) => graphContradictions(client, scope, gateway, policy, proposals),
-      commit: (output) => commitGraphExtraction(client, scope, output, policy),
+      commit: (output) => commitGraphExtraction(client, scope, output),
     },
   );
 }
@@ -255,35 +260,64 @@ async function graphContradictions(
       },
     );
     if (facts.length === 0) return contradictions;
-    const outcome = await gateway.generateObject({
-      alias: policy.alias.alias,
-      callId: `graph-contradictions:${scope.sourceId}:${cursor}`,
-      attribution: {
-        tenantId: scope.tenantId,
-        worldId: scope.worldId,
-        actorId: scope.authorization.principalId,
-        principalId: scope.authorization.principalId,
-      },
-      system:
-        "Identify source claims that contradict the supplied canonical world facts. Return only proposal IDs and evidence IDs from the supplied lists. An absent or uncertain relationship is not a contradiction.",
-      messages: [{ role: "user", text: JSON.stringify({ proposals, facts }) }],
-      schema: z
-        .array(z.object({ proposalId: z.string(), evidenceEventId: z.string() }).strict())
-        .max(GRAPH_MAX_SOURCE_PROPOSALS),
-    });
-    if (outcome.status !== "completed")
-      throw new Error("graph contradiction assessment unavailable");
-    contradictions.push(
-      ...outcome.value.filter((item) => {
-        if (
-          seen.has(item.proposalId) ||
-          !proposals.some((p) => p.proposalId === item.proposalId && p.content.kind === "claim") ||
-          !facts.some((f) => f.evidence === item.evidenceEventId)
-        )
-          return false;
-        seen.add(item.proposalId);
-        return true;
-      }),
+    const schema = z
+      .array(z.object({ proposalId: z.string(), evidenceEventId: z.string() }).strict())
+      .max(GRAPH_MAX_SOURCE_PROPOSALS);
+    const jsonSchema = z.toJSONSchema(schema);
+    const system =
+      "Identify source claims that contradict the supplied canonical world facts. Return only proposal IDs and evidence IDs from the supplied lists. An absent or uncertain relationship is not a contradiction.";
+    const assess = async (
+      claims: typeof proposals,
+      candidates: typeof facts,
+      batch: string,
+    ): Promise<void> => {
+      const messages = [
+        { role: "user" as const, text: JSON.stringify({ proposals: claims, facts: candidates }) },
+      ];
+      if (inputTokenBound({ system, messages }, jsonSchema) > policy.alias.maxInputTokens) {
+        if (candidates.length > 1) {
+          const middle = Math.ceil(candidates.length / 2);
+          await assess(claims, candidates.slice(0, middle), `${batch}:0`);
+          await assess(claims, candidates.slice(middle), `${batch}:1`);
+        } else if (claims.length > 1) {
+          const middle = Math.ceil(claims.length / 2);
+          await assess(claims.slice(0, middle), candidates, `${batch}:0`);
+          await assess(claims.slice(middle), candidates, `${batch}:1`);
+        } else throw new Error("graph contradiction input exceeds model context");
+        return;
+      }
+      const outcome = await gateway.generateObject({
+        alias: policy.alias.alias,
+        callId: `graph-contradictions:${scope.sourceId}:${cursor}:${batch}`,
+        attribution: {
+          tenantId: scope.tenantId,
+          worldId: scope.worldId,
+          actorId: scope.authorization.principalId,
+          principalId: scope.authorization.principalId,
+        },
+        system,
+        messages,
+        schema,
+      });
+      if (outcome.status !== "completed")
+        throw new Error("graph contradiction assessment unavailable");
+      contradictions.push(
+        ...outcome.value.filter((item) => {
+          if (
+            seen.has(item.proposalId) ||
+            !claims.some((p) => p.proposalId === item.proposalId && p.content.kind === "claim") ||
+            !candidates.some((f) => f.evidence === item.evidenceEventId)
+          )
+            return false;
+          seen.add(item.proposalId);
+          return true;
+        }),
+      );
+    };
+    await assess(
+      proposals.filter((p) => p.content.kind === "claim"),
+      facts,
+      "page",
     );
     if (facts.length < 512) return contradictions;
     cursor = facts[facts.length - 1]!.id;

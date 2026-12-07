@@ -118,11 +118,8 @@ export async function commitGraphExtraction(
   client: PostgreSqlClient,
   scope: import("@clockgrove/application").GraphExtractionScope,
   record: import("@clockgrove/application").GraphExtractionRecord,
-  policy: import("@clockgrove/application").GraphExtractionPolicy,
 ): Promise<void> {
-  const { graphExtractionJournalRequest, graphProposalMeetsPolicy } = await import(
-    "@clockgrove/application"
-  );
+  const { graphExtractionJournalRequest } = await import("@clockgrove/application");
   const { executeJournalStatement } = await import("./postgres-journal.js");
   const request = await graphExtractionJournalRequest(scope, record);
   await withClientTransaction(client, { authorization: scope.authorization }, async () => {
@@ -130,7 +127,10 @@ export async function commitGraphExtraction(
     const proposalScope = { ...scope, accessClass: scope.privacyClass };
     await writeGraphProposalsInTransaction(client, proposalScope, record.proposals);
     for (const proposal of record.proposals) {
-      if (proposal.content.kind === "claim" && graphProposalMeetsPolicy(proposal, policy)) {
+      if (
+        proposal.content.kind === "claim" &&
+        record.acceptedClaimIds.includes(proposal.proposalId)
+      ) {
         await acceptGraphClaimInTransaction(
           client,
           proposalScope,

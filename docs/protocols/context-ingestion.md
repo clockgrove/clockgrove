@@ -158,7 +158,7 @@ Interrupted or racing puts can leave unreferenced sealed objects (at most 20 MiB
 `durable/<tenant>/sha256/`; nothing removes them. Exhausted post-put transition retries record
 `failed` with the artifact ID.
 
-Workflow IDs frame tenant and request ([runtime runbook](../runbooks/runtime.md)); repeating an open
+Workflow IDs frame tenant and request ([runtime runbook](../runbooks/runtime.md)); repeating an open or available
 request restarts errored, terminated or completed instances. The cron sweep (`open_ingestion_requests`,
 `reconcileOpenIngestion`) picks 25 requests stalled for 15 minutes: open requests and `available` or
 `failed` requests due to end. `ingestion_reconcile_picks` stamps picks; least-recently-picked ordering
@@ -248,4 +248,4 @@ PostgreSQL enforces span bounds, hashes and authority provenance. Testimony such
 remains retrievable testimony and changes no world event, belief or graph fact.
 
 Optional `graph-extract` follows lexical publication. Disabled routes leave the source
-`available` for retry. See [graph extraction](world-graph.md#text-extraction).
+`available`; repeating the request retries extraction. See [graph extraction](world-graph.md#text-extraction).
