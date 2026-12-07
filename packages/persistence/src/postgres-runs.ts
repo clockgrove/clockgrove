@@ -2,6 +2,7 @@ import {
   type ArtifactStore,
   type CapabilityEvidence,
   CONTEXT_PROMPT_VERSION,
+  canonicalBytes,
   type ModelUsage,
   type RuntimeAuthorizationContext,
   type TurnCommandRecord,
@@ -19,8 +20,9 @@ import {
   type RunSummary,
   type RunView,
 } from "@clockgrove/contracts";
-import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+
+import { sha256Hex } from "./r2-bucket.js";
 
 type Row = Record<string, unknown>;
 
@@ -107,8 +109,8 @@ function usageValues(usage: ModelUsage | undefined): (number | null)[] {
 }
 
 /** Activation identity is stable across run attempts. */
-export function policyEvaluationId(activationId: string): string {
-  return `policy-evaluation:${sha256Hex(canonicalBytes(activationId))}`;
+export async function policyEvaluationId(activationId: string): Promise<string> {
+  return `policy-evaluation:${await sha256Hex(canonicalBytes(activationId))}`;
 }
 
 export interface RecordedPolicyEvaluation {
@@ -289,7 +291,8 @@ export class PostgreSqlRunRecorder {
       `SELECT run_id FROM clockgrove.agent_runs WHERE tenant_id=$1 AND run_id=$2 FOR UPDATE`,
       [tenantId, runId],
     );
-    const existing = await this.findPolicyEvaluation(tenantId, activationId);
+    const evaluationId = await policyEvaluationId(activationId);
+    const existing = await this.readPolicyEvaluation(tenantId, evaluationId);
     if (existing !== null) return existing;
     await this.client.query(
       `INSERT INTO clockgrove.run_steps
@@ -298,19 +301,26 @@ export class PostgreSqlRunRecorder {
        SELECT $1,$2,$3,coalesce(max(step),0)+1,'policy_evaluation','succeeded',$4,
          $5,$6,'private_cognition',0,'Deterministic policy evaluated'
        FROM clockgrove.run_steps WHERE tenant_id=$1 AND run_id=$2`,
-      [tenantId, runId, sessionId, outcomeCode, policyEvaluationId(activationId), artifactId],
+      [tenantId, runId, sessionId, outcomeCode, evaluationId, artifactId],
     );
-    return { evaluationId: policyEvaluationId(activationId), runId, artifactId, outcomeCode };
+    return { evaluationId, runId, artifactId, outcomeCode };
   }
 
   async findPolicyEvaluation(
     tenantId: string,
     activationId: string,
   ): Promise<RecordedPolicyEvaluation | null> {
+    return this.readPolicyEvaluation(tenantId, await policyEvaluationId(activationId));
+  }
+
+  private async readPolicyEvaluation(
+    tenantId: string,
+    evaluationId: string,
+  ): Promise<RecordedPolicyEvaluation | null> {
     const result = await this.client.query(
       `SELECT evaluation_id, run_id, input_artifact_id, outcome_code FROM clockgrove.run_steps
        WHERE tenant_id=$1 AND evaluation_id=$2`,
-      [tenantId, policyEvaluationId(activationId)],
+      [tenantId, evaluationId],
     );
     const row = result.rows[0] as Row | undefined;
     return row === undefined
