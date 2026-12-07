@@ -9,6 +9,7 @@ import {
   tokensOfBytes,
 } from "@clockgrove/application";
 import {
+  type ActorDisclosure,
   type BrowserScope,
   type ContextInspectRequest,
   type ContextManifest,
@@ -22,6 +23,7 @@ import {
   MAX_CHANGE_SET_OPERATIONS,
   MAX_DOCUMENT_VERSIONS,
   resolveDocumentPath,
+  withholdingRule,
 } from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { WORLD_COMMAND_TIMEOUTS } from "./postgres-world-command.js";
@@ -161,9 +163,9 @@ export class PostgreSqlActorDocuments {
   /**
    * The turn's retrieved memories (issue 486, migration 0098): the session actor's own current
    * beliefs and `direct` episodes in the turn's scope that match the input, ranked, at most
-   * `RETRIEVAL_CANDIDATE_LIMIT`. The search returns their metadata only; `admit` decides from it
-   * which fit the budget, and only those texts are then read, keyed by `memoryKey`, as documents
-   * are. Both reads run in a savepoint of the caller's transaction under one deadline, the
+   * `RETRIEVAL_CANDIDATE_LIMIT`. For a pack that declares disclosure, the scoped indexed text is
+   * used to mark policy exclusions and discarded. `admit` sees only the candidates and their
+   * decisions. The included texts are read by `memoryKey`. Both reads run in a savepoint under the
    * runtime's statement bound (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs`), each statement getting
    * the time left. A read that fails, or is cancelled at the deadline (`57014`), answers
    * `unavailable`, and the turn's own transaction goes on. The reads write nothing, so the savepoint
@@ -174,6 +176,7 @@ export class PostgreSqlActorDocuments {
     sessionId: string,
     query: string,
     admit: (candidates: readonly MemoryCandidate[]) => readonly MemoryCandidate[],
+    disclosure?: ActorDisclosure,
   ): Promise<
     | {
         readonly candidates: readonly MemoryCandidate[];
@@ -190,21 +193,30 @@ export class PostgreSqlActorDocuments {
     try {
       await bound();
       const found = await this.client.query(
-        `SELECT source_kind, source_id, revision, byte_length, source_hash, rank, relationship
+        `SELECT source_kind, source_id, revision, byte_length, source_hash, rank, relationship,
+                CASE WHEN $4::boolean THEN content END AS disclosure_text
            FROM clockgrove.actor_memory_candidates($1, $2, $3)`,
-        [tenantId, sessionId, query],
+        [tenantId, sessionId, query, disclosure !== undefined],
       );
       const candidates: MemoryCandidate[] = (found.rows as Row[])
         .slice(0, RETRIEVAL_CANDIDATE_LIMIT)
-        .map((row) => ({
-          kind: row.source_kind as MemoryCandidate["kind"],
-          sourceId: String(row.source_id),
-          revision: Number(row.revision),
-          sourceHash: String(row.source_hash),
-          tokens: tokensOfBytes(Number(row.byte_length)),
-          score: Number(row.rank),
-          relationship: Number(row.relationship),
-        }));
+        .map((row) => {
+          const kind = row.source_kind as MemoryCandidate["kind"];
+          const withheldBy =
+            disclosure === undefined
+              ? undefined
+              : withholdingRule(disclosure, kind, String(row.disclosure_text));
+          return {
+            kind,
+            sourceId: String(row.source_id),
+            revision: Number(row.revision),
+            sourceHash: String(row.source_hash),
+            tokens: tokensOfBytes(Number(row.byte_length)),
+            score: Number(row.rank),
+            relationship: Number(row.relationship),
+            ...(withheldBy === undefined ? {} : { withheldBy }),
+          };
+        });
       await bound();
       return { candidates, texts: await this.memories(tenantId, sessionId, admit(candidates)) };
     } catch {

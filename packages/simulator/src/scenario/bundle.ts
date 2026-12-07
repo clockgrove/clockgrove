@@ -1,3 +1,4 @@
+import type { DisclosureMemoryKind } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import type { WorldPackArtifactRef } from "@clockgrove/world-pack-sdk";
 import type { GenesisBundle } from "../genesis.js";
@@ -42,6 +43,21 @@ export interface ScheduleRecord {
 }
 
 /** One executed plan: the canonical record of the main run or of a variant. */
+export interface ScenarioMemoryCitation {
+  readonly kind: DisclosureMemoryKind;
+  readonly id: string;
+  readonly revision: number;
+}
+
+export interface ScenarioMemoryAnswer {
+  readonly step: string;
+  readonly actor: string;
+  readonly question: string;
+  readonly answer: string;
+  readonly cited: readonly ScenarioMemoryCitation[];
+  readonly withheld: readonly (ScenarioMemoryCitation & { readonly policyRule: string })[];
+}
+
 export interface ScenarioRun {
   readonly name: string;
   readonly randomState: {
@@ -76,6 +92,8 @@ export interface ScenarioRun {
     readonly disposition?: "recorded-not-executed";
   };
   readonly perception: RecordList;
+  /** Present on runs whose plan asks at least one actor a question. */
+  readonly answers?: readonly ScenarioMemoryAnswer[];
   /**
    * Present only for a pack that declares cognitive actors: the perception, belief and relationship
    * policy versions, and each `direct` episode and belief revision settled after a kernel call, in order,

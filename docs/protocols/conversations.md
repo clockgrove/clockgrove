@@ -56,6 +56,12 @@ attacks this.
 - Every Talk attempt that reaches the model is one **run**, including retried and abandoned
   attempts ([runs](runs.md)).
 
+A cognitive actor named in its pack's [memory disclosure policy](context-assembly.md#context-assembly)
+answers a question from its own admitted memories. The scripted route uses a fixed wording for
+questions ending in `?` and says `I don't know.` when none are admitted. A reply with withheld
+memories says that it is withholding something. Other scripted inputs keep the count reply and
+fixture directives.
+
 ## Channel threads
 
 Create takes optional `channel` (`browser`, `cli` or `fake`) and `threadId`. An explicit thread is

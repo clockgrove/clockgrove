@@ -62,6 +62,8 @@ see or do.
 
 ## Other files
 
+- `scenarios/memory-answers.json` pins the keeper's disclosed meal episode and the companion's
+  answer without a relevant memory.
 - The manifest lists no assets; a client that draws this world brings its own.
 - `runtime.json` holds only the local world's model routes and approver.
 - `local-scenarios/` holds the local world's named states

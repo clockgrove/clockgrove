@@ -45,6 +45,7 @@ import {
   type ProvisioningRefusal,
   ProvisioningStageError,
   type ProvisionWorldRequest,
+  promptDisclosure,
   type RuleFiringCommand,
   type RuntimeLogger,
   recordMetric,
@@ -2883,6 +2884,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         caretakerMessages,
         input,
         prompt.includes(TOOL_EVIDENCE_HEADING),
+        promptDisclosure(prompt),
       );
       if (reply.command === undefined) return reply;
       const scene = await this.perceive(

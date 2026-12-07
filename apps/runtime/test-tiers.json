@@ -431,6 +431,11 @@
     "seconds": 0,
     "claim": "Projects the installed pack and its routes as facts"
   },
+  "test/memory-answers.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 5.6,
+    "claim": "The runtime disclosure boundary keeps policy-withheld memories out of Talk prompts and records their exclusions under PostgreSQL authorization"
+  },
   "test/mcp-actor.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 11,

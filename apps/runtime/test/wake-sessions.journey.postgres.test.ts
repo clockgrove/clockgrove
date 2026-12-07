@@ -83,7 +83,7 @@ it("a day of heartbeats rotates wake sessions and leaves the person free to talk
       ...owner.scope,
       sessionId,
       messageId: "after-a-day",
-      text: "Are you there?",
+      text: "Hello again.",
     });
     expect(JSON.stringify(talked)).toContain("Scripted fixture reply");
     expect(await counts()).toBe("0/2 1/8 2/8 3/8");

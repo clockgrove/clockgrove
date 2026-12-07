@@ -1,5 +1,8 @@
 export class ContractDecodeError extends TypeError {
-  constructor(path: string, message: string) {
+  constructor(
+    readonly path: string,
+    message: string,
+  ) {
     super(`${path}: ${message}`);
     this.name = "ContractDecodeError";
   }

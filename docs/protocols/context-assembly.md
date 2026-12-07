@@ -159,8 +159,7 @@ a session that addresses the actor reads that actor's documents, but never anoth
 
 ## Context assembly
 
-Each turn attempt assembles its context before its run opens, under the participant's own
-authorization.
+Each attempt assembles context under the participant's authorization before opening a run.
 
 1. **Candidates.**
    - `actor_context_candidates(tenant, session)` returns metadata of every document of the session's
@@ -168,11 +167,9 @@ authorization.
      `sessions/*/summary.md`, and `null` session, hash and length.
    - History: the session's newest messages at or before its input revision, up to the world's
      history window. The turn's input is a candidate too.
-   - Memories: the session actor's current belief revisions and `direct` episodes that match any
-     lexeme of the input, on its timeline and fork ancestry (`actor_memory_candidates`,
-     [cognitive events](cognitive-events.md#the-search-projection)). At most 20, in search
-     order, metadata only (kind, ID, revision, hash, byte length, rank). Another actor's or world's
-     cognition is never returned or ranked.
+   - Memories: up to 20 current beliefs and `direct` episodes matching an input lexeme, scoped to
+     the session actor, timeline and fork ancestry
+     ([search projection](cognitive-events.md#the-search-projection)).
    - The search runs in a savepoint under the runtime's statement bound
      (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs`, 10 s), shared with step 4's read. Any failure or
      cancellation (`57014`) records one excluded entry: `source: "retrieval"`,
@@ -180,8 +177,9 @@ authorization.
      memories.
 2. **Authorization, before any text is read.** Another session's summary is excluded
    `other_session_private`; an archived document `document_archived`. Their text is never read.
-3. **Budget.** See [the budget](#the-budget). A source that does not fit is excluded `token_budget`,
-   and its text is never read.
+3. **Disclosure and budget.** The installed policy can withhold retrieved memories before
+   budgeting. The manifest records `disclosure_withheld` and the matching `policyRule` ID. The
+   prompt omits their text. A source over [the budget](#the-budget) is excluded `token_budget`.
 4. **Read.** Only admitted text is read: documents in one query under RLS, memories in one keyed read
    in step 1's savepoint, messages decrypted from the session's artifacts. A document whose text does
    not match its candidate hash and length fails the assembly.
@@ -197,12 +195,12 @@ authorization.
 
 The prompt is `{ model, sessionId, caretakerMessages, promptVersion: "context-prompt-v1",
 manifestHash, protected, governed, untrusted }`. Each part is `{ source, version, text }`.
+For an actor named by a disclosure policy, `withheld` counts matching memories without naming them.
 
-A prompt that includes a document or memory is stored as a `private_cognition` artifact; otherwise
-as `conversation`. The runtime adds `private_cognition` to the participant's ceiling for that one
-write. Reading it through the [run inspector](runs.md#inspector-api) needs a participant whose own
-ceiling holds `conversation` and `private_cognition`. A conversation-only participant reads only the
-manifest.
+Prompts with documents, memories or a positive withholding count use the `private_cognition`
+artifact class. The runtime extends the participant's ceiling for that write alone. The
+[run inspector](runs.md#inspector-api) requires both `conversation` and `private_cognition` to read
+the prompt. Other prompts use `conversation`.
 
 ### The budget
 

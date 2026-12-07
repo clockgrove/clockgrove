@@ -1,4 +1,5 @@
 import {
+  ACTOR_MEMORY_CANDIDATE_LIMIT,
   type ContextExclusionRule,
   type ContextManifestEntry,
   type ContextSection,
@@ -52,7 +53,7 @@ export const CONTEXT_PROMPT_VERSION = "context-prompt-v1";
  * (`actor_memory_candidates`, migration 0098) and `memoryDecisions` applies it again to whatever
  * reaches assembly, so a manifest holds at most 20 such entries (0099's entry bound).
  */
-export const RETRIEVAL_CANDIDATE_LIMIT = 20;
+export const RETRIEVAL_CANDIDATE_LIMIT = ACTOR_MEMORY_CANDIDATE_LIMIT;
 /**
  * The most entries one manifest can hold, as `assembleContext` builds it: one per document candidate
  * (an actor holds at most `MAX_ACTOR_DOCUMENTS`), one per message of the largest history window, one
@@ -147,6 +148,8 @@ export interface MemoryCandidate {
   /** `ts_rank` in millionths. */
   readonly score: number;
   readonly relationship: number;
+  /** An installed disclosure rule matched this memory before budgeting. */
+  readonly withheldBy?: string;
 }
 
 /** The key a retrieved memory's text is read under. */
@@ -183,6 +186,8 @@ export interface ContextInputs {
    * passed its deadline. Absent or empty, the turn assembles exactly as before retrieval existed.
    */
   readonly retrieved?: readonly MemoryCandidate[] | "unavailable";
+  /** Whether the installed pack declares a disclosure policy for this cognitive actor. */
+  readonly declaresDisclosure?: true;
 }
 
 /** The document decision rules, newest first; a reassembly tries each until one reproduces. */
@@ -209,6 +214,7 @@ export interface AssembledContext {
   /** Included sources in prompt order. */
   readonly parts: readonly PromptPart[];
   readonly input: string;
+  readonly withheld?: number;
 }
 
 const KIND_ORDER: readonly DocumentKind[] = [
@@ -296,8 +302,8 @@ export interface MemoryDecision {
   readonly memory: MemoryCandidate;
   /** The memory's place in search order, from 1. */
   readonly position: number;
-  /** `null` admits it; `token_budget` when it does not fit. */
-  readonly rule: "token_budget" | null;
+  /** `null` admits it. */
+  readonly rule: "token_budget" | "disclosure_withheld" | null;
 }
 
 /**
@@ -317,6 +323,8 @@ export function memoryDecisions(
     if (rule === null) used += document.tokens ?? 0;
   const limit = inputs.tokenBudget - historyReserve(inputs);
   return retrieved.slice(0, RETRIEVAL_CANDIDATE_LIMIT).map((memory, index) => {
+    if (memory.withheldBy !== undefined)
+      return { memory, position: index + 1, rule: "disclosure_withheld" as const };
     const fits = used + memory.tokens <= limit;
     if (fits) used += memory.tokens;
     return { memory, position: index + 1, rule: fits ? null : ("token_budget" as const) };
@@ -460,14 +468,20 @@ export async function assembleContext(
         sessionId: null,
         state: "active" as const,
         sourceHash: memory.sourceHash,
-        tokens: memory.tokens,
+        tokens: rule === "disclosure_withheld" ? 0 : memory.tokens,
         trust: "untrusted" as const,
       };
       const rank = { score: memory.score, relationship: memory.relationship, position };
       if (rule !== null) {
-        // Never read, as a document over the budget is not.
         drafts.push({
-          entry: { ...base, decision: "excluded", rule, section: null, rank },
+          entry: {
+            ...base,
+            decision: "excluded",
+            rule,
+            section: null,
+            rank,
+            ...(memory.withheldBy === undefined ? {} : { policyRule: memory.withheldBy }),
+          },
           text: "",
           order: 0,
         });
@@ -556,6 +570,9 @@ export async function assembleContext(
       text: draft.text,
     })),
     input,
+    ...(inputs.declaresDisclosure === true
+      ? { withheld: memories.filter(({ rule }) => rule === "disclosure_withheld").length }
+      : {}),
   };
 }
 
@@ -611,7 +628,10 @@ export function recordedInputs(
         sequence: entry.version,
         role: entry.label === "actor" ? "actor" : "caretaker",
       });
-    else if ((entry.source === "belief" || entry.source === "episode") && entry.rank)
+    else if ((entry.source === "belief" || entry.source === "episode") && entry.rank) {
+      const withheld = entry.rule === "disclosure_withheld";
+      if (withheld && entry.policyRule === undefined)
+        throw new Error("a withheld memory has no disclosure rule");
       memories.push({
         memory: {
           kind: entry.source,
@@ -621,10 +641,11 @@ export function recordedInputs(
           tokens: entry.tokens,
           score: entry.rank.score,
           relationship: entry.rank.relationship,
+          ...(withheld ? { withheldBy: entry.policyRule } : {}),
         },
         position: entry.rank.position,
       });
-    else if (entry.source === "retrieval") unavailable = true;
+    } else if (entry.source === "retrieval") unavailable = true;
   }
   const retrieved = unavailable
     ? ("unavailable" as const)
@@ -660,10 +681,44 @@ export function renderPrompt(
     ...header,
     promptVersion: CONTEXT_PROMPT_VERSION,
     manifestHash: context.manifestHash,
+    ...(context.withheld === undefined ? {} : { withheld: context.withheld }),
     protected: section("protected"),
     governed: section("governed"),
     untrusted: section("untrusted"),
   });
+}
+
+/** Reads the trusted header and the admitted memories of a stored prompt. Tool evidence, if any,
+ * is framed after its first JSON line. */
+export function promptDisclosure(
+  prompt: string,
+): { readonly withheld: number; readonly texts: readonly string[] } | undefined {
+  const [header] = prompt.split("\n", 1);
+  if (header === undefined || !header.startsWith("{")) return undefined;
+  let value: {
+    promptVersion?: unknown;
+    withheld?: unknown;
+    untrusted?: readonly { readonly source?: string; readonly text?: unknown }[];
+  };
+  try {
+    value = JSON.parse(header);
+  } catch {
+    return undefined;
+  }
+  if (
+    value.promptVersion !== CONTEXT_PROMPT_VERSION ||
+    typeof value.withheld !== "number" ||
+    !Number.isSafeInteger(value.withheld) ||
+    value.withheld < 0 ||
+    !Array.isArray(value.untrusted)
+  )
+    return undefined;
+  const texts = value.untrusted.flatMap((part) =>
+    (part?.source === "belief" || part?.source === "episode") && typeof part.text === "string"
+      ? [part.text]
+      : [],
+  );
+  return { withheld: value.withheld, texts };
 }
 
 /** A document change a model proposes: a path it returned and the content to write there. */

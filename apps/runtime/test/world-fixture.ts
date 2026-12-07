@@ -230,6 +230,15 @@ interface PackVariant {
 }
 
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
+  "fixture/reference+disclose-all": {
+    base: "fixture/reference",
+    rewrites: {
+      "policies/disclosure.json": (resource) => ({
+        ...(resource as Record<string, unknown>),
+        actors: [],
+      }),
+    },
+  },
   "fixture/reference+rule-fanout": {
     base: "fixture/reference",
     rewrites: {
