@@ -1,3 +1,5 @@
+import { readFileSync, writeFileSync } from "node:fs";
+
 import {
   type ConsolidationPorts,
   type ConsolidationStore,
@@ -39,6 +41,11 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { describe, expect, it } from "vitest";
+import {
+  CONSOLIDATION_CASE,
+  scoreConsolidation,
+  // @ts-expect-error -- repository-local JavaScript evaluation has no declaration file.
+} from "../../../scripts/eval-consolidation.mjs";
 import { consolidationSummaryRoute } from "../src/consolidation.js";
 import { gatewayShadowDecider } from "../src/decision-shadow.js";
 import {
@@ -184,6 +191,126 @@ const counts = (database: JournalDatabase) =>
   );
 
 describe("consolidation jobs over PostgreSQL", () => {
+  it(CONSOLIDATION_CASE, async () => {
+    const corpus = JSON.parse(
+      readFileSync(
+        new URL("../../../tests/evals/consolidation/corpus/corpus.json", import.meta.url),
+        "utf8",
+      ),
+    ) as {
+      id: string;
+      sources: { eventId: string; episodeId: string; sourceEventType: string; reason: string }[];
+      expected: { text: string; cites: string[] }[];
+      providerReply: { sentences: { text: string; cites: string[] }[] };
+      contradictions: string[][];
+    };
+    const { database, ports } = await world([]);
+    try {
+      // Two incompatible reports about the same time remain testimony, never physical truth.
+      const sources = corpus.sources.map((source, index) => ({
+        ...episode(index + 4, 3500),
+        episodeId: source.episodeId,
+        label: "hearsay",
+        provenance: {
+          ...episode(index + 4, 3500).provenance,
+          acquisition: "testimony",
+          epistemic: "hearsay",
+        },
+        sourceEventType: source.sourceEventType,
+        salience: { ...episode(index + 4, 3500).salience, reason: source.reason },
+      }));
+      for (const [index, payload] of sources.entries()) {
+        await database.truth(`INSERT INTO clockgrove.cognitive_events
+          (tenant_id,world_id,timeline_id,actor_id,actor_sequence,event_id,event_type,schema_version,
+           simulation_time,privacy_class,payload,payload_hash,principal_id,command_id,authority_decision_id)
+          VALUES ('${TENANT}','${WORLD}','${TIMELINE}','${KEEPER}',${index + 5},'${corpus.sources[index]!.eventId}',
+          'EpisodeRecorded',2,3500,'private_cognition',${json(payload)},'${hash(payload)}',
+          'system:world:${WORLD}','command-seed','authority-seed')`);
+      }
+      const alias = productionAliases("consolidation.summary", "unused")[0]!;
+      const provider = new ScriptedModelProvider({
+        [alias.routes[0]!.id]: [
+          {
+            kind: "reply",
+            chunks: [JSON.stringify(corpus.providerReply)],
+            inputTokens: 100,
+            outputTokens: 100,
+          },
+        ],
+      });
+      const gateway = createModelGateway({
+        aliases: [{ ...alias, routes: [alias.routes[0]!] }],
+        adapters: { "vercel-ai-gateway": provider },
+        budget: new InMemoryModelBudget(() => 1_000_000),
+        accounting: { record: () => undefined },
+      });
+      const generated = {
+        ...ports,
+        decider: undefined,
+        summarize: consolidationSummaryRoute(gateway, {
+          tenantId: TENANT,
+          worldId: WORLD,
+          actorId: KEEPER,
+        }),
+      };
+      const id = await openJob(generated, 4000);
+      expect((await runConsolidation(generated, scope, id)).state).toBe("committed");
+      const job = (await ports.store.read(scope, id))!;
+      const evidence = JSON.parse(
+        await database.truth(
+          "SELECT summary_evidence::text FROM clockgrove.actor_document_versions",
+        ),
+      ) as { sentences: { text: string; cites: string[] }[] };
+      const observation = { id: corpus.id, consolidationId: id, sentences: evidence.sentences };
+      // Export actual adopted evidence before scoring so regressions still produce a failed report.
+      if (process.env.CLOCKGROVE_CONSOLIDATION_OBSERVATIONS)
+        writeFileSync(
+          process.env.CLOCKGROVE_CONSOLIDATION_OBSERVATIONS,
+          JSON.stringify(observation),
+        );
+      expect(evidence.sentences).toEqual(corpus.expected);
+      expect(scoreConsolidation(corpus, observation)).toMatchObject({
+        faithfulness: 1,
+        citationCoverage: 1,
+        passed: true,
+      });
+      // Each side is independently necessary, including a summary that cites both but drops a claim.
+      for (const index of [0, 1]) {
+        const sentences = evidence.sentences.filter((_, position) => position !== index);
+        expect(scoreConsolidation(corpus, { sentences })).toMatchObject({
+          faithfulness: 0.5,
+          citationCoverage: 0.5,
+          passed: false,
+        });
+        expect(
+          scoreConsolidation(corpus, {
+            sentences: [{ ...sentences[0], cites: corpus.contradictions[0] }],
+          }).passed,
+        ).toBe(false);
+      }
+      for (const sentences of [
+        evidence.sentences.map((sentence) => ({ ...sentence, cites: [] })),
+        evidence.sentences.map((sentence) => ({ ...sentence, cites: ["episode-event-1"] })),
+        [{ text: "Both witnesses agreed the dish was full.", cites: corpus.contradictions[0] }],
+      ])
+        expect(scoreConsolidation(corpus, { sentences }).passed).toBe(false);
+      expect(JSON.stringify(provider.calls[0])).toContain("testimony.dish-full");
+      expect(JSON.stringify(provider.calls[0])).toContain("testimony.dish-empty");
+      const stored = await ports.store.payloads(
+        scope,
+        job.manifest!.items.map((item) => item.eventId),
+      );
+      expect(
+        replayConsolidation(job, stored, ports.beliefPolicy, await ports.store.committedEvents(job))
+          .matches,
+      ).toBe(true);
+      expect((await runConsolidation(generated, scope, id)).state).toBe("committed");
+      expect(provider.calls).toHaveLength(1);
+    } finally {
+      await database.close();
+    }
+  }, 60_000);
+
   it("generates and atomically adopts recorded cited model summaries without calling the model on replay", async () => {
     const { database, ports } = await world();
     try {
