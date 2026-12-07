@@ -3,9 +3,12 @@ import {
   decodeForkRequest,
   encodeCanonicalNode,
   executeWorldCommand,
+  JOURNAL_EVENT_REGISTRY,
+  JournalRangeReader,
   plainValue,
   readdressBranchDocument,
   readdressBranchState,
+  verifyBranchReplay,
   verifyForkManifest,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
@@ -20,6 +23,7 @@ import {
 import {
   PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
+  PostgreSqlJournalRangeSource,
   PostgreSqlObjectHistoryReader,
   PostgreSqlRuntimeStateReader,
   PostgreSqlSnapshotStore,
@@ -355,6 +359,24 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
           scope,
         ),
       ).toThrow("branch refused: manifest_hash_mismatch");
+      const altered = { ...forked, manifest: { ...forked.manifest, forkSimulationTime: "0" } };
+      const replayPorts = {
+        artifacts,
+        decodeResource,
+        snapshots: new PostgreSqlSnapshotStore(client),
+        birth: new PostgreSqlWorldProvisioningStore(client),
+        events: new JournalRangeReader(
+          new PostgreSqlJournalRangeSource(client, context),
+          JOURNAL_EVENT_REGISTRY,
+        ),
+      };
+      for (const mode of ["exact", "diagnostic"] as const) {
+        await expect(
+          verifyBranchReplay(context, scope, altered, mode, replayPorts),
+        ).rejects.toMatchObject({
+          code: "manifest_hash_mismatch",
+        });
+      }
       await expect(
         timelines.verifyReplay(
           constructTrustedExecutionContext({ ...context, grants: ["runtime:world-command"] }),
