@@ -9,6 +9,7 @@ import {
   type TurnToolCall,
 } from "@clockgrove/application";
 import {
+  type BoundPolicyEvaluation,
   type BrowserScope,
   decodeOpaqueId,
   type ProtectedPayload,
@@ -282,6 +283,7 @@ export class PostgreSqlRunRecorder {
     activationId: string,
     artifactId: string,
     outcomeCode: "evaluated" | "novel" | "stale" | "expired" | "retired",
+    evidence?: BoundPolicyEvaluation,
   ): Promise<RecordedPolicyEvaluation> {
     await this.client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
       `policy-evaluation:${tenantId}:${activationId}`,
@@ -291,17 +293,26 @@ export class PostgreSqlRunRecorder {
       `SELECT run_id FROM clockgrove.agent_runs WHERE tenant_id=$1 AND run_id=$2 FOR UPDATE`,
       [tenantId, runId],
     );
+    if (
+      evidence !== undefined &&
+      (evidence.outcome.status === "evaluated") !== (outcomeCode === "evaluated")
+    )
+      throw new TypeError("Policy evaluation outcome mismatch");
+    const proposalHash =
+      evidence?.outcome.status === "evaluated"
+        ? await sha256Hex(canonicalBytes(evidence.outcome.proposal))
+        : null;
     const evaluationId = await policyEvaluationId(activationId);
     const existing = await this.readPolicyEvaluation(tenantId, evaluationId);
     if (existing !== null) return existing;
     await this.client.query(
       `INSERT INTO clockgrove.run_steps
         (tenant_id, run_id, session_id, step, kind, status, outcome_code,
-         evaluation_id, input_artifact_id, input_privacy_class, model_calls, summary)
+         evaluation_id, input_artifact_id, input_privacy_class, model_calls, summary, policy_proposal_hash)
        SELECT $1,$2,$3,coalesce(max(step),0)+1,'policy_evaluation','succeeded',$4,
-         $5,$6,'private_cognition',0,'Deterministic policy evaluated'
+         $5,$6,'private_cognition',0,'Deterministic policy evaluated',$7
        FROM clockgrove.run_steps WHERE tenant_id=$1 AND run_id=$2`,
-      [tenantId, runId, sessionId, outcomeCode, evaluationId, artifactId],
+      [tenantId, runId, sessionId, outcomeCode, evaluationId, artifactId, proposalHash],
     );
     return { evaluationId, runId, artifactId, outcomeCode };
   }

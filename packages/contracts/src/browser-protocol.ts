@@ -1267,7 +1267,7 @@ export interface PublicDecisionTrace {
   readonly inputRevision: string;
   readonly simulationTime: string;
   readonly policyVersion: string;
-  readonly selectionTier: "reflex" | "utility";
+  readonly selectionTier: "reflex" | "utility" | "policy";
   readonly candidates: readonly PublicRoutineCandidate[];
   readonly selectedAction: SelectionAction;
 }
@@ -1552,7 +1552,7 @@ function decodePublicDecisionTrace(value: unknown, path: string): PublicDecision
     path,
   );
   literalVersion(v.schemaVersion, 1, `${path}.schemaVersion`);
-  if (v.selectionTier !== "reflex" && v.selectionTier !== "utility")
+  if (v.selectionTier !== "reflex" && v.selectionTier !== "utility" && v.selectionTier !== "policy")
     throw new ContractDecodeError(path, "unknown selection tier");
   return {
     draftIndex: nonNegativeInteger(v.draftIndex, `${path}.draftIndex`),

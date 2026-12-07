@@ -532,6 +532,8 @@ another scope, entity or entry than asked. Shapes are in
 `world-directory` (body `{version: 1}`; one per space), `world-readiness`, `world-status`,
 `entity`, `why`, `flashback`, `flashback/marks` and `view-trace`.
 
+Recorded `why` decisions distinguish `selectionTier: "policy"` (a validated adopted-policy proposal) from `reflex` and `utility`. Policy decisions retain their evaluation citation in private command evidence; they do not report a model attempt.
+
 `why` exclusions include `believed-unavailable`
 ([utility decisions](../../packages/kernel/docs/utility-decisions.md)).
 
