@@ -15,6 +15,7 @@ these cognitive types:
 | Type | Records | Subject member | Schema version |
 |---|---|---|---|
 | `PerceptionRecorded` | What the actor could observe, hear or receive | `perceptionId` | 2 |
+| `EpisodeAccessibilityChanged` | Episode accessibility | `episodeId` | 1 |
 | `EpisodeRecorded` | The actor's attributed memory of one experience | `episodeId` | 2 |
 | `EvidenceReferenced` | A reference from a belief to its evidence | `evidenceId` | 1 |
 | `BeliefRevised` | A revision of the actor's confidence in a proposition | `beliefId` | 2 |
@@ -136,15 +137,13 @@ appends them by replay page.
 
 ## BeliefRevised body (version 2)
 
-Each `BeliefRevised` is one revision of what an actor holds about a proposition.
-
 | Member | Meaning |
 |---|---|
 | `beliefId` | `belief:` and the SHA-256 of canonical `[worldId, actorId, proposition]`. The same on every timeline of the world. |
 | `provenance` | Its sources are the cited episode's perception and event |
 | `proposition` | `{subject, relation, object}`; `relation` is `relieves-hunger`, `relieves-thirst` or `shelters` |
 | `confidence` | Integer basis points, 0 to 10000 |
-| `status` | `active`, `weakened`, `contradicted` or `superseded` |
+| `status` | `active`, `weakened`, `contradicted`, `superseded` or `consolidated` |
 | `revision` | Integer from 1 |
 | `previousRevisionId` | `null` at revision 1, else the previous revision's event ID. A branch's first revision points at the parent's row it inherits. |
 | `episodeId` | The one episode that caused this revision |
@@ -293,7 +292,9 @@ kind.
 
 ## ConsolidationRecorded body (version 1)
 
-See the [consolidation event contract](consolidation.md#consolidationrecorded-body-version-1).
+See the [consolidation event](consolidation.md#consolidationrecorded-body-version-1),
+[episode accessibility](consolidation.md#episodeaccessibilitychanged-body-version-1), and
+[maintenance revision](consolidation.md#belief-maintenance-revisions) contracts.
 
 ## Storage: the actor's cognitive stream
 

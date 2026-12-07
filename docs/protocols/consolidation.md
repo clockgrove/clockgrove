@@ -4,8 +4,8 @@
 (`src/cognition/consolidation.ts`), `@clockgrove/application` (`src/consolidation.ts`),
 `@clockgrove/persistence` (`src/postgres-consolidation.ts`)
 **Storage:** `clockgrove.consolidation_jobs` and `clockgrove.cognitive_events` (`db/schema/08_cognition.sql`)
-**Scope:** one actor's own cognition. Relationship, space and world scopes, forgetting and
-accessibility (#552) and summaries (#553) are not part of this contract.
+**Scope:** one actor’s own cognition. Relationship, space and world scopes and memory summaries
+(#553) are outside this contract.
 
 An actor reflects in a consolidation job (Wave 6 §11, RW-0608). The job reads a frozen manifest of
 the actor's cognition and proposes candidate belief revisions. Proposals pass validation and then
@@ -32,6 +32,15 @@ is declared by the pack.
 | `confidenceThreshold` | 7000 | Basis points; a lower answer takes the fallback |
 | `jobCeilingMicrousd` | 16 000 | What a job reserves against the daily budget |
 | `dailyBudgetMicrousd` | 1 000 000 | Per world and simulated day |
+| `decayIntervalMs` | 86 400 000 | One simulated day without reinforcement (#552 owner decision) |
+| `decayAmount` | 1000 | Confidence points lost per interval (#552 owner decision); matches fixture reinforcement |
+| `accessibilityHorizonMs` | 604 800 000 | Decision: seven simulated days, retaining recent routine experiences |
+| `salienceFloor` | 5 | Decision: routine score-4 episodes fade; score-5 firsthand consumption remains accessible |
+| `revisionLimit` | 16 | Decision: retain a useful revision span before consolidating active context |
+
+The forgetting policy members above define the #552 contract foundation. The current job does not
+yet apply decay, accessibility changes or revision consolidation; the following implementation part
+will apply them through the existing bounded job.
 
 ## The job
 
@@ -141,6 +150,43 @@ recorded decisions without calling a model.
 `cognitive-provenance-missing`. Like a belief revision, it is written only by the world's system
 principal under the belief writer rule (`cognitive_event_belief_reviser`), never by the generic
 append, which refuses it with `BeliefRouteError`.
+
+## EpisodeAccessibilityChanged body (version 1)
+
+An accessibility change is a new event; it never updates or removes the episode, its perceptions or
+any revision that cites it. Without a change the episode is accessible. The job’s maintenance pass and read filters are follow-up work in #552.
+
+| Member | Meaning |
+|---|---|
+| `episodeId` | The existing episode whose active use changes |
+| `accessibility` | `inaccessible` |
+| `consolidationId` | The `consolidation:` ID of the job that made the change |
+| `provenance` | `consolidation` / `inferred`, citing that consolidation event and the source evidence |
+| `simulationTime` | When the change took effect, in simulation milliseconds |
+
+`decodeEpisodeAccessibilityChanged` decodes the body. Only `system:world:<world>` may write it,
+through the consolidation writer rule `cognitive_event_belief_reviser`; the generic cognitive append
+refuses it with `BeliefRouteError` (`belief-route`). Reads retain the `private_cognition` ceiling.
+The original episode and revision rows remain readable under their existing access rules.
+
+## Belief maintenance revisions
+
+Maintenance uses the [BeliefRevised body](cognitive-events.md#beliefrevised-body-version-2)
+and retains the previous head’s `episodeId` and `evidence`. It adds these members.
+
+| Member | Meaning |
+|---|---|
+| `consolidationId` | Optional for maintenance, required for a `consolidated` revision; names its consolidation event |
+| `revisionSummary` | Present exactly for `consolidated`: `{count, firstRevisionId, lastRevisionId, netConfidenceChange, revisionIds}` |
+
+A consolidated revision preserves the proposition, confidence and last evidence while summarizing a
+revision span. `revisionIds` lists each cited revision once, in revision order; `count` equals its
+length and is at least one. `firstRevisionId` and `lastRevisionId` match its endpoints. The last ID equals
+`previousRevisionId` and the count is less than the new revision number.
+`netConfidenceChange` is last minus first confidence, from -10000 to 10000 basis points. The
+provenance of a revision carrying `consolidationId` is `consolidation` / `inferred`, cites that job's
+consolidation event, and cites every summarized revision. Earlier revisions are never rewritten.
+A weakened decay revision carries `consolidationId` without `revisionSummary`.
 
 ## Authority
 

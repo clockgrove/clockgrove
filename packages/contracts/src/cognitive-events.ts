@@ -5,6 +5,7 @@ import {
   ContractDecodeError,
   exactKeys,
   freeze,
+  integer,
   literal,
   nonNegativeInteger,
   optional,
@@ -25,6 +26,9 @@ export const PERCEPTION_RECORDED_SCHEMA_VERSION = 2;
 /** `EpisodeRecorded` is registered at version 2, with its body. */
 export const EPISODE_RECORDED_SCHEMA_VERSION = 2;
 
+/** `EpisodeAccessibilityChanged` is registered at version 1. */
+export const EPISODE_ACCESSIBILITY_CHANGED_SCHEMA_VERSION = 1;
+
 /** `BeliefRevised` is registered at version 2, with its body. */
 export const BELIEF_REVISED_SCHEMA_VERSION = 2;
 
@@ -41,6 +45,7 @@ export const COGNITIVE_PRIVACY_CLASS = "private_cognition" satisfies PrivacyCate
 export const COGNITIVE_EVENT_SUBJECTS = Object.freeze({
   BeliefRevised: "beliefId",
   ConsolidationRecorded: "consolidationId",
+  EpisodeAccessibilityChanged: "episodeId",
   EpisodeRecorded: "episodeId",
   EvidenceReferenced: "evidenceId",
   PerceptionRecorded: "perceptionId",
@@ -57,6 +62,7 @@ export const COGNITIVE_EVENT_TYPES: readonly CognitiveEventType[] = Object.freez
 export function cognitiveEventSchemaVersion(type: CognitiveEventType): number {
   if (type === "PerceptionRecorded") return PERCEPTION_RECORDED_SCHEMA_VERSION;
   if (type === "EpisodeRecorded") return EPISODE_RECORDED_SCHEMA_VERSION;
+  if (type === "EpisodeAccessibilityChanged") return EPISODE_ACCESSIBILITY_CHANGED_SCHEMA_VERSION;
   if (type === "BeliefRevised") return BELIEF_REVISED_SCHEMA_VERSION;
   if (type === "RelationshipRevised") return RELATIONSHIP_REVISED_SCHEMA_VERSION;
   if (type === "ConsolidationRecorded") return CONSOLIDATION_RECORDED_SCHEMA_VERSION;
@@ -358,7 +364,13 @@ export function decodeEpisodeRecorded(payload: unknown, path = "payload"): Episo
 export const BELIEF_RELATIONS = ["relieves-hunger", "relieves-thirst", "shelters"] as const;
 export type BeliefRelation = (typeof BELIEF_RELATIONS)[number];
 
-export const BELIEF_STATUSES = ["active", "weakened", "contradicted", "superseded"] as const;
+export const BELIEF_STATUSES = [
+  "active",
+  "weakened",
+  "contradicted",
+  "superseded",
+  "consolidated",
+] as const;
 export type BeliefStatus = (typeof BELIEF_STATUSES)[number];
 
 export const BELIEF_EVIDENCE = ["supports", "contradicts"] as const;
@@ -375,6 +387,17 @@ export interface BeliefProposition {
 export const BELIEF_ID_PATTERN = /^belief:[0-9a-f]{64}$/;
 /** A belief revision's event ID: `belief-revision:` and a lowercase SHA-256 hex digest. */
 export const BELIEF_REVISION_ID_PATTERN = /^belief-revision:[0-9a-f]{64}$/;
+
+/** The immutable revision span summarized by one consolidated belief head. */
+export interface BeliefRevisionSummary {
+  readonly count: number;
+  readonly firstRevisionId: string;
+  readonly lastRevisionId: string;
+  /** Last confidence minus first confidence, in basis points. */
+  readonly netConfidenceChange: number;
+  /** Unique event IDs in revision order, including both endpoints. */
+  readonly revisionIds: readonly string[];
+}
 
 /** The version-2 payload of `BeliefRevised`: one revision of an actor's belief. */
 export interface BeliefRevisedPayload {
@@ -395,6 +418,10 @@ export interface BeliefRevisedPayload {
   /** The one episode that caused this revision. */
   readonly episodeId: string;
   readonly evidence: BeliefEvidence;
+  /** Present for a deterministic maintenance revision. */
+  readonly consolidationId?: string;
+  /** Present exactly when status is consolidated; earlier rows remain readable. */
+  readonly revisionSummary?: BeliefRevisionSummary;
   readonly simulationTime: number;
 }
 
@@ -415,7 +442,7 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
       "evidence",
       "simulationTime",
     ],
-    [],
+    ["consolidationId", "revisionSummary"],
     path,
   );
   const beliefId = string(input.beliefId, `${path}.beliefId`);
@@ -439,20 +466,50 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
       `${path}.previousRevisionId`,
       revision === 1 ? "expected null" : "expected the previous revision's belief-revision: ID",
     );
+  const status = literal(input.status, BELIEF_STATUSES, `${path}.status`);
+  const provenance = decodeCognitiveProvenance(input.provenance, `${path}.provenance`);
+  const consolidationId = optional(input, "consolidationId", consolidationIdValue, path);
+  const revisionSummary = optional(input, "revisionSummary", decodeBeliefRevisionSummary, path);
+  if ((status === "consolidated") !== (revisionSummary !== undefined))
+    throw new ContractDecodeError(
+      `${path}.revisionSummary`,
+      "required exactly for consolidated status",
+    );
+  if (status === "consolidated" && consolidationId === undefined)
+    throw new ContractDecodeError(`${path}.consolidationId`, "required for consolidated status");
+  if (
+    revisionSummary !== undefined &&
+    (revisionSummary.count >= revision || revisionSummary.lastRevisionId !== previousRevisionId)
+  )
+    throw new ContractDecodeError(
+      `${path}.revisionSummary`,
+      "span must end at the previous revision and contain only earlier revisions",
+    );
+  if (consolidationId !== undefined) {
+    maintenanceProvenance(provenance, consolidationId, path);
+    for (const id of revisionSummary?.revisionIds ?? [])
+      if (!provenance.sources.some((source) => source.kind === "event" && source.id === id))
+        throw new ContractDecodeError(
+          `${path}.provenance.sources`,
+          "must cite every summarized revision",
+        );
+  }
   return freeze({
     beliefId,
-    provenance: decodeCognitiveProvenance(input.provenance, `${path}.provenance`),
+    provenance,
     proposition: freeze({
       subject: string(proposition.subject, `${path}.proposition.subject`),
       relation: literal(proposition.relation, BELIEF_RELATIONS, `${path}.proposition.relation`),
       object: string(proposition.object, `${path}.proposition.object`),
     }),
     confidence,
-    status: literal(input.status, BELIEF_STATUSES, `${path}.status`),
+    status,
     revision,
     previousRevisionId: previousRevisionId as string | null,
     episodeId: string(input.episodeId, `${path}.episodeId`),
     evidence: literal(input.evidence, BELIEF_EVIDENCE, `${path}.evidence`),
+    ...(consolidationId === undefined ? {} : { consolidationId }),
+    ...(revisionSummary === undefined ? {} : { revisionSummary }),
     simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
   });
 }
@@ -622,6 +679,93 @@ export function decodeRelationshipRevised(
 /** A consolidation job's ID: `consolidation:` and a SHA-256 (`docs/protocols/consolidation.md`). */
 export const CONSOLIDATION_ID_PATTERN = /^consolidation:[0-9a-f]{64}$/;
 
+function consolidationIdValue(value: unknown, path: string): string {
+  const id = string(value, path);
+  if (!CONSOLIDATION_ID_PATTERN.test(id))
+    throw new ContractDecodeError(path, "expected a consolidation: ID");
+  return id;
+}
+
+function maintenanceProvenance(
+  provenance: CognitiveProvenance,
+  consolidationId: string,
+  path: string,
+): void {
+  if (provenance.acquisition !== "consolidation" || provenance.epistemic !== "inferred")
+    throw new ContractDecodeError(
+      `${path}.provenance`,
+      "expected consolidation/inferred provenance",
+    );
+  if (
+    !provenance.sources.some((source) => source.kind === "event" && source.id === consolidationId)
+  )
+    throw new ContractDecodeError(`${path}.provenance.sources`, "must cite the consolidation");
+}
+
+function decodeBeliefRevisionSummary(value: unknown, path: string): BeliefRevisionSummary {
+  const input = record(value, path);
+  exactKeys(
+    input,
+    ["count", "firstRevisionId", "lastRevisionId", "netConfidenceChange", "revisionIds"],
+    [],
+    path,
+  );
+  const revisionId = (value: unknown, itemPath: string): string => {
+    const id = string(value, itemPath);
+    if (!BELIEF_REVISION_ID_PATTERN.test(id))
+      throw new ContractDecodeError(itemPath, "expected a belief-revision: ID");
+    return id;
+  };
+  const revisionIds = array(input.revisionIds, `${path}.revisionIds`, revisionId);
+  const count = nonNegativeInteger(input.count, `${path}.count`);
+  if (count < 1 || count !== revisionIds.length || new Set(revisionIds).size !== count)
+    throw new ContractDecodeError(`${path}.revisionIds`, "expected count unique revision IDs");
+  const firstRevisionId = revisionId(input.firstRevisionId, `${path}.firstRevisionId`);
+  const lastRevisionId = revisionId(input.lastRevisionId, `${path}.lastRevisionId`);
+  if (firstRevisionId !== revisionIds[0] || lastRevisionId !== revisionIds.at(-1))
+    throw new ContractDecodeError(path, "span endpoints must match revisionIds");
+  const netConfidenceChange = integer(input.netConfidenceChange, `${path}.netConfidenceChange`);
+  if (netConfidenceChange < -10000 || netConfidenceChange > 10000)
+    throw new ContractDecodeError(
+      `${path}.netConfidenceChange`,
+      "expected basis points from -10000 to 10000",
+    );
+  return freeze({ count, firstRevisionId, lastRevisionId, netConfidenceChange, revisionIds });
+}
+
+/** Append-only access change; the cited episode and its evidence are never rewritten. */
+export interface EpisodeAccessibilityChangedPayload {
+  readonly episodeId: string;
+  readonly accessibility: "inaccessible";
+  readonly consolidationId: string;
+  readonly provenance: CognitiveProvenance;
+  readonly simulationTime: number;
+}
+
+/** Decodes the version-1 accessibility body; absence of an event means the episode is accessible. */
+export function decodeEpisodeAccessibilityChanged(
+  payload: unknown,
+  path = "payload",
+): EpisodeAccessibilityChangedPayload {
+  const input = record(payload, path);
+  exactKeys(
+    input,
+    ["episodeId", "accessibility", "consolidationId", "provenance", "simulationTime"],
+    [],
+    path,
+  );
+  const provenance = decodeCognitiveProvenance(input.provenance, `${path}.provenance`);
+  const consolidationId = consolidationIdValue(input.consolidationId, `${path}.consolidationId`);
+  maintenanceProvenance(provenance, consolidationId, path);
+  return freeze({
+    episodeId: string(input.episodeId, `${path}.episodeId`),
+    accessibility: literal(input.accessibility, ["inaccessible"], `${path}.accessibility`),
+    consolidationId,
+    provenance,
+    simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
+  });
+}
+
 /** A manifest hash: `sha256:` and the SHA-256 of the manifest's canonical bytes. */
 export const CONSOLIDATION_MANIFEST_HASH_PATTERN = /^sha256:[0-9a-f]{64}$/;
 
@@ -717,6 +861,7 @@ export function cognitiveEventProblem(event: {
       return "cognitive-provenance-missing";
     if (event.type === "PerceptionRecorded") decodePerceptionRecorded(payload);
     if (event.type === "EpisodeRecorded") decodeEpisodeRecorded(payload);
+    if (event.type === "EpisodeAccessibilityChanged") decodeEpisodeAccessibilityChanged(payload);
     if (event.type === "BeliefRevised") decodeBeliefRevised(payload);
     if (event.type === "RelationshipRevised") decodeRelationshipRevised(payload);
     if (event.type === "ConsolidationRecorded") decodeConsolidationRecorded(payload);

@@ -2,6 +2,8 @@ import {
   type BeliefRevisedPayload,
   type ConsolidationDecision,
   ConsolidationRefusal,
+  DEFAULT_CONSOLIDATION_POLICY_RESOURCE,
+  decodeConsolidationPolicy,
   decodeConsolidationRecorded,
   type EpisodeRecordedPayload,
 } from "@clockgrove/contracts";
@@ -114,4 +116,29 @@ describe("consolidation", () => {
       ]),
     ).toThrow(ConsolidationRefusal);
   });
+});
+
+it("declares and validates the simulation-time forgetting policy", () => {
+  const resource = DEFAULT_CONSOLIDATION_POLICY_RESOURCE;
+  const policy = decodeConsolidationPolicy(resource, "p@1");
+  expect([
+    policy.decayIntervalMs,
+    policy.decayAmount,
+    policy.accessibilityHorizonMs,
+    policy.salienceFloor,
+    policy.revisionLimit,
+  ]).toEqual([86400000, 1000, 604800000, 5, 16]);
+  for (const [key, value] of [
+    ["decayIntervalMs", 0],
+    ["decayAmount", 10001],
+    ["accessibilityHorizonMs", -1],
+    ["salienceFloor", 1.5],
+    ["revisionLimit", 0],
+    ["dailyBudgetMicrousd", -1],
+  ] as const) {
+    expect(() => decodeConsolidationPolicy({ ...resource, [key]: value }, "p@1")).toThrow();
+    const missing: Record<string, unknown> = { ...resource };
+    delete missing[key];
+    expect(() => decodeConsolidationPolicy(missing, "p@1")).toThrow();
+  }
 });
