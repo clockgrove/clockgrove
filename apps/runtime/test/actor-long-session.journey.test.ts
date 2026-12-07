@@ -5,6 +5,7 @@ import {
   CONTEXT_DECISION_RULES,
   type ContextSource,
   contextTokenBudget,
+  recordedInputs,
   renderPrompt,
   sourceHash,
   tokensOfBytes,
@@ -653,6 +654,11 @@ it("a world's context settings and reserved shares keep history and the summary 
           ? working
           : summary;
   const context = await assembleContext(inputs, read);
+  const replayed = await assembleContext(
+    recordedInputs({ ...inputs, tokenBudget: inputs.tokenBudget, entries: context.entries }),
+    read,
+  );
+  expect(replayed.manifestHash).toBe(context.manifestHash);
   // History keeps 640 and the summary its 400, so the 2,048-token working document (which left
   // the summary one message of history before) is what gives way: 1 + 400 + 71 × 3 + 72 = 686.
   expect(context.tokensUsed).toBe(686);
