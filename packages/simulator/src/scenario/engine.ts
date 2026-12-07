@@ -70,7 +70,16 @@ import type { CapabilityVia, ScenarioDocument, ScenarioStep } from "./document.j
 import { SCENARIO_LIMITS } from "./document.js";
 import { MemoryQuestion } from "./memory-answers.js";
 import { DigestStream, EventBlockTree, ResourceLedger, SubjectTable } from "./summary.js";
-import { clonePlain, compareText, isOneOf, isRecord, plain, type Rec, refuse } from "./support.js";
+import {
+  clonePlain,
+  compareText,
+  deepFreeze,
+  isOneOf,
+  isRecord,
+  plain,
+  type Rec,
+  refuse,
+} from "./support.js";
 
 /**
  * World event types whose vocabulary-declared actor is the object that was moved or given, not the
@@ -119,6 +128,12 @@ export interface PlanContext {
   readonly seed: GenesisBundle;
   readonly behaviorPack: WorldBehaviorPack | null;
   readonly sha256: Sha256;
+  /** Observes each settled relationship revision in plan order, independently of bundle recording. */
+  readonly onRelationshipRevision?: (
+    run: string,
+    eventId: string,
+    payload: RelationshipHistoryRevision["payload"],
+  ) => void;
   /** The kernel driver of each plan, by run name; absent for the pure kernel. */
   readonly driver?: (run: string) => ScenarioKernelDriver;
   /** Internal, for tests at the bound: a lower reaction-tree budget; absent for the default. */
@@ -870,6 +885,7 @@ export async function executePlan(
         plain({ call, eventId: draft.eventId, payloadHash: draft.payloadHash, ...draft.payload }),
       );
       const payload = draft.payload as unknown as RelationshipHistoryRevision["payload"];
+      ctx.onRelationshipRevision?.(name, draft.eventId, deepFreeze(plain(payload)));
       const history = relationshipHistory.get(payload.relationshipId) ?? [];
       history.push({ timelineId: scope.timelineId, payload });
       relationshipHistory.set(payload.relationshipId, history);
