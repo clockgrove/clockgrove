@@ -154,12 +154,20 @@ INSERT INTO clockgrove.rule_firings (
 ) VALUES (
   'tenant-fixture', 'world-fixture', 'timeline-fixture', 'partition-fixture',
   'rule-firing:fixture-committed', 'rule-fixture', 1, 'command-fixture', 0, 0,
-  '{"eventType":"FixtureRecorded"}', '{"eventIds":["event-fixture"]}', '{"kind":"fixture"}',
+  '{"eventType":"FixtureRecorded"}',
+  jsonb_build_object('firingKey', 'rule-fixture@1/0/0', 'outcome', 'emitted',
+    'eventIds', '["event-fixture"]'::jsonb, 'ordinal', 0, 'evaluation',
+    '{"bindings":[],"condition":null,"budget":{"maxDepth":1,"maxFanout":1,"cooldownMs":"0","lastFiredAt":null,"candidateIntents":1}}'::text),
+  '{"kind":"fixture"}',
   'command-fixture-rule', 'pending', NULL, 'system:world:world-fixture', NULL
 ), (
   'tenant-fixture', 'world-fixture', 'timeline-fixture', 'partition-fixture',
   'rule-firing:fixture-suppressed', 'rule-fixture', 1, 'command-fixture', 0, 1,
-  '{"eventType":"FixtureRecorded"}', '{"eventIds":["event-fixture"]}', NULL,
+  '{"eventType":"FixtureRecorded"}',
+  jsonb_build_object('firingKey', 'rule-fixture@1/0/1', 'outcome', 'depth-exceeded',
+    'eventIds', '["event-fixture"]'::jsonb, 'ordinal', 1, 'evaluation',
+    '{"bindings":null,"condition":null,"budget":{"maxDepth":1,"maxFanout":1,"cooldownMs":"0","lastFiredAt":null,"candidateIntents":null}}'::text),
+  NULL,
   NULL, 'suppressed', 'depth-limit', 'system:world:world-fixture', statement_timestamp()
 );
 

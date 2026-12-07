@@ -107,6 +107,20 @@ export interface RuleTraceEntry {
   readonly triggerKey: string;
   readonly firingKey: string;
   readonly outcome: RuleTraceOutcome;
+  readonly decision?: RuleTraceDecision;
+}
+
+/** Values produced by the original evaluation, for callers that record operator evidence. */
+export interface RuleTraceDecision {
+  readonly bindings: readonly { readonly name: string; readonly value: RuleValue }[] | null;
+  readonly condition: readonly ConditionValue[] | null;
+  readonly budget: {
+    readonly maxDepth: number;
+    readonly maxFanout: number;
+    readonly cooldownMs: bigint;
+    readonly lastFiredAt: bigint | null;
+    readonly candidateIntents: number | null;
+  };
 }
 
 export type EvaluateRulesResult = Readonly<
@@ -389,11 +403,26 @@ function compareKey(aId: string, aVersion: number, bId: string, bVersion: number
 class BindingFailed extends Error {}
 
 type Env = Map<string, RuleValue>;
+type ConditionValue = { readonly path: string; readonly value: RuleValue };
 
 function evalExpr(
   expr: RuleExpression,
   env: Env,
   payload: Readonly<Record<string, unknown>> | null,
+  values?: ConditionValue[],
+  path = "$",
+): RuleValue {
+  const value = readExpr(expr, env, payload, values, path);
+  values?.push({ path, value });
+  return value;
+}
+
+function readExpr(
+  expr: RuleExpression,
+  env: Env,
+  payload: Readonly<Record<string, unknown>> | null,
+  values: ConditionValue[] | undefined,
+  path: string,
 ): RuleValue {
   switch (expr.op) {
     case "literal":
@@ -416,13 +445,13 @@ function evalExpr(
       return v as RuleValue;
     }
     case "not": {
-      const v = evalExpr(expr.operand, env, payload);
+      const v = evalExpr(expr.operand, env, payload, values, values && `${path}.operand`);
       if (typeof v !== "boolean") throw new BindingFailed();
       return !v;
     }
     default: {
-      const l = evalExpr(expr.left, env, payload);
-      const r = evalExpr(expr.right, env, payload);
+      const l = evalExpr(expr.left, env, payload, values, values && `${path}.left`);
+      const r = evalExpr(expr.right, env, payload, values, values && `${path}.right`);
       if (expr.op === "eq") return l === r;
       if (expr.op === "ne") return l !== r;
       if (expr.op === "and" || expr.op === "or") {
@@ -584,12 +613,20 @@ function evaluateRule(
   lastBy: Map<string, RuleCooldownEntry>,
   traceOut: RuleTraceEntry[],
   intentsOut: RuleCommandIntent[],
+  captureEvidence: boolean,
   suppression?: RuleSuppression["reason"],
 ): void {
   if (firings.length === 0) return;
   const firingKey = (firing: Firing, ordinal: number): string =>
     `${rule.id}@${rule.version}/${firing.at}/${ordinal}`;
-  const entry = (firing: Firing, ordinal: number, outcome: RuleTraceOutcome): RuleTraceEntry =>
+  const key = ruleKey(rule);
+  const entry = (
+    firing: Firing,
+    ordinal: number,
+    outcome: RuleTraceOutcome,
+    bindings: RuleTraceDecision["bindings"] = null,
+    condition: RuleTraceDecision["condition"] = null,
+  ): RuleTraceEntry =>
     Object.freeze({
       ruleId: rule.id,
       ruleVersion: rule.version,
@@ -597,6 +634,19 @@ function evaluateRule(
       triggerKey: firing.triggerKey,
       firingKey: firingKey(firing, ordinal),
       outcome,
+      ...(captureEvidence
+        ? {
+            decision: {
+              bindings,
+              condition,
+              budget: {
+                ...rule.budget,
+                lastFiredAt: lastBy.get(key)?.lastFiredAt ?? null,
+                candidateIntents: null,
+              },
+            },
+          }
+        : {}),
     });
 
   if (suppression !== undefined || depth >= rule.budget.maxDepth) {
@@ -606,31 +656,33 @@ function evaluateRule(
     return;
   }
 
-  const key = ruleKey(rule);
   const lastBefore = lastBy.get(key);
-  const pending: {
-    readonly firing: Firing;
-    readonly ordinal: number;
-    readonly t: RuleTraceEntry;
-  }[] = [];
-  const note = (firing: Firing, ordinal: number, outcome: RuleTraceOutcome): void => {
-    pending.push({ firing, ordinal, t: entry(firing, ordinal, outcome) });
-  };
+  const pending: RuleTraceEntry[] = [];
   const emitted: RuleCommandIntent[] = [];
   firings.forEach((firing, ordinal) => {
     const last = lastBy.get(key)?.lastFiredAt;
     if (last !== undefined && firing.at < last + rule.budget.cooldownMs) {
-      note(firing, ordinal, "cooldown");
+      pending.push(entry(firing, ordinal, "cooldown"));
       return;
     }
     const env: Env = new Map(firing.variables);
+    const bindings: { name: string; value: RuleValue }[] | null = captureEvidence ? [] : null;
+    let condition: ConditionValue[] | null = null;
+    const note = (outcome: RuleTraceOutcome): void => {
+      pending.push(entry(firing, ordinal, outcome, bindings, condition));
+    };
     try {
       for (const binding of rule.bindings) {
-        env.set(binding.name, evalExpr(binding.expression, env, firing.payload));
+        const value = evalExpr(binding.expression, env, firing.payload);
+        env.set(binding.name, value);
+        bindings?.push({ name: binding.name, value });
       }
-      if (rule.condition !== null && evalExpr(rule.condition, env, firing.payload) !== true) {
-        note(firing, ordinal, "condition-false");
-        return;
+      if (rule.condition !== null) {
+        condition = captureEvidence ? [] : null;
+        if (evalExpr(rule.condition, env, firing.payload, condition ?? undefined) !== true) {
+          note("condition-false");
+          return;
+        }
       }
       const intents = rule.intents.map((intent, index) => {
         const payload: Record<string, RuleValue> = {};
@@ -651,26 +703,43 @@ function evaluateRule(
         });
       });
       emitted.push(...intents);
-      note(firing, ordinal, "emitted");
+      note("emitted");
       lastBy.set(
         key,
         Object.freeze({ ruleId: rule.id, ruleVersion: rule.version, lastFiredAt: firing.at }),
       );
     } catch (error) {
       if (!(error instanceof BindingFailed)) throw error;
-      note(firing, ordinal, "binding-failed");
+      note("binding-failed");
     }
   });
 
-  if (emitted.length > rule.budget.maxFanout) {
-    for (const { firing, ordinal, t } of pending) {
-      traceOut.push(t.outcome === "emitted" ? entry(firing, ordinal, "fanout-exceeded") : t);
+  const exceeded = emitted.length > rule.budget.maxFanout;
+  for (const trace of pending) {
+    if (trace.outcome === "emitted" && (exceeded || trace.decision !== undefined)) {
+      traceOut.push(
+        Object.freeze({
+          ...trace,
+          outcome: exceeded ? "fanout-exceeded" : "emitted",
+          ...(trace.decision === undefined
+            ? {}
+            : {
+                decision: {
+                  ...trace.decision,
+                  budget: { ...trace.decision.budget, candidateIntents: emitted.length },
+                },
+              }),
+        }),
+      );
+    } else {
+      traceOut.push(trace);
     }
+  }
+  if (exceeded) {
     if (lastBefore === undefined) lastBy.delete(key);
     else lastBy.set(key, lastBefore);
     return;
   }
-  traceOut.push(...pending.map((p) => p.t));
   intentsOut.push(...emitted);
 }
 
@@ -679,7 +748,7 @@ function scheduleOccurrence(everyMs: bigint, offsetMs: bigint, after: bigint): b
   return offsetMs + k * everyMs;
 }
 
-function run(input: unknown): EvaluateRulesResult {
+function run(input: unknown, captureEvidence: boolean): EvaluateRulesResult {
   const p = parseInput(input);
   const { from, to } = p.transition;
   const rules = [...p.rules].sort((a, b) => compareKey(a.id, a.version, b.id, b.version));
@@ -803,7 +872,7 @@ function run(input: unknown): EvaluateRulesResult {
         suppression?.ruleIds === undefined || suppression.ruleIds.has(g.rule.id)
           ? suppression?.reason
           : undefined;
-      evaluateRule(g.rule, g.firings, depth, lastBy, trace, intents, reason);
+      evaluateRule(g.rule, g.firings, depth, lastBy, trace, intents, captureEvidence, reason);
     }
     cursor = at;
     if (size > 0) evaluatedThrough = at;
@@ -844,9 +913,12 @@ function run(input: unknown): EvaluateRulesResult {
  * Pure: executes nothing and returns typed intents within the rule budgets. Invalid caller input is
  * refused; any other error is an internal defect and propagates.
  */
-export function evaluateRules(input: unknown): EvaluateRulesOutcome {
+export function evaluateRules(
+  input: unknown,
+  options?: { readonly captureEvidence?: boolean },
+): EvaluateRulesOutcome {
   try {
-    return Object.freeze({ ok: true, result: run(input) });
+    return Object.freeze({ ok: true, result: run(input, options?.captureEvidence === true) });
   } catch (error) {
     if (isRefusalSignal(error)) return Object.freeze({ ok: false, error: error.refusal });
     throw error;

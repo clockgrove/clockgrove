@@ -3909,12 +3909,19 @@ ROLLBACK;
 -- committed receipt that targets that world and timeline. A firing is stored once per firing ID,
 -- settles once from pending to committed or refused only beside its rule command's receipt in that
 -- outcome, keeps every other column, and is never deleted. Every member of the tenant reads them.
+-- Every firing carries evaluation evidence.
 BEGIN;
 DO $$
 DECLARE
   attempt record;
   command text;
   affected bigint;
+  constraint_name text;
+  evidence_fixture CONSTANT jsonb := jsonb_build_object(
+    'firingKey', 'rule-a@1/5/0', 'outcome', 'emitted', 'eventIds', '[]'::jsonb, 'ordinal', 0,
+    'evaluation',
+    $json${"bindings":[{"name":"literal","value":{"type":"string","value":"a\u0000b\ud800"}}],"condition":null,"budget":{"maxDepth":1,"maxFanout":1,"cooldownMs":"0","lastFiredAt":null,"candidateIntents":1}}$json$::text
+  );
 BEGIN
   PERFORM pg_temp.act_as('tenant-a', 'principal-a');
   INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status) VALUES ('tenant-a', 'world-x', 'ready');
@@ -3981,7 +3988,7 @@ BEGIN
         rule_version, trigger_command_id, simulation_time, depth, trigger, evidence, intent, command_id,
         disposition, reason, principal_id, settled_at)
       VALUES (attempt.tenant_id, attempt.world_id, attempt.timeline_id, 'partition-a', 'rule-firing:attempt',
-        'rule-a', 1, attempt.trigger_command_id, 5, 0, '{"eventType":"PublicFixture"}', '{"eventIds":[]}',
+        'rule-a', 1, attempt.trigger_command_id, 5, 0, '{"eventType":"PublicFixture"}', evidence_fixture,
         CASE WHEN attempt.command_id IS NOT NULL THEN '{"kind":"rule"}'::jsonb END, attempt.command_id,
         attempt.disposition,
         CASE WHEN attempt.disposition IN ('suppressed', 'refused') THEN 'reason-a' END, attempt.principal,
@@ -4002,21 +4009,33 @@ BEGIN
   -- The world's system principal records two pending firings of the transition; the same firing ID is
   -- stored once.
   PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a');
+  BEGIN
+    INSERT INTO clockgrove.rule_firings (tenant_id, world_id, timeline_id, partition_id, firing_id, rule_id,
+      rule_version, trigger_command_id, simulation_time, depth, trigger, evidence, command_id, disposition,
+      principal_id)
+    VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-a', 'rule-firing:incomplete', 'rule-a', 1,
+      'command-fired', 5, 0, '{}', evidence_fixture - 'evaluation', 'command-rule', 'pending',
+      'system:world:world-a');
+    RAISE EXCEPTION 'a firing without evaluation evidence was accepted';
+  EXCEPTION WHEN check_violation THEN
+    GET STACKED DIAGNOSTICS constraint_name = CONSTRAINT_NAME;
+    IF constraint_name <> 'rule_firings_evidence_check' THEN RAISE; END IF;
+  END;
   INSERT INTO clockgrove.rule_firings (tenant_id, world_id, timeline_id, partition_id, firing_id, rule_id,
     rule_version, trigger_command_id, simulation_time, depth, trigger, evidence, intent, command_id,
     disposition, principal_id)
   VALUES
     ('tenant-a', 'world-a', 'timeline-a', 'partition-a', 'rule-firing:a-1', 'rule-a', 1, 'command-fired', 5, 0,
-     '{"eventType":"PublicFixture"}', '{"eventIds":[]}', '{"kind":"rule"}', 'command-rule', 'pending',
+     '{"eventType":"PublicFixture"}', evidence_fixture, '{"kind":"rule"}', 'command-rule', 'pending',
      'system:world:world-a'),
     ('tenant-a', 'world-a', 'timeline-a', 'partition-a', 'rule-firing:a-2', 'rule-a', 1, 'command-fired', 5, 0,
-     '{"eventType":"PublicFixture"}', '{"eventIds":[]}', '{"kind":"rule"}', 'command-rule-rejected', 'pending',
+     '{"eventType":"PublicFixture"}', evidence_fixture, '{"kind":"rule"}', 'command-rule-rejected', 'pending',
      'system:world:world-a');
   INSERT INTO clockgrove.rule_firings (tenant_id, world_id, timeline_id, partition_id, firing_id, rule_id,
     rule_version, trigger_command_id, simulation_time, depth, trigger, evidence, intent, command_id,
     disposition, principal_id)
   VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-a', 'rule-firing:a-1', 'rule-a', 1, 'command-fired',
-    5, 0, '{"eventType":"PublicFixture"}', '{"eventIds":[]}', '{"kind":"rule"}', 'command-rule', 'pending',
+    5, 0, '{"eventType":"PublicFixture"}', evidence_fixture, '{"kind":"rule"}', 'command-rule', 'pending',
     'system:world:world-a')
   ON CONFLICT (tenant_id, firing_id) DO NOTHING;
   GET DIAGNOSTICS affected = ROW_COUNT;
@@ -4028,7 +4047,7 @@ BEGIN
       rule_version, trigger_command_id, simulation_time, depth, trigger, evidence, command_id, disposition,
       principal_id)
     VALUES ('tenant-a', 'world-a', 'timeline-a', 'partition-a', 'rule-firing:a-1', 'rule-b', 1, 'command-fired',
-      5, 0, '{}', '{}', 'command-rule', 'pending', 'system:world:world-a');
+      5, 0, '{}', evidence_fixture, 'command-rule', 'pending', 'system:world:world-a');
     RAISE EXCEPTION 'a rule firing ID was reused' USING ERRCODE = 'XX999';
   EXCEPTION WHEN unique_violation THEN NULL;
   END;

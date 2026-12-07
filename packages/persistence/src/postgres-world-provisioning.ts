@@ -29,7 +29,7 @@ import {
 
 import { executeJournalStatement, mapDatabaseError } from "./postgres-journal.js";
 import { asWorldOwner, insertPartitionCognition } from "./postgres-partition-cognition.js";
-import { insertBirthSchedules } from "./postgres-schedules.js";
+import { insertInitialSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
@@ -574,7 +574,7 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
           ),
         );
       // The birth queue becomes the partition's pending schedule rows, scheduled by WorldReady.
-      await insertBirthSchedules(
+      await insertInitialSchedules(
         this.client,
         {
           tenantId,
@@ -583,8 +583,10 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
           partitionId: live.partition.partitionId,
           spaceId: live.partition.spaceId,
         },
-        input.journal.command.commandId,
-        live.state.schedules,
+        live.state.schedules.map((schedule) => ({
+          ...schedule,
+          scheduledByCommandId: input.journal.command.commandId,
+        })),
       );
       await this.client.query(
         `UPDATE clockgrove.worlds SET lifecycle_status = 'ready'

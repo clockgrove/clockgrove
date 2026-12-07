@@ -140,7 +140,14 @@ intent's `commandVersion`, and each integer is a bigint for `at`, `observeUntil`
 
 The trace has one `{ruleId, ruleVersion, firedAt, triggerKey, firingKey, outcome}` per firing.
 `firingKey` is `<ruleId>@<ruleVersion>/<firedAt>/<firing ordinal>`. `outcome` is `emitted`,
-`condition-false`, `binding-failed`, `fanout-exceeded`, `depth-exceeded` or `cooldown`.
+`condition-false`, `binding-failed`, `fanout-exceeded`, `depth-exceeded`, `cooldown`, `disabled`
+or `host-disabled`.
+
+The native pass calls `evaluateRules(input, { captureEvidence: true })` to record the original
+decision with each trace. The decision includes evaluated bindings and condition nodes in evaluation
+order, the configured budget, the prior firing time available to the cooldown check, and the
+group's candidate intent count for emitting or fan-out-suppressed entries. The
+[firing inspector](../../../docs/protocols/rules.md#inspect-a-firing) reads the recorded decision.
 
 ## Bounded evaluation
 

@@ -28,6 +28,8 @@ import type { WorldPartitionScope } from "./world-command.js";
 export type BranchRefusalCode =
   | "timeline_missing"
   | "branch_partition_missing"
+  | "branch_archived"
+  | "branch_base_incomplete"
   | "manifest_hash_mismatch"
   | "branch_base_mismatch";
 
@@ -86,6 +88,7 @@ export async function branchBaseState(
   scope: BranchPartitionScope,
   record: BranchManifestRecord,
   ports: BranchReplayPorts,
+  options: { readonly requireExactSnapshot?: true } = {},
 ): Promise<BranchBaseState> {
   const manifest = verifyForkManifest(record, scope);
   const parent = { ...scope, timelineId: manifest.parentTimelineId };
@@ -96,6 +99,11 @@ export async function branchBaseState(
   const pinned = manifest.baseSnapshots.find(
     ({ partitionId }) => partitionId === scope.partitionId,
   );
+  if (
+    options.requireExactSnapshot === true &&
+    (pinned === undefined || BigInt(pinned.coveredPartitionSequence) !== to)
+  )
+    throw new BranchRefusedError("branch_base_incomplete");
   let snapshot: BranchBaseState["snapshot"];
   let start: ReplayStart;
   if (pinned === undefined) {

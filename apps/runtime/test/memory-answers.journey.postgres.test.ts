@@ -45,39 +45,41 @@ it.skipIf(!isNativeWorldOwnerChild())(
     await withNativeWorldOwner(async (owner) => {
       const post = (path: string, fields: object) =>
         owner.request(path, { version: 1, ...owner.scope, ...fields }, MEMBER);
-      const toDish = {
-        ...advanceCommand(
-          owner.world,
-          "walk",
-          0n,
-          BigInt(await owner.sql("SELECT revision::text FROM clockgrove.partition_states")),
-        ),
-        type: "movement.start",
+      // The reference memory-answers plan starts with this advance and a meal from the dish.
+      const mealTime = 8_700_000_000n;
+      const advance = await owner.submit(
+        advanceCommand(owner.world, "before-meal", mealTime, null, {
+          // The scenario's fast-forward step uses the kernel's full per-call budgets.
+          maxInputs: 1024,
+          maxEvents: 4096,
+        }),
+      );
+      expect(advance.status, JSON.stringify(advance.body)).toBe(200);
+      const revision = BigInt(
+        await owner.sql("SELECT revision::text FROM clockgrove.partition_states"),
+      );
+      const meal = {
+        ...advanceCommand(owner.world, "meal", mealTime, revision),
+        type: "resource.consume",
         payload: {
           schemaVersion: 1,
-          objectId: KEEPER,
-          destination: {
-            kind: "pose",
-            pose: { frameId: "frame-grove", frameVersion: 1, coordinates: [9_000n, 9_000n] },
-          },
-          unitsPerSecond: 1_000n,
+          objectId: "fixture.snack-dish",
+          consumerId: KEEPER,
+          kind: "food",
+          quantity: 1,
         },
       };
-      expect((await owner.submit(toDish)).status).toBe(200);
-      const indexed = () =>
-        owner.sql(
-          `SELECT count(*) FROM clockgrove.cognitive_search
+      const eaten = await owner.submit(meal);
+      expect(eaten.status, JSON.stringify(eaten.body)).toBe(200);
+      await owner.request(`/scene/perception-passes?${new URLSearchParams(owner.scope)}`, null);
+      expect(
+        (
+          await owner.sql(
+            `SELECT count(*) FROM clockgrove.cognitive_search
             WHERE actor_id = '${KEEPER}' AND content IN ('${BELIEF}', '${EPISODE}')`,
-        );
-      let at = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
-      for (let step = 0; (await indexed()).trim() !== "2" && step < 40; step += 1) {
-        at += 21_600_000n;
-        expect(
-          (await owner.submit(advanceCommand(owner.world, `eat-${step}`, at, null))).status,
-        ).toBe(200);
-        await owner.request(`/scene/perception-passes?${new URLSearchParams(owner.scope)}`, null);
-      }
-      expect((await indexed()).trim()).toBe("2");
+          )
+        ).trim(),
+      ).toBe("2");
 
       const open = async (actorId: string) =>
         decodeConversationSession(

@@ -54,6 +54,7 @@ export interface JournalEventRow {
   readonly causationId: string | null;
   readonly effectiveActorId: string;
   readonly causalRootActionId: string;
+  /** Entry ID for the rule-firing inspector in this journal's scope. */
   readonly ruleFiringId: string | null;
   readonly decisionTraceId: string | null;
 }
