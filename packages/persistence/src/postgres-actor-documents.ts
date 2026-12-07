@@ -770,14 +770,35 @@ export class PostgreSqlActorDocuments {
           ),
         ],
       );
-      const accessibleEpisodes = await this.client.query(
-        `SELECT item.source_id
-           FROM clockgrove.actor_memory_matches($1,$2,$3) matched
-           JOIN clockgrove.cognitive_search item
-             ON item.tenant_id=$1 AND item.event_id=matched.event_id
-          WHERE item.source_kind='episode'`,
-        [tenantId, sessionId, query],
-      );
+      const requestedEpisodeIds = visible
+        .filter((candidate) => candidate.kind === "episode")
+        .map((candidate) => candidate.sourceId);
+      const accessibleEpisodes =
+        requestedEpisodeIds.length === 0
+          ? { rows: [] }
+          : await this.client.query(
+              `WITH scope AS MATERIALIZED (
+           SELECT * FROM clockgrove.actor_memory_scope($1,$2)
+         )
+         SELECT item.source_id FROM scope
+         JOIN clockgrove.cognitive_search item
+           ON item.tenant_id=$1 AND item.world_id=scope.world_id
+          AND item.timeline_id=scope.timeline_id AND item.actor_id=scope.actor_id
+          AND item.actor_sequence<=scope.through_sequence
+         WHERE item.source_kind='episode' AND item.epistemic='direct'
+           AND item.source_id=ANY($3::text[])
+           AND NOT EXISTS (
+             SELECT 1 FROM scope accessibility_scope
+             JOIN clockgrove.cognitive_events accessibility
+               ON accessibility.tenant_id=$1 AND accessibility.world_id=accessibility_scope.world_id
+              AND accessibility.timeline_id=accessibility_scope.timeline_id
+              AND accessibility.actor_id=accessibility_scope.actor_id
+              AND accessibility.actor_sequence<=accessibility_scope.through_sequence
+             WHERE accessibility.event_type='EpisodeAccessibilityChanged'
+               AND accessibility.payload->>'episodeId'=item.source_id
+               AND accessibility.payload->>'accessibility'='inaccessible')`,
+              [tenantId, sessionId, requestedEpisodeIds],
+            );
       const episodeIds = new Set((accessibleEpisodes.rows as Row[]).map((row) => row.source_id));
       const scoped = visible.filter(
         (candidate) =>
