@@ -104,6 +104,8 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'cognitive_events', 'journal_append'),
   ('clockgrove', 'perception_cursors', 'insert_update'),
   ('clockgrove', 'actor_beliefs', 'insert_update'),
+  ('clockgrove', 'compiled_policy_artifacts', 'journal_append'),
+  ('clockgrove', 'actor_policy_bindings', 'journal_append'),
   ('clockgrove', 'actor_relationships', 'insert_update'),
   ('clockgrove', 'consolidation_jobs', 'insert_update'),
   ('clockgrove', 'rule_firings', 'insert_update'),
@@ -325,6 +327,7 @@ BEGIN
       END IF;
       expected_rows := CASE WHEN table_name IN (
         'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.cognitive_search',
+        'clockgrove.compiled_policy_artifacts', 'clockgrove.actor_policy_bindings',
         'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.partition_cognition',
         'clockgrove.graph_nodes', 'clockgrove.graph_edges', 'clockgrove.graph_evidence',
         'clockgrove.snapshot_cognition', 'clockgrove.decision_cognition_reads', 'clockgrove.fork_manifests', 'clockgrove.artifact_references',
@@ -6250,6 +6253,131 @@ BEGIN
      OR (SELECT count(*) FROM clockgrove.ingestion_events
           WHERE to_state = 'deleted' AND from_state = 'available') <> 2 THEN
     RAISE EXCEPTION 'deleted sources did not end with one tombstone and their events';
+  END IF;
+END;
+$$;
+ROLLBACK;
+
+-- Policy adoption is a system-world write, not a privilege conveyed by a cognition read ceiling.
+BEGIN;
+DO $$
+DECLARE
+  artifact jsonb;
+  binding jsonb;
+  candidate jsonb;
+  principal text;
+  patch jsonb;
+  changed_bytes bytea;
+  changed_hash text;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a');
+  SELECT to_jsonb(row) INTO artifact FROM clockgrove.compiled_policy_artifacts AS row
+   WHERE world_id = 'world-a';
+  SELECT to_jsonb(row) INTO binding FROM clockgrove.actor_policy_bindings AS row
+   WHERE binding_id = 'policy-binding';
+  IF artifact IS NULL OR binding IS NULL THEN RAISE EXCEPTION 'policy adoption fixtures missing'; END IF;
+  PERFORM set_config('app.tenant_id', '', true);
+  BEGIN
+    INSERT INTO clockgrove.compiled_policy_artifacts
+      SELECT (jsonb_populate_record(NULL::clockgrove.compiled_policy_artifacts, artifact)).*;
+    RAISE EXCEPTION 'artifact insert accepted missing authority context' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN
+    INSERT INTO clockgrove.actor_policy_bindings
+      SELECT (jsonb_populate_record(NULL::clockgrove.actor_policy_bindings,
+        binding || '{"binding_id":"policy-no-context","adoption_ordinal":2}'::jsonb)).*;
+    RAISE EXCEPTION 'binding insert accepted missing authority context' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  FOREACH principal IN ARRAY ARRAY['principal-a', 'principal-later', 'system:world:world-b'] LOOP
+    PERFORM pg_temp.act_as('tenant-a', principal);
+    FOREACH patch IN ARRAY ARRAY[
+      jsonb_build_object('principal_id', principal),
+      jsonb_build_object('principal_id', 'system:world:world-a')
+    ] LOOP
+      BEGIN
+        INSERT INTO clockgrove.compiled_policy_artifacts
+          SELECT (jsonb_populate_record(NULL::clockgrove.compiled_policy_artifacts, artifact || patch)).*;
+        RAISE EXCEPTION 'non-adopting principal inserted artifact' USING ERRCODE = 'XX999';
+      EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+      BEGIN
+        INSERT INTO clockgrove.actor_policy_bindings
+          SELECT (jsonb_populate_record(NULL::clockgrove.actor_policy_bindings, binding || patch ||
+            '{"binding_id":"policy-second","adoption_ordinal":2}'::jsonb)).*;
+        RAISE EXCEPTION 'non-adopting principal inserted binding' USING ERRCODE = 'XX999';
+      EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+    END LOOP;
+  END LOOP;
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a');
+  -- A second adoption reuses exact immutable bytes while preserving both bindings.
+  INSERT INTO clockgrove.compiled_policy_artifacts
+    SELECT (jsonb_populate_record(NULL::clockgrove.compiled_policy_artifacts, artifact)).*
+    ON CONFLICT (tenant_id, world_id, artifact_hash) DO NOTHING;
+  INSERT INTO clockgrove.actor_policy_bindings
+    SELECT (jsonb_populate_record(NULL::clockgrove.actor_policy_bindings,
+      binding || '{"binding_id":"policy-second","adoption_ordinal":2}'::jsonb)).*;
+  IF (SELECT count(*) FROM clockgrove.compiled_policy_artifacts) <> 1
+     OR (SELECT count(*) FROM clockgrove.actor_policy_bindings) <> 2
+     OR (SELECT max(adoption_ordinal) FROM clockgrove.actor_policy_bindings) <> 2 THEN
+    RAISE EXCEPTION 'policy adoption did not reuse artifact and retain ordered bindings';
+  END IF;
+  INSERT INTO clockgrove.cognitive_events
+    SELECT (jsonb_populate_record(NULL::clockgrove.cognitive_events, to_jsonb(event) ||
+      jsonb_build_object('actor_id', 'policy-other-actor', 'actor_sequence', 1,
+        'event_id', 'belief-revision-policy-other',
+        'payload', jsonb_set(event.payload, '{provenance,ownerActorId}', '"policy-other-actor"')))).*
+      FROM clockgrove.cognitive_events AS event
+     WHERE event_id = 'belief-revision:' || repeat('a', 64);
+  FOREACH patch IN ARRAY ARRAY[
+    '{"actor_id":"another-actor"}'::jsonb,
+    '{"source_document_id":"unknown-skill"}'::jsonb,
+    '{"source_version":2}'::jsonb,
+    jsonb_build_object('source_hash', repeat('f', 64)),
+    '{"adoption_ordinal":9}'::jsonb,
+    '{"validity_envelope":["array",[]]}'::jsonb,
+    jsonb_build_object('belief_citations', jsonb_build_array(jsonb_build_object(
+      'eventId', 'belief-revision-policy-other', 'beliefId', 'belief:' || repeat('a', 64),
+      'revision', 1, 'confidence', 7500))),
+    jsonb_build_object('belief_citations', jsonb_build_array(jsonb_build_object(
+      'eventId', 'belief-revision:' || repeat('b', 64), 'beliefId', 'belief:' || repeat('b', 64),
+      'revision', 1, 'confidence', 7500))),
+    jsonb_build_object('belief_citations', jsonb_build_array(jsonb_build_object(
+      'eventId', 'belief-revision:' || repeat('a', 64), 'beliefId', 'belief:' || repeat('a', 64),
+      'revision', 2, 'confidence', 7500))),
+    jsonb_build_object('belief_citations', jsonb_build_array(jsonb_build_object(
+      'eventId', 'belief-revision:' || repeat('a', 64), 'beliefId', 'belief:' || repeat('a', 64),
+      'revision', 1, 'confidence', 9000))),
+    jsonb_build_object('belief_citations', (binding -> 'belief_citations') || (binding -> 'belief_citations'))
+  ] LOOP
+    candidate := binding || '{"binding_id":"policy-invalid","adoption_ordinal":3}'::jsonb || patch;
+    BEGIN
+      INSERT INTO clockgrove.actor_policy_bindings
+        SELECT (jsonb_populate_record(NULL::clockgrove.actor_policy_bindings, candidate)).*;
+      RAISE EXCEPTION 'policy binding accepted a foreign or forged citation' USING ERRCODE = 'XX999';
+    EXCEPTION WHEN check_violation THEN NULL; END;
+  END LOOP;
+  -- A valid current source cannot launder an artifact whose own source belongs elsewhere.
+  changed_bytes := convert_to(replace(convert_from((artifact ->> 'artifact_bytes')::bytea, 'UTF8'),
+    'policy-source', 'foreign-source'), 'UTF8');
+  changed_hash := encode(sha256(changed_bytes), 'hex');
+  INSERT INTO clockgrove.compiled_policy_artifacts
+    SELECT (jsonb_populate_record(NULL::clockgrove.compiled_policy_artifacts, artifact ||
+      jsonb_build_object('artifact_hash', changed_hash, 'artifact_bytes', changed_bytes))).*;
+  BEGIN
+    INSERT INTO clockgrove.actor_policy_bindings
+      SELECT (jsonb_populate_record(NULL::clockgrove.actor_policy_bindings, binding ||
+        jsonb_build_object('binding_id', 'policy-foreign-artifact', 'adoption_ordinal', 3,
+          'artifact_hash', changed_hash))).*;
+    RAISE EXCEPTION 'policy binding accepted artifact of another source' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["public_scene"]}');
+  IF EXISTS (SELECT 1 FROM clockgrove.compiled_policy_artifacts)
+     OR EXISTS (SELECT 1 FROM clockgrove.actor_policy_bindings) THEN
+    RAISE EXCEPTION 'policy records leaked without private cognition';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a');
+  IF (SELECT count(*) FROM clockgrove.actor_policy_bindings WHERE tenant_id <> 'tenant-a') <> 0
+     OR (SELECT count(*) FROM clockgrove.actor_policy_bindings WHERE actor_id = 'actor-a') <> 2 THEN
+    RAISE EXCEPTION 'policy binding reads leaked or hid their world';
   END IF;
 END;
 $$;
