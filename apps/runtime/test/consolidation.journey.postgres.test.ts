@@ -122,6 +122,56 @@ async function prepare(fixture: Parameters<typeof truthOf>[0]): Promise<void> {
       beliefPolicy: DEFAULT_BELIEF_POLICY,
       decider: undefined,
     };
+    const familyScope = {
+      ...scope,
+      actorId: null,
+      audience: { kind: "family" as const, id: ACTOR },
+    };
+    const family = await openConsolidation(ports, { scope: familyScope, simulationTime });
+    if (family.status !== "opened") throw new Error("expected seeded family job");
+    let calls = 0;
+    const summarized = await runConsolidation(
+      {
+        ...ports,
+        summarize: async (input) => {
+          calls += 1;
+          const source = [...input.sources].find(([, payload]) =>
+            JSON.stringify(payload).includes('"member-of"'),
+          );
+          if (source === undefined)
+            throw new Error("seeded household facts absent from model input");
+          const [eventId, payload] = source;
+          expect(payload).toMatchObject({
+            familyFacts: expect.arrayContaining([
+              expect.objectContaining({
+                type: "member-of",
+                from: ACTOR,
+                to: "household:aad76dcd893a1ac592b7c56fda9c6fe6c30f92d1d4b03350fd5abef352f38bb4",
+              }),
+              expect.objectContaining({ type: "parent-of", from: ACTOR, to: "fixture.dependent" }),
+            ]),
+          });
+          expect(
+            input.manifest.publicSources?.find((item) => item.eventId === eventId)?.familyFacts,
+          ).toEqual((payload as Readonly<Record<string, unknown>>).familyFacts);
+          return {
+            sentences: [
+              {
+                text: "The keeper belongs to the household and is a parent of the dependent.",
+                cites: [eventId],
+              },
+            ],
+          };
+        },
+      },
+      familyScope,
+      family.job.consolidationId,
+    );
+    expect(summarized.state).toBe("committed");
+    expect(calls).toBe(1);
+    expect((await runConsolidation(ports, familyScope, family.job.consolidationId)).state).toBe(
+      "committed",
+    );
     const prior = await openConsolidation(ports, {
       scope,
       simulationTime: simulationTime - 2 * DAY,

@@ -191,6 +191,8 @@ export function appendConsolidationMaintenance(
   simulationTime: number,
   modelDrafts: readonly CognitiveEventDraft[],
 ): readonly CognitiveEventDraft[] {
+  if (manifest.audience !== undefined) return modelDrafts;
+  if (manifest.actorId === null) throw new TypeError("actor manifest requires actor");
   const frozen = manifest.maintenance;
   if (frozen === undefined) return modelDrafts;
   const revisions = frozen.sources

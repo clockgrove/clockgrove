@@ -1624,7 +1624,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
             document.writeClass === "protected" ||
             disclosure?.retrievalScopes === undefined ||
             disclosure.retrievalScopes.includes(
-              document.kind === "session_summary" ? "session" : "actor",
+              document.kind === "session_summary" ? "session" : (document.scope ?? "actor"),
             ),
         ),
         messages: (disclosure?.retrievalScopes !== undefined &&

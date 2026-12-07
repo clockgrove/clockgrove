@@ -835,6 +835,13 @@ CREATE FUNCTION clockgrove.manifest_sources_readable(t text,w text,tl text,s tex
          AND (request.target_world OR s=ANY(request.target_space_ids))
          AND clockgrove.ingestion_source_search_readable(t,w,tl,request.request_id,request.privacy_class,s)
     )
+    OR entry->>'source'='document' AND NOT EXISTS (
+      SELECT 1 FROM clockgrove.actor_documents document
+       WHERE document.tenant_id=t AND document.world_id=w AND document.timeline_id=tl
+         AND document.document_id=entry->>'sourceId'
+         AND (document.actor_id IS NOT NULL OR clockgrove.scoped_summary_reader(
+           t,w,tl,entry->>'sourceId',(entry->>'version')::integer))
+    )
  )
 $$;
 REVOKE ALL ON FUNCTION clockgrove.manifest_sources_readable(text,text,text,text,jsonb) FROM PUBLIC;
