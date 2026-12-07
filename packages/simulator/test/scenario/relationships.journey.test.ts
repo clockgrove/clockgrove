@@ -199,11 +199,29 @@ describe("actors form attributed, asymmetric relationships from their own experi
     });
   }, 60_000);
 
-  it("decays an edge by its type's declared amount exactly one interval after its last reinforcement, not a millisecond before", async () => {
+  it("applies the companion's belief and relationship decay on their own policy intervals", async () => {
     // The world state the scenario's output holds just before the companion's first decay: each of its edges
     // toward the dependent, last reinforced by its final sighting of an arrival. Nothing is replayed:
     // the kernel's relationship fold, as the runner calls it, advances only that edge's clock.
     const run = ((await throughFirstDecay()).runs as Rec[])[0] as Rec;
+    // The same companion also forgets its den-stash meal on the shorter consolidation clock.
+    const belief = (run.cognition.beliefs as Rec[]).find(
+      (entry) =>
+        entry.provenance.ownerActorId === "fixture.companion" &&
+        entry.proposition.subject === "fixture.den-stash" &&
+        entry.revision === 3,
+    );
+    expect(belief).toMatchObject({
+      status: "weakened",
+      simulationTime: 8_985_600_000,
+      confidence: 7500,
+    });
+    expect(run.cognition.consolidations).toContainEqual(
+      expect.objectContaining({
+        consolidationId: belief!.consolidationId,
+        committedEventIds: expect.arrayContaining([belief!.eventId]),
+      }),
+    );
     const scope = { worldId: run.finalState.worldId, timelineId: run.finalState.timelineId };
     const records = run.cognition.relationships as Rec[];
     const policy = relationshipPolicyOf([
