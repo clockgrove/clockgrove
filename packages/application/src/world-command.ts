@@ -127,6 +127,7 @@ export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
 
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
+  readonly policyProposalAuthorized?: boolean;
   readonly clockPolicy?: TimelineClockPolicy;
   readonly revision: bigint;
   /** The journal head the stored state covers. */
@@ -716,6 +717,7 @@ function runKernel(
         randomStream: WORLD_COMMAND_ID_STREAM,
       }),
       schedules,
+      policyProposalAuthorized: locked.policyProposalAuthorized,
       ...(open === undefined ? {} : { continuation: open.record.continuation }),
       // Fixed for the command, like scripted cognition; the kernel binds neither into a continuation.
       ...(learned === undefined ? {} : { learnedCognition: learned }),

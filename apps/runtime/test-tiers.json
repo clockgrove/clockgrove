@@ -910,5 +910,10 @@
     "seconds": 30,
     "claim": "Frozen memory retrieval precision, recall and zero leakage",
     "reason": "The owner requires the full fixed corpus only in nightly Qualification."
+  },
+  "test/policy-proposal.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Validates durable policy proposal authorization, exact action, actor, retry identity and private decision writer"
   }
 }
