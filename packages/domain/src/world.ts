@@ -310,6 +310,19 @@ export type WorldEvent = WorldEventScope &
                 consumptionKernelEventId: string;
               }>;
             }>
+          | Readonly<{
+              type: "social.lead-offered";
+              payload: Readonly<{
+                recipientId: string;
+                destinationId: string;
+                invitationId: string;
+                movementId: string;
+              }>;
+            }>
+          | Readonly<{
+              type: "social.lead-followed";
+              payload: Readonly<{ guideId: string; invitationId: string; movementId: string }>;
+            }>
           | BoundaryExchangeEventData
           | PurchaseEventData
           | ProcessCommandEventData
@@ -623,6 +636,8 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
   switch (event.type) {
     case "social.told":
     case "social.taught":
+    case "social.lead-offered":
+    case "social.lead-followed":
     case "social.demonstrated":
       return createWorldState(advanced);
     case "surface.interacted":

@@ -54,12 +54,18 @@ export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
   "social.told",
   "social.taught",
   "social.demonstrated",
+  "social.lead-offered",
 ] as const);
 export const PERCEPTION_EVENT_VERSION = 1;
 
 /** A statement can happen during a walk, so its channel uses positions at the statement's time. */
 export function perceptionStateAtEvent(state: WorldState, type: string): unknown {
-  if (type !== "social.told" && type !== "social.taught" && type !== "social.demonstrated")
+  if (
+    type !== "social.told" &&
+    type !== "social.taught" &&
+    type !== "social.demonstrated" &&
+    type !== "social.lead-offered"
+  )
     return state;
   return {
     ...state,
@@ -507,7 +513,10 @@ function resolve(
 
   // Candidate sources: only active objects of the source-revision state are ever considered.
   const sources = new Map<string, Set<CandidateSource>>();
-  const telling = event.type === "social.told" || event.type === "social.taught";
+  const telling =
+    event.type === "social.told" ||
+    event.type === "social.taught" ||
+    event.type === "social.lead-offered";
   const add = (id: string, source: CandidateSource): void => {
     if (byId.get(id)?.active !== true || (telling && id !== event.targetId)) return;
     sources.set(id, (sources.get(id) ?? new Set()).add(source));
