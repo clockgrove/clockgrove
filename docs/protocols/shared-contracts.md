@@ -155,7 +155,7 @@ comparator exists:
 
 - `streamSequence` orders one aggregate stream only;
 - `partitionSequence` orders one consistency partition only;
-- `journalPosition` is database ingestion order, for search and dispatch, with no causal claim;
+- Ordered readers return the database-wide `journalPosition` alongside immutable bytes for replay, search and dispatch;
 - `simulationTime` plus a deterministic tie-break key orders scheduled simulation work;
 - cross-partition causality uses explicit causal IDs;
 - a branch snapshot records a versioned vector of partition heads, not a global sequence.
@@ -172,12 +172,10 @@ domain identity.
 
 ## Versions and goldens
 
-Each contract has one schema version, its current one, and no upcaster. Command envelopes are
-written at two current versions, neither converted to the other. Unknown, non-integer or malformed
-versions are rejected. `decodeEventBytes` decodes event bytes with no I/O, and
-`events_schema_version_check` admits only version 2. Golden fixtures in
-`packages/contracts/test/fixtures/` hold the current envelope. Pre-release, schemas change in place
-and the same change updates every caller and golden ([AGENTS.md](../../AGENTS.md)).
+New physical events carry `envelopeVersion: 3`. Their `schemaVersion` still identifies the registered event payload. Stream and partition sequences and the recorded timestamp remain in the immutable event. PostgreSQL stores the ingestion cursor separately so an unrelated preview cannot alter another command's event or result bytes at the same recorded time.
+
+New journal results carry `receiptVersion: 2`, including refusals. Exact retries return the stored result in its original format. Historical untagged results and event envelopes retain their original fields, including the embedded event cursor. Whole-timeline replay reads the SQL cursor alongside each event and verifies strict ordering across partitions. Versioned event and receipt readers reject unknown formats.
+
 
 ## Authority decisions, command receipts, and the event type registry
 
