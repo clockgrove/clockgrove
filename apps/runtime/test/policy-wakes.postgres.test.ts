@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { decodeCanonicalNode } from "@clockgrove/application";
 import {
@@ -199,24 +200,55 @@ for (const modelRoutes of [true, false]) {
         expect(
           coveredRun.steps.filter((step) => step.kind === "commit").map((step) => step.status),
         ).toEqual(["succeeded"]);
-        const policyStep = coveredRun.steps.find((step) => step.kind === "policy_evaluation")!;
-        expect(policyStep.outcomeCode).toBe("evaluated");
-        const evaluation = decodeCanonicalNode(
-          JSON.parse(policyStep.input!.text!)[1],
-        ) as BoundPolicyEvaluation;
-        const artifactBytes = await owner.sql(
-          `SELECT encode(artifact_bytes,'base64') FROM clockgrove.compiled_policy_artifacts WHERE artifact_hash='${evaluation.artifactHash}'`,
-        );
-        const artifact = decodeCanonicalNode(
-          JSON.parse(Buffer.from(artifactBytes, "base64").toString())[1],
-        ) as CompiledPolicyArtifact;
-        const reproduced = evaluateBoundPolicy(
-          { status: "compiled", artifactHash: evaluation.artifactHash, artifact },
-          evaluation.binding,
-          evaluation.inputManifest,
-        );
-        expect(reproduced.resultHash).toBe(evaluation.resultHash);
-        expect(reproduced.outcome).toMatchObject({
+        const replay = async (run: typeof coveredRun, version: number) => {
+          const policyStep = run.steps.find((step) => step.kind === "policy_evaluation")!;
+          expect(policyStep.input?.privacyClass).toBe("private_cognition");
+          const evaluation = decodeCanonicalNode(
+            JSON.parse(policyStep.input!.text!)[1],
+          ) as BoundPolicyEvaluation;
+          const stored = await owner.withSqlClient((client) =>
+            client.query(
+              `SELECT b.artifact_hash, b.adoption_ordinal, a.artifact_bytes
+             FROM clockgrove.actor_policy_bindings b JOIN clockgrove.compiled_policy_artifacts a
+               USING (tenant_id, world_id, artifact_hash)
+             WHERE (b.tenant_id,b.world_id,b.timeline_id,b.actor_id,b.binding_id,b.source_document_id,b.source_version)
+                   = ($1,$2,$3,$4,$5,$6,$7)`,
+              [
+                owner.scope.tenantId,
+                owner.scope.worldId,
+                owner.scope.timelineId,
+                ACTOR,
+                evaluation.binding.bindingId,
+                documentId,
+                version,
+              ],
+            ),
+          );
+          expect(stored.rows).toHaveLength(1);
+          const retained = stored.rows[0] as {
+            artifact_bytes: Uint8Array;
+            artifact_hash: string;
+            adoption_ordinal: string;
+          };
+          expect(retained.artifact_hash).toBe(evaluation.artifactHash);
+          expect(Number(retained.adoption_ordinal)).toBe(evaluation.binding.adoptionOrdinal);
+          expect(createHash("sha256").update(retained.artifact_bytes).digest("hex")).toBe(
+            retained.artifact_hash,
+          );
+          const artifact = decodeCanonicalNode(
+            JSON.parse(new TextDecoder().decode(retained.artifact_bytes))[1],
+          ) as CompiledPolicyArtifact;
+          const reproduced = evaluateBoundPolicy(
+            { status: "compiled", artifactHash: evaluation.artifactHash, artifact },
+            evaluation.binding,
+            evaluation.inputManifest,
+          );
+          const { worldRevision, ...sealed } = evaluation;
+          expect(worldRevision).toMatch(/^[0-9]+$/u);
+          expect(reproduced).toEqual(sealed);
+          return reproduced.outcome;
+        };
+        expect(await replay(coveredRun, 1)).toMatchObject({
           status: "evaluated",
           proposal: { kind: "stay" },
         });
@@ -527,6 +559,16 @@ for (const modelRoutes of [true, false]) {
         expect(
           await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'"),
         ).toBe("4");
+        for (const [root, status, version] of [
+          ["stale", "invalidated", 1],
+          ["novel", "abstained", 3],
+          ["expired", "abstained", 3],
+        ] as const) {
+          expect(await replay(await inspect(root), version)).toMatchObject({
+            status,
+            reason: root,
+          });
+        }
         await post("configure", { configuration, policy: { allowModel: true, modelBudget: 0 } });
         await post("wake", {
           wake: {
