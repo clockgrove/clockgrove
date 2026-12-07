@@ -246,23 +246,25 @@ for (const modelRoutes of [true, false]) {
             ],
           });
           expect(response.status).toBe(200);
-          const direct = await owner.request(
-            "/v1/runtime/talk",
-            {
-              version: 1,
-              ...owner.scope,
-              sessionId,
-              messageId: "direct-unavailable",
-              text: "Hello.",
-            },
-            MEMBER,
-          );
-          expect(direct.status).toBe(503);
-          expect(
-            await owner.sql(
-              "SELECT count(*) FROM clockgrove.conversation_messages WHERE message_id='direct-unavailable:reply'",
-            ),
-          ).toBe("0");
+          for (const messageId of ["direct-unavailable", "activation:direct-unavailable"]) {
+            const direct = await owner.request(
+              "/v1/runtime/talk",
+              {
+                version: 1,
+                ...owner.scope,
+                sessionId,
+                messageId,
+                text: "Hello.",
+              },
+              MEMBER,
+            );
+            expect(direct.status).toBe(503);
+            expect(
+              await owner.sql(
+                `SELECT count(*) FROM clockgrove.conversation_messages WHERE message_id='${messageId}:reply'`,
+              ),
+            ).toBe("0");
+          }
           await wake("uncovered-no-routes");
           const unavailable = await inspect("uncovered-no-routes");
           expect(
