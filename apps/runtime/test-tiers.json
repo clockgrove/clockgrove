@@ -910,5 +910,10 @@
     "seconds": 30,
     "claim": "Frozen memory retrieval precision, recall and zero leakage",
     "reason": "The owner requires the full fixed corpus only in nightly Qualification."
+  },
+  "test/vector-eval.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 6.5,
+    "claim": "Measures fixed vector recall, SQL latency and projection size, with an explicit temporary HNSW comparison flag"
   }
 }
