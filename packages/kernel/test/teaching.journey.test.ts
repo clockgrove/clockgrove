@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   createWorldSchedules,
   DEFAULT_BELIEF_POLICY,
+  DEFAULT_BELIEF_POLICY_RESOURCE,
   DEFAULT_RELATIONSHIP_POLICY,
+  decodeBeliefPolicy,
   executeWorldKernel,
   foldWorldCognition,
   type PerceptionSourceEvent,
@@ -147,6 +149,48 @@ describe("Tell through ordinary world command validation", () => {
     expect(
       combined.revisions[1]?.payload.provenance.sources.find(({ kind }) => kind === "event")?.id,
     ).toBe(second[0]?.eventId);
+  });
+
+  it("weights policy testimony confidence independently of firsthand confidence on each transmission", async () => {
+    const base = await fixture();
+    const policy = decodeBeliefPolicy(
+      { ...DEFAULT_BELIEF_POLICY_RESOURCE, initialConfidence: 9000, testimonyConfidence: 6000 },
+      "test.belief@1",
+    );
+    const { testimonyConfidence: _testimony, ...withoutTestimony } = DEFAULT_BELIEF_POLICY_RESOURCE;
+    expect(
+      decodeBeliefPolicy({ ...withoutTestimony, initialConfidence: 9000 }, "test.belief@1")
+        .testimonyConfidence,
+    ).toBe(9000);
+    const firstEvents = sources(told(base, "policy-tell"), "policy-tell");
+    const beliefs = { policy, scope: scopeOf(base), history: [] };
+    const first = foldWorldCognition(base.partition.state, firstEvents, perception, beliefs);
+    const afterFirst = {
+      ...base,
+      partition: { ...base.partition, state: first.state, revision: first.state.revision },
+    };
+    const secondEvents = sources(
+      told(afterFirst, "policy-retell", learner, { ...claim, recipientId: peer }),
+      "policy-retell",
+    );
+    const combined = foldWorldCognition(
+      base.partition.state,
+      [...firstEvents, ...secondEvents],
+      perception,
+      beliefs,
+    );
+    expect(
+      combined.revisions.map(({ payload }) => [payload.confidence, payload.provenance.acquisition]),
+    ).toEqual([
+      [3000, "testimony"],
+      [1500, "testimony"],
+    ]);
+    expect(() =>
+      decodeBeliefPolicy(
+        { ...DEFAULT_BELIEF_POLICY_RESOURCE, testimonyConfidence: 10001 },
+        "test.belief@1",
+      ),
+    ).toThrow("policy.testimonyConfidence");
   });
 
   it("uses prior listener-to-teller trust instead of the reverse edge or equal-time later evidence", async () => {

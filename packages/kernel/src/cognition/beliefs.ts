@@ -33,8 +33,9 @@ export interface BeliefPolicy {
   readonly learning: boolean;
   /** Unique and sorted. */
   readonly optOutActors: readonly string[];
-  /** Basis points, 0 to 10000, as are the five below. */
+  /** Confidence values are integer basis points, 0 to 10000. */
   readonly initialConfidence: number;
+  readonly testimonyConfidence: number;
   readonly reinforcement: number;
   readonly weakening: number;
   readonly contradictedBelow: number;
@@ -73,7 +74,9 @@ export function decodeBeliefPolicy(value: unknown, policyVersion: string): Belie
     return bad("policy", "expected an object");
   const input = value as Record<string, unknown>;
   const keys = Object.keys(input);
-  for (const key of keys) if (!RESOURCE_KEYS.includes(key)) bad(`policy.${key}`, "unknown member");
+  for (const key of keys)
+    if (!RESOURCE_KEYS.includes(key) && key !== "testimonyConfidence")
+      bad(`policy.${key}`, "unknown member");
   for (const key of RESOURCE_KEYS) if (!keys.includes(key)) bad(`policy.${key}`, "missing member");
   if (input.type !== BELIEF_POLICY_TYPE) bad("policy.type", `expected ${BELIEF_POLICY_TYPE}`);
   if (input.schemaVersion !== 1) bad("policy.schemaVersion", "expected schema version 1");
@@ -87,7 +90,7 @@ export function decodeBeliefPolicy(value: unknown, policyVersion: string): Belie
     if (index > 0 && !((optOut[index - 1] as string) < (actor as string)))
       bad(`policy.optOutActors[${index}]`, "expected unique actor ids in sorted order");
   });
-  const points = (key: (typeof BASIS_POINT_KEYS)[number]): number => {
+  const points = (key: (typeof BASIS_POINT_KEYS)[number] | "testimonyConfidence"): number => {
     const point = input[key];
     if (typeof point !== "number" || !Number.isInteger(point) || point < 0 || point > 10000)
       return bad(`policy.${key}`, "expected integer basis points from 0 to 10000");
@@ -98,6 +101,9 @@ export function decodeBeliefPolicy(value: unknown, policyVersion: string): Belie
     learning: input.learning === "on",
     optOutActors: Object.freeze([...(optOut as string[])]),
     initialConfidence: points("initialConfidence"),
+    testimonyConfidence: keys.includes("testimonyConfidence")
+      ? points("testimonyConfidence")
+      : points("initialConfidence"),
     reinforcement: points("reinforcement"),
     weakening: points("weakening"),
     contradictedBelow: points("contradictedBelow"),
@@ -113,6 +119,7 @@ export const DEFAULT_BELIEF_POLICY_RESOURCE = Object.freeze({
   learning: "on",
   optOutActors: Object.freeze([] as string[]),
   initialConfidence: 7500,
+  testimonyConfidence: 7500,
   reinforcement: 1000,
   weakening: 5000,
   contradictedBelow: 3000,

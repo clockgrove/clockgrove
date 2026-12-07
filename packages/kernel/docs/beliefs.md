@@ -14,14 +14,16 @@ exactly these members:
 | `type`, `schemaVersion` | `clockgrove.belief-policy`, `1` | |
 | `learning` | `on` or `off` for the whole world | `on` |
 | `optOutActors` | unique, sorted actor ids whose learning is off | none |
-| `initialConfidence` | confidence of a belief's first revision | 7500 |
+| `initialConfidence` | confidence of a firsthand belief's first revision | 7500 |
+| `testimonyConfidence` | optional confidence before trust weighting for testimony | `initialConfidence` |
 | `reinforcement` | confidence a supporting episode adds | 1000 |
 | `weakening` | confidence a contradicting episode removes | 5000 |
 | `contradictedBelow` | a weakened belief below this is `contradicted` | 3000 |
 | `episodeMemoryValue` | value of an episode's memory entry | 0 |
 | `assumedFreshness` | `freshness` of unseen, believed food | 10000 |
 
-The last six are integer basis points, 0 to 10000.
+All confidence and value members are integer basis points, 0 to 10000.
+`testimonyConfidence` is independent of `initialConfidence`; omitting it uses `initialConfidence`.
 
 - `decodeBeliefPolicy(value, policyVersion)` throws `BeliefPolicyError` (a `RangeError` with a
   `path`) on any breach.
