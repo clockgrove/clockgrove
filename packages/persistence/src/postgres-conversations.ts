@@ -236,9 +236,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
     private readonly historyWindow: number = CONTEXT_HISTORY_WINDOW,
     /** Messages a session takes: the decided default, or the runtime's lower setting. */
     private readonly messageLimit: number = CONVERSATION_MESSAGE_LIMIT,
+    embedQuery?: import("./postgres-actor-documents.js").QueryEmbedding,
   ) {
     this.runs = new PostgreSqlRunRecorder(client);
-    this.documents = new PostgreSqlActorDocuments(client);
+    this.documents = new PostgreSqlActorDocuments(client, embedQuery);
     this.manifests = new PostgreSqlContextManifests(client);
   }
 
@@ -1645,7 +1646,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
       return retrieval === "unavailable"
         ? { inputs: { ...inputs, retrieved: retrieval }, messages, texts, memories: new Map() }
         : {
-            inputs: { ...inputs, retrieved: retrieval.candidates },
+            inputs: {
+              ...inputs,
+              retrieved: retrieval.candidates,
+              ...(retrieval.vectorUnavailable ? { vectorUnavailable: true } : {}),
+            },
             messages,
             texts,
             memories: retrieval.texts,

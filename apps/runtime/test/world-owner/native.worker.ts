@@ -17,6 +17,7 @@ import {
   InMemoryRuntimeMetrics,
   type LifecycleWorkflowEnvelope,
   type ProvisionWorldRequest,
+  promptDisclosure,
   provisionWorld,
   type RuntimeMetrics,
   type TurnFiber,
@@ -453,6 +454,13 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     };
   }
   private nativeResponder(): ConversationResponder {
+    if (
+      (this.researchEnvironment as { NATIVE_EMBEDDING_GATEWAY?: string })
+        .NATIVE_EMBEDDING_GATEWAY === "1"
+    )
+      return async (session, count, input, prompt) =>
+        scriptedConversationReply(session, count, input, false, promptDisclosure(prompt));
+
     if (this.researchEnvironment.NATIVE_RESEARCH_ORIGIN)
       return async (session, count, input, prompt) => {
         if (input === "fixture:model-down") throw new Error("scripted fixture model unavailable");
