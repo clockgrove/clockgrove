@@ -1,3 +1,4 @@
+import { createHash, type Hash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeCanonicalNode } from "@clockgrove/application";
@@ -247,37 +248,50 @@ const relationshipLine = (revision: Rec) =>
     revision.simulationTime,
   ].join(" ");
 
-/** Relationship revisions in each edge's order, edges by ID. */
-const relationshipLines = (revisions: readonly Rec[]) =>
-  [...revisions]
-    .sort((left, right) =>
-      left.relationshipId === right.relationshipId
-        ? Number(left.revision) - Number(right.revision)
-        : String(left.relationshipId) < String(right.relationshipId)
-          ? -1
-          : 1,
-    )
-    .map(relationshipLine)
-    .join("\n");
+/** One constant-size fingerprint per directed edge, independent of recording batch sizes. */
+class RelationshipRevisions {
+  count = 0;
+  private readonly edges = new Map<string, { count: number; hash: Hash }>();
 
-/** A reference run's relationship revisions, including runs with an empty stream. */
-function referenceRelationships(run: Rec | undefined): string | undefined {
-  if (run === undefined) return undefined;
-  const listed = ((run.cognition as Rec | undefined)?.relationships ?? []) as Rec;
-  const count = Array.isArray(listed) ? listed.length : Number(listed.count);
-  if (count === 0) return "";
-  return relationshipLines(records(listed, "cognition.relationships"));
+  add(revision: Rec): void {
+    const id = String(revision.relationshipId);
+    const edge = this.edges.get(id) ?? { count: 0, hash: createHash("sha256") };
+    if (Number(revision.revision) !== edge.count + 1)
+      throw new Error(`out-of-order relationship revision ${id}:${revision.revision}`);
+    edge.hash.update(JSON.stringify(relationshipLine(revision))).update("\n");
+    edge.count++;
+    this.edges.set(id, edge);
+    this.count++;
+  }
+
+  summary(): string {
+    return [...this.edges.keys()]
+      .sort()
+      .map((id) => {
+        const edge = this.edges.get(id)!;
+        return `${id} ${edge.count} ${edge.hash.copy().digest("hex")}`;
+      })
+      .join("\n");
+  }
 }
 
-/** The stored relationship revisions, with their event IDs. */
+/** The native owner is settled during this read. Page the stored revisions in each edge's order. */
 async function nativeRelationships(owner: NativeWorldOwner): Promise<string> {
-  const rows = JSON.parse(
-    await owner.sql(
-      `SELECT coalesce(json_agg(payload || jsonb_build_object('eventId', event_id)), '[]')
-         FROM clockgrove.cognitive_events WHERE event_type = 'RelationshipRevised'`,
-    ),
-  ) as Rec[];
-  return relationshipLines(rows);
+  const result = new RelationshipRevisions();
+  const pageSize = 512;
+  for (;;) {
+    const page = JSON.parse(
+      await owner.sql(
+        `SELECT coalesce(json_agg(row ORDER BY id, rev), '[]') FROM (
+         SELECT payload || jsonb_build_object('eventId', event_id) AS row,
+                payload->>'relationshipId' AS id, (payload->>'revision')::integer AS rev
+           FROM clockgrove.cognitive_events WHERE event_type = 'RelationshipRevised'
+          ORDER BY id, rev LIMIT ${pageSize} OFFSET ${result.count}) page`,
+      ),
+    ) as Rec[];
+    for (const revision of page) result.add(revision);
+    if (page.length < pageSize) return result.summary();
+  }
 }
 
 /** Each episode's ID, mapped to its source event type and simulation time. */
@@ -457,9 +471,9 @@ export async function nativeScenarioParity(
   // opt-out per world), and a document's `learning: "off"` has no native counterpart. The pure side
   // therefore runs such a document (the Wave 1 long runs, which opt out for their small-step-vs-
   // aggregate equivalence, not checked here) under the world's policy too, so both sides learn alike.
-  const { learning: _optOut, ...learning } = recorded as Rec;
+  const { learning: declaredLearning, ...learning } = recorded as Rec;
   const document: Rec = rules ? learning : { ...learning, rules: "off" };
-  const reference = await pureReference(owner, document);
+  const { reference, relationships } = await pureReference(owner, document);
   const golden = rules
     ? parseReference(await readFile(join(REPO_ROOT, "worlds", pack, "goldens", `${scenario}.json`)))
     : undefined;
@@ -507,10 +521,18 @@ export async function nativeScenarioParity(
   await chain;
   if (last !== undefined) await record(last);
   if (!ran.ok) throw new Error(`the native run refused: ${ran.error.code} ${ran.error.path}`);
+  // A soak that already asks for the native execution policy must also meet its authored assertions.
+  if (directory === "long-runs" && declaredLearning !== "off" && learning.rules === "off") {
+    const failed = ran.value.bundle.assertions.filter((assertion) => !assertion.passed);
+    if (failed.length)
+      throw new Error(
+        `${pack}/${scenario} failed assertions: ${failed.map(({ id }) => id).join(", ")}`,
+      );
+  }
   return [...drivers].map(([run, driver]) => {
     const recorded = pureRecorded.get(run);
     const expected = referenceLearned(recorded);
-    const expectedRelationships = referenceRelationships(recorded);
+    const expectedRelationships = relationships.get(run);
     const goldenRun = golden?.runs.find(({ name }) => name === run);
     let firings: NativeRunParity["firings"];
     if (rules) {
@@ -550,34 +572,53 @@ export async function nativeScenarioParity(
 }
 
 /**
- * The pure kernel's run of `document`, decoded from its canonical bytes as a golden is. A summarised
- * document (the long runs) records each list as a `{ count, digest }` summary, not its records
- * (`RecordList`, bundle.ts). When such a run recorded beliefs, the document is run again in full
- * recording, which changes no state hash, so its beliefs, episodes, decisions and relationships can be compared
- * with the native side's. A run that learns nothing is not rerun: full recording of the neutral
- * fixture's 30-day run takes some 2.7 GB of heap beside the native owner.
+ * Read relationships directly from the settled pure run. Compact recording may cover a month
+ * of unrelated physical events. Only the existing learned-belief comparison needs full records.
  */
-async function pureReference(owner: NativeWorldOwner, document: Rec): Promise<Rec> {
-  const run = async (scenario: Rec) => {
+async function pureReference(owner: NativeWorldOwner, document: Rec) {
+  const observed = new Map<string, RelationshipRevisions>();
+  const run = async (scenario: Rec, observe: boolean) => {
     const ran = await runScenario(
       { artifact: owner.world.artifact, source: owner.world.source, scenario },
-      { sha256: async (bytes) => sha256Hex(bytes) },
+      {
+        sha256: async (bytes) => sha256Hex(bytes),
+        ...(observe
+          ? {
+              onRelationshipRevision(run: string, eventId: string, payload) {
+                const revisions = observed.get(run) ?? new RelationshipRevisions();
+                revisions.add({ eventId, ...payload });
+                observed.set(run, revisions);
+              },
+            }
+          : {}),
+      },
     );
     if (!ran.ok) throw new Error(`the pure run refused: ${ran.error.code} ${ran.error.path}`);
     const decoded = decodeCanonicalBytes(canonicalBytes(ran.value.bundle));
     if (!decoded.ok) throw new Error("the pure reference is not canonical bytes");
     return decoded.value as Rec;
   };
-  const reference = await run(document);
-  const summarisedBeliefs = (reference.runs as Rec[]).some((recorded) =>
-    ["beliefs", "relationships"].some((member) => {
-      const listed = (recorded.cognition as Rec | undefined)?.[member];
-      return listed !== undefined && !Array.isArray(listed) && Number((listed as Rec).count) > 0;
-    }),
-  );
-  if (!summarisedBeliefs) return reference;
-  const { recording: _summarised, ...full } = document;
-  return run(full);
+  let reference = await run(document, true);
+  let needsBeliefs = false;
+  const relationships = new Map<string, string>();
+  for (const recorded of reference.runs as Rec[]) {
+    const name = String(recorded.name);
+    const cognition = recorded.cognition as Rec | undefined;
+    const list = cognition?.relationships ?? [];
+    const count = Array.isArray(list) ? list.length : Number((list as Rec).count);
+    const revisions = observed.get(name);
+    if ((revisions?.count ?? 0) !== count)
+      throw new Error(`relationship observation count differs from ${name}'s reference (${count})`);
+    relationships.set(name, revisions?.summary() ?? "");
+    const beliefs = cognition?.beliefs;
+    if (beliefs !== undefined && !Array.isArray(beliefs) && Number((beliefs as Rec).count) > 0)
+      needsBeliefs = true;
+  }
+  if (needsBeliefs) {
+    const { recording: _summarised, ...full } = document;
+    reference = await run(full, false);
+  }
+  return { reference, relationships };
 }
 
 /** Prints each run's coverage identity and hashes; returns the mismatches. */
