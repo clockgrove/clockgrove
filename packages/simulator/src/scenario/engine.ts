@@ -819,7 +819,7 @@ export async function executePlan(
         regionIds: typeof regionId === "string" ? [regionId] : [],
       },
       perceptionStateAtEvent(after, event.type),
-      clonePlain(perception.policy),
+      perception.policy,
     );
     if (!outcome.ok) {
       perceptionRecords.push(
