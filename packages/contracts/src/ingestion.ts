@@ -15,7 +15,13 @@ import {
   record,
 } from "./validation.js";
 
-export const INGESTION_MEDIA_TYPES = ["text/plain", "text/markdown", "application/pdf"] as const;
+export const INGESTION_MEDIA_TYPES = [
+  "text/plain",
+  "text/markdown",
+  "application/pdf",
+  "audio/ogg",
+  "audio/mp4",
+] as const;
 export const INGESTION_AUTHORITY_MODES = [
   "unverified-artifact",
   "participant-testimony",
@@ -54,10 +60,21 @@ export const INGESTION_STEPS = [
   "observe",
   "publish",
 ] as const;
-/** Why a request ended `failed` beyond its step: `coverage` when its chunks fell short of the floor. */
-export const INGESTION_FAILURE_REASONS = ["coverage"] as const;
+/** Typed failure beyond its step: insufficient coverage, or an exhausted transcription route. */
+export const INGESTION_FAILURE_REASONS = ["coverage", "transcription_unavailable"] as const;
 /** Issue decision (#545): a chunk holds at most 2,000 characters (code points). */
 export const INGESTION_CHUNK_MAX_CHARACTERS = 2_000;
+/** Voice memo policy, issue #546: ten minutes per source, thirty seconds per span. */
+export const INGESTION_AUDIO_MAX_DURATION_MS = 600_000;
+export const INGESTION_AUDIO_CHUNK_MAX_DURATION_MS = 30_000;
+
+/** An otherwise valid voice memo exceeds the duration policy. */
+export class IngestionAudioTooLongError extends Error {
+  constructor() {
+    super("audio exceeds 600000 milliseconds");
+    this.name = "IngestionAudioTooLongError";
+  }
+}
 /**
  * Issue decision (#545): the policy's coverage floor. A source whose chunks cover less than this share
  * of its extractable (non-whitespace) characters ends `failed` with reason `coverage`.
@@ -258,6 +275,8 @@ function isCanonicalBase64(value: string): boolean {
 const UTF8_CHECK_SLICE = 65_536;
 
 function checkMediaContent(mediaType: IngestionMediaType, bytes: Uint8Array): void {
+  // The runtime's maintained audio parser validates container, codec and duration before recording.
+  if (mediaType === "audio/ogg" || mediaType === "audio/mp4") return;
   if (mediaType === "application/pdf") {
     if (!PDF_MAGIC.every((byte, index) => bytes[index] === byte))
       throw new IngestionMediaTypeError("PDF source must start with %PDF-");
