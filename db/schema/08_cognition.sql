@@ -104,6 +104,35 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
    LIMIT 20
 $$;
 
+-- A conversation participant may read disclosed memory without the private-cognition ceiling.
+-- Check accessibility as the owner, just as actor_memory_matches does, before returning IDs.
+CREATE FUNCTION clockgrove.actor_memory_accessible_episodes(row_tenant_id text, row_session_id text, requested_episode_ids text[]) RETURNS TABLE(source_id text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  WITH scope AS MATERIALIZED (
+    SELECT * FROM clockgrove.actor_memory_scope(row_tenant_id, row_session_id)
+  )
+  SELECT DISTINCT item.source_id FROM scope
+    JOIN clockgrove.cognitive_search AS item
+      ON item.tenant_id = row_tenant_id AND item.world_id = scope.world_id
+     AND item.timeline_id = scope.timeline_id AND item.actor_id = scope.actor_id
+     AND item.actor_sequence <= scope.through_sequence
+   WHERE item.source_kind = 'episode' AND item.epistemic = 'direct'
+     AND item.source_id = ANY(requested_episode_ids)
+     AND NOT EXISTS (
+       SELECT 1 FROM scope AS accessibility_scope
+       JOIN clockgrove.cognitive_events AS accessibility
+         ON accessibility.tenant_id = row_tenant_id
+        AND accessibility.world_id = accessibility_scope.world_id
+        AND accessibility.timeline_id = accessibility_scope.timeline_id
+        AND accessibility.actor_id = accessibility_scope.actor_id
+        AND accessibility.actor_sequence <= accessibility_scope.through_sequence
+       WHERE accessibility.event_type = 'EpisodeAccessibilityChanged'
+         AND accessibility.payload ->> 'episodeId' = item.source_id
+         AND accessibility.payload ->> 'accessibility' = 'inaccessible')
+$$;
+
 CREATE FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_id text, row_query text) RETURNS TABLE(event_id text)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
@@ -1398,6 +1427,9 @@ GRANT ALL ON FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, ro
 
 REVOKE ALL ON FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_session_id text, row_query text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_session_id text, row_query text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.actor_memory_accessible_episodes(row_tenant_id text, row_session_id text, requested_episode_ids text[]) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.actor_memory_accessible_episodes(row_tenant_id text, row_session_id text, requested_episode_ids text[]) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_id text, row_query text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_id text, row_query text) TO clockgrove_runtime;
