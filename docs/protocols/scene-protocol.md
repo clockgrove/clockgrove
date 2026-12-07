@@ -428,15 +428,13 @@ each newly committed projection; report every `recovering`, repeats included.
 
 ## HTTP commands
 
-Each call is an uncached `POST` to the world's origin with `authorization: Bearer <token>` and
-`content-type: application/json`. The SDK fetches the token for every call, so a resend carries a
-fresh one. An error answer is `{"error": "<code>", ...}`. A transport failure, a 5xx or an
-undecodable answer means the server decided nothing.
+Each uncached `POST` to the world's origin sends `authorization: Bearer <token>` and
+`content-type: application/json`. The SDK fetches fresh credentials for each attempt.
+Errors return `{"error": "<code>", ...}`. Transport failures, 5xx or undecodable answers indicate no decision.
 
 ### Client result codes
 
-A command answers its decoded result or a code: the server's string `error` on an error status, or
-one of these, spelled so in every client:
+Commands return a decoded result, the server's string `error`, or a client code:
 
 - `not_signed_in`: no credential; nothing is sent.
 - `runtime_unavailable`: no answer (transport failure, reset, timeout).
@@ -526,6 +524,8 @@ another scope, entity or entry than asked. Shapes are in
 [living-yard observation](living-yard-observation.md). Routes under `/v1/runtime/`:
 `world-directory` (body `{version: 1}`; one per space), `world-readiness`, `world-status`,
 `entity`, `why`, `flashback`, `flashback/marks` and `view-trace`.
+
+Recorded `why` decisions distinguish `selectionTier: "policy"` from `reflex` and `utility`. [Validated policy proposals](learning.md) cite private evaluation evidence without a model attempt.
 
 `why` exclusions include `believed-unavailable`
 ([utility decisions](../../packages/kernel/docs/utility-decisions.md)).

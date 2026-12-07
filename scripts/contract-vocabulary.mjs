@@ -211,7 +211,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       inputRevision: "string",
       simulationTime: "string",
       policyVersion: "string",
-      selectionTier: '"reflex" | "utility"',
+      selectionTier: '"reflex" | "utility" | "policy"',
       candidates: "readonly PublicRoutineCandidate[]",
       selectedAction: "SelectionAction",
     },

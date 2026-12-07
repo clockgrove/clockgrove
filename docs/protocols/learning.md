@@ -137,3 +137,11 @@ input manifest. Its `resultHash` hashes the canonical tuple `[artifactHash, inpu
 evaluatorVersion, binding, outcome]`. Reproduction requires those retained inputs and the exact
 artifact; no clock, provider or model is consulted. This pure function neither selects bindings
 nor persists evaluations or commits proposals. Runtime wake integration follows separately.
+
+### Validated policy proposal command
+
+`actor.policy-propose` is reserved for actor policy execution; the raw world-command HTTP decoder refuses it. Its version-1 payload contains `evaluationId` and the compiled `proposal`. Its command ID is `policy-command:` followed by the evaluation ID's hash, so another command ID cannot consume the same evaluation.
+
+The ordinary journal transaction requires an evaluated run step for the same tenant, actor, world, timeline, partition and session principal, and compares the proposal's canonical SHA-256 with the private step's retained proposal hash. The recorder checks the principal’s run, actor session and full artifact scope before storing private evidence, then rechecks them under the run lock. Both the sealed bytes and the proposal hash derive from the same evaluation. An activation retry returns the first result. A new evaluation cannot reuse its artifact ID for different bytes. Run inspection keeps the hash private. Without matching evidence the kernel refuses the proposal.
+
+A permitted proposal reuses utility action validation and movement planning at the current simulation time. It journals the existing routine and movement events, with `selectionTier: "policy"` on its routine decision trace. Its private `clockgrove.decision-cognition-reads` record retains `evaluationId` beside the existing version-1 read fields; the session principal writes this record with this transaction's allowing authority decision. Retry reads the ordinary command receipt. Replay folds the retained events and never calls a model.

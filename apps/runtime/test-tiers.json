@@ -915,5 +915,10 @@
     "tier": 0,
     "seconds": 10,
     "claim": "Text ingestion journals attributed graph extraction, contradiction evidence, operator identity decisions and model-free replay."
+  },
+  "test/policy-proposal.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Validates durable policy proposal authorization, exact action, actor, retry identity and private decision writer"
   }
 }

@@ -2,7 +2,7 @@
   "files": {
     "actor-address.ts": "fa2e9ba9deac63a651203c3049ca455c57370c7d3b021bca019e05839c3d0814",
 
-    "browser-protocol.ts": "7a551903c6b24ed6421b9a517028df123eeb8fb916901c7a074d7d492d0277ac",
+    "browser-protocol.ts": "22a28037a40cb3329bd20b87fdf36840744883d83cb7ed54d4a18043a032dd97",
 
     "caller.ts": "9c1ab4b5680beb89a70e5253db6a08c952daaab41dd6f1293ea3892dc78cb8ed",
 
@@ -98,7 +98,7 @@
   },
 
   "sceneSpecification": {
-    "document": "d33e3b4b0522fda307f7b9312e40180e087153662690f044812e59e93a3493a2",
+    "document": "2a3175644307d6a6840fcc7f5a4c823d1a48414ecab41a6defa840d935961813",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "54c8b8e39e30b2103a79b2bc797251474b38d16d7db58aced453bf1cba7e4d2f",
@@ -125,7 +125,7 @@
 
       "packages/contracts/src/scene-wire.ts": "f812a9900e4dadd3d991a07de8a10085b355600edb14361d441cd45a40d2e80f",
 
-      "packages/contracts/src/browser-protocol.ts": "7a551903c6b24ed6421b9a517028df123eeb8fb916901c7a074d7d492d0277ac",
+      "packages/contracts/src/browser-protocol.ts": "22a28037a40cb3329bd20b87fdf36840744883d83cb7ed54d4a18043a032dd97",
 
       "packages/contracts/src/spatial-units.ts": "09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248",
 
