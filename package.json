@@ -65,7 +65,8 @@
     "dev:world": "node scripts/dev-world.mjs",
     "text-client": "node packages/client/bin/clockgrove-text.mjs",
     "record:scene-messages": "vitest run --config scripts/record-scene-messages.vitest.config.ts",
-    "shadow:decision": "node scripts/decision-shadow.mjs"
+    "shadow:decision": "node scripts/decision-shadow.mjs",
+    "eval:memory": "node scripts/eval-memory.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
