@@ -317,29 +317,27 @@ Reassembly uses recorded settings.
 
 ### Ordered retrieval scopes
 
-A turn authorizes candidates before lexical ranking in this order: session, actor-private,
-relationship/group, current authority space and its ancestors, neighbourhood, world. The current
-space is a partition root; the current model represents no ancestor authority spaces. Nested
-scene regions do not grant membership. Relationship and neighbourhood writers are deferred;
-completed retrieval with context candidates records both as `scope_empty`. A bare input stays input-only.
+Before lexical ranking, authorize candidates in order: session, actor-private, relationship/group,
+current authority space and ancestors, neighbourhood, world. Each current space is a partition root
+without authority ancestors. Nested scene regions grant no membership. Relationship and
+neighbourhood lack writers. Completed retrieval records both as `scope_empty` when context
+candidates exist. Bare inputs skip `scope_empty` markers.
 
-Available ingested chunks carry source `source`, the request ID, index version and `chunkOrdinal`.
-Space and world candidates require their canonical publication target, a live committed exact-space
-membership admitting the privacy class, and the participant's runtime ceiling. Credential and
-operator evidence never enter actor retrieval. Each source scope ranks at most 20 authorized
-matches. Source texts are checked against their indexed hash and length on admission and keyed
-reassembly. All source text is untrusted and prompts containing it use private cognition storage.
+Ingested chunks carry source `source`, request ID, index version and `chunkOrdinal`. Space and world
+candidates need their canonical publication target, live committed exact-space membership admitting
+their privacy class, and the participant’s runtime ceiling. Exclude credential and operator
+evidence. Rank up to 20 authorized matches per source scope. Admission and keyed reassembly verify
+indexed text hashes and lengths. Prompts containing untrusted source text use private cognition
+storage.
 
-An actor's installed disclosure policy may optionally declare `retrievalScopes`, a subset of
-`session`, `actor`, `relationship`, `space`, `neighbourhood`, `world`. Omission retains all scopes;
-an empty list admits no retrieved memories or chunks. Removed scopes are never searched or ranked;
-each records one generic `retrieval` exclusion with rule `scope_policy`, without candidate IDs,
-hashes, ranks or counts. Session removal also omits summaries and history; the turn input remains.
-Protected identity and policy documents remain fixed context. A denied relationship or
-neighbourhood scope uses `scope_policy` instead of `scope_empty`.
-This policy grants no membership, privacy category or access to another actor's private records.
-Retrieved entries follow scope order; prompt sections, token budget and history reserve remain.
+An actor’s installed disclosure policy may list `retrievalScopes` from `session`, `actor`,
+`relationship`, `space`, `neighbourhood`, `world`. Omission allows all scopes. An empty list
+excludes all retrieved memories and chunks. Each denied scope skips ranking and search, recording
+one generic `retrieval` exclusion under `scope_policy` without candidate IDs, hashes, ranks and
+counts. Denying `session` removes summaries and history but preserves input. Protected identity and
+policy documents stay fixed. Denied relationship and neighbourhood scopes record `scope_policy`
+instead of `scope_empty`. This policy grants no membership, privacy category or access to other
+actors’ private records. Preserve scope order, prompt sections, token budget and history reserve.
 
-Ranked candidates use a system-world cache keyed by actor, scope and query hash. Entries
-expire after ten minutes. Source writes evict entries transactionally, and lookups recheck
-authorization before reuse.
+The system-world cache keys authorized candidates by actor, scope and query hash for ten minutes.
+Source writes require read committed isolation and evict transactionally. Read-only and fixed-snapshot queries rank directly.
