@@ -239,6 +239,8 @@ export interface ContextManifestEntry {
   readonly label: string;
   readonly scope: "actor" | "session" | "relationship" | "space" | "neighbourhood" | "world";
   readonly chunkOrdinal?: number;
+  /** Lexical index format recorded for a paged retrieval candidate. */
+  readonly indexVersion?: number;
   readonly writeClass: WriteClass | null;
   readonly sessionId: string | null;
   readonly state: "active" | "archived";
