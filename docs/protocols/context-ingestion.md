@@ -4,7 +4,8 @@ A principal hands a world a source (a text or PDF file) with a declared scope, p
 authority mode, retention and refresh policy. The source is checked against the requester's grants,
 stored as an immutable encrypted artifact, and processed durably. Its [chunks](#chunks) trace to
 exact spans and become searchable after coverage verification and publication. Ingestion records
-attributed evidence without writing world events.
+attributed evidence. Packs can admit weather reports through the
+[captured observation protocol](captured-observations.md).
 
 ## Request
 
@@ -47,7 +48,7 @@ The route needs `ARTIFACT_KEYRING` and `ARTIFACTS_BUCKET`.
 
 | Status | Body | When |
 | --- | --- | --- |
-| 202 | `{ "requestId", "state" }`, plus `"rejectionReason"` when `rejected`, and when `failed` `"failedStep"` (`policy`, `store`, `extract`, `chunk`, `index`, `coverage` or `publish`) and, for a coverage shortfall, `"failureReason": "coverage"` | Recorded as `requested`, or an exact repeat answered with its current state |
+| 202 | `{ "requestId", "state" }`, plus `"rejectionReason"` when `rejected`, and when `failed` `"failedStep"` (`policy`, `store`, `extract`, `chunk`, `index`, `coverage`, `observe` or `publish`) and, for a coverage shortfall, `"failureReason": "coverage"` | Recorded as `requested`, or an exact repeat answered with its current state |
 | 400 | `invalid_ingestion_request` | Malformed body, or class `credential` or `public_scene` |
 | 401 | `authentication_refused` | No verified session |
 | 403 | `authorization_refused` | No live `runtime:world-ingest` membership in the request's scope |
@@ -55,7 +56,7 @@ The route needs `ARTIFACT_KEYRING` and `ARTIFACTS_BUCKET`.
 | 413 | `source_too_large` | Over 20 MiB, or a body over `INGESTION_MAX_REQUEST_BYTES` |
 | 415 | `unsupported_media_type` | Another media type, or bytes that are not the declared type |
 | 429 | `inspection_rate_limited` | The caller's inspector audit limit is spent while its refusal is recorded |
-| 429 | `world_source_limit_reached` | The world holds 1,000 open (`requested` to `coverage_verified`) or `available` requests |
+| 429 | `world_source_limit_reached` | The world holds 1,000 open (`requested` to `coverage_verified` or `observation_recorded`) or `available` requests |
 | 500 | `runtime_action_failed` | A server failure |
 | 503 | `inspector_unavailable` | No `ARTIFACT_KEYRING` or `ARTIFACTS_BUCKET`, or PostgreSQL down |
 
@@ -113,6 +114,7 @@ body is safe, and the sweep restarts the run after 15 minutes.
 
 ```text
 requested → policy_validated → artifact_stored → extracted → chunked → indexed → coverage_verified → available
+coverage_verified → observation_recorded → available  (trusted-external-observation)
 requested → rejected
 requested | policy_validated | artifact_stored | extracted | chunked | indexed | coverage_verified → failed
 available → superseded | retired | deleted
@@ -122,7 +124,7 @@ artifact_stored | extracted | chunked | indexed | coverage_verified | failed →
 The requester writes `requested`. The `IngestionWorkflow`, as `system:world:<world>`, writes every
 later transition. Each transition is one row in `clockgrove.ingestion_events`, written with an
 attributed command receipt (`trusted:ingestion:<request>:<state>`) and its allowing authority
-decision. No world event, schedule or dispatch is written.
+decision. The transitions themselves write no world event, schedule or dispatch.
 
 - **policy** writes `policy_validated` or `rejected`. PostgreSQL decides from the requester's live,
   committed membership (`clockgrove.ingestion_policy_refusal`), and refuses `policy_validated`
@@ -186,7 +188,7 @@ guard refuses an end the function does not name.
 
 | End | When |
 | --- | --- |
-| `deleted` | A deletion order names any request citing the same artifact. Requests of different principals share an artifact when their bytes and scope match, so one order moves every request citing it from `artifact_stored` to `available`, or `failed` (index `ingestion_requests_artifact`). |
+| `deleted` | A deletion order names any request citing the same artifact. Requests of different principals share an artifact when their bytes and scope match, so one order moves every request citing it from `artifact_stored` to `available`, or `failed` (index `ingestion_requests_artifact`). An observation recorded before the order first settles its proposal outcome. |
 | `superseded` | `refresh: "supersede"`, and a newer request with the same principal, world, timeline, space, target spaces, class and `clientRequestKey` is `available` |
 | `retired` | `retention: "ephemeral"` and `available` for 30 days, the `retention.artifactDays` of `infra/environments/*.json`. A `durable` source is never retired. |
 

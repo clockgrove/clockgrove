@@ -36,6 +36,7 @@ export const INGESTION_STATES = [
   "chunked",
   "indexed",
   "coverage_verified",
+  "observation_recorded",
   "available",
   "rejected",
   "failed",
@@ -50,6 +51,7 @@ export const INGESTION_STEPS = [
   "chunk",
   "index",
   "coverage",
+  "observe",
   "publish",
 ] as const;
 /** Why a request ended `failed` beyond its step: `coverage` when its chunks fell short of the floor. */
