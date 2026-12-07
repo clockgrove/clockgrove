@@ -9,6 +9,7 @@ export {
 } from "./adapter.js";
 export {
   AiSdkDecisionAdapter,
+  AiSdkEmbeddingAdapter,
   AiSdkRouteAdapter,
   AiSdkTranscriptionAdapter,
   environmentCredentials,
@@ -18,6 +19,7 @@ export * from "./breaker.js";
 export * from "./budget.js";
 export * from "./decider.js";
 export * from "./decision.js";
+export * from "./embedding.js";
 export * from "./gateway.js";
 export type * from "./port.js";
 export * from "./scripted.js";

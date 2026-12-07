@@ -232,3 +232,15 @@ indefinitely. This is an operational bound, below the platform's default step ti
 fails; it never invents another reply. Runtime composition with no model credential supplies a fixed,
 explicitly named scripted demonstration transcript. Ingestion records the completed word result in
 PostgreSQL before chunking, so replay reads evidence and never invokes the provider again.
+
+
+## Embedding route
+
+`EmbeddingPort` supplies a separately invoked `memory.embedding` route. The SDK adapter uses
+`AI_GATEWAY_API_KEY`, the same credential as decision models, with
+`google/gemini-embedding-001`. Output is truncated to 1536 finite dimensions and L2 normalized;
+a zero or short vector fails with `vector_unavailable`. The projection version includes the
+model, dimension and normalization algorithm. Callers supply cancellation; the SDK does not retry.
+`ScriptedEmbeddingAdapter` is explicitly composed for offline runs and reports unknown token
+usage. It is never an automatic fallback for a production request. Persistence and authorized
+retrieval remain the indexing consumer’s responsibility.
