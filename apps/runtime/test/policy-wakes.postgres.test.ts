@@ -239,5 +239,24 @@ it("answers policy wakes without model calls and records fallback and retry evid
     expect(
       await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'"),
     ).toBe("4");
+    await post("configure", { configuration, policy: { allowModel: true, modelBudget: 0 } });
+    await post("wake", {
+      wake: {
+        configurationId: "policy",
+        causalRoot: "budget-zero",
+        reason: { kind: "heartbeat", heartbeatId: "policy" },
+        evidence: "budget-zero",
+      },
+    });
+    await expect
+      .poll(() =>
+        owner.sql(
+          "SELECT outcome FROM clockgrove.actor_activations WHERE causal_root='budget-zero'",
+        ),
+      )
+      .toBe("budget_exhausted");
+    expect(
+      await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'"),
+    ).toBe("4");
   });
 }, 180_000);
