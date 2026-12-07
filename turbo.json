@@ -39,7 +39,8 @@
     "vitest.config.ts",
     "vitest.workspace.ts",
     "worlds/**",
-    "!worlds/**/goldens/*.actual.json"
+    "!worlds/**/goldens/*.actual.json",
+    "docs/protocols/scene-semantic-examples.json"
   ],
   "globalPassThroughEnv": ["TMPDIR"],
   "tasks": {
