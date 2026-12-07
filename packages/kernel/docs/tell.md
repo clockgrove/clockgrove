@@ -17,3 +17,13 @@ with `strangerTrust` from the [relationship policy](relationships.md#the-policy-
 A stronger statement can replace a weaker hearsay belief. Further testimony leaves firsthand
 beliefs intact. An actor that later gains firsthand evidence revises from that episode under the
 ordinary reinforcement and weakening rules.
+
+## Teach
+
+`social.teach` version 1 uses the Tell claim plus `topic`, `learningGoal`, and `evidence`
+(an array of cited event IDs). Text and IDs are nonempty, trimmed, and at most 512 characters;
+evidence contains 1–32 IDs. These are attributed citations, not verified firsthand observations.
+The same active-recipient, distance, subject, channel and attention checks apply.
+`social.taught` records the instruction and forms testimony with the same trust weighting as Tell.
+
+The 512-character bound follows Tell command identifiers; the 32-citation bound keeps one instruction finite.
