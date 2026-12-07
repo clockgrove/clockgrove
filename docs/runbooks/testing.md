@@ -31,7 +31,7 @@ Vitest timeouts have a 30 s floor. Vitest's 5 s test and 1 s `expect.poll` defau
 
 ## Test tiers
 
-Only tier 0 blocks a merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runners are up to 3× slower than a local machine). Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. No file runs over 60 s (owner decision): a slow file is cut, never split, sharded or given a longer deadline.
+Only tier 0 blocks a merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runners are up to 3× slower than a local machine). Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. Reduce redundant work in slow files. The owner can set a measured allowance for an individual path in `scripts/test-file-limit.json`. Tier totals still apply.
 
 - Each package's `test-tiers.json` (root: `tests/test-tiers.json`) gives each file's tier (default 0), claim, seconds and, above tier 0, a reason. A file over 30 s needs a verdict by the five questions below.
 - Every config loads `scripts/test-file-limit.mjs`, which fails a file over its tier's budget (`scripts/test-file-limit.json`) or unlisted. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.

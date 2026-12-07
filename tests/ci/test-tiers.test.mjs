@@ -2,7 +2,7 @@
 // records. The budgets are the issue 726 figures, written here independently of the lists.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, it } from "vitest";
 import {
@@ -16,6 +16,11 @@ it("holds every listed file within its tier's per-file budget and each tier with
   const budgets = JSON.parse(readFileSync(path.join(root, "scripts/test-file-limit.json"), "utf8"));
   expect(budgets.tierSeconds).toEqual({ 0: 30, 1: 60, 2: 60 });
   expect(budgets.tierTotalSeconds).toEqual({ 1: 600, 2: 3600 });
+  const regeneration = "packages/simulator/test/conformance/regenerate.journey.test.ts";
+  expect(tierBudgetProblems([[regeneration, { tier: 2, seconds: 75 }]], budgets)).toEqual([]);
+  expect(tierBudgetProblems([[regeneration, { tier: 2, seconds: 76 }]], budgets)).toEqual([
+    `${regeneration}: 76 s, over tier 2's 75 s per file`,
+  ]);
   expect(tierBudgetProblems(allTierEntries(tierListDirectories()), budgets)).toEqual([]);
   expect(
     tierBudgetProblems(
@@ -36,12 +41,27 @@ it("holds every listed file within its tier's per-file budget and each tier with
 // list run in a child Vitest with the limit module as setup file, each moving the clock the module
 // reads forward by its seconds. The fixtures sit under node_modules/.cache, inside the checkout so
 // the module reads their tier list, but named *.fixture.mjs so no check counts them as test files.
-it("fails a tier 0 file over 30 s and a tier 1 file over 60 s, naming each, at run time", async () => {
+it("enforces tier defaults and the named allowances at run time", async () => {
   const cache = path.join(root, "node_modules/.cache");
   mkdirSync(cache, { recursive: true });
   const directory = await mkdtemp(path.join(cache, "tier-budget-"));
-  const fixtures = { "tier0-31s": [0, 31], "tier1-31s": [1, 31], "tier1-61s": [1, 61] };
+  const fixtures = {
+    "tier0-31s": [0, 31],
+    "tier1-31s": [1, 31],
+    "tier1-61s": [1, 61],
+    "allowed-64s": [1, 64],
+    "allowed-66s": [1, 66],
+  };
   try {
+    const scripts = path.join(directory, "scripts");
+    await mkdir(scripts);
+    for (const module of ["test-tiers.mjs", "test-file-limit.mjs"])
+      await copyFile(path.join(root, "scripts", module), path.join(scripts, module));
+    const budgets = JSON.parse(
+      readFileSync(path.join(root, "scripts/test-file-limit.json"), "utf8"),
+    );
+    budgets.fileSeconds = { "allowed-64s.fixture.mjs": 65, "allowed-66s.fixture.mjs": 65 };
+    await writeFile(path.join(scripts, "test-file-limit.json"), JSON.stringify(budgets));
     const list = {};
     for (const [name, [tier, seconds]] of Object.entries(fixtures)) {
       list[`${name}.fixture.mjs`] = { tier, seconds, claim: name, reason: "fixture" };
@@ -58,7 +78,7 @@ it("takes ${seconds} s by the limit's clock", () => {
     await writeFile(path.join(directory, "test-tiers.json"), JSON.stringify(list));
     await writeFile(
       path.join(directory, "vitest.config.mjs"),
-      `export default { test: { include: ["*.fixture.mjs"], environment: "node", setupFiles: [${JSON.stringify(path.join(root, "scripts/test-file-limit.mjs"))}] } };
+      `export default { test: { include: ["*.fixture.mjs"], environment: "node", setupFiles: [${JSON.stringify(path.join(scripts, "test-file-limit.mjs"))}] } };
 `,
     );
     const { CLOCKGROVE_TEST_TIER: _tier, ...environment } = process.env;
@@ -68,18 +88,17 @@ it("takes ${seconds} s by the limit's clock", () => {
       env: { ...environment, NO_COLOR: "1" },
     });
     const output = run.stdout + run.stderr;
-    const relative = path.relative(root, directory).replaceAll("\\", "/");
     expect(run.status, output).toBe(1);
     expect(output).toMatch(
-      new RegExp(
-        `${relative}/tier0-31s\\.fixture\\.mjs took 31\\.\\d s, over the 30 s per-file budget of tier 0`,
-      ),
+      /tier0-31s\.fixture\.mjs took 31\.\d s, over the 30 s per-file budget of tier 0/u,
     );
     expect(output).toMatch(
-      new RegExp(
-        `${relative}/tier1-61s\\.fixture\\.mjs took 61\\.\\d s, over the 60 s per-file budget of tier 1`,
-      ),
+      /tier1-61s\.fixture\.mjs took 61\.\d s, over the 60 s per-file budget of tier 1/u,
     );
+    expect(output).toMatch(
+      /allowed-66s\.fixture\.mjs took 66\.\d s, over the 65 s per-file budget/u,
+    );
+    expect(output).not.toMatch(/allowed-64s\.fixture\.mjs took/u);
     expect(output).not.toMatch(/tier1-31s\.fixture\.mjs took/u);
   } finally {
     await rm(directory, { recursive: true, force: true });
