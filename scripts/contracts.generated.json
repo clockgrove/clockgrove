@@ -68,13 +68,13 @@
 
     "scene-interactions.ts": "1eaac54c8cec6f8401a207cc76d672e447547979f0d17c1cfd676adc3bcfa84b",
 
-    "scene-protocol.ts": "f4851dceac25da9c71edeac4cdb0ce53be9d2d93b48bb680b492b27616c6e420",
+    "scene-protocol.ts": "fe6da796da473f24dde33a844b889eec41449385e3623ae307fdcc4f00ebf5dc",
 
-    "scene-surfaces.ts": "2ee3526f0b23f9b9bcb7bfb58a2a26810a04e56fe8798cd2eb594b7dd5d022f6",
+    "scene-surfaces.ts": "25372adb0f9ad0e6cb38feda839a146313361da81f81689b035228b2e2a5a87b",
 
     "scene-versions.ts": "fd6c5696dacc3f2f3057d21d94212fa3f5aadecb87831e722dfdbb6d86808db6",
 
-    "scene-wire.generated.ts": "223e3b4caf6eed29853b8dc86dc5d981601d839b12cb703cfd17607bd3abf6a3",
+    "scene-wire.generated.ts": "89a3eac09522cbd8ce7e38f5a401f51f68c6bd452f6ecef102f16453689caf38",
 
     "scene-wire.ts": "3f18c751cefa91d59366ce9574845d27ac221548d7de32b490006ed434a1ee9e",
 
@@ -98,12 +98,12 @@
   },
 
   "sceneSpecification": {
-    "document": "ebe83dbaac78157426d4cf4a776190e22ccf66ebd2bab8757bdadb895ddaaf09",
+    "document": "fb01c622b8463aaabdede1b8f21336b0d8f566b2663af0fbb08f6cd6e8d7eeb1",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "54c8b8e39e30b2103a79b2bc797251474b38d16d7db58aced453bf1cba7e4d2f",
 
-      "packages/contracts/src/scene-protocol.ts": "f4851dceac25da9c71edeac4cdb0ce53be9d2d93b48bb680b492b27616c6e420",
+      "packages/contracts/src/scene-protocol.ts": "fe6da796da473f24dde33a844b889eec41449385e3623ae307fdcc4f00ebf5dc",
 
       "packages/contracts/src/scene-connection.ts": "fa2a38ce544dce91f52260bfba045219570f77b40b34612a0bdd48aa151de70c",
 
@@ -111,7 +111,7 @@
 
       "packages/contracts/src/scene-arrival.ts": "ca28f57e094bcbc73b422fbe2b6ced74e0141f178b2fc8c4d4e3d44744f6ca9b",
 
-      "packages/contracts/src/scene-surfaces.ts": "2ee3526f0b23f9b9bcb7bfb58a2a26810a04e56fe8798cd2eb594b7dd5d022f6",
+      "packages/contracts/src/scene-surfaces.ts": "25372adb0f9ad0e6cb38feda839a146313361da81f81689b035228b2e2a5a87b",
 
       "packages/contracts/src/scene-versions.ts": "fd6c5696dacc3f2f3057d21d94212fa3f5aadecb87831e722dfdbb6d86808db6",
 
@@ -127,5 +127,5 @@
     }
   },
 
-  "successorVocabulary": "45a5d42d3d719b00d7288ecf46f2b87f7227897410fcb1817740e4dee0653127"
+  "successorVocabulary": "bdcaed24459c48d40e30a69a6b05d7cdbab4e1d985f7a72a901710904eaa78e4"
 }
