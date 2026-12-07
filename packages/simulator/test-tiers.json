@@ -105,10 +105,9 @@
     "claim": "Experience forms a revisable belief that changes a later choice"
   },
   "test/scenario/forgetting.journey.test.ts": {
-    "tier": 2,
+    "tier": 0,
     "seconds": 17.9,
-    "claim": "The first free cedar-growth choice changes after the keeper's unreinforced habit decays; both offline runs replay",
-    "reason": "Nightly qualification runs the four Cedar schedules through the first free choice. The post-merge familiar-neighbour journey checks a weakened belief and its receipt on the same simulation it uses for relationship decay."
+    "claim": "The first free cedar-growth choice changes after the keeper's unreinforced habit decays; both offline runs replay"
   },
   "test/scenario/learned-choice.journey.test.ts": {
     "tier": 0,
