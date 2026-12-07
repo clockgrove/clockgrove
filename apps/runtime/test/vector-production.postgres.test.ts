@@ -75,7 +75,7 @@ it("reassembles persisted integer cosine ranks with their original manifest hash
   }
 });
 
-it("indexes queue hints idempotently and delivers authorized semantic or lexical fallback turns", async () => {
+it("pins the production exact embedding lookup plan and delivers authorized vector turns", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
     for (const file of [
@@ -344,6 +344,43 @@ it("indexes queue hints idempotently and delivers authorized semantic or lexical
           ),
         ),
       ).toEqual({ byteStart: 0, byteEnd: 1039 });
+      const definition = await sql(
+        "SELECT pg_get_functiondef('clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector)'::regprocedure)",
+      );
+      const lookup = definition.match(/SELECT e\.embedding[\s\S]*?e\.version=route_version/)?.[0];
+      expect(lookup).toBeDefined();
+      const row = JSON.parse(
+        await sql("SELECT row_to_json(e) FROM clockgrove.cognitive_embeddings e LIMIT 1"),
+      );
+      const literal = (value: unknown) => `'${String(value).replaceAll("'", "''")}'`;
+      const candidate = { ...row };
+      const statement = lookup!
+        .replace("INTO distance", "")
+        .replaceAll(/candidate->>'(\w+)'/g, (_: string, key: string) => literal(candidate[key]))
+        .replaceAll("query_embedding", `${literal(row.embedding)}::public.vector`)
+        .replaceAll("session_row.world_id", literal(row.world_id))
+        .replaceAll("origin_timeline", literal(row.timeline_id))
+        .replaceAll("route_alias", literal(row.alias))
+        .replaceAll("route_version", literal(row.version))
+        .replace(/e.tenant_id=t\b/, `e.tenant_id=${literal(row.tenant_id)}`);
+      const plan = JSON.parse(await sql(`EXPLAIN (ANALYZE, FORMAT JSON) ${statement}`))[0].Plan;
+      expect(plan["Node Type"]).toBe("Index Scan");
+      expect(plan["Index Name"]).toBe("cognitive_embeddings_pkey");
+      expect(plan["Actual Rows"]).toBe(1);
+      expect(plan.Filter).toBeUndefined();
+      for (const key of [
+        "tenant_id",
+        "world_id",
+        "timeline_id",
+        "source_kind",
+        "source_id",
+        "revision",
+        "chunk_ordinal",
+        "source_hash",
+        "alias",
+        "version",
+      ])
+        expect(plan["Index Cond"]).toContain(key);
       const scope = decodeBrowserScope({
         tenantId: "tenant-a",
         worldId: "world-a",
