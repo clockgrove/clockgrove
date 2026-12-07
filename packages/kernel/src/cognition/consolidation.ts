@@ -128,7 +128,7 @@ export type ConsolidationPayloads = ReadonlyMap<
   EpisodeRecordedPayload | BeliefRevisedPayload
 >;
 
-const REVISABLE: readonly BeliefStatus[] = ["active", "weakened", "contradicted"];
+const REVISABLE: readonly BeliefStatus[] = ["active", "weakened", "contradicted", "consolidated"];
 
 function payloadOf<T>(payloads: ConsolidationPayloads, item: ConsolidationManifestItem): T {
   const payload = payloads.get(item.eventId);
