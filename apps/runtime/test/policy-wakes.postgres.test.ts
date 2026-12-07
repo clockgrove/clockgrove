@@ -57,16 +57,19 @@ for (const modelRoutes of [true, false]) {
             `fixture:use world.command ${JSON.stringify({ type: "social.tell", recipientId: "fixture.dependent", subjectId: "fixture.porch", relation: "shelters" })}`,
           );
           const { sessionId } = configuration;
-          const wake = async (root: string) => {
-            const delivery = {
+          const countModelAttempts = () =>
+            readScalar("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'");
+          const postHeartbeat = (root: string) =>
+            post("wake", {
               wake: {
-                configurationId: "policy",
+                configurationId: configuration.id,
                 causalRoot: root,
-                reason: { kind: "heartbeat", heartbeatId: "policy" },
+                reason: { kind: "heartbeat", heartbeatId: configuration.id },
                 evidence: root,
               },
-            };
-            const first = await post("wake", delivery);
+            });
+          const wake = async (root: string) => {
+            const first = await postHeartbeat(root);
             await expect
               .poll(async () =>
                 readScalar(
@@ -75,7 +78,7 @@ for (const modelRoutes of [true, false]) {
               )
               .toBe("1");
             // Compare settled retry receipts, after the asynchronous activation has completed.
-            return root === "covered" && modelRoutes ? post("wake", delivery) : first;
+            return root === "covered" && modelRoutes ? postHeartbeat(root) : first;
           };
           const inspect = async (root: string) => {
             const runId = await readScalar(
@@ -117,11 +120,7 @@ for (const modelRoutes of [true, false]) {
                 "SELECT model_calls_reserved FROM clockgrove.actor_activation_policies",
               ),
             ).toBe("1");
-            expect(
-              await readScalar(
-                "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'",
-              ),
-            ).toBe("1");
+            expect(await countModelAttempts()).toBe("1");
           }
           const { documentId, content, adopt, patch, now, novel } = await adoptStayPolicy(owner);
           const covered = await wake("covered");
@@ -239,26 +238,13 @@ for (const modelRoutes of [true, false]) {
             ).toBe("1");
             return;
           }
-          expect(
-            await readScalar(
-              "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'",
-            ),
-          ).toBe("1");
+          expect(await countModelAttempts()).toBe("1");
           expect(
             await readScalar(
               "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation' AND outcome_code='evaluated'",
             ),
           ).toBe("1");
-          expect(
-            await post("wake", {
-              wake: {
-                configurationId: "policy",
-                causalRoot: "covered",
-                reason: { kind: "heartbeat", heartbeatId: "policy" },
-                evidence: "covered",
-              },
-            }),
-          ).toEqual(covered);
+          expect(await postHeartbeat("covered")).toEqual(covered);
           expect(
             await readScalar(
               "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_shadow'",
@@ -373,11 +359,7 @@ for (const modelRoutes of [true, false]) {
               "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation' AND outcome_code='stale'",
             ),
           ).toBe("1");
-          expect(
-            await readScalar(
-              "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'",
-            ),
-          ).toBe("2");
+          expect(await countModelAttempts()).toBe("2");
           await patch(novel, 2);
           await adopt("novel-binding", 3);
           await wake("novel");
@@ -386,11 +368,7 @@ for (const modelRoutes of [true, false]) {
               "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation' AND outcome_code='novel'",
             ),
           ).toBe("1");
-          expect(
-            await readScalar(
-              "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'",
-            ),
-          ).toBe("3");
+          expect(await countModelAttempts()).toBe("3");
           await adopt("expired-binding", 3, now - 86_400_001n);
           await wake("expired");
           expect(
@@ -398,11 +376,7 @@ for (const modelRoutes of [true, false]) {
               "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation' AND outcome_code='expired'",
             ),
           ).toBe("1");
-          expect(
-            await readScalar(
-              "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'",
-            ),
-          ).toBe("4");
+          expect(await countModelAttempts()).toBe("4");
           for (const [root, status, version] of [
             ["stale", "invalidated", 1],
             ["novel", "abstained", 3],
@@ -414,14 +388,7 @@ for (const modelRoutes of [true, false]) {
             });
           }
           await post("configure", { configuration, policy: { allowModel: true, modelBudget: 0 } });
-          await post("wake", {
-            wake: {
-              configurationId: "policy",
-              causalRoot: "budget-zero",
-              reason: { kind: "heartbeat", heartbeatId: "policy" },
-              evidence: "budget-zero",
-            },
-          });
+          await postHeartbeat("budget-zero");
           await expect
             .poll(() =>
               readScalar(
@@ -429,11 +396,7 @@ for (const modelRoutes of [true, false]) {
               ),
             )
             .toBe("budget_exhausted");
-          expect(
-            await readScalar(
-              "SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'",
-            ),
-          ).toBe("4");
+          expect(await countModelAttempts()).toBe("4");
         }),
       { modelRoutes },
     );
