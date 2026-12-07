@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SCENARIOS } from "./journal-long-runs.js";
+import { runDifferentialObserverPolicy } from "./world-owner/differential-perception.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -33,6 +34,7 @@ const RULE_SCENARIOS: ReadonlyMap<string, readonly string[]> = new Map([
 // These plans also retain their original independent rules-off comparison.
 const RULE_CONTROLS = new Set([
   "fixture/neutral-conformance",
+  "fixture/reference/differential-perception",
   ...[...REFERENCE_PUBLIC_READS.keys()].map((scenario) => `fixture/reference/${scenario}`),
   "playground/weathered-rock",
 ]);
@@ -82,6 +84,31 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
     },
     1_200_000,
   );
+
+  for (const [policy, fixture] of [
+    ["pack", "fixture/reference"],
+    ["scenario", "fixture/reference+differential-perception"],
+  ] as const) {
+    const proof = `checks stored differential receipts under the ${policy} policy`;
+    it.skipIf(isNativeWorldOwnerChild())(
+      `runs differential perception natively under the ${policy} policy`,
+      () =>
+        runNativeWorldOwnerProcess(FILE, fixture, {
+          vitestConfig: "apps/runtime/vitest.long-run.config.ts",
+          inheritOutput: "bounded",
+          testNamePattern: proof,
+        }),
+      150_000,
+    );
+    it.skipIf(!isNativeWorldOwnerChild())(
+      proof,
+      () =>
+        withNativeParityOwner((owner) => runDifferentialObserverPolicy(owner, policy), {
+          ruleExecution: "on",
+        }),
+      120_000,
+    );
+  }
 
   // The native owner executes the rule firings and records the decisions of each public advance.
   for (const [pack, scenarios] of RULE_SCENARIOS) {

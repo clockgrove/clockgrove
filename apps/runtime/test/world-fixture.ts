@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import type {
@@ -236,6 +237,20 @@ interface PackVariant {
 }
 
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
+  "fixture/reference+differential-perception": {
+    base: "fixture/reference",
+    rewrites: {
+      "policies/perception.json": (resource) => {
+        // The scenario's observer overlay is separate from the pack's ordinary cognition policy.
+        const file = resolve(
+          REPO_ROOT,
+          "worlds/fixture/reference/scenarios/differential-perception.json",
+        );
+        const scenario = decodeResource(readFileSync(file), "scenario") as { perception: object };
+        return { ...(resource as object), ...scenario.perception };
+      },
+    },
+  },
   "policy-shadow": {
     base: "fixture/reference",
     rewrites: {

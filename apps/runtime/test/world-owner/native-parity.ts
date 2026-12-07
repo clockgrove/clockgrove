@@ -76,7 +76,7 @@ export interface NativeRunParity {
   readonly firings?: { readonly actual: string; readonly expected: string };
 }
 
-class NativeDriver implements ScenarioKernelDriver {
+export class NativeDriver implements ScenarioKernelDriver {
   commands = 0;
   chunks = 0;
   retries = 0;
