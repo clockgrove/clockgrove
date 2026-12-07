@@ -39,11 +39,10 @@ carries it, and no other grant implies it.
 | `clientRequestKey` | 1 to 128 characters of `[A-Za-z0-9._:-]` |
 | `source.mediaType` | `text/plain`, `text/markdown` (valid UTF-8) or `application/pdf` (starts `%PDF-`) |
 
-A source is at most 20 MiB (20,971,520 decoded bytes). The route reads at most
-`INGESTION_MAX_REQUEST_BYTES` (the base64 of 20 MiB plus 64 KiB). A longer body, by Content-Length or
-as it streams, answers 413 before parsing or the grant check. The body is read only after the session
-is verified, and parsed once. At the bound the route holds about 56 MB and the store step about
-100 MB, under a Worker isolate's 128 MB; these are counted, not measured.
+After session verification the route reads and parses the body once. Sources can contain at most
+20 MiB decoded (20,971,520 bytes). Bodies over `INGESTION_MAX_REQUEST_BYTES` (base64 of 20 MiB plus
+64 KiB) return 413 before parsing or grant checks, whether detected by Content-Length or streaming.
+Estimated peak memory: 56 MB for the route and 100 MB for storage, within the 128 MB isolate limit.
 
 The route needs `ARTIFACT_KEYRING` and `ARTIFACTS_BUCKET`.
 
@@ -61,11 +60,9 @@ The route needs `ARTIFACT_KEYRING` and `ARTIFACTS_BUCKET`.
 | 500 | `runtime_action_failed` | A server failure |
 | 503 | `inspector_unavailable` | No `ARTIFACT_KEYRING` or `ARTIFACTS_BUCKET`, or PostgreSQL down |
 
-A refused request writes no ingestion row. The row commits before the Workflow starts, so a 500 or
-503 may follow a recorded request. Repeating the same body is safe: it answers the same request and
-starts its run. The cron sweep also starts it after 15 minutes without a move.
-
-Repeating the body reads the outcome, including any `rejectionReason` or `failedStep`.
+A refusal writes no row. The request commits before Workflow start, so a 500 or 503 can follow
+commit. Exact repeats return the current outcome and start the run. The sweep starts stalled runs
+after 15 minutes.
 
 Each 403, from the authorizer or the insert policy (`ingestion_requester_admitted`, which also
 requires a committed membership and no `actor` role), is audited in `clockgrove.inspector_accesses`:
@@ -73,11 +70,10 @@ subject `ingestion`, decision `deny`, the requested scope and the reason.
 
 The request ID is `ingestion:` and the SHA-256 of the length-framed principal, world, source SHA-256,
 timeline, space, sorted target spaces and client request key. A world target appends a final
-length-framed `world` marker, keeping its identity distinct from every space-target request.
+length-framed `world` marker.
 
-A class outside the requester's ceiling is still recorded at that class. The transaction adds only
-that class to the session's ceiling, for its own write and read. The authority decision records the
-real ceiling, and the policy step then rejects the request and clears the bytes.
+For a class outside the requester's ceiling, the transaction admits only that class for its own
+write and read. The decision records the real ceiling. Policy rejects the request and clears the bytes.
 
 ## Deletion
 
@@ -147,8 +143,7 @@ decision. The transitions themselves write no world event, schedule or dispatch.
   - The stored class is `durable`; the stored media type is `application/pdf` for bytes starting
     `%PDF-`, else `text/plain`. Each request keeps its own declared media type and retention.
   - After `n` tombstones of that ID, the step stores generation `<artifact id>:<n+1>`.
-  - A stored artifact with the same bytes is reused without a put, so identical bytes and scope
-    write one bucket object.
+  - Identical bytes and scope reuse one bucket object without another put.
   - Leaving `policy_validated` clears the staged bytes.
 - **extract** reads the stored artifact and records `extracted` with the extractor, its version and
   the extractable characters (non-whitespace code points of the extracted text).
