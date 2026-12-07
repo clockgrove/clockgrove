@@ -17,7 +17,15 @@ export const GRAPH_EDGE_TYPES = [
 
 export type GraphEdgeType = (typeof GRAPH_EDGE_TYPES)[number];
 
-export const GRAPH_NODE_KINDS = ["actor", "object", "space", "household"] as const;
+export const GRAPH_NODE_KINDS = [
+  "actor",
+  "object",
+  "space",
+  "household",
+  "source",
+  "claim",
+  "evidence",
+] as const;
 
 export type GraphNodeKind = (typeof GRAPH_NODE_KINDS)[number];
 

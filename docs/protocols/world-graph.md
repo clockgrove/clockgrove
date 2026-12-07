@@ -6,14 +6,11 @@
 | Schema | `db/schema/09_graph.sql` (tables, writer, traversal) |
 | Code | `packages/application/src/world-graph.ts`, `packages/persistence/src/postgres-world-graph.ts`, `apps/runtime/src/graph-inspector.ts` |
 
-The world graph answers graph-shaped questions about public world facts (who is whose parent,
-where something is, which event put a fact there) from relational tables. Each edge is typed,
-time-bounded, cites its evidence and has an access class. It is a projection: the journal
-(`clockgrove.events`) stays the authority, and the graph can be rebuilt from it.
+The world graph projects relationships from canonical journal events. Each edge records its validity, evidence and access class.
 
 ## Extraction proposals
 
-The contracts decoder accepts up to 512 claims or identity links per source. The caller supplies the source hash, extractor, version and text lengths. Evidence uses half-open byte ranges, page-relative for PDFs. Proposal identity hashes the source, span and extractor version. Decoding grants no authority to write facts.
+Decode up to 512 claims or identity links per source. Half-open byte spans are page-relative for PDFs. Proposal IDs hash the source, span and extractor version. Claim and edge IDs also bind tenant, world, timeline and source ID. Private proposal text, decisions and graph projections require the source space’s current membership ceiling. A private assertion can cite a public world fact.
 
 ## Tables
 
@@ -166,3 +163,6 @@ up to 64 edges. Public parent, child and household ties cite their source world 
 actor's outgoing subjective ties cite their current revision and require `private_cognition`.
 Without that ceiling, `subjective` is `withheld` and the page contains only public ties. The
 inspector audits the actor ID and disclosure decision. This read is separate from world MCP.
+
+
+Proposals: attribution; decisions require `runtime:world-operate`.
