@@ -15,17 +15,16 @@ interface ModelGateway {
 }
 ```
 
-A request names an `alias`, a caller-chosen `callId`, its `attribution` (tenant, world, actor, and
-optionally session, run, and the player it is for: `principalId` and `personaId`), a `system` text and
-`messages`. `generateObject` also takes a Zod `schema`. [`decide`](#decide) is described below.
-Shared consolidation calls use `actorId: null` and an explicit family, space or world `audience`
-instead of an actor identity. Their principal remains the world's system writer; attribution
-grants no read or publication authority.
+Requests carry an `alias`, caller-chosen `callId`, `system` text, `messages` and `attribution`.
+Attribution identifies the tenant, world and actor, optionally the session, run and player
+(`principalId` and `personaId`). `generateObject` also takes a Zod `schema`. See [`decide`](#decide).
 
-Each call resolves to one outcome: `completed` with the value, or `failed` with a `code` and a
-`retryable` flag. Every outcome carries the call's accounting record. Provider faults are never thrown.
-Caller errors, such as an unknown alias, are thrown. A route whose provider has no adapter is refused when
-the gateway is created.
+For shared consolidation, the world’s system writer sets `actorId: null` and names a family,
+space or world `audience`. Attribution grants no read or publication authority.
+
+Every outcome includes accounting. Success returns `completed` with the value. Provider faults
+return `failed` with a `code` and `retryable` flag. Caller errors such as unknown aliases throw.
+Gateway construction rejects routes whose providers lack adapters.
 
 | Code | When |
 | --- | --- |
