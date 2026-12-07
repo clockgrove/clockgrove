@@ -902,6 +902,180 @@ describe("consolidation jobs over PostgreSQL", () => {
     }
   }, 60_000);
 
+  it("withdraws deleted-input summaries immediately and rebuilds every head through recoverable jobs", async () => {
+    const { database, ports } = await world();
+    try {
+      for (const n of [1, 2, 3]) {
+        await run(
+          new PostgreSqlJournal(database.clients[0]!),
+          journalRequest(
+            "a",
+            `source-${n}`,
+            "public_scene",
+            ["public_scene", "private_cognition"],
+            { eventId: `event-consumed-${n}` },
+          ),
+        );
+      }
+      const digest = "a".repeat(64);
+      await database.truth(`INSERT INTO clockgrove.artifact_data_keys (tenant_id,world_id,privacy_class,key_version,kek_id,wrapped_key)
+        VALUES ('${TENANT}','${WORLD}','private_cognition',1,'fixture',decode(repeat('00',61),'hex'));
+        INSERT INTO clockgrove.artifact_references (tenant_id,world_id,timeline_id,partition_id,space_id,artifact_id,content_hash,media_type,storage_key,byte_length,privacy_class,retention_class,encryption,data_key_version)
+        SELECT '${TENANT}','${WORLD}','${TIMELINE}','partition-j-a','space-j-a','ingestion-source:fixture-'||n,'sha256:${digest}','text/plain','durable/'||encode(convert_to('${TENANT}','UTF8'),'hex')||'/sha256/${digest}',29,'private_cognition','durable','aes-256-gcm-v1',1 FROM generate_series(1,3) n;
+        INSERT INTO clockgrove.ingestion_requests (tenant_id,world_id,timeline_id,partition_id,space_id,request_id,principal_id,source_sha256,media_type,byte_length,privacy_class,authority_mode,target_space_ids,retention,refresh,client_request_key,request_hash,state,artifact_id,extractor,extractor_version,extractable_characters,observation,observation_interpretation,command_id,authority_decision_id)
+        SELECT '${TENANT}','${WORLD}','${TIMELINE}','partition-j-a','space-j-a','ingestion:'||repeat(n::text,64),'principal-j-a','${digest}','text/plain',29,'private_cognition','trusted-external-observation',ARRAY['space-j-a'],'durable','none','source-'||n,'${digest}','available','ingestion-source:fixture-'||n,'fixture','1',1,
+          jsonb_build_object('observationId','observation-'||n,'rawArtifactId','ingestion-source:fixture-'||n,'rawSha256','${digest}','freshness','fresh'),
+          jsonb_build_object('observationId','observation-'||n,'principalId','principal-j-a','status','accepted','commandId','command-source-'||n),'command-seed','authority-seed'
+        FROM generate_series(1,3) n;`);
+      let calls = 0;
+      const generated: ConsolidationPorts = {
+        ...ports,
+        decider: undefined,
+        summarize: async ({ sources }) => {
+          calls++;
+          const ids = [...sources.keys()];
+          if (calls > 1) expect(ids).toEqual(["episode-event-3", "episode-event-2"]);
+          return {
+            sentences: [
+              {
+                text: calls === 1 ? "The keeper ate a snack." : "The keeper ate another snack.",
+                cites: [calls === 1 ? "episode-event-1" : "episode-event-2"],
+              },
+            ],
+          };
+        },
+      };
+      const id = await openJob(generated, 4000);
+      expect((await runConsolidation(generated, scope, id)).state).toBe("committed");
+      const documents = new PostgreSqlActorDocuments(database.clients[0]!);
+      const system = {
+        ...authorization("a", ["private_cognition", "public_scene"]),
+        tenantId: decodeOpaqueId(TENANT, "TenantId"),
+        principalId: decodeOpaqueId(`system:world:${WORLD}`, "PrincipalId"),
+      };
+      expect(
+        (
+          await documents.summarize(system, {
+            ...scope,
+            principalId: system.principalId,
+            changeSetId: "other-summary",
+            consolidationId: id,
+            path: "summaries/other.md",
+            proposal: {
+              sentences: [{ text: "The keeper ate a snack.", cites: ["episode-event-1"] }],
+            },
+          })
+        ).status,
+      ).toBe("committed");
+      const unrelated = episode(4, 3500);
+      await database.truth(`INSERT INTO clockgrove.cognitive_events (tenant_id,world_id,timeline_id,actor_id,actor_sequence,event_id,event_type,schema_version,simulation_time,privacy_class,payload,payload_hash,principal_id,command_id,authority_decision_id)
+        SELECT '${TENANT}','${WORLD}','${TIMELINE}','${KEEPER}',max(actor_sequence)+1,'episode-unrelated','EpisodeRecorded',2,3500,'private_cognition',${json(unrelated)},'${hash(unrelated)}','system:world:${WORLD}','command-seed','authority-seed'
+        FROM clockgrove.cognitive_events WHERE tenant_id='${TENANT}' AND actor_id='${KEEPER}'`);
+      const remove = async (n: number) =>
+        database.truth(`INSERT INTO clockgrove.ingestion_deletions (tenant_id,world_id,timeline_id,request_id,principal_id,privacy_class,command_id,authority_decision_id)
+        VALUES ('${TENANT}','${WORLD}','${TIMELINE}','ingestion:'||repeat('${n}',64),'principal-j-a','private_cognition','command-seed','authority-seed');`);
+      await remove(1);
+      const states = () =>
+        database.clients[0]!.query(
+          "SELECT clockgrove.summary_reconstruction_state($1,document_id,current_version) AS state FROM clockgrove.actor_documents ORDER BY path",
+          [TENANT],
+        );
+      const readStates = () =>
+        withClientTransaction(database.clients[0]!, { authorization: system }, states);
+      expect((await readStates()).rows.map((row) => (row as { state: string }).state)).toEqual([
+        "pending",
+        "pending",
+      ]);
+      await withClientTransaction(
+        database.clients[0]!,
+        {
+          authorization: {
+            ...authorization("a", ["private_cognition", "public_scene"]),
+            tenantId: decodeOpaqueId(TENANT, "TenantId"),
+            principalId: decodeOpaqueId("principal-j-a", "PrincipalId"),
+          },
+        },
+        async () => {
+          expect(
+            (
+              await database.clients[0]!.query(
+                "SELECT document_id FROM clockgrove.actor_documents WHERE kind='summary'",
+              )
+            ).rows,
+          ).toEqual([]);
+          expect(
+            (
+              await database.clients[0]!.query(
+                "SELECT content FROM clockgrove.actor_document_versions WHERE summary_evidence IS NOT NULL",
+              )
+            ).rows,
+          ).toEqual([]);
+        },
+      );
+      const store = ports.store as PostgreSqlConsolidationStore;
+      const rebuild = () =>
+        store.rebuildSummaries(
+          scope,
+          {
+            slot: 0,
+            simulationTime: 4000,
+            policyVersion: ports.policy.policyVersion,
+            reserveMicrousd: ports.policy.jobCeilingMicrousd,
+            dailyBudgetMicrousd: ports.policy.dailyBudgetMicrousd,
+          },
+          16,
+        );
+      const [first] = await rebuild();
+      expect(first!.state).toBe("requested");
+      // A fresh worker resumes the durable requested cursor before manifest creation.
+      const resumed = await new PostgreSqlConsolidationStore(database.clients[0]!).read(
+        scope,
+        first!.consolidationId,
+      );
+      expect(resumed!.consolidationId).toBe(first!.consolidationId);
+      expect((await runConsolidation(generated, scope, resumed!.consolidationId)).state).toBe(
+        "committed",
+      );
+      const [second] = await rebuild();
+      expect((await runConsolidation(generated, scope, second!.consolidationId)).state).toBe(
+        "committed",
+      );
+      expect((await readStates()).rows.map((row) => (row as { state: string }).state)).toEqual([
+        "available",
+        "available",
+      ]);
+      expect(
+        await database.truth(
+          "SELECT string_agg(current_version::text,',' ORDER BY path) FROM clockgrove.actor_documents",
+        ),
+      ).toBe("2,2");
+      expect(calls).toBe(3);
+      await remove(2);
+      await remove(3);
+      expect((await readStates()).rows.map((row) => (row as { state: string }).state)).toEqual([
+        "non-reconstructible",
+        "non-reconstructible",
+      ]);
+      for (let n = 0; n < 2; n++) {
+        const [job] = await rebuild();
+        expect((await runConsolidation(generated, scope, job!.consolidationId)).state).toBe(
+          "failed",
+        );
+        expect((await store.read(scope, job!.consolidationId))!.reason).toBe(
+          "consolidation-non-reconstructible",
+        );
+      }
+      expect(calls).toBe(3);
+      expect(
+        await database.truth(
+          "SELECT count(*) FROM clockgrove.cognitive_events WHERE event_id=ANY(ARRAY['episode-event-1','episode-event-2','episode-event-3'])",
+        ),
+      ).toBe("3");
+    } finally {
+      await database.close();
+    }
+  }, 60_000);
+
   it("adopts only bounded, cited actor summaries through the world system document writer", async () => {
     const { database, ports } = await world([]);
     try {

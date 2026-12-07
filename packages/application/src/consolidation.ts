@@ -67,6 +67,7 @@ export interface ConsolidationCadenceCommit {
 }
 
 export type ConsolidationJobRecord = ConsolidationJobScope & {
+  readonly rebuild?: { readonly documentId: string; readonly version: number };
   readonly summary?: SummaryProposal | null;
   readonly consolidationId: string;
   readonly slot: number;
@@ -99,6 +100,7 @@ export type ConsolidationCommittedEvent = Omit<CognitiveEventDraft, "eventId" | 
 };
 
 export interface ConsolidationOpen {
+  readonly rebuild?: { readonly documentId: string; readonly version: number };
   readonly scope: ConsolidationJobScope;
   readonly consolidationId: string;
   readonly slot: number;
@@ -330,7 +332,7 @@ async function manifestStep(ports: ConsolidationPorts, job: ConsolidationJobReco
   });
   const { manifest, manifestHash } = freezeConsolidationManifest(
     {
-      ...(job.audience === undefined
+      ...(job.audience === undefined && job.rebuild === undefined
         ? { maintenance: { policy: ports.policy, sources: sources.maintenance } }
         : {}),
       consolidationId: job.consolidationId,
@@ -542,7 +544,10 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
       throw new Error(`consolidation candidate ${kind} ${id} not in manifest`);
     return item.eventId;
   };
-  const candidates = consolidationCandidates(manifest, payloads, policy.maxDecisions);
+  const candidates =
+    job.rebuild === undefined
+      ? consolidationCandidates(manifest, payloads, policy.maxDecisions)
+      : [];
   const decisions = [...recorded(job.decisions, "decisions", job)];
   for (const candidate of candidates.slice(decisions.length)) {
     const index = decisions.length;
@@ -561,17 +566,28 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
   }
   let proposals: readonly ConsolidationProposal[];
   try {
-    proposals = consolidationProposals({
-      manifest,
-      payloads,
-      decisions,
-      beliefPolicy: ports.beliefPolicy,
-      simulationTime: job.simulationTime,
-    });
+    proposals =
+      job.rebuild === undefined
+        ? consolidationProposals({
+            manifest,
+            payloads,
+            decisions,
+            beliefPolicy: ports.beliefPolicy,
+            simulationTime: job.simulationTime,
+          })
+        : [];
     checkConsolidationProposals(manifest, proposals);
   } catch (error) {
     if (!(error instanceof ConsolidationRefusal)) throw error;
     await store.fail({ ...job, decisions }, "decide", error.code);
+    return;
+  }
+  if (
+    job.rebuild !== undefined &&
+    (ports.summarize === undefined ||
+      manifest.items.length + (manifest.publicSources?.length ?? 0) === 0)
+  ) {
+    await store.fail(job, "decide", "consolidation-non-reconstructible");
     return;
   }
   let summary: SummaryProposal | undefined;
@@ -635,13 +651,16 @@ async function commitStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
     await ports.store.fail(job, "commit", "consolidation-manifest-changed");
     return;
   }
-  const modelDrafts = consolidationDrafts(
-    manifest,
-    manifestHash,
-    proposals,
-    job.simulationTime,
-    decisionModels(decisions),
-  );
+  const modelDrafts =
+    job.rebuild === undefined
+      ? consolidationDrafts(
+          manifest,
+          manifestHash,
+          proposals,
+          job.simulationTime,
+          decisionModels(decisions),
+        )
+      : [];
   const stored = await ports.store.payloads(job, [
     ...manifest.items.map((item) => item.eventId),
     ...(manifest.publicSources?.map((item) => item.eventId) ?? []),
@@ -758,25 +777,31 @@ export function replayConsolidation(
       "consolidation-manifest-changed",
       `a source of ${job.consolidationId} is missing or no longer matches its frozen hash`,
     );
-  const proposals = consolidationProposals({
-    manifest,
-    payloads,
-    decisions: recorded(job.decisions, "decisions", job),
-    beliefPolicy,
-    simulationTime: job.simulationTime,
-  });
+  const proposals =
+    job.rebuild === undefined
+      ? consolidationProposals({
+          manifest,
+          payloads,
+          decisions: recorded(job.decisions, "decisions", job),
+          beliefPolicy,
+          simulationTime: job.simulationTime,
+        })
+      : [];
   const proposalsHash = consolidationProposalsHash(proposals);
-  const drafts = appendConsolidationMaintenance(
-    manifest,
-    job.simulationTime,
-    consolidationDrafts(
-      manifest,
-      manifestHash,
-      proposals,
-      job.simulationTime,
-      decisionModels(recorded(job.decisions, "decisions", job)),
-    ),
-  );
+  const drafts =
+    job.rebuild === undefined
+      ? appendConsolidationMaintenance(
+          manifest,
+          job.simulationTime,
+          consolidationDrafts(
+            manifest,
+            manifestHash,
+            proposals,
+            job.simulationTime,
+            decisionModels(recorded(job.decisions, "decisions", job)),
+          ),
+        )
+      : [];
   const committedIds = drafts
     .filter((draft) => draft.type !== "ConsolidationRecorded")
     .map((draft) => draft.eventId)
