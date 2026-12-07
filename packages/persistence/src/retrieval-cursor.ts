@@ -4,6 +4,8 @@ import { EncryptJWT, jwtDecrypt, jwtVerify, SignJWT } from "jose";
 
 /** Index-format version, independent of unrelated canonical writes. */
 export const RETRIEVAL_INDEX_VERSION = INGESTION_INDEX_VERSION;
+// Sixty 1,024-byte IDs can each expand sixfold in JSON and twice through base64url.
+const MAX_CURSOR_LENGTH = 1024 * 1024;
 const TYPE = "clockgrove-retrieval+jwt";
 
 export interface RetrievalCursorSnapshot {
@@ -21,10 +23,12 @@ export async function encodeRetrievalCursor(
     .setProtectedHeader({ alg: "HS256", typ: TYPE })
     .setIssuedAt()
     .sign(key);
-  return new EncryptJWT({ signed })
+  const cursor = await new EncryptJWT({ signed })
     .setProtectedHeader({ alg: "dir", enc: "A256GCM", typ: TYPE })
     .setIssuedAt()
     .encrypt(key);
+  if (cursor.length > MAX_CURSOR_LENGTH) throw new Error("invalid retrieval cursor");
+  return cursor;
 }
 
 export async function decodeRetrievalCursor(
@@ -32,7 +36,7 @@ export async function decodeRetrievalCursor(
   key: Uint8Array,
   binding: string,
 ): Promise<RetrievalCursorSnapshot> {
-  if (cursor.length > 65536) throw new Error("invalid retrieval cursor");
+  if (cursor.length > MAX_CURSOR_LENGTH) throw new Error("invalid retrieval cursor");
   const decrypted = await jwtDecrypt(cursor, key, {
     keyManagementAlgorithms: ["dir"],
     contentEncryptionAlgorithms: ["A256GCM"],
