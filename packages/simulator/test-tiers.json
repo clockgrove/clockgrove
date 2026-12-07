@@ -141,6 +141,11 @@
     "seconds": 0.2,
     "claim": "Seeds an SDK-built weather collector with its initial inventory and epoch"
   },
+  "test/scenario/testimony.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "A valid Tell about the porch gives the witness the same directed trust-weighted belief on replay"
+  },
   "test/world-process-genesis.journey.test.ts": {
     "tier": 0,
     "seconds": 0.4,

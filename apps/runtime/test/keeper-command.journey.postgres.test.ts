@@ -1,14 +1,17 @@
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
+import { nativeScenarioParity, reportNativeParity } from "./world-owner/native-parity.js";
 
 const FILE = "apps/runtime/test/keeper-command.journey.postgres.test.ts";
 const MEMBER = "local-reader-session";
 const KEEPER = "fixture.keeper";
+const COMPANION = "fixture.companion";
 
 it.skipIf(isNativeWorldOwnerChild())(
   "owns provider, PostgreSQL and workerd",
@@ -168,6 +171,76 @@ it.skipIf(!isNativeWorldOwnerChild())(
              FROM clockgrove.runtime_operator_actions`,
         ),
       ).toBe("principal-runtime replay-message allow not-found");
+
+      // The reference scenario's storyteller approaches the listener before the successful Tell.
+      const porch = { recipientId: KEEPER, subjectId: "fixture.porch", relation: "shelters" };
+      const revision = async () =>
+        BigInt(await rows("SELECT revision::text FROM clockgrove.partition_states"));
+      const forged = {
+        ...advanceCommand(owner.world, "forged-tell", 0n, await revision()),
+        type: "social.tell",
+        attribution: { effectiveActorId: COMPANION, causalRootActionId: "forged" },
+        payload: { schemaVersion: 1, ...porch },
+      } as ReturnType<typeof advanceCommand>;
+      expect((await owner.submit(forged, {}, MEMBER)).status).toBe(400);
+
+      const companionSession = decodeConversationSession(
+        (await post("/v1/runtime/conversations/create", { actorId: COMPANION })).body,
+      ).sessionId;
+      const tell = async (messageId: string) => {
+        const result = await post("/v1/runtime/talk", {
+          sessionId: companionSession,
+          messageId,
+          text: `fixture:use world.command ${JSON.stringify({ type: "social.tell", ...porch })}`,
+        });
+        expect(result.status).toBe(200);
+        return decodeTalkReceipt(result.body).command;
+      };
+      expect(await tell("porch-absent")).toMatchObject({
+        status: "refused",
+        code: "precondition_failed",
+      });
+      expect(
+        await rows("SELECT count(*) FROM clockgrove.events WHERE event_type = 'social.told'"),
+      ).toBe("0");
+
+      const move = {
+        ...advanceCommand(owner.world, "visit-keeper", 0n, await revision()),
+        type: "movement.start",
+        payload: {
+          schemaVersion: 1,
+          objectId: COMPANION,
+          destination: {
+            kind: "pose",
+            pose: {
+              coordinates: [15000n, 8000n],
+              frameId: "frame-grove",
+              frameVersion: 1,
+            },
+          },
+          unitsPerSecond: 1000n,
+        },
+      };
+      expect((await owner.submit(move, {}, MEMBER)).status).toBe(200);
+      const testimony = await tell("porch-testimony");
+      expect(testimony).toMatchObject({ status: "committed", capability: "world.command" });
+      const cursor = () =>
+        owner.request(`/scene/perception-passes?${new URLSearchParams(owner.scope)}`, null);
+      await cursor();
+      const belief = await rows(`
+        SELECT belief.actor_id || ' ' || (belief.payload->>'confidence') || ' ' ||
+          (belief.payload->'provenance'->>'acquisition') || ' ' ||
+          (belief.payload->'provenance'->>'epistemic') || ' ' ||
+          (episode.payload->>'sourceEventType') || ' ' || episode.privacy_class
+        FROM clockgrove.cognitive_events AS belief
+        JOIN clockgrove.cognitive_events AS episode
+          ON episode.event_id = belief.payload->>'episodeId'
+        WHERE belief.event_type = 'BeliefRevised'
+          AND belief.payload->'proposition'->>'subject' = 'fixture.porch'
+      `);
+      expect(belief).toBe(`${KEEPER} 75 testimony hearsay social.told private_cognition`);
+
+      expect(reportNativeParity(await nativeScenarioParity(owner, "porch-testimony"))).toEqual([]);
     });
   },
   240_000,

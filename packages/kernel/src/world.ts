@@ -1,5 +1,7 @@
 import {
   type AttributionEnvelope,
+  BELIEF_RELATIONS,
+  type BeliefRelation,
   type CommandEnvelope,
   type CommandId,
   type DeterministicIdSource,
@@ -25,6 +27,7 @@ import {
   type DecisionTrace,
   deriveComfort,
   deriveEnvironmentState,
+  distanceFloor,
   dueSurfaceCrossings,
   type EcologyPolicy,
   EnvironmentValidationError,
@@ -497,6 +500,10 @@ export type MovementKernelInput = Omit<WorldKernelInput, "input"> & {
 
 export type PortalKernelInput = Omit<WorldKernelInput, "input"> & {
   readonly input: KernelStimulus<PortalCommand>;
+};
+
+export type TellKernelInput = Omit<WorldKernelInput, "input"> & {
+  readonly input: KernelStimulus<CommandEnvelope<"social.tell", TellPayload>>;
 };
 
 type WorldContext = HandlerContext<WorldState, WorldKernelInput, WorldEvent>;
@@ -3560,7 +3567,99 @@ function worldCommand(
   };
 }
 
+export interface TellPayload {
+  readonly schemaVersion: 1;
+  readonly recipientId: string;
+  readonly subjectId: string;
+  readonly relation: BeliefRelation;
+}
+
+const TELL_PRESENT = "social.tell-present";
+const TELL_SUBJECT = "social.tell-subject";
+
+function validateTellPayload(payload: unknown): void {
+  try {
+    canonicalSerialize(payload);
+  } catch {
+    invalid("payload");
+  }
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
+  const value = payload as Record<string, unknown>;
+  for (const member of Object.keys(value)) {
+    if (!["schemaVersion", "recipientId", "subjectId", "relation"].includes(member))
+      invalid("payload");
+  }
+  if (value.schemaVersion !== 1) invalid("payload.schemaVersion");
+  for (const member of ["recipientId", "subjectId"] as const) {
+    const id = value[member];
+    if (typeof id !== "string" || id.length === 0 || id.length > 512 || id.trim() !== id)
+      invalid(`payload.${member}`);
+  }
+  if (!BELIEF_RELATIONS.includes(value.relation as BeliefRelation)) invalid("payload.relation");
+}
+
+function tellPresence({ state, input, command }: WorldPrecondition): string | undefined {
+  const speaker = state.entities.find(
+    (entity) => entity.objectId === input.attribution.effectiveActorId,
+  );
+  if (speaker?.needs === undefined || !entityIsActive(speaker)) return "input.attribution";
+  const { recipientId } = command.payload as TellPayload;
+  const recipient = state.entities.find((entity) => entity.objectId === recipientId);
+  if (
+    recipient?.needs === undefined ||
+    !entityIsActive(recipient) ||
+    recipient === speaker ||
+    recipient.spaceId !== speaker.spaceId ||
+    recipient.pose.frameId !== speaker.pose.frameId ||
+    recipient.pose.frameVersion !== speaker.pose.frameVersion
+  )
+    return "payload.recipientId";
+  const position = (entity: WorldEntity) =>
+    entity.movement?.status === "active"
+      ? positionAt(entity.movement.segment, state.simulationTime)
+      : entity.pose.coordinates;
+  return distanceFloor(position(speaker), position(recipient)) <=
+    (input.pack.pack.policy.utility?.perceptionRange ?? 0n)
+    ? undefined
+    : "payload.recipientId";
+}
+
+function runTell(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const { state, input } = context;
+  const { recipientId, subjectId, relation } = context.payload as TellPayload;
+  context.emit({
+    type: "social.told",
+    schemaVersion: 1,
+    tenantId: state.tenantId,
+    worldId: state.worldId,
+    timelineId: state.timelineId,
+    partitionId: state.partitionId,
+    simulationTime: state.simulationTime,
+    attribution: decodeAttributionEnvelope(input.attribution),
+    policyVersions: input.policies.policyVersions,
+    payload: { recipientId, subjectId, relation },
+  });
+  const final = context.workingState();
+  return {
+    scheduleMutations: [],
+    projectionDelta: {
+      schemaVersion: 1,
+      partitionId: state.partitionId,
+      fromRevision: state.revision,
+      toRevision: final.revision,
+      delta: final,
+    },
+    extra: {
+      schedules: input.schedules,
+      complete: true,
+      stage: "scheduled",
+      inputIdentity: "",
+    },
+  };
+}
+
 type WorldKernel = Kernel<WorldState, WorldKernelInput, WorldEvent, WorldHandlerExtra>;
+
 type WorldKernelCreation =
   | Readonly<{ ok: true; kernel: WorldKernel }>
   | Readonly<{ ok: false; error: Refusal }>;
@@ -3642,6 +3741,35 @@ function buildWorldKernel(): WorldKernelCreation {
     });
     if (!registered.ok) return Object.freeze({ ok: false, error: registered.error });
   }
+  const tell = commands.register({
+    type: "social.tell",
+    version: 1,
+    owner: WORLD_OWNER,
+    expectedRevision: "required",
+    validatePayload: validateTellPayload,
+    handler: runTell,
+  });
+  const tellPresent = preconditions.register({
+    name: TELL_PRESENT,
+    version: 1,
+    commands: ["social.tell"],
+    check: tellPresence,
+  });
+  const tellSubject = preconditions.register({
+    name: TELL_SUBJECT,
+    version: 1,
+    commands: ["social.tell"],
+    check: ({ state, command }) => {
+      const { subjectId } = command.payload as TellPayload;
+      return state.entities.some(
+        (entity) => entity.objectId === subjectId && entityIsActive(entity),
+      )
+        ? undefined
+        : "payload.subjectId";
+    },
+  });
+  for (const registration of [tell, tellPresent, tellSubject])
+    if (!registration.ok) return Object.freeze({ ok: false, error: registration.error });
   const movementChecks = registerMovementChecks(preconditions, invariants);
   if (!movementChecks.ok) return Object.freeze({ ok: false, error: movementChecks.error });
   const portalChecks = registerPortalChecks(preconditions, invariants);
@@ -3799,7 +3927,12 @@ function checkRegisteredWorldInvariants(
  * returned, never thrown.
  */
 export function executeWorldKernel(
-  candidate: WorldKernelInput | ContainmentKernelInput | MovementKernelInput | PortalKernelInput,
+  candidate:
+    | WorldKernelInput
+    | ContainmentKernelInput
+    | MovementKernelInput
+    | PortalKernelInput
+    | TellKernelInput,
   options: ExecuteOptions = PRODUCTION,
 ): WorldKernelOutcome {
   const input = candidate as WorldKernelInput;

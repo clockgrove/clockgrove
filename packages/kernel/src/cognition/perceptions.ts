@@ -18,6 +18,7 @@ import { canonicalBytes } from "../canonical.js";
 import {
   type AudienceReason,
   PERCEIVABLE_EVENT_TYPES,
+  perceptionStateAtEvent,
   resolveAudience,
 } from "../perception/resolver.js";
 import { sha256Hex } from "../perception/sha256.js";
@@ -182,7 +183,7 @@ export function perceiveWorldEvent(
       targetId,
       regionIds,
     },
-    state,
+    perceptionStateAtEvent(state, event.type),
     policy.policy,
   );
   if (!outcome.ok) return result;

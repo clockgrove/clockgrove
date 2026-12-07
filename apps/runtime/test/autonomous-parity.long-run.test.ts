@@ -39,6 +39,9 @@ const LEFT_OUT: ReadonlySet<string> = new Set([
   "fixture/reference/fence-gap-portal",
   "fixture/reference/street-dwell",
   "fixture/reference/surface-marks",
+  // The native scenario parity run sends Tell through its actor conversation, which this
+  // time-delivery driver does not exercise.
+  "fixture/reference/porch-testimony",
 ]);
 const PARITY_SCENARIOS = SCENARIOS.filter(
   ([pack, scenario]) => !LEFT_OUT.has(`${pack}/${scenario}`),

@@ -1,10 +1,12 @@
 import { AUDIENCE_INCLUSION_REASONS, type AudienceInclusionReason } from "@clockgrove/contracts";
 import {
   placeOf,
+  positionAt,
   regionAncestors,
   regionsContaining,
   type SpatialRegion,
   semanticHierarchyIssues,
+  type WorldState,
 } from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
 import {
@@ -19,7 +21,7 @@ import type { SpatialIndexFactory } from "../spatial/index-port.js";
 import { createQuadtreeSpatialIndex } from "../spatial/quadtree.js";
 import { sha256Hex } from "./sha256.js";
 
-/** Bumped whenever any rule, code, field or hash input of the resolver changes. */
+/** Bumped when a supported input's resolution or hash changes. */
 export const RESOLVER_VERSION = "clockgrove-audience-resolver@3";
 
 export const PERCEPTION_MODALITIES = Object.freeze([
@@ -49,8 +51,28 @@ export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
   "resource.consumed",
   "resource.offered",
   "resource.transferred",
+  "social.told",
 ] as const);
 export const PERCEPTION_EVENT_VERSION = 1;
+
+/** A statement can happen during a walk, so its channel uses positions at the statement's time. */
+export function perceptionStateAtEvent(state: WorldState, type: string): unknown {
+  if (type !== "social.told") return state;
+  return {
+    ...state,
+    entities: state.entities.map((entity) =>
+      entity.movement?.status !== "active"
+        ? entity
+        : {
+            ...entity,
+            pose: {
+              ...entity.pose,
+              coordinates: positionAt(entity.movement.segment, state.simulationTime),
+            },
+          },
+    ),
+  };
+}
 /**
  * Version 2 drops `spaces`: ancestor places come from the state's declared semantic hierarchy.
  * Version 3 adds `attention`, the observers whose attention is elsewhere (Wave 6 RW-0605). A version
@@ -482,11 +504,13 @@ function resolve(
 
   // Candidate sources: only active objects of the source-revision state are ever considered.
   const sources = new Map<string, Set<CandidateSource>>();
+  const telling = event.type === "social.told";
   const add = (id: string, source: CandidateSource): void => {
-    if (byId.get(id)?.active !== true) return;
+    if (byId.get(id)?.active !== true || (telling && id !== event.targetId)) return;
     sources.set(id, (sources.get(id) ?? new Set()).add(source));
   };
-  if (event.targetId !== null) add(event.targetId, "direct-target");
+  // A listener perceives a statement through its modality, even though it is addressed to them.
+  if (!telling && event.targetId !== null) add(event.targetId, "direct-target");
   if (event.actorId !== null) add(event.actorId, "event-actor");
   const subject = byId.get(event.actorId ?? event.targetId ?? "")!;
   if (subject.containerId !== undefined) add(subject.containerId, "containing-space");
@@ -577,7 +601,7 @@ function resolve(
         (source) =>
           source !== "space-contents" && source !== "nearby-peer" && source !== "ancestor-space",
       );
-      if (!distanceFree && !withinRange(subject.pose, observer.pose, range)) {
+      if ((telling || !distanceFree) && !withinRange(subject.pose, observer.pose, range)) {
         exclude("modality-range");
         continue;
       }
@@ -616,7 +640,7 @@ function resolve(
   }
   // Viewers never become world observers: they only yield client-interest inputs, and only when subscribed.
   const inputs: ClientInterestInput[] = [];
-  for (const viewer of policy.viewers) {
+  for (const viewer of telling ? [] : policy.viewers) {
     const id = viewer.viewerId;
     const base = { observerId: id, observerKind: "viewer" as const };
     if (!viewer.subscribed) {

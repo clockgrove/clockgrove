@@ -67,6 +67,7 @@ const WORLD_EVENT_VOCABULARY: Readonly<
   ),
   "time.advanced": declare(1, null, null, { quantities: [] }),
   "weather.changed": declare(1, null, null, null),
+  "social.told": declare(1, BY_ATTRIBUTION, ["payload", "recipientId"], null),
   "object.created": declare(1, BY_ATTRIBUTION, ["payload", "object", "objectId"], null),
   "object.retired": declare(1, BY_ATTRIBUTION, ["payload", "objectId"], null),
   /** The contained object and its container (the destination of a transfer), as before #365. */
@@ -153,6 +154,7 @@ const WORLD_EVENT_FEED: Readonly<Record<WorldEvent["type"], WorldFeedCategory | 
   "resource.offered": "resource",
   "resource.consumed": "resource",
   "resource.transferred": "resource",
+  "social.told": null,
   "movement.started": null,
   "movement.region-entered": null,
   "movement.region-exited": null,

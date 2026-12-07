@@ -37,6 +37,7 @@ import {
   learnedCognition,
   learningOn,
   PERCEIVABLE_EVENT_TYPES,
+  perceptionStateAtEvent,
   RESOURCE_CONSERVATION_INVARIANT,
   RESOURCE_CONSERVATION_VERSION,
   type RelationshipHistoryRevision,
@@ -790,7 +791,7 @@ export async function executePlan(
         targetId,
         regionIds: typeof regionId === "string" ? [regionId] : [],
       },
-      after,
+      perceptionStateAtEvent(after, event.type),
       clonePlain(perception.policy),
     );
     if (!outcome.ok) {
@@ -844,15 +845,13 @@ export async function executePlan(
       events.map((event) => ({ eventId: event.eventId, commandId, kernelEvent: event })),
       cognitive.perception,
       { policy: cognitive.belief, scope, history: beliefHistory },
-      relating
-        ? {
-            policy: cognitive.relationship,
-            scope,
-            history: [...relationshipHistory.values()].flat(),
-            decayUntil: Number(state.simulationTime),
-            decayCommandId: commandId,
-          }
-        : undefined,
+      {
+        policy: cognitive.relationship,
+        scope,
+        history: [...relationshipHistory.values()].flat(),
+        decayUntil: Number(state.simulationTime),
+        decayCommandId: commandId,
+      },
     );
     for (const { draft } of folded.relationships) {
       relationshipRecords.push(
