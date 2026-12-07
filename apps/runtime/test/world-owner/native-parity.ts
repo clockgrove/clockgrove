@@ -574,9 +574,12 @@ async function publicCommandLearned(
   recorded: ReadonlyMap<string, Rec>,
 ): Promise<string> {
   const authored = recorded.get(plan);
-  const variant = records(document.variants, "variants").find((variant) => variant.name === plan);
-  if (!authored || !variant) throw new Error(`missing public-command plan: ${plan}`);
-  const originals = records(variant.steps, "steps");
+  const sourcePlan =
+    plan === "main"
+      ? document
+      : records(document.variants ?? [], "variants").find((variant) => variant.name === plan);
+  if (!authored || !sourcePlan) throw new Error(`missing public-command plan: ${plan}`);
+  const originals = records(sourcePlan.steps, "steps");
   const transcript = records(authored.commands, "commands");
   if (originals.length !== transcript.length)
     throw new Error("the public-command evidence requires one transcript entry per authored step");
@@ -670,8 +673,8 @@ export async function nativeScenarioParity(
   }: {
     readonly directory?: "scenarios" | "long-runs";
     readonly rules?: boolean;
-    /** An aggregate plan whose public rule-split advances independently reread learned cognition. */
-    readonly publicCommandReads?: string;
+    /** Plans whose public rule-split advances independently reread learned cognition. */
+    readonly publicCommandReads?: readonly string[];
     /** Called on each plan's committed native receipts before its world is reset. */
     readonly onRoutineDecisions?: (run: string, decisions: readonly Rec[]) => void;
   } = {},
@@ -706,10 +709,13 @@ export async function nativeScenarioParity(
   );
   const pureRecorded = new Map((detailed.runs as Rec[]).map((run) => [String(run.name), run]));
   const candidates = publicCommandReads !== undefined;
-  const publicLearned =
-    publicCommandReads === undefined
-      ? undefined
-      : await publicCommandLearned(owner, referenceDocument, publicCommandReads, pureRecorded);
+  const publicLearned = new Map<string, string>();
+  for (const plan of publicCommandReads ?? []) {
+    publicLearned.set(
+      plan,
+      await publicCommandLearned(owner, referenceDocument, plan, pureRecorded),
+    );
+  }
   const learned = new Map<string, string>();
   const consolidations = new Map<string, string>();
   const related = new Map<string, string>();
@@ -764,8 +770,7 @@ export async function nativeScenarioParity(
   return [...drivers].map(([run, driver]) => {
     const recorded = pureRecorded.get(run);
     const learning = learningRuns.get(run) ?? recorded;
-    const expected =
-      run === publicCommandReads ? publicLearned : referenceLearned(learning, candidates);
+    const expected = publicLearned.get(run) ?? referenceLearned(learning, candidates);
     const expectedRelationships = relationships.get(run);
     const expectedCuts = referenceConsolidations(learning);
     const actualCuts = consolidations.get(run) ?? "missing";

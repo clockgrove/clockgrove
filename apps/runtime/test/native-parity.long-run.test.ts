@@ -16,10 +16,16 @@ import {
 
 const FILE = "apps/runtime/test/native-parity.long-run.test.ts";
 const PACKS = [...new Set(SCENARIOS.map(([pack]) => pack))];
+// Plans where rule-split public advances read cognition at their own command boundary.
+const REFERENCE_PUBLIC_READS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["learned-snack-dish", ["main", "control"]],
+  ["familiar-neighbour", ["main"]],
+  ["cedar-growth", ["offline"]],
+]);
 // These goldens include state changes made by rule-authored commands. Replay their firings natively.
 const RULE_SCENARIOS: ReadonlyMap<string, readonly string[]> = new Map([
   ["fixture", ["rule-chain", "neutral-conformance"]],
-  ["fixture/reference", ["cedar-growth"]],
+  ["fixture/reference", [...REFERENCE_PUBLIC_READS.keys()]],
   ["playground", ["weathered-rock"]],
   ["mirror-room", ["mirror-room-surviving-testimony", "mirror-room-traces"]],
 ]);
@@ -27,7 +33,7 @@ const RULE_SCENARIOS: ReadonlyMap<string, readonly string[]> = new Map([
 // These plans also retain their original independent rules-off comparison.
 const RULE_CONTROLS = new Set([
   "fixture/neutral-conformance",
-  "fixture/reference/cedar-growth",
+  ...[...REFERENCE_PUBLIC_READS.keys()].map((scenario) => `fixture/reference/${scenario}`),
   "playground/weathered-rock",
 ]);
 
@@ -77,10 +83,9 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
     1_200_000,
   );
 
-  // Cedar retains both plans in ordinary native parity above. Additionally exercise its live
-  // forgetting decisions with independently submitted public commands and the actual rule owner.
+  // The native owner executes the rule firings and records the decisions of each public advance.
   for (const [pack, scenarios] of RULE_SCENARIOS) {
-    const cedar = pack === "fixture/reference";
+    const referencePack = pack === "fixture/reference";
     const proof = `matches the committed ${pack} rule goldens with native rule execution`;
     it.skipIf(isNativeWorldOwnerChild())(
       `runs the ${pack} rule scenarios natively`,
@@ -89,9 +94,9 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
           vitestConfig: "apps/runtime/vitest.long-run.config.ts",
           inheritOutput: "bounded",
           testNamePattern: proof,
-          ...(cedar ? { timeoutMs: 1_200_000 } : {}),
+          ...(referencePack ? { timeoutMs: 1_200_000 } : {}),
         }),
-      cedar ? 1_320_000 : 150_000,
+      referencePack ? 1_320_000 : 150_000,
     );
     it.skipIf(!isNativeWorldOwnerChild())(
       proof,
@@ -99,9 +104,10 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
         await withNativeParityOwner(
           async (owner) => {
             for (const scenario of scenarios) {
+              const plans = referencePack ? REFERENCE_PUBLIC_READS.get(scenario) : undefined;
               const runs = await nativeScenarioParity(owner, scenario, {
                 rules: true,
-                ...(cedar ? { publicCommandReads: "offline" } : {}),
+                ...(plans ? { publicCommandReads: plans } : {}),
                 onRoutineDecisions(_run, decisions) {
                   if (scenario !== "cedar-growth") return;
                   const wakes = decisions.filter(
@@ -127,6 +133,13 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
                 },
               });
               expect(reportNativeParity(runs)).toEqual([]);
+              if (plans) {
+                for (const name of plans) {
+                  const run = runs.find((candidate) => candidate.run === name);
+                  expect(run?.learned?.actual).toContain("candidates=");
+                  expect(run?.firings?.actual).toContain('"disposition":"committed"');
+                }
+              }
               if (scenario === "cedar-growth") {
                 expect(runs.map((run) => run.run)).toEqual(["main", "offline"]);
                 for (const run of runs) {
@@ -144,7 +157,7 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
           { ruleExecution: "on" },
         );
       },
-      cedar ? 1_200_000 : 120_000,
+      referencePack ? 1_200_000 : 120_000,
     );
   }
 });
