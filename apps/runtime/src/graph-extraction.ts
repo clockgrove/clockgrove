@@ -1,0 +1,276 @@
+import type { GraphExtractionInput } from "@clockgrove/application";
+import { type ModelAttribution, type ModelGateway, z } from "@clockgrove/model-gateway";
+
+/** Provider-neutral structured gateway adapter; source attribution is added by the application decoder. */
+export function graphExtractionRoute(options: {
+  readonly gateway: ModelGateway;
+  readonly alias: string;
+  readonly attribution: ModelAttribution;
+  readonly callId: string;
+}): (input: GraphExtractionInput) => Promise<unknown | undefined> {
+  return async (input) => {
+    if (options.gateway.inspect(options.alias).routes.length === 0) return undefined;
+    const result = await options.gateway.generateObject({
+      alias: options.alias,
+      callId: options.callId,
+      attribution: options.attribution,
+      system:
+        "Extract attributed claims and identity mentions from the supplied text. Return proposals with page-local UTF-8 byte spans and confidence in basis points. Claims describe what this source asserts, including false assertions. Never supply source attribution or extractor metadata.",
+      messages: [{ role: "user", text: JSON.stringify(input.pages) }],
+      schema: z
+        .array(
+          z
+            .object({
+              span: z
+                .object({
+                  page: z.number().int().positive().optional(),
+                  byteStart: z.number().int().nonnegative(),
+                  byteEnd: z.number().int().positive(),
+                })
+                .strict(),
+              confidence: z.number().int().min(0).max(10000),
+              content: z.discriminatedUnion("kind", [
+                z.object({ kind: z.literal("claim"), statement: z.string() }).strict(),
+                z
+                  .object({
+                    kind: z.literal("identity-link"),
+                    mention: z.string(),
+                    targetId: z.string(),
+                  })
+                  .strict(),
+              ]),
+            })
+            .strict(),
+        )
+        .max(GRAPH_MAX_SOURCE_PROPOSALS),
+    });
+    return result.status === "completed" ? result.value : undefined;
+  };
+}
+
+import {
+  extractGraphProposals,
+  type GraphExtractionPolicy,
+  type GraphExtractionRecord,
+  type GraphExtractionScope,
+  type IngestionRequestRecord,
+  ingestionSystemAuthorization,
+} from "@clockgrove/application";
+import { decodeOpaqueId, GRAPH_MAX_SOURCE_PROPOSALS } from "@clockgrove/contracts";
+import {
+  AiSdkRouteAdapter,
+  createModelGateway,
+  InMemoryModelBudget,
+  type ModelAliasDefinition,
+} from "@clockgrove/model-gateway";
+import {
+  commitGraphExtraction,
+  type PostgreSqlClient,
+  PostgreSqlWorldOwnerReader,
+  withClientTransaction,
+} from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { now } from "./clock.js";
+
+export interface InstalledGraphExtractionPolicy extends GraphExtractionPolicy {
+  readonly type: "clockgrove.graph-extraction-policy";
+  readonly alias: ModelAliasDefinition;
+  readonly budgetMicrousd: number;
+}
+
+/** The pack opts in; missing policy or unavailable model routes never suppress lexical indexing. */
+export async function runSourceGraphExtraction(
+  client: PostgreSqlClient,
+  record: IngestionRequestRecord,
+  pages: GraphExtractionInput["pages"] | (() => Promise<GraphExtractionInput["pages"]>),
+  credential?: string,
+  gatewayOverride?: ModelGateway,
+): Promise<void> {
+  const system = ingestionSystemAuthorization({ ...record, version: 1 });
+  const authorization = {
+    ...system,
+    privacyCeiling: {
+      version: 1 as const,
+      allowedCategories: [
+        ...new Set([...system.privacyCeiling.allowedCategories, "public_scene" as const]),
+      ],
+    },
+  };
+  const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
+    authorization,
+    record,
+    "policies",
+  );
+  const resource = installed.resources
+    .map(({ content, path }) => decodeResource(content, path))
+    .find(
+      (value) =>
+        typeof value === "object" &&
+        value !== null &&
+        "type" in value &&
+        value.type === "clockgrove.graph-extraction-policy",
+    );
+  if (resource === undefined) return;
+  const policy = graphExtractionPolicy(resource);
+  const rows = await withClientTransaction(client, { authorization }, async () => {
+    const recorded = await client.query(
+      "SELECT payload FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_type='GraphExtractionRecorded' AND payload->>'sourceId'=$4 ORDER BY journal_position LIMIT 1",
+      [record.tenantId, record.worldId, record.timelineId, record.requestId],
+    );
+    const route = await client.query(
+      "SELECT stream.partition_id,stream.stream_id,state.simulation_time FROM clockgrove.streams stream JOIN clockgrove.partition_states state USING (tenant_id,world_id,timeline_id,partition_id,space_id) WHERE stream.tenant_id=$1 AND stream.world_id=$2 AND stream.timeline_id=$3 AND stream.space_id=$4 ORDER BY stream.stream_id LIMIT 1",
+      [record.tenantId, record.worldId, record.timelineId, record.spaceId],
+    );
+    return {
+      recorded: recorded.rows[0] as { payload: GraphExtractionRecord } | undefined,
+      route: route.rows[0] as
+        | { partition_id: string; stream_id: string; simulation_time: string }
+        | undefined,
+    };
+  });
+  if (rows.recorded !== undefined) return;
+  if (rows.route === undefined) return;
+  const scope: GraphExtractionScope = {
+    ...record,
+    authorization,
+    sourceId: record.requestId,
+    partitionId: decodeOpaqueId(rows.route.partition_id, "PartitionId"),
+    streamId: decodeOpaqueId(rows.route.stream_id, "StreamId"),
+    simulationTime: BigInt(rows.route.simulation_time),
+  };
+  const gateway =
+    gatewayOverride ??
+    createModelGateway({
+      aliases: [policy.alias],
+      adapters: {
+        "vercel-ai-gateway": new AiSdkRouteAdapter((reference) =>
+          reference === "AI_GATEWAY_API_KEY" ? credential : undefined,
+        ),
+      },
+      budget: new InMemoryModelBudget(() => policy.budgetMicrousd),
+      accounting: { record: () => undefined },
+      now,
+    });
+  await extractGraphProposals(
+    { sourceHash: record.sourceSha256, pages: typeof pages === "function" ? await pages() : pages },
+    policy,
+    {
+      recorded: async () => undefined,
+      propose: graphExtractionRoute({
+        gateway,
+        alias: policy.alias.alias,
+        callId: `graph-extraction:${record.requestId}`,
+        attribution: {
+          tenantId: record.tenantId,
+          worldId: record.worldId,
+          actorId: authorization.principalId,
+          principalId: authorization.principalId,
+        },
+      }),
+      contradictions: (proposals) => graphContradictions(client, scope, gateway, policy, proposals),
+      commit: (output) => commitGraphExtraction(client, scope, output, policy),
+    },
+  );
+}
+
+export function graphExtractionPolicy(value: unknown): InstalledGraphExtractionPolicy {
+  const floor = z.number().int().min(0).max(10000);
+  return z
+    .object({
+      type: z.literal("clockgrove.graph-extraction-policy"),
+      extractor: z.string().min(1),
+      extractorVersion: z.string().min(1),
+      claimConfidenceFloor: floor,
+      identityConfidenceFloor: floor,
+      budgetMicrousd: z.number().int().nonnegative(),
+      alias: z.object({
+        alias: z.string(),
+        policyVersion: z.string(),
+        maxInputTokens: z.number().int().positive(),
+        maxOutputTokens: z.number().int().positive(),
+        timeouts: z.object({
+          firstByteMs: z.number().positive(),
+          idleMs: z.number().positive(),
+          totalMs: z.number().positive(),
+        }),
+        routes: z
+          .array(
+            z.object({
+              id: z.string(),
+              provider: z.literal("vercel-ai-gateway"),
+              model: z.string(),
+              credential: z.string().nullable(),
+              priceUsdPerMTok: z.object({
+                input: z.number().nonnegative(),
+                output: z.number().nonnegative(),
+              }),
+            }),
+          )
+          .max(8),
+      }),
+    })
+    .strict()
+    .parse(value);
+}
+
+async function graphContradictions(
+  client: PostgreSqlClient,
+  scope: GraphExtractionScope,
+  gateway: ModelGateway,
+  policy: InstalledGraphExtractionPolicy,
+  proposals: readonly import("@clockgrove/contracts").GraphExtractionProposal[],
+): Promise<NonNullable<GraphExtractionRecord["contradictions"]>> {
+  // Bound comparison context to the source workload (#559); overflow never commits partial assessment.
+  const facts = await withClientTransaction(
+    client,
+    { authorization: scope.authorization },
+    async () => {
+      const result = await client.query(
+        `SELECT edge.from_node AS subject,edge.edge_type AS predicate,edge.to_node AS object,edge.source_event_id AS evidence
+      FROM clockgrove.graph_edges edge WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
+      AND edge.edge_type IN ('located-in','parent-of','member-of') AND edge.valid_to IS NULL
+      AND (edge.access_class='public_scene' OR edge.access_class=$4)
+      AND EXISTS (SELECT 1 FROM clockgrove.events evidence WHERE evidence.tenant_id=edge.tenant_id AND evidence.event_id=edge.source_event_id AND (evidence.privacy_class='public_scene' OR evidence.space_id=$5))
+      ORDER BY edge.edge_id LIMIT 513`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.privacyClass, scope.spaceId],
+      );
+      return result.rows as readonly {
+        subject: string;
+        predicate: string;
+        object: string;
+        evidence: string;
+      }[];
+    },
+  );
+  if (facts.length > GRAPH_MAX_SOURCE_PROPOSALS)
+    throw new Error("graph comparison context exceeds proposal workload bound");
+  if (facts.length === 0 || proposals.every((p) => p.content.kind !== "claim")) return [];
+  const outcome = await gateway.generateObject({
+    alias: policy.alias.alias,
+    callId: `graph-contradictions:${scope.sourceId}`,
+    attribution: {
+      tenantId: scope.tenantId,
+      worldId: scope.worldId,
+      actorId: scope.authorization.principalId,
+      principalId: scope.authorization.principalId,
+    },
+    system:
+      "Identify source claims that contradict the supplied canonical world facts. Return only proposal IDs and evidence IDs from the supplied lists. An absent or uncertain relationship is not a contradiction.",
+    messages: [{ role: "user", text: JSON.stringify({ proposals, facts }) }],
+    schema: z
+      .array(z.object({ proposalId: z.string(), evidenceEventId: z.string() }).strict())
+      .max(GRAPH_MAX_SOURCE_PROPOSALS),
+  });
+  if (outcome.status !== "completed") throw new Error("graph contradiction assessment unavailable");
+  const seen = new Set<string>();
+  return outcome.value.filter((item) => {
+    if (
+      seen.has(item.proposalId) ||
+      !proposals.some((p) => p.proposalId === item.proposalId && p.content.kind === "claim") ||
+      !facts.some((f) => f.evidence === item.evidenceEventId)
+    )
+      return false;
+    seen.add(item.proposalId);
+    return true;
+  });
+}

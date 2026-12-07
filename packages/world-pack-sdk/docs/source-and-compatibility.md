@@ -140,3 +140,8 @@ Build and seed a pack with the same raises. A pack over a default, seeded withou
 `validateWorldPack` refuse any other `schemaVersion`, including `1`, with
 `UNSUPPORTED_SCHEMA_VERSION` at `manifest.schemaVersion`. No manifest is converted from another
 version.
+
+An optional `clockgrove.graph-extraction-policy` policy resource opts text ingestion into graph
+proposals. It declares extractor/version, claim and identity confidence floors in basis points,
+and a bounded structured model gateway alias and budget. Compilation rejects invalid floors,
+duplicate policies or malformed route settings. See [world graph](../../../docs/protocols/world-graph.md#text-extraction).

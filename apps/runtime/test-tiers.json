@@ -910,5 +910,10 @@
     "seconds": 30,
     "claim": "Frozen memory retrieval precision, recall and zero leakage",
     "reason": "The owner requires the full fixed corpus only in nightly Qualification."
+  },
+  "test/graph-source.journey.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Text ingestion journals attributed graph extraction, contradiction evidence, operator identity decisions and model-free replay."
   }
 }

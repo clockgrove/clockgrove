@@ -166,3 +166,17 @@ inspector audits the actor ID and disclosure decision. This read is separate fro
 
 
 Proposals: attribution; decisions require `runtime:world-operate`.
+
+### Text extraction
+
+Text/document ingestion runs the optional `graph-extract` workflow step after lexical publication.
+An installed `clockgrove.graph-extraction-policy` resource supplies extractor identity/version,
+claim and identity confidence floors (basis points), gateway alias/route bounds and call budget.
+Without the policy or an available route, the source remains available with its lexical chunks.
+`runSourceGraphExtraction` can re-run extraction for an available source when a route returns.
+A completed `GraphExtractionRecorded` event is the recorded output: re-runs read it rather than
+calling the model. The output and accepted claim projection commit in one PostgreSQL transaction.
+Contradiction assessment selects only evidence IDs from current readable world-fact graph edges;
+its result is recorded alongside the proposals. It never changes those facts.
+Identity proposals remain subject to explicit operator decisions; the identity confidence floor
+is available to policy callers, and does not grant the system operator authority.

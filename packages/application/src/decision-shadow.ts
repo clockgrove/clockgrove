@@ -1156,3 +1156,93 @@ export function decisionShadowReport(
     review,
   };
 }
+
+export async function graphExtractionJournalRequest(
+  scope: import("./graph-extraction.js").GraphExtractionScope,
+  record: import("./graph-extraction.js").GraphExtractionRecord,
+): Promise<JournalExecuteRequest> {
+  const commandId = decodeOpaqueId(
+    `${TRUSTED_ID_PREFIX}graph-extraction:${sha256Hex(canonicalBytes([scope.tenantId, scope.worldId, scope.timelineId, scope.sourceId])).slice(0, 32)}`,
+    "CommandId",
+  );
+  const target = constructActorAddress({
+    tenantId: scope.tenantId,
+    worldId: scope.worldId,
+    timelineId: scope.timelineId,
+    kind: "space",
+    id: scope.spaceId,
+  } as never);
+  const raw = {
+    schemaVersion: 2,
+    commandId,
+    type: "GraphExtractionRecord",
+    target,
+    expected: {},
+    issuedAt: TRUSTED_COMMAND_ISSUED_AT,
+    context: {
+      version: 1,
+      correlationId: decodeOpaqueId(commandId, "CorrelationId"),
+      requestId: commandId,
+    },
+    attribution: {
+      effectiveActorId: "clockgrove:graph-extraction",
+      causalRootActionId: decodeOpaqueId(`action:${commandId}`, "ActionId"),
+    },
+    payload: { ...record, sourceId: scope.sourceId },
+  };
+  const command = raw as unknown as JournalExecuteRequest["command"];
+  const authorityDecision = allowDecision({
+    tenantId: command.target.tenantId,
+    worldId: command.target.worldId,
+    timelineId: command.target.timelineId,
+    commandId,
+    attribution: command.attribution,
+    inputs: {
+      principalId: scope.authorization.principalId,
+      roles: [],
+      grants: [],
+      privacyCeiling: scope.authorization.privacyCeiling,
+      ...callerDecisionInputs(scope.authorization),
+    },
+  });
+  const eventId = decodeOpaqueId(
+    `${TRUSTED_ID_PREFIX}graph-extraction-event:${sha256Hex(canonicalBytes([scope.tenantId, scope.worldId, scope.timelineId, scope.sourceId])).slice(0, 32)}`,
+    "EventId",
+  );
+  const privacyClass = scope.privacyClass;
+  const commandBytes = new TextEncoder().encode(canonicalSerialize(raw));
+  return {
+    authorization: scope.authorization,
+    command,
+    commandBytes,
+    route: {
+      partitionId: decodeOpaqueId(scope.partitionId, "PartitionId"),
+      spaceId: decodeOpaqueId(scope.spaceId, "SpaceId"),
+      streamId: decodeOpaqueId(scope.streamId, "StreamId"),
+    },
+    authorityDecision,
+    events: [
+      {
+        schemaVersion: 2,
+        eventId,
+        type: "GraphExtractionRecorded",
+        partitionId: decodeOpaqueId(scope.partitionId, "PartitionId"),
+        spaceId: decodeOpaqueId(scope.spaceId, "SpaceId"),
+        streamId: decodeOpaqueId(scope.streamId, "StreamId"),
+        simulationTime: scope.simulationTime as never,
+        correlationId: decodeOpaqueId(commandId, "CorrelationId"),
+        attribution: {
+          ...command.attribution,
+          authorityDecisionId: authorityDecision.authorityDecisionId,
+        },
+        policyVersions: {},
+        privacyClass,
+        payloadHash: computePayloadHash({ ...record, sourceId: scope.sourceId }),
+        payload: { ...record, sourceId: scope.sourceId },
+      },
+    ],
+    dispatches: [],
+    stableResult: { recorded: true },
+    projectionDelta: null,
+  };
+}
