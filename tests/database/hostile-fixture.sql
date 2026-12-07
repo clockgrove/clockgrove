@@ -158,3 +158,40 @@ INSERT INTO clockgrove.actor_mute_changes (
   tenant_id, world_id, timeline_id, space_id, actor_id, session_id, muted, version, principal_id,
   changed_at
 ) VALUES ('tenant-b', 'world-b', 'timeline-b', 'space-b', 'muted-b', '', true, 1, 'principal-b', now());
+
+-- Representative retained policy adoption: the source check and binding are written together.
+DO $$
+DECLARE
+  fixture record;
+  bytes bytea := convert_to('["clockgrove-canonical-v1",["record",[["fallback",["string","return-to-cognition"]],["inputs",["array",[["record",[["bands",["array",[["string","3"]]]],["feature",["string","hunger"]],["kind",["string","need"]],["name",["string","appetite"]]]]]]],["requiredCapabilities",["array",[]]],["rules",["array",[["record",[["proposal",["record",[["kind",["string","stay"]]]]],["when",["array",[["record",[["band",["string","3"]],["field",["string","appetite"]]]]]]]]]]]],["schemaVersion",["integer","1"]],["source",["record",[["documentId",["string","policy-source"]],["path",["string","skills/snack-dish/SKILL.md"]],["sourceHash",["string","38a67f9d623c1012c1b983718b7a6a5a3d6fdf4797418893af0584740b0e7f17"]],["version",["integer","1"]]]]]]]]', 'UTF8');
+BEGIN
+  PERFORM set_config('app.privacy_ceiling', '{"version":1,"allowedCategories":["private_cognition"]}', true);
+  FOR fixture IN SELECT tenant_id AS tenant, tenant_id AS world, tenant_id AS timeline,
+    'policy-actor' AS actor, 'principal-a' AS principal FROM clockgrove.tenants WHERE display_name = 'Hostile' LOOP
+    PERFORM set_config('app.tenant_id', fixture.tenant, true);
+    PERFORM set_config('app.principal_id', 'system:world:' || fixture.world, true);
+    INSERT INTO clockgrove.document_change_sets (tenant_id, change_set_id, world_id, timeline_id,
+      actor_id, proposer, principal_id, status, operation_count)
+      VALUES (fixture.tenant, 'policy-source-change', fixture.world, fixture.timeline, fixture.actor,
+        'operator', 'system:world:' || fixture.world, 'committed', 1);
+    INSERT INTO clockgrove.actor_documents (tenant_id, document_id, world_id, timeline_id, actor_id,
+      path, kind, write_class)
+      VALUES (fixture.tenant, 'policy-source', fixture.world, fixture.timeline, fixture.actor,
+        'skills/snack-dish/SKILL.md', 'skill', 'governed');
+    INSERT INTO clockgrove.actor_document_versions (tenant_id, document_id, version, world_id,
+      timeline_id, actor_id, state, content, byte_length, source_hash, change_set_id)
+      VALUES (fixture.tenant, 'policy-source', 1, fixture.world, fixture.timeline, fixture.actor,
+        'active', E'# Fixture skill\n', 16, '38a67f9d623c1012c1b983718b7a6a5a3d6fdf4797418893af0584740b0e7f17', 'policy-source-change');
+    INSERT INTO clockgrove.compiled_policy_artifacts (tenant_id, world_id, artifact_hash,
+      artifact_bytes, principal_id)
+      VALUES (fixture.tenant, fixture.world, encode(sha256(bytes), 'hex'), bytes, 'system:world:' || fixture.world);
+    INSERT INTO clockgrove.actor_policy_bindings (tenant_id, world_id, timeline_id, actor_id,
+      binding_id, artifact_hash, source_document_id, source_version, source_hash, adoption_ordinal,
+      belief_citations, confidence, validity_envelope, adopted_at, expires_at, principal_id)
+      VALUES (fixture.tenant, fixture.world, fixture.timeline, fixture.actor, 'policy-binding',
+        encode(sha256(bytes), 'hex'), 'policy-source', 1, '38a67f9d623c1012c1b983718b7a6a5a3d6fdf4797418893af0584740b0e7f17', 1,
+        '[]'::jsonb, 7500, '["array",[["record",[["bands",["array",[["string","3"]]]],["feature",["string","hunger"]],["kind",["string","need"]],["name",["string","appetite"]]]]]]', 4, 86400004,
+        'system:world:' || fixture.world);
+  END LOOP;
+END;
+$$;

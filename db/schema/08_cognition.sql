@@ -1475,3 +1475,181 @@ GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.perception_cursors TO clockgrove_
 GRANT SELECT,INSERT ON TABLE clockgrove.snapshot_cognition TO clockgrove_runtime;
 
 GRANT SELECT ON TABLE clockgrove.wake_triage TO clockgrove_runtime;
+
+-- Compiled policy adoption retains immutable bytes and the exact actor-relative evidence it checked.
+CREATE TABLE clockgrove.compiled_policy_artifacts (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    artifact_hash text NOT NULL CHECK (artifact_hash ~ '^[0-9a-f]{64}$'),
+    artifact_bytes bytea NOT NULL CHECK (octet_length(artifact_bytes) BETWEEN 1 AND 8192),
+    principal_id text NOT NULL,
+    privacy_class text NOT NULL DEFAULT 'private_cognition' CHECK (privacy_class = 'private_cognition'),
+    PRIMARY KEY (tenant_id, world_id, artifact_hash),
+    FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove.worlds (tenant_id, world_id),
+    CHECK (artifact_hash = encode(sha256(artifact_bytes), 'hex'))
+);
+
+CREATE TABLE clockgrove.actor_policy_bindings (
+    tenant_id text NOT NULL,
+    world_id text NOT NULL,
+    timeline_id text NOT NULL,
+    actor_id text NOT NULL CHECK (octet_length(actor_id) BETWEEN 1 AND 1024),
+    binding_id text NOT NULL CHECK (octet_length(binding_id) BETWEEN 1 AND 128),
+    artifact_hash text NOT NULL,
+    source_document_id text NOT NULL,
+    source_version integer NOT NULL CHECK (source_version BETWEEN 1 AND 1000),
+    source_hash text NOT NULL CHECK (source_hash ~ '^[0-9a-f]{64}$'),
+    adoption_ordinal bigint NOT NULL CHECK (adoption_ordinal > 0),
+    belief_citations jsonb NOT NULL CHECK (jsonb_typeof(belief_citations) = 'array'
+      AND jsonb_array_length(belief_citations) <= 8192),
+    confidence integer NOT NULL CHECK (confidence BETWEEN 0 AND 10000),
+    validity_envelope jsonb NOT NULL CHECK (jsonb_typeof(validity_envelope) = 'array'),
+    adopted_at bigint NOT NULL CHECK (adopted_at >= 0),
+    expires_at bigint NOT NULL CHECK (expires_at > adopted_at),
+    principal_id text NOT NULL,
+    privacy_class text NOT NULL DEFAULT 'private_cognition' CHECK (privacy_class = 'private_cognition'),
+    PRIMARY KEY (tenant_id, binding_id),
+    UNIQUE (tenant_id, world_id, timeline_id, actor_id, source_document_id, adoption_ordinal),
+    FOREIGN KEY (tenant_id, world_id, artifact_hash)
+      REFERENCES clockgrove.compiled_policy_artifacts (tenant_id, world_id, artifact_hash),
+    FOREIGN KEY (tenant_id, world_id, timeline_id)
+      REFERENCES clockgrove.timelines (tenant_id, world_id, timeline_id),
+    FOREIGN KEY (tenant_id, source_document_id, source_version)
+      REFERENCES clockgrove.actor_document_versions (tenant_id, document_id, version)
+);
+
+CREATE FUNCTION clockgrove.guard_actor_policy_binding() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  document clockgrove.actor_documents%ROWTYPE;
+  source clockgrove.actor_document_versions%ROWTYPE;
+  artifact jsonb;
+  citation jsonb;
+  source_node jsonb;
+  inputs_node jsonb;
+BEGIN
+  IF (clockgrove.runtime_can_access(NEW.tenant_id, NEW.privacy_class)
+      AND NEW.principal_id = clockgrove.runtime_principal_id()
+      AND NEW.principal_id = 'system:world:' || NEW.world_id) IS NOT TRUE THEN
+    RAISE EXCEPTION 'policy adoption requires its world system principal' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  -- The same row lock used by skill-version adoption fences both source checks and replacement order.
+  SELECT * INTO document FROM clockgrove.actor_documents
+   WHERE tenant_id = NEW.tenant_id AND document_id = NEW.source_document_id FOR UPDATE;
+  IF NOT FOUND OR document.world_id <> NEW.world_id OR document.timeline_id <> NEW.timeline_id
+     OR document.actor_id <> NEW.actor_id OR document.kind <> 'skill'
+     OR document.state <> 'active' OR document.current_version <> NEW.source_version THEN
+    RAISE EXCEPTION 'policy binding source is not the actor current active skill' USING ERRCODE = 'check_violation';
+  END IF;
+  SELECT * INTO source FROM clockgrove.actor_document_versions
+   WHERE tenant_id = NEW.tenant_id AND document_id = NEW.source_document_id
+     AND version = NEW.source_version;
+  IF NOT FOUND OR source.world_id <> NEW.world_id OR source.timeline_id <> NEW.timeline_id
+     OR source.actor_id <> NEW.actor_id OR source.state <> 'active'
+     OR source.source_hash <> NEW.source_hash THEN
+    RAISE EXCEPTION 'policy binding source version does not match its actor' USING ERRCODE = 'check_violation';
+  END IF;
+  SELECT convert_from(artifact_bytes, 'UTF8')::jsonb INTO artifact
+    FROM clockgrove.compiled_policy_artifacts
+   WHERE tenant_id = NEW.tenant_id AND world_id = NEW.world_id AND artifact_hash = NEW.artifact_hash;
+  IF NOT FOUND OR artifact ->> 0 IS DISTINCT FROM 'clockgrove-canonical-v1'
+     OR artifact -> 1 ->> 0 IS DISTINCT FROM 'record'
+     OR jsonb_typeof(artifact -> 1 -> 1) IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'policy artifact is not a canonical record' USING ERRCODE = 'check_violation';
+  END IF;
+  IF (SELECT count(*) <> count(DISTINCT field ->> 0)
+        FROM jsonb_array_elements(artifact -> 1 -> 1) AS field) THEN
+    RAISE EXCEPTION 'policy artifact has ambiguous record fields' USING ERRCODE = 'check_violation';
+  END IF;
+  SELECT field -> 1 INTO source_node FROM jsonb_array_elements(artifact -> 1 -> 1) AS field
+   WHERE field ->> 0 = 'source';
+  SELECT field -> 1 INTO inputs_node FROM jsonb_array_elements(artifact -> 1 -> 1) AS field
+   WHERE field ->> 0 = 'inputs';
+  IF source_node IS DISTINCT FROM jsonb_build_array('record', jsonb_build_array(
+       jsonb_build_array('documentId', jsonb_build_array('string', NEW.source_document_id)),
+       jsonb_build_array('path', jsonb_build_array('string', document.path)),
+       jsonb_build_array('sourceHash', jsonb_build_array('string', NEW.source_hash)),
+       jsonb_build_array('version', jsonb_build_array('integer', NEW.source_version::text))))
+     OR inputs_node IS DISTINCT FROM NEW.validity_envelope THEN
+    RAISE EXCEPTION 'policy binding does not match its artifact source and envelope' USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.adoption_ordinal <> COALESCE((SELECT max(adoption_ordinal)
+       FROM clockgrove.actor_policy_bindings
+      WHERE tenant_id = NEW.tenant_id AND world_id = NEW.world_id AND timeline_id = NEW.timeline_id
+        AND actor_id = NEW.actor_id AND source_document_id = NEW.source_document_id), 0) + 1 THEN
+    RAISE EXCEPTION 'policy binding adoption ordinal must follow its skill head' USING ERRCODE = 'check_violation';
+  END IF;
+  IF jsonb_typeof(NEW.belief_citations) <> 'array'
+     OR jsonb_array_length(NEW.belief_citations) > 8192
+     OR (SELECT count(*) <> count(DISTINCT item ->> 'beliefId')
+           FROM jsonb_array_elements(NEW.belief_citations) AS item) THEN
+    RAISE EXCEPTION 'policy binding belief citations are not bounded and unique' USING ERRCODE = 'check_violation';
+  END IF;
+  FOR citation IN SELECT * FROM jsonb_array_elements(NEW.belief_citations) LOOP
+    IF jsonb_typeof(citation) <> 'object'
+       OR (SELECT count(*) FROM jsonb_object_keys(citation)) <> 4
+       OR NOT EXISTS (
+         SELECT 1 FROM clockgrove.cognitive_events AS event
+          WHERE event.tenant_id = NEW.tenant_id AND event.world_id = NEW.world_id
+            AND event.timeline_id = NEW.timeline_id AND event.actor_id = NEW.actor_id
+            AND event.event_type = 'BeliefRevised' AND event.schema_version = 2
+            AND event.event_id = citation ->> 'eventId'
+            AND event.payload -> 'beliefId' = citation -> 'beliefId'
+            AND event.payload -> 'revision' = citation -> 'revision'
+            AND event.payload -> 'confidence' = citation -> 'confidence'
+            AND event.payload ->> 'status' = 'active') THEN
+      RAISE EXCEPTION 'policy binding belief citation does not match its actor revision' USING ERRCODE = 'check_violation';
+    END IF;
+  END LOOP;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION clockgrove.guard_compiled_policy_artifact() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  IF (clockgrove.runtime_can_access(NEW.tenant_id, NEW.privacy_class)
+      AND NEW.principal_id = clockgrove.runtime_principal_id()
+      AND NEW.principal_id = 'system:world:' || NEW.world_id) IS NOT TRUE THEN
+    RAISE EXCEPTION 'policy adoption requires its world system principal' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER compiled_policy_artifacts_guard BEFORE INSERT ON clockgrove.compiled_policy_artifacts
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_compiled_policy_artifact();
+CREATE TRIGGER actor_policy_bindings_guard BEFORE INSERT ON clockgrove.actor_policy_bindings
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_actor_policy_binding();
+CREATE TRIGGER compiled_policy_artifacts_immutable_rows BEFORE UPDATE OR DELETE ON clockgrove.compiled_policy_artifacts
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER compiled_policy_artifacts_immutable_truncate BEFORE TRUNCATE ON clockgrove.compiled_policy_artifacts
+  FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER actor_policy_bindings_immutable_rows BEFORE UPDATE OR DELETE ON clockgrove.actor_policy_bindings
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER actor_policy_bindings_immutable_truncate BEFORE TRUNCATE ON clockgrove.actor_policy_bindings
+  FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+
+ALTER TABLE clockgrove.compiled_policy_artifacts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.compiled_policy_artifacts FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.actor_policy_bindings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.actor_policy_bindings FORCE ROW LEVEL SECURITY;
+CREATE POLICY compiled_policy_artifact_reader ON clockgrove.compiled_policy_artifacts FOR SELECT
+  USING (clockgrove.runtime_can_access(tenant_id, privacy_class)
+    AND clockgrove.runtime_world_cognition_reader(tenant_id, world_id));
+CREATE POLICY compiled_policy_artifact_writer ON clockgrove.compiled_policy_artifacts FOR INSERT
+  WITH CHECK (clockgrove.runtime_can_access(tenant_id, privacy_class)
+    AND principal_id = clockgrove.runtime_principal_id() AND principal_id = 'system:world:' || world_id);
+CREATE POLICY actor_policy_binding_reader ON clockgrove.actor_policy_bindings FOR SELECT
+  USING (clockgrove.runtime_can_access(tenant_id, privacy_class)
+    AND clockgrove.runtime_world_cognition_reader(tenant_id, world_id));
+CREATE POLICY actor_policy_binding_writer ON clockgrove.actor_policy_bindings FOR INSERT
+  WITH CHECK (clockgrove.runtime_can_access(tenant_id, privacy_class)
+    AND principal_id = clockgrove.runtime_principal_id() AND principal_id = 'system:world:' || world_id);
+REVOKE ALL ON FUNCTION clockgrove.guard_actor_policy_binding() FROM PUBLIC;
+REVOKE ALL ON FUNCTION clockgrove.guard_compiled_policy_artifact() FROM PUBLIC;
+GRANT SELECT, INSERT ON clockgrove.compiled_policy_artifacts, clockgrove.actor_policy_bindings TO clockgrove_runtime;
