@@ -117,89 +117,102 @@ export class PostgreSqlActorDocuments {
       readonly proposal: SummaryProposal;
     },
   ): Promise<DocumentChangeOutcome> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      if (
-        authorization.principalId !== `system:world:${request.worldId}` ||
-        request.principalId !== authorization.principalId ||
-        authorization.tenantId !== request.tenantId
-      )
+    return withClientTransaction(this.client, { authorization }, () =>
+      this.summarizeInTransaction(authorization, request),
+    );
+  }
+
+  /** Uses the caller's world-system transaction, so adoption and job commit are atomic. */
+  async summarizeInTransaction(
+    authorization: RuntimeAuthorizationContext,
+    request: Omit<DocumentChange, "proposer" | "operations" | "personaId"> & {
+      readonly consolidationId: string;
+      readonly path: string;
+      readonly expectedVersion?: number;
+      readonly proposal: SummaryProposal;
+    },
+  ): Promise<DocumentChangeOutcome> {
+    if (
+      authorization.principalId !== `system:world:${request.worldId}` ||
+      request.principalId !== authorization.principalId ||
+      authorization.tenantId !== request.tenantId
+    )
+      return {
+        changeSetId: request.changeSetId,
+        status: "refused",
+        code: "write_class_refused",
+        operation: 1,
+      };
+    const refuse = async (code: DocumentRefusalCode): Promise<DocumentChangeOutcome> => {
+      // Validation refusal is durable evidence, without retaining rejected model text.
+      try {
+        await this.record(
+          {
+            ...request,
+            personaId: null,
+            proposer: { kind: "operator" },
+            operations: [{ op: "create", path: request.path, content: "" }],
+          },
+          "refused",
+          new Refusal(code, 1),
+        );
+      } catch (error) {
+        if (!(error instanceof Refusal) || error.code !== "change_set_reused") throw error;
         return {
           changeSetId: request.changeSetId,
           status: "refused",
-          code: "write_class_refused",
-          operation: 1,
+          code: error.code,
+          operation: null,
         };
-      const refuse = async (code: DocumentRefusalCode): Promise<DocumentChangeOutcome> => {
-        // Validation refusal is durable evidence, without retaining rejected model text.
-        try {
-          await this.record(
-            {
-              ...request,
-              personaId: null,
-              proposer: { kind: "operator" },
-              operations: [{ op: "create", path: request.path, content: "" }],
-            },
-            "refused",
-            new Refusal(code, 1),
-          );
-        } catch (error) {
-          if (!(error instanceof Refusal) || error.code !== "change_set_reused") throw error;
-          return {
-            changeSetId: request.changeSetId,
-            status: "refused",
-            code: error.code,
-            operation: null,
-          };
-        }
-        return { changeSetId: request.changeSetId, status: "refused", code, operation: 1 };
-      };
-      if (resolveDocumentPath(request.path)?.kind !== "summary")
-        return refuse("document_path_invalid");
-      const found = await this.client.query(
-        `SELECT manifest FROM clockgrove.consolidation_jobs
+      }
+      return { changeSetId: request.changeSetId, status: "refused", code, operation: 1 };
+    };
+    if (resolveDocumentPath(request.path)?.kind !== "summary")
+      return refuse("document_path_invalid");
+    const found = await this.client.query(
+      `SELECT manifest FROM clockgrove.consolidation_jobs
           WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
             AND consolidation_id=$5 AND state IN ('manifested','decided','committed')`,
-        [
-          request.tenantId,
-          request.worldId,
-          request.timelineId,
-          request.actorId,
-          request.consolidationId,
-        ],
-      );
-      const manifest = (found.rows[0] as Row | undefined)?.manifest as
-        | ConsolidationManifest
-        | undefined;
-      if (manifest === undefined || manifest === null) return refuse("document_scope_refused");
-      let content: string;
-      try {
-        content = citedSummaryContent(request.proposal, manifest);
-      } catch (error) {
-        if (error instanceof ConsolidationRefusal) return refuse("document_scope_refused");
-        if (error instanceof RangeError) return refuse("document_too_large");
-        throw error;
-      }
-      const evidence: SummaryEvidence = {
-        consolidationId: request.consolidationId,
-        sentences: request.proposal.sentences,
-      };
-      const change: DocumentChange = {
-        ...request,
-        personaId: null,
-        proposer: { kind: "operator" },
-        operations: [
-          request.expectedVersion === undefined
-            ? { op: "create", path: request.path, content }
-            : {
-                op: "patch",
-                path: request.path,
-                content,
-                expectedVersion: request.expectedVersion,
-              },
-        ],
-      };
-      return this.applyValidated(change, evidence);
-    });
+      [
+        request.tenantId,
+        request.worldId,
+        request.timelineId,
+        request.actorId,
+        request.consolidationId,
+      ],
+    );
+    const manifest = (found.rows[0] as Row | undefined)?.manifest as
+      | ConsolidationManifest
+      | undefined;
+    if (manifest === undefined || manifest === null) return refuse("document_scope_refused");
+    let content: string;
+    try {
+      content = citedSummaryContent(request.proposal, manifest);
+    } catch (error) {
+      if (error instanceof ConsolidationRefusal) return refuse("document_scope_refused");
+      if (error instanceof RangeError) return refuse("document_too_large");
+      throw error;
+    }
+    const evidence: SummaryEvidence = {
+      consolidationId: request.consolidationId,
+      sentences: request.proposal.sentences,
+    };
+    const change: DocumentChange = {
+      ...request,
+      personaId: null,
+      proposer: { kind: "operator" },
+      operations: [
+        request.expectedVersion === undefined
+          ? { op: "create", path: request.path, content }
+          : {
+              op: "patch",
+              path: request.path,
+              content,
+              expectedVersion: request.expectedVersion,
+            },
+      ],
+    };
+    return this.applyValidated(change, evidence);
   }
 
   /** Install one placed actor's pack-authored goals with the calling operator's authority. */

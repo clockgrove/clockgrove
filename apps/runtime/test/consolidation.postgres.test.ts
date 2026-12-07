@@ -24,8 +24,10 @@ import {
   createModelGateway,
   decisionAlias,
   InMemoryModelBudget,
+  productionAliases,
   ScriptedDecider,
   type ScriptedDecisionStep,
+  ScriptedModelProvider,
 } from "@clockgrove/model-gateway";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import {
@@ -37,6 +39,7 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { describe, expect, it } from "vitest";
+import { consolidationSummaryRoute } from "../src/consolidation.js";
 import { gatewayShadowDecider } from "../src/decision-shadow.js";
 import {
   authorization,
@@ -181,6 +184,67 @@ const counts = (database: JournalDatabase) =>
   );
 
 describe("consolidation jobs over PostgreSQL", () => {
+  it("generates and atomically adopts recorded cited model summaries without calling the model on replay", async () => {
+    const { database, ports } = await world();
+    try {
+      const proposal = {
+        sentences: [
+          { text: "The keeper ate a snack.", cites: ["episode-event-1"] },
+          { text: "The keeper later ate another snack.", cites: ["episode-event-2"] },
+        ],
+      };
+      const alias = productionAliases("consolidation.summary", "unused")[0]!;
+      const provider = new ScriptedModelProvider({
+        [alias.routes[0]!.id]: [
+          {
+            kind: "reply",
+            chunks: [JSON.stringify(proposal)],
+            inputTokens: 100,
+            outputTokens: 100,
+          },
+        ],
+      });
+      const gateway = createModelGateway({
+        aliases: [{ ...alias, routes: [alias.routes[0]!] }],
+        adapters: { "vercel-ai-gateway": provider },
+        budget: new InMemoryModelBudget(() => 1_000_000),
+        accounting: { record: () => undefined },
+      });
+      const generated: ConsolidationPorts = {
+        ...ports,
+        summarize: consolidationSummaryRoute(gateway, {
+          tenantId: TENANT,
+          worldId: WORLD,
+          actorId: KEEPER,
+        }),
+      };
+      const id = await openJob(generated, 4000);
+      expect((await runConsolidation(generated, scope, id)).state).toBe("committed");
+      const job = (await ports.store.read(scope, id))!;
+      expect(job.summary).toEqual(proposal);
+      expect(
+        await database.truth(
+          "SELECT kind || '/' || current_version FROM clockgrove.actor_documents",
+        ),
+      ).toBe("summary/1");
+      expect(await database.truth("SELECT content FROM clockgrove.actor_document_versions")).toBe(
+        "The keeper ate a snack. [event:episode-event-1]\nThe keeper later ate another snack. [event:episode-event-2]",
+      );
+      const stored = await ports.store.payloads(scope, [
+        ...job.manifest!.items.map((item) => item.eventId),
+        ...(job.manifest!.maintenance?.sources.map((item) => item.eventId) ?? []),
+      ]);
+      expect(
+        replayConsolidation(job, stored, ports.beliefPolicy, await ports.store.committedEvents(job))
+          .matches,
+      ).toBe(true);
+      expect((await runConsolidation(generated, scope, id)).state).toBe("committed");
+      expect(provider.calls).toHaveLength(1);
+    } finally {
+      await database.close();
+    }
+  }, 60_000);
+
   it("adopts only bounded, cited actor summaries through the world system document writer", async () => {
     const { database, ports } = await world([]);
     try {
