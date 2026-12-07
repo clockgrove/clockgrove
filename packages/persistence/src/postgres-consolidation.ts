@@ -284,9 +284,29 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     });
   }
 
+  async maintenanceSources(
+    scope: ConsolidationScope,
+    limit: number,
+    simulationTime: number,
+  ): Promise<readonly ConsolidationStoredPayload[]> {
+    return this.transaction(scope.tenantId, scope.worldId, async () => {
+      const result = await this.client.query(
+        `SELECT event_id, payload_hash, simulation_time::text AS simulation_time, payload
+         FROM clockgrove.cognitive_events WHERE tenant_id = $1 AND world_id = $2
+         AND timeline_id = $3 AND actor_id = $4
+         AND simulation_time <= $6::bigint
+         AND event_type IN ('BeliefRevised', 'EpisodeRecorded', 'EpisodeAccessibilityChanged')
+         ORDER BY actor_sequence LIMIT $5`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId, limit + 1, simulationTime],
+      );
+      return (result.rows as Row[]).map(decodePayload);
+    });
+  }
+
   async sources(
     scope: ConsolidationScope,
     limit: number,
+    simulationTime: number,
   ): Promise<readonly (ConsolidationStoredPayload & { readonly kind: "belief" | "episode" })[]> {
     if (!Number.isSafeInteger(limit) || limit < 0)
       throw new RangeError("limit must be a non-negative integer");
@@ -295,9 +315,15 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
         `SELECT kind, event_id, payload_hash, simulation_time::text AS simulation_time, payload
            FROM (
              SELECT 'episode' AS kind, event_id, payload_hash, simulation_time, payload
-               FROM clockgrove.cognitive_events
+               FROM clockgrove.cognitive_events AS episode
               WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
                 AND event_type = 'EpisodeRecorded'
+                AND NOT EXISTS (SELECT 1 FROM clockgrove.cognitive_events AS access
+                  WHERE access.tenant_id = episode.tenant_id AND access.world_id = episode.world_id
+                    AND access.timeline_id = episode.timeline_id AND access.actor_id = episode.actor_id
+                    AND access.simulation_time <= $6::bigint
+                    AND access.event_type = 'EpisodeAccessibilityChanged'
+                    AND access.payload->>'episodeId' = episode.payload->>'episodeId')
              UNION ALL
              SELECT 'belief', revision.event_id, revision.payload_hash, revision.simulation_time,
                     revision.payload
@@ -308,9 +334,10 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
               WHERE belief.tenant_id = $1 AND belief.world_id = $2 AND belief.timeline_id = $3
                 AND belief.actor_id = $4
            ) AS source
+          WHERE simulation_time <= $6::bigint
           ORDER BY simulation_time DESC, kind, event_id
           LIMIT $5`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId, limit],
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId, limit, simulationTime],
       );
       return result.rows.map((value) => {
         const row = value as Row;
@@ -438,7 +465,11 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     heads: readonly { readonly beliefId: string; readonly revision: number }[],
   ): Promise<"committed" | "moved" | "consolidation-stale-belief"> {
     for (const draft of drafts) {
-      if (draft.type !== "BeliefRevised" && draft.type !== "ConsolidationRecorded")
+      if (
+        draft.type !== "BeliefRevised" &&
+        draft.type !== "ConsolidationRecorded" &&
+        draft.type !== "EpisodeAccessibilityChanged"
+      )
         throw new TypeError(`a consolidation commits no ${draft.type}`);
       if (draft.actorId !== job.actorId)
         throw new TypeError("a consolidation commits only its own actor's cognition");
@@ -463,7 +494,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           return "consolidation-stale-belief";
       }
       const revised = drafts
-        .filter((draft) => draft.type === "BeliefRevised")
+        .filter((draft) => draft.type !== "ConsolidationRecorded")
         .map((draft) => draft.eventId as string)
         .sort();
       const commandId = `${TRUSTED_ID_PREFIX}consolidation:${job.consolidationId}`;

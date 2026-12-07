@@ -586,8 +586,39 @@ fixtureIt(
         ].join(", "),
       );
 
-      // The inspector limit (300 accesses per principal and tenant an hour, migration 0028) applies.
+      const retained = await chainOf(owner, 3);
+      const fadingEpisode = retained[2]!.episode.episodeId;
+      await owner.sql(`
+        CREATE TEMP TABLE fading AS SELECT * FROM clockgrove.cognitive_events
+         WHERE event_type = 'EpisodeRecorded' AND payload->>'episodeId' = '${fadingEpisode}' LIMIT 1;
+        UPDATE fading SET event_id = 'accessibility-inspection-test', event_type = 'EpisodeAccessibilityChanged',
+          schema_version = 1, actor_sequence = 1 + (SELECT max(actor_sequence)
+            FROM clockgrove.cognitive_events WHERE actor_id = fading.actor_id AND timeline_id = fading.timeline_id),
+          payload = jsonb_build_object('episodeId', payload->>'episodeId', 'accessibility', 'inaccessible',
+            'consolidationId', 'consolidation-inspection-test', 'simulationTime', simulation_time,
+            'provenance', payload->'provenance');
+        UPDATE fading SET payload_hash = 'sha256:' || encode(sha256(convert_to(payload::text, 'UTF8')), 'hex');
+        INSERT INTO clockgrove.cognitive_events SELECT * FROM fading;
+        DROP TABLE fading;
+      `);
       await grant("array_append(grants, 'runtime:world-inspect')");
+      await owner.sql(ceiling(["public_scene", "private_cognition", "operator_evidence"]));
+      const faded = await inspect(owner, history);
+      expect(faded.status).toBe(200);
+      expect(
+        (
+          faded.body as { revisions: { episode: { episodeId: string; accessibility?: string } }[] }
+        ).revisions
+          .filter(({ episode }) => episode.episodeId === fadingEpisode)
+          .map(({ episode }) => episode.accessibility),
+      ).toEqual(["inaccessible"]);
+      expect(
+        (faded.body as { revisions: { episode: object & { episodeId: string } }[] }).revisions.find(
+          ({ episode }) => episode.episodeId === fadingEpisode,
+        )?.episode,
+      ).toEqual({ ...retained[2]!.episode, accessibility: "inaccessible" });
+
+      // The inspector limit (300 accesses per principal and tenant an hour, migration 0028) applies.
       const rows = "SELECT count(*) FROM clockgrove.inspector_accesses";
       const { tenantId, worldId, timelineId, spaceId } = owner.scope;
       await owner.sql(

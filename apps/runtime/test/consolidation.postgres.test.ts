@@ -180,6 +180,86 @@ const counts = (database: JournalDatabase) =>
   );
 
 describe("consolidation jobs over PostgreSQL", () => {
+  it("freezes only evidence at or before the delayed job simulation time", async () => {
+    const { database, ports } = await world([]);
+    try {
+      const quiet = { ...ports, decider: undefined };
+      const id = await openJob(quiet, 2500);
+      expect((await runConsolidation(quiet, scope, id)).state).toBe("committed");
+      const job = (await quiet.store.read(scope, id))!;
+      expect(job.manifest!.items.map((item) => item.eventId)).toEqual([
+        seeded[1].eventId,
+        seeded[0].eventId,
+      ]);
+      expect(job.manifest!.maintenance!.sources.map((item) => item.eventId)).toEqual([
+        seeded[0].eventId,
+        seeded[1].eventId,
+      ]);
+      expect(job.decisions).toEqual([]);
+      expect(job.committedEventIds).toEqual([]);
+    } finally {
+      await database.close();
+    }
+  }, 30_000);
+  it("atomically decays quiet beliefs, consolidates revisions and preserves inaccessible evidence with replay", async () => {
+    const { database, ports } = await world([]);
+    try {
+      const quiet = {
+        ...ports,
+        decider: undefined,
+        policy: { ...ports.policy, revisionLimit: 1, salienceFloor: 6000 },
+      };
+      const before = await database.truth(
+        "SELECT string_agg(event_id || payload_hash || payload::text, ';' ORDER BY event_id) FROM clockgrove.cognitive_events",
+      );
+      const id = await openJob(quiet, DAY * 8);
+      expect((await runConsolidation(quiet, scope, id)).state).toBe("committed");
+      expect(
+        await database.truth(
+          "SELECT confidence || '/' || status || '/' || revision FROM clockgrove.actor_beliefs",
+        ),
+      ).toBe("6500/consolidated/3");
+      expect(
+        await database.truth(
+          "SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type = 'EpisodeAccessibilityChanged'",
+        ),
+      ).toBe("3");
+      expect(
+        await database.truth(
+          "SELECT string_agg(event_id || payload_hash || payload::text, ';' ORDER BY event_id) FROM clockgrove.cognitive_events WHERE actor_sequence <= 4",
+        ),
+      ).toBe(before);
+      const job = (await quiet.store.read(scope, id))!;
+      const stored = await quiet.store.payloads(scope, [
+        ...job.manifest!.items.map((item) => item.eventId),
+        ...job.manifest!.maintenance!.sources.map((item) => item.eventId),
+      ]);
+      const replay = replayConsolidation(job, stored, DEFAULT_BELIEF_POLICY);
+      expect(replay.matches).toBe(true);
+      expect(
+        replay.drafts
+          .filter((draft) => draft.type === "BeliefRevised")
+          .map((draft) => [draft.payload.confidence, draft.payload.status]),
+      ).toEqual([
+        [6500, "weakened"],
+        [6500, "consolidated"],
+      ]);
+      expect(
+        replay.drafts.find((draft) => draft.payload.status === "consolidated")?.payload
+          .revisionSummary,
+      ).toEqual({
+        count: 2,
+        firstRevisionId: seeded[1].eventId,
+        lastRevisionId: beliefRevisionId(BELIEF, TIMELINE, 2),
+        netConfidenceChange: -1000,
+        revisionIds: [seeded[1].eventId, beliefRevisionId(BELIEF, TIMELINE, 2)],
+      });
+      expect((await runConsolidation(quiet, scope, id)).state).toBe("committed");
+      expect(await database.truth("SELECT count(*) FROM clockgrove.cognitive_events")).toBe("10");
+    } finally {
+      await database.close();
+    }
+  }, 30_000);
   it("reserves accessibility writes for the world system and retains cited rows beside a consolidated head", async () => {
     const database = await openJournalDatabase(1);
     try {
@@ -328,6 +408,15 @@ describe("consolidation jobs over PostgreSQL", () => {
         b.ports.store.read(scope, ids[1]!),
       ]);
       const manifest = {
+        maintenance: {
+          policy: DEFAULT_CONSOLIDATION_POLICY,
+          sources: seeded.map(({ eventId, payload }) => ({
+            eventId,
+            payload,
+            payloadHash: hash(payload),
+            simulationTime: payload.simulationTime,
+          })),
+        },
         schemaVersion: 1,
         consolidationId: ids[0],
         worldId: WORLD,

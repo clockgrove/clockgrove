@@ -38,9 +38,7 @@ is declared by the pack.
 | `salienceFloor` | 5 | Decision: routine score-4 episodes fade; score-5 firsthand consumption remains accessible |
 | `revisionLimit` | 16 | Decision: retain a useful revision span before consolidating active context |
 
-The forgetting policy members above define the #552 contract foundation. The current job does not
-yet apply decay, accessibility changes or revision consolidation; the following implementation part
-will apply them through the existing bounded job.
+The job applies forgetting through deterministic maintenance after its recorded evidence decisions. All maintenance uses the frozen policy and simulation time.
 
 ## The job
 
@@ -153,7 +151,7 @@ append, which refuses it with `BeliefRouteError`.
 ## EpisodeAccessibilityChanged body (version 1)
 
 An accessibility change is a new event; it never updates or removes the episode, its perceptions or
-any revision that cites it. Without a change the episode is accessible. The job’s maintenance pass and read filters are follow-up work in #552.
+any revision that cites it. Without a change the episode is accessible. The maintenance pass appends these changes atomically with belief revisions and its consolidation record.
 
 | Member | Meaning |
 |---|---|
@@ -218,7 +216,7 @@ failed decision route while physical commands continue to commit.
 Its input is bounded by `maxManifestItems`; an oversized input is refused. Revision histories must
 be complete, contiguous from revision 1; incomplete history is refused rather than guessing a
 reinforcement date or summary span. The persistence integration must freeze this evidence before
-calling the primitive; the current job still commits its existing model proposals only.
+calling the primitive; the production job freezes this evidence alongside its model manifest and commits maintenance atomically.
 
 The primitive weakens each due belief once per invocation, clamping confidence at zero. Evidence
 support resets the reinforcement clock; maintenance revisions do not. The most recent decay prevents
@@ -227,4 +225,12 @@ head when their count exceeds `revisionLimit`, including a decay emitted in the 
 Episodes strictly older than the horizon and strictly below the floor receive deterministic
 accessibility events, except those already marked inaccessible. These drafts cite their source and
 the owning consolidation. Earlier evidence is neither rewritten nor removed. Callers append the
-owning `ConsolidationRecorded` in the same atomic commit (persistence integration follows).
+owning `ConsolidationRecorded` in the same atomic commit with its belief revisions and accessibility changes.
+
+The manifest's maintenance snapshot freezes the policy and source payloads, hashes and IDs for all
+actor revisions, episodes and accessibility events, in actor-sequence order. The source query reads
+at most maxManifestItems plus one; overflow fails the job instead of silently omitting evidence.
+Generated model revisions are a separately bounded extension (at most maxDecisions), appended
+before maintenance. Commit validates source hashes and the manifest hash, checks every affected
+belief head, and writes all drafts and the job transition in one transaction. Replay returns these
+drafts without calling a model, including accessibility and revision summaries.
