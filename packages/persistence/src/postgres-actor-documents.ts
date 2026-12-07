@@ -655,6 +655,7 @@ export class PostgreSqlActorDocuments {
           ...(row.chunk_ordinal === null ? {} : { chunkOrdinal: Number(row.chunk_ordinal) }),
           sourceId: String(row.source_id),
           revision: Number(row.revision),
+          indexVersion: RETRIEVAL_INDEX_VERSION,
           sourceHash: String(row.source_hash),
           tokens: tokensOfBytes(Number(row.byte_length)),
           score: Number(row.rank),
@@ -733,6 +734,15 @@ export class PostgreSqlActorDocuments {
         [tenantId, sessionId],
       );
       const authorized = authorization.rows[0] as Row;
+      if (snapshot !== undefined && candidates.some((candidate) => candidate.relationship > 0)) {
+        const rankingAuthority = await this.client.query(
+          `SELECT clockgrove.runtime_can_access($1, 'private_cognition')
+             AND clockgrove.runtime_world_cognition_reader($1, world_id) AS allowed
+           FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2`,
+          [tenantId, sessionId],
+        );
+        if ((rankingAuthority.rows[0] as Row | undefined)?.allowed !== true) return "unavailable";
+      }
       const visible =
         authorized.session === true
           ? selected.filter(
