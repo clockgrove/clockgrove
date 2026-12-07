@@ -631,3 +631,47 @@ BEGIN
   END LOOP;
 END;
 $$;
+
+-- A reviewer can decide only public proposals for this space.
+INSERT INTO clockgrove_management.principals (principal_id) VALUES ('principal-graph-reviewer');
+INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id) VALUES ('tenant-a','principal-graph-reviewer');
+INSERT INTO clockgrove.world_memberships
+  (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,
+   roles,grants,privacy_ceiling,committed_at)
+VALUES ('tenant-a','world-a','timeline-a','space-a','principal-graph-reviewer','graph-reviewer',
+  'graph-reviewer',ARRAY['member'],ARRAY['runtime:world-operate'],
+  '{"version":1,"allowedCategories":["public_scene"]}',statement_timestamp());
+
+INSERT INTO clockgrove_management.principals (principal_id) VALUES ('principal-graph-reader');
+INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id) VALUES ('tenant-a','principal-graph-reader');
+INSERT INTO clockgrove.world_memberships
+  (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,
+   roles,grants,privacy_ceiling,committed_at)
+VALUES
+  ('tenant-a','world-a','timeline-a','space-a','principal-graph-reader','graph-private-reader','graph-reader',
+    ARRAY['member'],ARRAY['runtime:world-operate'],'{"version":1,"allowedCategories":["conversation"]}',statement_timestamp()),
+  ('tenant-a','world-a','timeline-a','another-space','principal-graph-reviewer','graph-other-space','graph-reviewer',
+    ARRAY['member'],ARRAY['runtime:world-operate'],'{"version":1,"allowedCategories":["conversation"]}',statement_timestamp());
+
+-- Populated graph attribution fixtures exercise the generic hostile-context sweep.
+DO $$
+DECLARE f record;
+BEGIN
+  FOR f IN SELECT tenant_id, world_id, timeline_id, space_id, event_id, principal_id
+    FROM clockgrove.events WHERE event_id IN ('event-a-public','event-b-public') LOOP
+    INSERT INTO clockgrove.graph_proposals
+      (tenant_id,world_id,timeline_id,space_id,source_id,proposal_id,source_hash,extractor,
+       extractor_version,byte_start,byte_end,confidence,content,access_class,principal_id)
+    VALUES (f.tenant_id,f.world_id,f.timeline_id,f.space_id,'source-hostile-sweep',repeat('e',64),
+      repeat('a',64),'scripted','1',0,8,9500,
+      '{"kind":"claim","statement":"Fixture assertion"}','public_scene','system:world:'||f.world_id);
+    INSERT INTO clockgrove.graph_claims
+      (tenant_id,world_id,timeline_id,source_id,proposal_id,claim_id,statement,source_event_id,access_class,principal_id)
+    VALUES (f.tenant_id,f.world_id,f.timeline_id,'source-hostile-sweep',repeat('e',64),
+      'claim-hostile-sweep','Fixture assertion',f.event_id,'public_scene','system:world:'||f.world_id);
+    INSERT INTO clockgrove.graph_proposal_decisions
+      (tenant_id,world_id,timeline_id,source_id,proposal_id,decision,principal_id)
+    VALUES (f.tenant_id,f.world_id,f.timeline_id,'source-hostile-sweep',repeat('e',64),'accept',f.principal_id);
+  END LOOP;
+END;
+$$;

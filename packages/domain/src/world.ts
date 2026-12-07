@@ -290,6 +290,17 @@ export type WorldEvent = WorldEventScope &
                 relation: BeliefRelation;
               }>;
             }>
+          | Readonly<{
+              type: "social.taught";
+              payload: Readonly<{
+                recipientId: string;
+                subjectId: string;
+                relation: BeliefRelation;
+                topic: string;
+                learningGoal: string;
+                evidence: readonly string[];
+              }>;
+            }>
           | BoundaryExchangeEventData
           | PurchaseEventData
           | ProcessCommandEventData
@@ -602,6 +613,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
   };
   switch (event.type) {
     case "social.told":
+    case "social.taught":
       return createWorldState(advanced);
     case "surface.interacted":
       requireEntity(state, event.payload.actorId);

@@ -161,8 +161,12 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
   if (PURCHASE_COMMAND_TYPES.includes(command.type) || isPurchaseCommandId(command.commandId))
     throw new ContractDecodeError("command", "reserved for purchases");
   if (isRuleControlCommand(command.type)) decodeRuleControl(command.type, command.payload);
-  // Tell speaks in an actor's name. Only the actor capability route can supply that identity.
-  if (command.type === "social.tell" || command.type === "actor.policy-propose")
+  // These proposals derive actor identity and authority through their own admission paths.
+  if (
+    command.type === "social.tell" ||
+    command.type === "social.teach" ||
+    command.type === "actor.policy-propose"
+  )
     throw new ContractDecodeError("command", "reserved for actor capability proposals");
   return {
     scope,

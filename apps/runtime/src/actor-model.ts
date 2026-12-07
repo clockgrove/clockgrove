@@ -249,6 +249,8 @@ const OUTPUT = z.object({
  * to fill it.
  */
 function commandFieldHint(type: string): string {
+  if (type === "social.teach")
+    return `"recipientId":<actor id>,"subjectId":<object id>,"relation":<${BELIEF_RELATIONS.join(", ")}>,"topic":<instruction topic>,"learningGoal":<learning goal>,"evidence":[<source event id>]`;
   if (type === "social.tell")
     return `"recipientId":<actor id>,"subjectId":<object id>,"relation":<${BELIEF_RELATIONS.join(", ")}>`;
   const schemas: Readonly<Record<string, z.ZodReadonly<z.ZodObject>>> = CONTAINMENT_PAYLOAD_SCHEMAS;
@@ -613,7 +615,7 @@ export function actorCommandId(
 /** An accepted `world.command` proposal: a type the world declared and its object fields. */
 export interface ActorWorldCommand {
   readonly type: string;
-  readonly fields: Readonly<Record<string, string>>;
+  readonly fields: Readonly<Record<string, string | readonly string[]>>;
 }
 
 /**
@@ -644,7 +646,7 @@ export function actorWorldCommand(
     payload: {
       schemaVersion: 1,
       ...call.fields,
-      ...(call.type === "social.tell" ? {} : { quantity: 1 }),
+      ...(call.type === "social.tell" || call.type === "social.teach" ? {} : { quantity: 1 }),
     },
   } as unknown as CommandEnvelope<string, unknown>;
   return { scope, epochs, command };

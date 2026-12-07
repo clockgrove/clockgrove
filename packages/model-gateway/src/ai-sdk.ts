@@ -1,8 +1,10 @@
 // The only module that imports provider SDKs. Their types never leave it.
+
 import { createAnthropic } from "@ai-sdk/anthropic";
 import {
   createGateway,
   Experimental_DecisionRefusalError,
+  embed,
   experimental_decide,
   jsonSchema,
   Output,
@@ -26,6 +28,12 @@ import type {
   DecisionCall,
   DecisionQuestion,
 } from "./decision.js";
+import {
+  EMBEDDING_ROUTE,
+  type EmbeddingPort,
+  type EmbeddingResult,
+  normalizeEmbedding,
+} from "./embedding.js";
 import type { AudioTranscription, CredentialResolver, TranscriptionPort } from "./port.js";
 
 /** Credential references resolve from the process environment only when a call is made. */
@@ -280,5 +288,38 @@ export class AiSdkTranscriptionAdapter implements TranscriptionPort {
           endMs: Math.ceil(word.endSecond * 1000),
         })),
     };
+  }
+}
+
+/** Embeddings share the decision gateway credential; callers own cancellation and retries. */
+export class AiSdkEmbeddingAdapter implements EmbeddingPort {
+  constructor(
+    private readonly credentials: CredentialResolver,
+    private readonly fetch?: typeof globalThis.fetch,
+  ) {}
+
+  async embed(request: Parameters<EmbeddingPort["embed"]>[0]): Promise<EmbeddingResult> {
+    request.signal.throwIfAborted();
+    const apiKey = this.credentials("AI_GATEWAY_API_KEY");
+    if (!apiKey) throw new Error("vector_unavailable");
+    try {
+      const provider = createGateway({ apiKey, ...(this.fetch ? { fetch: this.fetch } : {}) });
+      const result = await embed({
+        model: provider.embeddingModel(EMBEDDING_ROUTE.model),
+        value: request.text,
+        dimensions: EMBEDDING_ROUTE.dimension,
+        maxRetries: 0,
+        abortSignal: request.signal,
+      });
+      return {
+        ...EMBEDDING_ROUTE,
+        vector: normalizeEmbedding(result.embedding),
+        inputTokens: Number.isFinite(result.usage.tokens) ? result.usage.tokens : null,
+      };
+    } catch {
+      request.signal.throwIfAborted();
+      // Provider exceptions may contain source text or credentials.
+      throw new Error("vector_unavailable");
+    }
   }
 }
