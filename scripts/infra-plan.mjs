@@ -64,7 +64,10 @@ export function summarizePlan(target, proposed) {
 // Prepares one OpenTofu working directory for the target, then hands `operation` a `plan()` that
 // makes one more saved plan in it and returns its summary.
 export async function withEnvironmentPlans(target, operation) {
-  assert(planned.includes(target), `infra:plan takes ${planned.join(", ")}`);
+  assert(
+    planned.includes(target),
+    `infra:plan: unknown environment; expected ${planned.join(", ")}`,
+  );
   const config = JSON.parse(
     await readFile(path.join(root, `infra/environments/${target}.json`), "utf8"),
   );

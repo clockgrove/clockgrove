@@ -4,10 +4,10 @@ Tool pins are in the [development reference](development.md#tools).
 
 ## Validation
 
-`pnpm run infra:validate` needs no credentials and creates nothing. It type-checks the Zod environment schema (`infra/environment-schema.ts`), runs the infrastructure tests, installs the pinned providers into a temporary directory, runs `tofu fmt -check` and `tofu validate` without a backend, and dry-runs all five Wrangler configurations.
+`pnpm run infra:validate` needs no credentials and creates nothing. It type-checks the Zod environment schema (`infra/environment-schema.ts`), runs the infrastructure tests, installs the pinned providers into a temporary directory, runs `tofu fmt -check` and `tofu validate` without a backend, and dry-runs all four Wrangler configurations.
 
 - Providers come from the mirror `scripts/ci/toolchain.sh opentofu-providers` fills, else from the OpenTofu registry. `tofu init -lockfile=readonly` refuses any hash not in `infra/opentofu/.terraform.lock.hcl`.
-- All five Wrangler configurations (`infra/wrangler/<environment>.json`) must enable `nodejs_compat`, which the `pg` driver needs.
+- All four Wrangler configurations (`infra/wrangler/<environment>.json`) must enable `nodejs_compat`, which the `pg` driver needs.
 - `pnpm check` checks every manifest and scans HEAD, the index and the working tree for secret-shaped values, with no exemptions.
 
 ## What owns what
@@ -30,7 +30,8 @@ The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stay
 | `local`, `ci` | Local Wrangler, isolated PostgreSQL and fixture models; no cloud resources or secrets. |
 | `development` | Dedicated `clockgrove-development-*` resources; deploys qualified main commits. |
 | `staging` | Dedicated `clockgrove-staging-*` resources; the validation deployment of release candidates. |
-| `production` | Dedicated `clockgrove-production-*` resources; disabled. |
+
+Clockgrove has no production deployment. A world's production environment belongs to that world's own deployment.
 
 The unit of deployment is a world pack with a pinned Clockgrove, in the developer's own cloud accounts. The deploy tooling ([`release.yml`](../../.github/workflows/release.yml), [`deploy.mjs`](../../scripts/ci/deploy.mjs)) deploys only this repository's qualified main commits; deploying a developer's own pack is not built yet.
 
@@ -41,13 +42,13 @@ Each `infra/environments/<environment>.json` holds resource names, domains, `clo
 | Zone plan | Environments | Rule |
 | --- | --- | --- |
 | `free` | `staging` (zone `clockgrove.dev`), `development`, `local`, `ci` | `/v1/*` on every host of the zone; blocks a client IP for 10 s after `ceil(budgets.requestsPerMinute / 6)` requests in 10 s. |
-| `paid` | `production` | The runtime host; blocks a client IP for 60 s after `budgets.requestsPerMinute` requests in 60 s. |
+| `paid` | Optional zone plan | The runtime host; blocks a client IP for 60 s after `budgets.requestsPerMinute` requests in 60 s. |
 
-`retention.databaseSeconds` is Neon's `history_retention`. `staging` sets 21600, the Neon Free maximum ([Neon plans](https://neon.com/docs/introduction/plans)); `development` and `production` set 604800.
+`retention.databaseSeconds` is Neon's `history_retention`. `staging` sets 21600, the Neon Free maximum ([Neon plans](https://neon.com/docs/introduction/plans)); `development` sets 604800.
 
 ## Secrets
 
-`infra/environments/<environment>.secrets.json` declares names and consumers; `local` and `ci` declare none. Hosted environments declare these (`production` has no `INFRA_STATE_*`):
+`infra/environments/<environment>.secrets.json` declares names and consumers; `local` and `ci` declare none. Hosted environments declare these:
 
 | Name | Consumer / source |
 | --- | --- |
@@ -72,7 +73,7 @@ Each `infra/environments/<environment>.json` holds resource names, domains, `clo
 
 - Never write a value into the examples, `.env` or `infra/wrangler/.dev.vars`. Wrangler reads that file only for local `wrangler dev` and `wrangler types`.
 - A hosted Worker gets its secrets from the operator's secret manager, for example `wrangler secret put <NAME> --config infra/wrangler/<environment>.json`.
-- Never reuse production secrets elsewhere. Rotate through the owning consumer with a reviewed dual-key transition.
+- Never reuse hosted environment secrets elsewhere. Rotate through the owning consumer with a reviewed dual-key transition.
 - The optional environment secret `TRUSTED_ISSUER_KEYS` holds shared issuer keys ([runtime runbook](runtime.md#trusted-token-issuers)).
 
 ## Planning and cloud tests
@@ -161,8 +162,6 @@ A dry run only lists; review it, then dispatch without `dry_run`. Stopped midway
 ### Staging sign-off
 
 The required reviewer's approval of the waiting `staging` job is the only sign-off. The deploy verifies the candidate's Quality evidence before changing anything. `development` uses its own environment's protection rules.
-
-Enabling `production` first needs a signed independent review, signed recovery evidence and encrypted state.
 
 ### Runner
 
