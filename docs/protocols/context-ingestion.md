@@ -1,14 +1,14 @@
 # Context ingestion
 
-Sources become immutable encrypted artifacts and searchable attributed [chunks](#chunks) after
-grant checks, durable processing and coverage verification. Packs admit weather reports through
+A principal submits text, a PDF or a voice memo with scope, privacy, authority, retention and refresh
+policy. Grant checks precede immutable encrypted storage and durable processing. After coverage verification, published [chunks](#chunks)
+are searchable attributed evidence with exact source spans. Packs admit weather reports through
 [captured observations](captured-observations.md).
 
 ## Request
 
-`POST /v1/runtime/ingestion/requests` needs `runtime:world-ingest` (`WORLD_INGEST_GRANT`,
-`packages/application/src/capability-registry.ts`). It is a runtime grant: no actor capability
-carries it, and no other grant implies it.
+`POST /v1/runtime/ingestion/requests` requires `runtime:world-ingest` (`WORLD_INGEST_GRANT`,
+`packages/application/src/capability-registry.ts`), never implied by another grant or actor capability.
 
 ```json
 {
@@ -36,16 +36,16 @@ carries it, and no other grant implies it.
 | `clientRequestKey` | 1 to 128 characters of `[A-Za-z0-9._:-]` |
 | `source.mediaType` | `text/plain`, `text/markdown` (valid UTF-8), `application/pdf` (starts `%PDF-`), `audio/ogg` (Opus) or `audio/mp4` (AAC) |
 
-After verification the route parses once. Sources can contain at most
-20 MiB decoded (20,971,520 bytes). Bodies over `INGESTION_MAX_REQUEST_BYTES` (base64 of 20 MiB plus
-64 KiB) return 413 before parsing or grant checks, whether detected by Content-Length or streaming.
-Estimated peak memory: 56 MB for the route and 100 MB for storage, within the 128 MB isolate limit.
+Sources are bounded to 20 MiB (20,971,520 decoded bytes); `INGESTION_MAX_REQUEST_BYTES` allows their
+base64 plus 64 KiB. After session verification, the route reads within that bound and parses once.
+Oversized Content-Length or streamed bodies answer 413 before parsing or grant checks. Counted memory
+bounds are about 56 MB for the route and 100 MB for storage, below a Worker's 128 MB.
 
 The route needs `ARTIFACT_KEYRING` and `ARTIFACTS_BUCKET`.
 
 | Status | Body | When |
 | --- | --- | --- |
-| 202 | `{ "requestId", "state" }`, plus `"rejectionReason"` when `rejected`, and when `failed` `"failedStep"` (`policy`, `store`, `extract`, `chunk`, `index`, `coverage`, `observe` or `publish`) and, for a coverage shortfall, `"failureReason": "coverage"` | Recorded as `requested`, or an exact repeat answered with its current state |
+| 202 | `{ "requestId", "state" }`, plus `rejectionReason` when rejected, `failedStep` when failed, and a typed `failureReason` for coverage or transcription | Recorded as `requested`, or an exact repeat answered with its current state |
 | 400 | `invalid_ingestion_request` | Malformed body, or class `credential` or `public_scene` |
 | 401 | `authentication_refused` | No verified session |
 | 403 | `authorization_refused` | No live `runtime:world-ingest` membership in the request's scope |
@@ -57,20 +57,21 @@ The route needs `ARTIFACT_KEYRING` and `ARTIFACTS_BUCKET`.
 | 500 | `runtime_action_failed` | A server failure |
 | 503 | `inspector_unavailable` | No `ARTIFACT_KEYRING` or `ARTIFACTS_BUCKET`, or PostgreSQL down |
 
-A refusal writes no row. The request commits before Workflow start, so a 500 or 503 can follow
-commit. Exact repeats return the current outcome and start the run. The sweep starts stalled runs
-after 15 minutes.
+Refusals write no ingestion row. Recording precedes Workflow startup, so even a 500/503 may follow
+a commit. Repeating the body safely returns current progress and restarts the run; the cron sweep
+also restarts it after 15 minutes without progress.
 
-Each 403, from the authorizer or the insert policy (`ingestion_requester_admitted`, which also
-requires a committed membership and no `actor` role), is audited in `clockgrove.inspector_accesses`:
-subject `ingestion`, decision `deny`, the requested scope and the reason.
+Every 403 is audited in `clockgrove.inspector_accesses` with subject `ingestion`, decision `deny`,
+scope and reason. The insert policy (`ingestion_requester_admitted`) requires committed membership
+without an `actor` role.
 
 The request ID is `ingestion:` and the SHA-256 of the length-framed principal, world, source SHA-256,
 timeline, space, sorted target spaces and client request key. A world target appends a final
 length-framed `world` marker.
 
-For a class outside the requester's ceiling, the transaction admits only that class for its own
-write and read. The decision records the real ceiling. Policy rejects the request and clears the bytes.
+A class outside the requester's ceiling is recorded using a transaction-local ceiling extension,
+limited to that class and request. The authority decision keeps the real ceiling; policy rejects
+the request and clears its bytes.
 
 ## Deletion
 
@@ -80,15 +81,11 @@ write and read. The decision records the real ceiling. Policy rejects the reques
 { "version": 1, "tenantId": "…", "worldId": "…", "timelineId": "…", "spaceId": "…", "requestId": "ingestion:…" }
 ```
 
-Only the request's own requester may order it, with a live, committed `runtime:world-ingest`
-membership of its scope, not as an actor (`clockgrove.ingestion_deletion_admitted`). Operators cannot
-delete other principals' sources. A request is deletable when `available`, or `failed` with a stored
-artifact.
-
-The order is one immutable row in `clockgrove.ingestion_deletions` (at most one per request). It is
-written with an attributed command receipt (`trusted:ingestion:<request>:deletion`) and its allowing
-authority decision. The route then starts or restarts the request's Workflow, whose settle step moves
-it to `deleted` ([ends](#ends)), whatever retention was declared.
+Only its requester may delete a source, through live committed `runtime:world-ingest` membership,
+never as an actor (`clockgrove.ingestion_deletion_admitted`). Operators cannot delete others' sources.
+Deletion requires `available`, or `failed` with an artifact. One immutable `ingestion_deletions` row
+per request records the order, receipt (`trusted:ingestion:<request>:deletion`) and allowing decision.
+The route starts or restarts its Workflow; settling deletes it regardless of retention ([ends](#ends)).
 
 | Status | Body | When |
 | --- | --- | --- |
@@ -116,10 +113,9 @@ available → superseded | retired | deleted
 artifact_stored | extracted | chunked | indexed | coverage_verified | failed → deleted
 ```
 
-The requester writes `requested`. The `IngestionWorkflow`, as `system:world:<world>`, writes every
-later transition. Each transition is one row in `clockgrove.ingestion_events`, written with an
-attributed command receipt (`trusted:ingestion:<request>:<state>`) and its allowing authority
-decision. The transitions themselves write no world event, schedule or dispatch.
+The requester writes `requested`; `IngestionWorkflow`, as `system:world:<world>`, writes subsequent
+`ingestion_events` transitions, each with receipt `trusted:ingestion:<request>:<state>` and an allowing
+decision. Transitions write no world event, schedule or dispatch.
 
 - **policy** writes `policy_validated` or `rejected`. PostgreSQL decides from the requester's live,
   committed membership (`clockgrove.ingestion_policy_refusal`), and refuses `policy_validated`
@@ -149,10 +145,9 @@ decision. The transitions themselves write no world event, schedule or dispatch.
 - **index** sends missing chunk references to `cognitive-indexing` in batches of up to 100. The
   system principal indexes each request, ordinal, chunk hash and index version once. PostgreSQL
   admits `indexed` when every chunk has a projection row.
-- **coverage** records `coverage_verified` when the chunks cover at least 0.95 of the extractable
-  characters (`INGESTION_COVERAGE_FLOOR`, policy). Below it the request ends `failed` with step and
-  reason `coverage`. PostgreSQL decides from the chunk rows (`clockgrove.ingestion_coverage_met`) and
-  refuses either move the other way. A source with no extractable characters is covered.
+- **coverage** uses PostgreSQL's `clockgrove.ingestion_coverage_met`: at least 0.95 of extractable
+  characters (`INGESTION_COVERAGE_FLOOR`) records `coverage_verified`; otherwise `failed` with step
+  and reason `coverage`. PostgreSQL refuses contradictory moves. Empty text is covered.
 - **publish** marks the source `available`.
 
 Steps retry 3 times with exponential backoff from 1 s. Index retries start at 10 s to allow the
@@ -163,18 +158,18 @@ Interrupted or racing puts can leave unreferenced sealed objects (at most 20 MiB
 `durable/<tenant>/sha256/`; nothing removes them. Exhausted post-put transition retries record
 `failed` with the artifact ID.
 
-Workflow IDs frame tenant and request ([runtime runbook](../runbooks/runtime.md)). Repeats restart
-finished instances. The sweep (`clockgrove.open_ingestion_requests`, `reconcileOpenIngestion`)
-restarts 25 stalled requests per run after 15 minutes, including due ends. Append-only
-`clockgrove.ingestion_reconcile_picks` stamps picks; oldest picks run first.
+Workflow IDs frame tenant and request ([runtime runbook](../runbooks/runtime.md)); repeating an open
+request restarts errored, terminated or completed instances. The cron sweep (`open_ingestion_requests`,
+`reconcileOpenIngestion`) picks 25 requests stalled for 15 minutes: open requests and `available` or
+`failed` requests due to end. `ingestion_reconcile_picks` stamps picks; least-recently-picked ordering
+prevents starvation.
 
 ### Ends
 
-Every run ends with one **settle** step (retried 3 times) for a request in `available`, `failed`,
-`superseded`, `retired` or `deleted`. In one transaction it moves this request, the requests citing
-its artifact and its refresh siblings to each end that `clockgrove.ingestion_end_due` names. Each move
-has its receipt, decision and event. It then tombstones each artifact no live request cites. The
-guard refuses an end the function does not name.
+Every run ends by **settling** `available`, `failed`, `superseded`, `retired` or `deleted` requests
+(3 retries). One transaction moves the request, artifact-sharing requests and refresh siblings to
+ends permitted by `clockgrove.ingestion_end_due`, each with receipt, decision and event, then tombstones
+unreferenced artifacts. The guard refuses other ends.
 
 | End | When |
 | --- | --- |
@@ -189,11 +184,11 @@ A request's chunks and search rows are deleted in the transaction that moves it 
 end. An ended request's recorded transcript is cleared in that same transaction; its receipt keeps
 only the transcript hash. A late Queue delivery leaves them erased.
 
-The world's system principal calls `clockgrove.tombstone_ingestion_artifact` once no live request
-cites the artifact. Tombstones refuse reads (`ArtifactTombstonedError`) and puts. Settle erases bucket
-objects after commit and on replay. Append-only `clockgrove.artifact_references`, request history,
-events and source hashes remain. `ingestionArtifactStore` uses inline limit 0: all sources are bucket
-objects.
+The world's system principal calls `tombstone_ingestion_artifact` once no `artifact_stored` through
+`available` request cites an artifact. Its `artifact_tombstones` entry forbids reads
+(`ArtifactTombstonedError`) and puts. Settling erases bucket bytes after commit and on replay.
+`ingestionArtifactStore` uses inline limit 0: every source is a bucket object. Append-only
+`artifact_references`, request history, events and hashes remain.
 
 ## Chunks
 
@@ -212,9 +207,9 @@ Re-reading the stored artifact at the range (a PDF: its page, extracted by the r
 gives bytes whose SHA-256 is the chunk's. A PDF's text lives in compressed content streams, so no
 range of the file itself holds it.
 
-Deterministic splitting packs nonblank-line paragraphs into 2,000-code-point spans. Longer paragraphs
-split at the last whitespace within that bound, otherwise at the bound. U+0000 paragraphs remain
-uncovered because PostgreSQL text cannot store them.
+Document splitting deterministically packs paragraphs (maximal runs of nonblank lines) into spans
+of at most 2,000 code points. Longer paragraphs split at the last whitespace before 2,000, otherwise
+at 2,000. Paragraphs containing PostgreSQL-incompatible U+0000 remain uncovered.
 
 Only the world's system principal writes immutable chunks for an `extracted` request, citing its
 artifact, hash and recorded extractor. Only it reads them; failure or ending deletes them.
@@ -227,23 +222,27 @@ chunk ordinal, index version and chunk hash. Turn-time retrieval remains a separ
 
 ## Voice memos
 
-Issue #546 limits audio to 600,000 ms. Pinned music-metadata 13.0.5 validates actual Ogg Opus/MP4 AAC
-bytes and duration before recording: malformed media, unknown duration, video or another codec yields
-415 `unsupported_media_type`; excessive duration yields 413 `audio_too_long`. Neither stores a request.
+Issue #546 caps voice memos at ten minutes (600,000 ms). Before recording, pinned `music-metadata`
+13.0.5 parses actual bytes, validates Ogg Opus or MP4 AAC and measures duration. Unknown duration,
+other codecs, video or malformed media answer `unsupported_media_type` (415); longer audio answers
+`audio_too_long` (413). Neither refusal stores a request.
 
-Extraction uses `elevenlabs/scribe-v2` through AI SDK 7.0.187/Gateway 4.0.160 with the decision
-credential `AI_GATEWAY_API_KEY`, word timestamps, and no speaker identification or event tagging.
-Without credentials, `scripted-transcription` version `1` supplies demonstration evidence; CI scripts
-finite transcripts. These do not claim live transcription.
+Live extraction uses `elevenlabs/scribe-v2` through AI SDK 7.0.187 and Gateway 4.0.160, with the
+same `AI_GATEWAY_API_KEY` as decisions. ElevenLabs word timestamps are requested; speaker identification
+and audio-event tagging are disabled. Without credentials, `scripted-transcription` version `1`
+returns a fixed demonstration transcript. CI supplies finite scripted replies. Neither claims live
+transcription.
 
-The extract transaction records words, millisecond timings, model, adapter version and character count,
-bounded by the existing 20 MiB payload ceiling. Chunking and replay consume that record without
-model calls. Provider or timing failures exhaust existing retries, ending `failed` at `extract` with
-`transcription_unavailable`. Encrypted audio remains readable; a new `clientRequestKey` retries it.
+The extract transaction records words, millisecond timings, transcriber model, adapter version and
+extractable character count. Serialized transcripts use the existing 20 MiB payload ceiling.
+Chunking and replay read committed transcripts without model calls. Provider failures, missing
+timestamps or invalid timing exhaust existing Workflow retries, then record `failed` at `extract`
+with reason `transcription_unavailable`. Audio stays encrypted and readable; a new `clientRequestKey`
+retries transcription while reusing those bytes.
 
-Ordered words join with single spaces into spans bounded by 30,000 ms and 2,000 Unicode code points.
-Byte ranges reference recorded text. Each chunk retains `start_ms`, `end_ms`, audio SHA-256,
-transcriber/version, text SHA-256 and source `authority_mode`. Integral ordered timestamps must fit
-the audio limit; an oversized word fails extraction. PostgreSQL enforces bounds, hashes and authority.
-Participant testimony such as “the mayor is dead” remains retrievable testimony without changing
-world events, beliefs or graph facts.
+Words joined with single spaces form spans of at most 30,000 ms or 2,000 Unicode code points.
+Byte ranges address this recorded text. Each chunk records `start_ms`, `end_ms`, audio SHA-256,
+transcriber model/version, its own text SHA-256 and source `authority_mode`. Integral word timestamps
+must be ordered within ten minutes; any word exceeding either span bound fails extraction.
+PostgreSQL enforces span bounds, hashes and authority provenance. Testimony such as “the mayor is dead”
+remains retrievable testimony and changes no world event, belief or graph fact.
