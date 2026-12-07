@@ -1,4 +1,5 @@
 import {
+  citedSummaryContent,
   type DocumentCandidate,
   type MemoryCandidate,
   memoryKey,
@@ -10,6 +11,8 @@ import {
 import {
   type ActorDisclosure,
   type BrowserScope,
+  type ConsolidationManifest,
+  ConsolidationRefusal,
   type ContextInspectRequest,
   type ContextManifest,
   type ContextManifestEntry,
@@ -23,6 +26,8 @@ import {
   MAX_DOCUMENT_VERSIONS,
   PACK_GOALS_CHANGE_PREFIX,
   resolveDocumentPath,
+  type SummaryEvidence,
+  type SummaryProposal,
   withholdingRule,
 } from "@clockgrove/contracts";
 import { v5 as uuidV5 } from "uuid";
@@ -96,6 +101,105 @@ export class PostgreSqlActorDocuments {
     change: DocumentChange,
   ): Promise<DocumentChangeOutcome> {
     return withClientTransaction(this.client, { authorization }, () => this.apply(change));
+  }
+
+  /**
+   * Adopts a cited actor summary under the world's system principal. The manifest is read from
+   * the canonical job, never supplied by a model or caller. PostgreSQL rechecks source membership,
+   * scope, payload hashes and the exact rendered content while appending the version.
+   */
+  summarize(
+    authorization: RuntimeAuthorizationContext,
+    request: Omit<DocumentChange, "proposer" | "operations" | "personaId"> & {
+      readonly consolidationId: string;
+      readonly path: string;
+      readonly expectedVersion?: number;
+      readonly proposal: SummaryProposal;
+    },
+  ): Promise<DocumentChangeOutcome> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      if (
+        authorization.principalId !== `system:world:${request.worldId}` ||
+        request.principalId !== authorization.principalId ||
+        authorization.tenantId !== request.tenantId
+      )
+        return {
+          changeSetId: request.changeSetId,
+          status: "refused",
+          code: "write_class_refused",
+          operation: 1,
+        };
+      const refuse = async (code: DocumentRefusalCode): Promise<DocumentChangeOutcome> => {
+        // Validation refusal is durable evidence, without retaining rejected model text.
+        try {
+          await this.record(
+            {
+              ...request,
+              personaId: null,
+              proposer: { kind: "operator" },
+              operations: [{ op: "create", path: request.path, content: "" }],
+            },
+            "refused",
+            new Refusal(code, 1),
+          );
+        } catch (error) {
+          if (!(error instanceof Refusal) || error.code !== "change_set_reused") throw error;
+          return {
+            changeSetId: request.changeSetId,
+            status: "refused",
+            code: error.code,
+            operation: null,
+          };
+        }
+        return { changeSetId: request.changeSetId, status: "refused", code, operation: 1 };
+      };
+      if (resolveDocumentPath(request.path)?.kind !== "summary")
+        return refuse("document_path_invalid");
+      const found = await this.client.query(
+        `SELECT manifest FROM clockgrove.consolidation_jobs
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
+            AND consolidation_id=$5 AND state IN ('manifested','decided','committed')`,
+        [
+          request.tenantId,
+          request.worldId,
+          request.timelineId,
+          request.actorId,
+          request.consolidationId,
+        ],
+      );
+      const manifest = (found.rows[0] as Row | undefined)?.manifest as
+        | ConsolidationManifest
+        | undefined;
+      if (manifest === undefined || manifest === null) return refuse("document_scope_refused");
+      let content: string;
+      try {
+        content = citedSummaryContent(request.proposal, manifest);
+      } catch (error) {
+        if (error instanceof ConsolidationRefusal) return refuse("document_scope_refused");
+        if (error instanceof RangeError) return refuse("document_too_large");
+        throw error;
+      }
+      const evidence: SummaryEvidence = {
+        consolidationId: request.consolidationId,
+        sentences: request.proposal.sentences,
+      };
+      const change: DocumentChange = {
+        ...request,
+        personaId: null,
+        proposer: { kind: "operator" },
+        operations: [
+          request.expectedVersion === undefined
+            ? { op: "create", path: request.path, content }
+            : {
+                op: "patch",
+                path: request.path,
+                content,
+                expectedVersion: request.expectedVersion,
+              },
+        ],
+      };
+      return this.applyValidated(change, evidence);
+    });
   }
 
   /** Install one placed actor's pack-authored goals with the calling operator's authority. */
@@ -189,9 +293,16 @@ export class PostgreSqlActorDocuments {
 
   /** Applies a change set inside the caller's transaction, or records its refusal there. */
   async apply(change: DocumentChange): Promise<DocumentChangeOutcome> {
+    return this.applyValidated(change);
+  }
+
+  private async applyValidated(
+    change: DocumentChange,
+    summary?: SummaryEvidence,
+  ): Promise<DocumentChangeOutcome> {
     await this.client.query("SAVEPOINT document_change_set");
     try {
-      const documents = await this.write(change);
+      const documents = await this.write(change, summary);
       await this.client.query("RELEASE SAVEPOINT document_change_set");
       return { changeSetId: change.changeSetId, status: "committed", documents };
     } catch (error) {
@@ -457,7 +568,10 @@ export class PostgreSqlActorDocuments {
     });
   }
 
-  private async write(change: DocumentChange): Promise<readonly DocumentVersionRef[]> {
+  private async write(
+    change: DocumentChange,
+    summary?: SummaryEvidence,
+  ): Promise<readonly DocumentVersionRef[]> {
     if (change.operations.length > MAX_CHANGE_SET_OPERATIONS)
       throw new Refusal("change_set_too_large", null);
     const proposer =
@@ -470,7 +584,7 @@ export class PostgreSqlActorDocuments {
         : { kind: "operator" as const };
     const paths = new Set<string>();
     change.operations.forEach((operation, index) => {
-      const code = operationRefusal(operation, proposer);
+      const code = summary === undefined ? operationRefusal(operation, proposer) : undefined;
       if (code !== undefined) throw new Refusal(code, index + 1);
       // Each document changes at most once a change set, so every expected version is the head's.
       if (paths.has(operation.path)) throw new Refusal("version_conflict", index + 1);
@@ -480,7 +594,7 @@ export class PostgreSqlActorDocuments {
     const written: DocumentVersionRef[] = [];
     for (const [index, operation] of change.operations.entries()) {
       try {
-        written.push(await this.operate(change, operation, index + 1));
+        written.push(await this.operate(change, operation, index + 1, summary));
       } catch (error) {
         const code = (error as { code?: unknown }).code;
         if (typeof code === "string" && GUARD_CODES[code] !== undefined)
@@ -495,6 +609,7 @@ export class PostgreSqlActorDocuments {
     change: DocumentChange,
     operation: DocumentOperation,
     position: number,
+    summary?: SummaryEvidence,
   ): Promise<DocumentVersionRef> {
     const target = resolveDocumentPath(operation.path);
     if (target === undefined) throw new Refusal("document_path_invalid", position);
@@ -561,9 +676,9 @@ export class PostgreSqlActorDocuments {
     const inserted = await this.client.query(
       `INSERT INTO clockgrove.actor_document_versions (
          tenant_id, document_id, version, world_id, timeline_id, actor_id, session_id, state,
-         content, byte_length, source_hash, change_set_id
+         content, byte_length, source_hash, change_set_id, summary_evidence
        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::text, octet_length($9::text),
-                 encode(sha256(convert_to($9::text, 'UTF8')), 'hex'), $10)
+                 encode(sha256(convert_to($9::text, 'UTF8')), 'hex'), $10, $11::jsonb)
        RETURNING source_hash`,
       [
         change.tenantId,
@@ -576,6 +691,7 @@ export class PostgreSqlActorDocuments {
         state,
         content,
         change.changeSetId,
+        summary === undefined ? null : JSON.stringify(summary),
       ],
     );
     return {

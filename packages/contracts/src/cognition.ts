@@ -26,6 +26,7 @@ export const DOCUMENT_KINDS = [
   "skill",
   "working_context",
   "session_summary",
+  "summary",
 ] as const;
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 export const WRITE_CLASSES = ["protected", "governed", "actor_writable"] as const;
@@ -37,10 +38,13 @@ export const DOCUMENT_WRITE_CLASS: Readonly<Record<DocumentKind, WriteClass>> = 
   skill: "governed",
   working_context: "actor_writable",
   session_summary: "actor_writable",
+  summary: "governed",
 });
 
 /** Decisions (issue 17 defaults): the bounds migration 0037 also holds. */
 export const MAX_DOCUMENT_OCTETS = 8192;
+/** The owner-decided bound for cited consolidation summaries (issue 553), in UTF-8 bytes. */
+export const MAX_SUMMARY_OCTETS = 4096;
 export const MAX_CHANGE_SET_OPERATIONS = 8;
 export const MAX_ACTOR_DOCUMENTS = 256;
 export const MAX_DOCUMENT_VERSIONS = 1000;
@@ -69,6 +73,7 @@ const FIXED_PATHS: Readonly<Record<string, DocumentKind>> = {
 };
 const SUMMARY_PATH = /^sessions\/([A-Za-z0-9._:-]{1,255})\/summary\.md$/;
 /** An actor-authored skill (issue 500): `skills/<name>/SKILL.md`, the name `[a-z0-9-]{1,64}`. */
+const CONSOLIDATION_SUMMARY_PATH = /^summaries\/[a-z0-9-]{1,64}\.md$/;
 const SKILL_PATH = /^skills\/[a-z0-9-]{1,64}\/SKILL\.md$/;
 
 /** Reads each `## ` section of a governed skill. The first of a repeated heading wins. */
@@ -101,6 +106,8 @@ export function resolveDocumentPath(path: string): DocumentPath | undefined {
   const fixed = Object.hasOwn(FIXED_PATHS, path) ? FIXED_PATHS[path] : undefined;
   if (fixed !== undefined)
     return freeze({ path, kind: fixed, writeClass: DOCUMENT_WRITE_CLASS[fixed], sessionId: null });
+  if (CONSOLIDATION_SUMMARY_PATH.test(path))
+    return freeze({ path, kind: "summary", writeClass: "governed", sessionId: null });
   if (SKILL_PATH.test(path))
     return freeze({ path, kind: "skill", writeClass: DOCUMENT_WRITE_CLASS.skill, sessionId: null });
   const summary = SUMMARY_PATH.exec(path);

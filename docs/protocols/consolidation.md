@@ -5,7 +5,8 @@
 `@clockgrove/persistence` (`src/postgres-consolidation.ts`)
 **Storage:** `clockgrove.consolidation_jobs` and `clockgrove.cognitive_events` (`db/schema/08_cognition.sql`)
 **Scope:** one actor’s own cognition. Relationship, space and world scopes and memory summaries
-(#553) are outside this contract.
+(#553) are outside this job contract; the actor summary document-adoption primitive is
+defined in [context assembly](context-assembly.md#cited-consolidation-summary-documents).
 
 An actor reflects in a consolidation job (Wave 6 §11, RW-0608). The job reads a frozen manifest of
 the actor's cognition and proposes candidate belief revisions. Proposals pass validation and then
