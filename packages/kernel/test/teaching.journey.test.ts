@@ -19,6 +19,7 @@ import {
   type WorldKernelInput,
   type WorldPerceptionPolicy,
 } from "../src/index.js";
+import { shelter, utilityWorld, WITH } from "./decisions.scenario.js";
 import { movementInput, mover, spatialFixture, startPayload, toPose } from "./spatial.scenario.js";
 
 const speaker = "elder";
@@ -96,7 +97,7 @@ function told(base: WorldKernelInput, id: string, actor = speaker, payload = cla
 }
 
 function sources(result: ReturnType<typeof told>, commandId: string): PerceptionSourceEvent[] {
-  if (!result.ok) throw new Error(`Tell refused: ${JSON.stringify(result.error)}`);
+  if (!result.ok) throw new Error(`Command refused: ${JSON.stringify(result.error)}`);
   return result.result.events.map((kernelEvent) => ({
     kernelEvent,
     eventId: kernelEvent.eventId,
@@ -122,6 +123,132 @@ function demonstrate(
     id,
   );
 }
+
+describe("Lead through ordinary planned routes", () => {
+  it("leads through ordinary planned routes only after the intended recipient chooses a witnessed invitation", async () => {
+    const { template: original } = await utilityWorld(
+      WITH({
+        actors: [
+          [speaker, null],
+          [learner, null],
+          [peer, null],
+        ],
+        items: [shelter("porch", [4000, 0])],
+      }),
+    );
+    // Both actors have separately chosen this existing legal seek. A different
+    // destination must still obey the same utility invariant as movement.start.
+    const state = {
+      ...original.partition.state,
+      entities: original.partition.state.entities.map((entity) =>
+        entity.objectId === speaker || entity.objectId === learner
+          ? {
+              ...entity,
+              selectedAction: {
+                kind: "seek-shelter" as const,
+                targetObjectId: "porch" as ObjectId,
+              },
+            }
+          : entity,
+      ),
+    };
+    const base = { ...original, partition: { ...original.partition, state } };
+    const offer = { schemaVersion: 1, recipientId: learner, destinationId: "porch" };
+    const unselected = act(original, "social.lead", offer, "no-authorized-seek");
+    expect(unselected).toMatchObject({
+      ok: false,
+      error: { check: "utility.plan-matches-action@1" },
+    });
+    const proposed = act(base, "social.lead", offer, "lead-one");
+    const events = sources(proposed, "lead-one");
+    expect(events[0]?.kernelEvent).toMatchObject({
+      type: "social.lead-offered",
+      payload: { recipientId: learner, invitationId: "lead-one", movementId: "movement-lead-one" },
+    });
+    const folded = foldWorldCognition(base.partition.state, events, perception, {
+      scope: scopeOf(base),
+      policy: DEFAULT_BELIEF_POLICY,
+      history: [],
+    });
+    const guideWalk = folded.state.entities.find((e) => e.objectId === speaker)?.movement;
+    expect(guideWalk).toMatchObject({ status: "active", movementId: "movement-lead-one" });
+    expect(folded.state.entities.find((e) => e.objectId === learner)?.movement).toBeUndefined();
+    const full = folded.perceptions.find(
+      ({ draft }) =>
+        draft.actorId === learner &&
+        draft.type === "PerceptionRecorded" &&
+        draft.payload.sourceEventType === "social.lead-offered",
+    );
+    expect(full?.draft.payload).toMatchObject({
+      detailLevel: "full",
+      perceived: { actorId: speaker, targetId: learner },
+    });
+    const after = {
+      ...base,
+      partition: { ...base.partition, state: folded.state, revision: folded.state.revision },
+    };
+    const witnessedLead = {
+      recipientId: learner,
+      guideId: speaker,
+      invitationId: "lead-one",
+      movementId: "movement-lead-one",
+    };
+    const follow = { schemaVersion: 1, guideId: speaker, invitationId: "lead-one" };
+    expect(act(after, "social.lead", follow, "no-witness", learner)).toMatchObject({
+      ok: false,
+      error: { path: "payload.invitationId" },
+    });
+    expect(
+      act({ ...after, witnessedLead }, "social.lead", follow, "wrong-actor", peer),
+    ).toMatchObject({ ok: false, error: { path: "payload.invitationId" } });
+    expect(
+      act(
+        { ...after, witnessedLead },
+        "social.lead",
+        { ...follow, invitationId: "other" },
+        "stale",
+        learner,
+      ),
+    ).toMatchObject({ ok: false, error: { path: "payload.invitationId" } });
+    const accepted = act({ ...after, witnessedLead }, "social.lead", follow, "follow-one", learner);
+    const following = sources(accepted, "follow-one").map((e) => e.kernelEvent);
+    expect(following[0]).toMatchObject({
+      type: "social.lead-followed",
+      attribution: { effectiveActorId: learner },
+      payload: { guideId: speaker, invitationId: "lead-one", movementId: "movement-follow-one" },
+    });
+    const planned = following.find((e) => e.type === "movement.started");
+    const ordinary = sources(
+      act(
+        after,
+        "movement.start",
+        {
+          schemaVersion: 1,
+          objectId: learner,
+          destination: guideWalk!.destination,
+          unitsPerSecond: guideWalk!.segment.speed.unitsPerSecond,
+          observeUntil: state.simulationTime,
+        },
+        "follow-one",
+        learner,
+      ),
+      "follow-one",
+    ).find((e) => e.kernelEvent.type === "movement.started");
+    // Exact segment, waypoints, speed, route, crossing state and normal movement ID.
+    expect(planned?.payload).toEqual(ordinary?.kernelEvent.payload);
+    expect(planned?.type === "movement.started" && planned.payload.movement.status).toBe("active");
+
+    expect(planned).toMatchObject({
+      payload: { objectId: learner, movement: { destination: guideWalk?.destination } },
+    });
+    expect(
+      act(base, "social.lead", { ...offer, recipientId: "absent" }, "no-recipient"),
+    ).toMatchObject({ ok: false, error: { path: "payload.recipientId" } });
+    expect(
+      act(base, "social.lead", { ...offer, destinationId: "absent" }, "no-route"),
+    ).toMatchObject({ ok: false, error: { path: "payload.destinationId" } });
+  });
+});
 
 describe("Demonstrate through ordinary physical consumption", () => {
   it("links the witnessed meal to firsthand evidence for its intended observer", async () => {

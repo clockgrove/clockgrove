@@ -10,6 +10,7 @@ export {
   foldWorldPerceptions,
   PERCEPTION_POLICY_TYPE,
   type PerceptionSourceEvent,
+  perceptionIdOf,
   perceptionPolicyOf,
   type RecordedPerception,
   type WorldPerceptionPolicy,

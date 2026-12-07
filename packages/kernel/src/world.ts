@@ -36,6 +36,7 @@ import {
   entityIsActive,
   environmentDisagreement,
   expectedCrossings,
+  fixedPoint,
   isRegionCrossing,
   type LearnedCognition,
   LIFECYCLE_MAX_LINEAGE,
@@ -266,6 +267,8 @@ export interface WorldKernelInput
   readonly learnedCognition?: LearnedCognition;
   /** Verified against the durable run evaluation by the command transaction. */
   readonly policyProposalAuthorized?: boolean;
+  /** An original full perception read by the owner for this recipient and invitation. */
+  readonly witnessedLead?: WitnessedLead;
 }
 export type WorldSemanticEvent = WorldEvent & SemanticEventDraft;
 
@@ -503,6 +506,21 @@ export type MovementKernelInput = Omit<WorldKernelInput, "input"> & {
 
 export type PortalKernelInput = Omit<WorldKernelInput, "input"> & {
   readonly input: KernelStimulus<PortalCommand>;
+};
+
+export interface WitnessedLead {
+  readonly movementId: string;
+  readonly recipientId: string;
+  readonly guideId: string;
+  readonly invitationId: string;
+}
+
+export type LeadPayload =
+  | { readonly schemaVersion: 1; readonly recipientId: string; readonly destinationId: string }
+  | { readonly schemaVersion: 1; readonly guideId: string; readonly invitationId: string };
+
+export type LeadKernelInput = Omit<WorldKernelInput, "input"> & {
+  readonly input: KernelStimulus<CommandEnvelope<"social.lead", LeadPayload>>;
 };
 
 export type DemonstrateKernelInput = Omit<WorldKernelInput, "input"> & {
@@ -3784,6 +3802,155 @@ function tellPresence({ state, input, command }: WorldPrecondition): string | un
     : "payload.recipientId";
 }
 
+function validateLeadPayload(payload: unknown): void {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
+  const fields = payload as Record<string, unknown>;
+  const keys = Object.hasOwn(fields, "recipientId")
+    ? ["recipientId", "destinationId"]
+    : ["guideId", "invitationId"];
+  if (Object.keys(fields).some((key) => key !== "schemaVersion" && !keys.includes(key)))
+    invalid("payload");
+  if (fields.schemaVersion !== 1) invalid("payload.schemaVersion");
+  for (const key of keys) {
+    const id = fields[key];
+    if (typeof id !== "string" || !id.length || id.length > 512 || id.trim() !== id)
+      invalid(`payload.${key}`);
+  }
+}
+
+function runLead(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const { input, command, state } = context;
+  const fields = context.payload as LeadPayload;
+  const actor = state.entities.find(
+    (entity) => entity.objectId === input.attribution.effectiveActorId,
+  );
+  const offer = "recipientId" in fields;
+  const partnerId = offer ? fields.recipientId : fields.guideId;
+  const partner = state.entities.find((entity) => entity.objectId === partnerId);
+  if (actor?.needs === undefined || !entityIsActive(actor))
+    throw new RefusalSignal(refusal("precondition-failed", "input.attribution"));
+  if (
+    partner?.needs === undefined ||
+    !entityIsActive(partner) ||
+    partner === actor ||
+    actor.spaceId !== partner.spaceId ||
+    actor.pose.frameId !== partner.pose.frameId ||
+    actor.pose.frameVersion !== partner.pose.frameVersion ||
+    distanceFloor(
+      actorPosition(actor, state.simulationTime),
+      actorPosition(partner, state.simulationTime),
+    ) > (input.pack.pack.policy.utility?.perceptionRange ?? 0n)
+  )
+    throw new RefusalSignal(
+      refusal("precondition-failed", offer ? "payload.recipientId" : "payload.guideId"),
+    );
+  let destination: MovementRecord["destination"];
+  let endpoint: readonly bigint[];
+  let speed: MovementRecord["segment"]["speed"]["unitsPerSecond"];
+  if (offer) {
+    const target = state.entities.find((entity) => entity.objectId === fields.destinationId);
+    if (
+      !target ||
+      !entityIsActive(target) ||
+      target.spaceId !== actor.spaceId ||
+      target.pose.frameId !== actor.pose.frameId ||
+      target.pose.frameVersion !== actor.pose.frameVersion
+    )
+      throw new RefusalSignal(refusal("precondition-failed", "payload.destinationId"));
+    const pace = input.pack.pack.policy.utility?.unitsPerSecond;
+    if (pace === undefined)
+      throw new RefusalSignal(refusal("precondition-failed", "pack.policy.utility"));
+    speed = fixedPoint(pace);
+    endpoint = actorPosition(target, state.simulationTime);
+    destination = {
+      kind: "pose",
+      pose: {
+        frameId: target.pose.frameId,
+        frameVersion: target.pose.frameVersion,
+        coordinates: endpoint.map(fixedPoint),
+      },
+    };
+  } else {
+    const witness = input.witnessedLead;
+    if (
+      witness?.guideId !== partnerId ||
+      witness.recipientId !== actor.objectId ||
+      witness.invitationId !== fields.invitationId ||
+      partner.movement?.status !== "active" ||
+      partner.movement.movementId !== witness.movementId
+    )
+      throw new RefusalSignal(refusal("precondition-failed", "payload.invitationId"));
+    destination = partner.movement.destination;
+    endpoint = partner.movement.segment.waypoints.at(-1)!;
+    speed = partner.movement.segment.speed.unitsPerSecond;
+  }
+  // An actor may already be walking its own chosen route. Joining an invitation
+  // never interrupts that movement or selects a new autonomous goal.
+  const active = actor.movement?.status === "active" ? actor.movement : undefined;
+  if (active && !sameCoordinates(active.segment.waypoints.at(-1)!, endpoint))
+    throw new RefusalSignal(
+      refusal("precondition-failed", offer ? "payload.destinationId" : "payload.invitationId"),
+    );
+  let started: WorldKernelResult | undefined;
+  if (!active) {
+    const walk = executeWorldKernel({
+      ...input,
+      input: {
+        kind: "command",
+        command: {
+          ...command,
+          type: "movement.start",
+          payload: {
+            schemaVersion: 1,
+            objectId: actor.objectId,
+            destination,
+            unitsPerSecond: speed,
+            observeUntil: state.simulationTime,
+          },
+        },
+      },
+    });
+    if (!walk.ok) throw new RefusalSignal(walk.error);
+    started = walk.result;
+  }
+  const movementId = active?.movementId ?? movementIdFor(command.commandId);
+  // The invitation or its acceptance is the command's first journal event. Its ordinary
+  // movement follows only after all of the planner's preconditions have succeeded.
+  const common = {
+    schemaVersion: 1,
+    tenantId: state.tenantId,
+    worldId: state.worldId,
+    timelineId: state.timelineId,
+    partitionId: state.partitionId,
+    simulationTime: state.simulationTime,
+    attribution: decodeAttributionEnvelope(input.attribution),
+    policyVersions: input.policies.policyVersions,
+  } as const;
+  if (offer)
+    context.emit({
+      ...common,
+      type: "social.lead-offered",
+      payload: {
+        recipientId: partnerId,
+        destinationId: fields.destinationId,
+        invitationId: command.commandId,
+        movementId,
+      },
+    });
+  else
+    context.emit({
+      ...common,
+      type: "social.lead-followed",
+      payload: {
+        guideId: partnerId,
+        invitationId: fields.invitationId,
+        movementId,
+      },
+    });
+  for (const event of started?.events ?? []) context.emit(event);
+  return socialCommandResult(context, started);
+}
+
 function validateDemonstratePayload(payload: unknown): void {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
   const fields = payload as Record<string, unknown>;
@@ -4000,6 +4167,14 @@ function buildWorldKernel(): WorldKernelCreation {
     });
     if (!registered.ok) return Object.freeze({ ok: false, error: registered.error });
   }
+  const lead = commands.register({
+    type: "social.lead",
+    version: 1,
+    owner: WORLD_OWNER,
+    expectedRevision: "required",
+    validatePayload: validateLeadPayload,
+    handler: runLead,
+  });
   const demonstrate = commands.register({
     type: "social.demonstrate",
     version: 1,
@@ -4063,7 +4238,7 @@ function buildWorldKernel(): WorldKernelCreation {
         : "payload.subjectId";
     },
   });
-  for (const registration of [tell, teach, demonstrate, tellPresent, tellSubject])
+  for (const registration of [tell, teach, demonstrate, lead, tellPresent, tellSubject])
     if (!registration.ok) return Object.freeze({ ok: false, error: registration.error });
   const movementChecks = registerMovementChecks(preconditions, invariants);
   if (!movementChecks.ok) return Object.freeze({ ok: false, error: movementChecks.error });
@@ -4229,6 +4404,7 @@ export function executeWorldKernel(
     | PortalKernelInput
     | TellKernelInput
     | TeachKernelInput
+    | LeadKernelInput
     | DemonstrateKernelInput,
   options: ExecuteOptions = PRODUCTION,
 ): WorldKernelOutcome {

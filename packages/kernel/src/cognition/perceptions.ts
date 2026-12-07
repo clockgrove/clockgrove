@@ -239,6 +239,11 @@ function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+/** Deterministic key of the actor-private perception of one journal event. */
+export function perceptionIdOf(sourceEventId: string, observerId: string): string {
+  return `perception:${sha256Hex(canonicalBytes([sourceEventId, observerId]))}`;
+}
+
 function perceptionDraft(input: {
   readonly source: PerceptionSourceEvent;
   readonly reason: AudienceReason;
@@ -256,7 +261,7 @@ function perceptionDraft(input: {
   const { source, reason, perceived } = input;
   const observerId = reason.observerId;
   const revision = Number(input.revision);
-  const perceptionId = `perception:${sha256Hex(canonicalBytes([source.eventId, observerId]))}`;
+  const perceptionId = perceptionIdOf(source.eventId, observerId);
   const seen: PerceivedEvent | undefined =
     reason.detailLevel === "none"
       ? undefined
