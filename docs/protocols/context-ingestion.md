@@ -247,8 +247,5 @@ must be ordered within ten minutes; any word exceeding either span bound fails e
 PostgreSQL enforces span bounds, hashes and authority provenance. Testimony such as “the mayor is dead”
 remains retrievable testimony and changes no world event, belief or graph fact.
 
-Once a text/document source is `available`, the optional `graph-extract` workflow step runs under
-system world authority with its pack policy. This step preserves lexical availability when models
-are disabled. The exported `runSourceGraphExtraction` runtime operation can re-run an available
-source when routes return; a completed recorded output bypasses text extraction and model calls.
-See [text extraction into the graph](world-graph.md#text-extraction).
+Optional `graph-extract` follows lexical publication. Disabled routes leave the source
+`available` for retry. See [graph extraction](world-graph.md#text-extraction).
