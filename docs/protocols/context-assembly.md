@@ -15,6 +15,7 @@ Versions record text, `byteLength`, database-verified UTF-8 SHA-256 `sourceHash`
 | `policy.md` | `policy` | `protected` |
 | `goals.md` | `goals` | `governed` |
 | `skills/<name>/SKILL.md` | `skill` | `governed` |
+| `summaries/<name>.md` | `summary` | `governed` |
 | `working-context.md` | `working_context` | `actor_writable` |
 | `sessions/<sessionId>/summary.md` | `session_summary` | `actor_writable` |
 
@@ -84,7 +85,7 @@ Withdrawn delivery consent stops held deliveries the same way, with `consent_req
 ### Proposers
 
 - **Operator:** `POST /v1/runtime/actor-documents/change` needs `runtime:actor-govern` (no other grant
-  implies it) and a `private_cognition` ceiling. It writes any class. It answers
+  implies it) and a `private_cognition` ceiling. It writes any class except consolidation summaries. It answers
   `{ changeSetId, status: "committed", documents }`, each with `documentId`, `path`, `version`,
   `state` and `sourceHash`. A refusal answers `409 { error, changeSetId, operation }`.
 - **Initial goals.** Before play, an independently authorized operator posts flat scope,
@@ -341,3 +342,29 @@ neighbourhood scope uses `scope_policy` instead of `scope_empty`.
 This policy grants no membership, privacy category or access to private records.
 World system caches by actor, scope
 and query hash for ten minutes. READ COMMITTED writes evict transactionally; REPEATABLE READ/SERIALIZABLE writes fail with SQLSTATE `25000`. Read-only/fixed-snapshot reads rank directly, bypassing cache. Reads reauthorize before reuse.
+
+### Cited consolidation summary documents
+
+Actor summaries use `summaries/<name>.md`, with names matching `[a-z0-9-]{1,64}`.
+Only `system:world:<world>` adopts them through `PostgreSqlActorDocuments.summarize`;
+ordinary operator changes, model replies and `document.write` refuse these paths with
+`write_class_refused`. The durable change set records proposer `operator` and the world system
+principal: the system adopts model output, rather than lending a conversation run its authority.
+
+The adoption input is structured `sentences: [{text, cites}]`, where each citation is a literal
+cognitive event ID in the canonical job's frozen actor manifest. Every sentence is nonblank,
+ends with `.`, `!` or `?`, and contains no earlier sentence boundary, newline or bracket.
+Abbreviations with a period followed by whitespace must be expanded by the generator. Rendering
+appends `[event:<id>]` to each sentence and joins sentences with newlines. The rendered UTF-8 text
+is at most 4096 bytes (issue 553); versions also retain the structured sentences and consolidation
+ID in `summary_evidence`. PostgreSQL verifies the exact rendering and every cited source's
+actor, world, timeline and unchanged payload hash at adoption. New versions append; previous
+versions remain immutable. Existing document count and version bounds apply.
+
+Summary content enters context as untrusted evidence, despite its governed write class. It does
+not become instruction or world-truth authority. Citation validation proves coverage and source
+membership, not semantic faithfulness. Invalid citations return `document_scope_refused`;
+oversized text returns `document_too_large`, preserving existing document refusal codes.
+
+This document-adoption primitive does not yet generate model output, expand consolidation scope,
+or rebuild after source deletion. Those remain the subsequent issue 553 workflow work.

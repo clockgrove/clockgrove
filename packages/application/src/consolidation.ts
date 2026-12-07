@@ -13,6 +13,8 @@ import {
   decodeBeliefRevised,
   decodeEpisodeRecorded,
   type EpisodeRecordedPayload,
+  MAX_SUMMARY_OCTETS,
+  type SummaryProposal,
 } from "@clockgrove/contracts";
 import {
   type BeliefPolicy,
@@ -743,4 +745,44 @@ export function replayConsolidation(
           committed?.length === drafts.length &&
           drafts.every((draft, index) => matchesCommittedEvent(draft, committed[index]!)))),
   };
+}
+
+/**
+ * Validates structured summary output and renders its immutable, literal citations. Sentence
+ * segmentation is deliberately closed: one non-blank line, one terminal punctuation mark, no
+ * embedded sentence boundary or Markdown citation syntax. Semantic faithfulness is evaluated
+ * separately; this gate proves coverage and membership, never the model's truthfulness.
+ */
+export function citedSummaryContent(
+  proposal: SummaryProposal,
+  manifest: ConsolidationManifest,
+): string {
+  const refuse = (): never => {
+    throw new ConsolidationRefusal(
+      "consolidation-uncited-source",
+      "invalid summary sentence or citation",
+    );
+  };
+  if (!Array.isArray(proposal?.sentences) || proposal.sentences.length === 0) refuse();
+  const allowed = new Set(manifest.items.map((item) => item.eventId));
+  const lines = proposal.sentences.map((sentence) => {
+    if (
+      typeof sentence?.text !== "string" ||
+      sentence.text.trim() !== sentence.text ||
+      !/^[^\r\n[\]]+[.!?]$/.test(sentence.text) ||
+      /[.!?]\s/.test(sentence.text) ||
+      !Array.isArray(sentence.cites) ||
+      sentence.cites.length === 0 ||
+      new Set(sentence.cites).size !== sentence.cites.length ||
+      sentence.cites.some(
+        (cite) => typeof cite !== "string" || !/^[^\s[\]]+$/.test(cite) || !allowed.has(cite),
+      )
+    )
+      refuse();
+    return `${sentence.text} ${sentence.cites.map((cite) => `[event:${cite}]`).join(" ")}`;
+  });
+  const content = lines.join("\n");
+  if (new TextEncoder().encode(content).length > MAX_SUMMARY_OCTETS)
+    throw new RangeError("summary exceeds the 4096-byte bound (issue 553)");
+  return content;
 }
