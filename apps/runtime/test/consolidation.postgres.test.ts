@@ -6,7 +6,12 @@ import {
   runConsolidation,
   runConsolidationStep,
 } from "@clockgrove/application";
-import { ConsolidationRefusal } from "@clockgrove/contracts";
+import {
+  type CognitiveEventDraft,
+  ConsolidationRefusal,
+  decodeOpaqueId,
+  type PrincipalId,
+} from "@clockgrove/contracts";
 import {
   beliefIdOf,
   beliefRevisionId,
@@ -24,10 +29,17 @@ import {
   type ScriptedDecisionStep,
 } from "@clockgrove/model-gateway";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
-import { PostgreSqlConsolidationStore, PostgreSqlJournal } from "@clockgrove/persistence";
+import {
+  BeliefRouteError,
+  PostgreSqlCognitiveJournal,
+  PostgreSqlConsolidationStore,
+  PostgreSqlJournal,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 import { describe, expect, it } from "vitest";
 import { gatewayShadowDecider } from "../src/decision-shadow.js";
 import {
+  authorization,
   type JournalDatabase,
   journalRequest,
   openJournalDatabase,
@@ -169,6 +181,129 @@ const counts = (database: JournalDatabase) =>
   );
 
 describe("consolidation jobs over PostgreSQL", () => {
+  it("reserves accessibility writes for the world system and retains cited rows beside a consolidated head", async () => {
+    const database = await openJournalDatabase(1);
+    try {
+      await seed(database);
+      const client = database.clients[0]!;
+      const consolidationId = `consolidation:${"c".repeat(64)}`;
+      const firstRevisionId = seeded[1].eventId;
+      const provenance = {
+        ownerActorId: KEEPER,
+        sources: [consolidationId, firstRevisionId, "episode-event-1"].map((id) => ({
+          kind: "event",
+          id,
+          revision: 1,
+        })),
+        acquisition: "consolidation",
+        epistemic: "inferred",
+        policyVersion: "p1",
+        modelVersion: "none",
+      };
+      const payload = {
+        episodeId: "episode-1",
+        accessibility: "inaccessible",
+        consolidationId,
+        provenance,
+        simulationTime: DAY,
+      };
+      const draft: CognitiveEventDraft = {
+        eventId: decodeOpaqueId("episode-accessibility-1", "EventId"),
+        type: "EpisodeAccessibilityChanged",
+        schemaVersion: 1,
+        actorId: KEEPER,
+        simulationTime: BigInt(DAY),
+        privacyClass: "private_cognition",
+        payload,
+        payloadHash: hash(payload),
+      };
+      const auth = authorization("a", ["private_cognition"]);
+      const journal = new PostgreSqlCognitiveJournal(client);
+      await expect(
+        journal.append(
+          auth,
+          scope,
+          { commandId: "command-seed", authorityDecisionId: "authority-seed" },
+          [draft],
+        ),
+      ).rejects.toBeInstanceOf(BeliefRouteError);
+      const insert = (
+        eventId: string,
+        type: string,
+        version: number,
+        sequence: number,
+        body: unknown,
+        principalId: string,
+      ) =>
+        client.query(
+          `INSERT INTO clockgrove.cognitive_events (tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type, schema_version,
+          simulation_time, privacy_class, payload, payload_hash, principal_id, command_id, authority_decision_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'private_cognition',$10::jsonb,$11,$12,'command-seed','authority-seed')`,
+          [
+            TENANT,
+            WORLD,
+            TIMELINE,
+            KEEPER,
+            sequence,
+            eventId,
+            type,
+            version,
+            DAY,
+            JSON.stringify(body),
+            hash(body),
+            principalId,
+          ],
+        );
+      await expect(
+        withClientTransaction(client, { authorization: auth }, () =>
+          insert(draft.eventId, draft.type, 1, 5, payload, auth.principalId),
+        ),
+      ).rejects.toMatchObject({ code: "42501" });
+      const old = await database.truth(
+        "SELECT string_agg(event_id || payload_hash || payload::text, ';' ORDER BY event_id) FROM clockgrove.cognitive_events",
+      );
+      const head = {
+        ...belief,
+        provenance,
+        consolidationId,
+        status: "consolidated",
+        revision: 2,
+        previousRevisionId: firstRevisionId,
+        revisionSummary: {
+          count: 1,
+          firstRevisionId,
+          lastRevisionId: firstRevisionId,
+          netConfidenceChange: 0,
+          revisionIds: [firstRevisionId],
+        },
+        simulationTime: DAY,
+      };
+      const system = { ...auth, principalId: `system:world:${WORLD}` as PrincipalId };
+      await withClientTransaction(client, { authorization: system }, async () => {
+        await insert(draft.eventId, draft.type, 1, 5, payload, system.principalId);
+        const revisionId = beliefRevisionId(BELIEF, TIMELINE, 2);
+        await insert(revisionId, "BeliefRevised", 2, 6, head, system.principalId);
+        await client.query(
+          `UPDATE clockgrove.actor_beliefs SET revision=2, revision_event_id=$1, status='consolidated', payload=$2::jsonb WHERE tenant_id=$3 AND belief_id=$4`,
+          [revisionId, JSON.stringify(head), TENANT, BELIEF],
+        );
+      });
+      expect(
+        await database.truth(
+          "SELECT string_agg(event_id || payload_hash || payload::text, ';' ORDER BY event_id) FROM clockgrove.cognitive_events WHERE actor_sequence <= 4",
+        ),
+      ).toBe(old);
+      expect(
+        await database.truth("SELECT revision || '/' || status FROM clockgrove.actor_beliefs"),
+      ).toBe("2/consolidated");
+      const read = await journal.readActor(auth, scope, KEEPER, { limit: 10 });
+      expect(read.find((event) => event.eventId === draft.eventId)?.payload).toEqual(payload);
+      expect(read.find((event) => event.eventId === firstRevisionId)?.payload).toEqual(belief);
+    } finally {
+      await database.close();
+    }
+  });
+
   it("freezes the keeper's manifest, refuses an uncited source and commits byte-identical proposals and events in two databases, replayed without a model", async () => {
     const [a, b] = [await world(), await world()];
     try {

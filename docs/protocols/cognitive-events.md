@@ -16,6 +16,7 @@ these cognitive types:
 |---|---|---|---|
 | `PerceptionRecorded` | What the actor could observe, hear or receive | `perceptionId` | 2 |
 | `EpisodeRecorded` | The actor's attributed memory of one experience | `episodeId` | 2 |
+| `EpisodeAccessibilityChanged` | An append-only change to an episode's active accessibility | `episodeId` | 1 |
 | `EvidenceReferenced` | A reference from a belief to its evidence | `evidenceId` | 1 |
 | `BeliefRevised` | A revision of the actor's confidence in a proposition | `beliefId` | 2 |
 | `RelationshipRevised` | A revision of the actor's feeling toward another actor | `relationshipId` | 1 |
@@ -134,6 +135,26 @@ episodes and beliefs in stream order, then the relationship revisions in event-I
 the same revisions hash identically when the live pass appends them by command and the rebuild
 appends them by replay page.
 
+## EpisodeAccessibilityChanged body (version 1)
+
+An accessibility change is a new event; it never updates or removes the episode, its perceptions or
+any revision that cites it. Without a change the episode is accessible. This contract defines the
+stored change; the consolidation job's maintenance pass and the read filters are implemented in the
+next part of #552.
+
+| Member | Meaning |
+|---|---|
+| `episodeId` | The existing episode whose active use changes |
+| `accessibility` | `inaccessible`; reactivation is outside this contract |
+| `consolidationId` | The `consolidation:` ID of the job that made the change |
+| `provenance` | `consolidation` / `inferred`, citing that consolidation event and the source evidence |
+| `simulationTime` | When the change took effect, in simulation milliseconds |
+
+`decodeEpisodeAccessibilityChanged` decodes the body. Only `system:world:<world>` may write it,
+through the consolidation writer rule `cognitive_event_belief_reviser`; the generic cognitive append
+refuses it with `BeliefRouteError` (`belief-route`). Reads retain the `private_cognition` ceiling.
+The original episode and revision rows remain readable under their existing access rules.
+
 ## BeliefRevised body (version 2)
 
 Each `BeliefRevised` is one revision of what an actor holds about a proposition.
@@ -144,11 +165,13 @@ Each `BeliefRevised` is one revision of what an actor holds about a proposition.
 | `provenance` | Its sources are the cited episode's perception and event |
 | `proposition` | `{subject, relation, object}`; `relation` is `relieves-hunger`, `relieves-thirst` or `shelters` |
 | `confidence` | Integer basis points, 0 to 10000 |
-| `status` | `active`, `weakened`, `contradicted` or `superseded` |
+| `status` | `active`, `weakened`, `contradicted`, `superseded` or `consolidated` |
 | `revision` | Integer from 1 |
 | `previousRevisionId` | `null` at revision 1, else the previous revision's event ID. A branch's first revision points at the parent's row it inherits. |
-| `episodeId` | The one episode that caused this revision |
-| `evidence` | `supports` or `contradicts` |
+| `episodeId` | The evidence episode; maintenance keeps the prior head's episode |
+| `evidence` | `supports` or `contradicts`; maintenance retains the prior evidence label |
+| `consolidationId` | Optional for maintenance, required for a `consolidated` revision; names its consolidation event |
+| `revisionSummary` | Present exactly for `consolidated`: `{count, firstRevisionId, lastRevisionId, netConfidenceChange, revisionIds}` |
 | `simulationTime` | When it was revised |
 
 A revision's event ID is `belief-revision:` and the SHA-256 of canonical
@@ -157,6 +180,16 @@ ID and writes nothing. Two worlds built from one pack give different belief IDs.
 one world share a belief ID but differ in revision event IDs.
 
 `decodeBeliefRevised` decodes it; a malformed body is refused as `cognitive-provenance-missing`.
+
+A consolidated revision preserves the proposition, confidence and last evidence while summarizing a
+revision span. `revisionIds` lists each cited revision once, in revision order; `count` equals its
+length and is at least one. `firstRevisionId` and `lastRevisionId` match its endpoints. The last ID equals `previousRevisionId`,
+and the count is less than the new revision number, so the span ends at the head being replaced.
+`netConfidenceChange` is last minus first confidence, from -10000 to 10000 basis points. The
+provenance of a revision carrying `consolidationId` is `consolidation` / `inferred`, cites that job's
+consolidation event, and cites every summarized revision. Earlier revisions are never rewritten.
+A weakened decay revision carries `consolidationId` without `revisionSummary`.
+
 
 ### Recording revisions
 

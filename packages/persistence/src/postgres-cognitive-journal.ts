@@ -80,7 +80,7 @@ function decode(row: Row): StoredCognitiveEvent {
 }
 
 /**
- * A `BeliefRevised` or `ConsolidationRecorded` offered to the generic cognitive append, code
+ * A `BeliefRevised`, `ConsolidationRecorded` or `EpisodeAccessibilityChanged` offered to the generic cognitive append, code
  * `belief-route`: a revision is written only by the world's perception pass
  * (`PostgreSqlPerceptionStore`) or a consolidation job (`PostgreSqlConsolidationStore`), with its
  * current-belief row, as the world's system principal (migration 0095).
@@ -88,7 +88,7 @@ function decode(row: Row): StoredCognitiveEvent {
 export class BeliefRouteError extends Error {
   readonly code = "belief-route";
   constructor() {
-    super("belief revisions are written only by the perception pass");
+    super("belief and consolidation events are written only by their specialized stores");
     this.name = "BeliefRouteError";
   }
 }
@@ -119,7 +119,7 @@ export class PostgreSqlCognitiveJournal {
    * transaction. An `EpisodeRecorded` is refused here (`EpisodeRefusedError`, code `episode-route`):
    * an episode is written only through `PostgreSqlPerceptionStore`, which validates it against the
    * perceptions its actor holds and links a repeated experience to the first. A `BeliefRevised` is
-   * refused too (`BeliefRouteError`), as is a `ConsolidationRecorded`, and so is a `RelationshipRevised` (`RelationshipRouteError`).
+   * refused too (`BeliefRouteError`), as are `ConsolidationRecorded` and `EpisodeAccessibilityChanged`, and so is a `RelationshipRevised` (`RelationshipRouteError`).
    */
   async append(
     authorization: RuntimeAuthorizationContext,
@@ -131,7 +131,10 @@ export class PostgreSqlCognitiveJournal {
       throw new EpisodeRefusedError("episode-route");
     if (
       drafts.some(
-        (draft) => draft.type === "BeliefRevised" || draft.type === "ConsolidationRecorded",
+        (draft) =>
+          draft.type === "BeliefRevised" ||
+          draft.type === "ConsolidationRecorded" ||
+          draft.type === "EpisodeAccessibilityChanged",
       )
     )
       throw new BeliefRouteError();

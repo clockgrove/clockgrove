@@ -228,6 +228,7 @@ CREATE FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_
         FROM (SELECT CASE event_type
                        WHEN 'BeliefRevised' THEN 'beliefId'
                        WHEN 'ConsolidationRecorded' THEN 'consolidationId'
+                       WHEN 'EpisodeAccessibilityChanged' THEN 'episodeId'
                        WHEN 'EpisodeRecorded' THEN 'episodeId'
                        WHEN 'EvidenceReferenced' THEN 'evidenceId'
                        WHEN 'PerceptionRecorded' THEN 'perceptionId'
@@ -782,7 +783,7 @@ CREATE TABLE clockgrove.actor_beliefs (
     CONSTRAINT actor_beliefs_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
     CONSTRAINT actor_beliefs_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text)),
     CONSTRAINT actor_beliefs_revision_check CHECK ((revision > 0)),
-    CONSTRAINT actor_beliefs_status_check CHECK ((status = ANY (ARRAY['active'::text, 'weakened'::text, 'contradicted'::text, 'superseded'::text])))
+    CONSTRAINT actor_beliefs_status_check CHECK ((status = ANY (ARRAY['active'::text, 'weakened'::text, 'contradicted'::text, 'superseded'::text, 'consolidated'::text])))
 );
 
 ALTER TABLE ONLY clockgrove.actor_beliefs FORCE ROW LEVEL SECURITY;
@@ -849,7 +850,7 @@ CREATE TABLE clockgrove.cognitive_events (
     authority_decision_id text NOT NULL,
     CONSTRAINT cognitive_events_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 1024))),
     CONSTRAINT cognitive_events_actor_sequence_check CHECK ((actor_sequence > 0)),
-    CONSTRAINT cognitive_events_event_type_check CHECK ((event_type = ANY (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text, 'EpisodeRecorded'::text, 'EvidenceReferenced'::text, 'PerceptionRecorded'::text, 'RelationshipRevised'::text]))),
+    CONSTRAINT cognitive_events_event_type_check CHECK ((event_type = ANY (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text, 'EpisodeAccessibilityChanged'::text, 'EpisodeRecorded'::text, 'EvidenceReferenced'::text, 'PerceptionRecorded'::text, 'RelationshipRevised'::text]))),
     CONSTRAINT cognitive_events_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
     CONSTRAINT cognitive_events_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text)),
     CONSTRAINT cognitive_events_provenance CHECK (clockgrove.cognitive_event_payload_valid(event_type, actor_id, payload)),
@@ -1294,7 +1295,7 @@ ALTER TABLE clockgrove.actor_relationships ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE clockgrove.actor_reply_shadow ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY cognitive_event_belief_reviser ON clockgrove.cognitive_events FOR INSERT WITH CHECK (((((event_type = 'BeliefRevised'::text) AND (schema_version = 2)) OR ((event_type = 'ConsolidationRecorded'::text) AND (schema_version = 1))) AND clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
+CREATE POLICY cognitive_event_belief_reviser ON clockgrove.cognitive_events FOR INSERT WITH CHECK (((((event_type = 'BeliefRevised'::text) AND (schema_version = 2)) OR ((event_type = ANY (ARRAY['ConsolidationRecorded'::text, 'EpisodeAccessibilityChanged'::text])) AND (schema_version = 1))) AND clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
    FROM clockgrove.authority_decisions decision
   WHERE ((decision.tenant_id = cognitive_events.tenant_id) AND (decision.authority_decision_id = cognitive_events.authority_decision_id) AND (decision.command_id = cognitive_events.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = cognitive_events.world_id) AND (decision.timeline_id = cognitive_events.timeline_id))))));
 
@@ -1314,7 +1315,7 @@ CREATE POLICY cognitive_event_relationship_reviser ON clockgrove.cognitive_event
    FROM clockgrove.authority_decisions decision
   WHERE ((decision.tenant_id = cognitive_events.tenant_id) AND (decision.authority_decision_id = cognitive_events.authority_decision_id) AND (decision.command_id = cognitive_events.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = cognitive_events.world_id) AND (decision.timeline_id = cognitive_events.timeline_id))))));
 
-CREATE POLICY cognitive_event_writer ON clockgrove.cognitive_events FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (event_type <> ALL (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text, 'RelationshipRevised'::text])) AND (EXISTS ( SELECT 1
+CREATE POLICY cognitive_event_writer ON clockgrove.cognitive_events FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (event_type <> ALL (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text, 'EpisodeAccessibilityChanged'::text, 'RelationshipRevised'::text])) AND (EXISTS ( SELECT 1
    FROM clockgrove.authority_decisions decision
   WHERE ((decision.tenant_id = cognitive_events.tenant_id) AND (decision.authority_decision_id = cognitive_events.authority_decision_id) AND (decision.command_id = cognitive_events.command_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = cognitive_events.world_id) AND (decision.timeline_id = cognitive_events.timeline_id) AND COALESCE((((decision.inputs -> 'privacyCeiling'::text) -> 'allowedCategories'::text) ? 'private_cognition'::text), false))))));
 

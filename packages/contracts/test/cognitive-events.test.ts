@@ -5,6 +5,7 @@ import {
   cognitiveEventProblem,
   cognitiveEventSchemaVersion,
   decodeBeliefRevised,
+  decodeEpisodeAccessibilityChanged,
   decodeRelationshipRevised,
 } from "../src/index.js";
 
@@ -139,6 +140,97 @@ it("refuses a malformed version-1 RelationshipRevised body", () => {
     { relationshipId: "relationship:short" },
   ])
     expect(relationshipProblem({ ...relationship, ...breach })).toBe(
+      "cognitive-provenance-missing",
+    );
+});
+
+const consolidationId = `consolidation:${"c".repeat(64)}`;
+const revisionIds = ["a", "b"].map((letter) => `belief-revision:${letter.repeat(64)}`);
+const maintenance = {
+  ...provenance,
+  acquisition: "consolidation",
+  epistemic: "inferred",
+  sources: [consolidationId, ...revisionIds].map((id) => ({ kind: "event", id, revision: 1 })),
+};
+const consolidated = {
+  ...belief,
+  provenance: maintenance,
+  consolidationId,
+  status: "consolidated",
+  revision: 3,
+  previousRevisionId: revisionIds[1],
+  revisionSummary: {
+    count: 2,
+    firstRevisionId: revisionIds[0],
+    lastRevisionId: revisionIds[1],
+    netConfidenceChange: -1000,
+    revisionIds,
+  },
+};
+
+it("decodes consolidated heads with an exact cited revision span and refuses malformed summaries", () => {
+  expect(decodeBeliefRevised(consolidated)).toEqual(consolidated);
+  const summary = consolidated.revisionSummary;
+  for (const revisionSummary of [
+    { ...summary, extra: true },
+    { ...summary, count: 0 },
+    { ...summary, count: 3 },
+    { ...summary, revisionIds: [revisionIds[0], revisionIds[0]] },
+    { ...summary, firstRevisionId: revisionIds[1] },
+    { ...summary, lastRevisionId: revisionIds[0] },
+    { ...summary, revisionIds: ["bad", revisionIds[1]] },
+    { ...summary, netConfidenceChange: -10001 },
+    { ...summary, netConfidenceChange: 10001 },
+    { ...summary, netConfidenceChange: 0.5 },
+  ])
+    expect(problem({ ...consolidated, revisionSummary })).toBe("cognitive-provenance-missing");
+  for (const payload of [
+    { ...consolidated, status: "active" },
+    { ...consolidated, revision: 2 },
+    { ...consolidated, previousRevisionId: revisionIds[0] },
+    { ...consolidated, consolidationId: "bad" },
+    { ...consolidated, provenance },
+    { ...consolidated, provenance: { ...maintenance, sources: maintenance.sources.slice(0, 2) } },
+    { ...belief, status: "consolidated" },
+  ])
+    expect(problem(payload)).toBe("cognitive-provenance-missing");
+  expect(
+    problem({ ...belief, status: "weakened", consolidationId, provenance: maintenance }),
+  ).toBeUndefined();
+});
+
+it("decodes inaccessible episodes as separate private events with consolidation provenance", () => {
+  const payload = {
+    episodeId: belief.episodeId,
+    accessibility: "inaccessible",
+    consolidationId,
+    provenance: maintenance,
+    simulationTime: 42,
+  };
+  expect(decodeEpisodeAccessibilityChanged(payload)).toEqual(payload);
+  expect(cognitiveEventSchemaVersion("EpisodeAccessibilityChanged")).toBe(1);
+  const event = {
+    type: "EpisodeAccessibilityChanged",
+    actorId: "actor-a",
+    privacyClass: "private_cognition",
+    schemaVersion: 1,
+    payload,
+  } as const;
+  expect(cognitiveEventProblem(event)).toBeUndefined();
+  expect(cognitiveEventProblem({ ...event, privacyClass: "public_scene" })).toBe(
+    "cognitive-privacy-class",
+  );
+  expect(cognitiveEventProblem({ ...event, schemaVersion: 2 })).toBe("cognitive-schema-version");
+  for (const invalid of [
+    { ...payload, extra: true },
+    { ...payload, accessibility: "accessible" },
+    { ...payload, consolidationId: "bad" },
+    { ...payload, provenance },
+    { ...payload, provenance: { ...maintenance, sources: maintenance.sources.slice(1) } },
+    { ...payload, episodeId: "" },
+    { ...payload, simulationTime: -1 },
+  ])
+    expect(cognitiveEventProblem({ ...event, payload: invalid })).toBe(
       "cognitive-provenance-missing",
     );
 });
