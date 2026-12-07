@@ -47,12 +47,19 @@ export interface CognitiveEmbeddingWrite {
 export class PostgreSqlCognitiveEmbeddings {
   constructor(private readonly client: PostgreSqlClient) {}
 
-  async pending(alias: string, version: string): Promise<readonly CognitiveEmbeddingItem[]> {
-    const result = await this.client.query(
-      "SELECT clockgrove.pending_cognitive_embeddings($1,$2) AS item",
-      [alias, version],
-    );
-    return result.rows.map((row) => (row as { item: CognitiveEmbeddingItem }).item);
+  async pending(
+    authorization: RuntimeAuthorizationContext,
+    worldId: string,
+    alias: string,
+    version: string,
+  ): Promise<readonly CognitiveEmbeddingItem[]> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        "SELECT clockgrove.pending_cognitive_embeddings($1,$2,$3,$4) AS item",
+        [authorization.tenantId, worldId, alias, version],
+      );
+      return result.rows.map((row) => (row as { item: CognitiveEmbeddingItem }).item);
+    });
   }
 
   /** Revalidates a queue hint against the canonical index before reading text or calling a provider. */
