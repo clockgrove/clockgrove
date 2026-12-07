@@ -118,6 +118,7 @@ export function sourceHash(text: string): string {
 /** Metadata admitted for the actor and session. Private candidates never enter a turn's manifest. */
 export interface DocumentCandidate {
   readonly documentId: string;
+  readonly scope?: "actor" | "relationship" | "space" | "world";
   readonly path: string;
   readonly kind: DocumentKind;
   readonly writeClass: WriteClass;
@@ -306,7 +307,13 @@ export function documentDecisions(
   );
   const summaryTokens = summary?.tokens ?? 0;
   let used = inputTokens;
-  return ordered(inputs.documents, inputs.sessionId).map((document) => {
+  const documents = inputs.documents.filter(
+    (document) =>
+      document.scope === undefined ||
+      document.scope === "actor" ||
+      !inputs.excludedScopes?.includes(document.scope),
+  );
+  return ordered(documents, inputs.sessionId).map((document) => {
     const rule = documentExclusion(document, inputs.sessionId);
     if (rule !== null) return { document, rule };
     const tokens = document.tokens ?? 0;
@@ -421,7 +428,7 @@ export async function assembleContext(
       scope:
         document.foreignSession || document.sessionId !== null
           ? ("session" as const)
-          : ("actor" as const),
+          : (document.scope ?? "actor"),
       writeClass: document.writeClass,
       sessionId: document.sessionId,
       state: document.state,
@@ -594,7 +601,9 @@ export async function assembleContext(
   ).filter(
     (scope) =>
       excludedScopes.has(scope) ||
-      (markEmptyScopes && (scope === "relationship" || scope === "neighbourhood")),
+      (markEmptyScopes &&
+        (scope === "relationship" || scope === "neighbourhood") &&
+        !drafts.some(({ entry }) => entry.scope === scope && entry.source === "document")),
   );
   for (const scope of scopeMarkers)
     drafts.push({
@@ -697,6 +706,9 @@ export function recordedInputs(
       if (kind === undefined) continue;
       documents.push({
         documentId: entry.sourceId,
+        ...(entry.scope === "relationship" || entry.scope === "space" || entry.scope === "world"
+          ? { scope: entry.scope }
+          : {}),
         path: entry.label,
         kind,
         writeClass: entry.writeClass,
