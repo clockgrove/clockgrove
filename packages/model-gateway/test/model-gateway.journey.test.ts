@@ -586,13 +586,13 @@ describe("embedding SDK transport (local provider stand-in)", () => {
     const { AiSdkEmbeddingAdapter } = await import("../src/index.js");
     let receivedBody: unknown;
     let receivedModel: string | null = null;
+    let usage: { tokens: number } | undefined = { tokens: 7 };
     const transport: typeof fetch = async (_url, init) => {
       receivedBody = JSON.parse(String(init?.body));
       receivedModel = new Headers(init?.headers).get("ai-model-id");
-      return new Response(
-        JSON.stringify({ embeddings: [[3, 4, ...Array(1534).fill(0)]], usage: { tokens: 7 } }),
-        { headers: { "content-type": "application/json" } },
-      );
+      return new Response(JSON.stringify({ embeddings: [[3, 4, ...Array(1534).fill(0)]], usage }), {
+        headers: { "content-type": "application/json" },
+      });
     };
     const result = await new AiSdkEmbeddingAdapter(() => "test-only", transport).embed({
       text: "source span",
@@ -602,5 +602,13 @@ describe("embedding SDK transport (local provider stand-in)", () => {
     expect(receivedBody).toMatchObject({ values: ["source span"], dimensions: 1536 });
     expect(result.vector.slice(0, 2)).toEqual([0.6, 0.8]);
     expect(result.inputTokens).toBe(7);
+
+    usage = undefined;
+    const unreported = await new AiSdkEmbeddingAdapter(() => "test-only", transport).embed({
+      text: "source span",
+      signal: new AbortController().signal,
+    });
+    expect(unreported.vector.slice(0, 2)).toEqual([0.6, 0.8]);
+    expect(unreported.inputTokens).toBeNull();
   });
 });

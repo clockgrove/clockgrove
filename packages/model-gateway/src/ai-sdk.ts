@@ -313,7 +313,7 @@ export class AiSdkEmbeddingAdapter implements EmbeddingPort {
       return {
         ...EMBEDDING_ROUTE,
         vector: normalizeEmbedding(result.embedding),
-        inputTokens: result.usage.tokens ?? null,
+        inputTokens: Number.isFinite(result.usage.tokens) ? result.usage.tokens : null,
       };
     } catch {
       // Provider exceptions may contain source text or credentials.
