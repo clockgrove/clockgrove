@@ -12,7 +12,7 @@
 
     "client.ts": "6afd83b70cc0ac9cffdd16d69a5d5d385557300328b6b92bf13cd632470ccb03",
 
-    "cognition.ts": "d3ffad7c40afdf28d0107ec71ea8dcbfc56844a5249ab1300c83dd060b2db956",
+    "cognition.ts": "141dd21977beb8816f6ed5639e1c5bf7915a05aa672efcdf222ada7b85a762ec",
 
     "cognitive-events.ts": "403e333bccfd4f71de91a6be8714166ed2ae82fd64b6df952bf203d866fb2f5e",
 
@@ -24,6 +24,8 @@
 
     "deliveries.ts": "18fa97f9c3838e02ae2d47a4c9117a20da535cdd9de9a5bc80643450b53b7752",
 
+    "disclosure.ts": "23fc4b4dddc49d101b68f8b2017e32439b55b9de616dfc1c5d5cbceee016a1b9",
+
     "execution-context.ts": "6097f7a79c0f0344dc77a552010ea0bfd03fed4d12e905e78e527652bd83c3ab",
 
     "external-observation.ts": "ca11b72022136647602a87e2871c475a015b44314f0dcfade2bde9157a954ab2",
@@ -34,7 +36,7 @@
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "ad1b9431f8d005e9bbb190440aaa458464db99cac448c477f8d7cfb9f789f2bb",
+    "index.ts": "a348484bdf7c1a302594875a27901b790df067507b9104abd261dcc33c2f10e5",
 
     "ingestion.ts": "e480e5d42e4308d44cce252ff6b390655e719680d9cc398fdb769187335a09ae",
 
@@ -88,7 +90,7 @@
 
     "usage.ts": "7f318c5672fc1529029f55d46141af1e3b4a1d55c263163c2d382a9525f92820",
 
-    "validation.ts": "299d1f6b624a3122734ef24d355100990ef0accb3bd39a685ad9581a352e59a1",
+    "validation.ts": "e1a0ddae74907f86e54e766c329f4ce114487d7d49e684177c0b148cf8cef25d",
 
     "world-modes.ts": "e5d08855d7fc6d05c7d3bbb8489a5737ae11d2233a869802aed14406aa9d78e5"
   },

@@ -1,3 +1,4 @@
+import { MAX_CONVERSATION_TEXT_OCTETS } from "@clockgrove/contracts";
 import { PERCEPTION_MODALITIES, worldRegistryIdentity } from "@clockgrove/kernel";
 import { clonePlain, isOneOf, isRecord, type PathSegment, type Rec, refuse } from "./support.js";
 
@@ -63,7 +64,13 @@ export interface RestartStep {
   readonly kind: "restart";
   readonly key: string;
 }
-export type ScenarioStep = CommandStep | AdvanceStep | RetryStep | RestartStep;
+export interface AskStep {
+  readonly kind: "ask";
+  readonly key: string;
+  readonly actor: string;
+  readonly question: string;
+}
+export type ScenarioStep = CommandStep | AdvanceStep | RetryStep | RestartStep | AskStep;
 
 export interface ScenarioVariant {
   readonly name: string;
@@ -357,11 +364,28 @@ function stepsOf(
         step = { kind, key: key(raw.key, `${at}.key`) };
         break;
       }
+      case "ask": {
+        const raw = exact(item, at, ["kind", "key", "actor", "question"]);
+        const question = text(raw.question, `${at}.question`, MAX_CONVERSATION_TEXT_OCTETS);
+        if (new TextEncoder().encode(question).length > MAX_CONVERSATION_TEXT_OCTETS)
+          refuse(
+            "INVALID_STEP",
+            `${at}.question`,
+            `a question is at most ${MAX_CONVERSATION_TEXT_OCTETS} UTF-8 bytes`,
+          );
+        step = {
+          kind,
+          key: key(raw.key, `${at}.key`),
+          actor: text(raw.actor, `${at}.actor`, 256),
+          question,
+        };
+        break;
+      }
       default:
         return refuse(
           "UNKNOWN_STEP_KIND",
           `${at}.kind`,
-          "step kind is command, advance, retry or restart",
+          "step kind is command, advance, retry, restart or ask",
         );
     }
     if (seen.has(step.key))

@@ -1,6 +1,7 @@
 import {
   type AttributionEnvelope,
   type BeliefRevisedPayload,
+  type DisclosurePolicy,
   decodeAttributionEnvelope,
   decodeEpisodeRecorded,
   decodeExecutionContextRef,
@@ -62,10 +63,16 @@ import {
 import { checkCapabilityCommand, type ValidatedWorldPack } from "@clockgrove/world-pack-sdk";
 import { decodeCanonicalBytes } from "../canonical-decode.js";
 import type { GenesisBundle } from "../genesis.js";
-import type { RandomStreamRecord, RecordList, ScenarioRun } from "./bundle.js";
+import type {
+  RandomStreamRecord,
+  RecordList,
+  ScenarioMemoryAnswer,
+  ScenarioRun,
+} from "./bundle.js";
 import { eventMatches, firingView, materialEvent } from "./compare.js";
 import type { CapabilityVia, ScenarioDocument, ScenarioStep } from "./document.js";
 import { SCENARIO_LIMITS } from "./document.js";
+import { MemoryQuestion } from "./memory-answers.js";
 import { DigestStream, EventBlockTree, ResourceLedger, SubjectTable } from "./summary.js";
 import { clonePlain, compareText, isOneOf, isRecord, plain, type Rec, refuse } from "./support.js";
 
@@ -120,6 +127,7 @@ export interface PlanContext {
   readonly driver?: (run: string) => ScenarioKernelDriver;
   /** Internal, for tests at the bound: a lower reaction-tree budget; absent for the default. */
   readonly ruleTreeBudget?: number;
+  readonly disclosure?: DisclosurePolicy;
   /**
    * The pack's cognitive actors (its perception policy), belief policy and relationship policy, or
    * null for a pack that declares none: then no cognition is settled and the run records none.
@@ -365,6 +373,14 @@ export async function executePlan(
   const ruleFirings = sink();
   const perceptionRecords = sink();
   const cognitive = ctx.cognition ?? null;
+  const memoryAnswers: ScenarioMemoryAnswer[] = [];
+  const questions = new Map<string, Map<string, MemoryQuestion>>();
+  for (const step of steps) {
+    if (step.kind !== "ask") continue;
+    const pending = questions.get(step.actor) ?? new Map<string, MemoryQuestion>();
+    pending.set(step.key, new MemoryQuestion(step));
+    questions.set(step.actor, pending);
+  }
   const episodeRecords = sink();
   const beliefRecords = sink();
   const relationshipRecords = sink();
@@ -866,6 +882,10 @@ export async function executePlan(
     for (const { draft } of folded.perceptions) {
       if (draft.type === "EpisodeRecorded") {
         const episode = decodeEpisodeRecorded(draft.payload);
+        if (episode.provenance.epistemic === "direct") {
+          for (const question of questions.get(episode.provenance.ownerActorId)?.values() ?? [])
+            question.consider(episode);
+        }
         if (learningOn(cognitive.belief, episode.provenance.ownerActorId)) {
           episodes.push(episode);
           changed = true;
@@ -1312,6 +1332,21 @@ export async function executePlan(
 
   for (const [index, step] of steps.entries()) {
     const at = `${planPath}[${index}]`;
+    if (step.kind === "ask") {
+      if (!cognitive?.perception.actors.includes(step.actor))
+        return refuse(
+          "INVALID_STEP",
+          `${at}.actor`,
+          "a question names a cognitive actor in the pack",
+        );
+      const pending = questions.get(step.actor);
+      const question = pending?.get(step.key);
+      if (question === undefined) throw new TypeError("the scenario question was not prepared");
+      const disclosure = ctx.disclosure?.actors.find(({ actorId }) => actorId === step.actor);
+      memoryAnswers.push(question.answer(latestBeliefs.values(), disclosure));
+      pending?.delete(step.key);
+      continue;
+    }
     // Every step starts where every advance mode stops, so the endpoint rules' base is the state.
     endpointBase = state;
     // A step's own command is a new cause: it and what it sets off start at depth 0. A command
@@ -1651,6 +1686,7 @@ export async function executePlan(
       cooldowns,
     },
     perception: await finish(perceptionRecords),
+    ...(memoryAnswers.length === 0 ? {} : { answers: memoryAnswers }),
     ...(cognitive === null
       ? {}
       : {

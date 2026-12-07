@@ -1,3 +1,4 @@
+import { DISCLOSURE_POLICY_TYPE, decodeDisclosurePolicy } from "@clockgrove/contracts";
 import { SCRIPTED_COGNITION_VERSION } from "@clockgrove/domain";
 import {
   BeliefPolicyError,
@@ -179,6 +180,9 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
       value: decodeResource(resources[entry.path] as Uint8Array, entry.path),
     }));
     const perception = perceptionPolicyOf(installed);
+    const disclosure = installed.find(
+      ({ value }) => isRecord(value) && value.type === DISCLOSURE_POLICY_TYPE,
+    );
     // A scenario that opts out keeps its actors' perceptions and episodes but turns learning off.
     let belief: ReturnType<typeof beliefPolicyOf>;
     try {
@@ -219,6 +223,7 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
       behaviorPack,
       sha256,
       cognition,
+      ...(disclosure === undefined ? {} : { disclosure: decodeDisclosurePolicy(disclosure.value) }),
       ...(driver === undefined ? {} : { driver }),
       ...(treeBudget === undefined ? {} : { ruleTreeBudget: treeBudget }),
     };

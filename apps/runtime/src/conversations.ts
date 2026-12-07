@@ -19,7 +19,9 @@ import {
   decodeTalkRequest,
   decodeTalkStreamFrame,
   decodeTurnRequest,
+  isScriptedQuestion,
   type ObjectId,
+  scriptedMemoryAnswer,
   type TalkRequest,
   type TalkStreamFrame,
   type TurnRequest,
@@ -81,7 +83,10 @@ export function scriptedConversationReply(
   caretakerMessages: number,
   input: string,
   evidenced = false,
+  disclosure?: { readonly withheld: number; readonly texts: readonly string[] },
 ): ConversationResponse & { readonly stale?: true } {
+  if (disclosure !== undefined && isScriptedQuestion(input))
+    return { text: scriptedMemoryAnswer(disclosure.texts, disclosure.withheld) };
   const text = `Scripted fixture reply: you have said ${caretakerMessages} ${
     caretakerMessages === 1 ? "thing" : "things"
   } to me in this conversation.`;

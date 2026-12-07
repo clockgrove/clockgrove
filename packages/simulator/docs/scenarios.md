@@ -126,6 +126,12 @@ advance ends. The reference `differential-perception` scenario pins this.
 When the pack's `clockgrove.perception-policy` declares cognitive actors, the runner settles their
 cognition after every kernel call (each command, retry, advance chunk and continuation), before the next.
 
+An `{ kind: "ask", key, actor, question }` step reads the actor's settled cognition without a kernel
+call. It takes up to 20 of the actor's current beliefs and direct episodes that match the question.
+The simulator counts shared lowercase alphanumeric words of at least three characters, then breaks
+ties by memory kind and ID. It applies the pack's disclosure rules and records `answers` with the
+scripted answer, cited memory revisions and withheld rule IDs. Runtime search uses PostgreSQL rank.
+
 1. The call's events fold, from the state before the call, through kernel `foldWorldCognition`.
 2. Each declared actor the audience resolver includes, or excludes as `inattentive`, gets a perception.
    A salient one forms a `direct` episode (`SALIENCE_POLICY`).

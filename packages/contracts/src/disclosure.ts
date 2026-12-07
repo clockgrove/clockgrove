@@ -1,0 +1,182 @@
+import type { BeliefRevisedPayload, EpisodeRecordedPayload } from "./cognitive-events.js";
+import { decodeOpaqueId } from "./ids.js";
+import {
+  array,
+  ContractDecodeError,
+  exactKeys,
+  freeze,
+  literal,
+  literalVersion,
+  optional,
+  record,
+  string,
+} from "./validation.js";
+
+export const DISCLOSURE_POLICY_TYPE = "clockgrove.disclosure-policy";
+/** Issue 486: 20 short memories fit the retrieval share of a turn's 4,096 estimated tokens. */
+export const ACTOR_MEMORY_CANDIDATE_LIMIT = 20;
+
+const MEMORY_KINDS = ["belief", "episode"] as const;
+export type DisclosureMemoryKind = (typeof MEMORY_KINDS)[number];
+
+export interface DisclosureRule {
+  readonly id: string;
+  readonly kinds?: readonly DisclosureMemoryKind[];
+  readonly about?: readonly string[];
+}
+
+export interface ActorDisclosure {
+  readonly actorId: string;
+  readonly withhold: readonly DisclosureRule[];
+}
+
+export interface DisclosurePolicy {
+  readonly type: typeof DISCLOSURE_POLICY_TYPE;
+  readonly schemaVersion: 1;
+  readonly actors: readonly ActorDisclosure[];
+}
+
+// Issue 738: the actor bound serves a small pack. The other bounds keep per-memory matching bounded.
+const MAX_DISCLOSURE_ACTORS = 256;
+const MAX_DISCLOSURE_RULES = 16;
+const MAX_DISCLOSURE_OBJECTS = 16;
+const DISCLOSURE_RULE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/u;
+
+function uniqueList<T>(
+  value: unknown,
+  path: string,
+  minimum: number,
+  maximum: number,
+  decode: (item: unknown, itemPath: string) => T,
+  key: (item: T) => string,
+): readonly T[] {
+  if (!Array.isArray(value) || value.length < minimum || value.length > maximum)
+    throw new ContractDecodeError(path, `expected an array of ${minimum} to ${maximum} entries`);
+  const seen = new Set<string>();
+  return array(value, path, (item, itemPath) => {
+    const entry = decode(item, itemPath);
+    const id = key(entry);
+    if (seen.has(id)) throw new ContractDecodeError(itemPath, "duplicate entry");
+    seen.add(id);
+    return entry;
+  });
+}
+
+function decodeRule(value: unknown, path: string): DisclosureRule {
+  const rule = record(value, path);
+  exactKeys(rule, ["id"], ["kinds", "about"], path);
+  const id = string(rule.id, `${path}.id`);
+  if (!DISCLOSURE_RULE_ID.test(id))
+    throw new ContractDecodeError(
+      `${path}.id`,
+      "expected a lowercase rule ID of up to 64 characters",
+    );
+  const kinds = optional(
+    rule,
+    "kinds",
+    (items, at) =>
+      uniqueList(
+        items,
+        at,
+        1,
+        MEMORY_KINDS.length,
+        (item, loc) => literal(item, MEMORY_KINDS, loc),
+        String,
+      ),
+    path,
+  );
+  const about = optional(
+    rule,
+    "about",
+    (items, at) =>
+      uniqueList(
+        items,
+        at,
+        1,
+        MAX_DISCLOSURE_OBJECTS,
+        (item, loc) => decodeOpaqueId(item, "ObjectId", loc),
+        String,
+      ),
+    path,
+  );
+  if (kinds === undefined && about === undefined)
+    throw new ContractDecodeError(path, "expected kinds, about, or both");
+  return freeze({
+    id,
+    ...(kinds === undefined ? {} : { kinds }),
+    ...(about === undefined ? {} : { about }),
+  });
+}
+
+function decodeActor(value: unknown, path: string): ActorDisclosure {
+  const actor = record(value, path);
+  exactKeys(actor, ["actorId", "withhold"], [], path);
+  const actorId = decodeOpaqueId(actor.actorId, "ObjectId", `${path}.actorId`);
+  const withhold = uniqueList(
+    actor.withhold,
+    `${path}.withhold`,
+    0,
+    MAX_DISCLOSURE_RULES,
+    decodeRule,
+    (rule) => rule.id,
+  );
+  return freeze({ actorId, withhold });
+}
+
+/** Decodes the immutable pack resource. The SDK separately checks its pack references. */
+export function decodeDisclosurePolicy(value: unknown, path = "disclosure"): DisclosurePolicy {
+  const input = record(value, path);
+  exactKeys(input, ["type", "schemaVersion", "actors"], [], path);
+  literal(input.type, [DISCLOSURE_POLICY_TYPE], `${path}.type`);
+  literalVersion(input.schemaVersion, 1, `${path}.schemaVersion`);
+  return freeze({
+    type: DISCLOSURE_POLICY_TYPE,
+    schemaVersion: 1,
+    actors: uniqueList(
+      input.actors,
+      `${path}.actors`,
+      0,
+      MAX_DISCLOSURE_ACTORS,
+      decodeActor,
+      (actor) => actor.actorId,
+    ),
+  });
+}
+
+/** The earliest rule whose selectors match this scoped memory. */
+export function withholdingRule(
+  policy: ActorDisclosure,
+  kind: DisclosureMemoryKind,
+  indexedText: string,
+): string | undefined {
+  const words = new Set(indexedText.split(/\s+/u));
+  return policy.withhold.find(
+    (rule) =>
+      (rule.kinds === undefined || rule.kinds.includes(kind)) &&
+      (rule.about === undefined || rule.about.some((object) => words.has(object))),
+  )?.id;
+}
+
+export const MEMORY_WITHHOLDING_NOTICE = "I am withholding something I remember.";
+
+export function scriptedMemoryAnswer(texts: readonly string[], withheld: number): string {
+  const answer = texts.length === 0 ? "I don't know." : `I remember: ${texts.join("; ")}.`;
+  return withheld > 0 ? `${answer} ${MEMORY_WITHHOLDING_NOTICE}` : answer;
+}
+
+export function isScriptedQuestion(input: string): boolean {
+  const text = input.trim();
+  return text.endsWith("?") && !text.startsWith("fixture:");
+}
+
+/** Mirrors the indexed text in `clockgrove.cognitive_search_text`. */
+export function memorySearchText(
+  ...[kind, payload]:
+    | [kind: "belief", payload: BeliefRevisedPayload]
+    | [kind: "episode", payload: EpisodeRecordedPayload]
+): string {
+  if (kind === "episode")
+    return `episode ${payload.sourceEventType} ${payload.participants.join(" ")} in ${payload.place.spaceId}`;
+  const { subject, relation, object } = payload.proposition;
+  return `belief ${subject} ${relation} ${object} (${payload.status}, confidence ${payload.confidence})`;
+}
