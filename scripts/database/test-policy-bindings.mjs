@@ -7,6 +7,7 @@ await withDisposableDatabase(async ({ tools, environment }) => {
   await applyMigrations(tools, environment);
   for (const fixture of ["seed.sql", "journal-fixture.sql", "hostile-fixture.sql"])
     await applySqlFile(tools, environment, `tests/database/${fixture}`);
+  await psqlQuery(tools, environment, "ALTER ROLE clockgrove_runtime SET track_functions = 'all'");
   const result = await psqlQuery(
     tools,
     { ...environment, PGUSER: "clockgrove_runtime" },

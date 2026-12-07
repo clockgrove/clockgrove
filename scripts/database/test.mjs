@@ -220,6 +220,7 @@ const FAULT_STAGES = [
 ];
 
 async function seedAttackFixtures(tools, environment) {
+  await psql(tools, environment, "ALTER ROLE clockgrove_runtime SET track_functions = 'all'");
   await applyMigrations(tools, environment);
   await applySqlFile(tools, environment, "tests/database/seed.sql");
   await applySqlFile(tools, environment, "tests/database/journal-fixture.sql");

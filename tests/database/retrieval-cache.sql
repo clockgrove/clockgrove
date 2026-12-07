@@ -70,7 +70,7 @@ BEGIN
   SET LOCAL ROLE clockgrove_runtime;
   PERFORM set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["public_scene","conversation"]}',true);
   FOREACH question IN ARRAY ARRAY['cachettlfixture','uncachedfixture'] LOOP
-    IF clockgrove.turn_retrieval_candidates('tenant-a','session-cache-ttl','actor',question)
+    IF clockgrove.turn_vector_candidates('tenant-a','session-cache-ttl','actor',question,'test','test',NULL)
         IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'unexpected snapshot candidates'; END IF;
   END LOOP;
   RESET ROLE;
