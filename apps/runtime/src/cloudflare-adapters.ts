@@ -3123,13 +3123,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const configuration = inspection.configurations.find(
       (entry) => entry.id === wake?.configurationId,
     );
-    if (configuration?.compiledRoutine !== "policy") return undefined;
     const result = await withWakeTriageClient(this.environment, async (client) =>
       evaluatePolicyWake(
         client,
         await composePrivateArtifactStore(this.environment, client),
         participant,
         fiber,
+        configuration?.compiledRoutine !== "policy",
       ),
     );
     if (result === undefined || result.evaluation.outcome.status !== "evaluated") return undefined;
