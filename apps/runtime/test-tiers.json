@@ -489,6 +489,18 @@
     "seconds": 2.5,
     "claim": "Admits exact approved writes once under current canonical authority and shared turn fences"
   },
+  "test/mirror-room-goal.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 4.6,
+    "claim": "The installed mirror's explicit goal is available to its own session and absent from the witness's session before any model turn.",
+    "reason": "Requires a provisioned pack, authorized native operator setup and participant-scoped PostgreSQL reads."
+  },
+  "test/mirror-room-inspection.journey.postgres.test.ts": {
+    "tier": 1,
+    "seconds": 0.5,
+    "claim": "An authorized Mirror Room observer can inspect the tablet and replay its journaled scratch with exact marks and interaction mode.",
+    "reason": "Requires the shipped pack, PostgreSQL journal and public observation routes together."
+  },
   "test/movement-schedules.postgres.test.ts": {
     "tier": 0,
     "seconds": 1.2,
