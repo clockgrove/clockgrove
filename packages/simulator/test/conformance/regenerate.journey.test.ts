@@ -38,12 +38,7 @@ it(
   async () => {
     const worlds = await realpath(await mkdtemp(join(tmpdir(), "clockgrove-regenerate-")));
     try {
-      for (const entry of [
-        "manifest.json",
-        "resources",
-        "scenarios/neutral-conformance.json",
-        "goldens/neutral-conformance.json",
-      ])
+      for (const entry of ["manifest.json", "resources", "scenarios", "goldens"])
         await cp(join(REPO_ROOT, "worlds", "fixture", entry), join(worlds, "fixture", entry), {
           recursive: true,
         });
@@ -68,21 +63,16 @@ it(
       await writeFile(longRun, JSON.stringify(longRunDocument));
       const before = await snapshot(worlds);
 
-      // Both references are missing: regenerate the scenario byte-for-byte and create the long run.
-      const goldenPath = "fixture/goldens/neutral-conformance.json";
-      const golden = join(worlds, goldenPath);
-      const bytes = await readFile(golden);
-      await rm(golden);
+      // The long run has no reference yet: the command creates it, a file of hashes.
       const longRunReference = join(dirname(longRun), "goldens", "long-run-30-days.json");
       await run();
       const committed = await snapshot(worlds);
       const created = "fixture/long-runs/goldens/long-run-30-days.json";
-      expect(Object.keys(committed).filter((path) => !(path in before))).toEqual([created]);
-      expect(committed[goldenPath]).toBe(before[goldenPath]);
+      expect(committed).toEqual({ ...before, [created]: expect.any(String) });
       const reference = parseReference(await readFile(longRunReference));
       expect(reference?.runs.map((entry) => entry.eventBlocks?.summarised)).toEqual([true, true]);
 
-      // A stale scenario reference and a stale long-run reference are both rewritten.
+      // Restore missing and stale scenario references and the stale long-run reference together.
       await writeFile(
         longRunReference,
         (await readFile(longRunReference, "utf8")).replace(
@@ -90,8 +80,11 @@ it(
           `"events": "${"0".repeat(64)}"`,
         ),
       );
+      const golden = join(worlds, "fixture", "goldens", "neutral-conformance.json");
+      const bytes = await readFile(golden);
       bytes[100] = bytes[100]! ^ 1;
       await writeFile(golden, bytes);
+      await rm(join(worlds, "fixture", "goldens", "rule-chain.json"));
       await run();
       expect(await snapshot(worlds)).toEqual(committed);
 
