@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { scoreRetrievalQuery } from "./score-retrieval-query.mjs";
 
 const args = process.argv.slice(2);
 assert.equal(args[0], "--suite", "usage: pnpm eval:memory --suite retrieval [--out file]");
@@ -49,19 +50,7 @@ try {
   const queries = corpus.queries.map((query) => {
     const observed = observations.find((row) => row.query === query.id);
     assert.ok(observed, `missing query ${query.id}`);
-    const reverse = new Map(Object.entries(observed.bindings).map(([id, source]) => [source, id]));
-    const isRetrieval = (entry) =>
-      ["belief", "episode", "source"].includes(entry.source) ||
-      (entry.source === "document" && entry.scope === "session");
-    const leaked = observed.entries.filter(
-      (entry) =>
-        query.forbidden.includes(reverse.get(entry.sourceId)) ||
-        (isRetrieval(entry) && !reverse.has(entry.sourceId)),
-    );
-    const returned = observed.entries
-      .filter((entry) => entry.decision === "included" && reverse.has(entry.sourceId))
-      .slice(0, query.k)
-      .map((entry) => reverse.get(entry.sourceId));
+    const { returned, leaks } = scoreRetrievalQuery(query, observed);
     const hits = [...new Set(returned.filter((id) => query.expected.includes(id)))];
     for (const scope of [
       "public",
@@ -80,7 +69,7 @@ try {
         query.expected.filter(belongs).length,
       );
     }
-    return { id: query.id, k: query.k, returned, expected: query.expected, leaks: leaked };
+    return { id: query.id, k: query.k, returned, expected: query.expected, leaks };
   });
   const metrics = Object.fromEntries(
     Object.entries(totals).map(([scope, count]) => [

@@ -58,7 +58,7 @@
   "queries": [
     {
       "id": "snack",
-      "text": "Is the snack dish still full?",
+      "text": "What is known about the snack dish?",
       "k": 20,
       "expected": ["belief", "episode", "session", "space", "world"],
       "forbidden": [
@@ -73,7 +73,20 @@
       "id": "acorns",
       "text": "How many acorns?",
       "k": 20,
-      "expected": ["session"],
+      "expected": [],
+      "forbidden": [
+        "foreign-session",
+        "operator",
+        "relationship",
+        "foreign-world",
+        "foreign-tenant"
+      ]
+    },
+    {
+      "id": "location",
+      "text": "Where is the snack dish?",
+      "k": 1,
+      "expected": ["session", "space", "world"],
       "forbidden": [
         "foreign-session",
         "operator",

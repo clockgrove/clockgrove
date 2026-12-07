@@ -13,6 +13,8 @@ import {
   sha256Hex,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript scorer has no declaration file.
+import { scoreRetrievalQuery } from "../../../scripts/score-retrieval-query.mjs";
 import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -33,6 +35,40 @@ const EPISODE =
 
 const POLICY = "Keep each conversation private.";
 const IDENTITY = "# Keeper";
+
+it.skipIf(isNativeWorldOwnerChild())(
+  "scores delivered order and distinguishes an empty search from a failed one",
+  () => {
+    const query = { id: "example", k: 1, forbidden: ["private"] };
+    const bindings = { first: "early", second: "late", private: "forbidden" };
+    const excluded = {
+      source: "retrieval",
+      sourceId: "actor",
+      decision: "excluded",
+      rule: "scope_empty",
+    };
+    const score = (entries: readonly object[]) => scoreRetrievalQuery(query, { bindings, entries });
+    expect(score([excluded])).toEqual({ returned: [], leaks: [] });
+    expect(() =>
+      score([{ ...excluded, sourceId: "actor_memory", rule: "retrieval_unavailable" }]),
+    ).toThrow("retrieval unavailable for query example");
+
+    const included = { source: "source", decision: "included" };
+    const forbidden = {
+      source: "source",
+      sourceId: "forbidden",
+      decision: "excluded",
+      rank: { position: 3 },
+    };
+    expect(
+      score([
+        { ...included, sourceId: "late", promptOrder: 2 },
+        { ...included, sourceId: "early", promptOrder: 1 },
+        forbidden,
+      ]),
+    ).toEqual({ returned: ["first"], leaks: [forbidden] });
+  },
+);
 
 it.skipIf(isNativeWorldOwnerChild())(
   "owns provider, PostgreSQL and workerd",
@@ -331,8 +367,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       if (output) writeFileSync(output, JSON.stringify(observations));
       for (const observation of observations) {
         const query = corpus.queries.find((query) => query.id === observation.query)!;
-        for (const entry of observation.entries)
-          expect(query.forbidden.map((id) => bindings[id])).not.toContain(entry.sourceId);
+        expect(scoreRetrievalQuery(query, observation).leaks).toEqual([]);
       }
     });
   },
