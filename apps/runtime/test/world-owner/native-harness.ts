@@ -68,6 +68,7 @@ const BOTH = "restarts the runtime both on its storage and with it lost (crash r
  * the shared runtime refuses and names this list.
  */
 const OWN_RUNTIME: Readonly<Record<string, string>> = {
+  "apps/runtime/test/policy-wakes.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/approved-write.journey.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/autonomous-cap.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/autonomous-parity.long-run.test.ts": BOTH,
