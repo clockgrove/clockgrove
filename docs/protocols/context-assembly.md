@@ -181,10 +181,10 @@ Each attempt assembles context under the participant's authorization before open
 4. **Read.** Only admitted text is read: documents in one query under RLS, memories in one keyed read
    in step 1's savepoint, messages decrypted from the session's artifacts. A document whose text does
    not match its candidate hash and length fails the assembly.
-5. **Prompt.** Included sources go into three sections:
+5. **Prompt sections.**
    - `protected`: `protected` documents;
-   - `governed`: `governed` documents;
-   - `untrusted`: `actor_writable` documents, memories in rank order, history oldest first, then the
+   - `governed`: goals and skills;
+   - `untrusted`: summaries, `actor_writable` documents, memories in rank order, history oldest first, then the
      input. Each part is labelled `trust: "untrusted"`. A memory's part is
      `{ trust: "untrusted", source: "belief" | "episode", version, text }`.
 

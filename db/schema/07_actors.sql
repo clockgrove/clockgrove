@@ -309,6 +309,10 @@ DECLARE
   frozen jsonb;
   sentence jsonb;
   citation jsonb;
+  disclosure jsonb;
+  cited_kind text;
+  cited_text text;
+  cited_epistemic text;
   rendered text := '';
   line text;
 
@@ -325,6 +329,7 @@ BEGIN
     RAISE EXCEPTION 'a version belongs to a committed change set of its actor' USING ERRCODE = 'CG023';
   END IF;
   -- Summary adoption is a world-system action, even for operators on the private read ceiling.
+  NEW.summary_withheld := false;
   IF document.kind = 'summary' THEN
     IF change.principal_id <> 'system:world:' || document.world_id
        OR clockgrove.runtime_principal_id() <> change.principal_id
@@ -347,13 +352,26 @@ BEGIN
     IF frozen IS NULL THEN
       RAISE EXCEPTION 'summary needs a frozen actor manifest' USING ERRCODE = 'CG023';
     END IF;
+    -- Installed pack resources are immutable. Decide the participant audience from canonical
+    -- sources while validating this version, before any session can see its text or citations.
+    SELECT actor INTO disclosure
+      FROM clockgrove_birth.pack_installations installation
+      JOIN clockgrove_birth.pack_artifact_resources resource USING (tenant_id,pack_id,pack_version)
+      CROSS JOIN LATERAL (SELECT convert_from(resource.content,'UTF8')::jsonb AS data) policy
+      CROSS JOIN LATERAL jsonb_array_elements(policy.data->'actors') actor
+     WHERE installation.tenant_id=NEW.tenant_id AND installation.world_id=NEW.world_id
+       AND resource.resource_kind='policies' AND policy.data->>'type'='clockgrove.disclosure-policy'
+       AND actor->>'actorId'=NEW.actor_id;
+    NEW.summary_withheld := coalesce(disclosure ? 'retrievalScopes'
+      AND NOT ((disclosure->'retrievalScopes') ? 'actor'), false);
     FOR sentence IN SELECT value FROM jsonb_array_elements(NEW.summary_evidence->'sentences') LOOP
       IF jsonb_typeof(sentence) <> 'object' OR NOT (sentence ?& ARRAY['text','cites'])
          OR sentence - ARRAY['text','cites'] <> '{}'::jsonb
          OR jsonb_typeof(sentence->'text') <> 'string'
          OR sentence->>'text' <> btrim(sentence->>'text')
          OR sentence->>'text' !~ '^[^\r\n\[\]]+[.!?]$'
-         OR sentence->>'text' ~ '[.!?][[:space:]]'
+         OR sentence->>'text' ~ U&'[\0085\2028\2029]'
+         OR left(sentence->>'text',-1) ~ '[!?]|\.(?![a-zA-Z0-9])'
          OR jsonb_typeof(sentence->'cites') <> 'array'
          OR jsonb_array_length(sentence->'cites') = 0 THEN
         RAISE EXCEPTION 'summary has an uncited or malformed sentence' USING ERRCODE = 'CG023';
@@ -363,16 +381,28 @@ BEGIN
       END IF;
       line := sentence->>'text';
       FOR citation IN SELECT value FROM jsonb_array_elements(sentence->'cites') LOOP
-        IF jsonb_typeof(citation) <> 'string' OR citation #>> '{}' !~ '^[^[:space:]\[\]]+$'
-           OR NOT EXISTS (
-             SELECT 1 FROM jsonb_array_elements(frozen->'items') item
-             JOIN clockgrove.cognitive_events source
-               ON source.tenant_id=NEW.tenant_id AND source.world_id=NEW.world_id
-              AND source.timeline_id=NEW.timeline_id AND source.actor_id=NEW.actor_id
-              AND source.event_id=item->>'eventId' AND source.payload_hash=item->>'payloadHash'
-             WHERE item->>'eventId'=citation #>> '{}'
-           ) THEN
+        SELECT CASE source.event_type WHEN 'BeliefRevised' THEN 'belief'
+                                      WHEN 'EpisodeRecorded' THEN 'episode' END,
+               clockgrove.cognitive_search_text(source.event_type,source.payload),
+               source.payload->'provenance'->>'epistemic'
+          INTO cited_kind,cited_text,cited_epistemic
+          FROM jsonb_array_elements(frozen->'items') item
+          JOIN clockgrove.cognitive_events source
+            ON source.tenant_id=NEW.tenant_id AND source.world_id=NEW.world_id
+           AND source.timeline_id=NEW.timeline_id AND source.actor_id=NEW.actor_id
+           AND source.event_id=item->>'eventId' AND source.payload_hash=item->>'payloadHash'
+         WHERE item->>'eventId'=citation #>> '{}';
+        IF NOT FOUND OR jsonb_typeof(citation) <> 'string' OR citation #>> '{}' !~ '^[^[:space:]\[\]]+$' THEN
           RAISE EXCEPTION 'summary citation is not unchanged actor manifest evidence' USING ERRCODE = 'CG023';
+        END IF;
+        IF cited_kind NOT IN ('belief','episode') OR cited_kind IS NULL OR cited_text IS NULL
+           OR (cited_kind='episode' AND cited_epistemic IS DISTINCT FROM 'direct')
+           OR EXISTS (
+             SELECT 1 FROM jsonb_array_elements(disclosure->'withhold') rule
+              WHERE (NOT (rule ? 'kinds') OR (rule->'kinds') ? cited_kind)
+                AND (NOT (rule ? 'about') OR (rule->'about') ?| regexp_split_to_array(cited_text,'[[:space:]]+'))
+           ) THEN
+          NEW.summary_withheld := true;
         END IF;
         line := line || ' [event:' || (citation #>> '{}') || ']';
       END LOOP;
@@ -828,6 +858,7 @@ CREATE TABLE clockgrove.actor_document_versions (
     source_hash text NOT NULL,
     change_set_id text NOT NULL,
     summary_evidence jsonb,
+    summary_withheld boolean DEFAULT false NOT NULL,
     privacy_class text DEFAULT 'private_cognition'::text NOT NULL,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     CONSTRAINT actor_document_versions_byte_length_check CHECK (((byte_length >= 0) AND (byte_length <= 8192))),

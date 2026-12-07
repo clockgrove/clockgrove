@@ -55,6 +55,7 @@ CREATE FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, row_sess
      AND head.version = document.current_version
    WHERE session.tenant_id = row_tenant_id AND session.session_id = row_session_id
      AND (document.session_id IS NULL OR document.session_id = row_session_id)
+     AND NOT head.summary_withheld
      AND session.state <> 'deleted'
      AND clockgrove.has_runtime_context(row_tenant_id)
      AND clockgrove.runtime_conversation_participant(row_tenant_id, row_session_id)

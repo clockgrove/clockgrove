@@ -248,14 +248,16 @@ principal: the system adopts model output, rather than lending a conversation ru
 The adoption input is structured `sentences: [{text, cites}]`, where each citation is a literal
 cognitive event ID in the canonical job's frozen actor manifest. Every sentence is nonblank,
 ends with `.`, `!` or `?`, and contains no earlier sentence boundary, newline or bracket.
-Abbreviations with a period followed by whitespace must be expanded by the generator. Rendering
+An internal period must immediately precede an ASCII letter or digit, as in an identifier or decimal. Rendering
 appends `[event:<id>]` to each sentence and joins sentences with newlines. The rendered UTF-8 text
 is at most 4096 bytes (issue 553); versions also retain the structured sentences and consolidation
 ID in `summary_evidence`. PostgreSQL verifies the exact rendering and every cited source's
 actor, world, timeline and unchanged payload hash at adoption. New versions append; previous
 versions remain immutable. Existing document count and version bounds apply.
 
-Summary content enters context as untrusted evidence, despite its governed write class. It does
+Participant prompts receive a summary only when every citation is admissible under the actor’s
+installed disclosure policy. A withheld belief or indirect episode keeps the entire version private
+to authorized cognition reads. Allowed summary content enters context as untrusted evidence. It does
 not become instruction or world-truth authority. Citation validation proves coverage and source
 membership, not semantic faithfulness. Invalid citations return `document_scope_refused`;
 oversized text returns `document_too_large`, preserving existing document refusal codes.
