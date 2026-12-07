@@ -27,8 +27,10 @@ import type { WorldPartitionScope } from "./world-command.js";
 
 export type BranchRefusalCode =
   | "timeline_missing"
+  | "timeline_other_world"
   | "branch_partition_missing"
   | "branch_archived"
+  | "branch_event_limit"
   | "branch_base_incomplete"
   | "manifest_hash_mismatch"
   | "branch_base_mismatch";

@@ -110,6 +110,11 @@
     "claim": "A committed alarm advances the world after Resume without a client credential or further requests",
     "reason": "Measured 9.7 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
+  "test/branch-journal.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 0.4,
+    "claim": "Branch partitions compete for one event budget, roll back over-cap commands and leave live writes independent"
+  },
   "test/branch-replay.postgres.test.ts": {
     "tier": 0,
     "seconds": 2.1,

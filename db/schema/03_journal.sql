@@ -414,6 +414,10 @@ DECLARE
   v_decision_id text := p_request#>>'{authorityDecision,authorityDecisionId}';
   v_outcome text := p_request#>>'{authorityDecision,outcome}';
   v_aggregate boolean := coalesce((p_request->>'aggregate')::boolean, false);
+  v_timeline_kind text;
+  v_timeline_world text;
+  v_branch_state text;
+  v_branch_events integer;
   v_partitions jsonb;
   v_streams jsonb;
   stored_receipt clockgrove.command_receipts%ROWTYPE;
@@ -478,11 +482,14 @@ BEGIN
   END IF;
   -- The target world and timeline must belong to the authorized tenant. Row-level security hides
   -- every other tenant's timelines, so a foreign or unknown scope writes nothing.
-  IF NOT EXISTS (
-    SELECT 1 FROM clockgrove.timelines AS timeline
-     WHERE timeline.tenant_id = v_tenant AND timeline.world_id = v_world
-       AND timeline.timeline_id = v_timeline
-  ) THEN
+  SELECT timeline.kind, timeline.world_id, timeline.state, timeline.own_event_count
+    INTO v_timeline_kind, v_timeline_world, v_branch_state, v_branch_events
+    FROM clockgrove.timelines AS timeline
+   WHERE timeline.tenant_id = v_tenant AND timeline.timeline_id = v_timeline;
+  IF v_timeline_kind = 'branch' AND v_timeline_world <> v_world THEN
+    RAISE EXCEPTION 'timeline_other_world' USING ERRCODE = 'CG033';
+  END IF;
+  IF NOT FOUND OR v_timeline_world <> v_world THEN
     RAISE EXCEPTION 'journal route not found' USING ERRCODE = 'CG005';
   END IF;
 
@@ -509,6 +516,14 @@ BEGIN
   END IF;
   IF stored_receipt.status = 'failed' THEN
     RAISE EXCEPTION 'command receipt failed' USING ERRCODE = 'CG008';
+  END IF;
+  IF v_timeline_kind = 'branch' THEN
+    IF v_branch_state <> 'active' THEN
+      RAISE EXCEPTION 'branch_archived' USING ERRCODE = 'CG032';
+    END IF;
+    IF v_branch_events >= clockgrove.branch_event_limit() THEN
+      RAISE EXCEPTION 'branch_event_limit' USING ERRCODE = 'CG031';
+    END IF;
   END IF;
   IF p_failure_stage = 'after-receipt' THEN
     RAISE EXCEPTION 'injected failure after receipt';
@@ -603,6 +618,22 @@ BEGIN
     RAISE EXCEPTION 'injected failure after head locks';
   END IF;
 
+  IF v_timeline_kind = 'branch' THEN
+    -- Like the world adapter, acquire world then timeline after the partition locks. Branches
+    -- take the stronger timeline lock here so competing partitions queue before their kernel step.
+    SELECT timeline.state, timeline.own_event_count INTO STRICT v_branch_state, v_branch_events
+      FROM clockgrove.worlds AS world
+      JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id)
+     WHERE world.tenant_id = v_tenant AND world.world_id = v_world AND timeline.timeline_id = v_timeline
+     FOR SHARE OF world FOR NO KEY UPDATE OF timeline;
+    IF v_branch_state <> 'active' THEN
+      RAISE EXCEPTION 'branch_archived' USING ERRCODE = 'CG032';
+    END IF;
+    IF v_branch_events >= clockgrove.branch_event_limit() THEN
+      RAISE EXCEPTION 'branch_event_limit' USING ERRCODE = 'CG031';
+    END IF;
+  END IF;
+
   -- Expected values apply to the command's primary route. The partition revision a client sees is
   -- the kernel revision for a world command and the journal head otherwise.
   IF p_request#>'{expected,streamSequence}' IS NOT NULL
@@ -628,6 +659,41 @@ BEGIN
     'basisRevision', CASE WHEN v_aggregate THEN to_jsonb(stored_state.revision::text) ELSE NULL END
   )::text, true);
   RETURN jsonb_build_object('status', 'begun', 'aggregate', aggregate);
+END;
+$$;
+
+CREATE FUNCTION clockgrove.count_branch_events() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  batch record;
+  branch_state text;
+BEGIN
+  FOR batch IN
+    SELECT event.tenant_id, event.world_id, event.timeline_id, count(*) AS own_events
+      FROM inserted_events AS event
+      JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id, timeline_id)
+     WHERE timeline.kind = 'branch'
+     GROUP BY event.tenant_id, event.world_id, event.timeline_id
+     ORDER BY event.tenant_id, event.world_id, event.timeline_id
+  LOOP
+    UPDATE clockgrove.timelines AS timeline
+       SET own_event_count = timeline.own_event_count + batch.own_events
+     WHERE timeline.tenant_id = batch.tenant_id AND timeline.world_id = batch.world_id
+       AND timeline.timeline_id = batch.timeline_id AND timeline.state = 'active'
+       AND timeline.own_event_count <= clockgrove.branch_event_limit() - batch.own_events;
+    IF NOT FOUND THEN
+      SELECT state INTO branch_state FROM clockgrove.timelines
+       WHERE tenant_id = batch.tenant_id AND world_id = batch.world_id
+         AND timeline_id = batch.timeline_id;
+      IF branch_state <> 'active' THEN
+        RAISE EXCEPTION 'branch_archived' USING ERRCODE = 'CG032';
+      END IF;
+      RAISE EXCEPTION 'branch_event_limit' USING ERRCODE = 'CG031';
+    END IF;
+  END LOOP;
+  RETURN NULL;
 END;
 $$;
 
@@ -1216,6 +1282,8 @@ CREATE TRIGGER event_dispatches_consumption_guard BEFORE INSERT OR UPDATE ON clo
 
 CREATE TRIGGER events_transaction_stamp BEFORE INSERT ON clockgrove.events FOR EACH ROW EXECUTE FUNCTION clockgrove.stamp_event_transaction();
 
+CREATE TRIGGER events_count_branches AFTER INSERT ON clockgrove.events REFERENCING NEW TABLE AS inserted_events FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.count_branch_events();
+
 CREATE TRIGGER fork_manifests_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.fork_manifests FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER fork_manifests_no_truncate BEFORE TRUNCATE ON clockgrove.fork_manifests FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
@@ -1355,6 +1423,8 @@ REVOKE ALL ON FUNCTION clockgrove.execute_journal(p_command_bytes bytea, p_reque
 GRANT ALL ON FUNCTION clockgrove.execute_journal(p_command_bytes bytea, p_request jsonb, p_failure_stage text) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.guard_command_receipt() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.count_branch_events() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION clockgrove.guard_dispatch_consumption() FROM PUBLIC;
 
