@@ -31,7 +31,7 @@ Repository facts for contributors, human or agent.
   pnpm install --frozen-lockfile --ignore-scripts
   ```
 
-- Install before checks. Regenerate stale absolute compiler-shim targets with
+- Install before checks. Repair stale copied dependencies or absolute compiler-shim targets with
   `pnpm -r install --frozen-lockfile --ignore-scripts --force`.
 - If an install script not approved under `allowBuilds` runs, stop and report it to the maintainer ([Dependency install scripts](#dependency-install-scripts)).
 - Work in the checkout you were given. Extra git worktrees each need their own install.
@@ -52,12 +52,6 @@ pnpm run verify:docs
 pnpm run infra:validate
 pnpm run verify:supply-chain
 ```
-
-When reusing an installed checkout at a new path, rerun the frozen install above
-with `--force` to regenerate executable shims. pnpm can retain absolute shim metadata from
-the old path; the compiler boundary check verifies that metadata as well as the
-executable version.
-
 
 `test:runtime` runs nightly in Qualification; do not run it before pushing. `verify:supply-chain` needs the npm registry.
 
