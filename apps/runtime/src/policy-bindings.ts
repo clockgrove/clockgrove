@@ -11,7 +11,6 @@ import {
   type ObjectId,
   type PolicyBindingView,
   type PrincipalId,
-  type SimTimeMs,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
@@ -22,7 +21,6 @@ import {
   PostgreSqlInspectorAudit,
   PostgreSqlPolicyBindings,
   PostgreSqlPolicyRetirements,
-  withClientTransaction,
 } from "@clockgrove/persistence";
 import { GOVERN_GRANT } from "./cognition.js";
 import { assertIdLengths, INSPECT_GRANT } from "./inspector.js";
@@ -106,35 +104,9 @@ export class PostgreSqlPolicyBindingInspector {
     context: TrustedExecutionContext,
   ): Promise<PolicyBindingsView> {
     return this.run(input, context, "actor-policy-bindings", INSPECT_GRANT, async () => {
-      const authorization = worldAuthorization(context);
-      const simulationTime = await withClientTransaction(
-        this.client,
-        { authorization },
-        async () => {
-          const result = await this.client.query(
-            "SELECT clockgrove.policy_binding_simulation_time($1,$2,$3,$4,$5) AS simulation_time",
-            [
-              input.scope.tenantId,
-              input.scope.worldId,
-              input.scope.timelineId,
-              input.scope.spaceId,
-              input.actorId,
-            ],
-          );
-          if (
-            result.rows.length !== 1 ||
-            (result.rows[0] as { simulation_time: string | null }).simulation_time === null
-          )
-            throw new PolicyBindingNotFoundError();
-          return BigInt(
-            (result.rows[0] as { simulation_time: string }).simulation_time,
-          ) as SimTimeMs;
-        },
-      );
       const bindings = await new PostgreSqlPolicyBindings(this.client).read(
-        authorization,
+        worldAuthorization(context),
         { ...input.scope, actorId: input.actorId },
-        simulationTime,
       );
       return {
         bindings: bindings.map((binding) => ({

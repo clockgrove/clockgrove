@@ -5,6 +5,7 @@ import {
   type RuntimeAuthorizationContext,
 } from "@clockgrove/application";
 import {
+  type BrowserScope,
   type PolicyBeliefCitation,
   type PolicyBindingScope,
   type PolicyBindingState,
@@ -15,6 +16,7 @@ import {
   skillListItems,
   skillSections,
 } from "@clockgrove/contracts";
+import { PolicyBindingNotFoundError } from "./postgres-policy-retirements.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 type Row = Readonly<Record<string, unknown>>;
@@ -232,15 +234,20 @@ export class PostgreSqlPolicyBindings {
 
   async read(
     authorization: RuntimeAuthorizationContext,
-    scope: PolicyBindingScope,
-    simulationTime: SimTimeMs,
+    scope: PolicyBindingScope & BrowserScope,
   ): Promise<readonly PolicyBindingView[]> {
     return withClientTransaction(
       this.client,
       { authorization, begin: "BEGIN READ ONLY" },
       async () => {
         const found = await this.client.query(
-          `SELECT b.*, d.path,
+          // One statement pins membership, actor location, simulation time and all binding evidence.
+          // The visible actor supplies one row even before its first adoption.
+          `WITH actor AS MATERIALIZED (
+             SELECT clockgrove.policy_binding_simulation_time($1,$2,$3,$5,$4) AS simulation_time
+           )
+           SELECT binding.* FROM actor LEFT JOIN LATERAL (
+             SELECT b.*, d.path,
           CASE WHEN r.binding_id IS NOT NULL THEN 'retired'
             WHEN d.state <> 'active' OR d.current_version <> b.source_version OR
               EXISTS (SELECT 1 FROM clockgrove.actor_policy_bindings newer
@@ -254,14 +261,18 @@ export class PostgreSqlPolicyBindings {
               WHERE head.belief_id IS NULL OR (head.revision > (cited ->> 'revision')::integer AND
                 (head.confidence < (cited ->> 'confidence')::integer OR head.status <> 'active')))
               THEN 'belief-contradicted'
-            WHEN $5::bigint >= b.expires_at THEN 'expired' ELSE 'active' END AS derived_state
+            WHEN actor.simulation_time >= b.expires_at THEN 'expired' ELSE 'active' END AS derived_state
          FROM clockgrove.actor_policy_bindings b
          JOIN clockgrove.actor_documents d ON (d.tenant_id,d.document_id)=(b.tenant_id,b.source_document_id)
          LEFT JOIN clockgrove.actor_policy_retirements r ON (r.tenant_id,r.binding_id)=(b.tenant_id,b.binding_id)
          WHERE (b.tenant_id,b.world_id,b.timeline_id,b.actor_id)=($1,$2,$3,$4)
-         ORDER BY b.source_document_id,b.adoption_ordinal`,
-          [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId, simulationTime],
+           ) AS binding ON TRUE
+           WHERE actor.simulation_time IS NOT NULL
+           ORDER BY binding.source_document_id,binding.adoption_ordinal`,
+          [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId, scope.spaceId],
         );
+        if (found.rows.length === 0) throw new PolicyBindingNotFoundError();
+        if ((found.rows[0] as Row).binding_id === null) return [];
         return (found.rows as Row[]).map((row) => {
           const state = text(row, "derived_state");
           const validity: PolicyBindingState =
