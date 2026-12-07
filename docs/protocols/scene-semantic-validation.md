@@ -37,3 +37,13 @@ revision mismatches, inconsistent frame dimensions, missing hierarchy, route dim
 cognition and channel maxima. The SDK test consumes this same file, so other language clients can
 use it as a conformance corpus. Structural rejections (including an unsupported projection version)
 are separate from these structurally valid semantic failures.
+
+Interaction and HTTP browser refinements use the same example file. Entries with `decoder` name
+the SDK decoder to apply; other entries use `decodeObserverSceneMessage`. Action kinds must be
+distinct within an interaction summary. Directory entries must have distinct tenant/world/space
+triples. Diagnostic patches advance their numeric revision. Status calendar fields equal the
+quotient-plus-one and remainder of simulation time divided by positive day length; all calendar
+fields are null without a day length. Say text must contain non-whitespace and occupy at most
+1024 UTF-8 octets; bounded IDs must be trimmed and occupy at most 1024 octets. UTC timestamps
+must describe a real calendar instant. Examples include positive and negative cases for these
+rules; these negative values remain structurally valid JSON Schema instances.

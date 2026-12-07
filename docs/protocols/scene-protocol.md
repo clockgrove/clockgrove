@@ -1,7 +1,6 @@
 # Scene protocol specification
 
-The wire protocol between a Clockgrove world and a client in any engine: the scene socket, its
-messages and controls, a scene client's HTTP commands, and every refusal.
+The world/client wire protocol: scene socket messages, controls, HTTP commands and refusals.
 
 - Server design: [realtime projection](realtime-projection.md).
 - TypeScript client: [`@clockgrove/client`](../../packages/client/README.md), with the contracts'
@@ -11,11 +10,7 @@ messages and controls, a scene client's HTTP commands, and every refusal.
 
 ## Overview
 
-A world projects one space of one timeline to a client as a **scene**: a snapshot, then ordered
-patches. The world decides what the client sees; nothing the client sends grants more. Commands
-(Say, Influence, viewed space) go over HTTP.
-
-Frames are UTF-8 JSON text; a binary frame is an error.
+A **scene** projects one timeline’s space through a snapshot and ordered patches. Only the world grants visibility. Say, Influence and viewed-space commands use HTTP. Frames must be UTF-8 JSON text. Diagnostic correlation IDs reject outer whitespace.
 
 ## Value conventions
 
@@ -637,10 +632,12 @@ Full frames, including patches and frames beyond 2^53, are in the fixture and in
 
 ## Pinned contracts
 
-The [generated schema](scene-connection.schema.json) covers client and server controls, ticket
-exchange, compatibility, arrival and projection. See the [semantic rules and examples](scene-semantic-validation.md).
-Regenerate with
-`node scripts/scene-connection-schema.mjs --generate`.
+Validate against the [generated scene schema](scene-connection.schema.json) and apply the
+[semantic rules and conformance examples](scene-semantic-validation.md). Each named `$defs`
+entry can be used independently.
 
-The [contract inventory](../../scripts/contracts.generated.json) pins this document and its sources.
-For a protocol change, update this document and run `node scripts/contract-drift.mjs . --generate`.
+Regenerate with `node scripts/scene-connection-schema.mjs --generate` and refresh the
+[contract inventory](../../scripts/contracts.generated.json) with
+`node scripts/contract-drift.mjs . --generate`. `pnpm check` verifies both.
+SDK decoders accept bigint feed times and Influence revisions; wire validators require decimal strings.
+
