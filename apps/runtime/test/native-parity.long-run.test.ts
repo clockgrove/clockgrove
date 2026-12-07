@@ -14,9 +14,7 @@ import {
   withNativeParityOwner,
 } from "./world-owner/native-parity.js";
 
-// pnpm test:long-run (qualification, not per-PR CI): every committed Wave 1 scenario and variant of
-// each pack, and its 30-day long run, through bounded native processes. The per-PR subset is
-// native-parity.postgres.test.ts.
+// Qualification runs every Wave 1 scenario, variant and 30-day soak. PRs run native-parity.postgres.test.ts.
 
 const FILE = "apps/runtime/test/native-parity.long-run.test.ts";
 // Plans where rule-split public advances read cognition at their own command boundary.
@@ -43,8 +41,11 @@ const RULE_CONTROLS = new Set([
   "playground/weathered-rock",
 ]);
 
-function nativeProcess(name: string, pack: string, testNamePattern: string, long = false) {
-  const timeoutMs = long ? 1_200_000 : 120_000;
+// The complete reference pack took 19m36s in Qualification 47918324326 and hit its 20m
+// subprocess limit in 47927497145. Keep its parent below the 30-minute evidence deadline.
+const REFERENCE_GOLDENS_TIMEOUT_MS = 25 * 60_000;
+
+function nativeProcess(name: string, pack: string, testNamePattern: string, timeoutMs = 120_000) {
   it.skipIf(isNativeWorldOwnerChild())(
     name,
     () =>
@@ -54,7 +55,7 @@ function nativeProcess(name: string, pack: string, testNamePattern: string, long
         testNamePattern,
         timeoutMs,
       }),
-    long ? 1_320_000 : 150_000,
+    timeoutMs + (timeoutMs === 120_000 ? 30_000 : 120_000),
   );
 }
 
@@ -63,19 +64,19 @@ function ruleProof(
   pack: string,
   proof: string,
   verify: Parameters<typeof withNativeParityOwner>[0],
-  long = false,
+  timeoutMs = 120_000,
 ) {
-  nativeProcess(name, pack, proof, long);
-  it.skipIf(!isNativeWorldOwnerChild())(
-    proof,
-    () => withNativeParityOwner(verify, { ruleExecution: "on" }),
-    long ? 1_200_000 : 120_000,
-  );
+  const run = () => withNativeParityOwner(verify, { ruleExecution: "on" });
+  nativeProcess(name, pack, proof, timeoutMs);
+  it.skipIf(!isNativeWorldOwnerChild())(proof, run, timeoutMs);
 }
 
 describe.concurrent("Wave 1 scenarios through the native owner match the pure simulator (long run)", () => {
-  for (const pack of new Set(SCENARIOS.map(([name]) => name)))
-    nativeProcess(`runs every ${pack} scenario natively`, pack, "matches every golden run", true);
+  for (const pack of new Set(SCENARIOS.map(([name]) => name))) {
+    const timeoutMs = pack === "fixture/reference" ? REFERENCE_GOLDENS_TIMEOUT_MS : 1_200_000;
+    const name = `runs every ${pack} scenario natively`;
+    nativeProcess(name, pack, "matches every golden run", timeoutMs);
+  }
 
   it.skipIf(!isNativeWorldOwnerChild())(
     "matches every golden run",
@@ -103,7 +104,7 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
         });
         expect([...mismatches, ...reportNativeParity(soak)]).toEqual([]);
       }),
-    1_200_000,
+    REFERENCE_GOLDENS_TIMEOUT_MS,
   );
 
   for (const [policy, fixture] of [
@@ -162,8 +163,7 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
           if (plan !== "main") return;
           // Before arrival the keeper trusts a remembered dish. At the dish it reads the
           // contradictory observation, then excludes the remembered target on its next wake.
-          const unseen = keeperAt(8_726_400_000n);
-          expect(unseen).toMatchObject({
+          expect(keeperAt(8_726_400_000n)).toMatchObject({
             selectedAction: dish,
             beliefRefs: [
               "learned:belief:320174969a709cb78079e8f95309a4545ddc1225e98dc6c53fdc379f1f59a4e0@1",
@@ -251,7 +251,7 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
           }
         }
       },
-      referencePack,
+      referencePack ? 1_200_000 : undefined,
     );
   }
 });
