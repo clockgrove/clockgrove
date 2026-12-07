@@ -619,6 +619,8 @@ export async function withNativeWorldOwner(
     consolidation = false,
     /** A synthetic gateway credential and a fully intercepted transport for an offline native turn. */
     embeddingGateway = undefined as ((request: { url: string }) => Response) | undefined,
+    /** Disable provider transport for every route through the real gateway. */
+    modelRoutes = true,
   } = {},
 ): Promise<void> {
   const inherited = process.env[fixtureVariable];
@@ -784,6 +786,7 @@ export async function withNativeWorldOwner(
       r2Buckets: { ARTIFACTS_BUCKET: "clockgrove-local-artifacts" },
       bindings: {
         ...worldBindings,
+        NATIVE_MODEL_ROUTES_DISABLED: !modelRoutes,
         ...(process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
           ? { CONSOLIDATION_MODEL: "scripted/consolidation" }
           : {}),
