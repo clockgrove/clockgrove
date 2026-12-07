@@ -36,7 +36,12 @@ import {
 } from "./bundle.js";
 import { evaluateAssertion, evaluateEquivalence } from "./compare.js";
 import { decodeScenario, MAIN_RUN, SCENARIO_SCHEMA_VERSION } from "./document.js";
-import { executePlan, SCENARIO_RULE_TREE_BUDGET, type ScenarioKernelDriver } from "./engine.js";
+import {
+  executePlan,
+  type PlanContext,
+  SCENARIO_RULE_TREE_BUDGET,
+  type ScenarioKernelDriver,
+} from "./engine.js";
 import { deepFreeze, isOneOf, isRecord, plain, refuse, ScenarioRefusal } from "./support.js";
 
 const INPUT_FIELDS = ["artifact", "source", "scenario"] as const;
@@ -47,6 +52,8 @@ const INPUT_FIELDS = ["artifact", "source", "scenario"] as const;
  */
 export interface ScenarioPorts extends SimulatorPorts {
   readonly driver?: (run: string) => ScenarioKernelDriver;
+  /** Optional read-only observation for comparing compact runs against an external ledger. */
+  readonly onRelationshipRevision?: PlanContext["onRelationshipRevision"];
   /**
    * For a replay, the belief-policy version the replayed journal recorded: `null` for one recorded
    * before #485, which replays with learning off, as does `"none"`, the version such a learning-off
@@ -83,6 +90,15 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
       refuse("MALFORMED_INPUT", "ports", "ports must provide sha256");
     if (ports.driver !== undefined && typeof ports.driver !== "function")
       refuse("MALFORMED_INPUT", "ports.driver", "ports.driver must be a function");
+    if (
+      ports.onRelationshipRevision !== undefined &&
+      typeof ports.onRelationshipRevision !== "function"
+    )
+      refuse(
+        "MALFORMED_INPUT",
+        "ports.onRelationshipRevision",
+        "ports.onRelationshipRevision must be a function",
+      );
     const treeBudget = ports.ruleTreeBudget;
     if (
       treeBudget !== undefined &&
@@ -225,6 +241,9 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
       cognition,
       ...(disclosure === undefined ? {} : { disclosure: decodeDisclosurePolicy(disclosure.value) }),
       ...(driver === undefined ? {} : { driver }),
+      ...(ports.onRelationshipRevision === undefined
+        ? {}
+        : { onRelationshipRevision: ports.onRelationshipRevision }),
       ...(treeBudget === undefined ? {} : { ruleTreeBudget: treeBudget }),
     };
     const plans = [

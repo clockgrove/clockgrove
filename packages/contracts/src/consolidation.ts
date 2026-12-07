@@ -192,6 +192,15 @@ export interface ConsolidationManifestItem {
 
 /** What a job reads, frozen when it starts; its hash is recorded on the job and on the event. */
 export interface ConsolidationManifest {
+  readonly maintenance?: {
+    readonly policy: ConsolidationPolicy;
+    readonly sources: readonly {
+      readonly eventId: string;
+      readonly payloadHash: string;
+      readonly simulationTime: number;
+      readonly payload: Readonly<Record<string, unknown>>;
+    }[];
+  };
   readonly schemaVersion: 1;
   readonly consolidationId: string;
   readonly worldId: string;

@@ -118,6 +118,17 @@ CREATE FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_
      AND item.actor_sequence <= scope.through_sequence
    WHERE item.search_vector @@ clockgrove.actor_memory_query(row_query)
      AND (item.source_kind = 'episode' AND item.epistemic = 'direct'
+          AND NOT EXISTS (
+            SELECT 1 FROM scope AS accessibility_scope
+            JOIN clockgrove.cognitive_events AS accessibility
+              ON accessibility.tenant_id = row_tenant_id
+             AND accessibility.world_id = accessibility_scope.world_id
+             AND accessibility.timeline_id = accessibility_scope.timeline_id
+             AND accessibility.actor_id = accessibility_scope.actor_id
+             AND accessibility.actor_sequence <= accessibility_scope.through_sequence
+           WHERE accessibility.event_type = 'EpisodeAccessibilityChanged'
+             AND accessibility.payload ->> 'episodeId' = item.source_id
+             AND accessibility.payload ->> 'accessibility' = 'inaccessible')
           OR item.source_kind = 'belief'
              AND NOT EXISTS (
                SELECT 1
