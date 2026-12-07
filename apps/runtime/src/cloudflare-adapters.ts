@@ -3471,7 +3471,7 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
       const next = ingestionStepFor(progress.state, progress.authorityMode);
       if (next === undefined) {
         // Settle due ends and erase artifacts before optional model work can fail.
-        const settled = await step.do(`ingestion-settle-v1-${index}`, this.stepConfig(), () =>
+        let settled = await step.do(`ingestion-settle-v1-${index}`, this.stepConfig(), () =>
           this.withPorts((ports) => workflow.settle(envelope, ports)),
         );
         if (settled === "available") {
@@ -3481,8 +3481,10 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
             );
           } finally {
             // An end may have become due while the model was running.
-            await step.do(`ingestion-settle-after-extract-v1-${index}`, this.stepConfig(), () =>
-              this.withPorts((ports) => workflow.settle(envelope, ports)),
+            settled = await step.do(
+              `ingestion-settle-after-extract-v1-${index}`,
+              this.stepConfig(),
+              () => this.withPorts((ports) => workflow.settle(envelope, ports)),
             );
           }
         }
