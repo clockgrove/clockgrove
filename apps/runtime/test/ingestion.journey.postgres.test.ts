@@ -910,7 +910,7 @@ it("publishes world targets only across admitted spaces and searches within memb
        revision,revision_event_id,magnitude,payload,principal_id)
       SELECT tenant_id,world_id,timeline_id,actor_id,'cursor-relationship','dish-a','familiarity',
         1,event_id,2500,payload,principal_id FROM revision`);
-    const rankedPage = (cursor?: string, privateAccess = true) =>
+    const rankedPage = (cursor?: string, privateAccess = true, query = "dish hall") =>
       withClient(cluster.fixture.environment, (client) =>
         withClientTransaction(
           client,
@@ -930,7 +930,7 @@ it("publishes world targets only across admitted spaces and searches within memb
             new PostgreSqlActorDocuments(client).retrievePage(
               "tenant-a",
               "world-source-turn",
-              "dish hall",
+              query,
               (candidates) => candidates,
               {
                 limit: 1,
@@ -955,6 +955,33 @@ it("publishes world targets only across admitted spaces and searches within memb
       await truth(`UPDATE clockgrove.world_memberships SET revoked_at=NULL
         WHERE tenant_id='tenant-a' AND principal_id='principal-a' AND world_id='world-a'`);
     }
+    // The actor scope can return twenty episodes with 1,024-byte IDs that expand in JSON.
+    await truth(`WITH episodes AS (
+      SELECT n, jsonb_build_object('episodeId',rpad('shelf:' || n || ':',1024,chr(34) || chr(92)),
+        'sourceEventType','ShelfReported', 'participants','["actor-a"]'::jsonb,
+        'place','{"spaceId":"shelfprobe"}'::jsonb, 'provenance',e.payload->'provenance') AS payload,
+        to_jsonb(e) AS envelope FROM clockgrove.cognitive_events e CROSS JOIN generate_series(1,20) n
+        WHERE e.event_id='belief-revision:' || repeat('a',64)
+    ) INSERT INTO clockgrove.cognitive_events
+      SELECT (jsonb_populate_record(NULL::clockgrove.cognitive_events,envelope || jsonb_build_object(
+        'event_id','shelf-episode-' || n,'actor_sequence',100+n,'event_type','EpisodeRecorded',
+        'payload',payload,'payload_hash','sha256:' || encode(sha256(convert_to(payload::text,'UTF8')),'hex')))).*
+      FROM episodes;
+      INSERT INTO clockgrove.cognitive_search (tenant_id,world_id,timeline_id,actor_id,event_id,
+        actor_sequence,source_kind,source_id,revision,epistemic,content,byte_length,source_hash,principal_id)
+      SELECT tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,source_kind,source_id,
+        revision,epistemic,content,byte_length,source_hash,principal_id
+      FROM clockgrove.cognitive_search_journal WHERE event_id LIKE 'shelf-episode-%'`);
+    const shelfPage = (cursor?: string) => rankedPage(cursor, true, "shelfprobe");
+    const shelf = await shelfPage();
+    if (shelf === "unavailable" || shelf.nextCursor === undefined)
+      throw new Error("expected the long-ID shelf retrieval cursor");
+    expect(shelf.candidates[0]?.sourceId).toHaveLength(1024);
+    const resumed = await shelfPage(shelf.nextCursor);
+    if (resumed === "unavailable") throw new Error("the issued shelf cursor did not resume");
+    expect(resumed.candidates[0]?.sourceId).toHaveLength(1024);
+    expect(resumed.candidates[0]!.sourceId).not.toBe(shelf.candidates[0]!.sourceId);
+    expect(await shelfPage("a".repeat(320 * 1024 + 1))).toBe("unavailable");
     const firstPage = await page();
     if (firstPage === "unavailable" || firstPage.nextCursor === undefined)
       throw new Error("expected retrieval cursor");

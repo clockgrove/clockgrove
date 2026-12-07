@@ -18,10 +18,5 @@
     "tier": 0,
     "seconds": 0,
     "claim": "The native owner's epoch fence returns an exact decided receipt without rechecking epochs or rerunning the step"
-  },
-  "test/retrieval-cursor.test.ts": {
-    "tier": 0,
-    "seconds": 0,
-    "claim": "Issued retrieval cursors resume all bounded candidates and refuse out-of-bounds snapshots or tokens"
   }
 }
