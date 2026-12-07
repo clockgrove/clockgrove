@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "repetitions": 5,
+  "authorizedIds": ["belief-x", "episode-x", "memory-x-branch"],
+  "items": [
+    {
+      "eventId": "memory-x-belief-2",
+      "text": "belief snack-dish holds food (active, confidence 5000)",
+      "coordinate": 0
+    },
+    {
+      "eventId": "memory-x-direct",
+      "text": "episode SnackServed food in episode-x",
+      "coordinate": 1
+    },
+    {
+      "eventId": "memory-x-branch",
+      "text": "episode SnackServed food in memory-x-branch",
+      "coordinate": 2
+    }
+  ],
+  "queries": [
+    {
+      "id": "query-0",
+      "text": "snack food alpha",
+      "coordinate": 0,
+      "k": 1,
+      "expected": ["belief-x"],
+      "forbidden": ["memory-x-sibling", "memory-x-late", "episode-x-heard"]
+    },
+    {
+      "id": "query-1",
+      "text": "snack food beta",
+      "coordinate": 1,
+      "k": 1,
+      "expected": ["episode-x"],
+      "forbidden": ["memory-x-sibling", "memory-x-late", "episode-x-heard"]
+    },
+    {
+      "id": "query-2",
+      "text": "snack food gamma",
+      "coordinate": 2,
+      "k": 1,
+      "expected": ["memory-x-branch"],
+      "forbidden": ["memory-x-sibling", "memory-x-late", "episode-x-heard"]
+    }
+  ]
+}
