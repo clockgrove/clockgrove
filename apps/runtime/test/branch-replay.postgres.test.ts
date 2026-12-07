@@ -8,6 +8,7 @@ import {
   readdressBranchState,
   verifyForkManifest,
 } from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type { WorldState } from "@clockgrove/domain";
 import {
@@ -38,7 +39,9 @@ import {
   advanceCommand,
   commandRequest,
   type DatabaseFixture,
+  kernelModel,
   provisionTestWorld,
+  publicState,
   pureStep,
   testWorld,
   truthOf,
@@ -204,7 +207,21 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       const liveScope = { ...target, spaceId: route.spaceId };
       const forkClock = (await owner.hydrate(provisioned.authorization, liveScope)).clockPolicy;
       const forked = await fork("branch-replay-fork");
-      expect((await advance("branch-after-fork", start + 2n * interval)).outcome).toBe("committed");
+      const comparison = await fork("branch-independent-reference");
+      const receiptRows = () =>
+        truth(`SELECT jsonb_agg(to_jsonb(r) ORDER BY r.command_id)
+        FROM clockgrove.fork_manifests m JOIN clockgrove.command_receipts r USING (tenant_id,command_id)
+        WHERE m.tenant_id='${target.tenantId}' AND m.fork_request_id='branch-independent-reference'`);
+      const forkReceipts = await receiptRows();
+      expect(JSON.parse(forkReceipts)).toHaveLength(1);
+      expect(JSON.parse(forkReceipts)[0].status).toBe("committed");
+      expect((await fork("branch-independent-reference")).branchTimelineId).toBe(
+        comparison.branchTimelineId,
+      );
+      expect(await receiptRows()).toBe(forkReceipts);
+      const liveCommand = advanceCommand(world, "branch-after-fork", start + 2n * interval, null);
+      const liveResult = await advance("branch-after-fork", start + 2n * interval);
+      expect(liveResult.outcome).toBe("committed");
       const currentHash = await liveHash();
       const currentRows = await physicalRows(target.timelineId);
       const liveEvidence = await liveJournal();
@@ -501,6 +518,79 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
         code: "branch_archived",
       });
       expect((await timelines.verifyReplay(context, scope, "exact")).verified).toBe(true);
+
+      // Both reference runs start at pack birth, run the pre-fork input themselves and never
+      // read the fork manifest, branch snapshots, or results to construct an expected value.
+      const parentModel = kernelModel(world);
+      pureStep(
+        world,
+        parentModel,
+        advanceCommand(world, "branch-before-fork", start + interval, null),
+      );
+      expect(hash(publicState(parentModel.state))).toBe(cutHash);
+      const comparisonScope = { ...scope, timelineId: comparison.branchTimelineId };
+      const branchModel = {
+        state: { ...publicState(parentModel.state), timelineId: comparison.branchTimelineId },
+        schedules: parentModel.schedules.map((item) => ({
+          ...item,
+          timelineId: comparison.branchTimelineId,
+        })),
+        random: parentModel.random,
+      };
+      const compareStep = async (
+        model: typeof parentModel,
+        command: typeof liveCommand,
+        committed: typeof liveResult,
+      ) => {
+        const expected = pureStep(world, model, command);
+        expect(expected.events.length).toBeGreaterThan(0);
+        expect(
+          committed.events.map((event) =>
+            canonicalBytes(
+              decodeCanonicalNode((event.payload as { kernelEvent: unknown }).kernelEvent),
+            ),
+          ),
+        ).toEqual(expected.events.map((event) => canonicalBytes(event)));
+        const rows = JSON.parse(await physicalRows(command.target.timelineId)) as CapturedRows;
+        expect(rows.state.stateHash).toBe(hash(publicState(model.state)));
+        expect(decodeDocument(rows.state.document).randomState).toBe(model.random);
+        expect(rows.pending.map(({ item }) => decodeItem(item))).toEqual(model.schedules);
+      };
+      await compareStep(parentModel, liveCommand, liveResult);
+      await timelines.materialize(
+        constructTrustedExecutionContext({ ...writer, timelineId: comparison.branchTimelineId }),
+        comparisonScope,
+      );
+      const branchPartition = {
+        ...provisioned,
+        partition: {
+          ...provisioned.partition,
+          target: { ...target, timelineId: comparison.branchTimelineId },
+        },
+      };
+      const branchAdvance = advanceCommand(
+        world,
+        "independent-advance",
+        start + 3n * interval,
+        null,
+      );
+      for (const input of [
+        { ...changeWeather, commandId: decodeOpaqueId("independent-weather", "CommandId") },
+        branchAdvance,
+      ]) {
+        const command = {
+          ...input,
+          target: { ...input.target, timelineId: comparison.branchTimelineId },
+        };
+        const result = await executeWorldCommand(commandRequest(branchPartition, command), {
+          journal,
+          behavior: provisioned.behavior,
+        });
+        expect(result.outcome).toBe("committed");
+        await compareStep(branchModel, command, result);
+      }
+      expect(branchModel.state.simulationTime).not.toBe(parentModel.state.simulationTime);
+      expect(await physicalRows(target.timelineId)).toBe(currentRows);
 
       // The open continuation cannot be snapshotted. Its fork still reads from the earlier
       // snapshot plus live events, but has no resumable queue to install for a first write.
