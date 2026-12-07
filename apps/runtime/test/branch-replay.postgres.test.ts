@@ -187,14 +187,14 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
           throw new Error("host-disabled rules cannot submit");
         },
       };
+      const last = beforeFork.events.at(-1)!;
       while (
         (
           await recordCommittedRuleFirings(
             client,
             artifacts,
-            { events: beforeFork.events, value: beforeFork.value, projectionDelta: null },
+            { scope: last, partitionSequence: last.partitionSequence },
             ruleOwner,
-            undefined,
             false,
           )
         ).continue
@@ -391,6 +391,13 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
           })
         ).clockPolicy,
       ).toEqual(forkClock);
+      const branchClock = () =>
+        owner.clockOwner({ ...liveScope, timelineId: scope.timelineId }, undefined, {
+          executionEnabled: true,
+        });
+      const initialClock = await branchClock();
+      expect(initialClock).toBeDefined();
+      expect(initialClock?.unsettledRuleHead).toBeUndefined();
       const copied = JSON.parse(await physicalRows(scope.timelineId)) as CapturedRows;
       expect(copied).toEqual({
         ...captured,
@@ -448,6 +455,9 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
         behavior: provisioned.behavior,
       });
       expect(admitted.outcome).toBe("committed");
+      expect((await branchClock())?.unsettledRuleHead).toBe(
+        admitted.events.at(-1)!.partitionSequence,
+      );
       const branchHeadHash = hash(step.state);
       for (const mode of ["exact", "diagnostic"] as const) {
         expect(await timelines.verifyReplay(context, scope, mode)).toMatchObject({

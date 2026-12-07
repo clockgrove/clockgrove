@@ -53,6 +53,7 @@ BEGIN
     OR NEW.timeline_id IS DISTINCT FROM OLD.timeline_id
     OR NEW.partition_id IS DISTINCT FROM OLD.partition_id
     OR NEW.space_id IS DISTINCT FROM OLD.space_id
+    OR NEW.fork_head_sequence IS DISTINCT FROM OLD.fork_head_sequence
     OR NEW.fork_clock_policy IS DISTINCT FROM OLD.fork_clock_policy
     OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
     RAISE EXCEPTION 'partition state identity is immutable' USING ERRCODE = 'CG006';
@@ -277,6 +278,8 @@ CREATE TABLE clockgrove.partition_states (
     continuation_hash text,
     continuation_command_id text,
     clock_policy jsonb,
+    fork_head_sequence bigint CHECK (fork_head_sequence BETWEEN 0 AND covered_head_sequence),
+    CHECK ((fork_head_sequence IS NULL) = (fork_clock_policy IS NULL)),
     fork_clock_policy jsonb CHECK (fork_clock_policy IS NULL OR jsonb_typeof(fork_clock_policy) = 'array'),
     clock_admitted_horizon bigint DEFAULT 0 NOT NULL,
     clock_owner_generation bigint DEFAULT 0 NOT NULL,

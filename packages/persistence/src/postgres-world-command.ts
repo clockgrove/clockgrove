@@ -380,7 +380,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         // owner's ceiling, which is restored before `append_command` writes the receipt and events.
         // The step is synchronous and does no I/O.
         let policyProposalAuthorized = false;
-        if (request.command.type === "actor.policy-propose") {
+        if (!physicalBranch && request.command.type === "actor.policy-propose") {
           const candidate = request.command.payload;
           const payload =
             typeof candidate === "object" && candidate !== null && !Array.isArray(candidate)
@@ -453,7 +453,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           // The offer precedes its ordinary movement events. Read only the named recipient's
           // original private perception, at its existing (tenant_id, event_id) primary key.
           let witnessedLead: LockedPartitionState["witnessedLead"];
-          if (lead) {
+          if (!physicalBranch && lead) {
             const found = await this.client.query(
               `SELECT offered.payload FROM clockgrove.cognitive_events AS p
                  JOIN clockgrove.events AS offered ON offered.tenant_id=p.tenant_id AND offered.event_id=p.payload->>'sourceEventId'
@@ -513,7 +513,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           if (!physicalBranch) await insertDecisionCognitionReads(this.client, key, writer, reads);
           return stepped;
         });
-        if (request.command.type === "actor.policy-propose" && append.outcome === "committed") {
+        if (
+          !physicalBranch &&
+          request.command.type === "actor.policy-propose" &&
+          append.outcome === "committed"
+        ) {
           const payload = request.command.payload as { evaluationId: string };
           const document = {
             kind: "clockgrove.decision-cognition-reads",
