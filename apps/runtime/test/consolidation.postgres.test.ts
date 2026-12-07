@@ -1108,7 +1108,7 @@ describe("consolidation jobs over PostgreSQL", () => {
     }
   }, 60_000);
 
-  it("pages past sixteen invalid summary heads whose owners already have running work", async () => {
+  it("pages past fresh and stalled owners and rotates recovery attempts", async () => {
     const { database, ports } = await world([]);
     try {
       await seedIngestedSources(database);
@@ -1119,7 +1119,7 @@ describe("consolidation jobs over PostgreSQL", () => {
           sentences: [{ text: "The actor ate a snack.", cites: [...sources.keys()] }],
         }),
       };
-      for (let n = 0; n < 17; n++) {
+      for (let n = 0; n < 18; n++) {
         const actorId = `fixture.recovery-${n}`;
         const payload = {
           ...episode(1, 1000),
@@ -1144,21 +1144,31 @@ describe("consolidation jobs over PostgreSQL", () => {
       await database.truth(`INSERT INTO clockgrove.ingestion_deletions (tenant_id,world_id,timeline_id,request_id,principal_id,privacy_class,command_id,authority_decision_id)
         VALUES ('${TENANT}','${WORLD}','${TIMELINE}','ingestion:'||repeat('1',64),'principal-j-a','private_cognition','command-seed','authority-seed');
         INSERT INTO clockgrove.consolidation_jobs
-          (tenant_id,world_id,timeline_id,space_id,actor_id,consolidation_id,slot,simulation_time,policy_version,reserved_microusd,state,principal_id)
-        SELECT '${TENANT}','${WORLD}','${TIMELINE}','space-j-a',actor_id,'consolidation:'||repeat(md5(actor_id),2),1,4000,'${ports.policy.policyVersion}',0,'requested','system:world:${WORLD}'
-          FROM clockgrove.actor_documents ORDER BY document_id LIMIT 16`);
-      const jobs = await (ports.store as PostgreSqlConsolidationStore).rebuildSummaries(
-        scope,
-        {
-          slot: 0,
-          simulationTime: 4000,
-          policyVersion: ports.policy.policyVersion,
-          reserveMicrousd: ports.policy.jobCeilingMicrousd,
-          dailyBudgetMicrousd: ports.policy.dailyBudgetMicrousd,
-        },
-        16,
+          (tenant_id,world_id,timeline_id,space_id,actor_id,consolidation_id,slot,simulation_time,policy_version,reserved_microusd,state,principal_id,updated_at)
+        SELECT '${TENANT}','${WORLD}','${TIMELINE}','space-j-a',actor_id,'consolidation:'||repeat(md5(actor_id),2),1,4000,'${ports.policy.policyVersion}',0,'requested','system:world:${WORLD}',
+          CASE WHEN row_number() OVER (ORDER BY document_id)=1 THEN now() ELSE now()-interval '16 minutes' END
+          FROM clockgrove.actor_documents ORDER BY document_id LIMIT 17`);
+      const page = () =>
+        (ports.store as PostgreSqlConsolidationStore).rebuildSummaries(
+          scope,
+          {
+            slot: 0,
+            simulationTime: 4000,
+            policyVersion: ports.policy.policyVersion,
+            reserveMicrousd: ports.policy.jobCeilingMicrousd,
+            dailyBudgetMicrousd: ports.policy.dailyBudgetMicrousd,
+          },
+          16,
+        );
+      const firstPage = await page();
+      expect(firstPage).toHaveLength(16);
+      expect(firstPage.find((job) => job.rebuild)?.actorId).toBe(eligibleActor);
+      const secondPage = await page();
+      expect(secondPage).toHaveLength(1);
+      expect(firstPage.map((job) => job.consolidationId)).not.toContain(
+        secondPage[0]!.consolidationId,
       );
-      expect(jobs.map((job) => [job.actorId, job.state])).toEqual([[eligibleActor, "requested"]]);
+      expect(await page()).toEqual([]);
     } finally {
       await database.close();
     }

@@ -198,9 +198,12 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
       );
       return found.rows as Row[];
     });
+    // Leave room for new rebuilds while stalled workflows rotate through the recovery slots.
+    const recoveryLimit = candidates.length > 0 && limit > 1 ? limit - 1 : limit;
     const jobs = await this.transaction(scope.tenantId, scope.worldId, async () => {
       const running = await this.client.query(
-        `SELECT ${JOB_COLUMNS} FROM clockgrove.consolidation_jobs
+        `WITH stale AS (
+          SELECT consolidation_id FROM clockgrove.consolidation_jobs
         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
           AND (rebuild_document_id IS NOT NULL OR EXISTS (
             SELECT 1 FROM clockgrove.actor_documents document
@@ -212,8 +215,12 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
               AND original.audience_id IS NOT DISTINCT FROM consolidation_jobs.audience_id
               AND clockgrove.summary_reconstruction_state(document.tenant_id,document.document_id,document.current_version)<>'available'))
           AND state IN ('requested','manifested','decided') AND updated_at<=statement_timestamp()-interval '15 minutes'
-        ORDER BY updated_at,consolidation_id LIMIT $4`,
-        [scope.tenantId, scope.worldId, scope.timelineId, limit],
+        ORDER BY updated_at,consolidation_id LIMIT $4 FOR UPDATE SKIP LOCKED
+         )
+         UPDATE clockgrove.consolidation_jobs SET updated_at=statement_timestamp()
+         WHERE tenant_id=$1 AND consolidation_id IN (SELECT consolidation_id FROM stale)
+         RETURNING ${JOB_COLUMNS}`,
+        [scope.tenantId, scope.worldId, scope.timelineId, recoveryLimit],
       );
       return (running.rows as Row[]).map(decodeJob);
     });

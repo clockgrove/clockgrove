@@ -405,6 +405,13 @@ CREATE FUNCTION clockgrove.guard_consolidation_job() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
+  -- A recovery claim refreshes only the server timestamp of a stale, nonterminal job.
+  IF OLD.state IN ('requested', 'manifested', 'decided')
+    AND OLD.updated_at <= statement_timestamp() - interval '15 minutes'
+    AND NEW.updated_at = statement_timestamp()
+    AND (to_jsonb(NEW) - 'updated_at') = (to_jsonb(OLD) - 'updated_at') THEN
+    RETURN NEW;
+  END IF;
   IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
     OR NEW.world_id IS DISTINCT FROM OLD.world_id
     OR NEW.timeline_id IS DISTINCT FROM OLD.timeline_id
