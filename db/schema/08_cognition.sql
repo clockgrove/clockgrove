@@ -1931,7 +1931,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
      ON event.tenant_id=t AND event.world_id=w AND event.timeline_id=tl AND event.event_id=a.id
      JOIN clockgrove.ingestion_requests request ON request.tenant_id=t AND request.world_id=w AND request.timeline_id=tl
        AND request.observation_interpretation->>'commandId'=event.command_id
-     WHERE request.state='deleted' OR clockgrove.ingestion_end_due(t,request.request_id)='deleted')
+     WHERE request.state='deleted' OR clockgrove.ingestion_due_end(t,request.request_id)='deleted')
 $$;
 CREATE FUNCTION clockgrove.summary_reconstruction_state(t text,d text,v integer) RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
