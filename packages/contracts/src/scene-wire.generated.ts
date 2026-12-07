@@ -829,3 +829,3951 @@ validate31.errors = vErrors;
 return errors === 0;
 }
 validate31.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false};
+
+export const validateWorldBootState: WireValidator = validate32;
+const schema41 = {"anyOf":[{"type":"object","properties":{"requestId":{"type":"string"},"state":{"type":"string","const":"route_resolving"},"progress":{"type":"object","properties":{"completed":{"type":"number","const":0},"total":{"type":"number","const":6},"resumeToken":{"type":"string"}},"required":["completed","total","resumeToken"],"additionalProperties":false},"route":{"type":"string"}},"required":["requestId","state","progress","route"],"additionalProperties":false},{"type":"object","properties":{"requestId":{"type":"string"},"state":{"type":"string","const":"identity_resolved"},"progress":{"type":"object","properties":{"completed":{"type":"number","const":1},"total":{"type":"number","const":6},"resumeToken":{"type":"string"}},"required":["completed","total","resumeToken"],"additionalProperties":false},"scope":{"type":"object","properties":{"tenantId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"worldId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"timelineId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"spaceId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"}},"required":["tenantId","worldId","timelineId","spaceId"],"additionalProperties":false}},"required":["requestId","state","progress","scope"],"additionalProperties":false},{"type":"object","properties":{"requestId":{"type":"string"},"state":{"type":"string","const":"membership_authorized"},"progress":{"type":"object","properties":{"completed":{"type":"number","const":2},"total":{"type":"number","const":6},"resumeToken":{"type":"string"}},"required":["completed","total","resumeToken"],"additionalProperties":false},"scope":{"type":"object","properties":{"tenantId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"worldId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"timelineId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"spaceId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"}},"required":["tenantId","worldId","timelineId","spaceId"],"additionalProperties":false}},"required":["requestId","state","progress","scope"],"additionalProperties":false},{"type":"object","properties":{"requestId":{"type":"string"},"state":{"type":"string","const":"joining_space"},"progress":{"type":"object","properties":{"completed":{"type":"number","const":3},"total":{"type":"number","const":6},"resumeToken":{"type":"string"}},"required":["completed","total","resumeToken"],"additionalProperties":false},"scope":{"type":"object","properties":{"tenantId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"worldId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"timelineId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"spaceId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"}},"required":["tenantId","worldId","timelineId","spaceId"],"additionalProperties":false}},"required":["requestId","state","progress","scope"],"additionalProperties":false},{"type":"object","properties":{"requestId":{"type":"string"},"state":{"type":"string","const":"snapshot_ready"},"progress":{"type":"object","properties":{"completed":{"type":"number","const":4},"total":{"type":"number","const":6},"resumeToken":{"type":"string"}},"required":["completed","total","resumeToken"],"additionalProperties":false},"scope":{"type":"object","properties":{"tenantId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"worldId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"timelineId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"spaceId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"}},"required":["tenantId","worldId","timelineId","spaceId"],"additionalProperties":false},"projectionRevision":{"type":"string","pattern":"^(?:0|[1-9][0-9]*)$"}},"required":["requestId","state","progress","scope","projectionRevision"],"additionalProperties":false},{"type":"object","properties":{"requestId":{"type":"string"},"state":{"type":"string","const":"critical_assets_ready"},"progress":{"type":"object","properties":{"completed":{"type":"number","const":5},"total":{"type":"number","const":6},"resumeToken":{"type":"string"}},"required":["completed","total","resumeToken"],"additionalProperties":false},"scope":{"type":"object","properties":{"tenantId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"worldId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"timelineId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"spaceId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"}},"required":["tenantId","worldId","timelineId","spaceId"],"additionalProperties":false},"projectionRevision":{"type":"string","pattern":"^(?:0|[1-9][0-9]*)$"}},"required":["requestId","state","progress","scope","projectionRevision"],"additionalProperties":false},{"type":"object","properties":{"requestId":{"type":"string"},"state":{"type":"string","const":"scene_ready"},"progress":{"type":"object","properties":{"completed":{"type":"number","const":6},"total":{"type":"number","const":6},"resumeToken":{"type":"string"}},"required":["completed","total","resumeToken"],"additionalProperties":false},"scope":{"type":"object","properties":{"tenantId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"worldId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"timelineId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"spaceId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"}},"required":["tenantId","worldId","timelineId","spaceId"],"additionalProperties":false},"projectionRevision":{"type":"string","pattern":"^(?:0|[1-9][0-9]*)$"},"terminal":{"type":"boolean","const":true}},"required":["requestId","state","progress","scope","projectionRevision","terminal"],"additionalProperties":false},{"type":"object","properties":{"requestId":{"type":"string"},"state":{"type":"string","const":"text_ready"},"progress":{"type":"object","properties":{"completed":{"type":"number","const":6},"total":{"type":"number","const":6},"resumeToken":{"type":"string"}},"required":["completed","total","resumeToken"],"additionalProperties":false},"scope":{"type":"object","properties":{"tenantId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"worldId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"timelineId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"spaceId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"}},"required":["tenantId","worldId","timelineId","spaceId"],"additionalProperties":false},"projectionRevision":{"type":"string","pattern":"^(?:0|[1-9][0-9]*)$"},"terminal":{"type":"boolean","const":true},"reason":{"type":"string","enum":["assets_unavailable","renderer_unavailable"]}},"required":["requestId","state","progress","scope","projectionRevision","terminal","reason"],"additionalProperties":false},{"type":"object","properties":{"requestId":{"type":"string"},"state":{"type":"string","const":"text_ready"},"progress":{"type":"object","properties":{"completed":{"type":"number","const":6},"total":{"type":"number","const":6},"resumeToken":{"type":"string"}},"required":["completed","total","resumeToken"],"additionalProperties":false},"scope":{"type":"object","properties":{"tenantId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"worldId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"timelineId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"},"spaceId":{"type":"string","pattern":"^\\S(?:[\\s\\S]*\\S)?$"}},"required":["tenantId","worldId","timelineId","spaceId"],"additionalProperties":false},"projectionRevision":{"type":"string","pattern":"^(?:0|[1-9][0-9]*)$"},"terminal":{"type":"boolean","const":true},"reason":{"type":"string","const":"presentation_refused"},"refusal":{"type":"string"}},"required":["requestId","state","progress","scope","projectionRevision","terminal","reason","refusal"],"additionalProperties":false}]};
+
+function validate32(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){
+let vErrors = null;
+let errors = 0;
+const evaluated0 = validate32.evaluated;
+if(evaluated0.dynamicProps){
+evaluated0.props = undefined;
+}
+if(evaluated0.dynamicItems){
+evaluated0.items = undefined;
+}
+const _errs0 = errors;
+let valid0 = false;
+const _errs1 = errors;
+if(errors === _errs1){
+if(data && typeof data == "object" && !Array.isArray(data)){
+let missing0;
+if((((((data.requestId === undefined) || (!(func0.call(data, "requestId")))) && (missing0 = "requestId")) || (((data.state === undefined) || (!(func0.call(data, "state")))) && (missing0 = "state"))) || (((data.progress === undefined) || (!(func0.call(data, "progress")))) && (missing0 = "progress"))) || (((data.route === undefined) || (!(func0.call(data, "route")))) && (missing0 = "route"))){
+const err0 = {instancePath,schemaPath:"#/anyOf/0/required",keyword:"required",params:{missingProperty: missing0},message:"must have required property '"+missing0+"'"};
+if(vErrors === null){
+vErrors = [err0];
+}
+else {
+vErrors.push(err0);
+}
+errors++;
+}
+else {
+const _errs3 = errors;
+for(const key0 of Object.keys(data)){
+if(!((((key0 === "requestId") || (key0 === "state")) || (key0 === "progress")) || (key0 === "route"))){
+const err1 = {instancePath,schemaPath:"#/anyOf/0/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key0},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err1];
+}
+else {
+vErrors.push(err1);
+}
+errors++;
+break;
+}
+}
+if(_errs3 === errors){
+if(data.requestId !== undefined && func0.call(data, "requestId")){
+const _errs4 = errors;
+if(typeof data.requestId !== "string"){
+const err2 = {instancePath:instancePath+"/requestId",schemaPath:"#/anyOf/0/properties/requestId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err2];
+}
+else {
+vErrors.push(err2);
+}
+errors++;
+}
+var valid1 = _errs4 === errors;
+}
+else {
+var valid1 = true;
+}
+if(valid1){
+if(data.state !== undefined && func0.call(data, "state")){
+let data1 = data.state;
+const _errs6 = errors;
+if(typeof data1 !== "string"){
+const err3 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/0/properties/state/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err3];
+}
+else {
+vErrors.push(err3);
+}
+errors++;
+}
+if("route_resolving" !== data1){
+const err4 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/0/properties/state/const",keyword:"const",params:{allowedValue: "route_resolving"},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err4];
+}
+else {
+vErrors.push(err4);
+}
+errors++;
+}
+var valid1 = _errs6 === errors;
+}
+else {
+var valid1 = true;
+}
+if(valid1){
+if(data.progress !== undefined && func0.call(data, "progress")){
+let data2 = data.progress;
+const _errs8 = errors;
+if(errors === _errs8){
+if(data2 && typeof data2 == "object" && !Array.isArray(data2)){
+let missing1;
+if(((((data2.completed === undefined) || (!(func0.call(data2, "completed")))) && (missing1 = "completed")) || (((data2.total === undefined) || (!(func0.call(data2, "total")))) && (missing1 = "total"))) || (((data2.resumeToken === undefined) || (!(func0.call(data2, "resumeToken")))) && (missing1 = "resumeToken"))){
+const err5 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/0/properties/progress/required",keyword:"required",params:{missingProperty: missing1},message:"must have required property '"+missing1+"'"};
+if(vErrors === null){
+vErrors = [err5];
+}
+else {
+vErrors.push(err5);
+}
+errors++;
+}
+else {
+const _errs10 = errors;
+for(const key1 of Object.keys(data2)){
+if(!(((key1 === "completed") || (key1 === "total")) || (key1 === "resumeToken"))){
+const err6 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/0/properties/progress/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key1},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err6];
+}
+else {
+vErrors.push(err6);
+}
+errors++;
+break;
+}
+}
+if(_errs10 === errors){
+if(data2.completed !== undefined && func0.call(data2, "completed")){
+let data3 = data2.completed;
+const _errs11 = errors;
+if(!((typeof data3 == "number") && (isFinite(data3)))){
+const err7 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/0/properties/progress/properties/completed/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err7];
+}
+else {
+vErrors.push(err7);
+}
+errors++;
+}
+if(0 !== data3){
+const err8 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/0/properties/progress/properties/completed/const",keyword:"const",params:{allowedValue: 0},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err8];
+}
+else {
+vErrors.push(err8);
+}
+errors++;
+}
+var valid2 = _errs11 === errors;
+}
+else {
+var valid2 = true;
+}
+if(valid2){
+if(data2.total !== undefined && func0.call(data2, "total")){
+let data4 = data2.total;
+const _errs13 = errors;
+if(!((typeof data4 == "number") && (isFinite(data4)))){
+const err9 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/0/properties/progress/properties/total/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err9];
+}
+else {
+vErrors.push(err9);
+}
+errors++;
+}
+if(6 !== data4){
+const err10 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/0/properties/progress/properties/total/const",keyword:"const",params:{allowedValue: 6},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err10];
+}
+else {
+vErrors.push(err10);
+}
+errors++;
+}
+var valid2 = _errs13 === errors;
+}
+else {
+var valid2 = true;
+}
+if(valid2){
+if(data2.resumeToken !== undefined && func0.call(data2, "resumeToken")){
+const _errs15 = errors;
+if(typeof data2.resumeToken !== "string"){
+const err11 = {instancePath:instancePath+"/progress/resumeToken",schemaPath:"#/anyOf/0/properties/progress/properties/resumeToken/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err11];
+}
+else {
+vErrors.push(err11);
+}
+errors++;
+}
+var valid2 = _errs15 === errors;
+}
+else {
+var valid2 = true;
+}
+}
+}
+}
+}
+}
+else {
+const err12 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/0/properties/progress/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err12];
+}
+else {
+vErrors.push(err12);
+}
+errors++;
+}
+}
+var valid1 = _errs8 === errors;
+}
+else {
+var valid1 = true;
+}
+if(valid1){
+if(data.route !== undefined && func0.call(data, "route")){
+const _errs17 = errors;
+if(typeof data.route !== "string"){
+const err13 = {instancePath:instancePath+"/route",schemaPath:"#/anyOf/0/properties/route/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err13];
+}
+else {
+vErrors.push(err13);
+}
+errors++;
+}
+var valid1 = _errs17 === errors;
+}
+else {
+var valid1 = true;
+}
+}
+}
+}
+}
+}
+}
+else {
+const err14 = {instancePath,schemaPath:"#/anyOf/0/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err14];
+}
+else {
+vErrors.push(err14);
+}
+errors++;
+}
+}
+var _valid0 = _errs1 === errors;
+valid0 = valid0 || _valid0;
+if(_valid0){
+var props0 = true;
+}
+const _errs19 = errors;
+if(errors === _errs19){
+if(data && typeof data == "object" && !Array.isArray(data)){
+let missing2;
+if((((((data.requestId === undefined) || (!(func0.call(data, "requestId")))) && (missing2 = "requestId")) || (((data.state === undefined) || (!(func0.call(data, "state")))) && (missing2 = "state"))) || (((data.progress === undefined) || (!(func0.call(data, "progress")))) && (missing2 = "progress"))) || (((data.scope === undefined) || (!(func0.call(data, "scope")))) && (missing2 = "scope"))){
+const err15 = {instancePath,schemaPath:"#/anyOf/1/required",keyword:"required",params:{missingProperty: missing2},message:"must have required property '"+missing2+"'"};
+if(vErrors === null){
+vErrors = [err15];
+}
+else {
+vErrors.push(err15);
+}
+errors++;
+}
+else {
+const _errs21 = errors;
+for(const key2 of Object.keys(data)){
+if(!((((key2 === "requestId") || (key2 === "state")) || (key2 === "progress")) || (key2 === "scope"))){
+const err16 = {instancePath,schemaPath:"#/anyOf/1/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key2},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err16];
+}
+else {
+vErrors.push(err16);
+}
+errors++;
+break;
+}
+}
+if(_errs21 === errors){
+if(data.requestId !== undefined && func0.call(data, "requestId")){
+const _errs22 = errors;
+if(typeof data.requestId !== "string"){
+const err17 = {instancePath:instancePath+"/requestId",schemaPath:"#/anyOf/1/properties/requestId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err17];
+}
+else {
+vErrors.push(err17);
+}
+errors++;
+}
+var valid3 = _errs22 === errors;
+}
+else {
+var valid3 = true;
+}
+if(valid3){
+if(data.state !== undefined && func0.call(data, "state")){
+let data8 = data.state;
+const _errs24 = errors;
+if(typeof data8 !== "string"){
+const err18 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/1/properties/state/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err18];
+}
+else {
+vErrors.push(err18);
+}
+errors++;
+}
+if("identity_resolved" !== data8){
+const err19 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/1/properties/state/const",keyword:"const",params:{allowedValue: "identity_resolved"},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err19];
+}
+else {
+vErrors.push(err19);
+}
+errors++;
+}
+var valid3 = _errs24 === errors;
+}
+else {
+var valid3 = true;
+}
+if(valid3){
+if(data.progress !== undefined && func0.call(data, "progress")){
+let data9 = data.progress;
+const _errs26 = errors;
+if(errors === _errs26){
+if(data9 && typeof data9 == "object" && !Array.isArray(data9)){
+let missing3;
+if(((((data9.completed === undefined) || (!(func0.call(data9, "completed")))) && (missing3 = "completed")) || (((data9.total === undefined) || (!(func0.call(data9, "total")))) && (missing3 = "total"))) || (((data9.resumeToken === undefined) || (!(func0.call(data9, "resumeToken")))) && (missing3 = "resumeToken"))){
+const err20 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/1/properties/progress/required",keyword:"required",params:{missingProperty: missing3},message:"must have required property '"+missing3+"'"};
+if(vErrors === null){
+vErrors = [err20];
+}
+else {
+vErrors.push(err20);
+}
+errors++;
+}
+else {
+const _errs28 = errors;
+for(const key3 of Object.keys(data9)){
+if(!(((key3 === "completed") || (key3 === "total")) || (key3 === "resumeToken"))){
+const err21 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/1/properties/progress/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key3},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err21];
+}
+else {
+vErrors.push(err21);
+}
+errors++;
+break;
+}
+}
+if(_errs28 === errors){
+if(data9.completed !== undefined && func0.call(data9, "completed")){
+let data10 = data9.completed;
+const _errs29 = errors;
+if(!((typeof data10 == "number") && (isFinite(data10)))){
+const err22 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/1/properties/progress/properties/completed/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err22];
+}
+else {
+vErrors.push(err22);
+}
+errors++;
+}
+if(1 !== data10){
+const err23 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/1/properties/progress/properties/completed/const",keyword:"const",params:{allowedValue: 1},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err23];
+}
+else {
+vErrors.push(err23);
+}
+errors++;
+}
+var valid4 = _errs29 === errors;
+}
+else {
+var valid4 = true;
+}
+if(valid4){
+if(data9.total !== undefined && func0.call(data9, "total")){
+let data11 = data9.total;
+const _errs31 = errors;
+if(!((typeof data11 == "number") && (isFinite(data11)))){
+const err24 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/1/properties/progress/properties/total/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err24];
+}
+else {
+vErrors.push(err24);
+}
+errors++;
+}
+if(6 !== data11){
+const err25 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/1/properties/progress/properties/total/const",keyword:"const",params:{allowedValue: 6},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err25];
+}
+else {
+vErrors.push(err25);
+}
+errors++;
+}
+var valid4 = _errs31 === errors;
+}
+else {
+var valid4 = true;
+}
+if(valid4){
+if(data9.resumeToken !== undefined && func0.call(data9, "resumeToken")){
+const _errs33 = errors;
+if(typeof data9.resumeToken !== "string"){
+const err26 = {instancePath:instancePath+"/progress/resumeToken",schemaPath:"#/anyOf/1/properties/progress/properties/resumeToken/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err26];
+}
+else {
+vErrors.push(err26);
+}
+errors++;
+}
+var valid4 = _errs33 === errors;
+}
+else {
+var valid4 = true;
+}
+}
+}
+}
+}
+}
+else {
+const err27 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/1/properties/progress/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err27];
+}
+else {
+vErrors.push(err27);
+}
+errors++;
+}
+}
+var valid3 = _errs26 === errors;
+}
+else {
+var valid3 = true;
+}
+if(valid3){
+if(data.scope !== undefined && func0.call(data, "scope")){
+let data13 = data.scope;
+const _errs35 = errors;
+if(errors === _errs35){
+if(data13 && typeof data13 == "object" && !Array.isArray(data13)){
+let missing4;
+if((((((data13.tenantId === undefined) || (!(func0.call(data13, "tenantId")))) && (missing4 = "tenantId")) || (((data13.worldId === undefined) || (!(func0.call(data13, "worldId")))) && (missing4 = "worldId"))) || (((data13.timelineId === undefined) || (!(func0.call(data13, "timelineId")))) && (missing4 = "timelineId"))) || (((data13.spaceId === undefined) || (!(func0.call(data13, "spaceId")))) && (missing4 = "spaceId"))){
+const err28 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/1/properties/scope/required",keyword:"required",params:{missingProperty: missing4},message:"must have required property '"+missing4+"'"};
+if(vErrors === null){
+vErrors = [err28];
+}
+else {
+vErrors.push(err28);
+}
+errors++;
+}
+else {
+const _errs37 = errors;
+for(const key4 of Object.keys(data13)){
+if(!((((key4 === "tenantId") || (key4 === "worldId")) || (key4 === "timelineId")) || (key4 === "spaceId"))){
+const err29 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/1/properties/scope/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key4},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err29];
+}
+else {
+vErrors.push(err29);
+}
+errors++;
+break;
+}
+}
+if(_errs37 === errors){
+if(data13.tenantId !== undefined && func0.call(data13, "tenantId")){
+let data14 = data13.tenantId;
+const _errs38 = errors;
+if(errors === _errs38){
+if(typeof data14 === "string"){
+if(!pattern6.test(data14)){
+const err30 = {instancePath:instancePath+"/scope/tenantId",schemaPath:"#/anyOf/1/properties/scope/properties/tenantId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err30];
+}
+else {
+vErrors.push(err30);
+}
+errors++;
+}
+}
+else {
+const err31 = {instancePath:instancePath+"/scope/tenantId",schemaPath:"#/anyOf/1/properties/scope/properties/tenantId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err31];
+}
+else {
+vErrors.push(err31);
+}
+errors++;
+}
+}
+var valid5 = _errs38 === errors;
+}
+else {
+var valid5 = true;
+}
+if(valid5){
+if(data13.worldId !== undefined && func0.call(data13, "worldId")){
+let data15 = data13.worldId;
+const _errs40 = errors;
+if(errors === _errs40){
+if(typeof data15 === "string"){
+if(!pattern6.test(data15)){
+const err32 = {instancePath:instancePath+"/scope/worldId",schemaPath:"#/anyOf/1/properties/scope/properties/worldId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err32];
+}
+else {
+vErrors.push(err32);
+}
+errors++;
+}
+}
+else {
+const err33 = {instancePath:instancePath+"/scope/worldId",schemaPath:"#/anyOf/1/properties/scope/properties/worldId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err33];
+}
+else {
+vErrors.push(err33);
+}
+errors++;
+}
+}
+var valid5 = _errs40 === errors;
+}
+else {
+var valid5 = true;
+}
+if(valid5){
+if(data13.timelineId !== undefined && func0.call(data13, "timelineId")){
+let data16 = data13.timelineId;
+const _errs42 = errors;
+if(errors === _errs42){
+if(typeof data16 === "string"){
+if(!pattern6.test(data16)){
+const err34 = {instancePath:instancePath+"/scope/timelineId",schemaPath:"#/anyOf/1/properties/scope/properties/timelineId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err34];
+}
+else {
+vErrors.push(err34);
+}
+errors++;
+}
+}
+else {
+const err35 = {instancePath:instancePath+"/scope/timelineId",schemaPath:"#/anyOf/1/properties/scope/properties/timelineId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err35];
+}
+else {
+vErrors.push(err35);
+}
+errors++;
+}
+}
+var valid5 = _errs42 === errors;
+}
+else {
+var valid5 = true;
+}
+if(valid5){
+if(data13.spaceId !== undefined && func0.call(data13, "spaceId")){
+let data17 = data13.spaceId;
+const _errs44 = errors;
+if(errors === _errs44){
+if(typeof data17 === "string"){
+if(!pattern6.test(data17)){
+const err36 = {instancePath:instancePath+"/scope/spaceId",schemaPath:"#/anyOf/1/properties/scope/properties/spaceId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err36];
+}
+else {
+vErrors.push(err36);
+}
+errors++;
+}
+}
+else {
+const err37 = {instancePath:instancePath+"/scope/spaceId",schemaPath:"#/anyOf/1/properties/scope/properties/spaceId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err37];
+}
+else {
+vErrors.push(err37);
+}
+errors++;
+}
+}
+var valid5 = _errs44 === errors;
+}
+else {
+var valid5 = true;
+}
+}
+}
+}
+}
+}
+}
+else {
+const err38 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/1/properties/scope/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err38];
+}
+else {
+vErrors.push(err38);
+}
+errors++;
+}
+}
+var valid3 = _errs35 === errors;
+}
+else {
+var valid3 = true;
+}
+}
+}
+}
+}
+}
+}
+else {
+const err39 = {instancePath,schemaPath:"#/anyOf/1/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err39];
+}
+else {
+vErrors.push(err39);
+}
+errors++;
+}
+}
+var _valid0 = _errs19 === errors;
+valid0 = valid0 || _valid0;
+if(_valid0){
+if(props0 !== true){
+props0 = true;
+}
+}
+const _errs46 = errors;
+if(errors === _errs46){
+if(data && typeof data == "object" && !Array.isArray(data)){
+let missing5;
+if((((((data.requestId === undefined) || (!(func0.call(data, "requestId")))) && (missing5 = "requestId")) || (((data.state === undefined) || (!(func0.call(data, "state")))) && (missing5 = "state"))) || (((data.progress === undefined) || (!(func0.call(data, "progress")))) && (missing5 = "progress"))) || (((data.scope === undefined) || (!(func0.call(data, "scope")))) && (missing5 = "scope"))){
+const err40 = {instancePath,schemaPath:"#/anyOf/2/required",keyword:"required",params:{missingProperty: missing5},message:"must have required property '"+missing5+"'"};
+if(vErrors === null){
+vErrors = [err40];
+}
+else {
+vErrors.push(err40);
+}
+errors++;
+}
+else {
+const _errs48 = errors;
+for(const key5 of Object.keys(data)){
+if(!((((key5 === "requestId") || (key5 === "state")) || (key5 === "progress")) || (key5 === "scope"))){
+const err41 = {instancePath,schemaPath:"#/anyOf/2/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key5},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err41];
+}
+else {
+vErrors.push(err41);
+}
+errors++;
+break;
+}
+}
+if(_errs48 === errors){
+if(data.requestId !== undefined && func0.call(data, "requestId")){
+const _errs49 = errors;
+if(typeof data.requestId !== "string"){
+const err42 = {instancePath:instancePath+"/requestId",schemaPath:"#/anyOf/2/properties/requestId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err42];
+}
+else {
+vErrors.push(err42);
+}
+errors++;
+}
+var valid6 = _errs49 === errors;
+}
+else {
+var valid6 = true;
+}
+if(valid6){
+if(data.state !== undefined && func0.call(data, "state")){
+let data19 = data.state;
+const _errs51 = errors;
+if(typeof data19 !== "string"){
+const err43 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/2/properties/state/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err43];
+}
+else {
+vErrors.push(err43);
+}
+errors++;
+}
+if("membership_authorized" !== data19){
+const err44 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/2/properties/state/const",keyword:"const",params:{allowedValue: "membership_authorized"},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err44];
+}
+else {
+vErrors.push(err44);
+}
+errors++;
+}
+var valid6 = _errs51 === errors;
+}
+else {
+var valid6 = true;
+}
+if(valid6){
+if(data.progress !== undefined && func0.call(data, "progress")){
+let data20 = data.progress;
+const _errs53 = errors;
+if(errors === _errs53){
+if(data20 && typeof data20 == "object" && !Array.isArray(data20)){
+let missing6;
+if(((((data20.completed === undefined) || (!(func0.call(data20, "completed")))) && (missing6 = "completed")) || (((data20.total === undefined) || (!(func0.call(data20, "total")))) && (missing6 = "total"))) || (((data20.resumeToken === undefined) || (!(func0.call(data20, "resumeToken")))) && (missing6 = "resumeToken"))){
+const err45 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/2/properties/progress/required",keyword:"required",params:{missingProperty: missing6},message:"must have required property '"+missing6+"'"};
+if(vErrors === null){
+vErrors = [err45];
+}
+else {
+vErrors.push(err45);
+}
+errors++;
+}
+else {
+const _errs55 = errors;
+for(const key6 of Object.keys(data20)){
+if(!(((key6 === "completed") || (key6 === "total")) || (key6 === "resumeToken"))){
+const err46 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/2/properties/progress/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key6},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err46];
+}
+else {
+vErrors.push(err46);
+}
+errors++;
+break;
+}
+}
+if(_errs55 === errors){
+if(data20.completed !== undefined && func0.call(data20, "completed")){
+let data21 = data20.completed;
+const _errs56 = errors;
+if(!((typeof data21 == "number") && (isFinite(data21)))){
+const err47 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/2/properties/progress/properties/completed/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err47];
+}
+else {
+vErrors.push(err47);
+}
+errors++;
+}
+if(2 !== data21){
+const err48 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/2/properties/progress/properties/completed/const",keyword:"const",params:{allowedValue: 2},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err48];
+}
+else {
+vErrors.push(err48);
+}
+errors++;
+}
+var valid7 = _errs56 === errors;
+}
+else {
+var valid7 = true;
+}
+if(valid7){
+if(data20.total !== undefined && func0.call(data20, "total")){
+let data22 = data20.total;
+const _errs58 = errors;
+if(!((typeof data22 == "number") && (isFinite(data22)))){
+const err49 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/2/properties/progress/properties/total/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err49];
+}
+else {
+vErrors.push(err49);
+}
+errors++;
+}
+if(6 !== data22){
+const err50 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/2/properties/progress/properties/total/const",keyword:"const",params:{allowedValue: 6},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err50];
+}
+else {
+vErrors.push(err50);
+}
+errors++;
+}
+var valid7 = _errs58 === errors;
+}
+else {
+var valid7 = true;
+}
+if(valid7){
+if(data20.resumeToken !== undefined && func0.call(data20, "resumeToken")){
+const _errs60 = errors;
+if(typeof data20.resumeToken !== "string"){
+const err51 = {instancePath:instancePath+"/progress/resumeToken",schemaPath:"#/anyOf/2/properties/progress/properties/resumeToken/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err51];
+}
+else {
+vErrors.push(err51);
+}
+errors++;
+}
+var valid7 = _errs60 === errors;
+}
+else {
+var valid7 = true;
+}
+}
+}
+}
+}
+}
+else {
+const err52 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/2/properties/progress/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err52];
+}
+else {
+vErrors.push(err52);
+}
+errors++;
+}
+}
+var valid6 = _errs53 === errors;
+}
+else {
+var valid6 = true;
+}
+if(valid6){
+if(data.scope !== undefined && func0.call(data, "scope")){
+let data24 = data.scope;
+const _errs62 = errors;
+if(errors === _errs62){
+if(data24 && typeof data24 == "object" && !Array.isArray(data24)){
+let missing7;
+if((((((data24.tenantId === undefined) || (!(func0.call(data24, "tenantId")))) && (missing7 = "tenantId")) || (((data24.worldId === undefined) || (!(func0.call(data24, "worldId")))) && (missing7 = "worldId"))) || (((data24.timelineId === undefined) || (!(func0.call(data24, "timelineId")))) && (missing7 = "timelineId"))) || (((data24.spaceId === undefined) || (!(func0.call(data24, "spaceId")))) && (missing7 = "spaceId"))){
+const err53 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/2/properties/scope/required",keyword:"required",params:{missingProperty: missing7},message:"must have required property '"+missing7+"'"};
+if(vErrors === null){
+vErrors = [err53];
+}
+else {
+vErrors.push(err53);
+}
+errors++;
+}
+else {
+const _errs64 = errors;
+for(const key7 of Object.keys(data24)){
+if(!((((key7 === "tenantId") || (key7 === "worldId")) || (key7 === "timelineId")) || (key7 === "spaceId"))){
+const err54 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/2/properties/scope/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key7},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err54];
+}
+else {
+vErrors.push(err54);
+}
+errors++;
+break;
+}
+}
+if(_errs64 === errors){
+if(data24.tenantId !== undefined && func0.call(data24, "tenantId")){
+let data25 = data24.tenantId;
+const _errs65 = errors;
+if(errors === _errs65){
+if(typeof data25 === "string"){
+if(!pattern6.test(data25)){
+const err55 = {instancePath:instancePath+"/scope/tenantId",schemaPath:"#/anyOf/2/properties/scope/properties/tenantId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err55];
+}
+else {
+vErrors.push(err55);
+}
+errors++;
+}
+}
+else {
+const err56 = {instancePath:instancePath+"/scope/tenantId",schemaPath:"#/anyOf/2/properties/scope/properties/tenantId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err56];
+}
+else {
+vErrors.push(err56);
+}
+errors++;
+}
+}
+var valid8 = _errs65 === errors;
+}
+else {
+var valid8 = true;
+}
+if(valid8){
+if(data24.worldId !== undefined && func0.call(data24, "worldId")){
+let data26 = data24.worldId;
+const _errs67 = errors;
+if(errors === _errs67){
+if(typeof data26 === "string"){
+if(!pattern6.test(data26)){
+const err57 = {instancePath:instancePath+"/scope/worldId",schemaPath:"#/anyOf/2/properties/scope/properties/worldId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err57];
+}
+else {
+vErrors.push(err57);
+}
+errors++;
+}
+}
+else {
+const err58 = {instancePath:instancePath+"/scope/worldId",schemaPath:"#/anyOf/2/properties/scope/properties/worldId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err58];
+}
+else {
+vErrors.push(err58);
+}
+errors++;
+}
+}
+var valid8 = _errs67 === errors;
+}
+else {
+var valid8 = true;
+}
+if(valid8){
+if(data24.timelineId !== undefined && func0.call(data24, "timelineId")){
+let data27 = data24.timelineId;
+const _errs69 = errors;
+if(errors === _errs69){
+if(typeof data27 === "string"){
+if(!pattern6.test(data27)){
+const err59 = {instancePath:instancePath+"/scope/timelineId",schemaPath:"#/anyOf/2/properties/scope/properties/timelineId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err59];
+}
+else {
+vErrors.push(err59);
+}
+errors++;
+}
+}
+else {
+const err60 = {instancePath:instancePath+"/scope/timelineId",schemaPath:"#/anyOf/2/properties/scope/properties/timelineId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err60];
+}
+else {
+vErrors.push(err60);
+}
+errors++;
+}
+}
+var valid8 = _errs69 === errors;
+}
+else {
+var valid8 = true;
+}
+if(valid8){
+if(data24.spaceId !== undefined && func0.call(data24, "spaceId")){
+let data28 = data24.spaceId;
+const _errs71 = errors;
+if(errors === _errs71){
+if(typeof data28 === "string"){
+if(!pattern6.test(data28)){
+const err61 = {instancePath:instancePath+"/scope/spaceId",schemaPath:"#/anyOf/2/properties/scope/properties/spaceId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err61];
+}
+else {
+vErrors.push(err61);
+}
+errors++;
+}
+}
+else {
+const err62 = {instancePath:instancePath+"/scope/spaceId",schemaPath:"#/anyOf/2/properties/scope/properties/spaceId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err62];
+}
+else {
+vErrors.push(err62);
+}
+errors++;
+}
+}
+var valid8 = _errs71 === errors;
+}
+else {
+var valid8 = true;
+}
+}
+}
+}
+}
+}
+}
+else {
+const err63 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/2/properties/scope/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err63];
+}
+else {
+vErrors.push(err63);
+}
+errors++;
+}
+}
+var valid6 = _errs62 === errors;
+}
+else {
+var valid6 = true;
+}
+}
+}
+}
+}
+}
+}
+else {
+const err64 = {instancePath,schemaPath:"#/anyOf/2/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err64];
+}
+else {
+vErrors.push(err64);
+}
+errors++;
+}
+}
+var _valid0 = _errs46 === errors;
+valid0 = valid0 || _valid0;
+if(_valid0){
+if(props0 !== true){
+props0 = true;
+}
+}
+const _errs73 = errors;
+if(errors === _errs73){
+if(data && typeof data == "object" && !Array.isArray(data)){
+let missing8;
+if((((((data.requestId === undefined) || (!(func0.call(data, "requestId")))) && (missing8 = "requestId")) || (((data.state === undefined) || (!(func0.call(data, "state")))) && (missing8 = "state"))) || (((data.progress === undefined) || (!(func0.call(data, "progress")))) && (missing8 = "progress"))) || (((data.scope === undefined) || (!(func0.call(data, "scope")))) && (missing8 = "scope"))){
+const err65 = {instancePath,schemaPath:"#/anyOf/3/required",keyword:"required",params:{missingProperty: missing8},message:"must have required property '"+missing8+"'"};
+if(vErrors === null){
+vErrors = [err65];
+}
+else {
+vErrors.push(err65);
+}
+errors++;
+}
+else {
+const _errs75 = errors;
+for(const key8 of Object.keys(data)){
+if(!((((key8 === "requestId") || (key8 === "state")) || (key8 === "progress")) || (key8 === "scope"))){
+const err66 = {instancePath,schemaPath:"#/anyOf/3/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key8},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err66];
+}
+else {
+vErrors.push(err66);
+}
+errors++;
+break;
+}
+}
+if(_errs75 === errors){
+if(data.requestId !== undefined && func0.call(data, "requestId")){
+const _errs76 = errors;
+if(typeof data.requestId !== "string"){
+const err67 = {instancePath:instancePath+"/requestId",schemaPath:"#/anyOf/3/properties/requestId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err67];
+}
+else {
+vErrors.push(err67);
+}
+errors++;
+}
+var valid9 = _errs76 === errors;
+}
+else {
+var valid9 = true;
+}
+if(valid9){
+if(data.state !== undefined && func0.call(data, "state")){
+let data30 = data.state;
+const _errs78 = errors;
+if(typeof data30 !== "string"){
+const err68 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/3/properties/state/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err68];
+}
+else {
+vErrors.push(err68);
+}
+errors++;
+}
+if("joining_space" !== data30){
+const err69 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/3/properties/state/const",keyword:"const",params:{allowedValue: "joining_space"},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err69];
+}
+else {
+vErrors.push(err69);
+}
+errors++;
+}
+var valid9 = _errs78 === errors;
+}
+else {
+var valid9 = true;
+}
+if(valid9){
+if(data.progress !== undefined && func0.call(data, "progress")){
+let data31 = data.progress;
+const _errs80 = errors;
+if(errors === _errs80){
+if(data31 && typeof data31 == "object" && !Array.isArray(data31)){
+let missing9;
+if(((((data31.completed === undefined) || (!(func0.call(data31, "completed")))) && (missing9 = "completed")) || (((data31.total === undefined) || (!(func0.call(data31, "total")))) && (missing9 = "total"))) || (((data31.resumeToken === undefined) || (!(func0.call(data31, "resumeToken")))) && (missing9 = "resumeToken"))){
+const err70 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/3/properties/progress/required",keyword:"required",params:{missingProperty: missing9},message:"must have required property '"+missing9+"'"};
+if(vErrors === null){
+vErrors = [err70];
+}
+else {
+vErrors.push(err70);
+}
+errors++;
+}
+else {
+const _errs82 = errors;
+for(const key9 of Object.keys(data31)){
+if(!(((key9 === "completed") || (key9 === "total")) || (key9 === "resumeToken"))){
+const err71 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/3/properties/progress/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key9},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err71];
+}
+else {
+vErrors.push(err71);
+}
+errors++;
+break;
+}
+}
+if(_errs82 === errors){
+if(data31.completed !== undefined && func0.call(data31, "completed")){
+let data32 = data31.completed;
+const _errs83 = errors;
+if(!((typeof data32 == "number") && (isFinite(data32)))){
+const err72 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/3/properties/progress/properties/completed/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err72];
+}
+else {
+vErrors.push(err72);
+}
+errors++;
+}
+if(3 !== data32){
+const err73 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/3/properties/progress/properties/completed/const",keyword:"const",params:{allowedValue: 3},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err73];
+}
+else {
+vErrors.push(err73);
+}
+errors++;
+}
+var valid10 = _errs83 === errors;
+}
+else {
+var valid10 = true;
+}
+if(valid10){
+if(data31.total !== undefined && func0.call(data31, "total")){
+let data33 = data31.total;
+const _errs85 = errors;
+if(!((typeof data33 == "number") && (isFinite(data33)))){
+const err74 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/3/properties/progress/properties/total/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err74];
+}
+else {
+vErrors.push(err74);
+}
+errors++;
+}
+if(6 !== data33){
+const err75 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/3/properties/progress/properties/total/const",keyword:"const",params:{allowedValue: 6},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err75];
+}
+else {
+vErrors.push(err75);
+}
+errors++;
+}
+var valid10 = _errs85 === errors;
+}
+else {
+var valid10 = true;
+}
+if(valid10){
+if(data31.resumeToken !== undefined && func0.call(data31, "resumeToken")){
+const _errs87 = errors;
+if(typeof data31.resumeToken !== "string"){
+const err76 = {instancePath:instancePath+"/progress/resumeToken",schemaPath:"#/anyOf/3/properties/progress/properties/resumeToken/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err76];
+}
+else {
+vErrors.push(err76);
+}
+errors++;
+}
+var valid10 = _errs87 === errors;
+}
+else {
+var valid10 = true;
+}
+}
+}
+}
+}
+}
+else {
+const err77 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/3/properties/progress/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err77];
+}
+else {
+vErrors.push(err77);
+}
+errors++;
+}
+}
+var valid9 = _errs80 === errors;
+}
+else {
+var valid9 = true;
+}
+if(valid9){
+if(data.scope !== undefined && func0.call(data, "scope")){
+let data35 = data.scope;
+const _errs89 = errors;
+if(errors === _errs89){
+if(data35 && typeof data35 == "object" && !Array.isArray(data35)){
+let missing10;
+if((((((data35.tenantId === undefined) || (!(func0.call(data35, "tenantId")))) && (missing10 = "tenantId")) || (((data35.worldId === undefined) || (!(func0.call(data35, "worldId")))) && (missing10 = "worldId"))) || (((data35.timelineId === undefined) || (!(func0.call(data35, "timelineId")))) && (missing10 = "timelineId"))) || (((data35.spaceId === undefined) || (!(func0.call(data35, "spaceId")))) && (missing10 = "spaceId"))){
+const err78 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/3/properties/scope/required",keyword:"required",params:{missingProperty: missing10},message:"must have required property '"+missing10+"'"};
+if(vErrors === null){
+vErrors = [err78];
+}
+else {
+vErrors.push(err78);
+}
+errors++;
+}
+else {
+const _errs91 = errors;
+for(const key10 of Object.keys(data35)){
+if(!((((key10 === "tenantId") || (key10 === "worldId")) || (key10 === "timelineId")) || (key10 === "spaceId"))){
+const err79 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/3/properties/scope/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key10},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err79];
+}
+else {
+vErrors.push(err79);
+}
+errors++;
+break;
+}
+}
+if(_errs91 === errors){
+if(data35.tenantId !== undefined && func0.call(data35, "tenantId")){
+let data36 = data35.tenantId;
+const _errs92 = errors;
+if(errors === _errs92){
+if(typeof data36 === "string"){
+if(!pattern6.test(data36)){
+const err80 = {instancePath:instancePath+"/scope/tenantId",schemaPath:"#/anyOf/3/properties/scope/properties/tenantId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err80];
+}
+else {
+vErrors.push(err80);
+}
+errors++;
+}
+}
+else {
+const err81 = {instancePath:instancePath+"/scope/tenantId",schemaPath:"#/anyOf/3/properties/scope/properties/tenantId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err81];
+}
+else {
+vErrors.push(err81);
+}
+errors++;
+}
+}
+var valid11 = _errs92 === errors;
+}
+else {
+var valid11 = true;
+}
+if(valid11){
+if(data35.worldId !== undefined && func0.call(data35, "worldId")){
+let data37 = data35.worldId;
+const _errs94 = errors;
+if(errors === _errs94){
+if(typeof data37 === "string"){
+if(!pattern6.test(data37)){
+const err82 = {instancePath:instancePath+"/scope/worldId",schemaPath:"#/anyOf/3/properties/scope/properties/worldId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err82];
+}
+else {
+vErrors.push(err82);
+}
+errors++;
+}
+}
+else {
+const err83 = {instancePath:instancePath+"/scope/worldId",schemaPath:"#/anyOf/3/properties/scope/properties/worldId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err83];
+}
+else {
+vErrors.push(err83);
+}
+errors++;
+}
+}
+var valid11 = _errs94 === errors;
+}
+else {
+var valid11 = true;
+}
+if(valid11){
+if(data35.timelineId !== undefined && func0.call(data35, "timelineId")){
+let data38 = data35.timelineId;
+const _errs96 = errors;
+if(errors === _errs96){
+if(typeof data38 === "string"){
+if(!pattern6.test(data38)){
+const err84 = {instancePath:instancePath+"/scope/timelineId",schemaPath:"#/anyOf/3/properties/scope/properties/timelineId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err84];
+}
+else {
+vErrors.push(err84);
+}
+errors++;
+}
+}
+else {
+const err85 = {instancePath:instancePath+"/scope/timelineId",schemaPath:"#/anyOf/3/properties/scope/properties/timelineId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err85];
+}
+else {
+vErrors.push(err85);
+}
+errors++;
+}
+}
+var valid11 = _errs96 === errors;
+}
+else {
+var valid11 = true;
+}
+if(valid11){
+if(data35.spaceId !== undefined && func0.call(data35, "spaceId")){
+let data39 = data35.spaceId;
+const _errs98 = errors;
+if(errors === _errs98){
+if(typeof data39 === "string"){
+if(!pattern6.test(data39)){
+const err86 = {instancePath:instancePath+"/scope/spaceId",schemaPath:"#/anyOf/3/properties/scope/properties/spaceId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err86];
+}
+else {
+vErrors.push(err86);
+}
+errors++;
+}
+}
+else {
+const err87 = {instancePath:instancePath+"/scope/spaceId",schemaPath:"#/anyOf/3/properties/scope/properties/spaceId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err87];
+}
+else {
+vErrors.push(err87);
+}
+errors++;
+}
+}
+var valid11 = _errs98 === errors;
+}
+else {
+var valid11 = true;
+}
+}
+}
+}
+}
+}
+}
+else {
+const err88 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/3/properties/scope/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err88];
+}
+else {
+vErrors.push(err88);
+}
+errors++;
+}
+}
+var valid9 = _errs89 === errors;
+}
+else {
+var valid9 = true;
+}
+}
+}
+}
+}
+}
+}
+else {
+const err89 = {instancePath,schemaPath:"#/anyOf/3/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err89];
+}
+else {
+vErrors.push(err89);
+}
+errors++;
+}
+}
+var _valid0 = _errs73 === errors;
+valid0 = valid0 || _valid0;
+if(_valid0){
+if(props0 !== true){
+props0 = true;
+}
+}
+const _errs100 = errors;
+if(errors === _errs100){
+if(data && typeof data == "object" && !Array.isArray(data)){
+let missing11;
+if(((((((data.requestId === undefined) || (!(func0.call(data, "requestId")))) && (missing11 = "requestId")) || (((data.state === undefined) || (!(func0.call(data, "state")))) && (missing11 = "state"))) || (((data.progress === undefined) || (!(func0.call(data, "progress")))) && (missing11 = "progress"))) || (((data.scope === undefined) || (!(func0.call(data, "scope")))) && (missing11 = "scope"))) || (((data.projectionRevision === undefined) || (!(func0.call(data, "projectionRevision")))) && (missing11 = "projectionRevision"))){
+const err90 = {instancePath,schemaPath:"#/anyOf/4/required",keyword:"required",params:{missingProperty: missing11},message:"must have required property '"+missing11+"'"};
+if(vErrors === null){
+vErrors = [err90];
+}
+else {
+vErrors.push(err90);
+}
+errors++;
+}
+else {
+const _errs102 = errors;
+for(const key11 of Object.keys(data)){
+if(!(((((key11 === "requestId") || (key11 === "state")) || (key11 === "progress")) || (key11 === "scope")) || (key11 === "projectionRevision"))){
+const err91 = {instancePath,schemaPath:"#/anyOf/4/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key11},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err91];
+}
+else {
+vErrors.push(err91);
+}
+errors++;
+break;
+}
+}
+if(_errs102 === errors){
+if(data.requestId !== undefined && func0.call(data, "requestId")){
+const _errs103 = errors;
+if(typeof data.requestId !== "string"){
+const err92 = {instancePath:instancePath+"/requestId",schemaPath:"#/anyOf/4/properties/requestId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err92];
+}
+else {
+vErrors.push(err92);
+}
+errors++;
+}
+var valid12 = _errs103 === errors;
+}
+else {
+var valid12 = true;
+}
+if(valid12){
+if(data.state !== undefined && func0.call(data, "state")){
+let data41 = data.state;
+const _errs105 = errors;
+if(typeof data41 !== "string"){
+const err93 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/4/properties/state/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err93];
+}
+else {
+vErrors.push(err93);
+}
+errors++;
+}
+if("snapshot_ready" !== data41){
+const err94 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/4/properties/state/const",keyword:"const",params:{allowedValue: "snapshot_ready"},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err94];
+}
+else {
+vErrors.push(err94);
+}
+errors++;
+}
+var valid12 = _errs105 === errors;
+}
+else {
+var valid12 = true;
+}
+if(valid12){
+if(data.progress !== undefined && func0.call(data, "progress")){
+let data42 = data.progress;
+const _errs107 = errors;
+if(errors === _errs107){
+if(data42 && typeof data42 == "object" && !Array.isArray(data42)){
+let missing12;
+if(((((data42.completed === undefined) || (!(func0.call(data42, "completed")))) && (missing12 = "completed")) || (((data42.total === undefined) || (!(func0.call(data42, "total")))) && (missing12 = "total"))) || (((data42.resumeToken === undefined) || (!(func0.call(data42, "resumeToken")))) && (missing12 = "resumeToken"))){
+const err95 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/4/properties/progress/required",keyword:"required",params:{missingProperty: missing12},message:"must have required property '"+missing12+"'"};
+if(vErrors === null){
+vErrors = [err95];
+}
+else {
+vErrors.push(err95);
+}
+errors++;
+}
+else {
+const _errs109 = errors;
+for(const key12 of Object.keys(data42)){
+if(!(((key12 === "completed") || (key12 === "total")) || (key12 === "resumeToken"))){
+const err96 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/4/properties/progress/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key12},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err96];
+}
+else {
+vErrors.push(err96);
+}
+errors++;
+break;
+}
+}
+if(_errs109 === errors){
+if(data42.completed !== undefined && func0.call(data42, "completed")){
+let data43 = data42.completed;
+const _errs110 = errors;
+if(!((typeof data43 == "number") && (isFinite(data43)))){
+const err97 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/4/properties/progress/properties/completed/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err97];
+}
+else {
+vErrors.push(err97);
+}
+errors++;
+}
+if(4 !== data43){
+const err98 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/4/properties/progress/properties/completed/const",keyword:"const",params:{allowedValue: 4},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err98];
+}
+else {
+vErrors.push(err98);
+}
+errors++;
+}
+var valid13 = _errs110 === errors;
+}
+else {
+var valid13 = true;
+}
+if(valid13){
+if(data42.total !== undefined && func0.call(data42, "total")){
+let data44 = data42.total;
+const _errs112 = errors;
+if(!((typeof data44 == "number") && (isFinite(data44)))){
+const err99 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/4/properties/progress/properties/total/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err99];
+}
+else {
+vErrors.push(err99);
+}
+errors++;
+}
+if(6 !== data44){
+const err100 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/4/properties/progress/properties/total/const",keyword:"const",params:{allowedValue: 6},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err100];
+}
+else {
+vErrors.push(err100);
+}
+errors++;
+}
+var valid13 = _errs112 === errors;
+}
+else {
+var valid13 = true;
+}
+if(valid13){
+if(data42.resumeToken !== undefined && func0.call(data42, "resumeToken")){
+const _errs114 = errors;
+if(typeof data42.resumeToken !== "string"){
+const err101 = {instancePath:instancePath+"/progress/resumeToken",schemaPath:"#/anyOf/4/properties/progress/properties/resumeToken/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err101];
+}
+else {
+vErrors.push(err101);
+}
+errors++;
+}
+var valid13 = _errs114 === errors;
+}
+else {
+var valid13 = true;
+}
+}
+}
+}
+}
+}
+else {
+const err102 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/4/properties/progress/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err102];
+}
+else {
+vErrors.push(err102);
+}
+errors++;
+}
+}
+var valid12 = _errs107 === errors;
+}
+else {
+var valid12 = true;
+}
+if(valid12){
+if(data.scope !== undefined && func0.call(data, "scope")){
+let data46 = data.scope;
+const _errs116 = errors;
+if(errors === _errs116){
+if(data46 && typeof data46 == "object" && !Array.isArray(data46)){
+let missing13;
+if((((((data46.tenantId === undefined) || (!(func0.call(data46, "tenantId")))) && (missing13 = "tenantId")) || (((data46.worldId === undefined) || (!(func0.call(data46, "worldId")))) && (missing13 = "worldId"))) || (((data46.timelineId === undefined) || (!(func0.call(data46, "timelineId")))) && (missing13 = "timelineId"))) || (((data46.spaceId === undefined) || (!(func0.call(data46, "spaceId")))) && (missing13 = "spaceId"))){
+const err103 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/4/properties/scope/required",keyword:"required",params:{missingProperty: missing13},message:"must have required property '"+missing13+"'"};
+if(vErrors === null){
+vErrors = [err103];
+}
+else {
+vErrors.push(err103);
+}
+errors++;
+}
+else {
+const _errs118 = errors;
+for(const key13 of Object.keys(data46)){
+if(!((((key13 === "tenantId") || (key13 === "worldId")) || (key13 === "timelineId")) || (key13 === "spaceId"))){
+const err104 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/4/properties/scope/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key13},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err104];
+}
+else {
+vErrors.push(err104);
+}
+errors++;
+break;
+}
+}
+if(_errs118 === errors){
+if(data46.tenantId !== undefined && func0.call(data46, "tenantId")){
+let data47 = data46.tenantId;
+const _errs119 = errors;
+if(errors === _errs119){
+if(typeof data47 === "string"){
+if(!pattern6.test(data47)){
+const err105 = {instancePath:instancePath+"/scope/tenantId",schemaPath:"#/anyOf/4/properties/scope/properties/tenantId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err105];
+}
+else {
+vErrors.push(err105);
+}
+errors++;
+}
+}
+else {
+const err106 = {instancePath:instancePath+"/scope/tenantId",schemaPath:"#/anyOf/4/properties/scope/properties/tenantId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err106];
+}
+else {
+vErrors.push(err106);
+}
+errors++;
+}
+}
+var valid14 = _errs119 === errors;
+}
+else {
+var valid14 = true;
+}
+if(valid14){
+if(data46.worldId !== undefined && func0.call(data46, "worldId")){
+let data48 = data46.worldId;
+const _errs121 = errors;
+if(errors === _errs121){
+if(typeof data48 === "string"){
+if(!pattern6.test(data48)){
+const err107 = {instancePath:instancePath+"/scope/worldId",schemaPath:"#/anyOf/4/properties/scope/properties/worldId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err107];
+}
+else {
+vErrors.push(err107);
+}
+errors++;
+}
+}
+else {
+const err108 = {instancePath:instancePath+"/scope/worldId",schemaPath:"#/anyOf/4/properties/scope/properties/worldId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err108];
+}
+else {
+vErrors.push(err108);
+}
+errors++;
+}
+}
+var valid14 = _errs121 === errors;
+}
+else {
+var valid14 = true;
+}
+if(valid14){
+if(data46.timelineId !== undefined && func0.call(data46, "timelineId")){
+let data49 = data46.timelineId;
+const _errs123 = errors;
+if(errors === _errs123){
+if(typeof data49 === "string"){
+if(!pattern6.test(data49)){
+const err109 = {instancePath:instancePath+"/scope/timelineId",schemaPath:"#/anyOf/4/properties/scope/properties/timelineId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err109];
+}
+else {
+vErrors.push(err109);
+}
+errors++;
+}
+}
+else {
+const err110 = {instancePath:instancePath+"/scope/timelineId",schemaPath:"#/anyOf/4/properties/scope/properties/timelineId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err110];
+}
+else {
+vErrors.push(err110);
+}
+errors++;
+}
+}
+var valid14 = _errs123 === errors;
+}
+else {
+var valid14 = true;
+}
+if(valid14){
+if(data46.spaceId !== undefined && func0.call(data46, "spaceId")){
+let data50 = data46.spaceId;
+const _errs125 = errors;
+if(errors === _errs125){
+if(typeof data50 === "string"){
+if(!pattern6.test(data50)){
+const err111 = {instancePath:instancePath+"/scope/spaceId",schemaPath:"#/anyOf/4/properties/scope/properties/spaceId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err111];
+}
+else {
+vErrors.push(err111);
+}
+errors++;
+}
+}
+else {
+const err112 = {instancePath:instancePath+"/scope/spaceId",schemaPath:"#/anyOf/4/properties/scope/properties/spaceId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err112];
+}
+else {
+vErrors.push(err112);
+}
+errors++;
+}
+}
+var valid14 = _errs125 === errors;
+}
+else {
+var valid14 = true;
+}
+}
+}
+}
+}
+}
+}
+else {
+const err113 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/4/properties/scope/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err113];
+}
+else {
+vErrors.push(err113);
+}
+errors++;
+}
+}
+var valid12 = _errs116 === errors;
+}
+else {
+var valid12 = true;
+}
+if(valid12){
+if(data.projectionRevision !== undefined && func0.call(data, "projectionRevision")){
+let data51 = data.projectionRevision;
+const _errs127 = errors;
+if(errors === _errs127){
+if(typeof data51 === "string"){
+if(!pattern4.test(data51)){
+const err114 = {instancePath:instancePath+"/projectionRevision",schemaPath:"#/anyOf/4/properties/projectionRevision/pattern",keyword:"pattern",params:{pattern: "^(?:0|[1-9][0-9]*)$"},message:"must match pattern \""+"^(?:0|[1-9][0-9]*)$"+"\""};
+if(vErrors === null){
+vErrors = [err114];
+}
+else {
+vErrors.push(err114);
+}
+errors++;
+}
+}
+else {
+const err115 = {instancePath:instancePath+"/projectionRevision",schemaPath:"#/anyOf/4/properties/projectionRevision/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err115];
+}
+else {
+vErrors.push(err115);
+}
+errors++;
+}
+}
+var valid12 = _errs127 === errors;
+}
+else {
+var valid12 = true;
+}
+}
+}
+}
+}
+}
+}
+}
+else {
+const err116 = {instancePath,schemaPath:"#/anyOf/4/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err116];
+}
+else {
+vErrors.push(err116);
+}
+errors++;
+}
+}
+var _valid0 = _errs100 === errors;
+valid0 = valid0 || _valid0;
+if(_valid0){
+if(props0 !== true){
+props0 = true;
+}
+}
+const _errs129 = errors;
+if(errors === _errs129){
+if(data && typeof data == "object" && !Array.isArray(data)){
+let missing14;
+if(((((((data.requestId === undefined) || (!(func0.call(data, "requestId")))) && (missing14 = "requestId")) || (((data.state === undefined) || (!(func0.call(data, "state")))) && (missing14 = "state"))) || (((data.progress === undefined) || (!(func0.call(data, "progress")))) && (missing14 = "progress"))) || (((data.scope === undefined) || (!(func0.call(data, "scope")))) && (missing14 = "scope"))) || (((data.projectionRevision === undefined) || (!(func0.call(data, "projectionRevision")))) && (missing14 = "projectionRevision"))){
+const err117 = {instancePath,schemaPath:"#/anyOf/5/required",keyword:"required",params:{missingProperty: missing14},message:"must have required property '"+missing14+"'"};
+if(vErrors === null){
+vErrors = [err117];
+}
+else {
+vErrors.push(err117);
+}
+errors++;
+}
+else {
+const _errs131 = errors;
+for(const key14 of Object.keys(data)){
+if(!(((((key14 === "requestId") || (key14 === "state")) || (key14 === "progress")) || (key14 === "scope")) || (key14 === "projectionRevision"))){
+const err118 = {instancePath,schemaPath:"#/anyOf/5/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key14},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err118];
+}
+else {
+vErrors.push(err118);
+}
+errors++;
+break;
+}
+}
+if(_errs131 === errors){
+if(data.requestId !== undefined && func0.call(data, "requestId")){
+const _errs132 = errors;
+if(typeof data.requestId !== "string"){
+const err119 = {instancePath:instancePath+"/requestId",schemaPath:"#/anyOf/5/properties/requestId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err119];
+}
+else {
+vErrors.push(err119);
+}
+errors++;
+}
+var valid15 = _errs132 === errors;
+}
+else {
+var valid15 = true;
+}
+if(valid15){
+if(data.state !== undefined && func0.call(data, "state")){
+let data53 = data.state;
+const _errs134 = errors;
+if(typeof data53 !== "string"){
+const err120 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/5/properties/state/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err120];
+}
+else {
+vErrors.push(err120);
+}
+errors++;
+}
+if("critical_assets_ready" !== data53){
+const err121 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/5/properties/state/const",keyword:"const",params:{allowedValue: "critical_assets_ready"},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err121];
+}
+else {
+vErrors.push(err121);
+}
+errors++;
+}
+var valid15 = _errs134 === errors;
+}
+else {
+var valid15 = true;
+}
+if(valid15){
+if(data.progress !== undefined && func0.call(data, "progress")){
+let data54 = data.progress;
+const _errs136 = errors;
+if(errors === _errs136){
+if(data54 && typeof data54 == "object" && !Array.isArray(data54)){
+let missing15;
+if(((((data54.completed === undefined) || (!(func0.call(data54, "completed")))) && (missing15 = "completed")) || (((data54.total === undefined) || (!(func0.call(data54, "total")))) && (missing15 = "total"))) || (((data54.resumeToken === undefined) || (!(func0.call(data54, "resumeToken")))) && (missing15 = "resumeToken"))){
+const err122 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/5/properties/progress/required",keyword:"required",params:{missingProperty: missing15},message:"must have required property '"+missing15+"'"};
+if(vErrors === null){
+vErrors = [err122];
+}
+else {
+vErrors.push(err122);
+}
+errors++;
+}
+else {
+const _errs138 = errors;
+for(const key15 of Object.keys(data54)){
+if(!(((key15 === "completed") || (key15 === "total")) || (key15 === "resumeToken"))){
+const err123 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/5/properties/progress/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key15},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err123];
+}
+else {
+vErrors.push(err123);
+}
+errors++;
+break;
+}
+}
+if(_errs138 === errors){
+if(data54.completed !== undefined && func0.call(data54, "completed")){
+let data55 = data54.completed;
+const _errs139 = errors;
+if(!((typeof data55 == "number") && (isFinite(data55)))){
+const err124 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/5/properties/progress/properties/completed/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err124];
+}
+else {
+vErrors.push(err124);
+}
+errors++;
+}
+if(5 !== data55){
+const err125 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/5/properties/progress/properties/completed/const",keyword:"const",params:{allowedValue: 5},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err125];
+}
+else {
+vErrors.push(err125);
+}
+errors++;
+}
+var valid16 = _errs139 === errors;
+}
+else {
+var valid16 = true;
+}
+if(valid16){
+if(data54.total !== undefined && func0.call(data54, "total")){
+let data56 = data54.total;
+const _errs141 = errors;
+if(!((typeof data56 == "number") && (isFinite(data56)))){
+const err126 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/5/properties/progress/properties/total/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err126];
+}
+else {
+vErrors.push(err126);
+}
+errors++;
+}
+if(6 !== data56){
+const err127 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/5/properties/progress/properties/total/const",keyword:"const",params:{allowedValue: 6},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err127];
+}
+else {
+vErrors.push(err127);
+}
+errors++;
+}
+var valid16 = _errs141 === errors;
+}
+else {
+var valid16 = true;
+}
+if(valid16){
+if(data54.resumeToken !== undefined && func0.call(data54, "resumeToken")){
+const _errs143 = errors;
+if(typeof data54.resumeToken !== "string"){
+const err128 = {instancePath:instancePath+"/progress/resumeToken",schemaPath:"#/anyOf/5/properties/progress/properties/resumeToken/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err128];
+}
+else {
+vErrors.push(err128);
+}
+errors++;
+}
+var valid16 = _errs143 === errors;
+}
+else {
+var valid16 = true;
+}
+}
+}
+}
+}
+}
+else {
+const err129 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/5/properties/progress/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err129];
+}
+else {
+vErrors.push(err129);
+}
+errors++;
+}
+}
+var valid15 = _errs136 === errors;
+}
+else {
+var valid15 = true;
+}
+if(valid15){
+if(data.scope !== undefined && func0.call(data, "scope")){
+let data58 = data.scope;
+const _errs145 = errors;
+if(errors === _errs145){
+if(data58 && typeof data58 == "object" && !Array.isArray(data58)){
+let missing16;
+if((((((data58.tenantId === undefined) || (!(func0.call(data58, "tenantId")))) && (missing16 = "tenantId")) || (((data58.worldId === undefined) || (!(func0.call(data58, "worldId")))) && (missing16 = "worldId"))) || (((data58.timelineId === undefined) || (!(func0.call(data58, "timelineId")))) && (missing16 = "timelineId"))) || (((data58.spaceId === undefined) || (!(func0.call(data58, "spaceId")))) && (missing16 = "spaceId"))){
+const err130 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/5/properties/scope/required",keyword:"required",params:{missingProperty: missing16},message:"must have required property '"+missing16+"'"};
+if(vErrors === null){
+vErrors = [err130];
+}
+else {
+vErrors.push(err130);
+}
+errors++;
+}
+else {
+const _errs147 = errors;
+for(const key16 of Object.keys(data58)){
+if(!((((key16 === "tenantId") || (key16 === "worldId")) || (key16 === "timelineId")) || (key16 === "spaceId"))){
+const err131 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/5/properties/scope/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key16},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err131];
+}
+else {
+vErrors.push(err131);
+}
+errors++;
+break;
+}
+}
+if(_errs147 === errors){
+if(data58.tenantId !== undefined && func0.call(data58, "tenantId")){
+let data59 = data58.tenantId;
+const _errs148 = errors;
+if(errors === _errs148){
+if(typeof data59 === "string"){
+if(!pattern6.test(data59)){
+const err132 = {instancePath:instancePath+"/scope/tenantId",schemaPath:"#/anyOf/5/properties/scope/properties/tenantId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err132];
+}
+else {
+vErrors.push(err132);
+}
+errors++;
+}
+}
+else {
+const err133 = {instancePath:instancePath+"/scope/tenantId",schemaPath:"#/anyOf/5/properties/scope/properties/tenantId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err133];
+}
+else {
+vErrors.push(err133);
+}
+errors++;
+}
+}
+var valid17 = _errs148 === errors;
+}
+else {
+var valid17 = true;
+}
+if(valid17){
+if(data58.worldId !== undefined && func0.call(data58, "worldId")){
+let data60 = data58.worldId;
+const _errs150 = errors;
+if(errors === _errs150){
+if(typeof data60 === "string"){
+if(!pattern6.test(data60)){
+const err134 = {instancePath:instancePath+"/scope/worldId",schemaPath:"#/anyOf/5/properties/scope/properties/worldId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err134];
+}
+else {
+vErrors.push(err134);
+}
+errors++;
+}
+}
+else {
+const err135 = {instancePath:instancePath+"/scope/worldId",schemaPath:"#/anyOf/5/properties/scope/properties/worldId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err135];
+}
+else {
+vErrors.push(err135);
+}
+errors++;
+}
+}
+var valid17 = _errs150 === errors;
+}
+else {
+var valid17 = true;
+}
+if(valid17){
+if(data58.timelineId !== undefined && func0.call(data58, "timelineId")){
+let data61 = data58.timelineId;
+const _errs152 = errors;
+if(errors === _errs152){
+if(typeof data61 === "string"){
+if(!pattern6.test(data61)){
+const err136 = {instancePath:instancePath+"/scope/timelineId",schemaPath:"#/anyOf/5/properties/scope/properties/timelineId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err136];
+}
+else {
+vErrors.push(err136);
+}
+errors++;
+}
+}
+else {
+const err137 = {instancePath:instancePath+"/scope/timelineId",schemaPath:"#/anyOf/5/properties/scope/properties/timelineId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err137];
+}
+else {
+vErrors.push(err137);
+}
+errors++;
+}
+}
+var valid17 = _errs152 === errors;
+}
+else {
+var valid17 = true;
+}
+if(valid17){
+if(data58.spaceId !== undefined && func0.call(data58, "spaceId")){
+let data62 = data58.spaceId;
+const _errs154 = errors;
+if(errors === _errs154){
+if(typeof data62 === "string"){
+if(!pattern6.test(data62)){
+const err138 = {instancePath:instancePath+"/scope/spaceId",schemaPath:"#/anyOf/5/properties/scope/properties/spaceId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err138];
+}
+else {
+vErrors.push(err138);
+}
+errors++;
+}
+}
+else {
+const err139 = {instancePath:instancePath+"/scope/spaceId",schemaPath:"#/anyOf/5/properties/scope/properties/spaceId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err139];
+}
+else {
+vErrors.push(err139);
+}
+errors++;
+}
+}
+var valid17 = _errs154 === errors;
+}
+else {
+var valid17 = true;
+}
+}
+}
+}
+}
+}
+}
+else {
+const err140 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/5/properties/scope/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err140];
+}
+else {
+vErrors.push(err140);
+}
+errors++;
+}
+}
+var valid15 = _errs145 === errors;
+}
+else {
+var valid15 = true;
+}
+if(valid15){
+if(data.projectionRevision !== undefined && func0.call(data, "projectionRevision")){
+let data63 = data.projectionRevision;
+const _errs156 = errors;
+if(errors === _errs156){
+if(typeof data63 === "string"){
+if(!pattern4.test(data63)){
+const err141 = {instancePath:instancePath+"/projectionRevision",schemaPath:"#/anyOf/5/properties/projectionRevision/pattern",keyword:"pattern",params:{pattern: "^(?:0|[1-9][0-9]*)$"},message:"must match pattern \""+"^(?:0|[1-9][0-9]*)$"+"\""};
+if(vErrors === null){
+vErrors = [err141];
+}
+else {
+vErrors.push(err141);
+}
+errors++;
+}
+}
+else {
+const err142 = {instancePath:instancePath+"/projectionRevision",schemaPath:"#/anyOf/5/properties/projectionRevision/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err142];
+}
+else {
+vErrors.push(err142);
+}
+errors++;
+}
+}
+var valid15 = _errs156 === errors;
+}
+else {
+var valid15 = true;
+}
+}
+}
+}
+}
+}
+}
+}
+else {
+const err143 = {instancePath,schemaPath:"#/anyOf/5/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err143];
+}
+else {
+vErrors.push(err143);
+}
+errors++;
+}
+}
+var _valid0 = _errs129 === errors;
+valid0 = valid0 || _valid0;
+if(_valid0){
+if(props0 !== true){
+props0 = true;
+}
+}
+const _errs158 = errors;
+if(errors === _errs158){
+if(data && typeof data == "object" && !Array.isArray(data)){
+let missing17;
+if((((((((data.requestId === undefined) || (!(func0.call(data, "requestId")))) && (missing17 = "requestId")) || (((data.state === undefined) || (!(func0.call(data, "state")))) && (missing17 = "state"))) || (((data.progress === undefined) || (!(func0.call(data, "progress")))) && (missing17 = "progress"))) || (((data.scope === undefined) || (!(func0.call(data, "scope")))) && (missing17 = "scope"))) || (((data.projectionRevision === undefined) || (!(func0.call(data, "projectionRevision")))) && (missing17 = "projectionRevision"))) || (((data.terminal === undefined) || (!(func0.call(data, "terminal")))) && (missing17 = "terminal"))){
+const err144 = {instancePath,schemaPath:"#/anyOf/6/required",keyword:"required",params:{missingProperty: missing17},message:"must have required property '"+missing17+"'"};
+if(vErrors === null){
+vErrors = [err144];
+}
+else {
+vErrors.push(err144);
+}
+errors++;
+}
+else {
+const _errs160 = errors;
+for(const key17 of Object.keys(data)){
+if(!((((((key17 === "requestId") || (key17 === "state")) || (key17 === "progress")) || (key17 === "scope")) || (key17 === "projectionRevision")) || (key17 === "terminal"))){
+const err145 = {instancePath,schemaPath:"#/anyOf/6/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key17},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err145];
+}
+else {
+vErrors.push(err145);
+}
+errors++;
+break;
+}
+}
+if(_errs160 === errors){
+if(data.requestId !== undefined && func0.call(data, "requestId")){
+const _errs161 = errors;
+if(typeof data.requestId !== "string"){
+const err146 = {instancePath:instancePath+"/requestId",schemaPath:"#/anyOf/6/properties/requestId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err146];
+}
+else {
+vErrors.push(err146);
+}
+errors++;
+}
+var valid18 = _errs161 === errors;
+}
+else {
+var valid18 = true;
+}
+if(valid18){
+if(data.state !== undefined && func0.call(data, "state")){
+let data65 = data.state;
+const _errs163 = errors;
+if(typeof data65 !== "string"){
+const err147 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/6/properties/state/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err147];
+}
+else {
+vErrors.push(err147);
+}
+errors++;
+}
+if("scene_ready" !== data65){
+const err148 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/6/properties/state/const",keyword:"const",params:{allowedValue: "scene_ready"},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err148];
+}
+else {
+vErrors.push(err148);
+}
+errors++;
+}
+var valid18 = _errs163 === errors;
+}
+else {
+var valid18 = true;
+}
+if(valid18){
+if(data.progress !== undefined && func0.call(data, "progress")){
+let data66 = data.progress;
+const _errs165 = errors;
+if(errors === _errs165){
+if(data66 && typeof data66 == "object" && !Array.isArray(data66)){
+let missing18;
+if(((((data66.completed === undefined) || (!(func0.call(data66, "completed")))) && (missing18 = "completed")) || (((data66.total === undefined) || (!(func0.call(data66, "total")))) && (missing18 = "total"))) || (((data66.resumeToken === undefined) || (!(func0.call(data66, "resumeToken")))) && (missing18 = "resumeToken"))){
+const err149 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/6/properties/progress/required",keyword:"required",params:{missingProperty: missing18},message:"must have required property '"+missing18+"'"};
+if(vErrors === null){
+vErrors = [err149];
+}
+else {
+vErrors.push(err149);
+}
+errors++;
+}
+else {
+const _errs167 = errors;
+for(const key18 of Object.keys(data66)){
+if(!(((key18 === "completed") || (key18 === "total")) || (key18 === "resumeToken"))){
+const err150 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/6/properties/progress/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key18},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err150];
+}
+else {
+vErrors.push(err150);
+}
+errors++;
+break;
+}
+}
+if(_errs167 === errors){
+if(data66.completed !== undefined && func0.call(data66, "completed")){
+let data67 = data66.completed;
+const _errs168 = errors;
+if(!((typeof data67 == "number") && (isFinite(data67)))){
+const err151 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/6/properties/progress/properties/completed/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err151];
+}
+else {
+vErrors.push(err151);
+}
+errors++;
+}
+if(6 !== data67){
+const err152 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/6/properties/progress/properties/completed/const",keyword:"const",params:{allowedValue: 6},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err152];
+}
+else {
+vErrors.push(err152);
+}
+errors++;
+}
+var valid19 = _errs168 === errors;
+}
+else {
+var valid19 = true;
+}
+if(valid19){
+if(data66.total !== undefined && func0.call(data66, "total")){
+let data68 = data66.total;
+const _errs170 = errors;
+if(!((typeof data68 == "number") && (isFinite(data68)))){
+const err153 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/6/properties/progress/properties/total/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err153];
+}
+else {
+vErrors.push(err153);
+}
+errors++;
+}
+if(6 !== data68){
+const err154 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/6/properties/progress/properties/total/const",keyword:"const",params:{allowedValue: 6},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err154];
+}
+else {
+vErrors.push(err154);
+}
+errors++;
+}
+var valid19 = _errs170 === errors;
+}
+else {
+var valid19 = true;
+}
+if(valid19){
+if(data66.resumeToken !== undefined && func0.call(data66, "resumeToken")){
+const _errs172 = errors;
+if(typeof data66.resumeToken !== "string"){
+const err155 = {instancePath:instancePath+"/progress/resumeToken",schemaPath:"#/anyOf/6/properties/progress/properties/resumeToken/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err155];
+}
+else {
+vErrors.push(err155);
+}
+errors++;
+}
+var valid19 = _errs172 === errors;
+}
+else {
+var valid19 = true;
+}
+}
+}
+}
+}
+}
+else {
+const err156 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/6/properties/progress/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err156];
+}
+else {
+vErrors.push(err156);
+}
+errors++;
+}
+}
+var valid18 = _errs165 === errors;
+}
+else {
+var valid18 = true;
+}
+if(valid18){
+if(data.scope !== undefined && func0.call(data, "scope")){
+let data70 = data.scope;
+const _errs174 = errors;
+if(errors === _errs174){
+if(data70 && typeof data70 == "object" && !Array.isArray(data70)){
+let missing19;
+if((((((data70.tenantId === undefined) || (!(func0.call(data70, "tenantId")))) && (missing19 = "tenantId")) || (((data70.worldId === undefined) || (!(func0.call(data70, "worldId")))) && (missing19 = "worldId"))) || (((data70.timelineId === undefined) || (!(func0.call(data70, "timelineId")))) && (missing19 = "timelineId"))) || (((data70.spaceId === undefined) || (!(func0.call(data70, "spaceId")))) && (missing19 = "spaceId"))){
+const err157 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/6/properties/scope/required",keyword:"required",params:{missingProperty: missing19},message:"must have required property '"+missing19+"'"};
+if(vErrors === null){
+vErrors = [err157];
+}
+else {
+vErrors.push(err157);
+}
+errors++;
+}
+else {
+const _errs176 = errors;
+for(const key19 of Object.keys(data70)){
+if(!((((key19 === "tenantId") || (key19 === "worldId")) || (key19 === "timelineId")) || (key19 === "spaceId"))){
+const err158 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/6/properties/scope/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key19},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err158];
+}
+else {
+vErrors.push(err158);
+}
+errors++;
+break;
+}
+}
+if(_errs176 === errors){
+if(data70.tenantId !== undefined && func0.call(data70, "tenantId")){
+let data71 = data70.tenantId;
+const _errs177 = errors;
+if(errors === _errs177){
+if(typeof data71 === "string"){
+if(!pattern6.test(data71)){
+const err159 = {instancePath:instancePath+"/scope/tenantId",schemaPath:"#/anyOf/6/properties/scope/properties/tenantId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err159];
+}
+else {
+vErrors.push(err159);
+}
+errors++;
+}
+}
+else {
+const err160 = {instancePath:instancePath+"/scope/tenantId",schemaPath:"#/anyOf/6/properties/scope/properties/tenantId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err160];
+}
+else {
+vErrors.push(err160);
+}
+errors++;
+}
+}
+var valid20 = _errs177 === errors;
+}
+else {
+var valid20 = true;
+}
+if(valid20){
+if(data70.worldId !== undefined && func0.call(data70, "worldId")){
+let data72 = data70.worldId;
+const _errs179 = errors;
+if(errors === _errs179){
+if(typeof data72 === "string"){
+if(!pattern6.test(data72)){
+const err161 = {instancePath:instancePath+"/scope/worldId",schemaPath:"#/anyOf/6/properties/scope/properties/worldId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err161];
+}
+else {
+vErrors.push(err161);
+}
+errors++;
+}
+}
+else {
+const err162 = {instancePath:instancePath+"/scope/worldId",schemaPath:"#/anyOf/6/properties/scope/properties/worldId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err162];
+}
+else {
+vErrors.push(err162);
+}
+errors++;
+}
+}
+var valid20 = _errs179 === errors;
+}
+else {
+var valid20 = true;
+}
+if(valid20){
+if(data70.timelineId !== undefined && func0.call(data70, "timelineId")){
+let data73 = data70.timelineId;
+const _errs181 = errors;
+if(errors === _errs181){
+if(typeof data73 === "string"){
+if(!pattern6.test(data73)){
+const err163 = {instancePath:instancePath+"/scope/timelineId",schemaPath:"#/anyOf/6/properties/scope/properties/timelineId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err163];
+}
+else {
+vErrors.push(err163);
+}
+errors++;
+}
+}
+else {
+const err164 = {instancePath:instancePath+"/scope/timelineId",schemaPath:"#/anyOf/6/properties/scope/properties/timelineId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err164];
+}
+else {
+vErrors.push(err164);
+}
+errors++;
+}
+}
+var valid20 = _errs181 === errors;
+}
+else {
+var valid20 = true;
+}
+if(valid20){
+if(data70.spaceId !== undefined && func0.call(data70, "spaceId")){
+let data74 = data70.spaceId;
+const _errs183 = errors;
+if(errors === _errs183){
+if(typeof data74 === "string"){
+if(!pattern6.test(data74)){
+const err165 = {instancePath:instancePath+"/scope/spaceId",schemaPath:"#/anyOf/6/properties/scope/properties/spaceId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err165];
+}
+else {
+vErrors.push(err165);
+}
+errors++;
+}
+}
+else {
+const err166 = {instancePath:instancePath+"/scope/spaceId",schemaPath:"#/anyOf/6/properties/scope/properties/spaceId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err166];
+}
+else {
+vErrors.push(err166);
+}
+errors++;
+}
+}
+var valid20 = _errs183 === errors;
+}
+else {
+var valid20 = true;
+}
+}
+}
+}
+}
+}
+}
+else {
+const err167 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/6/properties/scope/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err167];
+}
+else {
+vErrors.push(err167);
+}
+errors++;
+}
+}
+var valid18 = _errs174 === errors;
+}
+else {
+var valid18 = true;
+}
+if(valid18){
+if(data.projectionRevision !== undefined && func0.call(data, "projectionRevision")){
+let data75 = data.projectionRevision;
+const _errs185 = errors;
+if(errors === _errs185){
+if(typeof data75 === "string"){
+if(!pattern4.test(data75)){
+const err168 = {instancePath:instancePath+"/projectionRevision",schemaPath:"#/anyOf/6/properties/projectionRevision/pattern",keyword:"pattern",params:{pattern: "^(?:0|[1-9][0-9]*)$"},message:"must match pattern \""+"^(?:0|[1-9][0-9]*)$"+"\""};
+if(vErrors === null){
+vErrors = [err168];
+}
+else {
+vErrors.push(err168);
+}
+errors++;
+}
+}
+else {
+const err169 = {instancePath:instancePath+"/projectionRevision",schemaPath:"#/anyOf/6/properties/projectionRevision/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err169];
+}
+else {
+vErrors.push(err169);
+}
+errors++;
+}
+}
+var valid18 = _errs185 === errors;
+}
+else {
+var valid18 = true;
+}
+if(valid18){
+if(data.terminal !== undefined && func0.call(data, "terminal")){
+let data76 = data.terminal;
+const _errs187 = errors;
+if(typeof data76 !== "boolean"){
+const err170 = {instancePath:instancePath+"/terminal",schemaPath:"#/anyOf/6/properties/terminal/type",keyword:"type",params:{type: "boolean"},message:"must be boolean"};
+if(vErrors === null){
+vErrors = [err170];
+}
+else {
+vErrors.push(err170);
+}
+errors++;
+}
+if(true !== data76){
+const err171 = {instancePath:instancePath+"/terminal",schemaPath:"#/anyOf/6/properties/terminal/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err171];
+}
+else {
+vErrors.push(err171);
+}
+errors++;
+}
+var valid18 = _errs187 === errors;
+}
+else {
+var valid18 = true;
+}
+}
+}
+}
+}
+}
+}
+}
+}
+else {
+const err172 = {instancePath,schemaPath:"#/anyOf/6/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err172];
+}
+else {
+vErrors.push(err172);
+}
+errors++;
+}
+}
+var _valid0 = _errs158 === errors;
+valid0 = valid0 || _valid0;
+if(_valid0){
+if(props0 !== true){
+props0 = true;
+}
+}
+const _errs189 = errors;
+if(errors === _errs189){
+if(data && typeof data == "object" && !Array.isArray(data)){
+let missing20;
+if(((((((((data.requestId === undefined) || (!(func0.call(data, "requestId")))) && (missing20 = "requestId")) || (((data.state === undefined) || (!(func0.call(data, "state")))) && (missing20 = "state"))) || (((data.progress === undefined) || (!(func0.call(data, "progress")))) && (missing20 = "progress"))) || (((data.scope === undefined) || (!(func0.call(data, "scope")))) && (missing20 = "scope"))) || (((data.projectionRevision === undefined) || (!(func0.call(data, "projectionRevision")))) && (missing20 = "projectionRevision"))) || (((data.terminal === undefined) || (!(func0.call(data, "terminal")))) && (missing20 = "terminal"))) || (((data.reason === undefined) || (!(func0.call(data, "reason")))) && (missing20 = "reason"))){
+const err173 = {instancePath,schemaPath:"#/anyOf/7/required",keyword:"required",params:{missingProperty: missing20},message:"must have required property '"+missing20+"'"};
+if(vErrors === null){
+vErrors = [err173];
+}
+else {
+vErrors.push(err173);
+}
+errors++;
+}
+else {
+const _errs191 = errors;
+for(const key20 of Object.keys(data)){
+if(!(((((((key20 === "requestId") || (key20 === "state")) || (key20 === "progress")) || (key20 === "scope")) || (key20 === "projectionRevision")) || (key20 === "terminal")) || (key20 === "reason"))){
+const err174 = {instancePath,schemaPath:"#/anyOf/7/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key20},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err174];
+}
+else {
+vErrors.push(err174);
+}
+errors++;
+break;
+}
+}
+if(_errs191 === errors){
+if(data.requestId !== undefined && func0.call(data, "requestId")){
+const _errs192 = errors;
+if(typeof data.requestId !== "string"){
+const err175 = {instancePath:instancePath+"/requestId",schemaPath:"#/anyOf/7/properties/requestId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err175];
+}
+else {
+vErrors.push(err175);
+}
+errors++;
+}
+var valid21 = _errs192 === errors;
+}
+else {
+var valid21 = true;
+}
+if(valid21){
+if(data.state !== undefined && func0.call(data, "state")){
+let data78 = data.state;
+const _errs194 = errors;
+if(typeof data78 !== "string"){
+const err176 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/7/properties/state/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err176];
+}
+else {
+vErrors.push(err176);
+}
+errors++;
+}
+if("text_ready" !== data78){
+const err177 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/7/properties/state/const",keyword:"const",params:{allowedValue: "text_ready"},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err177];
+}
+else {
+vErrors.push(err177);
+}
+errors++;
+}
+var valid21 = _errs194 === errors;
+}
+else {
+var valid21 = true;
+}
+if(valid21){
+if(data.progress !== undefined && func0.call(data, "progress")){
+let data79 = data.progress;
+const _errs196 = errors;
+if(errors === _errs196){
+if(data79 && typeof data79 == "object" && !Array.isArray(data79)){
+let missing21;
+if(((((data79.completed === undefined) || (!(func0.call(data79, "completed")))) && (missing21 = "completed")) || (((data79.total === undefined) || (!(func0.call(data79, "total")))) && (missing21 = "total"))) || (((data79.resumeToken === undefined) || (!(func0.call(data79, "resumeToken")))) && (missing21 = "resumeToken"))){
+const err178 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/7/properties/progress/required",keyword:"required",params:{missingProperty: missing21},message:"must have required property '"+missing21+"'"};
+if(vErrors === null){
+vErrors = [err178];
+}
+else {
+vErrors.push(err178);
+}
+errors++;
+}
+else {
+const _errs198 = errors;
+for(const key21 of Object.keys(data79)){
+if(!(((key21 === "completed") || (key21 === "total")) || (key21 === "resumeToken"))){
+const err179 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/7/properties/progress/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key21},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err179];
+}
+else {
+vErrors.push(err179);
+}
+errors++;
+break;
+}
+}
+if(_errs198 === errors){
+if(data79.completed !== undefined && func0.call(data79, "completed")){
+let data80 = data79.completed;
+const _errs199 = errors;
+if(!((typeof data80 == "number") && (isFinite(data80)))){
+const err180 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/7/properties/progress/properties/completed/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err180];
+}
+else {
+vErrors.push(err180);
+}
+errors++;
+}
+if(6 !== data80){
+const err181 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/7/properties/progress/properties/completed/const",keyword:"const",params:{allowedValue: 6},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err181];
+}
+else {
+vErrors.push(err181);
+}
+errors++;
+}
+var valid22 = _errs199 === errors;
+}
+else {
+var valid22 = true;
+}
+if(valid22){
+if(data79.total !== undefined && func0.call(data79, "total")){
+let data81 = data79.total;
+const _errs201 = errors;
+if(!((typeof data81 == "number") && (isFinite(data81)))){
+const err182 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/7/properties/progress/properties/total/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err182];
+}
+else {
+vErrors.push(err182);
+}
+errors++;
+}
+if(6 !== data81){
+const err183 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/7/properties/progress/properties/total/const",keyword:"const",params:{allowedValue: 6},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err183];
+}
+else {
+vErrors.push(err183);
+}
+errors++;
+}
+var valid22 = _errs201 === errors;
+}
+else {
+var valid22 = true;
+}
+if(valid22){
+if(data79.resumeToken !== undefined && func0.call(data79, "resumeToken")){
+const _errs203 = errors;
+if(typeof data79.resumeToken !== "string"){
+const err184 = {instancePath:instancePath+"/progress/resumeToken",schemaPath:"#/anyOf/7/properties/progress/properties/resumeToken/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err184];
+}
+else {
+vErrors.push(err184);
+}
+errors++;
+}
+var valid22 = _errs203 === errors;
+}
+else {
+var valid22 = true;
+}
+}
+}
+}
+}
+}
+else {
+const err185 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/7/properties/progress/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err185];
+}
+else {
+vErrors.push(err185);
+}
+errors++;
+}
+}
+var valid21 = _errs196 === errors;
+}
+else {
+var valid21 = true;
+}
+if(valid21){
+if(data.scope !== undefined && func0.call(data, "scope")){
+let data83 = data.scope;
+const _errs205 = errors;
+if(errors === _errs205){
+if(data83 && typeof data83 == "object" && !Array.isArray(data83)){
+let missing22;
+if((((((data83.tenantId === undefined) || (!(func0.call(data83, "tenantId")))) && (missing22 = "tenantId")) || (((data83.worldId === undefined) || (!(func0.call(data83, "worldId")))) && (missing22 = "worldId"))) || (((data83.timelineId === undefined) || (!(func0.call(data83, "timelineId")))) && (missing22 = "timelineId"))) || (((data83.spaceId === undefined) || (!(func0.call(data83, "spaceId")))) && (missing22 = "spaceId"))){
+const err186 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/7/properties/scope/required",keyword:"required",params:{missingProperty: missing22},message:"must have required property '"+missing22+"'"};
+if(vErrors === null){
+vErrors = [err186];
+}
+else {
+vErrors.push(err186);
+}
+errors++;
+}
+else {
+const _errs207 = errors;
+for(const key22 of Object.keys(data83)){
+if(!((((key22 === "tenantId") || (key22 === "worldId")) || (key22 === "timelineId")) || (key22 === "spaceId"))){
+const err187 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/7/properties/scope/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key22},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err187];
+}
+else {
+vErrors.push(err187);
+}
+errors++;
+break;
+}
+}
+if(_errs207 === errors){
+if(data83.tenantId !== undefined && func0.call(data83, "tenantId")){
+let data84 = data83.tenantId;
+const _errs208 = errors;
+if(errors === _errs208){
+if(typeof data84 === "string"){
+if(!pattern6.test(data84)){
+const err188 = {instancePath:instancePath+"/scope/tenantId",schemaPath:"#/anyOf/7/properties/scope/properties/tenantId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err188];
+}
+else {
+vErrors.push(err188);
+}
+errors++;
+}
+}
+else {
+const err189 = {instancePath:instancePath+"/scope/tenantId",schemaPath:"#/anyOf/7/properties/scope/properties/tenantId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err189];
+}
+else {
+vErrors.push(err189);
+}
+errors++;
+}
+}
+var valid23 = _errs208 === errors;
+}
+else {
+var valid23 = true;
+}
+if(valid23){
+if(data83.worldId !== undefined && func0.call(data83, "worldId")){
+let data85 = data83.worldId;
+const _errs210 = errors;
+if(errors === _errs210){
+if(typeof data85 === "string"){
+if(!pattern6.test(data85)){
+const err190 = {instancePath:instancePath+"/scope/worldId",schemaPath:"#/anyOf/7/properties/scope/properties/worldId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err190];
+}
+else {
+vErrors.push(err190);
+}
+errors++;
+}
+}
+else {
+const err191 = {instancePath:instancePath+"/scope/worldId",schemaPath:"#/anyOf/7/properties/scope/properties/worldId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err191];
+}
+else {
+vErrors.push(err191);
+}
+errors++;
+}
+}
+var valid23 = _errs210 === errors;
+}
+else {
+var valid23 = true;
+}
+if(valid23){
+if(data83.timelineId !== undefined && func0.call(data83, "timelineId")){
+let data86 = data83.timelineId;
+const _errs212 = errors;
+if(errors === _errs212){
+if(typeof data86 === "string"){
+if(!pattern6.test(data86)){
+const err192 = {instancePath:instancePath+"/scope/timelineId",schemaPath:"#/anyOf/7/properties/scope/properties/timelineId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err192];
+}
+else {
+vErrors.push(err192);
+}
+errors++;
+}
+}
+else {
+const err193 = {instancePath:instancePath+"/scope/timelineId",schemaPath:"#/anyOf/7/properties/scope/properties/timelineId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err193];
+}
+else {
+vErrors.push(err193);
+}
+errors++;
+}
+}
+var valid23 = _errs212 === errors;
+}
+else {
+var valid23 = true;
+}
+if(valid23){
+if(data83.spaceId !== undefined && func0.call(data83, "spaceId")){
+let data87 = data83.spaceId;
+const _errs214 = errors;
+if(errors === _errs214){
+if(typeof data87 === "string"){
+if(!pattern6.test(data87)){
+const err194 = {instancePath:instancePath+"/scope/spaceId",schemaPath:"#/anyOf/7/properties/scope/properties/spaceId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err194];
+}
+else {
+vErrors.push(err194);
+}
+errors++;
+}
+}
+else {
+const err195 = {instancePath:instancePath+"/scope/spaceId",schemaPath:"#/anyOf/7/properties/scope/properties/spaceId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err195];
+}
+else {
+vErrors.push(err195);
+}
+errors++;
+}
+}
+var valid23 = _errs214 === errors;
+}
+else {
+var valid23 = true;
+}
+}
+}
+}
+}
+}
+}
+else {
+const err196 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/7/properties/scope/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err196];
+}
+else {
+vErrors.push(err196);
+}
+errors++;
+}
+}
+var valid21 = _errs205 === errors;
+}
+else {
+var valid21 = true;
+}
+if(valid21){
+if(data.projectionRevision !== undefined && func0.call(data, "projectionRevision")){
+let data88 = data.projectionRevision;
+const _errs216 = errors;
+if(errors === _errs216){
+if(typeof data88 === "string"){
+if(!pattern4.test(data88)){
+const err197 = {instancePath:instancePath+"/projectionRevision",schemaPath:"#/anyOf/7/properties/projectionRevision/pattern",keyword:"pattern",params:{pattern: "^(?:0|[1-9][0-9]*)$"},message:"must match pattern \""+"^(?:0|[1-9][0-9]*)$"+"\""};
+if(vErrors === null){
+vErrors = [err197];
+}
+else {
+vErrors.push(err197);
+}
+errors++;
+}
+}
+else {
+const err198 = {instancePath:instancePath+"/projectionRevision",schemaPath:"#/anyOf/7/properties/projectionRevision/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err198];
+}
+else {
+vErrors.push(err198);
+}
+errors++;
+}
+}
+var valid21 = _errs216 === errors;
+}
+else {
+var valid21 = true;
+}
+if(valid21){
+if(data.terminal !== undefined && func0.call(data, "terminal")){
+let data89 = data.terminal;
+const _errs218 = errors;
+if(typeof data89 !== "boolean"){
+const err199 = {instancePath:instancePath+"/terminal",schemaPath:"#/anyOf/7/properties/terminal/type",keyword:"type",params:{type: "boolean"},message:"must be boolean"};
+if(vErrors === null){
+vErrors = [err199];
+}
+else {
+vErrors.push(err199);
+}
+errors++;
+}
+if(true !== data89){
+const err200 = {instancePath:instancePath+"/terminal",schemaPath:"#/anyOf/7/properties/terminal/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err200];
+}
+else {
+vErrors.push(err200);
+}
+errors++;
+}
+var valid21 = _errs218 === errors;
+}
+else {
+var valid21 = true;
+}
+if(valid21){
+if(data.reason !== undefined && func0.call(data, "reason")){
+let data90 = data.reason;
+const _errs220 = errors;
+if(typeof data90 !== "string"){
+const err201 = {instancePath:instancePath+"/reason",schemaPath:"#/anyOf/7/properties/reason/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err201];
+}
+else {
+vErrors.push(err201);
+}
+errors++;
+}
+if(!((data90 === "assets_unavailable") || (data90 === "renderer_unavailable"))){
+const err202 = {instancePath:instancePath+"/reason",schemaPath:"#/anyOf/7/properties/reason/enum",keyword:"enum",params:{allowedValues: schema41.anyOf[7].properties.reason.enum},message:"must be equal to one of the allowed values"};
+if(vErrors === null){
+vErrors = [err202];
+}
+else {
+vErrors.push(err202);
+}
+errors++;
+}
+var valid21 = _errs220 === errors;
+}
+else {
+var valid21 = true;
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+else {
+const err203 = {instancePath,schemaPath:"#/anyOf/7/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err203];
+}
+else {
+vErrors.push(err203);
+}
+errors++;
+}
+}
+var _valid0 = _errs189 === errors;
+valid0 = valid0 || _valid0;
+if(_valid0){
+if(props0 !== true){
+props0 = true;
+}
+}
+const _errs222 = errors;
+if(errors === _errs222){
+if(data && typeof data == "object" && !Array.isArray(data)){
+let missing23;
+if((((((((((data.requestId === undefined) || (!(func0.call(data, "requestId")))) && (missing23 = "requestId")) || (((data.state === undefined) || (!(func0.call(data, "state")))) && (missing23 = "state"))) || (((data.progress === undefined) || (!(func0.call(data, "progress")))) && (missing23 = "progress"))) || (((data.scope === undefined) || (!(func0.call(data, "scope")))) && (missing23 = "scope"))) || (((data.projectionRevision === undefined) || (!(func0.call(data, "projectionRevision")))) && (missing23 = "projectionRevision"))) || (((data.terminal === undefined) || (!(func0.call(data, "terminal")))) && (missing23 = "terminal"))) || (((data.reason === undefined) || (!(func0.call(data, "reason")))) && (missing23 = "reason"))) || (((data.refusal === undefined) || (!(func0.call(data, "refusal")))) && (missing23 = "refusal"))){
+const err204 = {instancePath,schemaPath:"#/anyOf/8/required",keyword:"required",params:{missingProperty: missing23},message:"must have required property '"+missing23+"'"};
+if(vErrors === null){
+vErrors = [err204];
+}
+else {
+vErrors.push(err204);
+}
+errors++;
+}
+else {
+const _errs224 = errors;
+for(const key23 of Object.keys(data)){
+if(!((((((((key23 === "requestId") || (key23 === "state")) || (key23 === "progress")) || (key23 === "scope")) || (key23 === "projectionRevision")) || (key23 === "terminal")) || (key23 === "reason")) || (key23 === "refusal"))){
+const err205 = {instancePath,schemaPath:"#/anyOf/8/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key23},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err205];
+}
+else {
+vErrors.push(err205);
+}
+errors++;
+break;
+}
+}
+if(_errs224 === errors){
+if(data.requestId !== undefined && func0.call(data, "requestId")){
+const _errs225 = errors;
+if(typeof data.requestId !== "string"){
+const err206 = {instancePath:instancePath+"/requestId",schemaPath:"#/anyOf/8/properties/requestId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err206];
+}
+else {
+vErrors.push(err206);
+}
+errors++;
+}
+var valid24 = _errs225 === errors;
+}
+else {
+var valid24 = true;
+}
+if(valid24){
+if(data.state !== undefined && func0.call(data, "state")){
+let data92 = data.state;
+const _errs227 = errors;
+if(typeof data92 !== "string"){
+const err207 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/8/properties/state/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err207];
+}
+else {
+vErrors.push(err207);
+}
+errors++;
+}
+if("text_ready" !== data92){
+const err208 = {instancePath:instancePath+"/state",schemaPath:"#/anyOf/8/properties/state/const",keyword:"const",params:{allowedValue: "text_ready"},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err208];
+}
+else {
+vErrors.push(err208);
+}
+errors++;
+}
+var valid24 = _errs227 === errors;
+}
+else {
+var valid24 = true;
+}
+if(valid24){
+if(data.progress !== undefined && func0.call(data, "progress")){
+let data93 = data.progress;
+const _errs229 = errors;
+if(errors === _errs229){
+if(data93 && typeof data93 == "object" && !Array.isArray(data93)){
+let missing24;
+if(((((data93.completed === undefined) || (!(func0.call(data93, "completed")))) && (missing24 = "completed")) || (((data93.total === undefined) || (!(func0.call(data93, "total")))) && (missing24 = "total"))) || (((data93.resumeToken === undefined) || (!(func0.call(data93, "resumeToken")))) && (missing24 = "resumeToken"))){
+const err209 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/8/properties/progress/required",keyword:"required",params:{missingProperty: missing24},message:"must have required property '"+missing24+"'"};
+if(vErrors === null){
+vErrors = [err209];
+}
+else {
+vErrors.push(err209);
+}
+errors++;
+}
+else {
+const _errs231 = errors;
+for(const key24 of Object.keys(data93)){
+if(!(((key24 === "completed") || (key24 === "total")) || (key24 === "resumeToken"))){
+const err210 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/8/properties/progress/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key24},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err210];
+}
+else {
+vErrors.push(err210);
+}
+errors++;
+break;
+}
+}
+if(_errs231 === errors){
+if(data93.completed !== undefined && func0.call(data93, "completed")){
+let data94 = data93.completed;
+const _errs232 = errors;
+if(!((typeof data94 == "number") && (isFinite(data94)))){
+const err211 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/8/properties/progress/properties/completed/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err211];
+}
+else {
+vErrors.push(err211);
+}
+errors++;
+}
+if(6 !== data94){
+const err212 = {instancePath:instancePath+"/progress/completed",schemaPath:"#/anyOf/8/properties/progress/properties/completed/const",keyword:"const",params:{allowedValue: 6},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err212];
+}
+else {
+vErrors.push(err212);
+}
+errors++;
+}
+var valid25 = _errs232 === errors;
+}
+else {
+var valid25 = true;
+}
+if(valid25){
+if(data93.total !== undefined && func0.call(data93, "total")){
+let data95 = data93.total;
+const _errs234 = errors;
+if(!((typeof data95 == "number") && (isFinite(data95)))){
+const err213 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/8/properties/progress/properties/total/type",keyword:"type",params:{type: "number"},message:"must be number"};
+if(vErrors === null){
+vErrors = [err213];
+}
+else {
+vErrors.push(err213);
+}
+errors++;
+}
+if(6 !== data95){
+const err214 = {instancePath:instancePath+"/progress/total",schemaPath:"#/anyOf/8/properties/progress/properties/total/const",keyword:"const",params:{allowedValue: 6},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err214];
+}
+else {
+vErrors.push(err214);
+}
+errors++;
+}
+var valid25 = _errs234 === errors;
+}
+else {
+var valid25 = true;
+}
+if(valid25){
+if(data93.resumeToken !== undefined && func0.call(data93, "resumeToken")){
+const _errs236 = errors;
+if(typeof data93.resumeToken !== "string"){
+const err215 = {instancePath:instancePath+"/progress/resumeToken",schemaPath:"#/anyOf/8/properties/progress/properties/resumeToken/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err215];
+}
+else {
+vErrors.push(err215);
+}
+errors++;
+}
+var valid25 = _errs236 === errors;
+}
+else {
+var valid25 = true;
+}
+}
+}
+}
+}
+}
+else {
+const err216 = {instancePath:instancePath+"/progress",schemaPath:"#/anyOf/8/properties/progress/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err216];
+}
+else {
+vErrors.push(err216);
+}
+errors++;
+}
+}
+var valid24 = _errs229 === errors;
+}
+else {
+var valid24 = true;
+}
+if(valid24){
+if(data.scope !== undefined && func0.call(data, "scope")){
+let data97 = data.scope;
+const _errs238 = errors;
+if(errors === _errs238){
+if(data97 && typeof data97 == "object" && !Array.isArray(data97)){
+let missing25;
+if((((((data97.tenantId === undefined) || (!(func0.call(data97, "tenantId")))) && (missing25 = "tenantId")) || (((data97.worldId === undefined) || (!(func0.call(data97, "worldId")))) && (missing25 = "worldId"))) || (((data97.timelineId === undefined) || (!(func0.call(data97, "timelineId")))) && (missing25 = "timelineId"))) || (((data97.spaceId === undefined) || (!(func0.call(data97, "spaceId")))) && (missing25 = "spaceId"))){
+const err217 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/8/properties/scope/required",keyword:"required",params:{missingProperty: missing25},message:"must have required property '"+missing25+"'"};
+if(vErrors === null){
+vErrors = [err217];
+}
+else {
+vErrors.push(err217);
+}
+errors++;
+}
+else {
+const _errs240 = errors;
+for(const key25 of Object.keys(data97)){
+if(!((((key25 === "tenantId") || (key25 === "worldId")) || (key25 === "timelineId")) || (key25 === "spaceId"))){
+const err218 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/8/properties/scope/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key25},message:"must NOT have additional properties"};
+if(vErrors === null){
+vErrors = [err218];
+}
+else {
+vErrors.push(err218);
+}
+errors++;
+break;
+}
+}
+if(_errs240 === errors){
+if(data97.tenantId !== undefined && func0.call(data97, "tenantId")){
+let data98 = data97.tenantId;
+const _errs241 = errors;
+if(errors === _errs241){
+if(typeof data98 === "string"){
+if(!pattern6.test(data98)){
+const err219 = {instancePath:instancePath+"/scope/tenantId",schemaPath:"#/anyOf/8/properties/scope/properties/tenantId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err219];
+}
+else {
+vErrors.push(err219);
+}
+errors++;
+}
+}
+else {
+const err220 = {instancePath:instancePath+"/scope/tenantId",schemaPath:"#/anyOf/8/properties/scope/properties/tenantId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err220];
+}
+else {
+vErrors.push(err220);
+}
+errors++;
+}
+}
+var valid26 = _errs241 === errors;
+}
+else {
+var valid26 = true;
+}
+if(valid26){
+if(data97.worldId !== undefined && func0.call(data97, "worldId")){
+let data99 = data97.worldId;
+const _errs243 = errors;
+if(errors === _errs243){
+if(typeof data99 === "string"){
+if(!pattern6.test(data99)){
+const err221 = {instancePath:instancePath+"/scope/worldId",schemaPath:"#/anyOf/8/properties/scope/properties/worldId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err221];
+}
+else {
+vErrors.push(err221);
+}
+errors++;
+}
+}
+else {
+const err222 = {instancePath:instancePath+"/scope/worldId",schemaPath:"#/anyOf/8/properties/scope/properties/worldId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err222];
+}
+else {
+vErrors.push(err222);
+}
+errors++;
+}
+}
+var valid26 = _errs243 === errors;
+}
+else {
+var valid26 = true;
+}
+if(valid26){
+if(data97.timelineId !== undefined && func0.call(data97, "timelineId")){
+let data100 = data97.timelineId;
+const _errs245 = errors;
+if(errors === _errs245){
+if(typeof data100 === "string"){
+if(!pattern6.test(data100)){
+const err223 = {instancePath:instancePath+"/scope/timelineId",schemaPath:"#/anyOf/8/properties/scope/properties/timelineId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err223];
+}
+else {
+vErrors.push(err223);
+}
+errors++;
+}
+}
+else {
+const err224 = {instancePath:instancePath+"/scope/timelineId",schemaPath:"#/anyOf/8/properties/scope/properties/timelineId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err224];
+}
+else {
+vErrors.push(err224);
+}
+errors++;
+}
+}
+var valid26 = _errs245 === errors;
+}
+else {
+var valid26 = true;
+}
+if(valid26){
+if(data97.spaceId !== undefined && func0.call(data97, "spaceId")){
+let data101 = data97.spaceId;
+const _errs247 = errors;
+if(errors === _errs247){
+if(typeof data101 === "string"){
+if(!pattern6.test(data101)){
+const err225 = {instancePath:instancePath+"/scope/spaceId",schemaPath:"#/anyOf/8/properties/scope/properties/spaceId/pattern",keyword:"pattern",params:{pattern: "^\\S(?:[\\s\\S]*\\S)?$"},message:"must match pattern \""+"^\\S(?:[\\s\\S]*\\S)?$"+"\""};
+if(vErrors === null){
+vErrors = [err225];
+}
+else {
+vErrors.push(err225);
+}
+errors++;
+}
+}
+else {
+const err226 = {instancePath:instancePath+"/scope/spaceId",schemaPath:"#/anyOf/8/properties/scope/properties/spaceId/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err226];
+}
+else {
+vErrors.push(err226);
+}
+errors++;
+}
+}
+var valid26 = _errs247 === errors;
+}
+else {
+var valid26 = true;
+}
+}
+}
+}
+}
+}
+}
+else {
+const err227 = {instancePath:instancePath+"/scope",schemaPath:"#/anyOf/8/properties/scope/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err227];
+}
+else {
+vErrors.push(err227);
+}
+errors++;
+}
+}
+var valid24 = _errs238 === errors;
+}
+else {
+var valid24 = true;
+}
+if(valid24){
+if(data.projectionRevision !== undefined && func0.call(data, "projectionRevision")){
+let data102 = data.projectionRevision;
+const _errs249 = errors;
+if(errors === _errs249){
+if(typeof data102 === "string"){
+if(!pattern4.test(data102)){
+const err228 = {instancePath:instancePath+"/projectionRevision",schemaPath:"#/anyOf/8/properties/projectionRevision/pattern",keyword:"pattern",params:{pattern: "^(?:0|[1-9][0-9]*)$"},message:"must match pattern \""+"^(?:0|[1-9][0-9]*)$"+"\""};
+if(vErrors === null){
+vErrors = [err228];
+}
+else {
+vErrors.push(err228);
+}
+errors++;
+}
+}
+else {
+const err229 = {instancePath:instancePath+"/projectionRevision",schemaPath:"#/anyOf/8/properties/projectionRevision/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err229];
+}
+else {
+vErrors.push(err229);
+}
+errors++;
+}
+}
+var valid24 = _errs249 === errors;
+}
+else {
+var valid24 = true;
+}
+if(valid24){
+if(data.terminal !== undefined && func0.call(data, "terminal")){
+let data103 = data.terminal;
+const _errs251 = errors;
+if(typeof data103 !== "boolean"){
+const err230 = {instancePath:instancePath+"/terminal",schemaPath:"#/anyOf/8/properties/terminal/type",keyword:"type",params:{type: "boolean"},message:"must be boolean"};
+if(vErrors === null){
+vErrors = [err230];
+}
+else {
+vErrors.push(err230);
+}
+errors++;
+}
+if(true !== data103){
+const err231 = {instancePath:instancePath+"/terminal",schemaPath:"#/anyOf/8/properties/terminal/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err231];
+}
+else {
+vErrors.push(err231);
+}
+errors++;
+}
+var valid24 = _errs251 === errors;
+}
+else {
+var valid24 = true;
+}
+if(valid24){
+if(data.reason !== undefined && func0.call(data, "reason")){
+let data104 = data.reason;
+const _errs253 = errors;
+if(typeof data104 !== "string"){
+const err232 = {instancePath:instancePath+"/reason",schemaPath:"#/anyOf/8/properties/reason/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err232];
+}
+else {
+vErrors.push(err232);
+}
+errors++;
+}
+if("presentation_refused" !== data104){
+const err233 = {instancePath:instancePath+"/reason",schemaPath:"#/anyOf/8/properties/reason/const",keyword:"const",params:{allowedValue: "presentation_refused"},message:"must be equal to constant"};
+if(vErrors === null){
+vErrors = [err233];
+}
+else {
+vErrors.push(err233);
+}
+errors++;
+}
+var valid24 = _errs253 === errors;
+}
+else {
+var valid24 = true;
+}
+if(valid24){
+if(data.refusal !== undefined && func0.call(data, "refusal")){
+const _errs255 = errors;
+if(typeof data.refusal !== "string"){
+const err234 = {instancePath:instancePath+"/refusal",schemaPath:"#/anyOf/8/properties/refusal/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err234];
+}
+else {
+vErrors.push(err234);
+}
+errors++;
+}
+var valid24 = _errs255 === errors;
+}
+else {
+var valid24 = true;
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+else {
+const err235 = {instancePath,schemaPath:"#/anyOf/8/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err235];
+}
+else {
+vErrors.push(err235);
+}
+errors++;
+}
+}
+var _valid0 = _errs222 === errors;
+valid0 = valid0 || _valid0;
+if(_valid0){
+if(props0 !== true){
+props0 = true;
+}
+}
+if(!valid0){
+const err236 = {instancePath,schemaPath:"#/anyOf",keyword:"anyOf",params:{},message:"must match a schema in anyOf"};
+if(vErrors === null){
+vErrors = [err236];
+}
+else {
+vErrors.push(err236);
+}
+errors++;
+validate32.errors = vErrors;
+return false;
+}
+else {
+errors = _errs0;
+if(vErrors !== null){
+if(_errs0){
+vErrors.length = _errs0;
+}
+else {
+vErrors = null;
+}
+}
+}
+validate32.errors = vErrors;
+evaluated0.props = props0;
+return errors === 0;
+}
+validate32.evaluated = {"dynamicProps":true,"dynamicItems":false};

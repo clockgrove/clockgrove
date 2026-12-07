@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import Ajv from "ajv/dist/2020.js";
 import standaloneCode from "ajv/dist/standalone/index.js";
 import { z } from "zod";
+import { arrivalSchemas } from "../packages/contracts/schema/scene-arrival.mjs";
 import { connectionSchemas } from "../packages/contracts/schema/scene-connection.mjs";
 
 const regenerate = "node scripts/scene-connection-schema.mjs --generate";
@@ -15,7 +16,7 @@ const reference = (name) => ({ $ref: `#/$defs/${name}` });
 
 function sceneConnectionFiles() {
   const definitions = Object.fromEntries(
-    Object.entries(connectionSchemas).map(([name, schema]) => {
+    Object.entries({ ...connectionSchemas, ...arrivalSchemas }).map(([name, schema]) => {
       const { $schema: _dialect, ...definition } = z.toJSONSchema(schema, {
         target: "draft-2020-12",
         io: "input",
@@ -38,6 +39,7 @@ function sceneConnectionFiles() {
       "TicketRequest",
       "TicketResponse",
       "Compatibility",
+      "WorldBootState",
     ].map(reference),
   };
   const ajv = new Ajv({ ownProperties: true, code: { source: true, esm: true, lines: true } });

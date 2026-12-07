@@ -6,6 +6,7 @@ import {
   decodeSceneClientControl,
   decodeSceneCompatibility,
   decodeSceneServerControl,
+  decodeWorldBootState,
   encodeSceneConnectionControl,
 } from "@clockgrove/contracts";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -102,6 +103,7 @@ it("refuses the same invalid connection fields in JSON Schema and TypeScript", (
       "ServerControl",
       { protocolVersion: 1, type: "disconnect", reason: "snapshot_required" },
       decodeSceneServerControl,
+      decodeWorldBootState,
     ],
     ["TicketRequest", { ...scope, tenantId: "x\uFEFF" }, decodeConnectionTicketRequest],
     ["TicketResponse", { ...ticket, ticket: "a".repeat(4097) }, decodeConnectionTicket],
@@ -112,5 +114,51 @@ it("refuses the same invalid connection fields in JSON Schema and TypeScript", (
   for (const [definition, value, decode] of invalid) {
     expect(accepts(definition, value)).toBe(false);
     expect(() => decode(value)).toThrow(ContractDecodeError);
+  }
+});
+
+it("validates arrival milestones and their exact progress through JSON Schema and SDK", () => {
+  const scope = conformance.scenarios[0]!.scope;
+  const states = [
+    "route_resolving",
+    "identity_resolved",
+    "membership_authorized",
+    "joining_space",
+    "snapshot_ready",
+    "critical_assets_ready",
+    "scene_ready",
+    "text_ready",
+  ];
+  for (const [index, state] of states.entries()) {
+    const frame = {
+      requestId: "arrival-1",
+      state,
+      progress: { completed: Math.min(index, 6), total: 6, resumeToken: "resume-1" },
+      ...(index === 0 ? { route: "/hall" } : { scope }),
+      ...(index >= 4 ? { projectionRevision: "9007199254740993" } : {}),
+      ...(index >= 6 ? { terminal: true } : {}),
+      ...(state === "text_ready"
+        ? { reason: "presentation_refused", refusal: "pack.texture" }
+        : {}),
+    };
+    expect(accepts("WorldBootState", frame)).toBe(true);
+    expect(decodeWorldBootState(frame)).toEqual({
+      ...frame,
+      ...(index >= 4 ? { projectionRevision: 9007199254740993n } : {}),
+    });
+    for (const invalid of [
+      { ...frame, progress: { ...frame.progress, completed: 9 } },
+      { ...frame, progress: { ...frame.progress, total: 7 } },
+      { ...frame, extra: true },
+      ...(index >= 4
+        ? [
+            { ...frame, projectionRevision: "01" },
+            { ...frame, projectionRevision: 1 },
+          ]
+        : []),
+    ]) {
+      expect(accepts("WorldBootState", invalid)).toBe(false);
+      expect(() => decodeWorldBootState(invalid)).toThrow(ContractDecodeError);
+    }
   }
 });
