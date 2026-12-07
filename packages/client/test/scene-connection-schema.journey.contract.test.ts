@@ -6,12 +6,12 @@ import {
   decodeSceneClientControl,
   decodeSceneCompatibility,
   decodeSceneServerControl,
-  decodeWorldBootState,
   encodeSceneConnectionControl,
 } from "@clockgrove/contracts";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it } from "vitest";
 import conformance from "../conformance/scenarios.json" with { type: "json" };
+import { decodeSceneSurfaces, decodeWorldBootState } from "../src/index.js";
 import recorded from "./fixtures/scene-messages.json" with { type: "json" };
 
 const definitions = new Ajv2020().addSchema(
@@ -142,15 +142,26 @@ it("validates arrival milestones and their exact progress through JSON Schema an
         : {}),
     };
     expect(accepts("WorldBootState", frame)).toBe(true);
-    expect(decodeWorldBootState(frame)).toEqual({
+    const decoded = decodeWorldBootState(frame);
+    expect(decoded).toEqual({
       ...frame,
       ...(index >= 4 ? { projectionRevision: 9007199254740993n } : {}),
     });
+    if ("projectionRevision" in decoded) {
+      expect(accepts("WorldBootState", decoded)).toBe(false);
+      expect(decodeWorldBootState(decoded)).toEqual(decoded);
+      expect(() => decodeWorldBootState(Object.assign([], decoded))).toThrow(ContractDecodeError);
+      expect(() => decodeWorldBootState({ ...decoded, projectionRevision: -1n })).toThrow(
+        ContractDecodeError,
+      );
+    }
     for (const invalid of [
       { ...frame, progress: { ...frame.progress, completed: 9 } },
       { ...frame, progress: { ...frame.progress, total: 7 } },
       { ...frame, extra: true },
       { ...frame, requestId: "" },
+      { ...frame, requestId: 1n },
+      { ...frame, progress: { ...frame.progress, resumeToken: 1n } },
       { ...frame, progress: { ...frame.progress, resumeToken: "" } },
       ...(index === 0 ? [{ ...frame, route: "" }] : []),
       ...(state === "text_ready" ? [{ ...frame, refusal: "" }] : []),
@@ -165,4 +176,16 @@ it("validates arrival milestones and their exact progress through JSON Schema an
       expect(() => decodeWorldBootState(invalid)).toThrow(ContractDecodeError);
     }
   }
+});
+
+it("preserves decoded surface times and rejects extra fields on SDK inputs", () => {
+  const hold = { rainIntensity: 25, until: 9007199254740993n };
+  const surfaces = { hold, zones: [] };
+  expect(decodeSceneSurfaces(surfaces)).toEqual(surfaces);
+  expect(() => decodeSceneSurfaces({ ...surfaces, unrecognized: undefined })).toThrow(
+    ContractDecodeError,
+  );
+  expect(() =>
+    decodeSceneSurfaces({ ...surfaces, hold: { ...hold, unrecognized: undefined } }),
+  ).toThrow(ContractDecodeError);
 });
