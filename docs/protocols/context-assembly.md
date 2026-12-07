@@ -340,6 +340,5 @@ neighbourhood scope uses `scope_policy` instead of `scope_empty`.
 This policy grants no membership, privacy category or access to another actor's private records.
 Retrieved entries follow scope order; prompt sections, token budget and history reserve remain.
 
-Ranked candidates use a system-world cache keyed by actor, scope and query hash. Entries
-expire after ten minutes. Source writes evict entries transactionally, and lookups recheck
-authorization before reuse.
+The system-world cache keys authorized candidates by actor, scope and query hash for ten minutes.
+Source writes require read committed isolation and evict transactionally. Read-only and fixed-snapshot queries rank directly.
