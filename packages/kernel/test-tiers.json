@@ -175,5 +175,10 @@
     "tier": 0,
     "seconds": 0.4,
     "claim": "Executes declared process transfers after same-time weather with journaled identity, replay and advance-shape parity"
+  },
+  "test/policy-proposal.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Validates compiled-policy utility proposals and reuses seek and stop movement plans"
   }
 }

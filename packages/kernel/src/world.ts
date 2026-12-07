@@ -4,6 +4,7 @@ import {
   type BeliefRelation,
   type CommandEnvelope,
   type CommandId,
+  type CompiledPolicyProposal,
   type DeterministicIdSource,
   decodeAttributionEnvelope,
   type ObjectId,
@@ -263,6 +264,8 @@ export interface WorldKernelInput
    * hashes; absent means none.
    */
   readonly learnedCognition?: LearnedCognition;
+  /** Verified against the durable run evaluation by the command transaction. */
+  readonly policyProposalAuthorized?: boolean;
 }
 export type WorldSemanticEvent = WorldEvent & SemanticEventDraft;
 
@@ -887,7 +890,12 @@ function runScheduledDecision(context: WorldContext): HandlerOutput<WorldState, 
 }
 
 interface WorldRunSpec {
-  readonly type: WorldCommandType | MovementCommandType | PortalCommandType;
+  readonly type:
+    | WorldCommandType
+    | MovementCommandType
+    | PortalCommandType
+    | "actor.policy-propose";
+  readonly policyProposal?: CompiledPolicyProposal;
   readonly payload: WorldCommandPayload;
   readonly inputIdentity: (keptRandom: NamedRandomState) => string;
   readonly scheduled?: { readonly scheduleId: ScheduleId; readonly dueAt: SimTimeMs };
@@ -3087,7 +3095,69 @@ function runWorld(
     }
     return complete;
   }
-  if (spec.move !== undefined) {
+  if (spec.policyProposal !== undefined) {
+    if (input.policyProposalAuthorized !== true) invalid("payload.evaluationId");
+    const actor = currentActorOf(attribution.effectiveActorId as ObjectId);
+    if (actor.needs === undefined || !active(actor) || utilityPolicy === undefined)
+      invalid("input.attribution.effectiveActorId");
+    const at = current().simulationTime;
+    integrateActor(actor, at);
+    integratePlants(at);
+    const before = currentActorOf(actor.objectId);
+    const selected = spec.policyProposal;
+    const target =
+      selected.kind === "stay" ? undefined : objectsOf(current(), selected.targetObjectId);
+    if (
+      selected.kind !== "stay" &&
+      (target === undefined ||
+        !active(target) ||
+        target.spaceId !== before.spaceId ||
+        target.pose.frameId !== before.pose.frameId ||
+        target.pose.frameVersion !== before.pose.frameVersion ||
+        (selected.kind === "seek-shelter"
+          ? target.shelter === undefined
+          : target.resource?.kind !== (selected.kind === "seek-food" ? "food" : "water")))
+    )
+      invalid("payload.proposal.targetObjectId");
+    emit(event("routine.selected", at, { objectId: actor.objectId, action: selected }));
+    const plan = planDecision(
+      current(),
+      before,
+      selected,
+      target,
+      before.selectedAction,
+      at,
+      context.command.commandId,
+    );
+    executePlan(actor.objectId, plan, at);
+    pushDraft(
+      {
+        kind: "routine",
+        decision: {
+          schemaVersion: 1,
+          objectId: actor.objectId,
+          inputRevision: startRevision,
+          simulationTime: at,
+          policyVersion: policy.version,
+          selectionTier: "policy",
+          candidates: [{ action: selected, features: {}, score: 0n }],
+          selectedAction: selected,
+          perceptionRefs: [],
+          beliefRefs: [],
+          memoryRefs: [],
+          randomDraws: [],
+          outcomeLinks: plan.links,
+        },
+      },
+      at,
+    );
+    const scheduled = decisionsOf(schedules).find(
+      (item) => item.payload.objectId === actor.objectId,
+    );
+    if (scheduled !== undefined)
+      reschedule(scheduled, (at + policy.decisionIntervalMs) as SimTimeMs);
+    redecideImpossible(at, new Set([actor.objectId]));
+  } else if (spec.move !== undefined) {
     // A movement or portal command moves the world time to its last event. Up to each of its
     // events, the world time it passes runs as in `world.advance`, through the same systems and in
     // the same order: environment and ecology boundaries, every actor's exposure and wellbeing
@@ -3571,6 +3641,41 @@ function worldCommand(
   };
 }
 
+export interface PolicyProposalPayload {
+  readonly schemaVersion: 1;
+  readonly evaluationId: string;
+  readonly proposal: CompiledPolicyProposal;
+}
+
+function validatePolicyProposalPayload(payload: unknown): void {
+  canonicalSerialize(payload);
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
+  const value = payload as Record<string, unknown>;
+  if (
+    Object.keys(value).sort().join() !== "evaluationId,proposal,schemaVersion" ||
+    value.schemaVersion !== 1
+  )
+    invalid("payload");
+  if (
+    typeof value.evaluationId !== "string" ||
+    !/^policy-evaluation:[0-9a-f]{64}$/u.test(value.evaluationId)
+  )
+    invalid("payload.evaluationId");
+  const proposal = value.proposal as Record<string, unknown> | null;
+  if (typeof proposal !== "object" || proposal === null || Array.isArray(proposal))
+    invalid("payload.proposal");
+  if (proposal.kind === "stay") {
+    if (Object.keys(proposal).join() !== "kind") invalid("payload.proposal");
+  } else if (["seek-food", "seek-water", "seek-shelter"].includes(proposal.kind as string)) {
+    if (
+      Object.keys(proposal).sort().join() !== "kind,targetObjectId" ||
+      typeof proposal.targetObjectId !== "string" ||
+      !proposal.targetObjectId
+    )
+      invalid("payload.proposal");
+  } else invalid("payload.proposal.kind");
+}
+
 export interface TellPayload {
   readonly schemaVersion: 1;
   readonly recipientId: string;
@@ -3809,6 +3914,26 @@ function buildWorldKernel(): WorldKernelCreation {
     validatePayload: validateTeachPayload,
     handler: runTell,
   });
+  const policyProposal = commands.register({
+    type: "actor.policy-propose",
+    version: 1,
+    owner: WORLD_OWNER,
+    expectedRevision: "required",
+    validatePayload: validatePolicyProposalPayload,
+    handler: (context) =>
+      runWorld(context, {
+        type: "actor.policy-propose",
+        policyProposal: (context.payload as PolicyProposalPayload).proposal,
+        payload: {
+          schemaVersion: 1,
+          targetTime: context.state.simulationTime,
+          maxInputs: 1,
+          maxEvents: MAX_EVENTS_PER_CALL,
+        },
+        inputIdentity: () => canonicalSerialize(context.command),
+      }),
+  });
+  if (!policyProposal.ok) return Object.freeze({ ok: false, error: policyProposal.error });
   const tell = commands.register({
     type: "social.tell",
     version: 1,

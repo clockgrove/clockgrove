@@ -55,6 +55,7 @@ CREATE FUNCTION clockgrove.actor_context_candidates(row_tenant_id text, row_sess
      AND head.version = document.current_version
    WHERE session.tenant_id = row_tenant_id AND session.session_id = row_session_id
      AND (document.session_id IS NULL OR document.session_id = row_session_id)
+     AND NOT head.summary_withheld
      AND session.state <> 'deleted'
      AND clockgrove.has_runtime_context(row_tenant_id)
      AND clockgrove.runtime_conversation_participant(row_tenant_id, row_session_id)
@@ -412,6 +413,8 @@ BEGIN
     OR NEW.created_at IS DISTINCT FROM OLD.created_at
     OR (OLD.manifest IS NOT NULL AND NEW.manifest IS DISTINCT FROM OLD.manifest)
     OR (OLD.manifest_hash IS NOT NULL AND NEW.manifest_hash IS DISTINCT FROM OLD.manifest_hash)
+    OR (OLD.summary IS NOT NULL AND NEW.summary IS DISTINCT FROM OLD.summary)
+    OR (NEW.summary IS DISTINCT FROM OLD.summary AND NOT (OLD.state = 'manifested' AND NEW.state = 'decided'))
     OR (OLD.proposals IS NOT NULL AND NEW.proposals IS DISTINCT FROM OLD.proposals)
     OR (OLD.proposals_hash IS NOT NULL AND NEW.proposals_hash IS DISTINCT FROM OLD.proposals_hash) THEN
     RAISE EXCEPTION 'consolidation job identity and frozen inputs are immutable' USING ERRCODE = 'CG006';
@@ -954,6 +957,7 @@ CREATE TABLE clockgrove.consolidation_jobs (
     manifest_hash text,
     decisions jsonb,
     proposals jsonb,
+    summary jsonb CHECK (jsonb_typeof(summary) = 'object' AND octet_length(summary::text) <= 16384),
     proposals_hash text,
     committed_event_ids jsonb,
     command_id text,

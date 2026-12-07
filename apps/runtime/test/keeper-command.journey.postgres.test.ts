@@ -4,9 +4,12 @@ import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
-  withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
-import { nativeScenarioParity, reportNativeParity } from "./world-owner/native-parity.js";
+import {
+  nativeScenarioParity,
+  reportNativeParity,
+  withNativeParityOwner,
+} from "./world-owner/native-parity.js";
 
 const FILE = "apps/runtime/test/keeper-command.journey.postgres.test.ts";
 const MEMBER = "local-reader-session";
@@ -35,7 +38,7 @@ it.skipIf(isNativeWorldOwnerChild())(
 it.skipIf(!isNativeWorldOwnerChild())(
   "refuses Keeper's unbacked offer through the ordinary Journal and every ungranted proposal",
   async () => {
-    await withNativeWorldOwner(async (owner) => {
+    await withNativeParityOwner(async (owner) => {
       const post = (path: string, fields: object) =>
         owner.request(path, { version: 1, ...owner.scope, ...fields }, MEMBER);
       const sessionId = decodeConversationSession(

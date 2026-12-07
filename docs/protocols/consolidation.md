@@ -4,8 +4,9 @@
 (`src/cognition/consolidation.ts`), `@clockgrove/application` (`src/consolidation.ts`),
 `@clockgrove/persistence` (`src/postgres-consolidation.ts`)
 **Storage:** `clockgrove.consolidation_jobs` and `clockgrove.cognitive_events` (`db/schema/08_cognition.sql`)
-**Scope:** one actor’s own cognition. Relationship, space and world scopes and memory summaries
-(#553) are outside this contract.
+**Scope:** one actor’s own cognition, including optional cited summary generation. Relationship,
+space and world scopes remain outside this job contract. Summary adoption is defined
+[below](#cited-consolidation-summary-documents).
 
 An actor reflects in a consolidation job (Wave 6 §11, RW-0608). The job reads a frozen manifest of
 the actor's cognition and proposes candidate belief revisions. Proposals pass validation and then
@@ -235,3 +236,52 @@ Generated model revisions are a separately bounded extension (at most maxDecisio
 before maintenance. Commit validates source hashes and the manifest hash, checks every affected
 belief head, and writes all drafts and the job transition in one transaction. Replay returns these
 drafts without calling a model, including accessibility and revision summaries.
+
+## Cited consolidation summary documents
+
+Actor summaries use `summaries/<name>.md`, with names matching `[a-z0-9-]{1,64}`.
+Only `system:world:<world>` adopts them through `PostgreSqlActorDocuments.summarize`;
+ordinary operator changes, model replies and `document.write` refuse these paths with
+`write_class_refused`. The durable change set records proposer `operator` and the world system
+principal: the system adopts model output, rather than lending a conversation run its authority.
+
+The adoption input is structured `sentences: [{text, cites}]`, where each citation is a literal
+cognitive event ID in the canonical job's frozen actor manifest. Every sentence is nonblank,
+ends with `.`, `!` or `?`, and contains no earlier sentence boundary, newline or bracket.
+An internal period must immediately precede an ASCII letter or digit, as in an identifier or decimal. Rendering
+appends `[event:<id>]` to each sentence and joins sentences with newlines. The rendered UTF-8 text
+is at most 4096 bytes (issue 553); versions also retain the structured sentences and consolidation
+ID in `summary_evidence`. PostgreSQL verifies the exact rendering and every cited source's
+actor, world, timeline and unchanged payload hash at adoption. New versions append; previous
+versions remain immutable. Existing document count and version bounds apply.
+
+Participant prompts receive a summary only when every citation is admissible under the actor’s
+installed disclosure policy. A withheld belief or indirect episode keeps the entire version private
+to authorized cognition reads. Allowed summary content enters context as untrusted evidence. It does
+not become instruction or world-truth authority. Citation validation proves coverage and source
+membership, not semantic faithfulness. Invalid citations return `document_scope_refused`;
+oversized text returns `document_too_large`, preserving existing document refusal codes.
+
+This document-adoption primitive does not yet generate model output, expand consolidation scope,
+or rebuild after source deletion. Those remain the subsequent issue 553 workflow work.
+
+## Actor summary generation
+
+When the runtime has a model credential, its decide step asks the model gateway for structured
+summary sentences over the frozen manifest. Source text is untrusted data. The prompt requires
+contradictory accounts to remain explicit with both sources. Citation validation runs before
+the decided transition freezes the structured output alongside belief proposals. Replay uses
+that recorded output, never a model call.
+
+The existing job reservation is partitioned: one quarter across evidence decisions and three
+quarters for the summary. The production text alias bounds output to 256 tokens (a conservative
+default within the existing default reservation); the separate adoption limit remains 4096 bytes.
+Gateway admission refuses sources whose measured cost exceeds that reservation. An invalid or
+failed summary fails the job with `consolidation-model-failed`.
+
+The commit transaction adopts the recorded summary through the governed document gate after
+checking current belief heads. It versions `summaries/consolidation.md` with a deterministic change-set
+identity. Adoption and the journal/job transition commit together or roll back together, so recovery
+does not leave summaries belonging to failed jobs. Jobs without configured generation retain their
+existing belief maintenance behaviour. Cross-actor scope and deletion recovery remain subsequent
+parts of issue 553.

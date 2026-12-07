@@ -60,6 +60,13 @@ export class MemoryQuestion {
     keepCandidate(this.#episodes, candidate);
   }
 
+  replaceEpisodes(episodes: readonly EpisodeRecordedPayload[]): void {
+    this.#episodes.length = 0;
+    for (const episode of episodes) {
+      if (episode.provenance.epistemic === "direct") this.consider(episode);
+    }
+  }
+
   answer(beliefs: Iterable<BeliefRevisedPayload>, disclosure?: ActorDisclosure): ScenarioAnswer {
     const candidates = [...this.#episodes];
     for (const belief of beliefs) {

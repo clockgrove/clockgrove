@@ -311,13 +311,17 @@ export class PostgreSqlActivations {
       );
       let status: ActorActivation["status"] = "pending";
       let outcome = "admitted";
-      if (!config.enabled || !row.allow_model) {
+      if (!config.enabled || (!row.allow_model && config.compiledRoutine !== "policy")) {
         status = "deferred";
         outcome = "policy_denied";
       } else if (config.compiledRoutine === "noop") {
         status = "noop";
         outcome = "compiled_noop";
-      } else if (Number(row.model_calls_reserved) >= Number(row.model_budget) && !pending.rows[0]) {
+      } else if (
+        config.compiledRoutine !== "policy" &&
+        Number(row.model_calls_reserved) >= Number(row.model_budget) &&
+        !pending.rows[0]
+      ) {
         status = "deferred";
         outcome = "budget_exhausted";
       }
@@ -378,7 +382,7 @@ export class PostgreSqlActivations {
             : config.sessionId);
       const messageId = prior?.messageId ?? joined?.messageId ?? `activation:${id}`;
       const input = prior?.input ?? joined?.input ?? config.input;
-      if (status === "pending" && !joined && !prior)
+      if (status === "pending" && config.compiledRoutine !== "policy" && !joined && !prior)
         await this.client.query(
           `UPDATE clockgrove.actor_activation_policies SET model_calls_reserved=model_calls_reserved+1 WHERE ${KEY}`,
           values(a),
@@ -420,7 +424,7 @@ export class PostgreSqlActivations {
           outcome,
           a.scope.spaceId,
           joined === undefined,
-          status === "pending",
+          status === "pending" && config.compiledRoutine !== "policy",
           (joined ? joined.delivery : config.delivery) === undefined
             ? null
             : JSON.stringify(joined ? joined.delivery : config.delivery),
@@ -775,12 +779,12 @@ function validateConfiguration(c: ActivationConfiguration): void {
     !kinds.includes(c.kind) ||
     typeof c.input !== "string" ||
     new TextEncoder().encode(c.input).length > 1024 ||
-    (c.compiledRoutine === "escalate" && c.input.trim() === "") ||
+    (c.compiledRoutine !== "noop" && c.input.trim() === "") ||
     !Number.isSafeInteger(c.priority) ||
     c.priority < 0 ||
     c.priority > 100 ||
     typeof c.enabled !== "boolean" ||
-    !["noop", "escalate"].includes(c.compiledRoutine) ||
+    !["noop", "escalate", "policy"].includes(c.compiledRoutine) ||
     (c.nextWakeAt !== null && (!Number.isSafeInteger(c.nextWakeAt) || c.nextWakeAt < 0)) ||
     (c.intervalMs !== null && (!Number.isSafeInteger(c.intervalMs) || c.intervalMs < 60000)) ||
     (c.eventType !== undefined && (typeof c.eventType !== "string" || c.eventType.length > 256)) ||

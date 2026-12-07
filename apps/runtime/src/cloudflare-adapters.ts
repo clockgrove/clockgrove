@@ -136,6 +136,7 @@ import { now as clockNow, fromPlatform, nowDate, toPlatform } from "./clock.js";
 import {
   activationHintNotifier,
   composeConversations,
+  composePrivateArtifactStore,
   composeRuntime,
   consolidationConnection,
   hintPerceivers,
@@ -213,6 +214,7 @@ import {
   type OwnerActivationBudget,
 } from "./owner-activation.js";
 import * as owners from "./owners.js";
+import { evaluatePolicyWake } from "./policy-wakes.js";
 import { runtimeRouteName } from "./routing.js";
 import type { RulePassTarget } from "./rule-firings.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
@@ -1110,7 +1112,7 @@ export class SpaceDO extends OwnerAdapter {
     },
   };
 
-  #consolidating = false;
+  #consolidating: Promise<void> | undefined;
   #nextConsolidation:
     | {
         readonly commit: ConsolidationCadenceCommit;
@@ -1134,8 +1136,8 @@ export class SpaceDO extends OwnerAdapter {
       perceptions: this.#perceptions,
     };
     if (this.#consolidating) return;
-    this.#consolidating = true;
-    this.state.waitUntil(this.drainConsolidation());
+    this.#consolidating = this.drainConsolidation();
+    this.state.waitUntil(this.#consolidating);
   }
 
   private async drainConsolidation(): Promise<void> {
@@ -1177,8 +1179,13 @@ export class SpaceDO extends OwnerAdapter {
         }
       }
     } finally {
-      this.#consolidating = false;
+      this.#consolidating = undefined;
     }
+  }
+
+  /** Waits for discovery; each admitted workflow has its own durable terminal state. */
+  protected async settledConsolidationHints(): Promise<void> {
+    while (this.#consolidating) await this.#consolidating;
   }
 
   #perceptions: Promise<void> = Promise.resolve();
@@ -3087,6 +3094,137 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     };
   }
 
+  private async policyResponse(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+  ): Promise<{ readonly evaluationId: string; readonly text: string } | undefined> {
+    if (!fiber.messageId.startsWith("activation:")) return undefined;
+    const scope = fiber.scope as RuntimeScope;
+    const inspection = await withActivations(this.environment, (store) =>
+      store.inspect({
+        scope: scope as ActivationAddress["scope"],
+        participant,
+        actorId: fiber.actorId,
+      }),
+    );
+    const wake = inspection.activations.find(
+      (entry) => entry.messageId === fiber.messageId && entry.sessionId === fiber.sessionId,
+    );
+    const configuration = inspection.configurations.find(
+      (entry) => entry.id === wake?.configurationId,
+    );
+    if (configuration?.compiledRoutine !== "policy") return undefined;
+    const result = await withWakeTriageClient(this.environment, async (client) =>
+      evaluatePolicyWake(
+        client,
+        await composePrivateArtifactStore(this.environment, client),
+        participant,
+        fiber,
+      ),
+    );
+    if (result === undefined || result.evaluation.outcome.status !== "evaluated") return undefined;
+    const authentication = composeRuntime(this.environment).authentication;
+    const authority = await authentication.world.resolveWorld(participant.principalId, scope);
+    if (
+      authority === undefined ||
+      authority.banned === true ||
+      authority.personaId !== participant.personaId ||
+      authority.principalId !== participant.principalId
+    )
+      throw new Error("command context unavailable");
+    const context = constructTrustedExecutionContext({
+      version: 1,
+      ...scope,
+      principalId: authority.principalId,
+      worldMembershipId: authority.membershipId,
+      personaId: authority.personaId,
+      roles: authority.roles,
+      grants: authority.grants,
+      privacyCeiling: authority.privacyCeiling,
+      correlationId: fiber.messageId,
+      requestId: result.evaluationId,
+      callerKind: "system",
+      facts: {},
+      authentication: { method: "system" },
+      codeVersion: authentication.codeVersion,
+      protocolVersion: 1,
+    });
+    assertWorldCommandContext(context, scope);
+    const commandId = decodeOpaqueId(
+      result.evaluationId.replace("policy-evaluation:", "policy-command:"),
+      "CommandId",
+    );
+    const proposal = { ...result.evaluation.outcome.proposal };
+    const prepared = await withCommandOwner(
+      this.environment.HYPERDRIVE?.connectionString ?? "",
+      (owner) =>
+        owner.prepareBuilt(
+          scope,
+          participant.principalId,
+          commandId,
+          (fields) => ({
+            scope,
+            epochs: fields.epochs,
+            command: {
+              schemaVersion: 1,
+              commandId,
+              type: "actor.policy-propose",
+              target: {
+                version: 1,
+                tenantId: scope.tenantId,
+                worldId: scope.worldId,
+                timelineId: scope.timelineId,
+                kind: "world",
+                id: scope.worldId,
+              },
+              expected: { partitionRevision: fields.expectedRevision ?? result.revision },
+              issuedAt: fields.issuedAt ?? nowDate().toISOString(),
+              context: {
+                version: 1,
+                correlationId: decodeOpaqueId(
+                  fields.context?.correlationId ?? fiber.messageId,
+                  "CorrelationId",
+                ),
+                requestId: decodeOpaqueId(fields.context?.requestId ?? commandId, "RequestId"),
+              },
+              attribution: {
+                effectiveActorId: fiber.actorId,
+                causalRootActionId: decodeOpaqueId(commandId, "ActionId"),
+              },
+              payload: { schemaVersion: 1, evaluationId: result.evaluationId, proposal },
+            },
+          }),
+          {},
+        ),
+    );
+    const committed = await this.stores()(async (store) => {
+      if (store.submitPolicyTurn === undefined) throw new Error("policy submission unavailable");
+      return store.submitPolicyTurn(participant, fiber, async () => {
+        let committed = prepared.stored;
+        if (committed === undefined) {
+          if (!prepared.ready || prepared.input === undefined) throw new Error("world not ready");
+          const route = await runtimeRouteName("world", scope);
+          committed = unwrapWorldCommandRpc(
+            await callWorldOwner(() =>
+              this.environment.WORLD_DO.get(
+                this.environment.WORLD_DO.idFromName(route),
+              ).submitWorldCommand(prepared.input!, context),
+            ),
+          );
+        }
+        return committed;
+      });
+    });
+    if (committed === undefined) return undefined;
+    return {
+      evaluationId: result.evaluationId,
+      text:
+        committed.value.status === "committed"
+          ? "Policy action committed."
+          : "Policy action refused.",
+    };
+  }
+
   protected research(): TurnResearchHost | undefined {
     // A production actor step reserves its own measured worst case (`preparer`); the policy's
     // fixed reserve covers the scripted fixture.
@@ -3148,6 +3286,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         this.admit(participant, fiber, category, resource),
       checkpointed: (fiber, phase) => this.turnCheckpointed(fiber, phase),
       afterReply: (participant, fiber, reply) => this.judgeActorReply(participant, fiber, reply),
+      deterministicResponse: (participant, fiber) => this.policyResponse(participant, fiber),
       beforeModel: async (participant, fiber, input) => {
         let autonomous = false;
         if (fiber.messageId.startsWith("activation:")) {

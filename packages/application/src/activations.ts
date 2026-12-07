@@ -30,7 +30,7 @@ export interface ActivationConfiguration {
   readonly input: string;
   readonly priority: number;
   readonly enabled: boolean;
-  readonly compiledRoutine: "noop" | "escalate";
+  readonly compiledRoutine: "noop" | "escalate" | "policy";
   /**
    * What must hold for a `noop` routine to handle a wake (issue 259), shown to wake triage as data.
    * At most 1,024 bytes.
