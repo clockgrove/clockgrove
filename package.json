@@ -66,7 +66,8 @@
     "text-client": "node packages/client/bin/clockgrove-text.mjs",
     "record:scene-messages": "vitest run --config scripts/record-scene-messages.vitest.config.ts",
     "shadow:decision": "node scripts/decision-shadow.mjs",
-    "test:world-pack:mirror-room": "node scripts/check-world-pack.mjs --pack worlds/mirror-room"
+    "test:world-pack:mirror-room": "node scripts/check-world-pack.mjs --pack worlds/mirror-room",
+    "eval:memory": "node scripts/eval-memory.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

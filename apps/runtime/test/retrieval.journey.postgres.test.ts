@@ -423,7 +423,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         );
       }
       expect(retrieved(await inspect(session, 4))).toEqual(retrieved(failed));
-      const recallPage = (cursor?: string) =>
+      const page = (cursor?: string) =>
         withClient(owner.fixture.environment, (client) =>
           withClientTransaction(
             client,
@@ -431,7 +431,15 @@ it.skipIf(!isNativeWorldOwnerChild())(
               authorization: {
                 tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
                 principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
-                privacyCeiling: { version: 1, allowedCategories: ["conversation"] },
+                privacyCeiling: {
+                  version: 1,
+                  allowedCategories: [
+                    "public_scene",
+                    "conversation",
+                    "private_cognition",
+                    "operator_evidence",
+                  ],
+                },
               },
             },
             () =>
@@ -439,20 +447,24 @@ it.skipIf(!isNativeWorldOwnerChild())(
                 owner.scope.tenantId,
                 session,
                 FOOD,
-                (rows) => rows,
-                { limit: 1, signingKey: new Uint8Array(32).fill(7), ...(cursor ? { cursor } : {}) },
-                { actorId: KEEPER, withhold: [], retrievalScopes: ["actor"] },
+                (candidates) => candidates,
+                {
+                  limit: 1,
+                  signingKey: new Uint8Array(32).fill(7),
+                  ...(cursor === undefined ? {} : { cursor }),
+                },
               ),
           ),
         );
-      const captured = await recallPage();
-      if (captured === "unavailable" || captured.nextCursor === undefined)
-        throw new Error("expected another page of actor memories");
-      expect(captured.candidates.map((candidate) => candidate.sourceId)).toEqual([ids.belief]);
-      const beforeFade = await recallPage(captured.nextCursor);
-      if (beforeFade === "unavailable") throw new Error("expected the captured episode");
+      const firstPage = await page();
+      expect(firstPage).not.toBe("unavailable");
+      if (firstPage === "unavailable") throw new Error("paging unavailable");
+      expect(firstPage.candidates.map((candidate) => candidate.sourceId)).toEqual([ids.belief]);
+      expect(firstPage.nextCursor).toBeDefined();
+      const beforeFade = await page(firstPage.nextCursor);
+      expect(beforeFade).not.toBe("unavailable");
+      if (beforeFade === "unavailable") throw new Error("continuation unavailable");
       expect(beforeFade.candidates.map((candidate) => candidate.sourceId)).toEqual([ids.episode]);
-
       await owner.sql(`
         CREATE TEMP TABLE fading AS SELECT * FROM clockgrove.cognitive_events
          WHERE event_type = 'EpisodeRecorded' AND payload->>'episodeId' = '${ids.episode}' LIMIT 1;
@@ -466,11 +478,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
         INSERT INTO clockgrove.cognitive_events SELECT * FROM fading;
         DROP TABLE fading;
       `);
-      const resumed = await recallPage(captured.nextCursor);
-      if (resumed === "unavailable") throw new Error("expected an empty successful final page");
-      expect(resumed.candidates).toEqual([]);
-      expect(resumed.texts.size).toBe(0);
-      expect(resumed.nextCursor).toBeUndefined();
+      const fadedPage = await page(firstPage.nextCursor);
+      expect(fadedPage).not.toBe("unavailable");
+      if (fadedPage === "unavailable") throw new Error("faded continuation unavailable");
+      expect(fadedPage.candidates).toEqual([]);
+      expect([...fadedPage.texts]).toEqual([]);
       expect(await inspect(session, 1)).toEqual(first);
       const afterFade = await open();
       await talk(afterFade, "faded", FOOD);

@@ -827,11 +827,21 @@ export class SpaceDO extends ProductionSpaceDO {
     return { held: this.sceneReadHeld };
   }
   private ruleSettleFault = false;
+  private rulePassFault = false;
+  private rulePassHeld = false;
+  private rulePassGate: ReturnType<typeof Promise.withResolvers<void>> | undefined;
   private readonly ruleResults = new Map<string, JournalExecuteResult>();
   /** A rule pass that decided a firing's command fails before settling it, as a crash would. */
-  async ruleFaultTest(on: boolean) {
-    this.ruleSettleFault = on;
-    return { fault: on };
+  async ruleFaultTest(on: boolean, stage: string | null) {
+    if (stage === "pass") this.rulePassFault = on;
+    else if (stage === "hold") {
+      if (on) this.rulePassGate = Promise.withResolvers<void>();
+      else {
+        this.rulePassGate?.resolve();
+        this.rulePassGate = undefined;
+      }
+    } else this.ruleSettleFault = on;
+    return { fault: on, held: this.rulePassHeld };
   }
   /**
    * Delivers the committed result of `redeliver` (a command this incarnation committed) to the rule
@@ -854,6 +864,14 @@ export class SpaceDO extends ProductionSpaceDO {
     const commandId = result.events[0]?.commandId;
     if (commandId !== undefined) this.ruleResults.set(commandId, result);
     await super.scheduleRulePass(result, eventlessContinuation);
+  }
+  protected override async rulePass() {
+    if (this.rulePassGate) {
+      this.rulePassHeld = true;
+      await this.rulePassGate.promise;
+      this.rulePassHeld = false;
+    }
+    if (this.rulePassFault) throw new TypeError("native rule pass fault");
   }
   protected override async ruleSettle() {
     if (this.ruleSettleFault) throw new TypeError("native rule settle fault");
@@ -1374,7 +1392,12 @@ export default {
           await space.perceptionFaultTest(url.searchParams.get("on") === "true"),
         );
       if (pathname === "/scene/rule-fault")
-        return Response.json(await space.ruleFaultTest(url.searchParams.get("on") === "true"));
+        return Response.json(
+          await space.ruleFaultTest(
+            url.searchParams.get("on") === "true",
+            url.searchParams.get("stage"),
+          ),
+        );
       if (pathname === "/scene/rule-passes")
         return Response.json(await space.rulePassesTest(url.searchParams.get("redeliver")));
       if (pathname === "/scene/perception-passes")

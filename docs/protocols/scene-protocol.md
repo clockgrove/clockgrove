@@ -602,7 +602,7 @@ Socket refusals are the [server controls](#server-controls) and
 
 ## Arrival milestones
 
-A client reports arrival as a boot state `{requestId, progress, state, ...}`: client state, shared
+A client reports arrival as a typed boot state `{requestId, progress, state, ...}`: client state, shared
 so every client reports the same steps. `progress` is `{completed, total, resumeToken}`, `total` 6,
 `completed` as listed:
 
@@ -638,7 +638,8 @@ Full frames, including patches and frames beyond 2^53, are in the fixture and in
 ## Pinned contracts
 
 The [generated schema](scene-connection.schema.json) covers client and server controls, ticket
-exchange, compatibility and arrival states. Regenerate the schema, SDK validators and types with
+exchange, compatibility, arrival and projection. See the [semantic rules and examples](scene-semantic-validation.md).
+Regenerate with
 `node scripts/scene-connection-schema.mjs --generate`.
 
 The [contract inventory](../../scripts/contracts.generated.json) pins this document and its sources.
