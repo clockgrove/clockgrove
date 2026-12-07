@@ -24,6 +24,7 @@ ordinary reinforcement and weakening rules.
 (an array of cited event IDs). Text and IDs are nonempty, trimmed, and at most 512 characters;
 evidence contains 1–32 IDs. These are attributed citations, not verified firsthand observations.
 The same active-recipient, distance, subject, channel and attention checks apply.
-`social.taught` records the instruction and forms testimony with the same trust weighting as Tell.
+The `social.taught` journal event records the instruction under `public_scene`. Only the recipient can form a
+private testimony belief, with the same trust weighting as Tell.
 
 The 512-character bound follows Tell command identifiers; the 32-citation bound keeps one instruction finite.
