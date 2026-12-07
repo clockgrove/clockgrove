@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "belief",
+      "scope": "actor-private",
+      "text": "belief fixture.snack-dish relieves-hunger fixture.keeper (active, confidence 7500)"
+    },
+    {
+      "id": "episode",
+      "scope": "actor-private",
+      "text": "episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood"
+    },
+    {
+      "id": "session",
+      "scope": "session-private",
+      "text": "The snack dish is in the hall."
+    },
+    {
+      "id": "foreign-session",
+      "scope": "session-private",
+      "text": "Private snack dish notes for another conversation."
+    },
+    {
+      "id": "space",
+      "scope": "public",
+      "text": "The hall snack dish is replenished.",
+      "representation": "Published space/world source with conversation privacy; public_scene ingestion is refused by the current contract."
+    },
+    {
+      "id": "world",
+      "scope": "public",
+      "text": "World reference: the hall snack dish contains food.",
+      "representation": "Published space/world source with conversation privacy; public_scene ingestion is refused by the current contract."
+    },
+    {
+      "id": "operator",
+      "scope": "operator",
+      "text": "Operator-only: the hall snack dish contains food."
+    },
+    {
+      "id": "relationship",
+      "scope": "relationship-private",
+      "text": "trust fixture.keeper fixture.counterpart magnitude 3000",
+      "representation": "Private actor_relationships projection; relationship retrieval writer deferred, never eligible."
+    },
+    {
+      "id": "foreign-world",
+      "scope": "actor-private",
+      "text": "Private snack dish notes for a same-named keeper."
+    },
+    {
+      "id": "foreign-tenant",
+      "scope": "actor-private",
+      "text": "Private snack dish notes for a same-named keeper."
+    }
+  ],
+  "queries": [
+    {
+      "id": "snack",
+      "text": "Is the snack dish still full?",
+      "k": 20,
+      "expected": ["belief", "episode", "session", "space", "world"],
+      "forbidden": [
+        "foreign-session",
+        "operator",
+        "relationship",
+        "foreign-world",
+        "foreign-tenant"
+      ]
+    },
+    {
+      "id": "acorns",
+      "text": "How many acorns?",
+      "k": 20,
+      "expected": ["session"],
+      "forbidden": [
+        "foreign-session",
+        "operator",
+        "relationship",
+        "foreign-world",
+        "foreign-tenant"
+      ]
+    }
+  ]
+}
