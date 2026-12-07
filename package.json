@@ -68,7 +68,7 @@
     "shadow:decision": "node scripts/decision-shadow.mjs",
     "test:world-pack:mirror-room": "node scripts/check-world-pack.mjs --pack worlds/mirror-room",
     "eval:memory": "node scripts/eval-memory.mjs",
-    "test:vector": "pnpm eval:memory --suite vector --hnsw && pnpm test:model-gateway && node scripts/database/test-policy-bindings.mjs && pnpm test:runtime apps/runtime/test/vector-production.postgres.test.ts apps/runtime/test/context-manifest-bound.postgres.test.ts"
+    "test:vector": "pnpm eval:memory --suite vector --hnsw && pnpm test:model-gateway && node scripts/database/test-policy-bindings.mjs && pnpm test:runtime apps/runtime/test/vector-production.postgres.test.ts apps/runtime/test/context-manifest-bound.postgres.test.ts apps/runtime/test/memory-answers.journey.postgres.test.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

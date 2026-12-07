@@ -293,6 +293,7 @@ export class AiSdkTranscriptionAdapter implements TranscriptionPort {
 
 /** Embeddings share the decision gateway credential; callers own cancellation and retries. */
 export class AiSdkEmbeddingAdapter implements EmbeddingPort {
+  readonly route = EMBEDDING_ROUTE;
   constructor(
     private readonly credentials: CredentialResolver,
     private readonly fetch?: typeof globalThis.fetch,

@@ -11,7 +11,7 @@ it("measures the fixed vector corpus through authorized PostgreSQL search", asyn
     items: { text: string; coordinate: number }[];
     queries: { text: string; coordinate: number }[];
   };
-  const adapter = new ScriptedEmbeddingAdapter((text) => {
+  const adapter = new ScriptedEmbeddingAdapter("scripted/vector-corpus-v1", (text) => {
     const label = [...corpus.items, ...corpus.queries].find((row) => row.text === text);
     if (!label) throw new Error("unlabelled vector fixture input");
     return Array.from({ length: 1536 }, (_, index) => Number(index === label.coordinate));
