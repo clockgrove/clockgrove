@@ -861,6 +861,64 @@ it("publishes world targets only across admitted spaces and searches within memb
       ]),
     ).toEqual([[id, "world", 0]]);
     expect([...admitted.texts.values()]).toEqual([text]);
+    const secondSource = await post(
+      body("Another hall reference.", "cursor-second", {
+        targetWorld: true,
+        targetSpaceIds: [],
+      }),
+    );
+    expect(secondSource.status).toBe(202);
+    const page = (
+      cursor?: string,
+      allowed: readonly ("conversation" | "public_scene")[] = ["conversation"],
+    ) =>
+      withClient(cluster.fixture.environment, (client) =>
+        withClientTransaction(
+          client,
+          {
+            authorization: {
+              tenantId: decodeOpaqueId("tenant-a", "TenantId"),
+              principalId: decodeOpaqueId("principal-a", "PrincipalId"),
+              privacyCeiling: { version: 1, allowedCategories: allowed },
+            },
+          },
+          () =>
+            new PostgreSqlActorDocuments(client).retrievePage(
+              "tenant-a",
+              "world-source-turn",
+              "hall",
+              (candidates) => candidates,
+              {
+                limit: 1,
+                signingKey: new Uint8Array(32).fill(7),
+                ...(cursor === undefined ? {} : { cursor }),
+              },
+              { actorId: "actor-a", withhold: [], retrievalScopes: ["world"] },
+            ),
+        ),
+      );
+    const firstPage = await page();
+    if (firstPage === "unavailable" || firstPage.nextCursor === undefined)
+      throw new Error("expected retrieval cursor");
+    expect(firstPage.candidates).toHaveLength(1);
+    const next = await page(firstPage.nextCursor);
+    if (next === "unavailable") throw new Error("expected second retrieval page");
+    expect(next.candidates).toHaveLength(1);
+    expect(next.candidates[0]?.sourceId).not.toBe(firstPage.candidates[0]?.sourceId);
+    expect((await post(body("Unrelated orchard reference.", "cursor-unrelated"))).status).toBe(202);
+    expect(await page(firstPage.nextCursor)).toEqual(next);
+    expect(await page(firstPage.nextCursor, ["public_scene"])).toEqual({
+      candidates: [],
+      texts: new Map(),
+      indexVersion: 1,
+    });
+    expect((await remove(next.candidates[0]!.sourceId)).status).toBe(202);
+    expect(await page(firstPage.nextCursor)).toEqual({
+      candidates: [],
+      texts: new Map(),
+      indexVersion: 1,
+    });
+    expect(await page(firstPage.nextCursor.slice(0, -4) + "aaaa")).toBe("unavailable");
     const broadened = await retrieve(["public_scene"], ["actor", "world"]);
     expect(broadened).toEqual({ candidates: [], texts: new Map() });
     expect(
