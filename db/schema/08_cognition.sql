@@ -405,6 +405,12 @@ CREATE FUNCTION clockgrove.guard_consolidation_job() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
+  -- Recovery claims rotate stalled workflows without changing their frozen state.
+  IF NEW.updated_at > OLD.updated_at
+    AND (to_jsonb(NEW) - 'updated_at') = (to_jsonb(OLD) - 'updated_at')
+    AND OLD.state IN ('requested', 'manifested', 'decided') THEN
+    RETURN NEW;
+  END IF;
   IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
     OR NEW.world_id IS DISTINCT FROM OLD.world_id
     OR NEW.timeline_id IS DISTINCT FROM OLD.timeline_id

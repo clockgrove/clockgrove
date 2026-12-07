@@ -1164,6 +1164,78 @@ describe("consolidation jobs over PostgreSQL", () => {
     }
   }, 60_000);
 
+  it("rotates stale recovery claims while reserving capacity for new rebuild owners", async () => {
+    const { database, ports } = await world([]);
+    try {
+      await seedIngestedSources(database);
+      const generated: ConsolidationPorts = {
+        ...ports,
+        decider: undefined,
+        summarize: async ({ sources }) => ({
+          sentences: [{ text: "The actor ate a snack.", cites: [...sources.keys()] }],
+        }),
+      };
+      for (let n = 0; n < 18; n++) {
+        const actorId = `fixture.recovery-${n}`;
+        const payload = {
+          ...episode(1, 1000),
+          provenance: { ...episode(1, 1000).provenance, ownerActorId: actorId },
+        };
+        await database.truth(`INSERT INTO clockgrove.cognitive_events
+          (tenant_id,world_id,timeline_id,actor_id,actor_sequence,event_id,event_type,schema_version,simulation_time,privacy_class,payload,payload_hash,principal_id,command_id,authority_decision_id)
+          VALUES ('${TENANT}','${WORLD}','${TIMELINE}','${actorId}',1,'episode-recovery-${n}','EpisodeRecorded',2,1000,'private_cognition',${json(payload)},'${hash(payload)}','system:world:${WORLD}','command-seed','authority-seed')`);
+        const actorScope = { ...scope, actorId };
+        const opened = await openConsolidation(generated, {
+          scope: actorScope,
+          simulationTime: 4000,
+        });
+        if (opened.status !== "opened") throw new Error(`expected opened, got ${opened.status}`);
+        expect(
+          (await runConsolidation(generated, actorScope, opened.job.consolidationId)).state,
+        ).toBe("committed");
+      }
+      const freshActor = await database.truth(
+        "SELECT actor_id FROM clockgrove.actor_documents ORDER BY document_id LIMIT 1",
+      );
+      const eligibleActor = await database.truth(
+        "SELECT actor_id FROM clockgrove.actor_documents ORDER BY document_id DESC LIMIT 1",
+      );
+      await database.truth(`INSERT INTO clockgrove.ingestion_deletions (tenant_id,world_id,timeline_id,request_id,principal_id,privacy_class,command_id,authority_decision_id)
+        VALUES ('${TENANT}','${WORLD}','${TIMELINE}','ingestion:'||repeat('1',64),'principal-j-a','private_cognition','command-seed','authority-seed');
+        INSERT INTO clockgrove.consolidation_jobs
+          (tenant_id,world_id,timeline_id,space_id,actor_id,consolidation_id,slot,simulation_time,policy_version,reserved_microusd,state,principal_id)
+        SELECT '${TENANT}','${WORLD}','${TIMELINE}','space-j-a',actor_id,'consolidation:'||repeat(md5(actor_id),2),1,4000,'${ports.policy.policyVersion}',0,'requested','system:world:${WORLD}'
+          FROM clockgrove.actor_documents ORDER BY document_id LIMIT 17;
+        ALTER TABLE clockgrove.consolidation_jobs DISABLE TRIGGER consolidation_jobs_guard;
+        UPDATE clockgrove.consolidation_jobs SET updated_at=statement_timestamp()-interval '16 minutes'
+          WHERE state='requested' AND actor_id <> '${freshActor}';
+        ALTER TABLE clockgrove.consolidation_jobs ENABLE TRIGGER consolidation_jobs_guard`);
+      const rebuild = () =>
+        (ports.store as PostgreSqlConsolidationStore).rebuildSummaries(
+          scope,
+          {
+            slot: 0,
+            simulationTime: 4000,
+            policyVersion: ports.policy.policyVersion,
+            reserveMicrousd: ports.policy.jobCeilingMicrousd,
+            dailyBudgetMicrousd: ports.policy.dailyBudgetMicrousd,
+          },
+          16,
+        );
+      const jobs = await rebuild();
+      expect(jobs).toHaveLength(16);
+      expect(jobs.filter((job) => job.rebuild !== undefined).map((job) => job.actorId)).toEqual([
+        eligibleActor,
+      ]);
+      const next = await rebuild();
+      expect(next).toHaveLength(1);
+      expect(new Set([...jobs, ...next].map((job) => job.actorId)).size).toBe(17);
+      expect(next[0]?.actorId).not.toBe(freshActor);
+    } finally {
+      await database.close();
+    }
+  }, 60_000);
+
   it("adopts only bounded, cited actor summaries through the world system document writer", async () => {
     const { database, ports } = await world([]);
     try {
