@@ -63,7 +63,7 @@ export const RETRIEVAL_CANDIDATE_LIMIT = ACTOR_MEMORY_CANDIDATE_LIMIT;
  * `apps/runtime/test/context-manifest-bound.postgres.test.ts` pins the two together.
  */
 export const CONTEXT_MANIFEST_MAX_ENTRIES =
-  MAX_ACTOR_DOCUMENTS + CONTEXT_HISTORY_WINDOW_RANGE[1] + 1 + RETRIEVAL_CANDIDATE_LIMIT;
+  MAX_ACTOR_DOCUMENTS + CONTEXT_HISTORY_WINDOW_RANGE[1] + 1 + RETRIEVAL_CANDIDATE_LIMIT * 3 + 2;
 
 const encoder = new TextEncoder();
 
@@ -139,7 +139,9 @@ export interface DocumentCandidate {
  * already scoped to the turn (migration 0098): its key, its text's hash and estimate, and its rank.
  */
 export interface MemoryCandidate {
-  readonly kind: "belief" | "episode";
+  readonly kind: "belief" | "episode" | "source";
+  readonly scope?: "actor" | "space" | "world";
+  readonly chunkOrdinal?: number;
   readonly sourceId: string;
   readonly revision: number;
   readonly sourceHash: string;
@@ -153,8 +155,10 @@ export interface MemoryCandidate {
 }
 
 /** The key a retrieved memory's text is read under. */
-export function memoryKey(memory: Pick<MemoryCandidate, "kind" | "sourceId" | "revision">): string {
-  return `${memory.kind}:${memory.sourceId}@${memory.revision}`;
+export function memoryKey(
+  memory: Pick<MemoryCandidate, "kind" | "sourceId" | "revision" | "chunkOrdinal">,
+): string {
+  return `${memory.kind}:${memory.sourceId}@${memory.revision}${memory.chunkOrdinal === undefined ? "" : `:${memory.chunkOrdinal}`}`;
 }
 
 export interface MessageCandidate {
@@ -188,6 +192,10 @@ export interface ContextInputs {
   readonly retrieved?: readonly MemoryCandidate[] | "unavailable";
   /** Whether the installed pack declares a disclosure policy for this cognitive actor. */
   readonly declaresDisclosure?: true;
+  /** Reassembly preserves whether the manifest recorded empty-scope evidence. */
+  readonly recordedEmptyScopes?: boolean;
+  /** Scopes the installed actor policy removes before candidate lookup. */
+  readonly excludedScopes?: readonly ContextManifestEntry["scope"][];
 }
 
 /** The document decision rules, newest first; a reassembly tries each until one reproduces. */
@@ -322,13 +330,21 @@ export function memoryDecisions(
   for (const { document, rule } of documentDecisions(inputs, inputTokens))
     if (rule === null) used += document.tokens ?? 0;
   const limit = inputs.tokenBudget - historyReserve(inputs);
-  return retrieved.slice(0, RETRIEVAL_CANDIDATE_LIMIT).map((memory, index) => {
-    if (memory.withheldBy !== undefined)
-      return { memory, position: index + 1, rule: "disclosure_withheld" as const };
-    const fits = used + memory.tokens <= limit;
-    if (fits) used += memory.tokens;
-    return { memory, position: index + 1, rule: fits ? null : ("token_budget" as const) };
-  });
+  const counts = new Map<string, number>();
+  return retrieved
+    .filter((memory) => {
+      const scope = memory.scope ?? "actor";
+      const count = counts.get(scope) ?? 0;
+      counts.set(scope, count + 1);
+      return count < RETRIEVAL_CANDIDATE_LIMIT;
+    })
+    .map((memory, index) => {
+      if (memory.withheldBy !== undefined)
+        return { memory, position: index + 1, rule: "disclosure_withheld" as const };
+      const fits = used + memory.tokens <= limit;
+      if (fits) used += memory.tokens;
+      return { memory, position: index + 1, rule: fits ? null : ("token_budget" as const) };
+    });
 }
 
 /** The budget kept for history under the shares, whenever the session has history; else 0. */
@@ -463,7 +479,8 @@ export async function assembleContext(
         sourceId: memory.sourceId,
         version: memory.revision,
         label: memory.kind,
-        scope: "actor" as const,
+        scope: memory.scope ?? ("actor" as const),
+        ...(memory.chunkOrdinal === undefined ? {} : { chunkOrdinal: memory.chunkOrdinal }),
         writeClass: null,
         sessionId: null,
         state: "active" as const,
@@ -549,15 +566,63 @@ export async function assembleContext(
     text: input,
     order: 6,
   });
+  const excludedScopes = new Set(inputs.excludedScopes ?? []);
+  // Empty scopes explain retrieval alongside context candidates. A bare input stays input-only.
+  const markEmptyScopes =
+    inputs.recordedEmptyScopes ?? (inputs.retrieved !== "unavailable" && drafts.length > 1);
+  const scopeMarkers = (
+    ["session", "actor", "relationship", "space", "neighbourhood", "world"] as const
+  ).filter(
+    (scope) =>
+      excludedScopes.has(scope) ||
+      (markEmptyScopes && (scope === "relationship" || scope === "neighbourhood")),
+  );
+  for (const scope of scopeMarkers)
+    drafts.push({
+      entry: {
+        source: "retrieval",
+        sourceId: scope,
+        version: 0,
+        label: scope,
+        scope,
+        writeClass: null,
+        sessionId: null,
+        state: "active",
+        sourceHash: null,
+        tokens: 0,
+        decision: "excluded",
+        rule: excludedScopes.has(scope) ? "scope_policy" : "scope_empty",
+        section: null,
+        trust: "untrusted",
+      },
+      text: "",
+      order: 0,
+    });
   const ordered = drafts
     .map((draft, index) => ({ draft, index }))
     .filter(({ draft }) => draft.order > 0)
     .sort((a, b) => a.draft.order - b.draft.order || a.index - b.index);
   const promptOrder = new Map(ordered.map(({ draft }, position) => [draft, position + 1]));
-  const entries: ContextManifestEntry[] = drafts.map((draft) => ({
-    ...draft.entry,
-    promptOrder: promptOrder.get(draft) ?? null,
-  }));
+  const scopeOrder = {
+    session: 0,
+    actor: 1,
+    relationship: 2,
+    space: 3,
+    neighbourhood: 4,
+    world: 5,
+  };
+  const isRetrieval = (draft: Draft) =>
+    ["belief", "episode", "source", "retrieval"].includes(draft.entry.source);
+  const retrievalDrafts = drafts
+    .filter(isRetrieval)
+    .sort((a, b) => scopeOrder[a.entry.scope] - scopeOrder[b.entry.scope]);
+  let retrievalIndex = 0;
+  const entries: ContextManifestEntry[] = drafts
+    .map((draft) => (isRetrieval(draft) ? retrievalDrafts[retrievalIndex++]! : draft))
+    .map((draft) => ({
+      ...draft.entry,
+      promptOrder: promptOrder.get(draft) ?? null,
+    }));
   return {
     tokenBudget: inputs.tokenBudget,
     tokensUsed: used,
@@ -603,6 +668,8 @@ export function recordedInputs(
   const messages: MessageCandidate[] = [];
   const memories: { readonly memory: MemoryCandidate; readonly position: number }[] = [];
   let unavailable = false;
+  let recordedEmptyScopes = false;
+  const excludedScopes: ContextManifestEntry["scope"][] = [];
   for (const entry of manifest.entries) {
     if (entry.source === "document") {
       if (entry.writeClass === null) continue;
@@ -628,13 +695,18 @@ export function recordedInputs(
         sequence: entry.version,
         role: entry.label === "actor" ? "actor" : "caretaker",
       });
-    else if ((entry.source === "belief" || entry.source === "episode") && entry.rank) {
+    else if (
+      (entry.source === "belief" || entry.source === "episode" || entry.source === "source") &&
+      entry.rank
+    ) {
       const withheld = entry.rule === "disclosure_withheld";
       if (withheld && entry.policyRule === undefined)
         throw new Error("a withheld memory has no disclosure rule");
       memories.push({
         memory: {
           kind: entry.source,
+          ...(entry.scope === "space" || entry.scope === "world" ? { scope: entry.scope } : {}),
+          ...(entry.chunkOrdinal === undefined ? {} : { chunkOrdinal: entry.chunkOrdinal }),
           sourceId: entry.sourceId,
           revision: entry.version,
           sourceHash: entry.sourceHash ?? "",
@@ -645,7 +717,12 @@ export function recordedInputs(
         },
         position: entry.rank.position,
       });
-    } else if (entry.source === "retrieval") unavailable = true;
+    } else if (entry.source === "retrieval" && entry.rule === "scope_policy")
+      excludedScopes.push(entry.scope);
+    else if (entry.source === "retrieval" && entry.rule === "scope_empty")
+      recordedEmptyScopes = true;
+    else if (entry.source === "retrieval" && entry.rule === "retrieval_unavailable")
+      unavailable = true;
   }
   const retrieved = unavailable
     ? ("unavailable" as const)
@@ -657,9 +734,11 @@ export function recordedInputs(
     tokenBudget: manifest.tokenBudget,
     documents,
     messages,
+    ...(excludedScopes.length ? { excludedScopes } : {}),
     // The recorded history entries are the turn's window, whatever the world's window was.
     historyWindow: messages.length,
-    ...(unavailable || memories.length ? { retrieved } : {}),
+    recordedEmptyScopes,
+    retrieved,
   };
 }
 

@@ -1521,13 +1521,31 @@ export class PostgreSqlConversationStore implements ConversationStore {
         inputRevision: count,
         tokenBudget: this.contextTokenBudget,
         historyWindow: this.historyWindow,
-        documents: await this.documents.candidates(tenantId, request.sessionId),
-        messages: messages.map((row) => ({
+        documents: (await this.documents.candidates(tenantId, request.sessionId)).filter(
+          (document) =>
+            document.writeClass === "protected" ||
+            disclosure?.retrievalScopes === undefined ||
+            disclosure.retrievalScopes.includes(
+              document.kind === "session_summary" ? "session" : "actor",
+            ),
+        ),
+        messages: (disclosure?.retrievalScopes !== undefined &&
+        !disclosure.retrievalScopes.includes("session")
+          ? []
+          : messages
+        ).map((row) => ({
           messageId: String(row.message_id),
           sequence: Number(row.sequence),
           role: row.role as "caretaker" | "actor",
         })),
         ...(disclosure === undefined ? {} : { declaresDisclosure: true }),
+        ...(disclosure?.retrievalScopes === undefined
+          ? {}
+          : {
+              excludedScopes: (
+                ["session", "actor", "relationship", "space", "neighbourhood", "world"] as const
+              ).filter((scope) => !disclosure.retrievalScopes!.includes(scope)),
+            }),
       };
       const texts = await this.admittedTexts(tenantId, inputs, estimateTokens(text));
       // Only the memories that fit are read, after their metadata is decided (issue 486).
@@ -1701,7 +1719,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
         (entry) =>
           (entry.source === "document" ||
             entry.source === "belief" ||
-            entry.source === "episode") &&
+            entry.source === "episode" ||
+            entry.source === "source") &&
           entry.decision === "included",
       )
         ? "private_cognition"

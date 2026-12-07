@@ -97,19 +97,22 @@ it("records the manifest of a turn assembled at every configured limit and refus
       );
       const window = CONTEXT_HISTORY_WINDOW_RANGE[1];
       const memoryText = (memory: MemoryCandidate) => `Remembered ${memory.sourceId}`;
-      const retrieved = Array.from({ length: RETRIEVAL_CANDIDATE_LIMIT + 5 }, (_, i) => {
-        const text = `Remembered belief-${i}`;
-        const [hash, tokens] = [sourceHash(text), estimateTokens(text)];
-        return {
-          kind: "belief",
-          sourceId: `belief-${i}`,
-          revision: 1,
-          sourceHash: hash,
-          tokens,
-          score: 900 - i,
-          relationship: 0,
-        } as const;
-      });
+      const retrieved = (["actor", "space", "world"] as const).flatMap((scope) =>
+        Array.from({ length: RETRIEVAL_CANDIDATE_LIMIT + 5 }, (_, i) => {
+          const text = `Remembered belief-${i}`;
+          const [hash, tokens] = [sourceHash(text), estimateTokens(text)];
+          return {
+            kind: "belief",
+            scope,
+            sourceId: `belief-${i}`,
+            revision: 1,
+            sourceHash: hash,
+            tokens,
+            score: 900 - i,
+            relationship: 0,
+          } as const;
+        }),
+      );
       const inputRevision = window + 6;
       const assembled = await assembleContext(
         {
@@ -130,7 +133,7 @@ it("records the manifest of a turn assembled at every configured limit and refus
         async (memory) => memoryText(memory),
       );
       expect(assembled.entries.length).toBe(CONTEXT_MANIFEST_MAX_ENTRIES);
-      expect(CONTEXT_MANIFEST_MAX_ENTRIES).toBe(341);
+      expect(CONTEXT_MANIFEST_MAX_ENTRIES).toBe(383);
 
       const manifests = new PostgreSqlContextManifests(client);
       const record = (runId: string, entries: ContextManifest["entries"]) =>

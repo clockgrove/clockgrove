@@ -5977,6 +5977,59 @@ BEGIN
     END IF;
   END LOOP;
 
+  -- A turn authorizes its participant and exact session scope before source ranking.
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
+    VALUES ('tenant-a', 'session-source', 'principal-a', 'persona-a');
+  INSERT INTO clockgrove.conversation_sessions (tenant_id, session_id, world_id, timeline_id,
+    partition_id, space_id, actor_id, voice_mode)
+    VALUES ('tenant-a', 'session-source', 'world-a', 'timeline-a', 'partition-a', 'space-a',
+      'actor-x', 'cognitive');
+  FOR attempt IN SELECT * FROM (VALUES
+    ('tenant-a', 'principal-a', ceiling, 'session-source', 1),
+    ('tenant-a', 'principal-a', ceiling, 'session-m1', 0),
+    ('tenant-a', 'principal-a2', ceiling, 'session-source', 0),
+    ('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["public_scene"]}', 'session-source', 0),
+    ('tenant-b', 'principal-b', ceiling, 'session-source', 0),
+    ('tenant-a', 'principal-a', ceiling, 'session-does-not-exist', 0)
+  ) AS t (tenant, principal, session_ceiling, session, expected) LOOP
+    PERFORM pg_temp.act_as(attempt.tenant, attempt.principal, attempt.session_ceiling);
+    IF (SELECT count(*) FROM clockgrove.turn_source_candidates('tenant-a', attempt.session, 'beta'))
+       <> attempt.expected THEN
+      RAISE EXCEPTION 'turn source scope leaked for %/%/%', attempt.tenant, attempt.principal, attempt.session;
+    END IF;
+    IF attempt.expected = 1 AND (SELECT array_agg(scope || ':' || source_id)
+      FROM clockgrove.turn_source_candidates('tenant-a', attempt.session, 'beta'))
+      IS DISTINCT FROM ARRAY['space:' || r_text] THEN
+      RAISE EXCEPTION 'turn source returned the wrong scoped candidate';
+    END IF;
+  END LOOP;
+
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
+  FOR attempt IN SELECT * FROM (VALUES
+    ('relationship', ARRAY['relationship']::text[]),
+    ('neighbourhood', ARRAY['neighbourhood']::text[]),
+    ('world', ARRAY['world']::text[]),
+    ('session-private', ARRAY['session']::text[]),
+    ('actor-private', ARRAY['actor']::text[]),
+    ('no scopes', ARRAY[]::text[])
+  ) AS t (label, scopes) LOOP
+    IF EXISTS (SELECT 1 FROM clockgrove.turn_source_candidates(
+      'tenant-a', 'session-source', 'beta', attempt.scopes)) THEN
+      RAISE EXCEPTION 'an empty or narrowed % scope leaked a source', attempt.label;
+    END IF;
+  END LOOP;
+  IF (SELECT array_agg(scope || ':' || source_id) FROM clockgrove.turn_source_candidates(
+      'tenant-a', 'session-source', 'beta', ARRAY['space','world','relationship','neighbourhood']))
+     IS DISTINCT FROM ARRAY['space:' || r_text] THEN
+    RAISE EXCEPTION 'a broadened policy escaped its authorized source scope';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-b', 'principal-b', ceiling);
+  IF EXISTS (SELECT 1 FROM clockgrove.turn_source_candidates('tenant-a', 'session-source',
+      'beta', ARRAY['space','world','relationship','neighbourhood','actor','session'])) THEN
+    RAISE EXCEPTION 'a broadened policy crossed the tenant grant';
+  END IF;
+
   -- Reads: the world's system principal under a ceiling holding the class, nobody else.
   FOR attempt IN SELECT * FROM (VALUES
     ('tenant-a', system_a, ceiling, 2),
