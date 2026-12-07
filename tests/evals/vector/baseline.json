@@ -1,0 +1,97 @@
+{
+  "suite": "vector",
+  "corpusHash": "daa45b907a7af6ef69d4ff891ef37c943fd71c48e63e8267e550ade8e62519ae",
+  "route": {
+    "alias": "memory.embedding",
+    "version": "scripted/vector-corpus-v1/1536/truncate-l2-v1",
+    "model": "scripted/vector-corpus-v1",
+    "dimension": 1536
+  },
+  "ordering": "Authorized scope; lexical rank, relationship and exact cosine descending, then original stable identity order.",
+  "costPer1000Items": {
+    "currency": "USD",
+    "value": 0,
+    "basis": "ScriptedEmbeddingAdapter; no provider calls; excludes host and storage costs"
+  },
+  "indexSize": {
+    "embeddingIndexBytes": 16384,
+    "embeddingTableBytes": 81920
+  },
+  "hnswEnabled": false,
+  "metrics": {
+    "lexical": {
+      "recallAtK": 0.25,
+      "latencyMs": {
+        "p50": 4.285,
+        "p95": 5.174,
+        "samples": 20
+      }
+    },
+    "lexicalVector": {
+      "recallAtK": 0.5,
+      "latencyMs": {
+        "p50": 4.637,
+        "p95": 6.541,
+        "samples": 20
+      }
+    }
+  },
+  "queries": [
+    {
+      "id": "query-0",
+      "k": 1,
+      "expected": ["belief-x"],
+      "lexical": {
+        "returned": ["belief-x"],
+        "recallAtK": 1
+      },
+      "lexicalVector": {
+        "returned": ["belief-x"],
+        "recallAtK": 1
+      },
+      "hnsw": null
+    },
+    {
+      "id": "query-1",
+      "k": 1,
+      "expected": ["episode-x"],
+      "lexical": {
+        "returned": ["belief-x"],
+        "recallAtK": 0
+      },
+      "lexicalVector": {
+        "returned": ["belief-x"],
+        "recallAtK": 0
+      },
+      "hnsw": null
+    },
+    {
+      "id": "query-2",
+      "k": 1,
+      "expected": ["memory-x-branch"],
+      "lexical": {
+        "returned": ["belief-x"],
+        "recallAtK": 0
+      },
+      "lexicalVector": {
+        "returned": ["belief-x"],
+        "recallAtK": 0
+      },
+      "hnsw": null
+    },
+    {
+      "id": "lexical-tie",
+      "k": 1,
+      "expected": ["episode-x"],
+      "lexical": {
+        "returned": ["belief-x"],
+        "recallAtK": 0
+      },
+      "lexicalVector": {
+        "returned": ["episode-x"],
+        "recallAtK": 1
+      },
+      "hnsw": null
+    }
+  ]
+}

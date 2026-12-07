@@ -18,10 +18,15 @@ if (args[0] === "--suite" && args[1] === "consolidation") {
   evaluateConsolidation(args);
   process.exit(0);
 }
+if (args[0] === "--suite" && args[1] === "vector") {
+  const { runVectorSuite } = await import("./vector-memory.mjs");
+  runVectorSuite(args.slice(2));
+  process.exit(0);
+}
 assert.equal(
   args[0],
   "--suite",
-  "usage: pnpm eval:memory --suite retrieval|consolidation [--out file]",
+  "usage: pnpm eval:memory --suite retrieval|consolidation|vector [--out file]",
 );
 assert.equal(args[1], "retrieval", "unknown memory suite");
 assert.ok(args.length === 2 || (args.length === 4 && args[2] === "--out"));
