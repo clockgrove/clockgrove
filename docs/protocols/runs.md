@@ -18,7 +18,7 @@ A run (`clockgrove.agent_runs`, `db/schema/07_actors.sql`) records:
 - `prompt`, its protected model input.
 
 A step (`run_steps`) has a number from 1 and a `kind`: `context_retrieval`, `model_attempt`,
-`policy_evaluation`, `tool_proposal`, `approval`, `tool_execution`, `world_command_proposal`, `validation`, `commit` or
+`policy_evaluation`, `policy_shadow`, `tool_proposal`, `approval`, `tool_execution`, `world_command_proposal`, `validation`, `commit` or
 `delivery`. It records `status`, `outcomeCode`, model or tool identity, and what it led to: a
 `commandId` (followed by the [causal chain](../runbooks/runtime.md)) or an `outputMessageId`. It
 records `inputTokens`, `outputTokens` and `costMicrousd` where known; `null` means unknown, not zero.
@@ -180,3 +180,5 @@ or `retired`; all are succeeded recording steps, including abstentions and inval
 
 This evidence does not authorize a command. Policy proposals still require the ordinary
 command validator and its transaction's allowing authority decision.
+
+Policy-answered wakes may add one `policy_shadow` step. Its private input artifact cites the original evaluation; its private output retains independent fresh candidate features, options, model outcome and `agreeing`, `disagreeing` or `failed` comparison. Sampling is declared by the pack learning policy. Shadow proposals never commit. A durable claim precedes the call, so recovery never repeats an interrupted provider attempt; ordinary run abandonment closes an unfinished shadow.

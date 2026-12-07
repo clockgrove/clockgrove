@@ -19,6 +19,7 @@ A pack may install one `clockgrove.belief-policy` resource, validated by the
 | `weakening` | confidence a contradicting episode removes | 5000 |
 | `contradictedBelow` | a weakened belief below this is `contradicted` | 3000 |
 | `episodeMemoryValue` | value of an episode's memory entry | 0 |
+| `policyShadowSampleBp` | optional compiled-policy shadow sampling in basis points | 0 |
 | `bindingLifetime` | adopted policy lifetime in simulation milliseconds | 86400000 |
 | `assumedFreshness` | `freshness` of unseen, believed food | 10000 |
 

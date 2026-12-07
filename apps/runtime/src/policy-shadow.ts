@@ -1,0 +1,225 @@
+import {
+  type ArtifactStore,
+  type ConversationParticipant,
+  type ShadowDecider,
+  type ShadowModelOutcome,
+  type TurnFiber,
+} from "@clockgrove/application";
+import type { CompiledPolicyProposal } from "@clockgrove/contracts";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import type { DecisionTrace } from "@clockgrove/domain";
+import { actionKey, beliefPolicyOf, scoreUtility, sha256Hex } from "@clockgrove/kernel";
+import {
+  AiSdkDecisionAdapter,
+  createModelGateway,
+  decisionAlias,
+  InMemoryModelBudget,
+} from "@clockgrove/model-gateway";
+import {
+  type PostgreSqlClient,
+  PostgreSqlRunRecorder,
+  PostgreSqlWorldOwnerReader,
+} from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { now } from "./clock.js";
+import { gatewayShadowDecider } from "./decision-shadow.js";
+import type { PolicyWakeResult } from "./policy-wakes.js";
+import type { RuntimeScope } from "./types.js";
+import { wakeTriagePolicy } from "./wake-triage.js";
+import { PostgreSqlCommandOwner } from "./world-commands.js";
+
+export const POLICY_SHADOW_MODEL = wakeTriagePolicy("{}")!.model;
+
+/** Shares the existing small decision-route defaults; a missing credential disables calls. */
+export function policyShadowDecider(
+  environment: { readonly AI_GATEWAY_API_KEY?: string },
+  fiber: TurnFiber,
+): ShadowDecider | undefined {
+  if (!environment.AI_GATEWAY_API_KEY) return undefined;
+  const defaults = wakeTriagePolicy("{}")!;
+  const alias = decisionAlias({
+    alias: "policy.shadow",
+    model: POLICY_SHADOW_MODEL,
+    maxCostMicrousd: defaults.maxCostMicrousd,
+  });
+  const gateway = createModelGateway({
+    aliases: [],
+    adapters: {},
+    decisionAliases: [alias],
+    decisionAdapters: {
+      "vercel-ai-gateway": new AiSdkDecisionAdapter(() => environment.AI_GATEWAY_API_KEY),
+    },
+    budget: new InMemoryModelBudget(() => alias.maxCostMicrousd),
+    accounting: { record: () => undefined },
+    now,
+  });
+  return gatewayShadowDecider(gateway, {
+    tenantId: fiber.scope.tenantId,
+    worldId: fiber.scope.worldId,
+    actorId: fiber.actorId,
+    principalId: fiber.principalId,
+    personaId: fiber.personaId,
+  });
+}
+
+/** Stable activation-derived sampling makes retries choose the same cohort. */
+export function samplePolicyShadow(evaluationId: string, rate: number): boolean {
+  return (
+    rate > 0 &&
+    Number.parseInt(sha256Hex(new TextEncoder().encode(evaluationId)).slice(0, 8), 16) % 10000 <
+      rate
+  );
+}
+
+export interface PolicyShadowComparison {
+  readonly evaluationId: string;
+  readonly comparison: "agreeing" | "disagreeing" | "failed";
+  readonly state: string;
+  readonly options: Readonly<Record<string, string>>;
+  readonly outcome: ShadowModelOutcome | null;
+}
+
+/** Compare an independent fresh choice; this module has no command submission port. */
+export async function comparePolicyShadow(
+  evaluationId: string,
+  proposal: CompiledPolicyProposal,
+  trace: DecisionTrace,
+  decider: ShadowDecider | undefined,
+): Promise<PolicyShadowComparison> {
+  const candidates = trace.candidates
+    .filter((candidate) => candidate.excludedReason === undefined)
+    .sort((left, right) =>
+      actionKey(left) < actionKey(right) ? -1 : actionKey(left) > actionKey(right) ? 1 : 0,
+    );
+  const options = Object.fromEntries(
+    candidates.map((candidate) => [actionKey(candidate), actionKey(candidate)]),
+  );
+  const state = JSON.stringify(
+    candidates.map((candidate) => ({
+      action: actionKey(candidate),
+      features: Object.fromEntries(
+        Object.entries(candidate.features).map(([name, value]) => [name, value.toString()]),
+      ),
+    })),
+  );
+  let outcome: ShadowModelOutcome | null = null;
+  try {
+    outcome =
+      (await decider?.pick({
+        alias: "policy.shadow",
+        callId: `${evaluationId}:shadow`,
+        state,
+        options,
+        instructions:
+          "Choose the best valid action from the actor features. The policy choice and utility ranking are withheld.",
+      })) ?? null;
+  } catch {
+    // A provider failure cannot change the deterministic action.
+  }
+  const expected = `${proposal.kind}:${"targetObjectId" in proposal ? proposal.targetObjectId : ""}`;
+  return {
+    evaluationId,
+    state,
+    options,
+    outcome,
+    comparison:
+      outcome?.status !== "completed"
+        ? "failed"
+        : outcome.label === expected
+          ? "agreeing"
+          : "disagreeing",
+  };
+}
+
+/** Called only inside the turn's lease-fenced policy submission, before the physical commit. */
+export async function shadowPolicyWake(
+  client: PostgreSqlClient,
+  artifacts: ArtifactStore,
+  participant: ConversationParticipant,
+  fiber: TurnFiber,
+  result: PolicyWakeResult,
+  model: string,
+  decider: ShadowDecider | undefined,
+): Promise<void> {
+  if (fiber.runId === null || result.evaluation.outcome.status !== "evaluated") return;
+  const reader = new PostgreSqlWorldOwnerReader(client);
+  const installed = await reader.installedResources(participant, fiber.scope);
+  const resources = installed.resources
+    .filter((resource) => resource.kind === "policies")
+    .map((resource) => ({
+      id: resource.id,
+      version: resource.version,
+      value: decodeResource(resource.content, resource.path),
+    }));
+  if (!samplePolicyShadow(result.evaluationId, beliefPolicyOf(resources).policyShadowSampleBp ?? 0))
+    return;
+  const route = await reader.route(participant, fiber.scope);
+  const locator = {
+    ...fiber.scope,
+    partitionId: route.partitionId,
+    artifactId: decodeOpaqueId(`${result.evaluationId}:shadow`, "ArtifactId"),
+  };
+  const recorder = new PostgreSqlRunRecorder(client);
+  const step = await recorder.claimPolicyShadow(
+    participant,
+    locator,
+    fiber.sessionId,
+    fiber.runId,
+    result.evaluationId,
+    model,
+  );
+  if (step === undefined) return;
+  let comparison: PolicyShadowComparison;
+  try {
+    const stored = await reader.hydrate(participant, fiber.scope);
+    // A recovery never asks a model to compare against post-commit or otherwise newer state.
+    if (stored.revision !== result.revision) throw new Error("shadow input revision unavailable");
+    const actor = stored.document.state.entities.find(
+      (entity) => entity.objectId === fiber.actorId,
+    );
+    if (actor === undefined) throw new Error("shadow actor unavailable");
+    const pack = await new PostgreSqlCommandOwner(client).behavior(
+      participant,
+      fiber.scope as RuntimeScope,
+    );
+    const trace = scoreUtility(
+      stored.document.state,
+      actor,
+      stored.document.state.simulationTime,
+      pack.policy,
+      fiber.messageId,
+    ).trace;
+    comparison = await comparePolicyShadow(
+      result.evaluationId,
+      result.evaluation.outcome.proposal,
+      trace,
+      decider,
+    );
+  } catch {
+    comparison = {
+      evaluationId: result.evaluationId,
+      comparison: "failed",
+      state: "",
+      options: {},
+      outcome: null,
+    };
+  }
+  const usage = comparison.outcome?.usage;
+  await recorder.finishPolicyShadow(
+    artifacts,
+    participant,
+    locator,
+    fiber.sessionId,
+    fiber.runId,
+    result.evaluationId,
+    step,
+    comparison.comparison,
+    comparison,
+    {
+      inputTokens: usage?.inputTokens ?? (decider === undefined ? 0 : null),
+      outputTokens: usage?.outputTokens ?? (decider === undefined ? 0 : null),
+      costMicrousd: comparison.outcome?.costMicrousd ?? (decider === undefined ? 0 : null),
+      calls: usage?.calls ?? (decider === undefined ? 0 : null),
+    },
+  );
+}
