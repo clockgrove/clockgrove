@@ -525,17 +525,19 @@ export function composeConversations(
             contextTokenBudget,
             historyWindow,
             conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
-            (text, signal) =>
-              new AiSdkEmbeddingAdapter((reference) =>
-                reference === "AI_GATEWAY_API_KEY" ? env.AI_GATEWAY_API_KEY : undefined,
-              ).embed({
-                text,
-                signal: AbortSignal.any([
-                  signal,
-                  // Reuse the runtime's existing retrieval statement bound for the provider read.
-                  AbortSignal.timeout(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs),
-                ]),
-              }),
+            env.AI_GATEWAY_API_KEY
+              ? (text, signal) =>
+                  new AiSdkEmbeddingAdapter((reference) =>
+                    reference === "AI_GATEWAY_API_KEY" ? env.AI_GATEWAY_API_KEY : undefined,
+                  ).embed({
+                    text,
+                    signal: AbortSignal.any([
+                      signal,
+                      // Reuse the runtime's existing retrieval statement bound for the provider read.
+                      AbortSignal.timeout(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs),
+                    ]),
+                  })
+              : undefined,
           ),
         );
       },
@@ -2927,11 +2929,7 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
       (item) =>
         withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
           new PostgreSqlCognitiveEmbeddings(client).index(
-            {
-              tenantId: decodeOpaqueId(item.tenantId, "TenantId"),
-              principalId: decodeOpaqueId(`system:world:${item.worldId}`, "PrincipalId"),
-              privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
-            },
+            embeddingSystemAuthorization(item.tenantId, item.worldId),
             item,
             {
               ...EMBEDDING_ROUTE,
@@ -2982,42 +2980,69 @@ export function queueFailureClass(
   return "internal";
 }
 
+function embeddingSystemAuthorization(
+  tenantId: string,
+  worldId: string,
+): RuntimeAuthorizationContext {
+  return {
+    tenantId: decodeOpaqueId(tenantId, "TenantId"),
+    principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
+    privacyCeiling: {
+      version: 1,
+      allowedCategories: ["private_cognition", "conversation", "operator_evidence"],
+    },
+  };
+}
+
 /** Canonical index rows without the selected projection version survive failed queue publication. */
 export async function reconcileCognitiveEmbeddings(env: RuntimeEnvironment): Promise<number> {
   if (!env.AI_GATEWAY_API_KEY) return 0;
   return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", async (client) => {
-    const pending = await new PostgreSqlCognitiveEmbeddings(client).pending(
-      EMBEDDING_ROUTE.alias,
-      EMBEDDING_ROUTE.version,
+    const scopes = await client.query(
+      "SELECT tenant_id, world_id FROM clockgrove.next_embedding_sweeps()",
     );
-    for (const item of pending)
-      await env.COGNITIVE_INDEXING_QUEUE.send({
-        schemaVersion: 2,
-        channel: "cognitive-indexing",
-        tenantId: item.tenantId,
-        worldId: item.worldId,
-        timelineId: item.timelineId,
-        messageId: JSON.stringify([
-          item.sourceKind,
-          item.sourceId,
-          item.revision,
-          item.chunkOrdinal,
-          item.sourceHash,
-          EMBEDDING_ROUTE.alias,
-          EMBEDDING_ROUTE.version,
-        ]),
-        correlationId: item.sourceId,
-        attemptHint: 0,
-        payload: {
-          kind: "embedding",
-          version: 1,
-          sourceKind: item.sourceKind,
-          sourceId: item.sourceId,
-          revision: item.revision,
-          chunkOrdinal: item.chunkOrdinal,
-          sourceHash: item.sourceHash,
-        },
-      });
-    return pending.length;
+    const projection = new PostgreSqlCognitiveEmbeddings(client);
+    let published = 0;
+    for (const { tenant_id, world_id } of scopes.rows as {
+      tenant_id: string;
+      world_id: string;
+    }[]) {
+      const pending = await projection.pending(
+        embeddingSystemAuthorization(tenant_id, world_id),
+        world_id,
+        EMBEDDING_ROUTE.alias,
+        EMBEDDING_ROUTE.version,
+      );
+      for (const item of pending)
+        await env.COGNITIVE_INDEXING_QUEUE.send({
+          schemaVersion: 2,
+          channel: "cognitive-indexing",
+          tenantId: item.tenantId,
+          worldId: item.worldId,
+          timelineId: item.timelineId,
+          messageId: JSON.stringify([
+            item.sourceKind,
+            item.sourceId,
+            item.revision,
+            item.chunkOrdinal,
+            item.sourceHash,
+            EMBEDDING_ROUTE.alias,
+            EMBEDDING_ROUTE.version,
+          ]),
+          correlationId: item.sourceId,
+          attemptHint: 0,
+          payload: {
+            kind: "embedding",
+            version: 1,
+            sourceKind: item.sourceKind,
+            sourceId: item.sourceId,
+            revision: item.revision,
+            chunkOrdinal: item.chunkOrdinal,
+            sourceHash: item.sourceHash,
+          },
+        });
+      published += pending.length;
+    }
+    return published;
   });
 }

@@ -92,23 +92,58 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.turn_vector_candidates(text,text,text,text,text,text,public.vector) TO clockgrove_runtime;
 
+-- The recovery cron rotates through ready worlds regardless of whether any private
+-- cognition exists. Only a world's own system reader can resolve pending items.
+CREATE TABLE clockgrove.embedding_sweeps (
+ tenant_id text NOT NULL, world_id text NOT NULL, attempted_at timestamptz NOT NULL,
+ PRIMARY KEY (tenant_id,world_id),
+ FOREIGN KEY (tenant_id,world_id) REFERENCES clockgrove.worlds(tenant_id,world_id) ON DELETE CASCADE
+);
+ALTER TABLE clockgrove.embedding_sweeps ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.embedding_sweeps FORCE ROW LEVEL SECURITY;
+
+CREATE FUNCTION clockgrove.next_embedding_sweeps() RETURNS TABLE(tenant_id text,world_id text)
+ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+ WITH selected AS MATERIALIZED (
+  SELECT w.tenant_id,w.world_id
+   FROM clockgrove.worlds w
+   JOIN clockgrove.tenant_principals p ON p.tenant_id=w.tenant_id AND p.system_world_id=w.world_id
+   LEFT JOIN clockgrove.embedding_sweeps e ON e.tenant_id=w.tenant_id AND e.world_id=w.world_id
+   WHERE w.lifecycle_status='ready' AND EXISTS (SELECT 1 FROM clockgrove.timelines tl
+     WHERE tl.tenant_id=w.tenant_id AND tl.world_id=w.world_id AND tl.kind='live' AND tl.state='active')
+    AND clockgrove.runtime_principal_id() IS NULL AND clockgrove.runtime_tenant_id() IS NULL
+    AND (e.attempted_at IS NULL OR e.attempted_at<statement_timestamp()-interval '1 minute')
+   ORDER BY e.attempted_at NULLS FIRST,w.tenant_id,w.world_id LIMIT 4
+ ), stamped AS (
+  INSERT INTO clockgrove.embedding_sweeps SELECT tenant_id,world_id,statement_timestamp() FROM selected
+  ON CONFLICT ON CONSTRAINT embedding_sweeps_pkey DO UPDATE SET attempted_at=excluded.attempted_at
+   WHERE clockgrove.embedding_sweeps.attempted_at<statement_timestamp()-interval '1 minute'
+  RETURNING embedding_sweeps.tenant_id,embedding_sweeps.world_id
+ )
+ SELECT stamped.tenant_id,stamped.world_id FROM stamped
+$$;
+REVOKE ALL ON FUNCTION clockgrove.next_embedding_sweeps() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.next_embedding_sweeps() TO clockgrove_runtime;
+
 -- Missing projection rows are durable pending work: failed publication is rediscovered next cron.
--- Decision #550: pages of 100 keep one Queue sendBatch and one recovery invocation bounded.
-CREATE FUNCTION clockgrove.pending_cognitive_embeddings(route_alias text,route_version text)
+-- At most four worlds each receive 25 items per recovery invocation.
+CREATE FUNCTION clockgrove.pending_cognitive_embeddings(t text,w text,route_alias text,route_version text)
  RETURNS SETOF jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
  SELECT DISTINCT jsonb_build_object('tenantId',i.tenant_id,'worldId',i.world_id,'timelineId',i.timeline_id,
    'sourceKind',i.source_kind,'sourceId',i.source_id,'revision',i.revision,
    'chunkOrdinal',coalesce(i.chunk_ordinal,0),'sourceHash',i.source_hash)
  FROM clockgrove.cognitive_search i
- WHERE NOT EXISTS (SELECT 1 FROM clockgrove.cognitive_embeddings e
+ WHERE i.tenant_id=t AND i.world_id=w AND clockgrove.runtime_principal_id()='system:world:'||w
+   AND clockgrove.runtime_can_access(t,i.privacy_class)
+   AND NOT EXISTS (SELECT 1 FROM clockgrove.cognitive_embeddings e
    WHERE e.tenant_id=i.tenant_id AND e.world_id=i.world_id AND e.timeline_id=i.timeline_id
      AND e.source_kind=i.source_kind AND e.source_id=i.source_id AND e.revision=i.revision
      AND e.chunk_ordinal=coalesce(i.chunk_ordinal,0) AND e.source_hash=i.source_hash
      AND e.alias=route_alias AND e.version=route_version)
- ORDER BY 1 LIMIT 100
+ ORDER BY 1 LIMIT 25
 $$;
-REVOKE ALL ON FUNCTION clockgrove.pending_cognitive_embeddings(text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.pending_cognitive_embeddings(text,text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.pending_cognitive_embeddings(text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.pending_cognitive_embeddings(text,text,text,text) TO clockgrove_runtime;
 
 CREATE FUNCTION clockgrove.cognitive_embedding_input(item jsonb,route_alias text,route_version text)
  RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
@@ -120,7 +155,7 @@ CREATE FUNCTION clockgrove.cognitive_embedding_input(item jsonb,route_alias text
    ELSE jsonb_build_object('sourceKind',i.source_kind,'sourceId',i.source_id,'revision',i.revision,
      'chunkOrdinal',coalesce(i.chunk_ordinal,0),'byteStart',0,'byteEnd',i.byte_length) END)
  FROM clockgrove.cognitive_search i
- WHERE clockgrove.has_runtime_context(item->>'tenantId')
+ WHERE clockgrove.runtime_can_access(item->>'tenantId',i.privacy_class)
    AND clockgrove.runtime_principal_id()='system:world:'||(item->>'worldId')
    AND i.tenant_id=item->>'tenantId' AND i.world_id=item->>'worldId'
    AND i.timeline_id=item->>'timelineId' AND i.source_kind=item->>'sourceKind'

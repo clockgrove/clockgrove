@@ -1,11 +1,14 @@
 import {
+  assembleContext,
   type ConversationParticipant,
   type IngestionPorts,
   type IngestionWorkflowEnvelope,
   ingestionRequestId,
   ingestionSourceSha256,
   ingestionSystemAuthorization,
+  recordedInputs,
   runIngestionStep,
+  sourceHash,
 } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import { EMBEDDING_ROUTE, ScriptedEmbeddingAdapter } from "@clockgrove/model-gateway";
@@ -27,6 +30,50 @@ import { expect, it } from "vitest";
 import { applyMigrations, applySqlFile, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { cognitiveEmbeddingConsumer, TypedQueueConsumer } from "../src/queues.js";
 import { connect, type DatabaseFixture } from "./world-fixture.js";
+
+it("reassembles persisted integer cosine ranks with their original manifest hashes", async () => {
+  const inputs = { sessionId: "s", inputMessageId: "m", inputRevision: 0, tokenBudget: 2048 };
+  const readInput = async () => "Hello";
+  const readMemory = async () => "Memory";
+  const { entries } = await assembleContext(
+    {
+      ...inputs,
+      documents: [],
+      messages: [],
+      retrieved: [
+        {
+          kind: "episode",
+          scope: "actor",
+          sourceId: "episode",
+          revision: 1,
+          sourceHash: sourceHash("Memory"),
+          tokens: 2,
+          score: 100,
+          relationship: 0,
+        },
+      ],
+    },
+    readInput,
+    readMemory,
+  );
+  // These hashes were recorded by the integer-writing implementation.
+  for (const [semantic, expectedHash] of [
+    [-1, "230da2f3d8236922f4e3ae0a0511333628188ef7a6069f44c65c27d6c651e5c7"],
+    [0, "d23e6802b4187671ba6d1e5ec85a353efbd8102a6700be5b46e1e684ac8b4529"],
+    [1, "40cd281b0d7eac52345aac0511e6fec8574ebd7b5ea40d923018d385896ebe15"],
+  ] as const) {
+    const stored = entries.map((entry) =>
+      entry.rank ? { ...entry, rank: { ...entry.rank, semantic } } : entry,
+    );
+    const replay = await assembleContext(
+      recordedInputs({ ...inputs, entries: stored }),
+      readInput,
+      readMemory,
+    );
+    expect(replay.entries.find((entry) => entry.rank)?.rank?.semantic).toBe(semantic);
+    expect(replay.manifestHash).toBe(expectedHash);
+  }
+});
 
 it("indexes queue hints idempotently and delivers authorized semantic or lexical fallback turns", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
@@ -57,9 +104,15 @@ it("indexes queue hints idempotently and delivers authorized semantic or lexical
     let calls = 0;
     const adapter = new ScriptedEmbeddingAdapter((text) => {
       calls++;
-      return Array.from({ length: 1536 }, (_, index) =>
-        index === (text.startsWith("episode") ? 1 : 0) ? 1 : 0,
-      );
+      const vector = Array<number>(1536).fill(0);
+      if (text === "food") {
+        // A normalized 3-4-5 query has fractional cosine against both indexed axes.
+        vector[0] = 4;
+        vector[1] = 3;
+      } else {
+        vector[text.startsWith("episode") ? 1 : 0] = 1;
+      }
+      return vector;
     });
     const route = { ...EMBEDDING_ROUTE, embed: adapter.embed.bind(adapter) };
     const projection = new PostgreSqlCognitiveEmbeddings(client);
@@ -148,10 +201,19 @@ it("indexes queue hints idempotently and delivers authorized semantic or lexical
       expect((await ingestion.read(ingestionSystemAuthorization(envelope), envelope))?.state).toBe(
         "available",
       );
-      const pending = await projection.pending(route.alias, route.version);
-      const own = pending.filter(
-        (item) => item.tenantId === "tenant-a" && item.worldId === "world-a",
-      );
+      const routing = await client.query("SELECT * FROM clockgrove.next_embedding_sweeps()");
+      expect(routing.rows).toContainEqual({ tenant_id: "tenant-a", world_id: "world-a" });
+      const next = await client.query("SELECT * FROM clockgrove.next_embedding_sweeps()");
+      expect(next.rows).not.toContainEqual({ tenant_id: "tenant-a", world_id: "world-a" });
+      const worldReader = {
+        ...participant,
+        principalId: decodeOpaqueId("system:world:world-a", "PrincipalId"),
+      };
+      const pending = () => projection.pending(worldReader, "world-a", route.alias, route.version);
+      const own = await pending();
+      expect(
+        own.every((item) => item.tenantId === worldReader.tenantId && item.worldId === "world-a"),
+      ).toBe(true);
       expect(new Set(own.map((item) => item.sourceKind))).toEqual(
         new Set(["belief", "episode", "source"]),
       );
@@ -179,11 +241,7 @@ it("indexes queue hints idempotently and delivers authorized semantic or lexical
         await queue.consume(message, (value) => value);
       }
       expect(calls).toBe(own.length);
-      expect(
-        (await projection.pending(route.alias, route.version)).filter(
-          (item) => item.tenantId === "tenant-a" && item.worldId === "world-a",
-        ),
-      ).toEqual([]);
+      expect(await pending()).toEqual([]);
       expect(
         await sql(
           "SELECT count(*) FROM clockgrove.cognitive_embeddings WHERE principal_id <> 'system:world:'||world_id OR source_span->>'byteStart' <> '0'",
@@ -198,6 +256,35 @@ it("indexes queue hints idempotently and delivers authorized semantic or lexical
           (items) => items,
         ),
       );
+      if (lexical === "unavailable") throw new Error("lexical control unavailable");
+      const beforeClosed = calls;
+      const noScopes = await new PostgreSqlActorDocuments(client, embed).retrieve(
+        "tenant-a",
+        "session-m1",
+        "food",
+        (items) => items,
+        { actorId: "fixture.keeper", retrievalScopes: [], withhold: [] },
+      );
+      expect(noScopes).toEqual({ candidates: [], texts: new Map() });
+      expect(calls).toBe(beforeClosed);
+      const vectorUnavailable = {
+        async query(text: string, values?: readonly unknown[]) {
+          if (text.includes("turn_vector_candidates"))
+            return client.query(
+              "DO $$ BEGIN RAISE EXCEPTION 'mock vector ranking unavailable'; END $$",
+            );
+          return client.query(text, values);
+        },
+      };
+      const recovered = await withClientTransaction(client, { authorization: participant }, () =>
+        new PostgreSqlActorDocuments(vectorUnavailable, embed).retrieve(
+          "tenant-a",
+          "session-m1",
+          "food",
+          (items) => items,
+        ),
+      );
+      expect(recovered).toEqual({ ...lexical, vectorUnavailable: true });
       const semantic = await withClientTransaction(client, { authorization: participant }, () =>
         new PostgreSqlActorDocuments(client, embed).retrieve(
           "tenant-a",
@@ -206,13 +293,16 @@ it("indexes queue hints idempotently and delivers authorized semantic or lexical
           (items) => items,
         ),
       );
-      if (lexical === "unavailable" || semantic === "unavailable")
-        throw new Error("retrieval failed");
+      if (semantic === "unavailable") throw new Error("retrieval failed");
       expect(semantic.candidates.map(({ sourceId }) => sourceId).sort()).toEqual(
         ["belief-x", "episode-x", "memory-x-branch"].sort(),
       );
       expect(semantic.candidates.map(({ semantic, ...item }) => item)).toEqual(lexical.candidates);
-      expect(semantic.candidates.map(({ semantic }) => semantic)).toEqual([1, 0, 0]);
+      expect(semantic.candidates.map((item) => Number(item.semantic))).toEqual([
+        expect.closeTo(0.8),
+        expect.closeTo(0.6),
+        expect.closeTo(0.6),
+      ]);
       expect(
         JSON.parse(
           await sql(
@@ -265,6 +355,12 @@ it("indexes queue hints idempotently and delivers authorized semantic or lexical
         const manifest = await withClientTransaction(client, { authorization: participant }, () =>
           new PostgreSqlContextManifests(client).find(scope, { runId: fiber.runId! }),
         );
+        for (const entry of manifest!.manifest.entries.filter((entry) => entry.rank)) {
+          const candidate = semantic.candidates.find((item) => item.sourceId === entry.sourceId);
+          if (!candidate) throw new Error(`unknown ranked source ${entry.sourceId}`);
+          expect(entry.rank?.semantic).toBe(available ? candidate.semantic : undefined);
+          if (available) expect(typeof entry.rank?.semantic).toBe("string");
+        }
         expect(await store.reassemble(participant, scope, manifest!.manifest)).toBe(
           manifest!.manifest.manifestHash,
         );
