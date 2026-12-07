@@ -40,19 +40,13 @@
     {
       "id": "query-0",
       "k": 1,
-      "expected": [
-        "belief-x"
-      ],
+      "expected": ["belief-x"],
       "lexical": {
-        "returned": [
-          "belief-x"
-        ],
+        "returned": ["belief-x"],
         "recallAtK": 1
       },
       "lexicalVector": {
-        "returned": [
-          "belief-x"
-        ],
+        "returned": ["belief-x"],
         "recallAtK": 1
       },
       "hnsw": null
@@ -60,19 +54,13 @@
     {
       "id": "query-1",
       "k": 1,
-      "expected": [
-        "episode-x"
-      ],
+      "expected": ["episode-x"],
       "lexical": {
-        "returned": [
-          "belief-x"
-        ],
+        "returned": ["belief-x"],
         "recallAtK": 0
       },
       "lexicalVector": {
-        "returned": [
-          "belief-x"
-        ],
+        "returned": ["belief-x"],
         "recallAtK": 0
       },
       "hnsw": null
@@ -80,19 +68,13 @@
     {
       "id": "query-2",
       "k": 1,
-      "expected": [
-        "memory-x-branch"
-      ],
+      "expected": ["memory-x-branch"],
       "lexical": {
-        "returned": [
-          "belief-x"
-        ],
+        "returned": ["belief-x"],
         "recallAtK": 0
       },
       "lexicalVector": {
-        "returned": [
-          "belief-x"
-        ],
+        "returned": ["belief-x"],
         "recallAtK": 0
       },
       "hnsw": null
@@ -100,19 +82,13 @@
     {
       "id": "lexical-tie",
       "k": 1,
-      "expected": [
-        "episode-x"
-      ],
+      "expected": ["episode-x"],
       "lexical": {
-        "returned": [
-          "belief-x"
-        ],
+        "returned": ["belief-x"],
         "recallAtK": 0
       },
       "lexicalVector": {
-        "returned": [
-          "episode-x"
-        ],
+        "returned": ["episode-x"],
         "recallAtK": 1
       },
       "hnsw": null
