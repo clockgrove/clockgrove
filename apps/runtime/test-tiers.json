@@ -900,6 +900,11 @@
     "seconds": 2.3,
     "claim": "The deploy provisions the fixture world and links its test owner with the owner grants and privacy ceiling once, and leaves them as they are on a redeploy"
   },
+  "test/policy-wake-recovery.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 9.1,
+    "claim": "Recovery after a physical policy commit and routine change settles the same wake without a second decision"
+  },
   "test/policy-wakes.postgres.test.ts": {
     "tier": 0,
     "seconds": 15,

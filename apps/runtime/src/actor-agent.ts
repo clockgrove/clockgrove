@@ -466,6 +466,7 @@ export class TurnFibers {
               prompt,
             });
             if (deterministic !== undefined) {
+              await this.host.checkpointed(current, "policy_command_settled");
               next = await this.store((store) => {
                 if (store.answerPolicyTurn === undefined)
                   throw new Error("policy turn persistence unavailable");

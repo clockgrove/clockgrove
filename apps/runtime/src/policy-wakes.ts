@@ -38,6 +38,7 @@ export async function evaluatePolicyWake(
   artifacts: ArtifactStore,
   participant: ConversationParticipant,
   fiber: TurnFiber,
+  policyEnabled: boolean,
 ): Promise<PolicyWakeResult | undefined> {
   if (fiber.runId === null) throw new Error("policy wake requires a run");
   const scope = fiber.scope as RuntimeScope;
@@ -47,6 +48,7 @@ export async function evaluatePolicyWake(
   const existing = await withClientTransaction(client, { authorization: participant }, () =>
     recorder.findPolicyEvaluation(scope.tenantId, activationId),
   );
+  if (existing === null && !policyEnabled) return undefined;
   const reader = new PostgreSqlWorldOwnerReader(client);
   const route = await reader.route(participant, scope);
   const locator = { ...scope, partitionId: route.partitionId };
