@@ -900,6 +900,11 @@
     "seconds": 2.3,
     "claim": "The deploy provisions the fixture world and links its test owner with the owner grants and privacy ceiling once, and leaves them as they are on a redeploy"
   },
+  "test/policy-wakes.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 15,
+    "claim": "Adopted policy wakes commit through ordinary validation with durable retry evidence and no model call"
+  },
   "test/policy-bindings.postgres.test.ts": {
     "tier": 0,
     "seconds": 7.5,

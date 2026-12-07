@@ -128,6 +128,7 @@ export type BoundPolicyOutcome =
   | Readonly<{ status: "abstained"; reason: "novel" | "expired" | "retired" }>;
 
 export interface BoundPolicyEvaluation extends Omit<CompiledPolicyEvaluation, "outcome"> {
+  readonly worldRevision?: string;
   readonly binding: PolicyEvaluationBinding;
   readonly inputManifest: CompiledPolicyInputManifest;
   readonly outcome: BoundPolicyOutcome;

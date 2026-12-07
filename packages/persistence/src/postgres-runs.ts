@@ -53,6 +53,7 @@ const RUN_SCOPE = "tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND spa
 export const MAX_SESSION_RUNS = 2000;
 
 export interface TalkRunStart {
+  readonly deferModelAttempt?: boolean;
   /** The model the run records: the fixture, or the route alias answering. */
   readonly model: string;
   readonly tenantId: string;
@@ -174,6 +175,7 @@ export class PostgreSqlRunRecorder {
        ) VALUES ($1, $2, $3, 1, 'context_retrieval', 'succeeded', $4)`,
       [start.tenantId, start.runId, start.sessionId, start.contextSummary],
     );
+    if (start.deferModelAttempt) return;
     await this.client.query(
       `INSERT INTO clockgrove.run_steps (
          tenant_id, run_id, session_id, step, kind, model, input_artifact_id, input_privacy_class,
@@ -257,7 +259,14 @@ export class PostgreSqlRunRecorder {
         WHERE tenant_id=$1 AND run_id=$2 AND kind='model_attempt' AND status='running'`,
         [tenantId, runId],
       );
-    const prior = found.rows[0] as Row;
+    let prior = found.rows[0] as Row | undefined;
+    if (prior === undefined) {
+      const initial = await this.client.query(
+        `SELECT prompt_artifact_id AS input_artifact_id, prompt_privacy_class AS input_privacy_class FROM clockgrove.agent_runs WHERE tenant_id=$1 AND run_id=$2`,
+        [tenantId, runId],
+      );
+      prior = initial.rows[0] as Row | undefined;
+    }
     await this.client.query(
       `INSERT INTO clockgrove.run_steps(tenant_id,run_id,session_id,step,kind,model,input_artifact_id,input_privacy_class,summary)
         SELECT $1,$2,$3,coalesce(max(step),0)+1,'model_attempt',$4,$5,$6,'Model attempt after tool'
@@ -267,8 +276,8 @@ export class PostgreSqlRunRecorder {
         runId,
         sessionId,
         model,
-        promptArtifactId ?? prior.input_artifact_id,
-        promptArtifactId === undefined ? prior.input_privacy_class : "private_cognition",
+        promptArtifactId ?? prior?.input_artifact_id,
+        promptArtifactId === undefined ? prior?.input_privacy_class : "private_cognition",
       ],
     );
   }

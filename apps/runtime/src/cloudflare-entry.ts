@@ -464,6 +464,26 @@ export function composeArtifactStore(
 
 const keyrings = new Map<string, Promise<WebCryptoKeyring>>();
 
+/** The same encrypted private store used by conversations and deterministic policy evidence. */
+export async function composePrivateArtifactStore(
+  env: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS">,
+  client: PostgreSqlClient,
+): Promise<PostgreSqlArtifactStore> {
+  const secret = env.ARTIFACT_KEYRING;
+  if (secret === undefined) throw new Error("private artifact keyring unavailable");
+  let keyring = keyrings.get(secret);
+  if (keyring === undefined) {
+    keyring = WebCryptoKeyring.fromJson(secret);
+    keyrings.set(secret, keyring);
+  }
+  const bucket = env.ARTIFACTS_BUCKET;
+  return new PostgreSqlArtifactStore(client, {
+    keyring: await keyring,
+    metrics: analyticsEngineMetrics(env.METRICS),
+    ...(bucket === undefined ? {} : { bucket: workersR2Bucket(bucket) }),
+  });
+}
+
 /**
  * Private conversations over this invocation's connection. Their text is stored as `conversation`
  * artifacts sealed under the environment's keyring, imported once per isolate and secret value.
@@ -484,31 +504,23 @@ export function composeConversations(
   const secret = env.ARTIFACT_KEYRING;
   if (secret === undefined) return undefined;
   return async (operation) => {
-    let keyring = keyrings.get(secret);
-    if (keyring === undefined) {
-      keyring = WebCryptoKeyring.fromJson(secret);
-      keyrings.set(secret, keyring);
-    }
-    const loaded = await keyring;
-    return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) => {
-      const bucket = env.ARTIFACTS_BUCKET;
-      const artifacts = new PostgreSqlArtifactStore(client, {
-        keyring: loaded,
-        metrics: analyticsEngineMetrics(env.METRICS),
-        ...(bucket === undefined ? {} : { bucket: workersR2Bucket(bucket) }),
-      });
-      return operation(
-        new PostgreSqlConversationStore(
-          client,
-          artifacts,
-          undefined,
-          model,
-          contextTokenBudget,
-          historyWindow,
-          conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
-        ),
-      );
-    });
+    return withHyperdrivePostgreSqlClient(
+      env.HYPERDRIVE?.connectionString ?? "",
+      async (client) => {
+        const artifacts = await composePrivateArtifactStore(env, client);
+        return operation(
+          new PostgreSqlConversationStore(
+            client,
+            artifacts,
+            undefined,
+            model,
+            contextTokenBudget,
+            historyWindow,
+            conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
+          ),
+        );
+      },
+    );
   };
 }
 
