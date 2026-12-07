@@ -164,6 +164,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         source: kind,
         sourceId: ids[kind],
         version: 1,
+        indexVersion: 1,
         label: kind,
         scope: "actor",
         writeClass: null,
@@ -343,15 +344,19 @@ it.skipIf(!isNativeWorldOwnerChild())(
           .map((entry) => [
             entry.sourceId,
             entry.chunkOrdinal,
+            entry.version,
+            entry.indexVersion,
             entry.sourceHash,
             entry.decision,
             entry.rule,
           ]),
       ).toEqual([
-        [spaceSource, 0, sha("The hall snack dish is replenished."), "included", null],
+        [spaceSource, 0, 1, 1, sha("The hall snack dish is replenished."), "included", null],
         [
           worldSource,
           0,
+          1,
+          1,
           sha("World reference: the hall snack dish contains food."),
           "included",
           null,
