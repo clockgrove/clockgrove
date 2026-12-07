@@ -673,7 +673,15 @@ function runKernel(
   if (open === undefined && isContinuationCommand(command)) {
     throw new WorldContinuationPendingError(command.commandId, undefined);
   }
-  const kernelCommand = open?.record.originCommand ?? command;
+  // The rule's receipt identifies the firing independently of when it reaches this partition.
+  // Only its kernel input binds the revision protected by the command transaction's lock.
+  const isRuleCommand =
+    ruleFiringId !== undefined && command.commandId === ruleCommandId(ruleFiringId);
+  const kernelCommand =
+    open?.record.originCommand ??
+    (isRuleCommand
+      ? { ...command, expected: { partitionRevision: locked.document.state.revision } }
+      : command);
   const kernelAttribution = open?.record.attribution ?? attribution;
   const { schedules, randomState } = locked.document;
   const inputOf = (
