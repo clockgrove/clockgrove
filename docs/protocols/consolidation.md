@@ -5,7 +5,8 @@
 `@clockgrove/persistence` (`src/postgres-consolidation.ts`)
 **Storage:** `clockgrove.consolidation_jobs` and `clockgrove.cognitive_events` (`db/schema/08_cognition.sql`)
 **Scope:** one actor’s own cognition. Relationship, space and world scopes and memory summaries
-(#553) are outside this contract.
+(#553) are outside this job contract; the actor summary document-adoption primitive is
+defined in [context assembly](#cited-consolidation-summary-documents).
 
 An actor reflects in a consolidation job (Wave 6 §11, RW-0608). The job reads a frozen manifest of
 the actor's cognition and proposes candidate belief revisions. Proposals pass validation and then
@@ -235,3 +236,31 @@ Generated model revisions are a separately bounded extension (at most maxDecisio
 before maintenance. Commit validates source hashes and the manifest hash, checks every affected
 belief head, and writes all drafts and the job transition in one transaction. Replay returns these
 drafts without calling a model, including accessibility and revision summaries.
+
+## Cited consolidation summary documents
+
+Actor summaries use `summaries/<name>.md`, with names matching `[a-z0-9-]{1,64}`.
+Only `system:world:<world>` adopts them through `PostgreSqlActorDocuments.summarize`;
+ordinary operator changes, model replies and `document.write` refuse these paths with
+`write_class_refused`. The durable change set records proposer `operator` and the world system
+principal: the system adopts model output, rather than lending a conversation run its authority.
+
+The adoption input is structured `sentences: [{text, cites}]`, where each citation is a literal
+cognitive event ID in the canonical job's frozen actor manifest. Every sentence is nonblank,
+ends with `.`, `!` or `?`, and contains no earlier sentence boundary, newline or bracket.
+An internal period must immediately precede an ASCII letter or digit, as in an identifier or decimal. Rendering
+appends `[event:<id>]` to each sentence and joins sentences with newlines. The rendered UTF-8 text
+is at most 4096 bytes (issue 553); versions also retain the structured sentences and consolidation
+ID in `summary_evidence`. PostgreSQL verifies the exact rendering and every cited source's
+actor, world, timeline and unchanged payload hash at adoption. New versions append; previous
+versions remain immutable. Existing document count and version bounds apply.
+
+Participant prompts receive a summary only when every citation is admissible under the actor’s
+installed disclosure policy. A withheld belief or indirect episode keeps the entire version private
+to authorized cognition reads. Allowed summary content enters context as untrusted evidence. It does
+not become instruction or world-truth authority. Citation validation proves coverage and source
+membership, not semantic faithfulness. Invalid citations return `document_scope_refused`;
+oversized text returns `document_too_large`, preserving existing document refusal codes.
+
+This document-adoption primitive does not yet generate model output, expand consolidation scope,
+or rebuild after source deletion. Those remain the subsequent issue 553 workflow work.

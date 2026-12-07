@@ -307,3 +307,19 @@ export class ConsolidationRefusal extends Error {
     this.name = "ConsolidationRefusal";
   }
 }
+
+/** One material sentence, with literal event IDs from the frozen consolidation manifest. */
+export interface SummarySentence {
+  readonly text: string;
+  readonly cites: readonly string[];
+}
+
+/** Structured model output. Every sentence must pass citation validation before document adoption. */
+export interface SummaryProposal {
+  readonly sentences: readonly SummarySentence[];
+}
+
+/** The immutable evidence stored with a summary document version. */
+export interface SummaryEvidence extends SummaryProposal {
+  readonly consolidationId: string;
+}

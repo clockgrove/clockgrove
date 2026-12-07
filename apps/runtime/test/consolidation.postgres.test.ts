@@ -30,6 +30,7 @@ import {
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import {
   BeliefRouteError,
+  PostgreSqlActorDocuments,
   PostgreSqlCognitiveJournal,
   PostgreSqlConsolidationStore,
   PostgreSqlJournal,
@@ -180,6 +181,161 @@ const counts = (database: JournalDatabase) =>
   );
 
 describe("consolidation jobs over PostgreSQL", () => {
+  it("adopts only bounded, cited actor summaries through the world system document writer", async () => {
+    const { database, ports } = await world([]);
+    try {
+      const id = await openJob(ports, 4000);
+      expect((await runConsolidationStep(ports, scope, id)).state).toBe("manifested");
+      const documents = new PostgreSqlActorDocuments(database.clients[0]!);
+      const auth = {
+        ...authorization("a", ["private_cognition"]),
+        tenantId: decodeOpaqueId(TENANT, "TenantId"),
+        principalId: decodeOpaqueId(`system:world:${WORLD}`, "PrincipalId"),
+      };
+      const request = {
+        ...scope,
+        principalId: auth.principalId,
+        changeSetId: "summary-one",
+        consolidationId: id,
+        path: "summaries/snack.md",
+        proposal: { sentences: [{ text: "The keeper ate a snack.", cites: ["episode-event-1"] }] },
+      };
+      const first = await documents.summarize(auth, request);
+      expect(first.status).toBe("committed");
+      expect(
+        await database.truth(
+          "SELECT kind || '/' || write_class || '/' || current_version FROM clockgrove.actor_documents",
+        ),
+      ).toBe("summary/governed/1");
+      expect(
+        await database.truth(
+          "SELECT content FROM clockgrove.actor_document_versions WHERE version=1",
+        ),
+      ).toBe("The keeper ate a snack. [event:episode-event-1]");
+      expect(
+        await database.truth(
+          "SELECT principal_id FROM clockgrove.document_change_sets WHERE change_set_id='summary-one'",
+        ),
+      ).toBe("system:world:world-j-a");
+      const quoted = "The keeper said “I ate.” The bowl was empty.";
+      const lineBreak = "The keeper ate\u2028a snack.";
+      for (const [name, proposal, code] of [
+        [
+          "uncited",
+          { sentences: [{ text: "The keeper ate a snack.", cites: [] }] },
+          "document_scope_refused",
+        ],
+        [
+          "foreign",
+          { sentences: [{ text: "Another actor ate.", cites: ["foreign-private-event"] }] },
+          "document_scope_refused",
+        ],
+        [
+          "extra",
+          {
+            sentences: [{ text: "The keeper ate. The bowl vanished.", cites: ["episode-event-1"] }],
+          },
+          "document_scope_refused",
+        ],
+        [
+          "quoted-sentences",
+          {
+            sentences: [{ text: quoted, cites: ["episode-event-1"] }],
+          },
+          "document_scope_refused",
+        ],
+        [
+          "unicode-line",
+          { sentences: [{ text: lineBreak, cites: ["episode-event-1"] }] },
+          "document_scope_refused",
+        ],
+        [
+          "large",
+          { sentences: [{ text: `${"é".repeat(2048)}.`, cites: ["episode-event-1"] }] },
+          "document_too_large",
+        ],
+      ] as const) {
+        expect(
+          await documents.summarize(auth, {
+            ...request,
+            changeSetId: name,
+            expectedVersion: 1,
+            proposal,
+          }),
+        ).toEqual({ status: "refused", changeSetId: name, operation: 1, code });
+      }
+      expect(
+        await database.truth(
+          "SELECT count(*) FROM clockgrove.document_change_sets WHERE status='refused' AND change_set_id IN ('uncited','foreign','extra','quoted-sentences','unicode-line','large')",
+        ),
+      ).toBe("6");
+      expect(
+        await documents.change(auth, {
+          ...scope,
+          principalId: auth.principalId,
+          personaId: null,
+          changeSetId: "generic-summary",
+          proposer: { kind: "operator" },
+          operations: [
+            { op: "patch", path: request.path, expectedVersion: 1, content: "Uncited material." },
+          ],
+        }),
+      ).toMatchObject({ status: "refused", code: "write_class_refused" });
+      expect(
+        await documents.summarize(
+          { ...auth, principalId: decodeOpaqueId("principal-j-a", "PrincipalId") },
+          {
+            ...request,
+            changeSetId: "read-ceiling-summary",
+            principalId: "principal-j-a",
+          },
+        ),
+      ).toMatchObject({ status: "refused", code: "write_class_refused" });
+      for (const [content, evidenceText] of [
+        ["Forged.", "The keeper ate a snack."],
+        [`${quoted} [event:episode-event-1]`, quoted],
+        [`${lineBreak} [event:episode-event-1]`, lineBreak],
+      ]) {
+        await expect(
+          withClientTransaction(database.clients[0]!, { authorization: auth }, () =>
+            database.clients[0]!.query(
+              `INSERT INTO clockgrove.actor_document_versions
+              (tenant_id,document_id,version,world_id,timeline_id,actor_id,state,content,byte_length,
+                source_hash,change_set_id,summary_evidence)
+              SELECT tenant_id,document_id,2,world_id,timeline_id,actor_id,'active',$1::text,
+                octet_length($1::text),encode(sha256(convert_to($1::text,'UTF8')),'hex'),change_set_id,
+                jsonb_set(summary_evidence,'{sentences,0,text}',to_jsonb($2::text))
+              FROM clockgrove.actor_document_versions WHERE version=1`,
+              [content, evidenceText],
+            ),
+          ),
+        ).rejects.toMatchObject({ code: "CG023" });
+      }
+      expect(
+        await documents.summarize(auth, {
+          ...request,
+          changeSetId: "summary-two",
+          expectedVersion: 1,
+          proposal: {
+            sentences: [{ text: "The keeper remembered the snack.", cites: ["episode-event-1"] }],
+          },
+        }),
+      ).toMatchObject({ status: "committed" });
+      expect(
+        await database.truth(
+          "SELECT string_agg(version::text, ',' ORDER BY version) FROM clockgrove.actor_document_versions",
+        ),
+      ).toBe("1,2");
+      expect(
+        await database.truth(
+          "SELECT content FROM clockgrove.actor_document_versions WHERE version=1",
+        ),
+      ).toBe("The keeper ate a snack. [event:episode-event-1]");
+    } finally {
+      await database.close();
+    }
+  });
+
   it("freezes only evidence at or before the delayed job simulation time", async () => {
     const { database, ports } = await world([]);
     try {

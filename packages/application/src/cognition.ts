@@ -226,6 +226,7 @@ const KIND_ORDER: readonly DocumentKind[] = [
   "policy",
   "goals",
   "skill",
+  "summary",
   "working_context",
   "session_summary",
 ];
@@ -409,7 +410,9 @@ export async function assembleContext(
       sessionId: document.sessionId,
       state: document.state,
       trust:
-        document.writeClass === "actor_writable" ? ("untrusted" as const) : ("trusted" as const),
+        document.writeClass === "actor_writable" || document.kind === "summary"
+          ? ("untrusted" as const)
+          : ("trusted" as const),
     };
     if (rule !== null) {
       // Never read: the recorded hash and estimate are the candidate's own metadata.
@@ -436,7 +439,7 @@ export async function assembleContext(
     if (tokens !== document.tokens || sourceHash(text) !== document.sourceHash)
       throw new Error("context document differs from its candidate metadata");
     used += tokens;
-    const section = SECTION[document.writeClass];
+    const section = document.kind === "summary" ? "untrusted" : SECTION[document.writeClass];
     drafts.push({
       entry: {
         ...base,
@@ -886,6 +889,8 @@ export function operationRefusal(
 ): DocumentRefusalCode | undefined {
   const resolved = resolveDocumentPath(operation.path);
   if (resolved === undefined) return "document_path_invalid";
+  // Consolidation summaries have their own system-owned adoption route.
+  if (resolved.kind === "summary") return "write_class_refused";
   const skill =
     proposer.kind === "model" && resolved.kind === "skill" && operation.op !== "archive"
       ? proposer.skill
