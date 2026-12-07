@@ -26,7 +26,6 @@ import {
   type TimelineId,
   type WorldId,
 } from "@clockgrove/contracts";
-import type { TranscriptionPort, TranscriptionWord } from "@clockgrove/model-gateway";
 import {
   ArtifactConflictError,
   type ArtifactEraser,
@@ -44,6 +43,8 @@ import {
   type IngestionChunkSpan,
   type IngestionExtraction,
   type IngestionPdfExtractor,
+  type IngestionTranscriptionPort,
+  type IngestionTranscriptWord,
   ingestionExtractableCharacters,
 } from "./ingestion-extraction.js";
 import { lifecycleRecord } from "./lifecycle-workflows.js";
@@ -299,7 +300,7 @@ export interface IngestionExtractionRecord {
   readonly extractorVersion: string;
   /** Non-whitespace code points of the extracted text: the coverage denominator. */
   readonly extractableCharacters: number;
-  readonly transcript?: readonly TranscriptionWord[];
+  readonly transcript?: readonly IngestionTranscriptWord[];
 }
 
 /** A chunk to write: its span; its hash is the store's, its provenance the request row's. */
@@ -555,7 +556,7 @@ export interface IngestionPorts {
   readonly store: IngestionStore;
   readonly artifacts: ArtifactStore & ArtifactEraser;
   readonly pdf: IngestionPdfExtractor;
-  readonly transcription?: TranscriptionPort;
+  readonly transcription?: IngestionTranscriptionPort;
   readonly externalObservations?: ExternalObservationPorts;
   readonly enqueueIndex: (
     messages: readonly QueueEnvelope<IngestionIndexPayload>[],

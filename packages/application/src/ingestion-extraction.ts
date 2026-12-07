@@ -5,10 +5,25 @@ import {
   INGESTION_MAX_SOURCE_BYTES,
   type IngestionMediaType,
 } from "@clockgrove/contracts";
-import type { TranscriptionPort, TranscriptionWord } from "@clockgrove/model-gateway";
+/** The application-owned transcription seam; provider adapters satisfy it structurally. */
+export interface IngestionTranscriptWord {
+  readonly text: string;
+  readonly startMs: number;
+  readonly endMs: number;
+}
+export interface IngestionTranscriptionPort {
+  transcribe(request: {
+    readonly audio: Uint8Array;
+    readonly mediaType: "audio/ogg" | "audio/mp4";
+  }): Promise<{
+    readonly model: string;
+    readonly version: string;
+    readonly words: readonly IngestionTranscriptWord[];
+  }>;
+}
 
 /** Durable provider-neutral word timing. Only a completed validated result is recorded. */
-export function decodeIngestionTranscript(value: unknown): readonly TranscriptionWord[] {
+export function decodeIngestionTranscript(value: unknown): readonly IngestionTranscriptWord[] {
   if (
     !Array.isArray(value) ||
     new TextEncoder().encode(JSON.stringify(value)).byteLength > INGESTION_MAX_SOURCE_BYTES
@@ -63,7 +78,7 @@ export interface IngestionExtraction {
   readonly extractor: string;
   readonly extractorVersion: string;
   readonly pages: readonly IngestionExtractedPage[];
-  readonly transcript?: readonly TranscriptionWord[];
+  readonly transcript?: readonly IngestionTranscriptWord[];
 }
 
 const utf8 = new TextEncoder();
@@ -73,7 +88,7 @@ export async function extractIngestionSource(
   mediaType: IngestionMediaType,
   bytes: Uint8Array,
   pdf: IngestionPdfExtractor,
-  transcription?: TranscriptionPort,
+  transcription?: IngestionTranscriptionPort,
 ): Promise<IngestionExtraction> {
   if (mediaType === "audio/ogg" || mediaType === "audio/mp4") {
     if (transcription === undefined) throw new Error("transcription_unavailable");
@@ -282,7 +297,7 @@ export function chunkIngestionExtraction(extraction: IngestionExtraction): Inges
 }
 
 /** Packs complete timed words; byte ranges point into the recorded words joined by single spaces. */
-function chunkTranscript(words: readonly TranscriptionWord[]): IngestionChunking {
+function chunkTranscript(words: readonly IngestionTranscriptWord[]): IngestionChunking {
   const chunks: IngestionChunkSpan[] = [];
   let open: { content: string; startMs: number; endMs: number; byteStart: number } | undefined;
   let offset = 0;
