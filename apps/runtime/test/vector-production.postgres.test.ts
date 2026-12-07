@@ -102,7 +102,7 @@ it("indexes queue hints idempotently and delivers authorized semantic or lexical
     );
     const artifacts = new PostgreSqlArtifactStore(client, { keyring });
     let calls = 0;
-    const adapter = new ScriptedEmbeddingAdapter((text) => {
+    const adapter = new ScriptedEmbeddingAdapter("scripted/vector-turn-axes-v1", (text) => {
       calls++;
       const vector = Array<number>(1536).fill(0);
       if (text === "food") {
@@ -114,7 +114,7 @@ it("indexes queue hints idempotently and delivers authorized semantic or lexical
       }
       return vector;
     });
-    const route = { ...EMBEDDING_ROUTE, embed: adapter.embed.bind(adapter) };
+    const route = { ...adapter.route, embed: adapter.embed.bind(adapter) };
     const projection = new PostgreSqlCognitiveEmbeddings(client);
     const queue = cognitiveEmbeddingConsumer(
       new TypedQueueConsumer("cognitive-indexing", {
@@ -275,6 +275,22 @@ it("indexes queue hints idempotently and delivers authorized semantic or lexical
         ),
       );
       if (lexical === "unavailable") throw new Error("lexical control unavailable");
+      // Existing scripted rows remain usable while the newly selected Google version rebuilds.
+      expect(
+        await projection.pending(
+          worldReader,
+          "world-a",
+          EMBEDDING_ROUTE.alias,
+          EMBEDDING_ROUTE.version,
+        ),
+      ).toEqual(own);
+      const otherVersion = await withClientTransaction(client, { authorization: participant }, () =>
+        new PostgreSqlActorDocuments(client, async (text) => ({
+          ...(await embed(text)),
+          ...EMBEDDING_ROUTE,
+        })).retrieve("tenant-a", "session-m1", "food", (items) => items),
+      );
+      expect(otherVersion).toEqual(lexical);
       const beforeClosed = calls;
       const noScopes = await new PostgreSqlActorDocuments(client, embed).retrieve(
         "tenant-a",

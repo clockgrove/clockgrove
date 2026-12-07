@@ -561,19 +561,36 @@ describe("model gateway with the scripted provider", () => {
 
 describe("embedding projection route", () => {
   it("truncates and normalizes the scripted projection and rejects unavailable output", async () => {
-    const { ScriptedEmbeddingAdapter, AiSdkEmbeddingAdapter, EMBEDDING_ROUTE } = await import(
+    const { ScriptedEmbeddingAdapter, AiSdkEmbeddingAdapter, offlineEmbeddings } = await import(
       "../src/index.js"
     );
     const signal = new AbortController().signal;
-    const adapter = new ScriptedEmbeddingAdapter(() => [3, 4, ...Array(1534).fill(0), 100]);
+    const adapter = new ScriptedEmbeddingAdapter("scripted/axis-test-v1", () => [
+      3,
+      4,
+      ...Array(1534).fill(0),
+      100,
+    ]);
     const result = await adapter.embed({ text: "source", signal });
     expect(result).toEqual({
-      ...EMBEDDING_ROUTE,
+      alias: "memory.embedding",
+      model: "scripted/axis-test-v1",
+      dimension: 1536,
+      version: "scripted/axis-test-v1/1536/truncate-l2-v1",
       vector: [0.6, 0.8, ...Array(1534).fill(0)],
       inputTokens: null,
     });
+    const local = await offlineEmbeddings.embed({ text: "Snack, SNACK dish", signal });
+    expect(local.model).toBe("scripted/word-count-sha256-v1");
+    expect(local.vector.flatMap((value, index) => (value === 0 ? [] : [[index, value]]))).toEqual([
+      [184, 2 / Math.sqrt(5)],
+      [934, 1 / Math.sqrt(5)],
+    ]);
     await expect(
-      new ScriptedEmbeddingAdapter(() => []).embed({ text: "source", signal }),
+      new ScriptedEmbeddingAdapter("scripted/axis-test-v1", () => []).embed({
+        text: "source",
+        signal,
+      }),
     ).rejects.toThrow("vector_unavailable");
     await expect(
       new AiSdkEmbeddingAdapter(() => undefined).embed({ text: "source", signal }),

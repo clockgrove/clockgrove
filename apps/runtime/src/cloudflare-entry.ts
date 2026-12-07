@@ -56,12 +56,13 @@ import type { DecisionAdapter } from "@clockgrove/model-gateway";
 import {
   AiSdkEmbeddingAdapter,
   AiSdkTranscriptionAdapter,
-  EMBEDDING_ROUTE,
+  offlineEmbeddings,
 } from "@clockgrove/model-gateway";
 import {
   activationEventPage,
   activationEventSubscribers,
   activationPerceptionSubscribers,
+  type CognitiveEmbeddingRoute,
   conversationMessageLimit,
   type EffectIntentMetadata,
   ingestionArtifactStore,
@@ -511,6 +512,7 @@ export function composeConversations(
 ): ConversationStores | undefined {
   const secret = env.ARTIFACT_KEYRING;
   if (secret === undefined) return undefined;
+  const embedding = memoryEmbeddingRoute(env);
   return async (operation) => {
     return withHyperdrivePostgreSqlClient(
       env.HYPERDRIVE?.connectionString ?? "",
@@ -525,19 +527,7 @@ export function composeConversations(
             contextTokenBudget,
             historyWindow,
             conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
-            env.AI_GATEWAY_API_KEY
-              ? (text, signal) =>
-                  new AiSdkEmbeddingAdapter((reference) =>
-                    reference === "AI_GATEWAY_API_KEY" ? env.AI_GATEWAY_API_KEY : undefined,
-                  ).embed({
-                    text,
-                    signal: AbortSignal.any([
-                      signal,
-                      // Reuse the runtime's existing retrieval statement bound for the provider read.
-                      AbortSignal.timeout(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs),
-                    ]),
-                  })
-              : undefined,
+            (text, signal) => embedding.embed({ text, signal }),
           ),
         );
       },
@@ -2931,19 +2921,7 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
           new PostgreSqlCognitiveEmbeddings(client).index(
             embeddingSystemAuthorization(item.tenantId, item.worldId),
             item,
-            {
-              ...EMBEDDING_ROUTE,
-              embed: (request) =>
-                new AiSdkEmbeddingAdapter((reference) =>
-                  reference === "AI_GATEWAY_API_KEY" ? env.AI_GATEWAY_API_KEY : undefined,
-                ).embed({
-                  ...request,
-                  signal: AbortSignal.any([
-                    request.signal,
-                    AbortSignal.timeout(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs),
-                  ]),
-                }),
-            },
+            memoryEmbeddingRoute(env),
             new AbortController().signal,
           ),
         ),
@@ -2994,9 +2972,30 @@ function embeddingSystemAuthorization(
   };
 }
 
+function memoryEmbeddingRoute(
+  env: Pick<RuntimeEnvironment, "AI_GATEWAY_API_KEY">,
+): CognitiveEmbeddingRoute {
+  const adapter = env.AI_GATEWAY_API_KEY
+    ? new AiSdkEmbeddingAdapter((reference) =>
+        reference === "AI_GATEWAY_API_KEY" ? env.AI_GATEWAY_API_KEY : undefined,
+      )
+    : offlineEmbeddings;
+  return {
+    ...adapter.route,
+    embed: ({ text, signal }) =>
+      adapter.embed({
+        text,
+        signal: AbortSignal.any([
+          signal,
+          AbortSignal.timeout(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs),
+        ]),
+      }),
+  };
+}
+
 /** Canonical index rows without the selected projection version survive failed queue publication. */
 export async function reconcileCognitiveEmbeddings(env: RuntimeEnvironment): Promise<number> {
-  if (!env.AI_GATEWAY_API_KEY) return 0;
+  const route = memoryEmbeddingRoute(env);
   return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", async (client) => {
     const scopes = await client.query(
       "SELECT tenant_id, world_id FROM clockgrove.next_embedding_sweeps()",
@@ -3010,8 +3009,8 @@ export async function reconcileCognitiveEmbeddings(env: RuntimeEnvironment): Pro
       const pending = await projection.pending(
         embeddingSystemAuthorization(tenant_id, world_id),
         world_id,
-        EMBEDDING_ROUTE.alias,
-        EMBEDDING_ROUTE.version,
+        route.alias,
+        route.version,
       );
       for (const item of pending)
         await env.COGNITIVE_INDEXING_QUEUE.send({
@@ -3026,8 +3025,8 @@ export async function reconcileCognitiveEmbeddings(env: RuntimeEnvironment): Pro
             item.revision,
             item.chunkOrdinal,
             item.sourceHash,
-            EMBEDDING_ROUTE.alias,
-            EMBEDDING_ROUTE.version,
+            route.alias,
+            route.version,
           ]),
           correlationId: item.sourceId,
           attemptHint: 0,
