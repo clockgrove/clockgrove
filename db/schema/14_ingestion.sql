@@ -1008,7 +1008,7 @@ CREATE TRIGGER retrieval_source_invalidation AFTER INSERT OR UPDATE OR DELETE ON
 CREATE TRIGGER retrieval_membership_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.world_memberships
  FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
 
-CREATE FUNCTION clockgrove.turn_retrieval_candidates(t text,sid text,scope_name text,q text)
+CREATE FUNCTION clockgrove.turn_retrieval_candidates_private(t text,sid text,scope_name text,q text)
  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
  SET search_path TO 'pg_catalog','clockgrove' AS $$
 DECLARE s clockgrove.conversation_sessions%ROWTYPE; result jsonb; hashed text; auth text;
@@ -1035,9 +1035,10 @@ BEGIN
  END IF;
  IF scope_name='actor' THEN
   SELECT coalesce(jsonb_agg(to_jsonb(c)),'[]'::jsonb) INTO result FROM (
-   SELECT source_kind,source_id,revision,byte_length,source_hash,rank,relationship,
-    content AS disclosure_text,'actor'::text AS scope,NULL::integer AS chunk_ordinal
-   FROM clockgrove.actor_memory_candidates(t,sid,q)
+   SELECT a.source_kind,a.source_id,a.revision,a.byte_length,a.source_hash,a.rank,a.relationship,
+    a.content AS disclosure_text,'actor'::text AS scope,NULL::integer AS chunk_ordinal, i.timeline_id AS _origin_timeline
+   FROM clockgrove.actor_memory_candidates(t,sid,q) a
+   JOIN clockgrove.cognitive_search i ON i.tenant_id=t AND i.event_id=a.event_id
   ) c;
  ELSE
   SELECT coalesce(jsonb_agg(to_jsonb(c)),'[]'::jsonb) INTO result FROM (
@@ -1055,6 +1056,13 @@ BEGIN
   hashed,auth,result,statement_timestamp()+interval '10 minutes','system:world:'||s.world_id);
  RETURN result;
 END
+$$;
+REVOKE ALL ON FUNCTION clockgrove.turn_retrieval_candidates_private(text,text,text,text) FROM PUBLIC;
+CREATE FUNCTION clockgrove.turn_retrieval_candidates(t text,sid text,scope_name text,q text)
+ RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+ SELECT coalesce(jsonb_agg(value - '_origin_timeline' ORDER BY ordinal),'[]'::jsonb)
+ FROM jsonb_array_elements(clockgrove.turn_retrieval_candidates_private(t,sid,scope_name,q))
+ WITH ORDINALITY AS c(value,ordinal)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.turn_retrieval_candidates(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.turn_retrieval_candidates(text,text,text,text) TO clockgrove_runtime;

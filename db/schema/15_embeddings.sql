@@ -65,18 +65,12 @@ DECLARE candidates jsonb; candidate jsonb; session_row clockgrove.conversation_s
  origin_timeline text; distance double precision; result jsonb := '[]'::jsonb;
 BEGIN
  -- Run authorization before reading any embedding, including when the candidate list is empty.
- candidates := clockgrove.turn_retrieval_candidates(t,sid,scope_name,q);
+ candidates := clockgrove.turn_retrieval_candidates_private(t,sid,scope_name,q);
  SELECT * INTO session_row FROM clockgrove.conversation_sessions WHERE tenant_id=t AND session_id=sid;
- IF query_embedding IS NULL OR public.vector_norm(query_embedding)=0 THEN RETURN candidates; END IF;
+ IF query_embedding IS NULL OR public.vector_norm(query_embedding)=0 THEN RETURN clockgrove.turn_retrieval_candidates(t,sid,scope_name,q); END IF;
  FOR candidate IN SELECT value FROM jsonb_array_elements(candidates) LOOP
-  origin_timeline := session_row.timeline_id;
-  IF scope_name='actor' THEN
-   SELECT i.timeline_id INTO origin_timeline
-   FROM clockgrove.actor_memory_candidates(t,sid,q) a
-   JOIN clockgrove.cognitive_search i ON i.tenant_id=t AND i.event_id=a.event_id
-   WHERE a.source_kind=candidate->>'source_kind' AND a.source_id=candidate->>'source_id'
-    AND a.revision=(candidate->>'revision')::integer AND a.source_hash=candidate->>'source_hash';
-  END IF;
+  origin_timeline := coalesce(candidate->>'_origin_timeline',session_row.timeline_id);
+  candidate := candidate - '_origin_timeline';
   -- A primary-key lookup per already authorized candidate keeps distance evaluation out of other scopes.
   SELECT e.embedding OPERATOR(public.<=>) query_embedding INTO distance
   FROM clockgrove.cognitive_embeddings e

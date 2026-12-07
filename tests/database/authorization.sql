@@ -5052,7 +5052,7 @@ BEGIN
 
   -- Versioned embeddings are a system-owned projection; duplicate delivery is a no-op.
   DECLARE item jsonb; query_vector public.vector := ('[1,'||repeat('0,',1534)||'0]')::public.vector;
-    enriched jsonb; lexical jsonb;
+    enriched jsonb; lexical jsonb; before_calls bigint;
   BEGIN
     SELECT to_jsonb(i) || jsonb_build_object('chunk_ordinal',0,'source_span','{}'::jsonb,
       'alias','memory.embedding','version','test-v1','model','test-model','dimension',1536,
@@ -5076,8 +5076,11 @@ BEGIN
       RAISE EXCEPTION 'participant wrote embedding' USING ERRCODE='XX999';
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
-    lexical:=clockgrove.turn_retrieval_candidates('tenant-a','session-m1','actor','snack food');
-    enriched:=clockgrove.turn_vector_candidates('tenant-a','session-m1','actor','snack food',
+    RESET ROLE;
+    before_calls := coalesce(pg_stat_get_xact_function_calls('clockgrove.actor_memory_candidates(text,text,text)'::regprocedure),0);
+    PERFORM pg_temp.act_as('tenant-a','principal-a',talk);
+    lexical:=clockgrove.turn_retrieval_candidates('tenant-a','session-m1','actor','snack  food');
+    enriched:=clockgrove.turn_vector_candidates('tenant-a','session-m1','actor','snack  food',
       'memory.embedding','test-v1',query_vector);
     IF jsonb_array_length(enriched)<>jsonb_array_length(lexical)
       OR (SELECT value->>'semantic' FROM jsonb_array_elements(enriched)
@@ -5087,9 +5090,13 @@ BEGIN
         WHERE value->>'source_id'='episode-x') IS DISTINCT FROM '1'
       OR (SELECT value->>'semantic' FROM jsonb_array_elements(enriched)
         WHERE value->>'source_id'='memory-x-branch') IS DISTINCT FROM '1'
-      OR clockgrove.turn_vector_candidates('tenant-a','session-m1','actor','snack food',
+      OR clockgrove.turn_vector_candidates('tenant-a','session-m1','actor','snack  food',
         'memory.embedding','missing-version',query_vector) IS DISTINCT FROM lexical THEN
       RAISE EXCEPTION 'exact authorized embedding lookup or lexical fallback failed';
+    END IF;
+    RESET ROLE;
+    IF pg_stat_get_xact_function_calls('clockgrove.actor_memory_candidates(text,text,text)'::regprocedure) <> before_calls+1 THEN
+      RAISE EXCEPTION 'warm vector retrieval reran actor ranker';
     END IF;
     PERFORM pg_temp.act_as('tenant-b','principal-b',talk);
     IF clockgrove.turn_vector_candidates('tenant-a','session-m1','actor','snack food',
