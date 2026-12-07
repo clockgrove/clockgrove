@@ -34,6 +34,8 @@ export const SCENARIOS = [
   ["fixture/reference", "surface-marks"],
   ["fixture/reference", "walk-crossings"],
   ["fixture/reference", "walk-out-of-den"],
+  ["mirror-room", "mirror-room-surviving-testimony"],
+  ["mirror-room", "mirror-room-traces"],
   ["playground", "weathered-rock"],
 ] as const;
 
