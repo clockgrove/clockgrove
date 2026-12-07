@@ -103,8 +103,9 @@ export interface IngestionRequestInput {
     readonly timelineId: TimelineId;
     readonly spaceId: SpaceId;
   };
-  /** 1..16 distinct spaces, sorted in UTF-8 byte order. */
+  /** 1..16 distinct spaces, or none when targetWorld is true, sorted in UTF-8 byte order. */
   readonly targetSpaceIds: readonly SpaceId[];
+  readonly targetWorld?: boolean;
   readonly privacyClass: PrivacyCategory;
   readonly authorityMode: IngestionAuthorityMode;
   readonly retention: IngestionRetention;
@@ -153,7 +154,10 @@ const utf8 = new TextEncoder();
 export function decodeIngestionRequest(value: unknown): IngestionRequestInput {
   const path = "ingestionRequest";
   const input = record(value, path);
-  exactKeys(input, REQUEST_FIELDS, [], path);
+  exactKeys(input, REQUEST_FIELDS, ["targetWorld"], path);
+  if (input.targetWorld !== undefined && typeof input.targetWorld !== "boolean")
+    throw new ContractDecodeError(`${path}.targetWorld`, "expected a boolean");
+  const targetWorld = input.targetWorld === true;
   literalVersion(input.version, 1, `${path}.version`);
   const privacyClass = decodePrivacyCategory(input.privacyClass, `${path}.privacyClass`);
   if (privacyClass === "credential")
@@ -171,7 +175,8 @@ export function decodeIngestionRequest(value: unknown): IngestionRequestInput {
       timelineId: decodeOpaqueId(input.timelineId, "TimelineId", `${path}.timelineId`),
       spaceId: decodeOpaqueId(input.spaceId, "SpaceId", `${path}.spaceId`),
     }),
-    targetSpaceIds: decodeTargetSpaces(input.targetSpaceIds, `${path}.targetSpaceIds`),
+    targetSpaceIds: decodeTargetSpaces(input.targetSpaceIds, `${path}.targetSpaceIds`, targetWorld),
+    targetWorld,
     privacyClass,
     authorityMode: literal(input.authorityMode, INGESTION_AUTHORITY_MODES, `${path}.authorityMode`),
     retention: literal(input.retention, INGESTION_RETENTIONS, `${path}.retention`),
@@ -182,7 +187,12 @@ export function decodeIngestionRequest(value: unknown): IngestionRequestInput {
   });
 }
 
-function decodeTargetSpaces(value: unknown, path: string): readonly SpaceId[] {
+function decodeTargetSpaces(value: unknown, path: string, world: boolean): readonly SpaceId[] {
+  if (world) {
+    if (!Array.isArray(value) || value.length !== 0)
+      throw new ContractDecodeError(path, "world targets require no space targets");
+    return Object.freeze([]);
+  }
   if (!Array.isArray(value) || value.length < 1 || value.length > INGESTION_MAX_TARGET_SPACES)
     throw new ContractDecodeError(path, `expected 1-${INGESTION_MAX_TARGET_SPACES} space IDs`);
   const ids = value.map((item, index) => decodeOpaqueId(item, "SpaceId", `${path}[${index}]`));

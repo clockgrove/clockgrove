@@ -21,6 +21,7 @@ BEGIN
     OR NEW.privacy_class IS DISTINCT FROM OLD.privacy_class
     OR NEW.authority_mode IS DISTINCT FROM OLD.authority_mode
     OR NEW.target_space_ids IS DISTINCT FROM OLD.target_space_ids
+    OR NEW.target_world IS DISTINCT FROM OLD.target_world
     OR NEW.retention IS DISTINCT FROM OLD.retention
     OR NEW.refresh IS DISTINCT FROM OLD.refresh
     OR NEW.client_request_key IS DISTINCT FROM OLD.client_request_key
@@ -135,7 +136,8 @@ CREATE FUNCTION clockgrove.ingestion_source_search_readable(
            SELECT 1 FROM clockgrove.world_memberships m
             WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl
               AND m.principal_id = clockgrove.runtime_principal_id()
-              AND m.space_id = ANY(q.target_space_ids) AND (s IS NULL OR m.space_id = s)
+              AND (q.target_world OR m.space_id = ANY(q.target_space_ids))
+              AND (s IS NULL OR m.space_id = s)
               AND m.revoked_at IS NULL AND m.committed_at <= statement_timestamp()
               AND jsonb_typeof(m.privacy_ceiling->'allowedCategories') = 'array'
               AND m.privacy_ceiling->'allowedCategories' ? c))))
@@ -152,7 +154,8 @@ CREATE FUNCTION clockgrove.source_search_candidates(t text, w text, tl text, s t
     SELECT i.source_id, i.chunk_ordinal, i.revision, i.content, i.source_hash, i.search_vector
       FROM clockgrove.cognitive_search i
      WHERE i.tenant_id = t AND i.world_id = w AND i.timeline_id = tl
-       AND i.source_kind = 'source' AND s = ANY(i.target_space_ids)
+       AND i.source_kind = 'source' AND s IS NOT NULL
+       AND (i.target_world OR s = ANY(i.target_space_ids))
        AND clockgrove.ingestion_source_search_readable(t, w, tl, i.source_id, i.privacy_class, s)
        AND i.search_vector @@ clockgrove.actor_memory_query(q)
   )
@@ -214,7 +217,7 @@ CREATE FUNCTION clockgrove.ingestion_due_end(t text, r text) RETURNS text
        WHERE n.tenant_id = q.tenant_id AND n.world_id = q.world_id
          AND n.principal_id = q.principal_id AND n.client_request_key = q.client_request_key
          AND n.state = 'available' AND n.timeline_id = q.timeline_id AND n.space_id = q.space_id
-         AND n.target_space_ids = q.target_space_ids AND n.privacy_class = q.privacy_class
+         AND n.target_space_ids = q.target_space_ids AND n.target_world = q.target_world AND n.privacy_class = q.privacy_class
          AND (n.created_at, n.request_id) > (q.created_at, q.request_id)) THEN 'superseded'
     WHEN q.state = 'available' AND q.retention = 'ephemeral'
       AND q.updated_at <= statement_timestamp() - interval '30 days' THEN 'retired'
@@ -280,7 +283,13 @@ BEGIN
     RETURN 'authority_mode_not_granted';
   END IF;
   IF EXISTS (
-    SELECT 1 FROM unnest(q.target_space_ids) AS target(space_id)
+    SELECT 1 FROM (
+      SELECT unnest(q.target_space_ids) AS space_id WHERE NOT q.target_world
+      UNION
+      SELECT p.space_id FROM clockgrove.timeline_partitions p
+       WHERE q.target_world AND p.tenant_id = t AND p.world_id = q.world_id
+         AND p.timeline_id = q.timeline_id
+    ) AS target
      WHERE NOT EXISTS (
        SELECT 1 FROM clockgrove.world_memberships AS x
         WHERE x.tenant_id = t AND x.world_id = q.world_id AND x.timeline_id = q.timeline_id
@@ -565,6 +574,7 @@ CREATE TABLE clockgrove.ingestion_requests (
     privacy_class text NOT NULL,
     authority_mode text NOT NULL,
     target_space_ids text[] NOT NULL,
+    target_world boolean DEFAULT false NOT NULL,
     retention text NOT NULL,
     refresh text NOT NULL,
     client_request_key text NOT NULL,
@@ -629,7 +639,8 @@ END)),
     CONSTRAINT ingestion_requests_source_sha256_check CHECK ((source_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT ingestion_requests_staged_source CHECK ((((staged_source IS NOT NULL) = (state = ANY (ARRAY['requested'::text, 'policy_validated'::text]))) AND ((staged_source IS NULL) OR ((octet_length(staged_source) = byte_length) AND (encode(sha256(staged_source), 'hex'::text) = source_sha256))))),
     CONSTRAINT ingestion_requests_state_check CHECK ((state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text, 'extracted'::text, 'chunked'::text, 'indexed'::text, 'coverage_verified'::text, 'observation_recorded'::text, 'available'::text, 'rejected'::text, 'failed'::text, 'superseded'::text, 'retired'::text, 'deleted'::text]))),
-    CONSTRAINT ingestion_requests_target_space_ids_check CHECK (clockgrove.ingestion_target_spaces_valid(target_space_ids))
+    CONSTRAINT ingestion_requests_target_space_ids_check CHECK ((target_world AND cardinality(target_space_ids) = 0)
+      OR (NOT target_world AND clockgrove.ingestion_target_spaces_valid(target_space_ids)))
 );
 
 ALTER TABLE ONLY clockgrove.ingestion_requests FORCE ROW LEVEL SECURITY;
@@ -754,7 +765,8 @@ CREATE POLICY cognitive_search_source_writer ON clockgrove.cognitive_search FOR 
        AND c.ordinal = cognitive_search.chunk_ordinal AND c.world_id = cognitive_search.world_id
        AND c.timeline_id = cognitive_search.timeline_id AND c.content = cognitive_search.content
        AND c.content_sha256 = cognitive_search.source_hash AND c.privacy_class = cognitive_search.privacy_class
-       AND q.target_space_ids = cognitive_search.target_space_ids AND q.state = 'chunked'
+       AND q.target_space_ids = cognitive_search.target_space_ids
+       AND q.target_world = cognitive_search.target_world AND q.state = 'chunked'
        AND q.authority_mode = cognitive_search.epistemic
        AND cognitive_search.event_id = c.request_id || ':' || c.ordinal || ':' || c.content_sha256 || ':1'));
 

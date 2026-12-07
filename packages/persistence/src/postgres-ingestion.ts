@@ -69,7 +69,7 @@ function admitDeclaredClass(
 }
 
 const REQUEST_COLUMNS = `request_id, tenant_id, world_id, timeline_id, space_id, partition_id,
-  target_space_ids, principal_id, source_sha256, media_type, byte_length, privacy_class,
+  target_space_ids, target_world, principal_id, source_sha256, media_type, byte_length, privacy_class,
   authority_mode, retention, refresh, client_request_key, state, failed_step, rejection_reason,
   failure_reason, artifact_id, request_hash, extractor, extractor_version, extractable_characters,
   to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS arrived_at,
@@ -119,6 +119,8 @@ function decodeRequest(row: Row): IngestionRequestRecord {
   const targets = row.target_space_ids;
   if (!Array.isArray(targets) || targets.some((space) => typeof space !== "string"))
     throw new TypeError("PostgreSQL returned malformed target_space_ids");
+  if (typeof row.target_world !== "boolean")
+    throw new TypeError("PostgreSQL returned malformed target_world");
   const failedStep = optionalMember(row, "failed_step", INGESTION_STEPS);
   const rejectionReason = optionalMember(row, "rejection_reason", INGESTION_REJECTION_REASONS);
   const failureReason = optionalMember(row, "failure_reason", INGESTION_FAILURE_REASONS);
@@ -130,6 +132,7 @@ function decodeRequest(row: Row): IngestionRequestRecord {
     spaceId: decodeOpaqueId(text(row, "space_id"), "SpaceId"),
     partitionId: decodeOpaqueId(text(row, "partition_id"), "PartitionId"),
     targetSpaceIds: targets.map((space: string) => decodeOpaqueId(space, "SpaceId")),
+    targetWorld: row.target_world === true,
     principalId: decodeOpaqueId(text(row, "principal_id"), "PrincipalId"),
     sourceSha256: text(row, "source_sha256"),
     mediaType: member(row, "media_type", INGESTION_MEDIA_TYPES),
@@ -200,6 +203,7 @@ function canonicalBody(input: NewIngestionRequest): Uint8Array {
       input.timelineId,
       input.spaceId,
       input.targetSpaceIds,
+      input.targetWorld ?? false,
       input.principalId,
       input.sourceSha256,
       input.mediaType,
@@ -304,9 +308,9 @@ export class PostgreSqlIngestionStore implements IngestionStore {
           `INSERT INTO clockgrove.ingestion_requests (tenant_id, world_id, timeline_id, space_id,
              partition_id, request_id, principal_id, source_sha256, media_type, byte_length,
              privacy_class, authority_mode, target_space_ids, retention, refresh, client_request_key,
-             request_hash, state, staged_source, command_id, authority_decision_id)
+             request_hash, state, staged_source, command_id, authority_decision_id, target_world)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::text[], $14, $15, $16, $17,
-             'requested', $18, $19, $20)
+             'requested', $18, $19, $20, $21)
            RETURNING ${REQUEST_COLUMNS}`,
           [
             input.tenantId,
@@ -329,6 +333,7 @@ export class PostgreSqlIngestionStore implements IngestionStore {
             input.source,
             commandId,
             decisionId,
+            input.targetWorld ?? false,
           ],
         );
         await this.insertEvent({
@@ -604,23 +609,23 @@ export class PostgreSqlIngestionStore implements IngestionStore {
     const result = await this.transaction(authorization, () =>
       this.client.query(
         `WITH scope AS MATERIALIZED (
-           SELECT tenant_id, request_id, world_id, timeline_id, target_space_ids, authority_mode, state
+           SELECT tenant_id, request_id, world_id, timeline_id, target_space_ids, target_world, authority_mode, state
              FROM clockgrove.ingestion_requests
             WHERE tenant_id = $1 AND request_id = $2 AND world_id = $3 AND timeline_id = $4
               AND space_id = $5 AND privacy_class = $6
             FOR SHARE
          ), matched AS MATERIALIZED (
            SELECT c.tenant_id, c.request_id, c.ordinal, c.content, c.content_sha256, c.privacy_class,
-                  c.world_id, c.timeline_id, c.principal_id, q.target_space_ids, q.authority_mode, q.state
+                  c.world_id, c.timeline_id, c.principal_id, q.target_space_ids, q.target_world, q.authority_mode, q.state
              FROM scope q JOIN clockgrove.ingestion_chunks c USING (tenant_id, request_id)
             WHERE c.ordinal = $7 AND c.content_sha256 = $8
          ), written AS (
            INSERT INTO clockgrove.cognitive_search (tenant_id, world_id, timeline_id, event_id,
              source_kind, source_id, chunk_ordinal, revision, epistemic, content, byte_length,
-             source_hash, privacy_class, principal_id, target_space_ids)
+             source_hash, privacy_class, principal_id, target_space_ids, target_world)
            SELECT tenant_id, world_id, timeline_id, request_id || ':' || ordinal || ':' || content_sha256 || ':' || $9::integer,
                   'source', request_id, ordinal, $9, authority_mode, content, octet_length(content),
-                  content_sha256, privacy_class, principal_id, target_space_ids
+                  content_sha256, privacy_class, principal_id, target_space_ids, target_world
              FROM matched WHERE state = 'chunked'
            ON CONFLICT (tenant_id, event_id) DO NOTHING
          )
@@ -865,7 +870,7 @@ export class PostgreSqlIngestionStore implements IngestionStore {
     return this.transaction(authorization, async () => {
       const self = await this.client.query(
         `SELECT world_id, timeline_id, space_id, privacy_class, principal_id, client_request_key,
-                target_space_ids, artifact_id
+                target_space_ids, target_world, artifact_id
            FROM clockgrove.ingestion_requests WHERE tenant_id = $1 AND request_id = $2`,
         [envelope.tenantId, envelope.requestId],
       );
@@ -882,7 +887,7 @@ export class PostgreSqlIngestionStore implements IngestionStore {
             AND state IN ('artifact_stored', 'extracted', 'chunked', 'indexed', 'coverage_verified', 'observation_recorded', 'available',
                           'failed')
             AND (request_id = $6 OR artifact_id = $7
-              OR (principal_id = $8 AND client_request_key = $9 AND target_space_ids = $10::text[]))
+              OR (principal_id = $8 AND client_request_key = $9 AND target_space_ids = $10::text[] AND target_world = $11))
           ORDER BY request_id
           FOR UPDATE`,
         [
@@ -896,6 +901,7 @@ export class PostgreSqlIngestionStore implements IngestionStore {
           row.principal_id,
           row.client_request_key,
           row.target_space_ids,
+          row.target_world,
         ],
       );
       const due = await this.client.query(
