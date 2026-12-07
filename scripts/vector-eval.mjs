@@ -52,7 +52,10 @@ export async function evaluateVector(embed, { hnsw = false } = {}) {
       delete payload.inputTokens;
       const written = await sql(`BEGIN; ${context(`system:world:${row.world_id}`)}
         SELECT clockgrove.write_cognitive_embedding(${literal(JSON.stringify(payload))}::jsonb); COMMIT;`);
-      assert.ok(written.includes("t"), "fixture embedding persisted through system writer");
+      assert.ok(
+        written.trim().split("\n").includes("t"),
+        "fixture embedding persisted through system writer",
+      );
     }
     const queries = [];
     const samples = { lexical: [], lexicalVector: [] };
