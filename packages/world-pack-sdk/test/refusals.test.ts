@@ -385,6 +385,28 @@ const cases: Case[] = [
     "manifest.schemaVersion",
     ({ manifest }) => (manifest.schemaVersion = 1),
   ],
+  [
+    "MALFORMED_RESOURCE",
+    "manifest.actors[0]#initialGoals",
+    (c) => {
+      actor(c).initialGoals = " ";
+    },
+  ],
+  [
+    "MALFORMED_RESOURCE",
+    "manifest.actors[0]#initialGoals",
+    (c) => {
+      actor(c).initialGoals = "é".repeat(4097);
+    },
+  ],
+  [
+    "MALFORMED_RESOURCE",
+    "manifest.actors[0]#initialGoals",
+    (c) => {
+      delete actor(c).placement;
+      actor(c).initialGoals = "Remember.";
+    },
+  ],
   ["MALFORMED_RESOURCE", "manifest.actors[0].archetype", (c) => (actor(c).archetype = null)],
   [
     "MALFORMED_RESOURCE",

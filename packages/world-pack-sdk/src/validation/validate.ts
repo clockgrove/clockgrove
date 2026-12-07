@@ -8,6 +8,7 @@ import {
   decodeExternalObservationPolicy,
   decodeOpaqueId,
   EXTERNAL_OBSERVATION_POLICY_TYPE,
+  MAX_DOCUMENT_OCTETS,
 } from "@clockgrove/contracts";
 import {
   type ArchetypeDefinition,
@@ -842,7 +843,7 @@ export async function validateWorldPackSource(
     const record = exact(
       decode(item),
       ["id", "archetype", "traits", "overrides", "capabilities"],
-      ["placement", "lifecycle"],
+      ["placement", "lifecycle", "initialGoals"],
       item.loc,
       "MALFORMED_RESOURCE",
     );
@@ -929,7 +930,31 @@ export async function validateWorldPackSource(
         fail("MALFORMED_RESOURCE", `${at}.bornAt`, "expected a nonnegative bigint");
       lifecycle = { householdId, parentIds, generation, bornAt: raw.bornAt };
     }
-    return { located: item, archetypeRef, traitRefs, overrides, bound, placement, lifecycle };
+    const initialGoals = record.initialGoals;
+    if (
+      initialGoals !== undefined &&
+      (placement === null ||
+        typeof initialGoals !== "string" ||
+        initialGoals.trim() === "" ||
+        initialGoals.includes("\0") ||
+        !initialGoals.isWellFormed() ||
+        new TextEncoder().encode(initialGoals).length > MAX_DOCUMENT_OCTETS)
+    )
+      fail(
+        "MALFORMED_RESOURCE",
+        `${item.loc}#initialGoals`,
+        `expected a placed actor and nonblank UTF-8 document of at most ${MAX_DOCUMENT_OCTETS} bytes`,
+      );
+    return {
+      located: item,
+      archetypeRef,
+      traitRefs,
+      overrides,
+      bound,
+      placement,
+      lifecycle,
+      initialGoals,
+    };
   });
 
   for (const { components: map, located } of [...traitDefinitions, ...archetypeDefinitions])
@@ -1087,6 +1112,7 @@ export async function validateWorldPackSource(
             capabilities: item.bound,
             placement: item.placement,
             lifecycle: item.lifecycle,
+            ...(item.initialGoals === undefined ? {} : { initialGoals: item.initialGoals }),
           }),
         )
         .sort(byIdentity),

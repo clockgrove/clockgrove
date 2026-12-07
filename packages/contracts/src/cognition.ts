@@ -139,13 +139,17 @@ export const DOCUMENT_REFUSAL_CODES = [
 ] as const;
 export type DocumentRefusalCode = (typeof DOCUMENT_REFUSAL_CODES)[number];
 
+/** The runtime derives initial goal change IDs inside this namespace. */
+export const PACK_GOALS_CHANGE_PREFIX = "pack-goals:";
+
 /** An operator change set over one actor's documents, all or nothing. */
-export interface DocumentChangeRequest {
+export type DocumentChangeRequest = {
   readonly scope: BrowserScope;
   readonly actorId: ObjectId;
-  readonly changeSetId: string;
-  readonly operations: readonly DocumentOperation[];
-}
+} & (
+  | { readonly initialize: "pack-goals" }
+  | { readonly changeSetId: string; readonly operations: readonly DocumentOperation[] }
+);
 
 export interface DocumentVersionRef {
   readonly documentId: string;
@@ -337,7 +341,18 @@ function operation(value: unknown, path: string): DocumentOperation {
 
 export function decodeDocumentChangeRequest(value: unknown): DocumentChangeRequest {
   const path = "changeDocuments";
+  if (Object.hasOwn(record(value, path), "initialize")) {
+    const { v, scope } = scoped(value, path, ["actorId", "initialize"], []);
+    return freeze({
+      scope,
+      actorId: decodeOpaqueId(v.actorId, "ObjectId", `${path}.actorId`),
+      initialize: literal(v.initialize, ["pack-goals"] as const, `${path}.initialize`),
+    });
+  }
   const { v, scope } = scoped(value, path, ["actorId", "changeSetId", "operations"], []);
+  const changeSetId = boundedId(v.changeSetId, `${path}.changeSetId`);
+  if (changeSetId.startsWith(PACK_GOALS_CHANGE_PREFIX))
+    throw new ContractDecodeError(`${path}.changeSetId`, "reserved for pack goal initialization");
   const raw = v.operations;
   if (!Array.isArray(raw) || raw.length < 1)
     throw new ContractDecodeError(`${path}.operations`, "at least one operation");
@@ -346,7 +361,7 @@ export function decodeDocumentChangeRequest(value: unknown): DocumentChangeReque
   return freeze({
     scope,
     actorId: decodeOpaqueId(v.actorId, "ObjectId", `${path}.actorId`),
-    changeSetId: boundedId(v.changeSetId, `${path}.changeSetId`),
+    changeSetId,
     operations: freeze(array(raw, `${path}.operations`, operation)),
   });
 }

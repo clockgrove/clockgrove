@@ -89,6 +89,21 @@ Withdrawn delivery consent stops held deliveries the same way, with `consent_req
   implies it) and a `private_cognition` ceiling. It writes any class. It answers
   `{ changeSetId, status: "committed", documents }`, each with `documentId`, `path`, `version`,
   `state` and `sourceHash`. A refusal answers `409 { error, changeSetId, operation }`.
+- **Initial goals from an installed pack:** before play, the operator sends the same change route the
+  flat scope, `actorId`, and `initialize: "pack-goals"`. The request carries the operator's usual
+  credential. The runtime reads `initialGoals` from the installed actor resource in its declared
+  space on the active live timeline and commits one governed `goals.md` create. A missing
+  declaration returns `document_not_found`; an existing independently authored goal prevents
+  initialization. The change-set ID is `pack-goals:` followed by the SHA-256 of the UTF-8 JSON
+  array `[tenantId, worldId, timelineId, actorId]`. A retry returns the original version-one
+  receipt, including after a later edit or archive. A competing ordinary create and setup
+  produce exactly one version. The losing create receives `document_exists`. If setup loses,
+  retrying setup returns its recorded refusal while the change-set evidence is retained.
+  For a pack-initialized document, the UUID is the URL-namespace UUIDv5 of
+  `urn:clockgrove:<changeSetId>`, making its citations reproducible in fresh copies of the same
+  world and timeline. Other document creates use their usual generated UUIDs.
+  The `pack-goals:` prefix is reserved for this setup request. The caller supplies an independently authorized operator credential. A local
+  fixture can initialize its actors through this route before opening their sessions.
 - **Model:** the turn's model may return one document proposal (a path and content). The store
   creates or patches it in the turn's transaction as change set `<runId>:documents`. The run records
   a `validation` step: `succeeded`, or `failed` with the refusal code. A refused proposal does not fail

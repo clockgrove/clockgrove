@@ -76,6 +76,10 @@ otherwise). Optional fields:
 - `placement: { space: { id, version }, coordinates: [bigint...] }`. An undeclared space is
   `UNKNOWN_SPACE`. Coordinates of the wrong count, a non-bigint, or (when the space has regions) a
   point outside every region is `INVALID_PLACEMENT`. Boundaries count as inside.
+- `initialGoals`: initial Markdown for a placed actor's governed `goals.md`. The text must be
+  nonblank, valid Unicode, contain no NUL, and fit the governed document limit (8192 UTF-8 bytes).
+  The actor resource hash pins these exact bytes as part of the pack. An authorized operator
+  installs the declaration through the [document change route](../../../docs/protocols/context-assembly.md#proposers).
 - `lifecycle: { householdId, parentIds, generation, bornAt }`: a nonempty `householdId`, sorted
   unique object-id `parentIds`, a nonnegative safe-integer `generation` and a nonnegative bigint
   `bornAt`. A non-record (including `null`) is `MALFORMED_RESOURCE` at `manifest.actors[i]#lifecycle`;
