@@ -27,6 +27,11 @@ export async function validateIngestionAudio(input: IngestionRequestInput): Prom
         );
   if (!valid || format.hasVideo || !Number.isFinite(format.duration) || (format.duration ?? 0) <= 0)
     throw new IngestionMediaTypeError("expected Ogg Opus or MP4 AAC with a known duration");
-  if ((format.duration ?? 0) * 1000 > INGESTION_AUDIO_MAX_DURATION_MS)
+  if (
+    Math.max(format.duration ?? 0, format.containerDuration ?? 0) * 1000 >
+    INGESTION_AUDIO_MAX_DURATION_MS
+  )
     throw new IngestionAudioTooLongError();
+  if (input.mediaType === "audio/mp4" && format.trackInfo?.length !== 1)
+    throw new IngestionMediaTypeError("expected a single AAC audio track");
 }

@@ -637,6 +637,12 @@ it("refuses actual audio over ten minutes and malformed audio before storing or 
     status: 415,
     body: { error: "unsupported_media_type" },
   });
+  expect(
+    await post(audioBody(fixture("multiple-tracks.m4a"), "multiple-tracks", "audio/mp4")),
+  ).toEqual({
+    status: 415,
+    body: { error: "unsupported_media_type" },
+  });
   expect(await rows()).toBe(before);
 }, 60_000);
 
