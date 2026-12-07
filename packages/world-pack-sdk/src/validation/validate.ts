@@ -722,6 +722,7 @@ export async function validateWorldPackSource(
   let consolidationPolicySeen = false;
   let disclosurePolicySeen = false;
   let externalObservationPolicySeen = false;
+  let graphExtractionPolicySeen = false;
   const actorIds = new Set(actors.map((item) => item.entry.id));
   policies.forEach((policy) => {
     const decoded = decode(policy);
@@ -769,6 +770,13 @@ export async function validateWorldPackSource(
         fail("DUPLICATE_POLICY", policy.loc, "at most one disclosure policy");
       disclosurePolicySeen = true;
       checkDisclosurePolicy(decoded, actorIds, policy.loc);
+      return;
+    }
+    if (isRecord(decoded) && decoded.type === "clockgrove.graph-extraction-policy") {
+      if (graphExtractionPolicySeen)
+        fail("DUPLICATE_POLICY", policy.loc, "at most one graph extraction policy");
+      graphExtractionPolicySeen = true;
+      checkGraphExtractionPolicy(decoded, policy.loc);
       return;
     }
     if (isRecord(decoded) && decoded.type === EXTERNAL_OBSERVATION_POLICY_TYPE) {
@@ -1118,4 +1126,76 @@ export async function validateWorldPackSource(
         .sort(byIdentity),
     }),
   };
+}
+
+function checkGraphExtractionPolicy(value: Record<string, unknown>, loc: string): void {
+  const number = (input: unknown, min = 0, max = Number.MAX_SAFE_INTEGER) =>
+    typeof input === "number" && Number.isSafeInteger(input) && input >= min && input <= max;
+  const text = (input: unknown) => typeof input === "string" && input.length > 0;
+  const keys = (input: Record<string, unknown>, expected: readonly string[]) =>
+    Object.keys(input).length === expected.length && expected.every((key) => key in input);
+  const invalid = () =>
+    fail(
+      "INVALID_POLICY",
+      loc,
+      "expected bounded graph extraction attribution, confidence floors and gateway policy",
+    );
+  if (
+    !keys(value, [
+      "type",
+      "extractor",
+      "extractorVersion",
+      "claimConfidenceFloor",
+      "identityConfidenceFloor",
+      "budgetMicrousd",
+      "alias",
+    ]) ||
+    !text(value.extractor) ||
+    !text(value.extractorVersion) ||
+    !number(value.claimConfidenceFloor, 0, 10000) ||
+    !number(value.identityConfidenceFloor, 0, 10000) ||
+    !number(value.budgetMicrousd)
+  )
+    invalid();
+  const alias = value.alias;
+  if (
+    !isRecord(alias) ||
+    !keys(alias, [
+      "alias",
+      "policyVersion",
+      "maxInputTokens",
+      "maxOutputTokens",
+      "timeouts",
+      "routes",
+    ])
+  )
+    return invalid();
+  if (
+    !text(alias.alias) ||
+    !text(alias.policyVersion) ||
+    !number(alias.maxInputTokens, 1) ||
+    !number(alias.maxOutputTokens, 1) ||
+    !isRecord(alias.timeouts) ||
+    !keys(alias.timeouts, ["firstByteMs", "idleMs", "totalMs"]) ||
+    !Object.values(alias.timeouts).every((n) => number(n, 1)) ||
+    !Array.isArray(alias.routes) ||
+    alias.routes.length > 8
+  )
+    return invalid();
+  for (const route of alias.routes) {
+    if (
+      !isRecord(route) ||
+      !keys(route, ["id", "provider", "model", "credential", "priceUsdPerMTok"]) ||
+      !text(route.id) ||
+      route.provider !== "vercel-ai-gateway" ||
+      !text(route.model) ||
+      !(route.credential === null || text(route.credential)) ||
+      !isRecord(route.priceUsdPerMTok) ||
+      !keys(route.priceUsdPerMTok, ["input", "output"]) ||
+      !Object.values(route.priceUsdPerMTok).every(
+        (n) => typeof n === "number" && Number.isFinite(n) && n >= 0,
+      )
+    )
+      return invalid();
+  }
 }

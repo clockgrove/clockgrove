@@ -3470,12 +3470,24 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
       );
       const next = ingestionStepFor(progress.state, progress.authorityMode);
       if (next === undefined) {
-        // Every run ends here: a due end (deletion, supersession, retirement) is moved and each
-        // tombstoned artifact's bytes erased. When its retries run out the instance errors and the
-        // scheduled sweep restarts it; settling never writes `failed`.
-        const settled = await step.do(`ingestion-settle-v1-${index}`, this.stepConfig(), () =>
+        // Settle due ends and erase artifacts before optional model work can fail.
+        let settled = await step.do(`ingestion-settle-v1-${index}`, this.stepConfig(), () =>
           this.withPorts((ports) => workflow.settle(envelope, ports)),
         );
+        if (settled === "available") {
+          try {
+            await step.do(`ingestion-graph-extract-v1-${index}`, this.stepConfig(), () =>
+              this.withPorts((ports) => workflow.step(envelope, ports)),
+            );
+          } finally {
+            // An end may have become due while the model was running.
+            settled = await step.do(
+              `ingestion-settle-after-extract-v1-${index}`,
+              this.stepConfig(),
+              () => this.withPorts((ports) => workflow.settle(envelope, ports)),
+            );
+          }
+        }
         return { version: 1, state: settled } as const;
       }
       try {
