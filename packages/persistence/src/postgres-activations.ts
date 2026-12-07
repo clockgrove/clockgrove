@@ -441,6 +441,39 @@ export class PostgreSqlActivations {
     ).requestActivation(a, activationId);
   }
 
+  /** Reserves a sampled policy shadow call without deferring the deterministic activation. */
+  reservePolicyShadowModel(a: ActivationAddress, fiber: TurnFiber): Promise<boolean> {
+    return this.transaction(a, async () => {
+      await this.rollPeriod(a);
+      const result = await this.client.query(
+        `UPDATE clockgrove.actor_activation_policies p
+         SET model_calls_reserved=p.model_calls_reserved+1
+         WHERE ${KEY} AND p.principal_id=$5 AND p.allow_model
+           AND p.model_calls_reserved < p.model_budget
+           AND EXISTS (
+             SELECT 1 FROM clockgrove.actor_activations r
+             JOIN clockgrove.conversation_turn_fibers f
+               ON f.tenant_id=r.tenant_id AND f.session_id=r.session_id AND f.message_id=r.message_id
+             WHERE r.tenant_id=p.tenant_id AND r.world_id=p.world_id
+               AND r.timeline_id=p.timeline_id AND r.actor_id=p.actor_id
+               AND r.principal_id=$5 AND r.session_id=$6 AND r.message_id=$7
+               AND r.status='pending' AND f.lease_epoch=$8 AND f.phase='model_running'
+               AND EXISTS (SELECT 1 FROM jsonb_array_elements(p.configurations) c
+                 WHERE c->>'id'=r.configuration_id AND c->>'enabled'='true'
+                   AND c->>'compiledRoutine'='policy'))
+         RETURNING p.actor_id`,
+        [
+          ...values(a),
+          a.participant.principalId,
+          fiber.sessionId,
+          fiber.messageId,
+          fiber.leaseEpoch,
+        ],
+      );
+      return result.rows.length === 1;
+    });
+  }
+
   beforeModel(a: ActivationAddress, fiber: TurnFiber): Promise<string | undefined> {
     return this.transaction(a, async () => {
       // A turn with no activation policy (plain talk) has no period to roll.

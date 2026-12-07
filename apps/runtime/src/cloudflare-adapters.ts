@@ -214,6 +214,7 @@ import {
   type OwnerActivationBudget,
 } from "./owner-activation.js";
 import * as owners from "./owners.js";
+import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
 import { evaluatePolicyWake } from "./policy-wakes.js";
 import { runtimeRouteName } from "./routing.js";
 import type { RulePassTarget } from "./rule-firings.js";
@@ -3094,6 +3095,14 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     };
   }
 
+  protected policyShadowModel(): string {
+    return POLICY_SHADOW_MODEL;
+  }
+
+  protected policyShadowDecider(fiber: TurnFiber): ShadowDecider | undefined {
+    return policyShadowDecider(this.environment, fiber);
+  }
+
   private async policyResponse(
     participant: ConversationParticipant,
     fiber: TurnFiber,
@@ -3200,6 +3209,36 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const committed = await this.stores()(async (store) => {
       if (store.submitPolicyTurn === undefined) throw new Error("policy submission unavailable");
       return store.submitPolicyTurn(participant, fiber, async () => {
+        try {
+          await withWakeTriageClient(this.environment, async (client) =>
+            shadowPolicyWake(
+              client,
+              await composePrivateArtifactStore(this.environment, client),
+              participant,
+              fiber,
+              result,
+              this.policyShadowModel(),
+              admittedShadowDecider(this.policyShadowDecider(fiber), async () => {
+                const reserved = await withActivations(this.environment, (store) =>
+                  store.reservePolicyShadowModel(
+                    {
+                      scope: fiber.scope as ActivationAddress["scope"],
+                      participant,
+                      actorId: fiber.actorId,
+                    },
+                    fiber,
+                  ),
+                );
+                if (!reserved) return { admitted: false, cause: "activation_policy_denied" };
+                return this.admit(participant, fiber, "model_call", this.policyShadowModel());
+              }),
+            ),
+          );
+        } catch {
+          console.warn(
+            JSON.stringify({ event: "policy-shadow-failed", evaluationId: result.evaluationId }),
+          );
+        }
         let committed = prepared.stored;
         if (committed === undefined) {
           if (!prepared.ready || prepared.input === undefined) throw new Error("world not ready");

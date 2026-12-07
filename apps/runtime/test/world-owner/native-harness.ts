@@ -815,6 +815,9 @@ export async function withNativeWorldOwner(
         ...(process.env.WAKE_TRIAGE_CONFIG === undefined
           ? {}
           : { WAKE_TRIAGE_CONFIG: process.env.WAKE_TRIAGE_CONFIG }),
+        ...(process.env.NATIVE_POLICY_SHADOW_SCRIPT === undefined
+          ? {}
+          : { NATIVE_POLICY_SHADOW_SCRIPT: process.env.NATIVE_POLICY_SHADOW_SCRIPT }),
         ...(process.env.NATIVE_WAKE_TRIAGE_SCRIPT === undefined
           ? {}
           : { NATIVE_WAKE_TRIAGE_SCRIPT: process.env.NATIVE_WAKE_TRIAGE_SCRIPT }),

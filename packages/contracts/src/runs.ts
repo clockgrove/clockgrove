@@ -36,6 +36,7 @@ export const STEP_KINDS = [
   "context_retrieval",
   "model_attempt",
   "policy_evaluation",
+  "policy_shadow",
   "tool_proposal",
   "approval",
   "tool_execution",
