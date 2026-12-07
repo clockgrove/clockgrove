@@ -232,8 +232,7 @@ indefinitely. This is an operational bound, below the platform's default step ti
 fails; it never invents another reply. Runtime composition with no model credential supplies a fixed,
 explicitly named scripted demonstration transcript. Ingestion records the completed word result in
 PostgreSQL before chunking, so replay reads evidence and never invokes the provider again.
+
 ## Embedding route
 
-`memory.embedding` uses `AI_GATEWAY_API_KEY` and `google/gemini-embedding-001`. Its version
-pins 1536 dimensions, truncation and L2 normalization. Failures throw `vector_unavailable`.
-Callers control cancellation. Use `ScriptedEmbeddingAdapter` offline.
+`memory.embedding` selects `google/gemini-embedding-001` with `AI_GATEWAY_API_KEY`, otherwise `scripted/word-count-sha256-v1` (lowercase word counts in SHA-256 buckets). Versions identify the model, 1536 dimensions, truncation and L2 normalization. Callers control cancellation. Gateway failure records `vector_unavailable` and retrieves lexically.

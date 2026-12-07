@@ -2,12 +2,11 @@
 
 Run `pnpm eval:memory --suite vector` for the fixed offline baseline. Add `--hnsw`
 for the temporary HNSW comparison, or `--out <file>` to retain a report elsewhere.
-`pnpm test:vector` runs that comparison, the gateway contract tests and the existing
-database attack suite. No database configuration or deployed index changes.
+`pnpm test:vector` runs that comparison, the gateway and database controls, and a native turn through the indexing queue. No database configuration or deployed index changes.
 
 The corpus uses synthetic beliefs and episodes from the database authorization
 fixture. Its four queries each label one item at k=1. A ScriptedEmbeddingAdapter
-maps their texts to three orthogonal unit vectors at the declared 1536 dimensions.
+maps their texts to three orthogonal unit vectors under `scripted/vector-corpus-v1` at 1536 dimensions.
 The SHA-256 file pins the corpus bytes. `baseline.json` records the default
 evaluation. Physical allocation and latency vary by machine.
 
