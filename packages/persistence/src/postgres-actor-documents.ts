@@ -259,8 +259,9 @@ export class PostgreSqlActorDocuments {
    * decisions. The included texts are read by `memoryKey`. Both reads run in a savepoint under the
    * runtime's statement bound (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs`), each statement getting
    * the time left. A read that fails, or is cancelled at the deadline (`57014`), answers
-   * `unavailable`, and the turn's own transaction goes on. The reads write nothing, so the savepoint
-   * is always rolled back to, which also ends the deadline.
+   * `unavailable`, and the turn's own transaction goes on. Successful reads retain the rebuildable
+   * cache in the caller's transaction;
+   * failures roll back the cache and restore the caller's statement deadline.
    */
   async retrieve(
     tenantId: string,
@@ -280,28 +281,26 @@ export class PostgreSqlActorDocuments {
       this.client.query("SELECT set_config('statement_timeout', $1, true)", [
         `${Math.max(1, deadline - Date.now())}ms`,
       ]);
+    const previousTimeout = await this.client.query("SHOW statement_timeout");
+    let completed = false;
     await this.client.query("SAVEPOINT actor_memory_retrieval");
     try {
       await bound();
-      const actorAllowed =
-        disclosure?.retrievalScopes === undefined || disclosure.retrievalScopes.includes("actor");
-      const actorRows = actorAllowed
-        ? await this.client.query(
-            `SELECT source_kind,source_id,revision,byte_length,source_hash,rank,relationship,
-          CASE WHEN $4::boolean THEN content END AS disclosure_text,
-          'actor' AS scope, NULL::integer AS chunk_ordinal
-         FROM clockgrove.actor_memory_candidates($1,$2,$3)`,
-            [tenantId, sessionId, query, disclosure !== undefined],
-          )
-        : { rows: [] };
-      await bound();
-      const sourceRows = await this.client.query(
-        `SELECT source_kind,source_id,revision,byte_length,source_hash,rank,relationship,
-          NULL AS disclosure_text,scope,chunk_ordinal
-         FROM clockgrove.turn_source_candidates($1,$2,$3,$4::text[])`,
-        [tenantId, sessionId, query, disclosure?.retrievalScopes ?? null],
-      );
-      const found = { rows: [...actorRows.rows, ...sourceRows.rows] };
+      const rows: Row[] = [];
+      for (const scope of ["actor", "space", "world"] as const) {
+        if (
+          disclosure?.retrievalScopes !== undefined &&
+          !disclosure.retrievalScopes.includes(scope)
+        )
+          continue;
+        await bound();
+        const cached = await this.client.query(
+          "SELECT clockgrove.turn_retrieval_candidates($1,$2,$3,$4) AS candidates",
+          [tenantId, sessionId, scope, query],
+        );
+        rows.push(...((cached.rows[0] as Row).candidates as Row[]));
+      }
+      const found = { rows };
       const candidates: MemoryCandidate[] = (found.rows as Row[]).map((row) => {
         const kind = row.source_kind as MemoryCandidate["kind"];
         const withheldBy =
@@ -325,12 +324,17 @@ export class PostgreSqlActorDocuments {
         };
       });
       await bound();
-      return { candidates, texts: await this.memories(tenantId, sessionId, admit(candidates)) };
+      const texts = await this.memories(tenantId, sessionId, admit(candidates));
+      completed = true;
+      return { candidates, texts };
     } catch {
       return "unavailable";
     } finally {
-      await this.client.query("ROLLBACK TO SAVEPOINT actor_memory_retrieval");
+      if (!completed) await this.client.query("ROLLBACK TO SAVEPOINT actor_memory_retrieval");
       await this.client.query("RELEASE SAVEPOINT actor_memory_retrieval");
+      await this.client.query("SELECT set_config('statement_timeout', $1, true)", [
+        String((previousTimeout.rows[0] as Row).statement_timeout),
+      ]);
     }
   }
 
