@@ -30,11 +30,9 @@ an actor address carries its `timelineId` (`packages/contracts/src/actor-address
 - **Who holds `runtime:world-author`.** No birth, session or command grants it. An operator adds it
   to the member's `clockgrove.world_memberships.grants`, as for `runtime:world-clock`
   ([runtime runbook](../runbooks/runtime.md)).
-- **Idempotency.** The fork request ID is the key. The fork is recorded as the command
-  `trusted:fork:<forkRequestId>`, with receipt and authority decision on the live timeline. The
-  branch ID derives from tenant, world and fork request ID. A retry with the same request returns
-  the same branch and manifest, or the same refusal. The same ID with another request is refused
-  `fork_request_conflict`.
+- **Idempotency.** The live command `trusted:fork:<forkRequestId>` records the decision and
+  receipt. Tenant, world and request ID identify the branch. An exact retry returns its
+  original outcome; changed bytes give `fork_request_conflict`.
 - **Steps.**
   1. The barrier pauses live and reads the cut.
   2. Base snapshots are written at the cut's heads.
@@ -114,9 +112,11 @@ partition. Branches stay outside automatic clock and snapshot maintenance.
 | `fork_not_live` | The parent is not the active live timeline of a ready world. |
 | `fork_request_conflict` | The fork request ID was used with another request. |
 | `timeline_missing` | The inspector's scope has no matching branch manifest. |
+| `timeline_other_world` | The branch belongs to another world in the tenant. |
 | `branch_partition_missing` | The cut has no partition in the inspector's scope. |
 | `branch_base_incomplete` | The cut has no snapshot covering its head for a first write. |
-| `branch_archived` | The branch is archived and cannot be materialized. |
+| `branch_archived` | The branch is archived and refuses materialization and new commands. |
+| `branch_event_limit` | The branch is at its event limit or the append would cross it. |
 | `manifest_hash_mismatch` | The manifest's identity or hash fails verification. |
 | `branch_base_mismatch` | The snapshot or replay disagrees with the cut. |
 
@@ -129,8 +129,9 @@ decision whose reason code is the refusal code, so a retry gets the same refusal
   `runtime:world-author` decision in the same transaction.
 - A branch commits only with its manifest (a deferred constraint trigger). A timeline's parent and
   kind never change.
-- A world holds at most 8 non-archived branches (decision: bound storage until retention lands). A
-  trigger counts them under a per-world advisory lock, so two concurrent forks cannot both take the
-  eighth place.
+- A per-world advisory lock enforces the limit of 8 non-archived branches, including concurrent
+  forks.
+- A branch holds at most 100,000 own events. Its partitions share one event counter and admission
+  lock. The append and counter move together. Exact decided receipts can still be retried.
 - Manifests are immutable and `private_cognition`. They are kept until branch retention lands
   (`db/retention.json`).
