@@ -9,13 +9,21 @@ import {
   type WorldGraphRebuildCursor,
   type WorldGraphRebuildResult,
 } from "@clockgrove/application";
-import { ContractDecodeError, decodeOpaqueId, GRAPH_EDGE_TYPES } from "@clockgrove/contracts";
 import {
+  ContractDecodeError,
+  decodeGraphExtractionProposals,
+  decodeOpaqueId,
+  GRAPH_EDGE_TYPES,
+} from "@clockgrove/contracts";
+import {
+  acceptGraphClaimInTransaction,
+  decideGraphProposal,
   PostgreSqlJournalRangeSource,
   PostgreSqlWorldGraphStore,
   PostgreSqlWorldProvisioningStore,
   traverseWorldGraph,
   withClientTransaction,
+  writeGraphProposalsInTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { describe, expect, it } from "vitest";
@@ -98,6 +106,159 @@ async function rebuild(
 }
 
 describe("world facts project into an attributed, bounded graph", () => {
+  it("persists source proposals, claims and immutable attributed operator decisions", async () => {
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      const cluster = await ParityCluster.create(fixture);
+      const ran = await cluster.scenario(PACK, "favorite-snack-house");
+      const database = ran.databases.get("main")!;
+      const world = await cluster.world(PACK);
+      const [tenantId, worldId, timelineId, spaceId, eventId] = (
+        await admin(
+          fixture,
+          "SELECT tenant_id || '|' || world_id || '|' || timeline_id || '|' || space_id || '|' || event_id FROM clockgrove.events WHERE privacy_class='public_scene' ORDER BY journal_position LIMIT 1",
+          database,
+        )
+      ).split("|") as [string, string, string, string, string];
+      const scope = {
+        tenantId: decodeOpaqueId(tenantId, "TenantId"),
+        worldId: decodeOpaqueId(worldId, "WorldId"),
+        timelineId: decodeOpaqueId(timelineId, "TimelineId"),
+        spaceId,
+        sourceId: "fixture-document",
+        accessClass: "public_scene",
+      };
+      const proposals = await decodeGraphExtractionProposals(
+        [
+          {
+            span: { byteStart: 0, byteEnd: 8 },
+            confidence: 9500,
+            content: { kind: "claim", statement: "The snack dish is in the attic." },
+          },
+          {
+            span: { byteStart: 9, byteEnd: 15 },
+            confidence: 100,
+            content: { kind: "identity-link", mention: "the mayor", targetId: "fixture.keeper" },
+          },
+          {
+            span: { byteStart: 16, byteEnd: 20 },
+            confidence: 100,
+            content: { kind: "identity-link", mention: "keeper", targetId: "fixture.keeper" },
+          },
+        ],
+        {
+          sourceHash: "a".repeat(64),
+          extractor: "scripted",
+          extractorVersion: "1",
+          pageByteLengths: new Map([[undefined, 30]]),
+        },
+      );
+      const system = {
+        ...world.authorization,
+        principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
+      };
+      const factSql =
+        "SELECT string_agg(row_to_json(e)::text, ',' ORDER BY edge_id) FROM clockgrove.graph_edges e WHERE edge_type IN ('located-in','parent-of','member-of')";
+      const facts = await admin(fixture, factSql, database);
+      const client = connect(fixture.environment, database);
+      try {
+        await withClientTransaction(client, { authorization: system }, async () => {
+          await writeGraphProposalsInTransaction(client, scope, proposals);
+          await writeGraphProposalsInTransaction(client, scope, proposals);
+          const evidence = (
+            await client.query(
+              "SELECT event_id FROM clockgrove.graph_evidence v JOIN clockgrove.graph_edges e USING (tenant_id,edge_id) WHERE e.edge_type='located-in' LIMIT 1",
+            )
+          ).rows[0] as { event_id: string };
+          expect(
+            await acceptGraphClaimInTransaction(
+              client,
+              scope,
+              proposals[0]!.proposalId,
+              eventId,
+              evidence.event_id,
+            ),
+          ).toBe(`claim:${proposals[0]!.proposalId}`);
+        });
+        await expect(
+          decideGraphProposal(
+            client,
+            world.authorization,
+            scope,
+            proposals[1]!.proposalId,
+            "accept",
+          ),
+        ).rejects.toMatchObject({ code: "42501" });
+        await admin(
+          fixture,
+          `INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+          VALUES ('${tenantId}','${worldId}','${timelineId}','${spaceId}','${world.authorization.principalId}','graph-operator','graph-persona',ARRAY['member'],ARRAY['runtime:world-operate'],'{"version":1,"allowedCategories":["public_scene"]}',statement_timestamp())
+          ON CONFLICT (tenant_id,world_id,timeline_id,space_id,principal_id) DO UPDATE SET grants=array_append(clockgrove.world_memberships.grants,'runtime:world-operate')`,
+          database,
+        );
+        expect(
+          await decideGraphProposal(
+            client,
+            world.authorization,
+            scope,
+            proposals[1]!.proposalId,
+            "accept",
+          ),
+        ).toBe("accept");
+        expect(
+          await decideGraphProposal(
+            client,
+            world.authorization,
+            scope,
+            proposals[2]!.proposalId,
+            "reject",
+          ),
+        ).toBe("reject");
+        await expect(
+          decideGraphProposal(
+            client,
+            world.authorization,
+            scope,
+            proposals[1]!.proposalId,
+            "reject",
+          ),
+        ).rejects.toMatchObject({ code: "22023" });
+        expect(
+          await admin(fixture, "SELECT count(*) FROM clockgrove.graph_proposals", database),
+        ).toBe("3");
+        expect(await admin(fixture, factSql, database)).toBe(facts);
+        expect(
+          await admin(
+            fixture,
+            "SELECT byte_start || '|' || byte_end || '|' || extractor || '|' || extractor_version || '|' || confidence FROM clockgrove.graph_proposals WHERE content->>'kind'='claim'",
+            database,
+          ),
+        ).toBe("0|8|scripted|1|9500");
+
+        expect(await admin(fixture, "SELECT count(*) FROM clockgrove.graph_claims", database)).toBe(
+          "1",
+        );
+        expect(
+          await admin(
+            fixture,
+            "SELECT string_agg(edge_type,',' ORDER BY edge_type) FROM clockgrove.graph_edges WHERE edge_type IN ('asserted','contradicts')",
+            database,
+          ),
+        ).toBe("asserted,contradicts");
+        expect(
+          await admin(
+            fixture,
+            "SELECT count(*) FROM clockgrove.graph_proposal_decisions WHERE principal_id=" +
+              "'" +
+              world.authorization.principalId +
+              "'",
+            database,
+          ),
+        ).toBe("2");
+      } finally {
+        await client.close();
+      }
+    });
+  });
   it("projects the fixture journals to the golden; a rebuild is byte-identical, a redelivery adds nothing, and a move closes the earlier edge", async () => {
     await withDisposableDatabase(async (fixture: DatabaseFixture) => {
       const cluster = await ParityCluster.create(fixture);

@@ -83,5 +83,8 @@
   "clockgrove.world_modes": "bounded by spaces: one row per space, updated in place and never deleted, kept for the world's life by decision (issue 329): the mode the developer's server set, its reason code and who set it, no price or account (0085)",
   "clockgrove.world_offers": "bounded: at most 100 rows per space, updated in place and never deleted (a withdrawn offer keeps its row), kept for the world's life by decision (issue 329): the developer's offer text, its presenting actor and an optional checkout URL, no price or account (0086)",
   "clockgrove.compiled_policy_artifacts": "grows with adopted compiled policy content hashes per world (issue 501), deduplicated by tenant/world/hash; immutable and kept for the world's lifetime like actor documents",
-  "clockgrove.actor_policy_bindings": "grows with policy adoptions per actor/skill (issue 501); immutable source-check evidence and superseded history kept for the world's lifetime like actor documents; only the latest adoption may be active and validity is derived, never rewritten"
+  "clockgrove.actor_policy_bindings": "grows with policy adoptions per actor/skill (issue 501); immutable source-check evidence and superseded history kept for the world's lifetime like actor documents; only the latest adoption may be active and validity is derived, never rewritten",
+  "clockgrove.graph_proposals": "bounded by source proposals (#559): at most 512 proposals per source, one claim and one immutable decision per proposal; retained for world lifetime with source provenance.",
+  "clockgrove.graph_claims": "bounded by source proposals (#559): at most 512 proposals per source, one claim and one immutable decision per proposal; retained for world lifetime with source provenance.",
+  "clockgrove.graph_proposal_decisions": "bounded by source proposals (#559): at most 512 proposals per source, one claim and one immutable decision per proposal; retained for world lifetime with source provenance."
 }

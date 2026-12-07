@@ -166,3 +166,6 @@ up to 64 edges. Public parent, child and household ties cite their source world 
 actor's outgoing subjective ties cite their current revision and require `private_cognition`.
 Without that ceiling, `subjective` is `withheld` and the page contains only public ties. The
 inspector audits the actor ID and disclosure decision. This read is separate from world MCP.
+
+
+Proposals: attribution; decisions require `runtime:world-operate`.
