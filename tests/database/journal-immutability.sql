@@ -196,4 +196,34 @@ BEGIN
 END;
 $$;
 
+-- Compiled artifact immutability is enforced for runtime, migrator and administrator alike.
+DO $$
+DECLARE
+  attempt text;
+  is_runtime boolean := current_user = 'clockgrove_runtime';
+BEGIN
+  PERFORM set_config('app.tenant_id', 'tenant-j-a', true);
+  PERFORM set_config('app.principal_id', 'system:world:world-j-a', true);
+  PERFORM set_config('app.privacy_ceiling', '{"version":1,"allowedCategories":["private_cognition"]}', true);
+  INSERT INTO clockgrove.compiled_policy_artifacts (tenant_id, world_id, artifact_hash, artifact_bytes, principal_id)
+    VALUES ('tenant-j-a', 'world-j-a', encode(sha256(convert_to('{}', 'UTF8')), 'hex'),
+      convert_to('{}', 'UTF8'), 'system:world:world-j-a');
+  FOREACH attempt IN ARRAY ARRAY[
+    'UPDATE clockgrove.compiled_policy_artifacts SET artifact_bytes = artifact_bytes',
+    'DELETE FROM clockgrove.compiled_policy_artifacts',
+    'TRUNCATE clockgrove.compiled_policy_artifacts, clockgrove.actor_policy_bindings'
+  ] LOOP
+    BEGIN
+      EXECUTE attempt;
+      RAISE EXCEPTION 'role % mutated immutable policy artifact', current_user USING ERRCODE = 'XX999';
+    EXCEPTION
+      WHEN SQLSTATE 'CG006' THEN
+        IF is_runtime THEN RAISE EXCEPTION 'runtime unexpectedly holds artifact mutation privilege'; END IF;
+      WHEN insufficient_privilege THEN
+        IF NOT is_runtime THEN RAISE; END IF;
+    END;
+  END LOOP;
+END;
+$$;
+
 SELECT 'journal_immutability_ok';

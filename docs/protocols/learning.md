@@ -55,3 +55,40 @@ hash, evaluator version, outcome and `resultHash`. `resultHash` hashes the canon
 and uses no provider, clock, random source or execution port. A proposed action carries no authority
 to commit. Scope bindings, grant revocation and ordinary command validation remain the caller's
 responsibility. [Actor decision ladder](../adr/clockgrove-adr-actor-decision-ladder.md)
+
+## Adoption storage
+
+A world's adopting writer is `system:world:<world>`, with `private_cognition`. A read ceiling
+alone never authorizes adoption. PostgreSQL retains the following records for the world's lifetime:
+
+- `compiled_policy_artifacts`: exact compiler canonical bytes (`artifact_bytes`), addressed by
+  `artifact_hash` within tenant/world. PostgreSQL verifies SHA-256 and the compiler's 8 KiB limit.
+  A repeated artifact insert uses the same key; no role may update, delete or truncate an artifact.
+- `actor_policy_bindings`: an immutable adoption, naming `binding_id`, actor/world/timeline,
+  artifact hash, `source_document_id`, `source_version` and `source_hash`, `belief_citations`,
+  `confidence`, `validity_envelope`, `adopted_at` and `expires_at`. Times are simulation
+  milliseconds. Confidence uses integer basis points, as beliefs do.
+
+The binding insert locks the source document, verifies its active current skill version and its
+actor/world/timeline, and records that version check through the retained source fields. It checks
+the exact artifact's tagged canonical `source` record against those fields. PostgreSQL's native
+JSON parser queries the existing canonical format; it does not introduce another serializer.
+`validity_envelope` is the exact tagged canonical `inputs` node, including its `array` tag.
+Ambiguous root keys are refused. The adopting application remains responsible for deterministic
+compilation and validation of the complete artifact before inserting both records in one transaction.
+
+Each belief citation has `eventId`, `beliefId`, `revision` and `confidence`. It must match an
+active historical `BeliefRevised` revision of the same actor/world/timeline, not another actor's
+belief or just a mutable belief head. Duplicate belief IDs are refused. The array includes source
+skill Evidence dependencies as well as belief inputs, and is capped at 8192 entries: the source skill
+has at most 8192 bytes, so this conservative bound cannot exclude a distinct reference it contains.
+
+A per-source `adoption_ordinal` advances under the same document lock. Old bindings remain:
+supersession and staleness are derived rather than stored. An adoption with an older source version
+is refused. Only the latest binding for an actor's skill can be active; expiry and governed retirement
+are interpreted by the binding service. Policy evaluation and wakes are separate from adoption.
+
+The database storage fixtures use an illustrative one-simulated-day expiry (86,400,000 ms after
+adoption) to keep an expiry boundary concrete. This is not a runtime lifetime default: adoption
+uses the pack's declared `bindingLifetime`, whose fixture value and rationale belong to the
+learning policy contract.
