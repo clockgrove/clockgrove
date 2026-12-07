@@ -149,7 +149,7 @@
   },
   "test/scenario/testimony.journey.test.ts": {
     "tier": 0,
-    "seconds": 0.1,
+    "seconds": 2.2,
     "claim": "A valid Tell about the porch gives the witness the same directed trust-weighted belief on replay"
   },
   "test/world-process-genesis.journey.test.ts": {

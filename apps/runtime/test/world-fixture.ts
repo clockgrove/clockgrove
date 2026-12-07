@@ -235,6 +235,14 @@ interface PackVariant {
   readonly expectedSeedProjectionHash?: string;
 }
 
+// Four complete reference weather cycles later, the teacher can be an elder and the pupil a kit.
+const teachingEpoch = 112n * 86_400_000n;
+const teachingEpochOffset = teachingEpoch - 8_640_000_000n;
+function teachingLife(resource: unknown, changes: Record<string, unknown>) {
+  const { lifecycle, ...actor } = resource as { lifecycle: Record<string, unknown> };
+  return { ...actor, lifecycle: { ...lifecycle, ...changes } };
+}
+
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   "policy-shadow": {
     base: "fixture/reference",
@@ -243,6 +251,52 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
         ...(resource as object),
         policyShadowSampleBp: 10000,
       }),
+    },
+  },
+  "fixture/reference+elder-and-kit": {
+    base: "fixture/reference",
+    expectedSeedProjectionHash: "779454e861c1567cee8ea8f9c9e957cf858795dfc2a4ab04724cc8cb3b62d098",
+    rewrites: {
+      "actors/companion.json": (actor) => teachingLife(actor, { bornAt: 0n }),
+      "actors/keeper.json": (actor) =>
+        teachingLife(actor, {
+          bornAt: 92n * 86_400_000n,
+          generation: 1,
+          parentIds: ["fixture.companion"],
+        }),
+      // The kit cannot also be the seeded Dependent's parent.
+      "actors/dependent.json": (actor) => teachingLife(actor, { parentIds: ["fixture.companion"] }),
+      "policies/clock.json": (clock) => ({
+        ...(clock as Record<string, unknown>),
+        epoch: teachingEpoch,
+      }),
+      "traits/needs.json": (resource) => {
+        const trait = resource as {
+          components: Record<string, { state: Record<string, unknown> }>;
+        };
+        const needs = trait.components["clockgrove.needs"]!;
+        return {
+          ...trait,
+          components: {
+            ...trait.components,
+            "clockgrove.needs": {
+              ...needs,
+              state: { ...needs.state, integratedAt: teachingEpoch },
+            },
+          },
+        };
+      },
+      // Keep the supplied cues at the same ages relative to the start of the experiment.
+      "cognition/learning.json": (resource) => {
+        const seed = resource as { entries: { effectiveAt: bigint }[] };
+        return {
+          ...seed,
+          entries: seed.entries.map((entry) => ({
+            ...entry,
+            effectiveAt: entry.effectiveAt + teachingEpochOffset,
+          })),
+        };
+      },
     },
   },
   "fixture/reference+initial-goals": {

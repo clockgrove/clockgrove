@@ -4,7 +4,7 @@ import type {
   ObjectId,
   SimTimeMs,
 } from "@clockgrove/contracts";
-import type { WorldEvent, WorldState } from "@clockgrove/domain";
+import { fixedPoint, type WorldEvent, type WorldState } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import {
   type BeliefPolicy,
@@ -154,6 +154,83 @@ describe("foldWorldCognition", () => {
     const folded = foldWorldCognition(state, events, PERCEPTION, beliefs(off));
     expect(folded.revisions).toEqual([]);
     expect(folded.perceptions).toEqual(worldPerceptions(state, events, PERCEPTION));
+  });
+
+  it("only credits the arriving actor for its own full observation of the protective shelter it sought in rain", async () => {
+    const base = await spatialFixture([
+      mover(KEEPER, [4000n, 0n]),
+      mover("porch", [4100n, 0n], { shelter: { rainProtection: 8000 } }),
+      mover("observer", [4100n, 0n]),
+      mover("origin-cover", [4000n, 0n], { shelter: { rainProtection: 10000 } }),
+    ]);
+    const arrivals = (x: bigint) => {
+      const walked = executeWorldKernel(
+        movementInput(base, "movement.start", startPayload(KEEPER, toPose(x, 0n)), "visit"),
+        { mode: "test" },
+      );
+      if (!walked.ok) throw new Error(walked.error.code);
+      const events = walked.result.events.map((kernelEvent, index) => ({
+        eventId: `arrival-${index}`,
+        commandId: "visit",
+        kernelEvent,
+      }));
+      expect(events.some(({ kernelEvent }) => kernelEvent.type === "movement.completed")).toBe(
+        true,
+      );
+      return events;
+    };
+    const walked = arrivals(4100n);
+    const remained = arrivals(4000n);
+    const selectedAction = { kind: "seek-shelter", targetObjectId: "porch" as ObjectId } as const;
+    const perception = { ...PERCEPTION, actors: [KEEPER, "observer"] };
+    const visit = (
+      rainIntensity: number,
+      rainProtection: number,
+      shelterAt = 4100n,
+      seeking = true,
+      coverRadius = 0n,
+      events = walked,
+    ) => {
+      const state = {
+        ...base.partition.state,
+        weather: { rainIntensity },
+        entities: base.partition.state.entities.map((entity) => {
+          if (entity.objectId === "porch")
+            return mover("porch", [shelterAt, 0n], {
+              shelter: { rainProtection, coverRadius: fixedPoint(coverRadius) },
+            });
+          if (entity.objectId === KEEPER && seeking)
+            return {
+              ...entity,
+              selectedAction,
+              needs: {
+                hunger: 0,
+                wetness: 5000,
+                integratedAt: 0n,
+                hungerRemainder: 0n,
+                wetnessRemainder: 0n,
+              },
+            };
+          return entity;
+        }),
+      } as WorldState;
+      return foldWorldCognition(state, events, perception, beliefs(DEFAULT_BELIEF_POLICY))
+        .revisions;
+    };
+    expect(
+      visit(7500, 8000).map(({ payload }) => [
+        payload.proposition,
+        payload.provenance.ownerActorId,
+      ]),
+    ).toEqual([[{ subject: "porch", relation: "shelters", object: KEEPER }, KEEPER]]);
+    // Crossing out of one shelter and into another gives evidence of the specific destination.
+    // Moving wholly within that destination's cover, including a zero-distance arrival, does not.
+    expect(visit(7500, 8000, 4100n, true, 150n)).toEqual([]);
+    expect(visit(7500, 8000, 4000n, true, 0n, remained)).toEqual([]);
+    expect(visit(0, 8000)).toEqual([]);
+    expect(visit(7500, 0)).toEqual([]);
+    expect(visit(7500, 8000, 5000n)).toEqual([]);
+    expect(visit(7500, 8000, 4100n, false)).toEqual([]);
   });
 
   // Issue 540: a visit that finds the sought dish empty contradicts the belief that sent the keeper.
