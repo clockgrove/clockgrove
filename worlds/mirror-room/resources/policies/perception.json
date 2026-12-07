@@ -1,0 +1,1 @@
+{"actors":["mirror-room.mirror","mirror-room.witness"],"modalities":{},"modality":"sight","policy":{"access":[],"attention":[],"modalities":[{"modality":"sight","range":1000}],"occlusions":[],"subscribers":[],"version":3,"viewers":[]},"schemaVersion":1,"type":"clockgrove.perception-policy"}
