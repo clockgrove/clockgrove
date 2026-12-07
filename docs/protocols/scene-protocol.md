@@ -637,8 +637,8 @@ Full frames, including patches and frames beyond 2^53, are in the fixture and in
 
 ## Pinned contracts
 
-The [generated connection schema](scene-connection.schema.json) covers client and server controls,
-ticket exchange and compatibility. Regenerate it with its dependency-free SDK validators and types via
+The [generated schema](scene-connection.schema.json) covers client and server controls, ticket
+exchange, compatibility and arrival states. Regenerate the schema, SDK validators and types with
 `node scripts/scene-connection-schema.mjs --generate`.
 
 The [contract inventory](../../scripts/contracts.generated.json) pins this document and its sources.
