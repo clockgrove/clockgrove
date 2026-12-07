@@ -644,3 +644,5 @@ entry can be used independently.
 Regenerate with `node scripts/scene-connection-schema.mjs --generate` and refresh the
 [contract inventory](../../scripts/contracts.generated.json) with
 `node scripts/contract-drift.mjs . --generate`. `pnpm check` verifies both.
+SDK decoders accept bigint feed times and Influence revisions; wire validators require decimal strings.
+

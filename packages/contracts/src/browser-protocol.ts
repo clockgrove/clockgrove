@@ -13,7 +13,7 @@ import type {
   WorldId,
 } from "./ids.js";
 import { decodeOpaqueId } from "./ids.js";
-import { decodeFeedSummary, type FeedSummary } from "./scene-interactions.js";
+import { decimalFieldForWire, decodeFeedSummary, type FeedSummary } from "./scene-interactions.js";
 import {
   validateBrowserScope,
   validateDiagnosticSceneProjection,
@@ -1787,6 +1787,16 @@ export function decodeWorldModeState(value: unknown, path = "worldMode"): WorldM
 
 export function decodeWorldStatus(value: unknown): WorldStatus {
   const result = parseWorldStatus(value);
-  decodeSceneWire(validateWorldStatus, value, "status");
+  if (!validateWorldStatus(value)) {
+    const status = value as Record<string, unknown>;
+    decodeSceneWire(
+      validateWorldStatus,
+      {
+        ...status,
+        feed: result.feed.map((item) => decimalFieldForWire(item, "simTimeMs")),
+      },
+      "status",
+    );
+  }
   return result;
 }
