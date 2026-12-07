@@ -11,6 +11,7 @@ import { decodeOpaqueId, exactKeys, literalVersion, record, string } from "@cloc
 import type { WorldState } from "@clockgrove/domain";
 import {
   beliefPolicyOf,
+  CONSOLIDATION_PAGE,
   type ConsolidationPolicy,
   consolidationOn,
   consolidationPolicyOf,
@@ -58,9 +59,6 @@ interface ConsolidationEnvironment {
 export type ConsolidationConnection = <T>(
   operation: (client: PostgreSqlClient) => Promise<T>,
 ) => Promise<T>;
-
-/** The workload limit of one hint, matching the world-reaction hint page. */
-const CONSOLIDATION_PAGE = 16;
 
 export function decodeConsolidationWorkflowEnvelope(value: unknown): ConsolidationWorkflowEnvelope {
   const input = record(value, "consolidation workflow");

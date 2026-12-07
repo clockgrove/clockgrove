@@ -2,9 +2,12 @@ import { expect, it } from "vitest";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
-  withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
-import { nativeScenarioParity, reportNativeParity } from "./world-owner/native-parity.js";
+import {
+  nativeScenarioParity,
+  reportNativeParity,
+  withNativeParityOwner,
+} from "./world-owner/native-parity.js";
 
 const FILE = "apps/runtime/test/native-rule-parity.postgres.test.ts";
 
@@ -17,7 +20,7 @@ it.skipIf(isNativeWorldOwnerChild())(
 it.skipIf(!isNativeWorldOwnerChild())(
   "matches the golden firings, command receipts and state with and without owner replacement",
   async () => {
-    await withNativeWorldOwner(
+    await withNativeParityOwner(
       async (owner) => {
         const runs = await nativeScenarioParity(owner, "rule-chain", { rules: true });
         expect(reportNativeParity(runs)).toEqual([]);

@@ -6,6 +6,7 @@ import {
   CANONICAL_ENCODING_VERSION,
   CATCH_UP_ENGINE_VERSION,
   canonicalBytes,
+  consolidationPolicyOf,
   perceptionPolicyOf,
   RANDOM_ALGORITHM,
   RANDOM_CONTRACT_VERSION,
@@ -229,6 +230,8 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
             perception,
             belief: scenario.learning === "off" ? { ...belief, learning: false } : belief,
             relationship,
+            consolidation:
+              scenario.consolidation === "off" ? null : consolidationPolicyOf(installed),
           };
 
     const driver = ports.driver;
