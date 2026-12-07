@@ -53,6 +53,12 @@ pnpm run infra:validate
 pnpm run verify:supply-chain
 ```
 
+When reusing an installed checkout at a new path, rerun the frozen install above
+with `--force` to regenerate executable shims. pnpm can retain absolute shim metadata from
+the old path; the compiler boundary check verifies that metadata as well as the
+executable version.
+
+
 `test:runtime` runs nightly in Qualification; do not run it before pushing. `verify:supply-chain` needs the npm registry.
 
 ### Adding a check
