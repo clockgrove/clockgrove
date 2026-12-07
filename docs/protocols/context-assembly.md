@@ -326,7 +326,7 @@ relationship/group, current authority space and its ancestors, neighbourhood, wo
 completed retrieval with context candidates records both as `scope_empty`. Bare inputs skip `scope_empty` markers.
 
 Available ingested chunks carry source `source`, the request ID, index version and `chunkOrdinal`.
-Space and world candidates require their canonical publication target, a committed exact-space
+Space and world candidates require their canonical publication target, a live committed exact-space
 membership admitting the privacy class, and the participant's runtime ceiling. Credential and
 operator evidence never enter actor retrieval. Each source scope ranks at most 20 authorized
 matches. Source texts are checked against their indexed hash and length on admission and keyed
@@ -339,5 +339,5 @@ hashes, ranks or counts. Session removal also omits summaries and history; the t
 Protected identity and policy documents remain fixed context. A denied relationship or
 neighbourhood scope uses `scope_policy` instead of `scope_empty`.
 This policy grants no membership, privacy category or access to private records.
-The world system caches by actor, scope
+World system caches by actor, scope
 and query hash for ten minutes. READ COMMITTED writes evict transactionally; REPEATABLE READ/SERIALIZABLE writes fail with SQLSTATE `25000`. Read-only/fixed-snapshot reads rank directly, bypassing cache. Reads reauthorize before reuse.
