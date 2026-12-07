@@ -274,13 +274,16 @@ export function episodeEvidence(
   holder: EvidenceHolder | undefined,
 ): BeliefEvidenceInput | undefined {
   const arrival = episode.sourceEventType === "movement.completed";
+  const witnessed =
+    episode.sourceEventType === "social.demonstrated" &&
+    episode.provenance.ownerActorId === ownerActorId;
   if (
     episode.label !== "direct" ||
-    (episode.sourceEventType !== "resource.consumed" && !arrival) ||
+    (episode.sourceEventType !== "resource.consumed" && !arrival && !witnessed) ||
     holder === undefined ||
     holder.resourceKind === undefined ||
     holder.objectId === ownerActorId ||
-    !episode.participants.includes(ownerActorId) ||
+    (!witnessed && !episode.participants.includes(ownerActorId)) ||
     !episode.participants.includes(holder.objectId)
   )
     return undefined;

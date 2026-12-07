@@ -766,7 +766,7 @@ function runKernel(
   // Receipt-owned evidence is committed atomically with this chunk, never rebuilt on inspection.
   const drafts = result.decisionDrafts.filter((draft) => draft.kind === "routine");
   const events = result.events.map((event, index) =>
-    draftOf(request, attribution, event, index, ruleFiringId),
+    draftOf(request, attribution, event, index, result.events, ruleFiringId),
   );
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   // Private cognition is fixed at birth and stored apart (`partition_cognition`), so the state written
@@ -940,11 +940,23 @@ function draftOf(
   attribution: AttributionEnvelope,
   event: WorldSemanticEvent,
   index: number,
+  batch: readonly WorldSemanticEvent[],
   ruleFiringId?: RuleFiringId,
 ): JournalEventDraft {
   const { command, route } = request;
   if (route === undefined) throw new TypeError("a world command always has a route");
   const payload = { kernelEvent: encodeCanonicalNode(event) };
+  let causationId: JournalEventDraft["causationId"];
+  if (event.type === "social.demonstrated") {
+    const physicalIndex = batch.findIndex(
+      (source) =>
+        source.type === "resource.consumed" &&
+        source.eventId === event.payload.consumptionKernelEventId,
+    );
+    if (physicalIndex < 0 || physicalIndex >= index)
+      throw new TypeError("demonstration must follow its consumption");
+    causationId = decodeOpaqueId(`${command.commandId}:event:${physicalIndex}`, "CausationId");
+  }
   return {
     schemaVersion: 2,
     eventId: decodeOpaqueId(`${command.commandId}:event:${index}`, "EventId"),
@@ -952,6 +964,7 @@ function draftOf(
     ...route,
     simulationTime: event.simulationTime,
     correlationId: command.context.correlationId,
+    ...(causationId === undefined ? {} : { causationId }),
     attribution,
     ...(command.attribution.principalId === undefined
       ? {}

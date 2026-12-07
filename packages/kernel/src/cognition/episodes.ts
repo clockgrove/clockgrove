@@ -38,6 +38,7 @@ export const SALIENCE_POLICY = Object.freeze({
     "resource.transferred": 2,
     "social.told": 4,
     "social.taught": 4,
+    "social.demonstrated": 4,
   } as Readonly<Record<string, number>>),
 });
 

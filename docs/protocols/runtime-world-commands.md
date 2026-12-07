@@ -17,7 +17,7 @@ Send a Bearer session credential and a strict JSON envelope:
 
 The command targets the outer world scope. Unknown fields are refused. Caller attribution and
 context are data, never authority. Public commands cannot use the reserved `trusted:` command-ID
-namespace. The authorized actor-proposal path submits `social.tell` and `social.teach`, using the actor bound to the
+namespace. The authorized actor-proposal path submits `social.tell`, `social.teach`, and `social.demonstrate`, using the actor bound to the
 conversation. Raw command envelopes refuse that command type so a caller cannot speak in an actor's
 name. [Tell command and evidence](../../packages/kernel/docs/tell.md)
 

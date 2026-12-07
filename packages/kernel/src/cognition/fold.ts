@@ -179,6 +179,7 @@ function perceive(
           state,
           decodeEpisodeRecorded(entry.draft.payload),
           entry.draft.actorId,
+          event.type === "social.demonstrated" ? event.payload.objectId : undefined,
         );
         perceptions.push(holder === undefined ? entry : { ...entry, holder });
       }
@@ -406,9 +407,14 @@ function holderOf(
   state: WorldState,
   episode: EpisodeRecordedPayload,
   owner: string,
+  demonstratedObjectId?: string,
 ): EvidenceHolder | undefined {
   for (const participant of episode.participants) {
-    if (participant === owner) continue;
+    if (
+      participant === owner ||
+      (demonstratedObjectId !== undefined && participant !== demonstratedObjectId)
+    )
+      continue;
     const entity = state.entities.find((candidate) => candidate.objectId === participant);
     if (entity?.resource === undefined) continue;
     const { kind, quantity } = entity.resource;
