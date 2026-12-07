@@ -1,23 +1,23 @@
 {
   "formatVersion": 1,
   "suite": "retrieval",
-  "corpusHash": "8ed6445cac0e4033ac74cf382054572a3ee47cbd67f6849178870fa1fc16b027",
+  "corpusHash": "13be18f4d22187c302fe489022643d33764888b82be1fa9f0ab56c78417328c9",
   "indexVersion": 1,
-  "commit": "de05f134ac71aa55f79f050015065a17b032762b",
+  "commit": "bae576cf3ced04ae58da0e574bd854b6da149e1f",
   "metrics": {
     "public": {
       "hits": 1,
       "returned": 1,
-      "expected": 4,
+      "expected": 2,
       "precisionAtK": 1,
-      "recallAtK": 0.25
+      "recallAtK": 0.5
     },
     "actor-private": {
       "hits": 2,
       "returned": 2,
-      "expected": 3,
+      "expected": 2,
       "precisionAtK": 1,
-      "recallAtK": 0.6666666666666666
+      "recallAtK": 1
     },
     "relationship-private": {
       "hits": 0,
@@ -43,9 +43,9 @@
     "overall": {
       "hits": 4,
       "returned": 5,
-      "expected": 8,
+      "expected": 5,
       "precisionAtK": 0.8,
-      "recallAtK": 0.5
+      "recallAtK": 0.8
     }
   },
   "leakageCount": 0,
@@ -61,7 +61,7 @@
       "id": "acorns",
       "k": 20,
       "returned": ["session"],
-      "expected": ["space", "world", "belief"],
+      "expected": [],
       "leaks": []
     }
   ]
