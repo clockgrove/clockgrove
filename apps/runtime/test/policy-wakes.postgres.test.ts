@@ -20,12 +20,12 @@ import {
 } from "./world-owner/native-harness.js";
 
 const FILE = "apps/runtime/test/policy-wakes.postgres.test.ts";
-const ACTOR = "fixture.keeper";
+const ACTOR = "fixture.companion";
 const MEMBER = "local-reader-session";
 
 for (const modelRoutes of [true, false]) {
   const name = modelRoutes
-    ? "answers policy wakes without model calls and records fallback and retry evidence through HTTP"
+    ? "commits a pre-adoption Tell and recovers policy wakes after owner loss and reconfiguration without model calls"
     : "commits covered wakes with all model routes disabled and records uncovered model unavailability";
   it(name, async () => {
     if (!isNativeWorldOwnerChild()) {
@@ -64,7 +64,7 @@ for (const modelRoutes of [true, false]) {
           kind: "heartbeat",
           nextWakeAt: null,
           intervalMs: null,
-          input: "Consider the changed world",
+          input: `fixture:use world.command ${JSON.stringify({ type: "social.tell", recipientId: "fixture.dependent", subjectId: "fixture.porch", relation: "shelters" })}`,
           priority: 1,
           enabled: true,
           compiledRoutine: "policy",
@@ -120,8 +120,20 @@ for (const modelRoutes of [true, false]) {
           ).toEqual([
             ["context_retrieval", "succeeded"],
             ["model_attempt", "succeeded"],
+            ["world_command_proposal", "succeeded"],
             ["commit", "succeeded"],
           ]);
+          const told = JSON.parse(
+            await owner.sql("SELECT payload FROM clockgrove.events WHERE event_type='social.told'"),
+          );
+          expect(decodeCanonicalNode(told.kernelEvent)).toMatchObject({
+            attribution: { effectiveActorId: ACTOR },
+            payload: {
+              recipientId: "fixture.dependent",
+              subjectId: "fixture.porch",
+              relation: "shelters",
+            },
+          });
           expect(
             await owner.sql(
               "SELECT model_calls_reserved FROM clockgrove.actor_activation_policies",
@@ -181,6 +193,7 @@ for (const modelRoutes of [true, false]) {
         );
         expect(adopted.status).toBe("adopted");
         const covered = await wake("covered");
+        await post("configure", { configuration, policy: { allowModel: true, modelBudget: 20 } });
         const coveredRun = await inspect("covered");
         expect(coveredRun.steps.filter((step) => step.kind === "model_attempt")).toEqual([]);
         expect(
@@ -361,6 +374,57 @@ for (const modelRoutes of [true, false]) {
             "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_shadow' AND outcome_code='agreeing'",
           ),
         ).toBe("2");
+        await post("configure", { configuration, policy: { allowModel: true, modelBudget: 20 } });
+        if (modelRoutes) {
+          await owner.sql(
+            `CREATE FUNCTION clockgrove.policy_reply_loss() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.phase='committing' AND OLD.phase='model_running' THEN RAISE EXCEPTION 'owner lost before reply'; END IF; RETURN NEW; END $$; CREATE TRIGGER policy_reply_loss BEFORE UPDATE ON clockgrove.conversation_turn_fibers FOR EACH ROW EXECUTE FUNCTION clockgrove.policy_reply_loss()`,
+          );
+          const lost = await owner.request(
+            "/v1/runtime/activations/wake",
+            {
+              version: 1,
+              scope: owner.scope,
+              actorId: ACTOR,
+              wake: {
+                configurationId: "policy",
+                causalRoot: "crash-retry",
+                reason: { kind: "heartbeat", heartbeatId: "policy" },
+                evidence: "crash-retry",
+              },
+            },
+            MEMBER,
+          );
+          expect(lost.status).toBe(200);
+          await expect
+            .poll(() =>
+              owner.sql(
+                "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id LIKE 'policy-command:%' AND status='committed'",
+              ),
+            )
+            .toBe("8");
+          await owner.replace(true);
+          await owner.sql(
+            "DROP TRIGGER policy_reply_loss ON clockgrove.conversation_turn_fibers; DROP FUNCTION clockgrove.policy_reply_loss()",
+          );
+          await post("configure", {
+            configuration: { ...configuration, compiledRoutine: "escalate" },
+            policy: { allowModel: true, modelBudget: 20 },
+          });
+          await owner.clock.advance(60_001);
+        }
+        await wake("crash-retry");
+        const recovered = await inspect("crash-retry");
+        expect(recovered.steps.filter((step) => step.kind === "model_attempt")).toEqual([]);
+        expect(recovered.steps.filter((step) => step.kind === "policy_evaluation")).toHaveLength(1);
+        expect(
+          recovered.steps.filter((step) => step.kind === "commit").map((step) => step.status),
+        ).toEqual(["succeeded"]);
+        expect(recovered.steps.filter((step) => step.kind === "policy_shadow")).toHaveLength(1);
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id LIKE 'policy-command:%' AND status='committed'",
+          ),
+        ).toBe("8");
         await post("configure", { configuration, policy: { allowModel: true, modelBudget: 20 } });
         const patch = async (next: string, version: number) => {
           const response = await owner.request("/v1/runtime/actor-documents/change", {
