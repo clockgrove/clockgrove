@@ -19,6 +19,7 @@ import {
   type RunSummary,
   type RunView,
 } from "@clockgrove/contracts";
+import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 type Row = Record<string, unknown>;
@@ -41,7 +42,7 @@ const RUN_COLUMNS = `run_id, session_id, actor_id, principal_id, persona_id, act
 const STEP_COLUMNS = `run_id, step, kind, status, outcome_code, model, tool, command_id,
   output_message_id, input_artifact_id, input_privacy_class, output_artifact_id, input_tokens,
   output_tokens,
-  cost_microusd, summary, tool_evidence, capability_evidence, ${timestamp("started_at")}, ${timestamp("ended_at")}`;
+  cost_microusd, summary, evaluation_id, tool_evidence, capability_evidence, ${timestamp("started_at")}, ${timestamp("ended_at")}`;
 /** The caller's whole browser scope: an inspect grant for one space reads only that space's runs. */
 const RUN_SCOPE = "tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND space_id = $4";
 /** Decision: as `guard_agent_run` (0036), four attempts for each of a session's 500 turns. */
@@ -103,6 +104,18 @@ function usageValues(usage: ModelUsage | undefined): (number | null)[] {
     usage?.reasoningTokens ?? null,
     usage?.calls ?? null,
   ];
+}
+
+/** Activation identity is stable across run attempts. */
+export function policyEvaluationId(activationId: string): string {
+  return `policy-evaluation:${sha256Hex(canonicalBytes(activationId))}`;
+}
+
+export interface RecordedPolicyEvaluation {
+  readonly evaluationId: string;
+  readonly runId: string;
+  readonly artifactId: string;
+  readonly outcomeCode: string;
 }
 
 export class PostgreSqlRunRecorder {
@@ -254,6 +267,60 @@ export class PostgreSqlRunRecorder {
         promptArtifactId === undefined ? prior.input_privacy_class : "private_cognition",
       ],
     );
+  }
+
+  /**
+   * Call within the owning run transaction. The protected artifact holds the compiled artifact,
+   * binding evidence and frozen input manifest; activation and run locks last until commit.
+   */
+  async policyEvaluation(
+    tenantId: string,
+    sessionId: string,
+    runId: string,
+    activationId: string,
+    artifactId: string,
+    outcomeCode: "evaluated" | "novel" | "stale" | "expired" | "retired",
+  ): Promise<RecordedPolicyEvaluation> {
+    await this.client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+      `policy-evaluation:${tenantId}:${activationId}`,
+    ]);
+    // Serialize policy writers with the step guard, which also locks the owning run.
+    await this.client.query(
+      `SELECT run_id FROM clockgrove.agent_runs WHERE tenant_id=$1 AND run_id=$2 FOR UPDATE`,
+      [tenantId, runId],
+    );
+    const existing = await this.findPolicyEvaluation(tenantId, activationId);
+    if (existing !== null) return existing;
+    await this.client.query(
+      `INSERT INTO clockgrove.run_steps
+        (tenant_id, run_id, session_id, step, kind, status, outcome_code,
+         evaluation_id, input_artifact_id, input_privacy_class, model_calls, summary)
+       SELECT $1,$2,$3,coalesce(max(step),0)+1,'policy_evaluation','succeeded',$4,
+         $5,$6,'private_cognition',0,'Deterministic policy evaluated'
+       FROM clockgrove.run_steps WHERE tenant_id=$1 AND run_id=$2`,
+      [tenantId, runId, sessionId, outcomeCode, policyEvaluationId(activationId), artifactId],
+    );
+    return { evaluationId: policyEvaluationId(activationId), runId, artifactId, outcomeCode };
+  }
+
+  async findPolicyEvaluation(
+    tenantId: string,
+    activationId: string,
+  ): Promise<RecordedPolicyEvaluation | null> {
+    const result = await this.client.query(
+      `SELECT evaluation_id, run_id, input_artifact_id, outcome_code FROM clockgrove.run_steps
+       WHERE tenant_id=$1 AND evaluation_id=$2`,
+      [tenantId, policyEvaluationId(activationId)],
+    );
+    const row = result.rows[0] as Row | undefined;
+    return row === undefined
+      ? null
+      : {
+          evaluationId: String(row.evaluation_id),
+          runId: String(row.run_id),
+          artifactId: String(row.input_artifact_id),
+          outcomeCode: String(row.outcome_code),
+        };
   }
 
   async toolStep(
@@ -510,6 +577,7 @@ export class PostgreSqlRunReader {
           kind: step.kind as RunStepView["kind"],
           status: step.status as RunStepView["status"],
           outcomeCode: nullable(step.outcome_code),
+          ...(step.evaluation_id == null ? {} : { evaluationId: String(step.evaluation_id) }),
           model: nullable(step.model),
           tool: nullable(step.tool),
           ...(step.tool_evidence == null

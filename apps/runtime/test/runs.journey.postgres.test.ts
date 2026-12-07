@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import {
+  decodeBrowserScope,
   decodeConversationSession,
+  decodeOpaqueId,
   decodeRunWalk,
   decodeTalkReceipt,
   type RunWalk,
@@ -386,4 +388,144 @@ it.skipIf(!isNativeWorldOwnerChild())(
     });
   },
   180_000,
+);
+
+it.skipIf(!isNativeWorldOwnerChild())(
+  "records one private policy evaluation per activation through the run step writer",
+  async () => {
+    await withNativeWorldOwner(async (owner) => {
+      const { PostgreSqlRunRecorder, PostgreSqlArtifactStore, WebCryptoKeyring } = await import(
+        "@clockgrove/persistence"
+      );
+      const session = decodeConversationSession(
+        (
+          await owner.request(
+            "/v1/runtime/conversations/create",
+            {
+              version: 1,
+              ...owner.scope,
+              actorId: "fixture.keeper",
+            },
+            MEMBER,
+          )
+        ).body,
+      ).sessionId;
+      await owner.request(
+        "/v1/runtime/talk",
+        {
+          version: 1,
+          ...owner.scope,
+          sessionId: session,
+          messageId: "policy-source",
+          text: "Hello",
+        },
+        MEMBER,
+      );
+      await owner.withSqlClient(async (client) => {
+        const scopeRows = await client.query(
+          `SELECT partition_id FROM clockgrove.agent_runs WHERE session_id=$1 LIMIT 1`,
+          [session],
+        );
+        const partition = String((scopeRows.rows[0] as Record<string, unknown>).partition_id);
+        const keyring = await WebCryptoKeyring.fromJson(
+          JSON.stringify({
+            version: 1,
+            current: "policy-test",
+            keys: { "policy-test": Buffer.alloc(32, 9).toString("base64url") },
+          }),
+        );
+        const artifact = decodeOpaqueId("policy-evidence-artifact", "ArtifactId");
+        await new PostgreSqlArtifactStore(client, { keyring }).put(
+          {
+            tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
+            principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
+            privacyCeiling: {
+              version: 1,
+              allowedCategories: ["conversation", "private_cognition"],
+            },
+          },
+          {
+            ...decodeBrowserScope(owner.scope),
+            partitionId: decodeOpaqueId(partition, "PartitionId"),
+            artifactId: artifact,
+            privacyClass: "private_cognition",
+            retentionClass: "durable",
+            mediaType: "application/json",
+            bytes: new TextEncoder().encode('{"evidence":"recorder test"}'),
+          },
+        );
+        await client.query("BEGIN");
+        try {
+          const source = await client.query(
+            `INSERT INTO clockgrove.agent_runs
+             (tenant_id,run_id,world_id,timeline_id,partition_id,space_id,session_id,actor_id,
+              principal_id,persona_id,activation,input_message_id,root_run_id,model,prompt_version,
+              input_revision,summary)
+             SELECT tenant_id,'policy-evidence-run',world_id,timeline_id,partition_id,space_id,
+              session_id,actor_id,principal_id,persona_id,activation,input_message_id,
+              'policy-evidence-run','deterministic-policy',prompt_version,input_revision,'Policy evidence'
+             FROM clockgrove.agent_runs WHERE session_id=$1 LIMIT 1 RETURNING tenant_id`,
+            [session],
+          );
+          const tenant = String((source.rows[0] as Record<string, unknown> | undefined)?.tenant_id);
+          await client.query("SET LOCAL ROLE clockgrove_runtime");
+          await client.query(
+            `SELECT set_config('app.tenant_id',$1,true),
+              set_config('app.principal_id','principal-runtime',true),
+              set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["conversation","private_cognition"]}',true)`,
+            [tenant],
+          );
+          const writer = new PostgreSqlRunRecorder(client);
+          const first = await writer.policyEvaluation(
+            tenant,
+            session,
+            "policy-evidence-run",
+            "activation-one",
+            String(artifact),
+            "stale",
+          );
+          expect(first).toEqual({
+            evaluationId: `policy-evaluation:${createHash("sha256").update('["clockgrove-canonical-v1",["string","activation-one"]]').digest("hex")}`,
+            runId: "policy-evidence-run",
+            artifactId: String(artifact),
+            outcomeCode: "stale",
+          });
+          await client.query(
+            `UPDATE clockgrove.agent_runs SET status='abandoned',outcome_code='owner_lost'
+             WHERE tenant_id=$1 AND run_id='policy-evidence-run'`,
+            [tenant],
+          );
+          expect(
+            await writer.policyEvaluation(
+              tenant,
+              session,
+              "policy-evidence-run",
+              "activation-one",
+              "must-not-replace",
+              "evaluated",
+            ),
+          ).toEqual(first);
+          expect(await writer.findPolicyEvaluation(tenant, "activation-one")).toEqual(first);
+          const steps = await client.query(
+            `SELECT kind,status,outcome_code,input_artifact_id,input_privacy_class,model_calls
+             FROM clockgrove.run_steps WHERE tenant_id=$1 AND run_id='policy-evidence-run'`,
+            [tenant],
+          );
+          expect(steps.rows).toEqual([
+            {
+              kind: "policy_evaluation",
+              status: "succeeded",
+              outcome_code: "stale",
+              input_artifact_id: String(artifact),
+              input_privacy_class: "private_cognition",
+              model_calls: 0,
+            },
+          ]);
+        } finally {
+          await client.query("ROLLBACK");
+        }
+      });
+    });
+  },
+  60_000,
 );
