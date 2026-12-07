@@ -3,6 +3,7 @@ import type {
   IngestionChunkWrite,
   IngestionDeletionInput,
   IngestionEventRecord,
+  IngestionExtractionRecord,
   IngestionIndexChunk,
   IngestionRequestRecord,
   IngestionStore,
@@ -12,6 +13,7 @@ import type {
   RuntimeAuthorizationContext,
 } from "@clockgrove/application";
 import {
+  decodeIngestionTranscript,
   decodeIngestionWorkflowEnvelope,
   INGESTION_INDEX_BATCH_SIZE,
   IngestionRequestConflictError,
@@ -73,7 +75,7 @@ const REQUEST_COLUMNS = `request_id, tenant_id, world_id, timeline_id, space_id,
   authority_mode, retention, refresh, client_request_key, state, failed_step, rejection_reason,
   failure_reason, artifact_id, request_hash, extractor, extractor_version, extractable_characters,
   to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS arrived_at,
-  observation, observation_interpretation`;
+  observation, observation_interpretation, transcript`;
 
 /** Chunks per INSERT statement (decision: at most about 4 MB of content per statement). */
 const CHUNK_BATCH = 2_000;
@@ -167,6 +169,9 @@ function decodeRequest(row: Row): IngestionRequestRecord {
             extractor: text(row, "extractor"),
             extractorVersion: text(row, "extractor_version"),
             extractableCharacters: integer(row, "extractable_characters"),
+            ...(row.transcript === null
+              ? {}
+              : { transcript: decodeIngestionTranscript(row.transcript) }),
           },
         }),
   };
@@ -493,15 +498,15 @@ export class PostgreSqlIngestionStore implements IngestionStore {
       await this.client.query(
         `INSERT INTO clockgrove.ingestion_chunks (tenant_id, world_id, timeline_id, request_id,
            ordinal, artifact_id, source_sha256, extractor, extractor_version, page, byte_start,
-           byte_end, content, content_sha256, characters, privacy_class, principal_id)
+           byte_end, content, content_sha256, characters, privacy_class, principal_id, start_ms, end_ms, authority_mode)
          SELECT q.tenant_id, q.world_id, q.timeline_id, q.request_id, c.ordinal, q.artifact_id,
                 q.source_sha256, q.extractor, q.extractor_version, c.page, c.byte_start, c.byte_end,
                 c.content, encode(sha256(convert_to(c.content, 'UTF8')), 'hex'), c.characters,
-                q.privacy_class, $3
+                q.privacy_class, $3, c.start_ms, c.end_ms, q.authority_mode
            FROM clockgrove.ingestion_requests AS q
           CROSS JOIN unnest($4::integer[], $5::integer[], $6::integer[], $7::integer[], $8::text[],
-                            $9::integer[])
-                AS c (ordinal, page, byte_start, byte_end, content, characters)
+                            $9::integer[], $10::integer[], $11::integer[])
+                AS c (ordinal, page, byte_start, byte_end, content, characters, start_ms, end_ms)
           WHERE q.tenant_id = $1 AND q.request_id = $2`,
         [
           envelope.tenantId,
@@ -513,6 +518,8 @@ export class PostgreSqlIngestionStore implements IngestionStore {
           batch.map((chunk) => chunk.byteEnd),
           batch.map((chunk) => chunk.content),
           batch.map((chunk) => chunk.characters),
+          batch.map((chunk) => chunk.startMs ?? null),
+          batch.map((chunk) => chunk.endMs ?? null),
         ],
       );
     }
@@ -538,7 +545,7 @@ export class PostgreSqlIngestionStore implements IngestionStore {
     const result = await this.transaction(authorization, () =>
       this.client.query(
         `SELECT request_id, ordinal, artifact_id, source_sha256, extractor, extractor_version, page,
-                byte_start, byte_end, content, content_sha256, characters
+                byte_start, byte_end, content, content_sha256, characters, start_ms, end_ms, authority_mode
            FROM clockgrove.ingestion_chunks
           WHERE tenant_id = $1 AND request_id = $2
           ORDER BY ordinal`,
@@ -560,6 +567,10 @@ export class PostgreSqlIngestionStore implements IngestionStore {
         content: text(row, "content"),
         contentSha256: text(row, "content_sha256"),
         characters: integer(row, "characters"),
+        authorityMode: member(row, "authority_mode", INGESTION_AUTHORITY_MODES),
+        ...(row.start_ms === null
+          ? {}
+          : { startMs: integer(row, "start_ms"), endMs: integer(row, "end_ms") }),
       };
     });
   }
@@ -666,11 +677,7 @@ export class PostgreSqlIngestionStore implements IngestionStore {
       readonly artifactId: string | null;
       readonly observation?: RecordedExternalObservation | null;
       readonly observationInterpretation?: ExternalObservationInterpretation | null;
-      readonly extraction?: {
-        readonly extractor: string;
-        readonly extractorVersion: string;
-        readonly extractableCharacters: number;
-      } | null;
+      readonly extraction?: IngestionExtractionRecord | null;
     },
   ): Promise<boolean> {
     const { step, reason, artifactId } = change;
@@ -699,6 +706,9 @@ export class PostgreSqlIngestionStore implements IngestionStore {
           extraction?.extractor ?? null,
           extraction?.extractorVersion ?? null,
           extraction?.extractableCharacters ?? null,
+          ...(extraction?.transcript === undefined
+            ? []
+            : [await sha256Hex(utf8.encode(JSON.stringify(extraction.transcript)))]),
           ...(change.observation ? [change.observation] : []),
           ...(change.observationInterpretation ? [change.observationInterpretation] : []),
         ]),
@@ -726,6 +736,7 @@ export class PostgreSqlIngestionStore implements IngestionStore {
               extractor = coalesce($10, extractor),
               extractor_version = coalesce($11, extractor_version),
               extractable_characters = coalesce($12::integer, extractable_characters),
+              transcript = CASE WHEN $3 IN ('superseded', 'retired', 'deleted') THEN NULL ELSE coalesce($15::jsonb, transcript) END,
               observation = coalesce($13::jsonb, observation),
               observation_interpretation = coalesce($14::jsonb, observation_interpretation),
               command_id = $7, authority_decision_id = $8, updated_at = statement_timestamp()
@@ -745,6 +756,7 @@ export class PostgreSqlIngestionStore implements IngestionStore {
         extraction?.extractableCharacters ?? null,
         change.observation ? JSON.stringify(change.observation) : null,
         change.observationInterpretation ? JSON.stringify(change.observationInterpretation) : null,
+        extraction?.transcript === undefined ? null : JSON.stringify(extraction.transcript),
       ],
     );
     // A failed or ended source keeps no chunk: nothing searchable outlives it (#545).

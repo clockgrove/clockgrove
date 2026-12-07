@@ -200,3 +200,21 @@ export interface ModelBudgetReservation {
 
 /** Resolves a credential reference (an environment name) to a secret; used only by adapters. */
 export type CredentialResolver = (reference: string) => string | undefined;
+
+/** Provider-neutral, word-timed transcription behind the model gateway boundary. */
+export interface TranscriptionWord {
+  readonly text: string;
+  readonly startMs: number;
+  readonly endMs: number;
+}
+export interface AudioTranscription {
+  readonly model: string;
+  readonly version: string;
+  readonly words: readonly TranscriptionWord[];
+}
+export interface TranscriptionPort {
+  transcribe(request: {
+    readonly audio: Uint8Array;
+    readonly mediaType: "audio/ogg" | "audio/mp4";
+  }): Promise<AudioTranscription>;
+}

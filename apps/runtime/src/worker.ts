@@ -103,6 +103,7 @@ import {
   IDENTITY_LINK_ROUTE,
   INGESTION_MAX_REQUEST_BYTES,
   type InfluenceRequest,
+  IngestionAudioTooLongError,
   type IngestionDeletionRequestInput,
   IngestionMediaTypeError,
   type IngestionRequestInput,
@@ -519,6 +520,7 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   invalid_ingestion_request: "refused",
   unsupported_media_type: "refused",
   source_too_large: "refused",
+  audio_too_long: "refused",
   ingestion_request_conflict: "conflict",
   world_source_limit_reached: "refused",
   invalid_ingestion_deletion: "refused",
@@ -2281,6 +2283,10 @@ export class RuntimeWorker {
         return jsonResponse(accepted, 202);
       },
       refuse: (error) => {
+        if (error instanceof IngestionAudioTooLongError)
+          return refusal(note, "audio_too_long", 413);
+        if (error instanceof IngestionMediaTypeError)
+          return refusal(note, "unsupported_media_type", 415);
         if (error instanceof IngestionRequestConflictError)
           return refusal(note, "ingestion_request_conflict", 409);
         if (error instanceof IngestionRequestRefusedError) {

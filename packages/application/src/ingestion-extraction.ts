@@ -1,4 +1,59 @@
-import { INGESTION_CHUNK_MAX_CHARACTERS, type IngestionMediaType } from "@clockgrove/contracts";
+import {
+  INGESTION_AUDIO_CHUNK_MAX_DURATION_MS,
+  INGESTION_AUDIO_MAX_DURATION_MS,
+  INGESTION_CHUNK_MAX_CHARACTERS,
+  INGESTION_MAX_SOURCE_BYTES,
+  type IngestionMediaType,
+} from "@clockgrove/contracts";
+/** The application-owned transcription seam; provider adapters satisfy it structurally. */
+export interface IngestionTranscriptWord {
+  readonly text: string;
+  readonly startMs: number;
+  readonly endMs: number;
+}
+export interface IngestionTranscriptionPort {
+  transcribe(request: {
+    readonly audio: Uint8Array;
+    readonly mediaType: "audio/ogg" | "audio/mp4";
+    readonly durationMs: number;
+  }): Promise<{
+    readonly model: string;
+    readonly version: string;
+    readonly words: readonly IngestionTranscriptWord[];
+  }>;
+}
+
+/** Durable provider-neutral word timing. Only a completed validated result is recorded. */
+export function decodeIngestionTranscript(value: unknown): readonly IngestionTranscriptWord[] {
+  if (
+    !Array.isArray(value) ||
+    new TextEncoder().encode(JSON.stringify(value)).byteLength > INGESTION_MAX_SOURCE_BYTES
+  )
+    throw new Error("invalid transcription");
+  let previousStart = 0;
+  return value.map((word: unknown) => {
+    if (word === null || typeof word !== "object") throw new Error("invalid transcription");
+    const item = word as Record<string, unknown>;
+    if (
+      Object.keys(item).some((key) => !["text", "startMs", "endMs"].includes(key)) ||
+      typeof item.text !== "string" ||
+      !item.text.trim() ||
+      item.text.includes("\u0000") ||
+      [...item.text].length > INGESTION_CHUNK_MAX_CHARACTERS ||
+      typeof item.startMs !== "number" ||
+      !Number.isSafeInteger(item.startMs) ||
+      item.startMs < previousStart ||
+      typeof item.endMs !== "number" ||
+      !Number.isSafeInteger(item.endMs) ||
+      item.endMs < item.startMs ||
+      item.endMs > INGESTION_AUDIO_MAX_DURATION_MS ||
+      item.endMs - item.startMs > INGESTION_AUDIO_CHUNK_MAX_DURATION_MS
+    )
+      throw new Error("invalid transcription");
+    previousStart = item.startMs;
+    return { text: item.text.trim(), startMs: item.startMs, endMs: item.endMs };
+  });
+}
 
 /**
  * Page texts of a PDF, in page order, from a pinned library behind this port (the runtime's adapter;
@@ -24,6 +79,7 @@ export interface IngestionExtraction {
   readonly extractor: string;
   readonly extractorVersion: string;
   readonly pages: readonly IngestionExtractedPage[];
+  readonly transcript?: readonly IngestionTranscriptWord[];
 }
 
 const utf8 = new TextEncoder();
@@ -33,7 +89,24 @@ export async function extractIngestionSource(
   mediaType: IngestionMediaType,
   bytes: Uint8Array,
   pdf: IngestionPdfExtractor,
+  transcription?: IngestionTranscriptionPort,
+  durationMs?: number,
 ): Promise<IngestionExtraction> {
+  if (mediaType === "audio/ogg" || mediaType === "audio/mp4") {
+    if (transcription === undefined) throw new Error("transcription_unavailable");
+    if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs <= 0)
+      throw new Error("invalid audio duration");
+    const result = await transcription.transcribe({ audio: bytes, mediaType, durationMs });
+    const transcript = decodeIngestionTranscript(result.words);
+    if (transcript.some((word) => word.endMs > durationMs))
+      throw new Error("invalid transcription timestamp");
+    return {
+      extractor: result.model,
+      extractorVersion: result.version,
+      transcript,
+      pages: [{ bytes: utf8.encode(transcript.map((word) => word.text).join(" ")) }],
+    };
+  }
   if (mediaType !== "application/pdf")
     return {
       extractor: INGESTION_TEXT_EXTRACTOR.name,
@@ -50,6 +123,8 @@ export async function extractIngestionSource(
 
 /** A chunk's place in its extracted text, before its row is written. */
 export interface IngestionChunkSpan {
+  readonly startMs?: number;
+  readonly endMs?: number;
   readonly page?: number;
   /** UTF-8 byte offsets into the page's (or text source's) bytes: `[byteStart, byteEnd)`. */
   readonly byteStart: number;
@@ -177,6 +252,7 @@ export function ingestionExtractableCharacters(extraction: IngestionExtraction):
  * holding U+0000, which PostgreSQL text cannot store, is left out and stays uncovered.
  */
 export function chunkIngestionExtraction(extraction: IngestionExtraction): IngestionChunking {
+  if (extraction.transcript !== undefined) return chunkTranscript(extraction.transcript);
   // A leading byte order mark stays in the text (as whitespace), so byte offsets count its bytes.
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const limit = INGESTION_CHUNK_MAX_CHARACTERS;
@@ -223,5 +299,37 @@ export function chunkIngestionExtraction(extraction: IngestionExtraction): Inges
       });
     }
   }
+  return { chunks };
+}
+
+/** Packs complete timed words; byte ranges point into the recorded words joined by single spaces. */
+function chunkTranscript(words: readonly IngestionTranscriptWord[]): IngestionChunking {
+  const chunks: IngestionChunkSpan[] = [];
+  let open: { content: string; startMs: number; endMs: number; byteStart: number } | undefined;
+  let offset = 0;
+  const flush = () => {
+    if (open !== undefined)
+      chunks.push({
+        ...open,
+        byteEnd: open.byteStart + utf8.encode(open.content).length,
+        characters: nonWhitespace(open.content),
+      });
+    open = undefined;
+  };
+  for (const word of words) {
+    const combined = open === undefined ? word.text : `${open.content} ${word.text}`;
+    if (
+      open !== undefined &&
+      (Math.max(word.endMs, open.endMs) - open.startMs > INGESTION_AUDIO_CHUNK_MAX_DURATION_MS ||
+        [...combined].length > INGESTION_CHUNK_MAX_CHARACTERS)
+    )
+      flush();
+    open =
+      open === undefined
+        ? { content: word.text, startMs: word.startMs, endMs: word.endMs, byteStart: offset }
+        : { ...open, content: combined, endMs: Math.max(open.endMs, word.endMs) };
+    offset += utf8.encode(word.text).length + 1;
+  }
+  flush();
   return { chunks };
 }
