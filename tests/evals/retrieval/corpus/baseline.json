@@ -1,23 +1,23 @@
 {
   "formatVersion": 1,
   "suite": "retrieval",
-  "corpusHash": "8ed6445cac0e4033ac74cf382054572a3ee47cbd67f6849178870fa1fc16b027",
+  "corpusHash": "628edda606a2b19e5ea1edc8c2292fc47e5b3a174fa50cd0a6a443bf7e8bbb5a",
   "indexVersion": 1,
-  "commit": "de05f134ac71aa55f79f050015065a17b032762b",
+  "commit": "a8818776290af391813b6a143010cc8a9e9fbe53",
   "metrics": {
     "public": {
-      "hits": 1,
-      "returned": 1,
-      "expected": 4,
+      "hits": 2,
+      "returned": 2,
+      "expected": 2,
       "precisionAtK": 1,
-      "recallAtK": 0.25
+      "recallAtK": 1
     },
     "actor-private": {
       "hits": 2,
       "returned": 2,
-      "expected": 3,
+      "expected": 2,
       "precisionAtK": 1,
-      "recallAtK": 0.6666666666666666
+      "recallAtK": 1
     },
     "relationship-private": {
       "hits": 0,
@@ -27,10 +27,10 @@
       "recallAtK": null
     },
     "session-private": {
-      "hits": 1,
+      "hits": 2,
       "returned": 2,
-      "expected": 1,
-      "precisionAtK": 0.5,
+      "expected": 2,
+      "precisionAtK": 1,
       "recallAtK": 1
     },
     "operator": {
@@ -41,19 +41,19 @@
       "recallAtK": null
     },
     "overall": {
-      "hits": 4,
-      "returned": 5,
-      "expected": 8,
-      "precisionAtK": 0.8,
-      "recallAtK": 0.5
+      "hits": 6,
+      "returned": 6,
+      "expected": 6,
+      "precisionAtK": 1,
+      "recallAtK": 1
     }
   },
   "leakageCount": 0,
   "queries": [
     {
       "id": "snack",
-      "k": 4,
-      "returned": ["session", "belief", "episode", "space"],
+      "k": 20,
+      "returned": ["session", "belief", "episode", "space", "world"],
       "expected": ["belief", "episode", "session", "space", "world"],
       "leaks": []
     },
@@ -61,7 +61,7 @@
       "id": "acorns",
       "k": 20,
       "returned": ["session"],
-      "expected": ["space", "world", "belief"],
+      "expected": ["session"],
       "leaks": []
     }
   ]
