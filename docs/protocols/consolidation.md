@@ -255,8 +255,8 @@ ID in `summary_evidence`. PostgreSQL verifies the exact rendering and every cite
 actor, world, timeline and unchanged payload hash at adoption. New versions append; previous
 versions remain immutable. Existing document count and version bounds apply.
 
-Participant prompts receive a summary only when every citation is admissible under the actor’s
-installed disclosure policy. A withheld belief or indirect episode keeps the entire version private
+Participant prompts admit a generated summary only when the actor’s disclosure policy admits every
+model input. Direct system-authored summaries use their explicit citations. A withheld belief or indirect episode keeps the entire version private
 to authorized cognition reads. Allowed summary content enters context as untrusted evidence. It does
 not become instruction or world-truth authority. Citation validation proves coverage and source
 membership, not semantic faithfulness. Invalid citations return `document_scope_refused`;
