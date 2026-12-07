@@ -192,6 +192,8 @@ export const CONTEXT_EXCLUSION_RULES = [
   "token_budget",
   "retrieval_unavailable",
   "disclosure_withheld",
+  "scope_empty",
+  "scope_policy",
 ] as const;
 export type ContextExclusionRule = (typeof CONTEXT_EXCLUSION_RULES)[number];
 
@@ -231,11 +233,12 @@ export interface ContextManifestEntry {
   readonly version: number;
   /** A document path, a message's role, or a retrieved item's kind. */
   readonly label: string;
-  readonly scope: "actor" | "session";
+  readonly scope: "actor" | "session" | "relationship" | "space" | "neighbourhood" | "world";
+  readonly chunkOrdinal?: number;
   readonly writeClass: WriteClass | null;
   readonly sessionId: string | null;
   readonly state: "active" | "archived";
-  /** Another session's summary is recorded without its hash. */
+  /** Hash of an authorized candidate's text when available. */
   readonly sourceHash: string | null;
   readonly tokens: number;
   readonly decision: "included" | "excluded";

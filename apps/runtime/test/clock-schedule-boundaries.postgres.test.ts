@@ -322,18 +322,18 @@ it("orders indexed deadlines and priorities numerically across decimal digit bou
       });
       expect(await reader.dueSchedules(provisioned.authorization, scope, 10022400000n)).toEqual([
         {
-          scheduleId: "scheduleid_9776403562341ca3",
-          idempotencyKey: "scheduleid_9776403562341ca3:8640000000",
+          scheduleId: "scheduleid_49fb4c789f35e59b",
+          idempotencyKey: "scheduleid_49fb4c789f35e59b:8640000000",
           dueAt: 9976186047n,
         },
         {
-          scheduleId: "scheduleid_d539035ba2ba146c",
-          idempotencyKey: "scheduleid_d539035ba2ba146c:8640000000",
+          scheduleId: "scheduleid_6a09d0019fc00f24",
+          idempotencyKey: "scheduleid_6a09d0019fc00f24:8640000000",
           dueAt: 9976186047n,
         },
         {
-          scheduleId: "scheduleid_57597eaf314c4285",
-          idempotencyKey: "scheduleid_57597eaf314c4285:8640000000",
+          scheduleId: "scheduleid_5a53481016b5b8bd",
+          idempotencyKey: "scheduleid_5a53481016b5b8bd:8640000000",
           dueAt: 10022400000n,
         },
       ]);
@@ -354,9 +354,9 @@ it("orders indexed deadlines and priorities numerically across decimal digit bou
           priority: item.priority,
         })),
       ).toEqual([
-        { id: "scheduleid_9776403562341ca3", dueAt: 9976186047n, priority: 2 },
-        { id: "scheduleid_d539035ba2ba146c", dueAt: 9976186047n, priority: 10 },
-        { id: "scheduleid_57597eaf314c4285", dueAt: 10022400000n, priority: 2 },
+        { id: "scheduleid_49fb4c789f35e59b", dueAt: 9976186047n, priority: 2 },
+        { id: "scheduleid_6a09d0019fc00f24", dueAt: 9976186047n, priority: 10 },
+        { id: "scheduleid_5a53481016b5b8bd", dueAt: 10022400000n, priority: 2 },
       ]);
     });
   });

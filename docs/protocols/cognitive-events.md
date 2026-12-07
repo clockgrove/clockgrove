@@ -90,7 +90,7 @@ the same episodes.
 
 | Term | Value |
 |---|---|
-| Event weight | `resource.consumed` 3; `resource.transferred`, `resource.offered`, `object.created`, `object.retired` 2; `containment.put`, `containment.removed`, `containment.transferred` 1; `social.told` 4; other types 0 |
+| Event weight | `resource.consumed` 3; `resource.transferred`, `resource.offered`, `object.created`, `object.retired` 2; `containment.put`, `containment.removed`, `containment.transferred` 1; `social.told` and `social.taught` 4; other types 0 |
 | Empty arrival | `movement.completed` perceived with a target weighs 2 instead: the perception pass names as its target the empty, active food holder the arriving actor's `seek-food` names, at the actor's coordinates in its space and frame |
 | Participant bonus | +2 when the actor is the event's actor or direct target (reason `participant`, else `witness`) |
 | Reduced detail | −1 at `reduced` |

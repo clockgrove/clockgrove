@@ -881,5 +881,10 @@
     "tier": 0,
     "seconds": 2.3,
     "claim": "The deploy provisions the fixture world and links its test owner with the owner grants and privacy ceiling once, and leaves them as they are on a redeploy"
+  },
+  "test/policy-bindings.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 7.5,
+    "claim": "Adoption retains exact source citations and immutable deduplicated artifacts; HTTP derives validity and governs operator retirement"
   }
 }

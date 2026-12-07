@@ -269,6 +269,7 @@ function addBeliefPolicy({ docs, manifest }: Context, fields: Json, path = "poli
   docs[path] = {
     type: "clockgrove.belief-policy",
     schemaVersion: 1,
+    bindingLifetime: 86_400_000,
     learning: "on",
     optOutActors: [],
     initialConfidence: 7500,

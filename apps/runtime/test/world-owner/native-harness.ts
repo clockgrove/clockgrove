@@ -714,6 +714,7 @@ export async function withNativeWorldOwner(
       ...(fixture.queues
         ? {
             queueProducers: {
+              COGNITIVE_INDEXING_QUEUE: "clockgrove-production-cognitive-indexing",
               WORLD_REACTIONS_QUEUE: "clockgrove-production-world-reactions",
               WORLD_REACTIONS_DLQ: "clockgrove-production-world-reactions-dlq",
               ...(process.env.NATIVE_RESEARCH_ORIGIN
@@ -724,6 +725,7 @@ export async function withNativeWorldOwner(
                 : {}),
             },
             queueConsumers: {
+              "clockgrove-production-cognitive-indexing": { maxBatchTimeout: 0 },
               "clockgrove-production-world-reactions": {
                 maxBatchTimeout: 0,
                 maxRetries: 30,
@@ -747,6 +749,7 @@ export async function withNativeWorldOwner(
         PROVISIONING_ENTRY: { name: "world-owner", entrypoint: "WorldProvisioningEntrypoint" },
       },
       workflows: {
+        INGESTION_WORKFLOW: { name: "native-ingestion", className: "IngestionWorkflow" },
         WORLD_CATCH_UP_WORKFLOW: {
           name: "native-world-catch-up",
           className: "WorldCatchUpWorkflow",

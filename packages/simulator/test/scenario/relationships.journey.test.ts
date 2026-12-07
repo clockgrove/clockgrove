@@ -32,19 +32,19 @@ vi.mock("@clockgrove/kernel", async (importOriginal) => {
 
 // Literal IDs of the familiar-neighbour output (its reference: worlds/fixture/reference/goldens/familiar-neighbour.json).
 const KEEPER_FAMILIARITY =
-  "relationship:2ba142edcb4fa104907450c7b5d4e56d2a7e8f58fb7b8243f36776a5ab40b224";
+  "relationship:526bb4e44f382763ef654f2cd5a9ccb4b2a28835bcace33f7bf6c9a5d2083620";
 const KEEPER_TRUST =
-  "relationship:86694f190584398ab0d6175e0b3fc1db0cc12a2446df65b28e5991588cd3b1af";
-const KEEPER_FEAR = "relationship:7eaa5dce2be0179a7f9fd4c89864574e4abfe04651d8ce480c4bd4dcd39b4d03";
+  "relationship:fcb158626336b94d4d101c16108ae992f50a8be753871a682916845335e2c944";
+const KEEPER_FEAR = "relationship:dfe45ff5b55d17b0bb110dcc3a5ebe0cfbab1662ae3102cbe2c01eb28332ed5c";
 const COMPANION_FAMILIARITY =
-  "relationship:838dfa2e3a6952bc95664d8ada4666b1e8fcaf7b0745b50a21f0d5ff20bdbbeb";
+  "relationship:4ed6d2de1450ef182ad73d084ad3f6497693a12b6e6b10dc69d17d7f060e5923";
 const TRUST_REVISION_21 =
-  "relationship-revision:cbafbf8e22ad055c2ade6e6e00d352230a3effa7c924ffff0c1076a6d7c25483";
+  "relationship-revision:9a3f6767969917d101d54d3c8192cf19ec9ed508956bd309d4f309111c383da0";
 const TRUST_REVISION_22 =
-  "relationship-revision:d392689d43be5fdddd9839d43ab1460def4e51111215746770fb1f7588e4ac70";
+  "relationship-revision:57f1eb73c2b83f160670a28fe3eab7603d1a964a298189174be61243972dc4fa";
 const THEFT_PERCEPTION =
-  "perception:0668cc0797fbaa74ecd768e97b1d9d8f947ceab8b2184efaf81bf01330adb293";
-const THEFT_EVENT = "eventid_1624c873a57cc656";
+  "perception:9de4682600c940d2bd600833056ad48720da8965b28248db9fa25de0c9b398ef";
+const THEFT_EVENT = "eventid_1a48356762206fd8";
 
 let pack: LoadedPack;
 let artifact: unknown;
