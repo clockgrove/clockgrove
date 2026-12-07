@@ -3,10 +3,12 @@ import {
   type ContextInspection,
   type ContextManifestEntry,
   decodeConversationSession,
+  decodeOpaqueId,
   type RunWalk,
 } from "@clockgrove/contracts";
+import { PostgreSqlActorDocuments, withClientTransaction } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
-import { advanceCommand } from "./world-fixture.js";
+import { advanceCommand, withClient } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -421,6 +423,48 @@ it.skipIf(!isNativeWorldOwnerChild())(
         );
       }
       expect(retrieved(await inspect(session, 4))).toEqual(retrieved(failed));
+      const page = (cursor?: string) =>
+        withClient(owner.fixture.environment, (client) =>
+          withClientTransaction(
+            client,
+            {
+              authorization: {
+                tenantId: decodeOpaqueId(owner.scope.tenantId, "TenantId"),
+                principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
+                privacyCeiling: {
+                  version: 1,
+                  allowedCategories: [
+                    "public_scene",
+                    "conversation",
+                    "private_cognition",
+                    "operator_evidence",
+                  ],
+                },
+              },
+            },
+            () =>
+              new PostgreSqlActorDocuments(client).retrievePage(
+                owner.scope.tenantId,
+                session,
+                FOOD,
+                (candidates) => candidates,
+                {
+                  limit: 1,
+                  signingKey: new Uint8Array(32).fill(7),
+                  ...(cursor === undefined ? {} : { cursor }),
+                },
+              ),
+          ),
+        );
+      const firstPage = await page();
+      expect(firstPage).not.toBe("unavailable");
+      if (firstPage === "unavailable") throw new Error("paging unavailable");
+      expect(firstPage.candidates.map((candidate) => candidate.sourceId)).toEqual([ids.belief]);
+      expect(firstPage.nextCursor).toBeDefined();
+      const beforeFade = await page(firstPage.nextCursor);
+      expect(beforeFade).not.toBe("unavailable");
+      if (beforeFade === "unavailable") throw new Error("continuation unavailable");
+      expect(beforeFade.candidates.map((candidate) => candidate.sourceId)).toEqual([ids.episode]);
       await owner.sql(`
         CREATE TEMP TABLE fading AS SELECT * FROM clockgrove.cognitive_events
          WHERE event_type = 'EpisodeRecorded' AND payload->>'episodeId' = '${ids.episode}' LIMIT 1;
@@ -434,6 +478,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
         INSERT INTO clockgrove.cognitive_events SELECT * FROM fading;
         DROP TABLE fading;
       `);
+      const fadedPage = await page(firstPage.nextCursor);
+      expect(fadedPage).not.toBe("unavailable");
+      if (fadedPage === "unavailable") throw new Error("faded continuation unavailable");
+      expect(fadedPage.candidates).toEqual([]);
+      expect([...fadedPage.texts]).toEqual([]);
       const afterFade = await open();
       await talk(afterFade, "faded", FOOD);
       expect(retrieved(await inspect(afterFade, 1)).map((entry) => entry.source)).toEqual([
