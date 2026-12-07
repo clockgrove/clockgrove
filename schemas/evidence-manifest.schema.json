@@ -694,8 +694,7 @@
           "environment": {
             "enum": [
               "development",
-              "staging",
-              "production"
+              "staging"
             ]
           },
           "commit": {

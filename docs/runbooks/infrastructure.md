@@ -7,7 +7,7 @@ Tool pins are in the [development reference](development.md#tools).
 `pnpm run infra:validate` needs no credentials and creates nothing. It type-checks the Zod environment schema (`infra/environment-schema.ts`), runs the infrastructure tests, installs the pinned providers into a temporary directory, runs `tofu fmt -check` and `tofu validate` without a backend, and dry-runs all four Wrangler configurations.
 
 - Providers come from the mirror `scripts/ci/toolchain.sh opentofu-providers` fills, else from the OpenTofu registry. `tofu init -lockfile=readonly` refuses any hash not in `infra/opentofu/.terraform.lock.hcl`.
-- All five Wrangler configurations (`infra/wrangler/<environment>.json`) must enable `nodejs_compat`, which the `pg` driver needs.
+- All four Wrangler configurations (`infra/wrangler/<environment>.json`) must enable `nodejs_compat`, which the `pg` driver needs.
 - `pnpm check` checks every manifest and scans HEAD, the index and the working tree for secret-shaped values, with no exemptions.
 
 ## What owns what
@@ -162,7 +162,6 @@ A dry run only lists; review it, then dispatch without `dry_run`. Stopped midway
 ### Staging sign-off
 
 The required reviewer's approval of the waiting `staging` job is the only sign-off. The deploy verifies the candidate's Quality evidence before changing anything. `development` uses its own environment's protection rules.
-
 
 ### Runner
 
