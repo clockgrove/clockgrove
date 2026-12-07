@@ -10,10 +10,7 @@ import type { ModelAttribution, ModelGateway } from "@clockgrove/model-gateway";
  */
 export function gatewayShadowDecider(
   gateway: Pick<ModelGateway, "decide">,
-  attribution: Pick<
-    ModelAttribution,
-    "tenantId" | "worldId" | "actorId" | "principalId" | "personaId"
-  >,
+  attribution: Extract<ModelAttribution, { readonly actorId: string }>,
 ): ShadowDecider {
   return {
     async pick(request) {

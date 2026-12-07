@@ -1,6 +1,7 @@
 import type {
   ConsolidationCommittedEvent,
   ConsolidationJobRecord,
+  ConsolidationJobScope,
   ConsolidationOpen,
   ConsolidationOpened,
   ConsolidationScope,
@@ -45,7 +46,7 @@ const RUNNING_STATES: readonly ConsolidationJobState[] = ["requested", "manifest
 const JOB_COLUMNS = `tenant_id, world_id, timeline_id, space_id, actor_id, consolidation_id,
   slot::text AS slot, simulation_time::text AS simulation_time, policy_version,
   reserved_microusd::text AS reserved_microusd, state, failed_step, reason, manifest, manifest_hash,
-  decisions, proposals, proposals_hash, committed_event_ids, summary`;
+  decisions, proposals, proposals_hash, committed_event_ids, summary, audience_kind, audience_id`;
 
 const utf8 = new TextEncoder();
 
@@ -93,7 +94,15 @@ function decodeJob(row: Row): ConsolidationJobRecord {
     worldId: text(row, "world_id"),
     timelineId: text(row, "timeline_id"),
     spaceId: text(row, "space_id"),
-    actorId: text(row, "actor_id"),
+    ...(row.actor_id === null
+      ? {
+          actorId: null,
+          audience: {
+            kind: member(row, "audience_kind", ["family", "space", "world"] as const),
+            id: text(row, "audience_id"),
+          },
+        }
+      : { actorId: text(row, "actor_id") }),
     consolidationId: text(row, "consolidation_id"),
     slot: count(row, "slot"),
     simulationTime: count(row, "simulation_time"),
@@ -129,7 +138,7 @@ function systemAuthorization(tenantId: string, worldId: string): RuntimeAuthoriz
   return {
     tenantId: tenantId as TenantId,
     principalId: `system:world:${worldId}` as PrincipalId,
-    privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
+    privacyCeiling: { version: 1, allowedCategories: ["private_cognition", "public_scene"] },
   };
 }
 
@@ -191,16 +200,37 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     });
   }
 
+  /** Same bounded recovery age and slot satisfaction for each public audience. */
+  async dueShared(scope: ConsolidationJobScope, slot: number): Promise<boolean | string> {
+    if (scope.actorId !== null || scope.audience === undefined)
+      throw new TypeError("shared scope required");
+    const audience = scope.audience;
+    return this.transaction(scope.tenantId, scope.worldId, async () => {
+      const result = await this.client.query(
+        `SELECT consolidation_id,state,slot::text,updated_at<=statement_timestamp()-interval '15 minutes' AS recover
+          FROM clockgrove.consolidation_jobs WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id IS NULL
+            AND audience_kind=$4 AND audience_id=$5 AND (slot=$6 OR state IN ('requested','manifested','decided'))
+          ORDER BY state IN ('requested','manifested','decided') DESC LIMIT 1`,
+        [scope.tenantId, scope.worldId, scope.timelineId, audience.kind, audience.id, slot],
+      );
+      const row = result.rows[0] as Row | undefined;
+      if (row === undefined) return true;
+      return RUNNING_STATES.includes(row.state as ConsolidationJobState) && row.recover === true
+        ? text(row, "consolidation_id")
+        : false;
+    });
+  }
+
   async open(input: ConsolidationOpen): Promise<ConsolidationOpened> {
     const { scope } = input;
     return this.transaction(scope.tenantId, scope.worldId, async () => {
       await this.lock(
-        `consolidation:${scope.tenantId}:${scope.worldId}:${scope.timelineId}:${scope.actorId}`,
+        `consolidation:${scope.tenantId}:${scope.worldId}:${scope.timelineId}:${scope.actorId ?? JSON.stringify(scope.audience)}`,
       );
       const existing = await this.client.query(
         `SELECT ${JOB_COLUMNS} FROM clockgrove.consolidation_jobs
           WHERE tenant_id = $1 AND (consolidation_id = $2
-            OR (world_id = $3 AND timeline_id = $4 AND actor_id = $5 AND slot = $6::bigint))
+            OR (world_id = $3 AND timeline_id = $4 AND actor_id IS NOT DISTINCT FROM $5::text AND audience_kind IS NOT DISTINCT FROM $7::text AND audience_id IS NOT DISTINCT FROM $8::text AND slot = $6::bigint))
           ORDER BY consolidation_id <> $2
           LIMIT 1`,
         [
@@ -210,15 +240,26 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           scope.timelineId,
           scope.actorId,
           String(input.slot),
+          "audience" in scope ? (scope.audience?.kind ?? null) : null,
+          "audience" in scope ? (scope.audience?.id ?? null) : null,
         ],
       );
       const found = existing.rows[0] as Row | undefined;
       if (found !== undefined) return { status: "existing", job: decodeJob(found) };
       const running = await this.client.query(
         `SELECT consolidation_id FROM clockgrove.consolidation_jobs
-          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id IS NOT DISTINCT FROM $4::text
+            AND audience_kind IS NOT DISTINCT FROM $6::text AND audience_id IS NOT DISTINCT FROM $7::text
             AND state = ANY($5::text[])`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.actorId, RUNNING_STATES],
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.actorId,
+          RUNNING_STATES,
+          "audience" in scope ? (scope.audience?.kind ?? null) : null,
+          "audience" in scope ? (scope.audience?.id ?? null) : null,
+        ],
       );
       const busy = running.rows[0] as Row | undefined;
       if (busy !== undefined) return { status: "busy", runningId: text(busy, "consolidation_id") };
@@ -240,8 +281,8 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
       const inserted = await this.client.query(
         `INSERT INTO clockgrove.consolidation_jobs (tenant_id, world_id, timeline_id, space_id,
            actor_id, consolidation_id, slot, simulation_time, policy_version, state, reason,
-           reserved_microusd, principal_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::bigint, $8::bigint, $9, $10, $11, $12::bigint, $13)
+           reserved_microusd, principal_id, audience_kind, audience_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::bigint, $8::bigint, $9, $10, $11, $12::bigint, $13, $14, $15)
          RETURNING ${JOB_COLUMNS}`,
         [
           scope.tenantId,
@@ -257,6 +298,8 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           skipped ? "daily-budget-exhausted" : null,
           skipped ? "0" : String(input.reserveMicrousd),
           `system:world:${scope.worldId}`,
+          "audience" in scope ? (scope.audience?.kind ?? null) : null,
+          "audience" in scope ? (scope.audience?.id ?? null) : null,
         ],
       );
       return { status: skipped ? "skipped" : "opened", job: decodeJob(inserted.rows[0] as Row) };
@@ -264,15 +307,24 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
   }
 
   async read(
-    scope: ConsolidationScope,
+    scope: ConsolidationJobScope,
     consolidationId: string,
   ): Promise<ConsolidationJobRecord | undefined> {
     return this.transaction(scope.tenantId, scope.worldId, async () => {
       const result = await this.client.query(
         `SELECT ${JOB_COLUMNS} FROM clockgrove.consolidation_jobs
           WHERE tenant_id = $1 AND consolidation_id = $2 AND world_id = $3 AND timeline_id = $4
-            AND actor_id = $5`,
-        [scope.tenantId, consolidationId, scope.worldId, scope.timelineId, scope.actorId],
+            AND actor_id IS NOT DISTINCT FROM $5::text
+            AND audience_kind IS NOT DISTINCT FROM $6::text AND audience_id IS NOT DISTINCT FROM $7::text`,
+        [
+          scope.tenantId,
+          consolidationId,
+          scope.worldId,
+          scope.timelineId,
+          scope.actorId,
+          "audience" in scope ? (scope.audience?.kind ?? null) : null,
+          "audience" in scope ? (scope.audience?.id ?? null) : null,
+        ],
       );
       const row = result.rows[0] as Row | undefined;
       return row === undefined ? undefined : decodeJob(row);
@@ -282,6 +334,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
   async committedEvents(
     job: ConsolidationJobRecord,
   ): Promise<readonly ConsolidationCommittedEvent[]> {
+    if (job.actorId === null) return [];
     return this.transaction(job.tenantId, job.worldId, async () => {
       const result = await this.client.query(
         `SELECT event_id, actor_id, actor_sequence::text, event_type, schema_version,
@@ -303,7 +356,11 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     });
   }
 
-  async manifestSources(scope: ConsolidationScope, limit: number, simulationTime: number) {
+  async manifestSources(scope: ConsolidationJobScope, limit: number, simulationTime: number) {
+    if (scope.actorId === null) {
+      const publicSources = await this.publicPayloads(scope, undefined, limit, simulationTime);
+      return { items: [], maintenance: [], publicSources: [...publicSources.values()] };
+    }
     if (!Number.isSafeInteger(limit) || limit < 0)
       throw new RangeError("limit must be a non-negative integer");
     return this.transaction(scope.tenantId, scope.worldId, async () => {
@@ -347,9 +404,10 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
   }
 
   async payloads(
-    scope: ConsolidationScope,
+    scope: ConsolidationJobScope,
     eventIds: readonly string[],
   ): Promise<ReadonlyMap<string, ConsolidationStoredPayload>> {
+    if (scope.actorId === null) return this.publicPayloads(scope, eventIds);
     const stored = new Map<string, ConsolidationStoredPayload>();
     if (eventIds.length === 0) return stored;
     return this.transaction(scope.tenantId, scope.worldId, async () => {
@@ -368,10 +426,17 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     });
   }
 
-  async cadence(scope: ConsolidationScope): Promise<{
+  async cadence(scope: ConsolidationJobScope): Promise<{
     readonly newestEpisode: number | null;
     readonly lastConsolidatedEpisode: number | null;
   }> {
+    if (scope.actorId === null) {
+      const sources = await this.publicPayloads(scope, undefined, 1);
+      return {
+        newestEpisode: [...sources.values()][0]?.simulationTime ?? null,
+        lastConsolidatedEpisode: null,
+      };
+    }
     return this.transaction(scope.tenantId, scope.worldId, async () => {
       const result = await this.client.query(
         `SELECT
@@ -533,7 +598,14 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           if (draft.schemaVersion === 2) await this.indexForSearch(job.tenantId, draft.eventId);
         }
       }
-      if (job.summary != null) {
+      if (job.summary != null && job.actorId === null) {
+        const adopted = await new PostgreSqlActorDocuments(this.client).summarizeScopeInTransaction(
+          authorization,
+          job,
+        );
+        if (adopted.status !== "committed")
+          throw new Error(`summary adoption refused: ${adopted.code}`);
+      } else if (job.summary != null && job.actorId !== null) {
         const current = await this.client.query(
           `SELECT current_version FROM clockgrove.actor_documents
             WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
@@ -545,6 +617,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           authorization,
           {
             ...job,
+            actorId: job.actorId,
             principalId,
             changeSetId: `summary:${job.consolidationId}`,
             path: "summaries/consolidation.md",
@@ -677,7 +750,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           principalId,
           roles: [],
           grants: [],
-          privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
+          privacyCeiling: { version: 1, allowedCategories: ["private_cognition", "public_scene"] },
         }),
       ],
     );
@@ -736,6 +809,48 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
         WHERE tenant_id = $1 AND event_id = $2`,
       [tenantId, eventId],
     );
+  }
+
+  private async publicPayloads(
+    scope: ConsolidationJobScope | ConsolidationJobRecord,
+    ids?: readonly string[],
+    limit = 512,
+    simulationTime = Number.MAX_SAFE_INTEGER,
+  ): Promise<ReadonlyMap<string, ConsolidationStoredPayload>> {
+    if (!("audience" in scope) || scope.audience === undefined)
+      throw new TypeError("shared scope requires audience");
+    const audience = scope.audience;
+    return this.transaction(scope.tenantId, scope.worldId, async () => {
+      const found = await this.client.query(
+        `SELECT event_id,payload_hash,simulation_time::text,payload FROM clockgrove.events e
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND simulation_time <= $9::bigint
+            AND e.privacy_class='public_scene' AND ($5<>'space' OR e.space_id=$4)
+            AND ($5<>'family' OR e.event_id IN (SELECT edge.source_event_id FROM clockgrove.graph_edges edge
+              WHERE edge.tenant_id=$1 AND edge.world_id=$2 AND edge.timeline_id=$3
+                AND edge.access_class='public_scene' AND edge.valid_to IS NULL
+                AND (edge.from_node=$6 AND edge.edge_type IN ('parent-of','member-of') OR edge.to_node=$6 AND edge.edge_type='parent-of')))
+            AND ($7::text[] IS NULL OR event_id=ANY($7::text[]))
+            AND clockgrove.shared_consolidation_source($1,$2,$3,$4,$5,$6,e.event_id,e.payload_hash)
+          ORDER BY e.simulation_time DESC,e.event_id LIMIT $8`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.spaceId,
+          audience.kind,
+          audience.id,
+          ids ?? null,
+          limit,
+          simulationTime,
+        ],
+      );
+      return new Map(
+        (found.rows as Row[]).map((row) => {
+          const source = decodePayload(row);
+          return [source.eventId, source];
+        }),
+      );
+    });
   }
 
   private async lock(key: string): Promise<void> {

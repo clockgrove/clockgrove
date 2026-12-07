@@ -4,8 +4,7 @@
 (`src/cognition/consolidation.ts`), `@clockgrove/application` (`src/consolidation.ts`),
 `@clockgrove/persistence` (`src/postgres-consolidation.ts`)
 **Storage:** `clockgrove.consolidation_jobs` and `clockgrove.cognitive_events` (`db/schema/08_cognition.sql`)
-**Scope:** one actor’s own cognition, including optional cited summary generation. Relationship,
-space and world scopes remain outside this job contract. Summary adoption is defined
+**Scope:** actor cognition and public family, space and world summary audiences. Summary adoption is defined
 [below](#cited-consolidation-summary-documents).
 
 An actor reflects in a consolidation job (Wave 6 §11, RW-0608). The job reads a frozen manifest of
@@ -262,8 +261,7 @@ not become instruction or world-truth authority. Citation validation proves cove
 membership, not semantic faithfulness. Invalid citations return `document_scope_refused`;
 oversized text returns `document_too_large`, preserving existing document refusal codes.
 
-This document-adoption primitive does not yet generate model output, expand consolidation scope,
-or rebuild after source deletion. Those remain the subsequent issue 553 workflow work.
+Source-deletion rebuilding remains subsequent issue 553 work.
 
 ## Actor summary generation
 
@@ -283,8 +281,7 @@ The commit transaction adopts the recorded summary through the governed document
 checking current belief heads. It versions `summaries/consolidation.md` with a deterministic change-set
 identity. Adoption and the journal/job transition commit together or roll back together, so recovery
 does not leave summaries belonging to failed jobs. Jobs without configured generation retain their
-existing belief maintenance behaviour. Cross-actor scope and deletion recovery remain subsequent
-parts of issue 553.
+existing belief maintenance behaviour. Source-deletion rebuilding remains subsequent issue 553 work.
 
 ## Fixed consolidation evaluation
 
@@ -305,3 +302,53 @@ propositions. Dropping either account lowers both metrics and fails the evaluati
 Wrong or missing citations and invented reconciliations also fail. These conservative
 literal labels qualify this fixed corpus and the integration path; they do not
 measure general semantic quality or the quality of a live model.
+
+
+## Public family, space and world summaries
+
+Shared jobs reuse the consolidation cursor, cadence, daily reservation, model gateway, recorded
+summary, recovery age and atomic adoption. Their actual owner is `audience: {kind,id}` with
+`actorId: null`, never a synthetic actor. The slot identity hashes the audience kind and ID in
+place of actor identity; existing actor slot identities are unchanged. Space IDs select that
+space, world IDs select that world, and family IDs identify the actor whose public household
+facts are inspected. Family follows the public `parent-of` and `member-of` source events of the
+[household view](world-graph.md#household-read); subjective relationships grant no access.
+
+The shared manifest has empty actor `items`, no maintenance history and bounded `publicSources`
+with literal event IDs, stored payload hashes and simulation times. Selection reads only
+canonical `public_scene` physical journal events in the world and timeline. Private actor and
+relationship cognition cannot enter either a shared model prompt or its citations. Deciding
+rereads and checks every frozen input before the model. Adoption rechecks every frozen input,
+including uncited inputs, against its original public category, scope, hash and availability.
+A shared job writes no cognitive event, belief revision or actor maintenance change.
+
+The existing governed document heads, immutable versions and change sets store scope-owned
+`summaries/consolidation.md`; nullable actor ownership requires explicit immutable audience
+metadata. Only `system:world:<world>` writes. Summary versions retain the 4096-byte bound and
+existing document/version bounds. No second publication store or permission is introduced.
+World and family routing spaces may change between jobs without changing their audience owner.
+
+Readers need a `public_scene` ceiling and live, committed exact-space membership with the existing
+`runtime:world-observe` grant in **every frozen source's space**. Family inspection additionally
+requires `runtime:world-inspect`. A family tie grants no access. World summaries do not grant
+world-wide read authority from membership in just one space. The same predicate protects
+candidate metadata, text, citations and historical versions. Revocation and unavailable sources
+hide output before delivery. Participant context admits at most 16 shared candidates within its
+existing total 256-document bound, with actor documents first. Context labels retain actual scope
+(family uses the existing relationship scope), remain untrusted evidence and respect actor
+disclosure policy. `scopedSummaries` provides bounded authorized reads through the governed module.
+
+Native cadence opens at most 13 actor and three shared jobs per hint: space, world and the first
+due family in the bounded actor page. Satisfied family slots are skipped, so later hints progress
+to subsequent families. All workflow envelopes retain actual scope for retries. Shared model
+attribution names its audience and has no actor owner; committed replay uses recorded output and
+makes no model call.
+
+Design checklist: authority stays with the world writer and existing source audiences; growth is
+bounded by the existing cadence, budget, 512-source maximum and document/version caps; attribution
+uses actual audience identity and deterministic job/change-set IDs; no model call holds a database
+transaction and prompt work is bounded; PostgreSQL attacks and scripted-gateway outputs use literal
+independent source IDs and content; 4096 bytes, 16 candidates and existing cadence/recovery values
+retain the already declared resource bounds. `pnpm test:consolidation` proves the real shared
+model/adoption/replay path and uncited private-input refusal; `tests/database/authorization.sql`
+proves scope-forgery, null-scope and cross-tenant source-validation attacks.

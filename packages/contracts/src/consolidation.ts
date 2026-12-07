@@ -190,6 +190,19 @@ export interface ConsolidationManifestItem {
   readonly simulationTime: number;
 }
 
+/** Public evidence selection; it never grants access to actor cognition. */
+export interface ConsolidationAudience {
+  readonly kind: "family" | "space" | "world";
+  /** Family: the actor inspected by the public household view. */
+  readonly id: string;
+}
+
+export interface ConsolidationPublicSource {
+  readonly eventId: string;
+  readonly payloadHash: string;
+  readonly simulationTime: number;
+}
+
 /** What a job reads, frozen when it starts; its hash is recorded on the job and on the event. */
 export interface ConsolidationManifest {
   readonly maintenance?: {
@@ -205,7 +218,9 @@ export interface ConsolidationManifest {
   readonly consolidationId: string;
   readonly worldId: string;
   readonly timelineId: string;
-  readonly actorId: string;
+  readonly actorId: string | null;
+  readonly audience?: ConsolidationAudience;
+  readonly publicSources?: readonly ConsolidationPublicSource[];
   /** The cadence slot: `floor(simulationTime / cadenceMs)`. */
   readonly slot: number;
   /** The consolidation policy, `<id>@<version>`. */
