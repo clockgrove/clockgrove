@@ -15,9 +15,10 @@ interface ModelGateway {
 }
 ```
 
-A request names an `alias`, a caller-chosen `callId`, its `attribution` (tenant, world, actor, and
-optionally session, run, and the player it is for: `principalId` and `personaId`), a `system` text and
-`messages`. `generateObject` also takes a Zod `schema`. [`decide`](#decide) is described below.
+Requests supply `alias`, `callId`, `attribution`, `system` and `messages`.
+`generateObject` also takes a Zod `schema`. See [`decide`](#decide).
+Attribution names tenant, world and actor, with optional session, run, principal and persona.
+Shared consolidation uses `actorId: null`, a family, space or world `audience`, and the world system principal.
 
 Each call resolves to one outcome: `completed` with the value, or `failed` with a `code` and a
 `retryable` flag. Every outcome carries the call's accounting record. Provider faults are never thrown.
