@@ -1,0 +1,68 @@
+{
+  "formatVersion": 1,
+  "suite": "retrieval",
+  "corpusHash": "13be18f4d22187c302fe489022643d33764888b82be1fa9f0ab56c78417328c9",
+  "indexVersion": 1,
+  "commit": "bae576cf3ced04ae58da0e574bd854b6da149e1f",
+  "metrics": {
+    "public": {
+      "hits": 1,
+      "returned": 1,
+      "expected": 2,
+      "precisionAtK": 1,
+      "recallAtK": 0.5
+    },
+    "actor-private": {
+      "hits": 2,
+      "returned": 2,
+      "expected": 2,
+      "precisionAtK": 1,
+      "recallAtK": 1
+    },
+    "relationship-private": {
+      "hits": 0,
+      "returned": 0,
+      "expected": 0,
+      "precisionAtK": null,
+      "recallAtK": null
+    },
+    "session-private": {
+      "hits": 1,
+      "returned": 2,
+      "expected": 1,
+      "precisionAtK": 0.5,
+      "recallAtK": 1
+    },
+    "operator": {
+      "hits": 0,
+      "returned": 0,
+      "expected": 0,
+      "precisionAtK": null,
+      "recallAtK": null
+    },
+    "overall": {
+      "hits": 4,
+      "returned": 5,
+      "expected": 5,
+      "precisionAtK": 0.8,
+      "recallAtK": 0.8
+    }
+  },
+  "leakageCount": 0,
+  "queries": [
+    {
+      "id": "snack",
+      "k": 4,
+      "returned": ["session", "belief", "episode", "space"],
+      "expected": ["belief", "episode", "session", "space", "world"],
+      "leaks": []
+    },
+    {
+      "id": "acorns",
+      "k": 20,
+      "returned": ["session"],
+      "expected": [],
+      "leaks": []
+    }
+  ]
+}

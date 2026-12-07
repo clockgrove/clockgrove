@@ -904,5 +904,11 @@
     "tier": 0,
     "seconds": 7.5,
     "claim": "Adoption retains exact source citations and immutable deduplicated artifacts; HTTP derives validity and governs operator retirement"
+  },
+  "test/memory-eval.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 30,
+    "claim": "Frozen memory retrieval precision, recall and zero leakage",
+    "reason": "The owner requires the full fixed corpus only in nightly Qualification."
   }
 }
