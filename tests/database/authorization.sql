@@ -5059,6 +5059,13 @@ BEGIN
       OR NOT clockgrove.write_cognitive_embedding(item||'{"version":"test-v2"}'::jsonb) THEN
       RAISE EXCEPTION 'embedding version rebuild or deduplication failed';
     END IF;
+    -- This parent episode is visible on branch-1 at the fork's pinned head.
+    SELECT item || jsonb_build_object('timeline_id',i.timeline_id,'source_kind',i.source_kind,
+      'source_id',i.source_id,'revision',i.revision,'source_hash',i.source_hash) INTO item
+    FROM clockgrove.cognitive_search i WHERE event_id='memory-x-direct';
+    IF NOT clockgrove.write_cognitive_embedding(item) THEN
+      RAISE EXCEPTION 'parent episode embedding was not inserted';
+    END IF;
     PERFORM pg_temp.act_as('tenant-a','principal-a',talk);
     BEGIN
       PERFORM clockgrove.write_cognitive_embedding(item);
@@ -5071,7 +5078,10 @@ BEGIN
     IF jsonb_array_length(enriched)<>jsonb_array_length(lexical)
       OR (SELECT value->>'semantic' FROM jsonb_array_elements(enriched)
         WHERE value->>'source_id'='memory-x-pending') IS DISTINCT FROM '1'
-      OR (SELECT count(*) FROM jsonb_array_elements(enriched) WHERE value ? 'semantic')<>1
+      OR (SELECT value->>'semantic' FROM jsonb_array_elements(enriched)
+        WHERE value->>'source_id'='episode-x') IS DISTINCT FROM '1'
+      OR (SELECT count(*) FROM jsonb_array_elements(enriched) WHERE value ? 'semantic')<>2
+      OR EXISTS (SELECT 1 FROM jsonb_array_elements(enriched||lexical) WHERE value ? 'origin_timeline_id')
       OR clockgrove.turn_vector_candidates('tenant-a','session-m1','actor','snack food',
         'memory.embedding','missing-version',query_vector) IS DISTINCT FROM lexical THEN
       RAISE EXCEPTION 'exact authorized embedding lookup or lexical fallback failed';

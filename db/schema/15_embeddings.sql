@@ -65,18 +65,21 @@ DECLARE candidates jsonb; candidate jsonb; session_row clockgrove.conversation_s
  distance double precision; result jsonb := '[]'::jsonb;
 BEGIN
  -- Run authorization before reading any embedding, including when the candidate list is empty.
- candidates := clockgrove.turn_retrieval_candidates(t,sid,scope_name,q);
+ IF query_embedding IS NULL OR public.vector_norm(query_embedding)=0 THEN
+  RETURN clockgrove.turn_retrieval_candidates(t,sid,scope_name,q);
+ END IF;
+ candidates := clockgrove.turn_retrieval_candidates_with_origins(t,sid,scope_name,q);
  SELECT * INTO session_row FROM clockgrove.conversation_sessions WHERE tenant_id=t AND session_id=sid;
- IF query_embedding IS NULL OR public.vector_norm(query_embedding)=0 THEN RETURN candidates; END IF;
  FOR candidate IN SELECT value FROM jsonb_array_elements(candidates) LOOP
   -- A primary-key lookup per already authorized candidate keeps distance evaluation out of other scopes.
   SELECT e.embedding OPERATOR(public.<=>) query_embedding INTO distance
   FROM clockgrove.cognitive_embeddings e
-  WHERE e.tenant_id=t AND e.world_id=session_row.world_id AND e.timeline_id=session_row.timeline_id
+  WHERE e.tenant_id=t AND e.world_id=session_row.world_id AND e.timeline_id=candidate->>'origin_timeline_id'
    AND e.source_kind=candidate->>'source_kind' AND e.source_id=candidate->>'source_id'
    AND e.revision=(candidate->>'revision')::integer
    AND e.chunk_ordinal=coalesce((candidate->>'chunk_ordinal')::integer,0)
    AND e.source_hash=candidate->>'source_hash' AND e.alias=route_alias AND e.version=route_version;
+  candidate := candidate-'origin_timeline_id';
   result := result || jsonb_build_array(CASE WHEN distance IS NULL THEN candidate
     ELSE candidate || jsonb_build_object('semantic',1-distance) END);
  END LOOP;
