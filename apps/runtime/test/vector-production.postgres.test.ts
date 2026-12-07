@@ -1,0 +1,293 @@
+import {
+  type ConversationParticipant,
+  type IngestionPorts,
+  type IngestionWorkflowEnvelope,
+  ingestionRequestId,
+  ingestionSourceSha256,
+  ingestionSystemAuthorization,
+  runIngestionStep,
+} from "@clockgrove/application";
+import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
+import { EMBEDDING_ROUTE, ScriptedEmbeddingAdapter } from "@clockgrove/model-gateway";
+import {
+  ingestionArtifactStore,
+  MemoryR2Bucket,
+  PostgreSqlActorDocuments,
+  PostgreSqlArtifactStore,
+  PostgreSqlCognitiveEmbeddings,
+  PostgreSqlContextManifests,
+  PostgreSqlConversationStore,
+  PostgreSqlIngestionStore,
+  WebCryptoKeyring,
+  withClientTransaction,
+} from "@clockgrove/persistence";
+import { expect, it } from "vitest";
+// biome-ignore format: @ts-expect-error covers only the next line.
+// @ts-expect-error -- repository-local database fixture.
+import { applyMigrations, applySqlFile, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { cognitiveEmbeddingConsumer, TypedQueueConsumer } from "../src/queues.js";
+import { connect, type DatabaseFixture } from "./world-fixture.js";
+
+it("indexes queue hints idempotently and delivers authorized semantic or lexical fallback turns", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    await applyMigrations(fixture.tools, fixture.environment);
+    for (const file of [
+      "tests/database/seed.sql",
+      "tests/database/journal-fixture.sql",
+      "tests/evals/vector/fixture.sql",
+    ])
+      await applySqlFile(fixture.tools, fixture.environment, file);
+    const sql = async (query: string) =>
+      (await psqlQuery(fixture.tools, fixture.environment, query)).trim();
+    const client = connect(fixture.environment);
+    const participant: ConversationParticipant = {
+      tenantId: decodeOpaqueId("tenant-a", "TenantId"),
+      principalId: decodeOpaqueId("principal-a", "PrincipalId"),
+      personaId: decodeOpaqueId("persona-a", "WorldPersonaId"),
+      privacyCeiling: { version: 1, allowedCategories: ["conversation", "private_cognition"] },
+    };
+    const keyring = await WebCryptoKeyring.fromJson(
+      JSON.stringify({
+        version: 1,
+        current: "fixture",
+        keys: { fixture: Buffer.alloc(32, 7).toString("base64url") },
+      }),
+    );
+    const artifacts = new PostgreSqlArtifactStore(client, { keyring });
+    let calls = 0;
+    const adapter = new ScriptedEmbeddingAdapter((text) => {
+      calls++;
+      return Array.from({ length: 1536 }, (_, index) =>
+        index === (text.startsWith("episode") ? 1 : 0) ? 1 : 0,
+      );
+    });
+    const route = { ...EMBEDDING_ROUTE, embed: adapter.embed.bind(adapter) };
+    const projection = new PostgreSqlCognitiveEmbeddings(client);
+    const queue = cognitiveEmbeddingConsumer(
+      new TypedQueueConsumer("cognitive-indexing", {
+        async handle() {
+          throw new Error("unexpected ingestion message");
+        },
+      }),
+      (item) =>
+        projection.index(
+          {
+            ...participant,
+            principalId: decodeOpaqueId(`system:world:${item.worldId}`, "PrincipalId"),
+          },
+          item,
+          route,
+          new AbortController().signal,
+        ),
+    );
+    try {
+      const sourceScope = decodeBrowserScope({
+        tenantId: "tenant-a",
+        worldId: "world-a",
+        timelineId: "timeline-a",
+        spaceId: "space-a",
+      });
+      const source = new TextEncoder().encode(
+        "A source document records reliable vector evidence. ".repeat(20),
+      );
+      const sourceHash = await ingestionSourceSha256(source);
+      const requestId = await ingestionRequestId({
+        principalId: participant.principalId,
+        ...sourceScope,
+        sourceSha256Hex: sourceHash,
+        targetSpaceIds: [sourceScope.spaceId],
+        clientRequestKey: "vector-source",
+      });
+      const envelope: IngestionWorkflowEnvelope = {
+        ...sourceScope,
+        version: 1,
+        requestId,
+        privacyClass: "conversation",
+      };
+      const ingestion = new PostgreSqlIngestionStore(client);
+      await ingestion.request(participant, {
+        ...sourceScope,
+        requestId,
+        targetSpaceIds: [sourceScope.spaceId],
+        principalId: participant.principalId,
+        sourceSha256: sourceHash,
+        mediaType: "text/plain",
+        byteLength: source.length,
+        privacyClass: "conversation",
+        authorityMode: "unverified-artifact",
+        retention: "durable",
+        refresh: "none",
+        clientRequestKey: "vector-source",
+        source,
+        correlationId: requestId,
+        membershipId: "world-membership-a",
+        personaId: "persona-a",
+      });
+      const bucket = new MemoryR2Bucket();
+      const ports: IngestionPorts = {
+        store: ingestion,
+        artifacts: ingestionArtifactStore(client, { keyring, bucket, eraser: bucket }),
+        pdf: {
+          name: "unused",
+          version: "1",
+          async pages() {
+            throw new Error("text source requires no PDF extractor");
+          },
+        },
+        enqueueIndex: async (messages) => {
+          for (const message of messages)
+            await ingestion.indexChunk(
+              ingestionSystemAuthorization(envelope),
+              envelope,
+              message.payload,
+            );
+        },
+      };
+      for (let step = 0; step < 12; step++)
+        if ((await runIngestionStep(envelope, ports)).disposition === "done") break;
+      expect((await ingestion.read(ingestionSystemAuthorization(envelope), envelope))?.state).toBe(
+        "available",
+      );
+      const pending = await projection.pending(route.alias, route.version);
+      const own = pending.filter(
+        (item) => item.tenantId === "tenant-a" && item.worldId === "world-a",
+      );
+      expect(new Set(own.map((item) => item.sourceKind))).toEqual(
+        new Set(["belief", "episode", "source"]),
+      );
+      for (const item of own) {
+        const message = {
+          schemaVersion: 2,
+          channel: "cognitive-indexing",
+          messageId: `embed:${item.sourceId}:${item.revision}`,
+          tenantId: item.tenantId,
+          worldId: item.worldId,
+          timelineId: item.timelineId,
+          correlationId: "vector-test",
+          attemptHint: 0,
+          payload: {
+            kind: "embedding",
+            version: 1,
+            sourceKind: item.sourceKind,
+            sourceId: item.sourceId,
+            revision: item.revision,
+            chunkOrdinal: item.chunkOrdinal,
+            sourceHash: item.sourceHash,
+          },
+        };
+        await queue.consume(message, (value) => value);
+        await queue.consume(message, (value) => value);
+      }
+      expect(calls).toBe(own.length);
+      expect(
+        (await projection.pending(route.alias, route.version)).filter(
+          (item) => item.tenantId === "tenant-a" && item.worldId === "world-a",
+        ),
+      ).toEqual([]);
+      expect(
+        await sql(
+          "SELECT count(*) FROM clockgrove.cognitive_embeddings WHERE principal_id <> 'system:world:'||world_id OR source_span->>'byteStart' <> '0'",
+        ),
+      ).toBe("0");
+      const embed = (text: string) => adapter.embed({ text, signal: new AbortController().signal });
+      const lexical = await withClientTransaction(client, { authorization: participant }, () =>
+        new PostgreSqlActorDocuments(client).retrieve(
+          "tenant-a",
+          "session-m1",
+          "food",
+          (items) => items,
+        ),
+      );
+      const semantic = await withClientTransaction(client, { authorization: participant }, () =>
+        new PostgreSqlActorDocuments(client, embed).retrieve(
+          "tenant-a",
+          "session-m1",
+          "food",
+          (items) => items,
+        ),
+      );
+      if (lexical === "unavailable" || semantic === "unavailable")
+        throw new Error("retrieval failed");
+      expect(semantic.candidates.map(({ sourceId }) => sourceId).sort()).toEqual(
+        ["belief-x", "episode-x", "memory-x-branch"].sort(),
+      );
+      expect(semantic.candidates.map(({ semantic, ...item }) => item)).toEqual(lexical.candidates);
+      expect(semantic.candidates.map(({ semantic }) => semantic)).toEqual([1, 0, 0]);
+      expect(
+        JSON.parse(
+          await sql(
+            "SELECT source_span FROM clockgrove.cognitive_embeddings WHERE source_kind='source'",
+          ),
+        ),
+      ).toEqual({ byteStart: 0, byteEnd: 1039 });
+      const scope = decodeBrowserScope({
+        tenantId: "tenant-a",
+        worldId: "world-a",
+        timelineId: "branch-1",
+        spaceId: "space-a",
+      });
+      for (const available of [true, false]) {
+        const store = new PostgreSqlConversationStore(
+          client,
+          artifacts,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          available
+            ? embed
+            : async () => {
+                throw new Error("vector_unavailable");
+              },
+        );
+        const accepted = await store.acceptTurn(participant, {
+          scope,
+          sessionId: "session-m1",
+          messageId: `vector-${available}`,
+          text: "food",
+        });
+        let fiber = (await store.claimTurn(participant, accepted.fiber!, "vector-owner", 1))!;
+        const entries = JSON.parse(
+          await sql(
+            `SELECT entries FROM clockgrove.context_manifests WHERE run_id='${fiber.runId}'`,
+          ),
+        );
+        expect(entries.some((entry: { rule: string }) => entry.rule === "vector_unavailable")).toBe(
+          !available,
+        );
+        expect(
+          entries
+            .filter((entry: { source: string }) => ["belief", "episode"].includes(entry.source))
+            .map((entry: { sourceId: string }) => entry.sourceId)
+            .sort(),
+        ).toEqual(["belief-x", "episode-x", "memory-x-branch"].sort());
+        const manifest = await withClientTransaction(client, { authorization: participant }, () =>
+          new PostgreSqlContextManifests(client).find(scope, { runId: fiber.runId! }),
+        );
+        expect(await store.reassemble(participant, scope, manifest!.manifest)).toBe(
+          manifest!.manifest.manifestHash,
+        );
+        fiber = (await store.assembleTurn(participant, fiber))!;
+        fiber = (await store.advanceTurn(participant, fiber, "model_running"))!;
+        fiber = (await store.answerTurn(participant, fiber, {
+          text: "Remembered food.",
+          usage: { inputTokens: null, outputTokens: null, costMicrousd: null },
+        }))!;
+        fiber = (await store.commitTurn(participant, fiber))!;
+        await store.endTurn(participant, fiber, "completed");
+        expect((await store.turnReceipt(participant, fiber)).reply.text).toBe("Remembered food.");
+      }
+      const abort = new DOMException("caller cancelled", "AbortError");
+      await expect(
+        withClientTransaction(client, { authorization: participant }, () =>
+          new PostgreSqlActorDocuments(client, async () => {
+            throw abort;
+          }).retrieve("tenant-a", "session-m1", "food", (items) => items),
+        ),
+      ).rejects.toBe(abort);
+    } finally {
+      await client.close();
+    }
+  });
+});

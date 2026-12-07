@@ -53,7 +53,11 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { DecisionAdapter } from "@clockgrove/model-gateway";
-import { AiSdkTranscriptionAdapter } from "@clockgrove/model-gateway";
+import {
+  AiSdkEmbeddingAdapter,
+  AiSdkTranscriptionAdapter,
+  EMBEDDING_ROUTE,
+} from "@clockgrove/model-gateway";
 import {
   activationEventPage,
   activationEventSubscribers,
@@ -66,6 +70,7 @@ import {
   PostgreSqlArtifactStore,
   PostgreSqlCatchUpWorkflowStore,
   type PostgreSqlClient,
+  PostgreSqlCognitiveEmbeddings,
   PostgreSqlConversationStore,
   PostgreSqlDispatchStore,
   PostgreSqlGovernedDelivery,
@@ -87,6 +92,7 @@ import {
   type SelfCapabilityResult,
   sessionSelfResults,
   WebCryptoKeyring,
+  WORLD_COMMAND_TIMEOUTS,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -163,6 +169,7 @@ import {
   PostgreSqlPolicyBindingInspector,
 } from "./policy-bindings.js";
 import {
+  cognitiveEmbeddingConsumer,
   ingestionIndexConsumer,
   QueueMessageRefusedError,
   type RuntimeQueueConsumers,
@@ -496,6 +503,7 @@ export function composeConversations(
     | "METRICS"
     | "HYPERDRIVE"
     | "CONVERSATION_MESSAGE_LIMIT"
+    | "AI_GATEWAY_API_KEY"
   >,
   model?: string,
   contextTokenBudget?: number,
@@ -517,6 +525,17 @@ export function composeConversations(
             contextTokenBudget,
             historyWindow,
             conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
+            (text, signal) =>
+              new AiSdkEmbeddingAdapter((reference) =>
+                reference === "AI_GATEWAY_API_KEY" ? env.AI_GATEWAY_API_KEY : undefined,
+              ).embed({
+                text,
+                signal: AbortSignal.any([
+                  signal,
+                  // Reuse the runtime's existing retrieval statement bound for the provider read.
+                  AbortSignal.timeout(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs),
+                ]),
+              }),
           ),
         );
       },
@@ -2289,7 +2308,7 @@ export default {
     if (controller.cron === runtimeBindingManifest.crons.snapshots)
       return { snapshots: await sweepPartitionSnapshots(env) };
     // Independent recoveries: one failing does not stop the others.
-    const [reactions, provisioning, catchUp, research, usageWebhooks, ingestion] =
+    const [reactions, provisioning, catchUp, research, usageWebhooks, ingestion, embeddings] =
       await Promise.allSettled([
         processWorldReactionDispatches(env),
         reconcileOpenWorldProvisioning(env),
@@ -2297,6 +2316,7 @@ export default {
         composeRuntime(env).research?.sweep(),
         deliverUsageWebhooks(env),
         reconcileOpenIngestion(env),
+        reconcileCognitiveEmbeddings(env),
       ]);
     if (reactions.status === "rejected") throw reactions.reason;
     if (provisioning.status === "rejected") throw provisioning.reason;
@@ -2304,6 +2324,7 @@ export default {
     if (research.status === "rejected") throw research.reason;
     if (usageWebhooks.status === "rejected") throw usageWebhooks.reason;
     if (ingestion.status === "rejected") throw ingestion.reason;
+    if (embeddings.status === "rejected") throw embeddings.reason;
     return {
       reactions: reactions.value,
       provisioning: provisioning.value,
@@ -2311,6 +2332,7 @@ export default {
       research: research.value,
       usageWebhooks: usageWebhooks.value,
       ingestion: ingestion.value,
+      embeddings: embeddings.value,
     };
   },
 };
@@ -2892,14 +2914,41 @@ export function activationHintNotifier(
 export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueConsumers {
   return {
     ...refusingRuntimeQueueConsumers(),
-    cognitiveIndexing: ingestionIndexConsumer((envelope, chunk) =>
-      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-        new PostgreSqlIngestionStore(client).indexChunk(
-          ingestionSystemAuthorization(envelope),
-          envelope,
-          chunk,
+    cognitiveIndexing: cognitiveEmbeddingConsumer(
+      ingestionIndexConsumer((envelope, chunk) =>
+        withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+          new PostgreSqlIngestionStore(client).indexChunk(
+            ingestionSystemAuthorization(envelope),
+            envelope,
+            chunk,
+          ),
         ),
       ),
+      (item) =>
+        withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+          new PostgreSqlCognitiveEmbeddings(client).index(
+            {
+              tenantId: decodeOpaqueId(item.tenantId, "TenantId"),
+              principalId: decodeOpaqueId(`system:world:${item.worldId}`, "PrincipalId"),
+              privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
+            },
+            item,
+            {
+              ...EMBEDDING_ROUTE,
+              embed: (request) =>
+                new AiSdkEmbeddingAdapter((reference) =>
+                  reference === "AI_GATEWAY_API_KEY" ? env.AI_GATEWAY_API_KEY : undefined,
+                ).embed({
+                  ...request,
+                  signal: AbortSignal.any([
+                    request.signal,
+                    AbortSignal.timeout(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs),
+                  ]),
+                }),
+            },
+            new AbortController().signal,
+          ),
+        ),
     ),
     worldReactions: new TypedQueueConsumer("world-reactions", {
       async handle(message) {
@@ -2931,4 +2980,44 @@ export function queueFailureClass(
       return "transient";
   }
   return "internal";
+}
+
+/** Canonical index rows without the selected projection version survive failed queue publication. */
+export async function reconcileCognitiveEmbeddings(env: RuntimeEnvironment): Promise<number> {
+  if (!env.AI_GATEWAY_API_KEY) return 0;
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", async (client) => {
+    const pending = await new PostgreSqlCognitiveEmbeddings(client).pending(
+      EMBEDDING_ROUTE.alias,
+      EMBEDDING_ROUTE.version,
+    );
+    for (const item of pending)
+      await env.COGNITIVE_INDEXING_QUEUE.send({
+        schemaVersion: 2,
+        channel: "cognitive-indexing",
+        tenantId: item.tenantId,
+        worldId: item.worldId,
+        timelineId: item.timelineId,
+        messageId: JSON.stringify([
+          item.sourceKind,
+          item.sourceId,
+          item.revision,
+          item.chunkOrdinal,
+          item.sourceHash,
+          EMBEDDING_ROUTE.alias,
+          EMBEDDING_ROUTE.version,
+        ]),
+        correlationId: item.sourceId,
+        attemptHint: 0,
+        payload: {
+          kind: "embedding",
+          version: 1,
+          sourceKind: item.sourceKind,
+          sourceId: item.sourceId,
+          revision: item.revision,
+          chunkOrdinal: item.chunkOrdinal,
+          sourceHash: item.sourceHash,
+        },
+      });
+    return pending.length;
+  });
 }

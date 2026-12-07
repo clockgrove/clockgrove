@@ -38,6 +38,16 @@ import { sha256Hex } from "./r2-bucket.js";
 
 type Row = Record<string, unknown>;
 
+/** Runtime composition owns the embedding route and its cancellation signal. */
+export type QueryEmbedding = (
+  text: string,
+  signal: AbortSignal,
+) => Promise<{
+  readonly alias: string;
+  readonly version: string;
+  readonly vector: readonly number[];
+}>;
+
 /** Who proposes a change set: an operator, or the model of one run in its session. */
 export type DocumentProposer =
   | { readonly kind: "operator" }
@@ -94,7 +104,10 @@ const GUARD_CODES: Readonly<Record<string, DocumentRefusalCode>> = {
  * limits for every writer; these checks name the refusal first.
  */
 export class PostgreSqlActorDocuments {
-  constructor(private readonly client: PostgreSqlClient) {}
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly embedQuery?: QueryEmbedding,
+  ) {}
 
   /** An operator change set in its own transaction. */
   change(
@@ -535,13 +548,28 @@ export class PostgreSqlActorDocuments {
     query: string,
     admit: (candidates: readonly MemoryCandidate[]) => readonly MemoryCandidate[],
     disclosure?: ActorDisclosure,
+    signal: AbortSignal = new AbortController().signal,
   ): Promise<
     | {
         readonly candidates: readonly MemoryCandidate[];
         readonly texts: ReadonlyMap<string, string>;
+        readonly vectorUnavailable?: boolean;
       }
     | "unavailable"
   > {
+    signal.throwIfAborted();
+    let vectorUnavailable = false;
+    let embedding: Awaited<ReturnType<QueryEmbedding>> | undefined;
+    if (this.embedQuery !== undefined) {
+      try {
+        embedding = await this.embedQuery(query, signal);
+        signal.throwIfAborted();
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof Error && error.name === "AbortError") throw error;
+        vectorUnavailable = true;
+      }
+    }
     const deadline = Date.now() + WORLD_COMMAND_TIMEOUTS.statementTimeoutMs;
     const bound = () =>
       this.client.query("SELECT set_config('statement_timeout', $1, true)", [
@@ -561,10 +589,31 @@ export class PostgreSqlActorDocuments {
           continue;
         await bound();
         const cached = await this.client.query(
-          "SELECT clockgrove.turn_retrieval_candidates($1,$2,$3,$4) AS candidates",
-          [tenantId, sessionId, scope, query],
+          embedding === undefined
+            ? "SELECT clockgrove.turn_retrieval_candidates($1,$2,$3,$4) AS candidates"
+            : "SELECT clockgrove.turn_vector_candidates($1,$2,$3,$4,$5,$6,$7::public.vector) AS candidates",
+          embedding === undefined
+            ? [tenantId, sessionId, scope, query]
+            : [
+                tenantId,
+                sessionId,
+                scope,
+                query,
+                embedding.alias,
+                embedding.version,
+                JSON.stringify(embedding.vector),
+              ],
         );
-        rows.push(...((cached.rows[0] as Row).candidates as Row[]));
+        const scoped = (cached.rows[0] as Row).candidates as Row[];
+        // Stable sort retains the candidate SQL's final identity order and all earlier features.
+        scoped.sort(
+          (a, b) =>
+            Number(b.rank) - Number(a.rank) ||
+            Number(b.relationship) - Number(a.relationship) ||
+            (b.semantic == null ? -Infinity : Number(b.semantic)) -
+              (a.semantic == null ? -Infinity : Number(a.semantic)),
+        );
+        rows.push(...scoped);
       }
       const found = { rows };
       const candidates: MemoryCandidate[] = (found.rows as Row[]).map((row) => {
@@ -586,14 +635,16 @@ export class PostgreSqlActorDocuments {
           tokens: tokensOfBytes(Number(row.byte_length)),
           score: Number(row.rank),
           relationship: Number(row.relationship),
+          ...(row.semantic == null ? {} : { semantic: Number(row.semantic) }),
           ...(withheldBy === undefined ? {} : { withheldBy }),
         };
       });
       await bound();
       const texts = await this.memories(tenantId, sessionId, admit(candidates));
       completed = true;
-      return { candidates, texts };
+      return { candidates, texts, ...(vectorUnavailable ? { vectorUnavailable: true } : {}) };
     } catch {
+      signal.throwIfAborted();
       return "unavailable";
     } finally {
       if (!completed) await this.client.query("ROLLBACK TO SAVEPOINT actor_memory_retrieval");

@@ -58,12 +58,12 @@ export const RETRIEVAL_CANDIDATE_LIMIT = ACTOR_MEMORY_CANDIDATE_LIMIT;
  * The most entries one manifest can hold, as `assembleContext` builds it: one per document candidate
  * (an actor holds at most `MAX_ACTOR_DOCUMENTS`), one per message of the largest history window, one
  * for the input, and one per retrieved memory (at most `RETRIEVAL_CANDIDATE_LIMIT`). The `retrieval`
- * unavailable marker takes the memories' place, never joins them, so it adds nothing beyond them.
+ * unavailable marker replaces memories; the vector fallback marker can accompany them.
  * `context_manifests_entries_check` (`db/schema/14_ingestion.sql`) carries the same figure;
  * `apps/runtime/test/context-manifest-bound.postgres.test.ts` pins the two together.
  */
 export const CONTEXT_MANIFEST_MAX_ENTRIES =
-  MAX_ACTOR_DOCUMENTS + CONTEXT_HISTORY_WINDOW_RANGE[1] + 1 + RETRIEVAL_CANDIDATE_LIMIT * 3 + 2;
+  MAX_ACTOR_DOCUMENTS + CONTEXT_HISTORY_WINDOW_RANGE[1] + 1 + RETRIEVAL_CANDIDATE_LIMIT * 3 + 3;
 
 const encoder = new TextEncoder();
 
@@ -147,6 +147,7 @@ export interface MemoryCandidate {
   /** `ts_rank` in millionths. */
   readonly score: number;
   readonly relationship: number;
+  readonly semantic?: number;
   /** An installed disclosure rule matched this memory before budgeting. */
   readonly withheldBy?: string;
 }
@@ -187,6 +188,7 @@ export interface ContextInputs {
    * passed its deadline. Absent or empty, the turn assembles exactly as before retrieval existed.
    */
   readonly retrieved?: readonly MemoryCandidate[] | "unavailable";
+  readonly vectorUnavailable?: boolean;
   /** Whether the installed pack declares a disclosure policy for this cognitive actor. */
   readonly declaresDisclosure?: true;
   /** Reassembly preserves whether the manifest recorded empty-scope evidence. */
@@ -460,6 +462,27 @@ export async function assembleContext(
       order: 1 + ["protected", "governed", "untrusted"].indexOf(section),
     });
   }
+  if (inputs.vectorUnavailable)
+    drafts.push({
+      entry: {
+        source: "retrieval",
+        sourceId: "vector",
+        version: 0,
+        label: "retrieval",
+        scope: "actor",
+        writeClass: null,
+        sessionId: null,
+        state: "active",
+        sourceHash: null,
+        tokens: 0,
+        decision: "excluded",
+        rule: "vector_unavailable",
+        section: null,
+        trust: "untrusted",
+      },
+      text: "",
+      order: 0,
+    });
   if (inputs.retrieved === "unavailable")
     drafts.push({
       entry: {
@@ -497,7 +520,12 @@ export async function assembleContext(
         tokens: rule === "disclosure_withheld" ? 0 : memory.tokens,
         trust: "untrusted" as const,
       };
-      const rank = { score: memory.score, relationship: memory.relationship, position };
+      const rank = {
+        score: memory.score,
+        relationship: memory.relationship,
+        position,
+        ...(memory.semantic === undefined ? {} : { semantic: memory.semantic }),
+      };
       if (rule !== null) {
         drafts.push({
           entry: {
@@ -727,6 +755,7 @@ export function recordedInputs(
           tokens: entry.tokens,
           score: entry.rank.score,
           relationship: entry.rank.relationship,
+          ...(entry.rank.semantic === undefined ? {} : { semantic: entry.rank.semantic }),
           ...(withheld ? { withheldBy: entry.policyRule } : {}),
         },
         position: entry.rank.position,
@@ -752,6 +781,9 @@ export function recordedInputs(
     // The recorded history entries are the turn's window, whatever the world's window was.
     historyWindow: messages.length,
     recordedEmptyScopes,
+    ...(manifest.entries.some((entry) => entry.rule === "vector_unavailable")
+      ? { vectorUnavailable: true }
+      : {}),
     retrieved,
   };
 }
