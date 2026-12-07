@@ -80,20 +80,26 @@ export function allTierEntries(directories) {
   );
 }
 
+/** The owner may set a measured limit for one repository-relative test path. */
+export function fileBudgetSeconds(file, tier, budgets) {
+  return budgets.fileSeconds?.[file] ?? budgets.tierSeconds[tier] ?? budgets.limitSeconds;
+}
+
 const LONG_RUN = /\.long-run\.test\.[cm]?[jt]s$/u;
 /**
  * One problem per file over its tier's per-file budget (long runs exempt as a class) and per tier
  * over its total, from the seconds the lists record. `budgets` is scripts/test-file-limit.json.
  */
-export function tierBudgetProblems(entries, { tierSeconds, tierTotalSeconds }) {
+export function tierBudgetProblems(entries, budgets) {
   const problems = [];
   const totals = new Map();
   for (const [file, { tier, seconds }] of entries) {
     totals.set(tier, (totals.get(tier) ?? 0) + seconds);
-    if (!LONG_RUN.test(file) && seconds > tierSeconds[tier])
-      problems.push(`${file}: ${seconds} s, over tier ${tier}'s ${tierSeconds[tier]} s per file`);
+    const budget = fileBudgetSeconds(file, tier, budgets);
+    if (!LONG_RUN.test(file) && seconds > budget)
+      problems.push(`${file}: ${seconds} s, over tier ${tier}'s ${budget} s per file`);
   }
-  for (const [tier, total] of Object.entries(tierTotalSeconds)) {
+  for (const [tier, total] of Object.entries(budgets.tierTotalSeconds)) {
     const seconds = Math.round((totals.get(Number(tier)) ?? 0) * 10) / 10;
     if (seconds > total) problems.push(`tier ${tier}: ${seconds} s in total, over its ${total} s`);
   }
