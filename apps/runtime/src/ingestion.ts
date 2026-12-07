@@ -190,12 +190,14 @@ async function newRequest(input: IngestionRequestInput, context: TrustedContext)
     timelineId: input.scope.timelineId,
     spaceId: input.scope.spaceId,
     targetSpaceIds: input.targetSpaceIds,
+    targetWorld: input.targetWorld ?? false,
     clientRequestKey: input.clientRequestKey,
   });
   return {
     requestId,
     ...input.scope,
     targetSpaceIds: input.targetSpaceIds,
+    targetWorld: input.targetWorld ?? false,
     principalId: context.principalId,
     sourceSha256,
     mediaType: input.mediaType,
