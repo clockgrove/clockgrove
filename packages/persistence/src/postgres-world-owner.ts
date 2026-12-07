@@ -138,7 +138,7 @@ export class PostgreSqlWorldOwnerReader {
                 ${
                   rules === undefined
                     ? ""
-                    : `CASE WHEN head.head_sequence > coalesce(cursor.covered_sequence, 0)
+                    : `CASE WHEN head.head_sequence > coalesce(cursor.covered_sequence, state.fork_head_sequence, 0)
                    OR (cursor.carry ? 'held' AND state.continuation_command_id IS NULL)
                    OR ($5 AND EXISTS (SELECT 1 FROM clockgrove.rule_firings firing
                          WHERE (firing.tenant_id, firing.world_id, firing.timeline_id, firing.partition_id) =

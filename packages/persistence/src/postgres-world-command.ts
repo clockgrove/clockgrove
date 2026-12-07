@@ -513,7 +513,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           if (!physicalBranch) await insertDecisionCognitionReads(this.client, key, writer, reads);
           return stepped;
         });
-        if (!physicalBranch && request.command.type === "actor.policy-propose" && append.outcome === "committed") {
+        if (
+          !physicalBranch &&
+          request.command.type === "actor.policy-propose" &&
+          append.outcome === "committed"
+        ) {
           const payload = request.command.payload as { evaluationId: string };
           const document = {
             kind: "clockgrove.decision-cognition-reads",

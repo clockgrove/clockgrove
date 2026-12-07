@@ -357,8 +357,8 @@ export class PostgreSqlBranchTimelines {
       `INSERT INTO clockgrove.partition_states (
          tenant_id, world_id, timeline_id, partition_id, space_id, revision, covered_head_sequence,
          simulation_time, document_version, document, document_hash, state_hash,
-         fork_clock_policy, clock_policy
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13::jsonb, $13::jsonb)`,
+         fork_head_sequence, fork_clock_policy, clock_policy
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $7, $13::jsonb, $13::jsonb)`,
       [
         ...key,
         stored.revision.toString(),
