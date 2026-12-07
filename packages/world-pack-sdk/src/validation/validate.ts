@@ -2,7 +2,9 @@ import {
   CONSOLIDATION_POLICY_TYPE,
   ConsolidationPolicyError,
   decodeConsolidationPolicy,
+  decodeExternalObservationPolicy,
   decodeOpaqueId,
+  EXTERNAL_OBSERVATION_POLICY_TYPE,
 } from "@clockgrove/contracts";
 import {
   type ArchetypeDefinition,
@@ -681,6 +683,7 @@ export async function validateWorldPackSource(
   let beliefPolicySeen = false;
   let relationshipPolicySeen = false;
   let consolidationPolicySeen = false;
+  let externalObservationPolicySeen = false;
   const actorIds = new Set(actors.map((item) => item.entry.id));
   policies.forEach((policy) => {
     const decoded = decode(policy);
@@ -723,6 +726,17 @@ export async function validateWorldPackSource(
       );
       return;
     }
+    if (isRecord(decoded) && decoded.type === EXTERNAL_OBSERVATION_POLICY_TYPE) {
+      if (externalObservationPolicySeen)
+        fail("DUPLICATE_POLICY", policy.loc, "at most one external observation policy");
+      externalObservationPolicySeen = true;
+      try {
+        decodeExternalObservationPolicy(decoded);
+      } catch (error) {
+        fail("INVALID_POLICY", policy.loc, error instanceof Error ? error.message : String(error));
+      }
+      return;
+    }
     if (isRecord(decoded) && decoded.type === BEHAVIOR_POLICY_TYPE) {
       if (behaviors.length > 0)
         fail("DUPLICATE_POLICY", policy.loc, "at most one world behaviour policy");
@@ -733,7 +747,7 @@ export async function validateWorldPackSource(
       fail(
         "UNSUPPORTED_POLICY",
         policy.loc,
-        `only ${CLOCK_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE} and ${CONSOLIDATION_POLICY_TYPE} policies are supported`,
+        `only ${CLOCK_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE} and ${EXTERNAL_OBSERVATION_POLICY_TYPE} policies are supported`,
       );
     if (clocks.length > 0) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
     clocks.push(parseClockPolicy(decoded, policy.loc));

@@ -19,7 +19,7 @@ Start from the Documentation map and read only the contract for the package or s
 - World inputs: [world inputs and asset ids](docs/protocols/world-presentation.md).
 - Timelines and forks: [timeline kinds, the fork contract and its manifest](docs/protocols/timelines.md).
 - Usage and commerce hooks: [usage events](docs/protocols/usage.md).
-- Source ingestion: [context ingestion](docs/protocols/context-ingestion.md).
+- Source ingestion: [context ingestion](docs/protocols/context-ingestion.md), [captured observations](docs/protocols/captured-observations.md).
 
 ## Documentation conventions
 

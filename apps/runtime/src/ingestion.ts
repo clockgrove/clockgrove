@@ -94,7 +94,10 @@ export function ingestionPort(options: {
         throw error;
       }
       // A repeat of a request whose run stopped short starts it again; the run resumes from its row.
-      if (record.created || ingestionStepFor(record.record.state) !== undefined) {
+      if (
+        record.created ||
+        ingestionStepFor(record.record.state, record.record.authorityMode) !== undefined
+      ) {
         await options.startWorkflow({
           version: 1,
           tenantId: record.record.tenantId,

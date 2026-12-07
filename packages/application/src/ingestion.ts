@@ -5,6 +5,7 @@ import {
   ContractDecodeError,
   decodeOpaqueId,
   decodePrivacyCategory,
+  type ExternalObservationInterpretation,
   exactKeys,
   INGESTION_INDEX_VERSION,
   type IngestionAuthorityMode,
@@ -19,6 +20,7 @@ import {
   type PrincipalId,
   type PrivacyCategory,
   type QueueEnvelope,
+  type RecordedExternalObservation,
   type SpaceId,
   type TenantId,
   type TimelineId,
@@ -30,6 +32,11 @@ import {
   ArtifactNotFoundError,
   type ArtifactStore,
 } from "./artifacts.js";
+import {
+  type ExternalObservationPorts,
+  interpretObservation,
+  normalizeCapturedObservation,
+} from "./external-observation.js";
 import {
   chunkIngestionExtraction,
   extractIngestionSource,
@@ -270,6 +277,9 @@ export interface IngestionRequestRecord {
   readonly refresh: IngestionRefreshPolicy;
   readonly clientRequestKey: string;
   readonly state: IngestionState;
+  readonly arrivedAt: string;
+  readonly observation?: RecordedExternalObservation;
+  readonly observationInterpretation?: ExternalObservationInterpretation;
   readonly failedStep?: IngestionStep;
   readonly rejectionReason?: IngestionRejectionReason;
   readonly failureReason?: IngestionFailureReason;
@@ -341,6 +351,16 @@ export type IngestionTransition =
   | { readonly from: "indexed"; readonly to: "coverage_verified" }
   | { readonly from: "coverage_verified"; readonly to: "available" }
   | {
+      readonly from: "coverage_verified";
+      readonly to: "observation_recorded";
+      readonly observation: RecordedExternalObservation;
+    }
+  | {
+      readonly from: "observation_recorded";
+      readonly to: "available";
+      readonly observationInterpretation: ExternalObservationInterpretation;
+    }
+  | {
       readonly from: "indexed";
       readonly to: "failed";
       readonly step: "coverage";
@@ -370,7 +390,14 @@ export type IngestionTransition =
 export interface NewIngestionRequest
   extends Omit<
     IngestionRequestRecord,
-    "state" | "failedStep" | "rejectionReason" | "artifactId" | "partitionId"
+    | "state"
+    | "failedStep"
+    | "rejectionReason"
+    | "artifactId"
+    | "partitionId"
+    | "arrivedAt"
+    | "observation"
+    | "observationInterpretation"
   > {
   readonly source: Uint8Array;
   readonly correlationId: string;
@@ -521,6 +548,7 @@ export interface IngestionPorts {
   readonly store: IngestionStore;
   readonly artifacts: ArtifactStore & ArtifactEraser;
   readonly pdf: IngestionPdfExtractor;
+  readonly externalObservations?: ExternalObservationPorts;
   readonly enqueueIndex: (
     messages: readonly QueueEnvelope<IngestionIndexPayload>[],
   ) => Promise<void>;
@@ -533,25 +561,20 @@ export type IngestionStepOutcome =
   | { readonly disposition: "continue" }
   | { readonly disposition: "done"; readonly state: IngestionState };
 
-const STEP_STATE = {
-  policy: "requested",
-  store: "policy_validated",
-  extract: "artifact_stored",
-  chunk: "extracted",
-  index: "chunked",
-  coverage: "indexed",
-  publish: "coverage_verified",
-} as const satisfies Record<IngestionStep, IngestionState>;
-
 /** The step the current state needs, or undefined when the workflow has nothing left to do. */
-export function ingestionStepFor(state: IngestionState): IngestionStep | undefined {
+export function ingestionStepFor(
+  state: IngestionState,
+  authorityMode?: IngestionAuthorityMode,
+): IngestionStep | undefined {
   if (state === "requested") return "policy";
   if (state === "policy_validated") return "store";
   if (state === "artifact_stored") return "extract";
   if (state === "extracted") return "chunk";
   if (state === "chunked") return "index";
   if (state === "indexed") return "coverage";
-  if (state === "coverage_verified") return "publish";
+  if (state === "coverage_verified")
+    return authorityMode === "trusted-external-observation" ? "observe" : "publish";
+  if (state === "observation_recorded") return "publish";
   return undefined;
 }
 
@@ -661,12 +684,44 @@ async function stepFrom(
           : { from: "indexed", to: "failed", step: "coverage", reason: "coverage" },
       );
       return { disposition: "continue" };
-    case "coverage_verified":
+    case "coverage_verified": {
+      if (record.authorityMode !== "trusted-external-observation") {
+        await ports.store.transition(authorization, envelope, {
+          from: "coverage_verified",
+          to: "available",
+        });
+        return { disposition: "continue" };
+      }
+      if (ports.externalObservations === undefined)
+        throw new Error("external observation ingestion is unavailable");
+      const observation = await normalizeCapturedObservation(
+        ports.externalObservations,
+        authorization,
+        record,
+        await storedSource(ports, authorization, record),
+      );
       await ports.store.transition(authorization, envelope, {
         from: "coverage_verified",
-        to: "available",
+        to: "observation_recorded",
+        observation,
       });
       return { disposition: "continue" };
+    }
+    case "observation_recorded": {
+      if (record.observation === undefined || ports.externalObservations === undefined)
+        throw new Error("recorded external observation is unavailable");
+      const observationInterpretation = await interpretObservation(
+        ports.externalObservations,
+        record,
+        record.observation,
+      );
+      await ports.store.transition(authorization, envelope, {
+        from: "observation_recorded",
+        to: "available",
+        observationInterpretation,
+      });
+      return { disposition: "continue" };
+    }
     default:
       return { disposition: "done", state: record.state };
   }
@@ -759,8 +814,18 @@ export async function failIngestion(
 ): Promise<IngestionState> {
   const authorization = ingestionSystemAuthorization(envelope);
   const record = await readRequest(envelope, ports);
-  const from = STEP_STATE[step];
-  if (record.state !== from) return record.state;
+  const from = record.state;
+  if (ingestionStepFor(from, record.authorityMode) !== step) return from;
+  if (
+    from === "observation_recorded" ||
+    from === "available" ||
+    from === "rejected" ||
+    from === "failed" ||
+    from === "superseded" ||
+    from === "retired" ||
+    from === "deleted"
+  )
+    return from;
   await ports.store.transition(
     authorization,
     envelope,

@@ -26,8 +26,11 @@ import {
 import {
   type ArtifactId,
   type CommandId,
+  decodeExternalObservationInterpretation,
   decodeOpaqueId,
   decodePrivacyCategory,
+  decodeRecordedExternalObservation,
+  type ExternalObservationInterpretation,
   INGESTION_AUTHORITY_MODES,
   INGESTION_FAILURE_REASONS,
   INGESTION_INDEX_VERSION,
@@ -40,6 +43,7 @@ import {
   type IngestionState,
   type PrincipalId,
   type PrivacyCategory,
+  type RecordedExternalObservation,
 } from "@clockgrove/contracts";
 
 import type { PostgreSqlClient } from "./postgres-transaction.js";
@@ -67,7 +71,9 @@ function admitDeclaredClass(
 const REQUEST_COLUMNS = `request_id, tenant_id, world_id, timeline_id, space_id, partition_id,
   target_space_ids, principal_id, source_sha256, media_type, byte_length, privacy_class,
   authority_mode, retention, refresh, client_request_key, state, failed_step, rejection_reason,
-  failure_reason, artifact_id, request_hash, extractor, extractor_version, extractable_characters`;
+  failure_reason, artifact_id, request_hash, extractor, extractor_version, extractable_characters,
+  to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS arrived_at,
+  observation, observation_interpretation`;
 
 /** Chunks per INSERT statement (decision: at most about 4 MB of content per statement). */
 const CHUNK_BATCH = 2_000;
@@ -134,6 +140,17 @@ function decodeRequest(row: Row): IngestionRequestRecord {
     refresh: member(row, "refresh", INGESTION_REFRESH_POLICIES),
     clientRequestKey: text(row, "client_request_key"),
     state: member(row, "state", INGESTION_STATES),
+    arrivedAt: text(row, "arrived_at"),
+    ...(row.observation === null
+      ? {}
+      : { observation: decodeRecordedExternalObservation(row.observation) }),
+    ...(row.observation_interpretation === null
+      ? {}
+      : {
+          observationInterpretation: decodeExternalObservationInterpretation(
+            row.observation_interpretation,
+          ),
+        }),
     ...(failedStep === undefined ? {} : { failedStep }),
     ...(rejectionReason === undefined ? {} : { rejectionReason }),
     ...(failureReason === undefined ? {} : { failureReason }),
@@ -448,6 +465,11 @@ export class PostgreSqlIngestionStore implements IngestionStore {
             change.to === "rejected" || change.to === "failed" ? (change.reason ?? null) : null,
           artifactId,
           extraction: change.to === "extracted" ? change.extraction : null,
+          observation: change.to === "observation_recorded" ? change.observation : null,
+          observationInterpretation:
+            change.to === "available" && change.from === "observation_recorded"
+              ? change.observationInterpretation
+              : null,
         },
       );
       if (!moved && change.to === "chunked")
@@ -604,7 +626,7 @@ export class PostgreSqlIngestionStore implements IngestionStore {
          )
          SELECT CASE
             WHEN EXISTS (SELECT 1 FROM matched) THEN 'accepted'
-            WHEN EXISTS (SELECT 1 FROM scope WHERE state IN ('chunked', 'indexed', 'coverage_verified', 'available'))
+            WHEN EXISTS (SELECT 1 FROM scope WHERE state IN ('chunked', 'indexed', 'coverage_verified', 'observation_recorded', 'available'))
               THEN 'invalid'
             ELSE 'stale' END AS result`,
         [
@@ -637,6 +659,8 @@ export class PostgreSqlIngestionStore implements IngestionStore {
       readonly step: string | null;
       readonly reason: string | null;
       readonly artifactId: string | null;
+      readonly observation?: RecordedExternalObservation | null;
+      readonly observationInterpretation?: ExternalObservationInterpretation | null;
       readonly extraction?: {
         readonly extractor: string;
         readonly extractorVersion: string;
@@ -670,6 +694,8 @@ export class PostgreSqlIngestionStore implements IngestionStore {
           extraction?.extractor ?? null,
           extraction?.extractorVersion ?? null,
           extraction?.extractableCharacters ?? null,
+          ...(change.observation ? [change.observation] : []),
+          ...(change.observationInterpretation ? [change.observationInterpretation] : []),
         ]),
       ),
       correlationId: requestId,
@@ -695,6 +721,8 @@ export class PostgreSqlIngestionStore implements IngestionStore {
               extractor = coalesce($10, extractor),
               extractor_version = coalesce($11, extractor_version),
               extractable_characters = coalesce($12::integer, extractable_characters),
+              observation = coalesce($13::jsonb, observation),
+              observation_interpretation = coalesce($14::jsonb, observation_interpretation),
               command_id = $7, authority_decision_id = $8, updated_at = statement_timestamp()
         WHERE tenant_id = $1 AND request_id = $2`,
       [
@@ -710,6 +738,8 @@ export class PostgreSqlIngestionStore implements IngestionStore {
         extraction?.extractor ?? null,
         extraction?.extractorVersion ?? null,
         extraction?.extractableCharacters ?? null,
+        change.observation ? JSON.stringify(change.observation) : null,
+        change.observationInterpretation ? JSON.stringify(change.observationInterpretation) : null,
       ],
     );
     // A failed or ended source keeps no chunk: nothing searchable outlives it (#545).
@@ -849,7 +879,7 @@ export class PostgreSqlIngestionStore implements IngestionStore {
         `SELECT request_id FROM clockgrove.ingestion_requests
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND space_id = $4
             AND privacy_class = $5
-            AND state IN ('artifact_stored', 'extracted', 'chunked', 'indexed', 'coverage_verified', 'available',
+            AND state IN ('artifact_stored', 'extracted', 'chunked', 'indexed', 'coverage_verified', 'observation_recorded', 'available',
                           'failed')
             AND (request_id = $6 OR artifact_id = $7
               OR (principal_id = $8 AND client_request_key = $9 AND target_space_ids = $10::text[]))

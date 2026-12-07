@@ -97,6 +97,8 @@ import {
 } from "./types.js";
 
 export interface WorldCommandInput {
+  /** Set by the captured observation workflow; the public transport decoder excludes it. */
+  readonly capturedWeather?: true;
   /** Verified credential client; set only by the trusted MCP composition, never the HTTP decoder. */
   readonly mcpClientId?: string;
   readonly clockCommand?: ClockCommand;
@@ -262,6 +264,7 @@ export function worldCommandBytes(input: WorldCommandInput, principalId: string)
     command: input.command,
     principalId,
     ...(input.mcpClientId === undefined ? {} : { mcpClientId: input.mcpClientId }),
+    ...(input.capturedWeather === true ? { capturedWeather: true } : {}),
   });
 }
 
@@ -390,6 +393,10 @@ export class PostgreSqlCommandOwner {
       tenantId: input.scope.tenantId,
       principalId,
       privacyCeiling: NO_PRIVACY_CEILING,
+      ...(denial.inputs.callerKind === undefined ? {} : { callerKind: denial.inputs.callerKind }),
+      ...(denial.inputs.authentication === undefined
+        ? {}
+        : { authentication: denial.inputs.authentication }),
     };
     let canonical: Awaited<ReturnType<PostgreSqlWorldOwnerReader["route"]>>;
     try {
@@ -460,6 +467,7 @@ export class PostgreSqlCommandOwner {
         ),
         ...this.behaviorPorts(authorization, input.scope),
       },
+      { capturedWeather: input.capturedWeather === true },
     );
   }
   async submit(
@@ -576,6 +584,7 @@ export class PostgreSqlCommandOwner {
         ),
         ...this.behaviorPorts(authorization, input.scope),
       },
+      { capturedWeather: input.capturedWeather === true },
     );
   }
   /**

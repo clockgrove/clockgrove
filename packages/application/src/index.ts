@@ -21,6 +21,7 @@ export * from "./decision-shadow.js";
 export * from "./deliveries.js";
 export * from "./dispatch.js";
 export * from "./event-registry.js";
+export * from "./external-observation.js";
 export * from "./ingestion.js";
 export * from "./ingestion-extraction.js";
 export * from "./journal.js";

@@ -3376,15 +3376,15 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
     const workflow = new workflows.IngestionWorkflow();
     const authorization = ingestionSystemAuthorization(envelope);
     for (let index = 0; ; index += 1) {
-      const state = await step.do(`ingestion-read-v1-${index}`, () =>
+      const progress = await step.do(`ingestion-read-v2-${index}`, () =>
         this.withPorts(async (ports) => {
           const record = await ports.store.read(authorization, envelope);
           if (record === undefined)
             throw new NonRetryableError(`ingestion request ${envelope.requestId} not found`);
-          return record.state;
+          return { state: record.state, authorityMode: record.authorityMode };
         }),
       );
-      const next = ingestionStepFor(state);
+      const next = ingestionStepFor(progress.state, progress.authorityMode);
       if (next === undefined) {
         // Every run ends here: a due end (deletion, supersession, retirement) is moved and each
         // tombstoned artifact's bytes erased. When its retries run out the instance errors and the
@@ -3403,11 +3403,18 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
               // An attempt whose transition committed before it crashed leaves the next step to the
               // next iteration, so this step's retries and failure stay this step's.
               const record = await ports.store.read(authorization, envelope);
-              if (record === undefined || ingestionStepFor(record.state) !== next) return;
+              if (
+                record === undefined ||
+                ingestionStepFor(record.state, record.authorityMode) !== next
+              )
+                return;
               await workflow.step(envelope, ports);
             }),
         );
-      } catch {
+      } catch (error) {
+        // An uncertain command result can have a committed receipt. The sweep resumes publication
+        // with the same command ID instead of terminating while the outcome is still unknown.
+        if (progress.state === "observation_recorded") throw error;
         // `failed` when the step's attempts are spent; a later state when the last attempt committed
         // but its reply was lost, and the run carries on from it. If this write cannot be made either,
         // the instance errors with the request open, and the scheduled sweep restarts it.

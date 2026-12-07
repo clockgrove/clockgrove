@@ -125,6 +125,7 @@ import type { ConversationStores, TurnOwners } from "./conversations.js";
 import { clientOrigins, withCors } from "./cors.js";
 import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
 import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
+import { capturedObservationPorts } from "./external-observations.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
@@ -197,6 +198,7 @@ import {
   HINT_PASS_DEADLINE_MS,
   PostgreSqlCommandOwner,
   unwrapWorldCommandRpc,
+  type WorldCommandInput,
   worldAuthorization,
 } from "./world-commands.js";
 import { handleWorldMcpEndpoint, isWorldMcpRoute } from "./world-mcp-endpoint.js";
@@ -838,7 +840,13 @@ function ingestionOptions(
 export function withIngestionPorts<T>(
   env: Pick<
     RuntimeEnvironment,
-    "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS" | "HYPERDRIVE" | "COGNITIVE_INDEXING_QUEUE"
+    | "ARTIFACT_KEYRING"
+    | "ARTIFACTS_BUCKET"
+    | "METRICS"
+    | "HYPERDRIVE"
+    | "COGNITIVE_INDEXING_QUEUE"
+    | "WORLD_AUTHORIZATION_DATABASE_URL"
+    | "WORLD_DO"
   >,
   operation: (ports: IngestionPorts) => Promise<T>,
 ): Promise<T> {
@@ -849,9 +857,35 @@ export function withIngestionPorts<T>(
       store: new PostgreSqlIngestionStore(client),
       artifacts,
       pdf: unpdfExtractor,
+      externalObservations: capturedObservationPorts(client, {
+        withOwner: (callback) => withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", callback),
+        worldAuthority: {
+          resolveWorld: (principal, scope) =>
+            authenticationRead(
+              env.WORLD_AUTHORIZATION_DATABASE_URL,
+              "clockgrove_world_reader",
+              (reader) =>
+                new PostgreSqlWorldAuthorizationReader(reader).resolveWorld(principal, scope),
+            ),
+        },
+        submit: (input, context) => submitOwnedWorldCommand(env, input, context),
+      }),
       enqueueIndex: (messages) =>
         env.COGNITIVE_INDEXING_QUEUE.sendBatch(messages.map((body) => ({ body }))),
     }),
+  );
+}
+
+async function submitOwnedWorldCommand(
+  env: Pick<RuntimeEnvironment, "WORLD_DO">,
+  input: WorldCommandInput,
+  context: TrustedContext,
+) {
+  const route = await runtimeRouteName("world", input.scope);
+  return unwrapWorldCommandRpc(
+    await callWorldOwner(() =>
+      env.WORLD_DO.get(env.WORLD_DO.idFromName(route)).submitWorldCommand(input, context),
+    ),
   );
 }
 
@@ -2069,13 +2103,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.prepareBuilt(scope, principalId, commandId, build, options),
           ),
-        submit: async (input, context) => {
-          const route = await runtimeRouteName("world", input.scope);
-          const result = await callWorldOwner(() =>
-            env.WORLD_DO.get(env.WORLD_DO.idFromName(route)).submitWorldCommand(input, context),
-          );
-          return unwrapWorldCommandRpc(result);
-        },
+        submit: (input, context) => submitOwnedWorldCommand(env, input, context),
       },
       getSpace(routeName: string, scope: RuntimeScope): PortableSpaceDO {
         const stub = env.SPACE_DO.get(env.SPACE_DO.idFromName(routeName));
