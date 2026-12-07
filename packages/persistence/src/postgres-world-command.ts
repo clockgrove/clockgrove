@@ -570,7 +570,8 @@ async function readLearnedCognition(
        CROSS JOIN LATERAL (
          SELECT belief.payload FROM clockgrove.actor_beliefs AS belief
           WHERE belief.tenant_id = $1 AND belief.timeline_id = $3
-            AND belief.actor_id = actor.actor_id AND belief.status IN ('active', 'weakened')
+            AND belief.actor_id = actor.actor_id AND belief.status IN ('active', 'weakened', 'consolidated')
+            AND coalesce(belief.payload->>'evidenceStatus', '') <> 'contradicted'
           ORDER BY belief.confidence DESC, belief.belief_id
           LIMIT $5
        ) AS held
@@ -580,7 +581,7 @@ async function readLearnedCognition(
        CROSS JOIN LATERAL (
          SELECT belief.payload FROM clockgrove.actor_beliefs AS belief
           WHERE belief.tenant_id = $1 AND belief.timeline_id = $3
-            AND belief.actor_id = actor.actor_id AND belief.status = 'contradicted'
+            AND belief.actor_id = actor.actor_id AND (belief.status = 'contradicted' OR belief.payload->>'evidenceStatus' = 'contradicted')
           ORDER BY belief.confidence DESC, belief.belief_id
           LIMIT $5
        ) AS refuted
@@ -592,6 +593,15 @@ async function readLearnedCognition(
           WHERE episode.tenant_id = $1 AND episode.world_id = $2 AND episode.timeline_id = $3
             AND episode.actor_id = actor.actor_id
             AND episode.event_type = 'EpisodeRecorded' AND episode.schema_version = 2
+            AND NOT EXISTS (
+              SELECT 1 FROM clockgrove.cognitive_events AS accessibility
+               WHERE accessibility.tenant_id = episode.tenant_id
+                 AND accessibility.world_id = episode.world_id
+                 AND accessibility.timeline_id = episode.timeline_id
+                 AND accessibility.actor_id = episode.actor_id
+                 AND accessibility.event_type = 'EpisodeAccessibilityChanged'
+                 AND accessibility.payload->>'episodeId' = episode.payload->>'episodeId'
+                 AND accessibility.payload->>'accessibility' = 'inaccessible')
             AND episode.payload->'provenance'->>'epistemic' = 'direct'
             AND episode.payload->>'label' = 'direct'
             AND episode.payload->'provenance'->>'ownerActorId' = actor.actor_id

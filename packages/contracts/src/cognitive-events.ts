@@ -825,8 +825,8 @@ export function decodeConsolidationRecorded(
     `${path}.committedEventIds`,
     (item, itemPath) => {
       const id = string(item, itemPath);
-      if (!BELIEF_REVISION_ID_PATTERN.test(id))
-        throw new ContractDecodeError(itemPath, "expected a belief-revision: ID");
+      if (!BELIEF_REVISION_ID_PATTERN.test(id) && !/^accessibility:[0-9a-f]{64}$/.test(id))
+        throw new ContractDecodeError(itemPath, "expected a belief-revision: or accessibility: ID");
       return id;
     },
   );

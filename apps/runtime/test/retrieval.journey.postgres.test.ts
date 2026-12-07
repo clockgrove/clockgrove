@@ -416,6 +416,31 @@ it.skipIf(!isNativeWorldOwnerChild())(
         );
       }
       expect(retrieved(await inspect(session, 4))).toEqual(retrieved(failed));
+      await owner.sql(`
+        CREATE TEMP TABLE fading AS SELECT * FROM clockgrove.cognitive_events
+         WHERE event_type = 'EpisodeRecorded' AND payload->>'episodeId' = '${ids.episode}' LIMIT 1;
+        UPDATE fading SET event_id = 'accessibility-inspection-test', event_type = 'EpisodeAccessibilityChanged',
+          schema_version = 1, actor_sequence = 1 + (SELECT max(actor_sequence)
+            FROM clockgrove.cognitive_events WHERE actor_id = fading.actor_id AND timeline_id = fading.timeline_id),
+          payload = jsonb_build_object('episodeId', payload->>'episodeId', 'accessibility', 'inaccessible',
+            'consolidationId', 'consolidation-inspection-test', 'simulationTime', simulation_time,
+            'provenance', payload->'provenance');
+        UPDATE fading SET payload_hash = 'sha256:' || encode(sha256(convert_to(payload::text, 'UTF8')), 'hex');
+        INSERT INTO clockgrove.cognitive_events SELECT * FROM fading;
+        DROP TABLE fading;
+      `);
+      const afterFade = await open();
+      await talk(afterFade, "faded", FOOD);
+      expect(retrieved(await inspect(afterFade, 1)).map((entry) => entry.source)).toEqual([
+        "belief",
+      ]);
+      expect(
+        await owner.sql(
+          "SELECT count(*) FROM clockgrove.cognitive_events WHERE event_type = 'EpisodeRecorded' AND payload->>'episodeId' = '" +
+            ids.episode +
+            "'",
+        ),
+      ).toBe("1");
     });
   },
   480_000,
