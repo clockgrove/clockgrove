@@ -752,8 +752,14 @@ await runVitest(
   ],
   writeReport ? wave2Report : null,
 );
-// The scenario journeys start six local worlds at once, each a process with its own cluster. They
-// run after the wave above, so they never slow its own dev:world journey past the per-file limit.
-await runVitest(["apps/runtime/test/dev-world-scenarios.journey.postgres.test.ts"], null);
+// Each scenario starts a local world and cluster. Run them after the dev:world journey above;
+// the runtime config runs approvals separately from the five worlds the other scenarios start together.
+await runVitest(
+  [
+    "apps/runtime/test/dev-world-approvals.journey.postgres.test.ts",
+    "apps/runtime/test/dev-world-scenarios.journey.postgres.test.ts",
+  ],
+  null,
+);
 
 console.log("real PostgreSQL database tests passed");

@@ -265,9 +265,15 @@
     "claim": "Configures only the authenticated recipient's scoped actor consent over HTTP",
     "reason": "A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge to main."
   },
+  "test/dev-world-approvals.journey.postgres.test.ts": {
+    "tier": 2,
+    "seconds": 35.6,
+    "claim": "Resolves an uncertain write and approves and denies pending calls through the local world's public protocol.",
+    "reason": "Nightly developer tooling journey with a disposable world."
+  },
   "test/dev-world-scenarios.journey.postgres.test.ts": {
     "tier": 2,
-    "seconds": 24,
+    "seconds": 31.7,
     "claim": "Dev world scenarios run to a recorded run with the expected step sequence",
     "reason": "Nightly (question 2): it proves a developer command (dev:world) end to end, our own tooling, not the product."
   },
