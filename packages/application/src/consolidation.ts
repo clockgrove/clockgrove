@@ -15,6 +15,7 @@ import {
   type EpisodeRecordedPayload,
 } from "@clockgrove/contracts";
 import {
+  appendConsolidationMaintenance,
   type BeliefPolicy,
   type ConsolidationPayloads,
   type ConsolidationPolicy,
@@ -23,7 +24,6 @@ import {
   consolidationCandidates,
   consolidationDrafts,
   consolidationJobId,
-  consolidationMaintenanceDrafts,
   consolidationOn,
   consolidationProposals,
   consolidationProposalsHash,
@@ -521,58 +521,6 @@ function decisionModels(decisions: readonly ConsolidationDecision[]): string {
   return models.length === 0 ? "none" : models.join(",");
 }
 
-function maintenanceDrafts(
-  job: ConsolidationJobRecord,
-  modelDrafts: readonly CognitiveEventDraft[],
-): readonly CognitiveEventDraft[] {
-  const manifest = recorded(job.manifest, "manifest", job);
-  const frozen = manifest.maintenance;
-  if (frozen === undefined) return modelDrafts;
-  const revisions = frozen.sources
-    .filter((source) => source.payload.beliefId !== undefined)
-    .map((source) => ({ eventId: source.eventId, payload: decodeBeliefRevised(source.payload) }));
-  const episodes = frozen.sources
-    .filter(
-      (source) =>
-        source.payload.episodeId !== undefined &&
-        source.payload.accessibility === undefined &&
-        source.payload.beliefId === undefined,
-    )
-    .map((source) => ({ eventId: source.eventId, payload: decodeEpisodeRecorded(source.payload) }));
-  for (const draft of modelDrafts)
-    if (draft.type === "BeliefRevised")
-      revisions.push({ eventId: draft.eventId, payload: decodeBeliefRevised(draft.payload) });
-  const maintenance = consolidationMaintenanceDrafts({
-    consolidationId: job.consolidationId,
-    timelineId: job.timelineId,
-    actorId: job.actorId,
-    simulationTime: job.simulationTime,
-    policy: {
-      ...frozen.policy,
-      maxManifestItems:
-        frozen.policy.maxManifestItems +
-        revisions.length -
-        frozen.sources.filter((source) => source.payload.beliefId !== undefined).length,
-    },
-    revisions,
-    episodes,
-    inaccessibleEpisodeIds: frozen.sources
-      .filter((source) => source.payload.accessibility === "inaccessible")
-      .map((source) => source.payload.episodeId as string),
-  });
-  const revisionsAndAccess = [
-    ...modelDrafts.filter((draft) => draft.type !== "ConsolidationRecorded"),
-    ...maintenance,
-  ];
-  const record = modelDrafts.find((draft) => draft.type === "ConsolidationRecorded");
-  if (record === undefined) return modelDrafts;
-  const payload = {
-    ...record.payload,
-    committedEventIds: revisionsAndAccess.map((draft) => draft.eventId).sort(),
-  };
-  return [...revisionsAndAccess, { ...record, payload, payloadHash: canonicalHash(payload) }];
-}
-
 async function commitStep(ports: ConsolidationPorts, job: ConsolidationJobRecord): Promise<void> {
   const manifest = recorded(job.manifest, "manifest", job);
   const manifestHash = recorded(job.manifestHash, "manifest hash", job);
@@ -606,7 +554,7 @@ async function commitStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
   }
   let drafts: readonly CognitiveEventDraft[];
   try {
-    drafts = maintenanceDrafts(job, modelDrafts);
+    drafts = appendConsolidationMaintenance(manifest, job.simulationTime, modelDrafts);
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     await ports.store.fail(job, "commit", "consolidation-manifest-changed");
@@ -718,8 +666,9 @@ export function replayConsolidation(
     simulationTime: job.simulationTime,
   });
   const proposalsHash = consolidationProposalsHash(proposals);
-  const drafts = maintenanceDrafts(
-    job,
+  const drafts = appendConsolidationMaintenance(
+    manifest,
+    job.simulationTime,
     consolidationDrafts(
       manifest,
       manifestHash,

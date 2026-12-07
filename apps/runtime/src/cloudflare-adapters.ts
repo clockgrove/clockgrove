@@ -1110,7 +1110,7 @@ export class SpaceDO extends OwnerAdapter {
     },
   };
 
-  #consolidating = false;
+  #consolidating: Promise<void> | undefined;
   #nextConsolidation:
     | {
         readonly commit: ConsolidationCadenceCommit;
@@ -1134,8 +1134,8 @@ export class SpaceDO extends OwnerAdapter {
       perceptions: this.#perceptions,
     };
     if (this.#consolidating) return;
-    this.#consolidating = true;
-    this.state.waitUntil(this.drainConsolidation());
+    this.#consolidating = this.drainConsolidation();
+    this.state.waitUntil(this.#consolidating);
   }
 
   private async drainConsolidation(): Promise<void> {
@@ -1177,8 +1177,13 @@ export class SpaceDO extends OwnerAdapter {
         }
       }
     } finally {
-      this.#consolidating = false;
+      this.#consolidating = undefined;
     }
+  }
+
+  /** Waits for discovery; each admitted workflow has its own durable terminal state. */
+  protected async settledConsolidationHints(): Promise<void> {
+    while (this.#consolidating) await this.#consolidating;
   }
 
   #perceptions: Promise<void> = Promise.resolve();

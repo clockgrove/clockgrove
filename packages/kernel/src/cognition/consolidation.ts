@@ -58,6 +58,9 @@ export function consolidationPolicyOf(
   return decodeConsolidationPolicy(only.value, `${only.id}@${only.version}`);
 }
 
+/** Maximum actors a single cadence hint opens, matching the world-reaction hint page. */
+export const CONSOLIDATION_PAGE = 16;
+
 /** Whether the policy consolidates `actorId`'s cognition: on, and the actor not opted out. */
 export function consolidationOn(policy: ConsolidationPolicy, actorId: string): boolean {
   return policy.consolidation && !policy.optOutActors.includes(actorId);

@@ -109,6 +109,8 @@ export interface ScenarioRun {
     readonly relationshipPolicy: string;
     readonly episodes: RecordList;
     readonly beliefs: RecordList;
+    readonly consolidations?: RecordList;
+    readonly accessibility?: RecordList;
     /**
      * Each relationship revision settled after a kernel call, in order, as
      * `{ call, eventId, payloadHash, ...payload }`: evidence revisions, then the call's decay.

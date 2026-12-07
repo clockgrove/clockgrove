@@ -615,6 +615,8 @@ export async function withNativeWorldOwner(
     approver = undefined as object | null | undefined,
     /** Journeys that do not exercise rules skip the native worker's rule pass. */
     ruleExecution = process.env.NATIVE_RULE_EXECUTION ?? "skip",
+    /** Scenario parity follows production job discovery with the model route absent. */
+    consolidation = false,
   } = {},
 ): Promise<void> {
   const inherited = process.env[fixtureVariable];
@@ -766,7 +768,7 @@ export async function withNativeWorldOwner(
           name: "native-world-readiness",
           className: "WorldReadinessWorkflow",
         },
-        ...(process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
+        ...(consolidation || process.env.NATIVE_CONSOLIDATION_FAILURE === "1"
           ? {
               CONSOLIDATION_WORKFLOW: {
                 name: "native-consolidation",

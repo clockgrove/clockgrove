@@ -103,6 +103,7 @@ export * from "../../src/cloudflare-entry.js";
 
 export class ConsolidationWorkflow extends ProductionConsolidationWorkflow {
   protected override decisionAdapter() {
+    if (this.env.CONSOLIDATION_MODEL !== "scripted/consolidation") return super.decisionAdapter();
     return {
       decide: (call: Parameters<ScriptedDecider["decide"]>[0]) =>
         new ScriptedDecider({ [call.route.id]: [{ kind: "http", status: 503 }] }).decide(call),
@@ -892,8 +893,13 @@ export class SpaceDO extends ProductionSpaceDO {
     return { fault: on };
   }
   /** Awaits every scheduled pass, then reports how many started and settled. */
-  async perceptionPassesTest() {
+  async perceptionPassesTest(waitForConsolidation: boolean) {
     await this.settledPerceptions();
+    if (waitForConsolidation) {
+      if (!this.environment.CONSOLIDATION_WORKFLOW || this.environment.CONSOLIDATION_MODEL)
+        throw new Error("native parity requires the durable no-model consolidation workflow");
+      await this.settledConsolidationHints();
+    }
     return { started: this.perceptionsStarted, settled: this.perceptionsSettled };
   }
   protected override async perceptionPass() {
@@ -1401,7 +1407,9 @@ export default {
       if (pathname === "/scene/rule-passes")
         return Response.json(await space.rulePassesTest(url.searchParams.get("redeliver")));
       if (pathname === "/scene/perception-passes")
-        return Response.json(await space.perceptionPassesTest());
+        return Response.json(
+          await space.perceptionPassesTest(url.searchParams.has("consolidation")),
+        );
       if (pathname === "/scene/release") return Response.json(await space.sceneReleaseTest());
       if (pathname === "/scene/held") return Response.json(await space.sceneHeldTest());
       if (pathname === "/scene/reads") return Response.json(await space.sceneReadsTest());
