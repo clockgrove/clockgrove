@@ -1,8 +1,7 @@
 # Belief update policy
 
-`packages/kernel/src/cognition/beliefs.ts` turns an actor's `direct` episodes into belief
-revisions, and its beliefs and episodes into routine-decision input. Every function is pure: no
-model call, clock or entropy. Each revision's provenance has `modelVersion` `none`.
+`packages/kernel/src/cognition/beliefs.ts` folds firsthand episodes and testimony into beliefs,
+then supplies beliefs and episodes to routine decisions. Each revision records `modelVersion` `none`.
 
 ## The policy resource
 
@@ -63,12 +62,14 @@ world stands after the episode's event.
 - A `direct` `movement.completed` episode with an empty food holder `contradicts` `relieves-hunger`:
   it forms only when the owner arrives at the empty holder it seeks food at
   ([salience](../../../docs/protocols/cognitive-events.md#formation-and-the-salience-policy)).
-- Nothing produces `shelters` or `superseded`.
+- No firsthand episode produces a `shelters` belief. The fold has no `superseded` transition.
 
 The evidence is of consumption, not relief. A `resource.consume` command naming a `consumerId`
 emits `resource.consumed` without `needs.relieved` and without requiring the eater at the holder.
 `episodeEvidence` reads neither, so it trusts that a named eater ate. `resource.consumer@1` lets an
 actor's own command name only itself.
+
+[Tell](tell.md) forms hearsay beliefs weighted by directed trust.
 
 ## Revisions
 
@@ -89,9 +90,8 @@ canonical bytes) or nothing.
 | `contradicts`, no belief | nothing |
 | `contradicts` | previous less `weakening` (min 0); `contradicted` below `contradictedBelow`, else `weakened` |
 
-Each revision is caused by exactly one episode. It carries the `episodeId`, its time and its
-provenance sources, with `acquisition` `direct-perception`, `epistemic` `direct` and the policy's
-`policyVersion`. Earlier revisions never change.
+Each immutable revision cites its episode, time, sources and `policyVersion`. Firsthand evidence
+uses `direct-perception` and `direct`. Tell uses `testimony` and `hearsay`.
 
 ## IDs and decision entries
 

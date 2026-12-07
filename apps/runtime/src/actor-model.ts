@@ -12,6 +12,7 @@ import {
   promptDisclosure,
 } from "@clockgrove/application";
 import {
+  BELIEF_RELATIONS,
   type BrowserScope,
   type CommandEnvelope,
   type ConversationSession,
@@ -248,6 +249,8 @@ const OUTPUT = z.object({
  * to fill it.
  */
 function commandFieldHint(type: string): string {
+  if (type === "social.tell")
+    return `"recipientId":<actor id>,"subjectId":<object id>,"relation":<${BELIEF_RELATIONS.join(", ")}>`;
   const schemas: Readonly<Record<string, z.ZodReadonly<z.ZodObject>>> = CONTAINMENT_PAYLOAD_SCHEMAS;
   const schema = Object.hasOwn(schemas, type) ? schemas[type] : undefined;
   const shape = schema === undefined ? {} : schema.unwrap().shape;
@@ -615,7 +618,7 @@ export interface ActorWorldCommand {
 
 /**
  * The ordinary command the actor's accepted proposal becomes: its declared type, its fields and
- * one unit, as for today's offer. The actor is the effective actor; the principal, membership and
+ * one unit for commands that use the offer default. The actor is the effective actor; the principal, membership and
  * persona are sealed from the member's trusted context at submission, exactly as for the member's
  * own Influence. The world's validator decides the payload. A retry reuses the first attempt's fields.
  */
@@ -638,7 +641,11 @@ export function actorWorldCommand(
     issuedAt,
     context: { version: 1, ...ids },
     attribution: { effectiveActorId: actorId, causalRootActionId: `action-${id}` },
-    payload: { schemaVersion: 1, ...call.fields, quantity: 1 },
+    payload: {
+      schemaVersion: 1,
+      ...call.fields,
+      ...(call.type === "social.tell" ? {} : { quantity: 1 }),
+    },
   } as unknown as CommandEnvelope<string, unknown>;
   return { scope, epochs, command };
 }

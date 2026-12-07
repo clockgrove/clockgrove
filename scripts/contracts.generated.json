@@ -28,15 +28,17 @@
 
     "execution-context.ts": "6097f7a79c0f0344dc77a552010ea0bfd03fed4d12e905e78e527652bd83c3ab",
 
+    "external-observation.ts": "ca11b72022136647602a87e2871c475a015b44314f0dcfade2bde9157a954ab2",
+
     "flashback.ts": "c9e2bf75a6cec90545bb0fcaaa304ee3eee81201d6ca3ef42f175e74c587ce59",
 
     "graph/index.ts": "6f9389beac4d01b0e17a8136d0d2a5004e8523918fab15c8fa3e78c81862d857",
 
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "13ad573599b85baeab117239a98b5c2ee5f613e81e1c050aa53c9bce4c660112",
+    "index.ts": "a348484bdf7c1a302594875a27901b790df067507b9104abd261dcc33c2f10e5",
 
-    "ingestion.ts": "22ec16cb72282fa279fd9b245c19bf61450345cedf9ee79374c933f9ae315e5d",
+    "ingestion.ts": "e480e5d42e4308d44cce252ff6b390655e719680d9cc398fdb769187335a09ae",
 
     "journal-records.ts": "1b3aeb91eeeb54821bcd1598cee6fb4d87d5978fd8b78997827317ca5eb72994",
 

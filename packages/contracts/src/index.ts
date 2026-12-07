@@ -16,6 +16,7 @@ export {
   type ExecutionContext,
   type ExecutionContextRef,
 } from "./execution-context.js";
+export * from "./external-observation.js";
 export * from "./flashback.js";
 export * from "./graph/index.js";
 export * from "./ids.js";

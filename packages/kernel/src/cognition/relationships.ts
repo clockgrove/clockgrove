@@ -21,6 +21,8 @@ export const RELATIONSHIP_POLICY_TYPE = "clockgrove.relationship-policy";
 export interface RelationshipPolicy {
   readonly policyVersion: string;
   readonly relationships: boolean;
+  /** Trust used in the absence of an edge, in basis points. */
+  readonly strangerTrust: number;
   /** Unique and sorted. */
   readonly optOutActors: readonly string[];
   /** Simulation milliseconds without evidence after which an edge decays one step. */
@@ -44,6 +46,8 @@ export class RelationshipPolicyError extends RangeError {
   }
 }
 
+const DEFAULT_STRANGER_TRUST = 5000;
+
 const RESOURCE_KEYS = [
   "type",
   "schemaVersion",
@@ -62,12 +66,19 @@ export function decodeRelationshipPolicy(
   const bad = (path: string, message: string): never => {
     throw new RelationshipPolicyError(path, message);
   };
-  const object = (candidate: unknown, path: string, members: readonly string[]) => {
+  const object = (
+    candidate: unknown,
+    path: string,
+    members: readonly string[],
+    optional: readonly string[] = [],
+  ) => {
     if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate))
       return bad(path, "expected an object");
     const input = candidate as Record<string, unknown>;
     const keys = Object.keys(input);
-    for (const key of keys) if (!members.includes(key)) bad(`${path}.${key}`, "unknown member");
+    for (const key of keys)
+      if (!members.includes(key) && !optional.includes(key))
+        bad(`${path}.${key}`, "unknown member");
     for (const key of members) if (!keys.includes(key)) bad(`${path}.${key}`, "missing member");
     return input;
   };
@@ -81,7 +92,7 @@ export function decodeRelationshipPolicy(
       return bad(path, `expected integer basis points from ${min} to 10000`);
     return candidate;
   };
-  const input = object(value, "policy", RESOURCE_KEYS);
+  const input = object(value, "policy", RESOURCE_KEYS, ["strangerTrust"]);
   if (input.type !== RELATIONSHIP_POLICY_TYPE)
     bad("policy.type", `expected ${RELATIONSHIP_POLICY_TYPE}`);
   if (input.schemaVersion !== 1) bad("policy.schemaVersion", "expected schema version 1");
@@ -124,6 +135,10 @@ export function decodeRelationshipPolicy(
   return Object.freeze({
     policyVersion,
     relationships: input.relationships === "on",
+    strangerTrust:
+      input.strangerTrust === undefined
+        ? DEFAULT_STRANGER_TRUST
+        : points(input.strangerTrust, "policy.strangerTrust", 0),
     optOutActors: Object.freeze([...(optOut as string[])]),
     decayIntervalMs: interval as number,
     types: Object.freeze(types),
@@ -136,6 +151,7 @@ export const DEFAULT_RELATIONSHIP_POLICY_RESOURCE = Object.freeze({
   type: RELATIONSHIP_POLICY_TYPE,
   schemaVersion: 1,
   relationships: "on",
+  strangerTrust: DEFAULT_STRANGER_TRUST,
   optOutActors: Object.freeze([] as string[]),
   decayIntervalMs: 604800000,
   types: Object.freeze({

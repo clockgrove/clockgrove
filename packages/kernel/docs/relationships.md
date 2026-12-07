@@ -14,7 +14,7 @@ entropy. Each revision's provenance has `modelVersion` `none`.
 - Magnitude is an integer in basis points, 0 to 10000. `fear` and `trust` are separate types.
 - The body is `RelationshipRevised` version 1
   ([cognitive events](../../../docs/protocols/cognitive-events.md#relationshiprevised-body-version-1)).
-- Relationships never grant authorization. No decision, scorer or `DecisionTrace` reads one.
+- Relationships never grant authorization. Decisions can read beliefs formed using directed trust in testimony. The scorer and its `DecisionTrace` read those beliefs.
 
 ## IDs and scope
 
@@ -30,13 +30,14 @@ entropy. Each revision's provenance has `modelVersion` `none`.
 ## The policy resource
 
 A world pack may install one `clockgrove.relationship-policy` resource (schema version 1) with
-exactly these members:
+these members:
 
 | Member | Meaning |
 | --- | --- |
 | `type`, `schemaVersion` | `clockgrove.relationship-policy`, `1` |
 | `relationships` | `on` or `off` for the whole world |
 | `optOutActors` | unique, sorted actor ids that hold no relationships |
+| `strangerTrust` | optional basis points from 0 to 10000 used for testimony when no trust edge exists, default 5000 |
 | `decayIntervalMs` | simulation milliseconds per decay step, a positive integer |
 | `types` | exactly the four types, each exactly `{cap, decay}` (highest magnitude; what one decay step removes); integers 0 to 10000 |
 | `evidence` | exactly `presence` and `harm`, each exactly the four types: the signed change one experience makes, -10000 to 10000 |
@@ -58,6 +59,7 @@ Default values:
 | `presence` → `trust` | +100 | a hundred arrivals reach full trust |
 | `harm` → `trust` | -2500 | one harm undoes twenty-five arrivals' trust |
 | `harm` → `fear` | +1500 | seven harms make fear full |
+| `strangerTrust` | optional basis points from 0 to 10000 used for testimony when no trust edge exists, default 5000 |
 | `decayIntervalMs` | 604800000 | one decay step per simulated week |
 | `decay` | `fear` 500, `familiarity` 250, `trust` and `affection` 100 | |
 | `cap` | 10000 for every type | |

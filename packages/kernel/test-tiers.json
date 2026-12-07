@@ -166,6 +166,11 @@
     "seconds": 0.4,
     "claim": "Journals weather water at exact instants with bounded inventory and execution-shape parity"
   },
+  "test/teaching.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Ordinary command validation and directed trust govern a private Tell belief and any later transmission"
+  },
   "test/world-process.journey.test.ts": {
     "tier": 0,
     "seconds": 0.4,

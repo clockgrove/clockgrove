@@ -31,7 +31,12 @@ BEGIN
     OR (OLD.extractor IS NOT NULL
         AND (NEW.extractor, NEW.extractor_version, NEW.extractable_characters)
           IS DISTINCT FROM (OLD.extractor, OLD.extractor_version, OLD.extractable_characters))
-    OR (OLD.extractor IS NULL AND NEW.extractor IS NOT NULL AND NEW.state <> 'extracted') THEN
+    OR (OLD.extractor IS NULL AND NEW.extractor IS NOT NULL AND NEW.state <> 'extracted')
+    OR (NEW.observation IS DISTINCT FROM OLD.observation
+        AND (OLD.observation IS NOT NULL OR NEW.state <> 'observation_recorded'))
+    OR (NEW.observation_interpretation IS DISTINCT FROM OLD.observation_interpretation
+        AND (OLD.observation_interpretation IS NOT NULL OR OLD.state <> 'observation_recorded'
+             OR NEW.state <> 'available')) THEN
     RAISE EXCEPTION 'ingestion request identity is immutable' USING ERRCODE = 'CG006';
   END IF;
   IF NOT (
@@ -41,12 +46,26 @@ BEGIN
     OR (OLD.state = 'extracted' AND NEW.state IN ('chunked', 'failed', 'deleted'))
     OR (OLD.state = 'chunked' AND NEW.state IN ('indexed', 'failed', 'deleted'))
     OR (OLD.state = 'indexed' AND NEW.state IN ('coverage_verified', 'failed', 'deleted'))
-    OR (OLD.state = 'coverage_verified' AND NEW.state IN ('available', 'failed', 'deleted'))
+    OR (OLD.state = 'coverage_verified' AND (
+          NEW.state IN ('failed', 'deleted')
+          OR (NEW.state = 'observation_recorded' AND OLD.authority_mode = 'trusted-external-observation')
+          OR (NEW.state = 'available' AND OLD.authority_mode <> 'trusted-external-observation')))
+    OR (OLD.state = 'observation_recorded' AND NEW.state = 'available')
     OR (OLD.state = 'available' AND NEW.state IN ('superseded', 'retired', 'deleted'))
     OR (OLD.state = 'failed' AND NEW.state = 'deleted')
   ) THEN
     RAISE EXCEPTION 'ingestion request cannot move from % to %', OLD.state, NEW.state
       USING ERRCODE = 'CG006';
+  END IF;
+  -- Recording commits the provenance of the pending proposal. If deletion was already ordered,
+  -- let settling delete the source before the observation can start publication.
+  IF NEW.state = 'observation_recorded'
+     AND clockgrove.ingestion_end_due(OLD.tenant_id, OLD.request_id) = 'deleted' THEN
+    RAISE EXCEPTION 'ingestion observation source is due for deletion' USING ERRCODE = 'CG006';
+  END IF;
+  IF NEW.state = 'available' AND OLD.state = 'observation_recorded'
+     AND NEW.observation_interpretation IS NULL THEN
+    RAISE EXCEPTION 'ingestion observation interpretation is missing' USING ERRCODE = 'CG006';
   END IF;
   IF NEW.state = 'policy_validated'
      AND clockgrove.ingestion_policy_refusal(NEW.tenant_id, NEW.request_id) IS NOT NULL THEN
@@ -275,7 +294,7 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('clockgrove.ingestion:' || t || ':' || q.world_id, 0));
   SELECT count(*) INTO live FROM clockgrove.ingestion_requests AS x
    WHERE x.tenant_id = t AND x.world_id = q.world_id
-     AND x.state IN ('policy_validated', 'artifact_stored', 'extracted', 'chunked', 'indexed', 'coverage_verified',
+     AND x.state IN ('policy_validated', 'artifact_stored', 'extracted', 'chunked', 'indexed', 'coverage_verified', 'observation_recorded',
                      'available');
   IF live >= 1000 THEN
     RETURN 'world_source_limit_reached';
@@ -290,7 +309,7 @@ CREATE FUNCTION clockgrove.ingestion_request_pending(t text, r text, state text,
     AS $$
   SELECT updated < statement_timestamp() - interval '15 minutes'
      AND (state IN ('requested', 'policy_validated', 'artifact_stored', 'extracted', 'chunked', 'indexed',
-                    'coverage_verified')
+                    'coverage_verified', 'observation_recorded')
        OR (state IN ('available', 'failed') AND clockgrove.ingestion_due_end(t, r) IS NOT NULL))
 $$;
 
@@ -333,7 +352,7 @@ BEGIN
   IF (SELECT count(*) FROM clockgrove.ingestion_requests AS x
        WHERE x.tenant_id = NEW.tenant_id AND x.world_id = NEW.world_id
          AND x.state IN ('requested', 'policy_validated', 'artifact_stored', 'extracted', 'chunked', 'indexed',
-                         'coverage_verified', 'available')) >= 1000 THEN
+                         'coverage_verified', 'observation_recorded', 'available')) >= 1000 THEN
     RAISE EXCEPTION 'ingestion world source limit reached' USING ERRCODE = 'CG030';
   END IF;
   RETURN NEW;
@@ -350,7 +369,7 @@ CREATE FUNCTION clockgrove.open_ingestion_requests(p_limit integer) RETURNS TABL
       LEFT JOIN clockgrove.ingestion_reconcile_picks AS p
         ON p.tenant_id = c.tenant_id AND p.request_id = c.request_id
      WHERE c.state IN ('requested', 'policy_validated', 'artifact_stored', 'extracted', 'chunked', 'indexed',
-                       'coverage_verified', 'available', 'failed')
+                       'coverage_verified', 'observation_recorded', 'available', 'failed')
        AND clockgrove.ingestion_request_pending(c.tenant_id, c.request_id, c.state, c.updated_at)
      ORDER BY p.attempted_at NULLS FIRST, c.updated_at, c.tenant_id, c.request_id
      LIMIT greatest(p_limit, 0)
@@ -366,7 +385,7 @@ CREATE FUNCTION clockgrove.open_ingestion_requests(p_limit integer) RETURNS TABL
        SELECT 1 FROM clockgrove.ingestion_requests AS o
         WHERE o.tenant_id = d.tenant_id AND o.request_id = d.request_id
           AND (o.state IN ('requested', 'policy_validated', 'artifact_stored', 'extracted', 'chunked', 'indexed',
-                           'coverage_verified')
+                           'coverage_verified', 'observation_recorded')
             OR (o.state IN ('available', 'failed')
               AND clockgrove.ingestion_due_end(o.tenant_id, o.request_id) IS NOT NULL)))
   )
@@ -398,7 +417,7 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM clockgrove.ingestion_requests AS q
               WHERE q.tenant_id = t AND q.artifact_id = a
-                AND q.state IN ('artifact_stored', 'extracted', 'chunked', 'indexed', 'coverage_verified',
+                AND q.state IN ('artifact_stored', 'extracted', 'chunked', 'indexed', 'coverage_verified', 'observation_recorded',
                                 'available')) THEN
     RETURN 'live';
   END IF;
@@ -508,7 +527,7 @@ CREATE TABLE clockgrove.ingestion_events (
     CONSTRAINT ingestion_events_command_id_check CHECK (((octet_length(command_id) >= 1) AND (octet_length(command_id) <= 1024))),
     CONSTRAINT ingestion_events_event_id CHECK ((event_id = ((request_id || ':'::text) || to_state))),
     CONSTRAINT ingestion_events_from_state CHECK (((from_state IS NULL) = (to_state = 'requested'::text))),
-    CONSTRAINT ingestion_events_from_state_check CHECK ((from_state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text, 'extracted'::text, 'chunked'::text, 'indexed'::text, 'coverage_verified'::text, 'available'::text, 'failed'::text]))),
+    CONSTRAINT ingestion_events_from_state_check CHECK ((from_state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text, 'extracted'::text, 'chunked'::text, 'indexed'::text, 'coverage_verified'::text, 'observation_recorded'::text, 'available'::text, 'failed'::text]))),
     CONSTRAINT ingestion_events_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
     CONSTRAINT ingestion_events_reason CHECK (
 CASE to_state
@@ -518,8 +537,8 @@ CASE to_state
 END),
     CONSTRAINT ingestion_events_sequence_check CHECK ((sequence >= 1)),
     CONSTRAINT ingestion_events_step CHECK (((to_state = 'failed'::text) = (step IS NOT NULL))),
-    CONSTRAINT ingestion_events_step_check CHECK ((step = ANY (ARRAY['policy'::text, 'store'::text, 'extract'::text, 'chunk'::text, 'index'::text, 'coverage'::text, 'publish'::text]))),
-    CONSTRAINT ingestion_events_to_state_check CHECK ((to_state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text, 'extracted'::text, 'chunked'::text, 'indexed'::text, 'coverage_verified'::text, 'available'::text, 'rejected'::text, 'failed'::text, 'superseded'::text, 'retired'::text, 'deleted'::text])))
+    CONSTRAINT ingestion_events_step_check CHECK ((step = ANY (ARRAY['policy'::text, 'store'::text, 'extract'::text, 'chunk'::text, 'index'::text, 'coverage'::text, 'observe'::text, 'publish'::text]))),
+    CONSTRAINT ingestion_events_to_state_check CHECK ((to_state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text, 'extracted'::text, 'chunked'::text, 'indexed'::text, 'coverage_verified'::text, 'observation_recorded'::text, 'available'::text, 'rejected'::text, 'failed'::text, 'superseded'::text, 'retired'::text, 'deleted'::text])))
 );
 
 ALTER TABLE ONLY clockgrove.ingestion_events FORCE ROW LEVEL SECURITY;
@@ -559,6 +578,8 @@ CREATE TABLE clockgrove.ingestion_requests (
     extractor_version text,
     extractable_characters integer,
     failure_reason text,
+    observation jsonb,
+    observation_interpretation jsonb,
     command_id text NOT NULL,
     authority_decision_id text NOT NULL,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
@@ -582,7 +603,20 @@ END)),
     CONSTRAINT ingestion_requests_extractor_check CHECK (((octet_length(extractor) >= 1) AND (octet_length(extractor) <= 64) AND (octet_length(extractor_version) >= 1) AND (octet_length(extractor_version) <= 64) AND (extractable_characters >= 0))),
     CONSTRAINT ingestion_requests_failure_reason CHECK (((failure_reason IS NULL) OR ((failure_reason = 'coverage'::text) AND (state = 'failed'::text) AND (failed_step = 'coverage'::text)))),
     CONSTRAINT ingestion_requests_failed_step CHECK (((state = 'failed'::text) = (failed_step IS NOT NULL))),
-    CONSTRAINT ingestion_requests_failed_step_check CHECK ((failed_step = ANY (ARRAY['policy'::text, 'store'::text, 'extract'::text, 'chunk'::text, 'index'::text, 'coverage'::text, 'publish'::text]))),
+    CONSTRAINT ingestion_requests_failed_step_check CHECK ((failed_step = ANY (ARRAY['policy'::text, 'store'::text, 'extract'::text, 'chunk'::text, 'index'::text, 'coverage'::text, 'observe'::text, 'publish'::text]))),
+    CONSTRAINT ingestion_requests_observation CHECK (
+        (state <> 'observation_recorded' OR observation IS NOT NULL)
+        AND (observation IS NULL OR
+            (authority_mode = 'trusted-external-observation' AND jsonb_typeof(observation) = 'object'
+             AND (observation->>'rawArtifactId') IS NOT DISTINCT FROM artifact_id
+             AND (observation->>'rawSha256') IS NOT DISTINCT FROM source_sha256))
+        AND (observation_interpretation IS NULL OR
+            (observation IS NOT NULL AND jsonb_typeof(observation_interpretation) = 'object'
+             AND (observation_interpretation->>'observationId') IS NOT DISTINCT FROM (observation->>'observationId')
+             AND (observation_interpretation->>'principalId') IS NOT DISTINCT FROM principal_id))
+        AND (observation_interpretation IS NULL
+             OR ((observation_interpretation->>'status' = 'stale')
+                 IS NOT DISTINCT FROM (observation->>'freshness' = 'stale')))),
     CONSTRAINT ingestion_requests_media_type_check CHECK ((media_type = ANY (ARRAY['text/plain'::text, 'text/markdown'::text, 'application/pdf'::text]))),
     CONSTRAINT ingestion_requests_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
     CONSTRAINT ingestion_requests_privacy_class_check CHECK ((privacy_class = ANY (ARRAY['private_cognition'::text, 'conversation'::text, 'operator_evidence'::text]))),
@@ -594,7 +628,7 @@ END)),
     CONSTRAINT ingestion_requests_retention_check CHECK ((retention = ANY (ARRAY['durable'::text, 'ephemeral'::text]))),
     CONSTRAINT ingestion_requests_source_sha256_check CHECK ((source_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT ingestion_requests_staged_source CHECK ((((staged_source IS NOT NULL) = (state = ANY (ARRAY['requested'::text, 'policy_validated'::text]))) AND ((staged_source IS NULL) OR ((octet_length(staged_source) = byte_length) AND (encode(sha256(staged_source), 'hex'::text) = source_sha256))))),
-    CONSTRAINT ingestion_requests_state_check CHECK ((state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text, 'extracted'::text, 'chunked'::text, 'indexed'::text, 'coverage_verified'::text, 'available'::text, 'rejected'::text, 'failed'::text, 'superseded'::text, 'retired'::text, 'deleted'::text]))),
+    CONSTRAINT ingestion_requests_state_check CHECK ((state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text, 'extracted'::text, 'chunked'::text, 'indexed'::text, 'coverage_verified'::text, 'observation_recorded'::text, 'available'::text, 'rejected'::text, 'failed'::text, 'superseded'::text, 'retired'::text, 'deleted'::text]))),
     CONSTRAINT ingestion_requests_target_space_ids_check CHECK (clockgrove.ingestion_target_spaces_valid(target_space_ids))
 );
 
@@ -626,9 +660,9 @@ ALTER TABLE ONLY clockgrove.ingestion_requests
 
 CREATE INDEX ingestion_requests_artifact ON clockgrove.ingestion_requests USING btree (tenant_id, artifact_id) WHERE (artifact_id IS NOT NULL);
 
-CREATE INDEX ingestion_requests_live ON clockgrove.ingestion_requests USING btree (tenant_id, world_id) WHERE (state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text, 'extracted'::text, 'chunked'::text, 'indexed'::text, 'coverage_verified'::text, 'available'::text]));
+CREATE INDEX ingestion_requests_live ON clockgrove.ingestion_requests USING btree (tenant_id, world_id) WHERE (state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text, 'extracted'::text, 'chunked'::text, 'indexed'::text, 'coverage_verified'::text, 'observation_recorded'::text, 'available'::text]));
 
-CREATE INDEX ingestion_requests_open ON clockgrove.ingestion_requests USING btree (updated_at, tenant_id, request_id) WHERE (state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text, 'extracted'::text, 'chunked'::text, 'indexed'::text, 'coverage_verified'::text]));
+CREATE INDEX ingestion_requests_open ON clockgrove.ingestion_requests USING btree (updated_at, tenant_id, request_id) WHERE (state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text, 'extracted'::text, 'chunked'::text, 'indexed'::text, 'coverage_verified'::text, 'observation_recorded'::text]));
 
 CREATE INDEX ingestion_requests_refresh ON clockgrove.ingestion_requests USING btree (tenant_id, world_id, principal_id, client_request_key) WHERE (state = 'available'::text);
 

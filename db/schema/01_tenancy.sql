@@ -222,6 +222,11 @@ CREATE TABLE clockgrove.timeline_partitions (
 
 ALTER TABLE ONLY clockgrove.timeline_partitions FORCE ROW LEVEL SECURITY;
 
+-- The own-event bound of a preview branch (issue 528).
+CREATE FUNCTION clockgrove.branch_event_limit() RETURNS integer
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$ SELECT 100000 $$;
+
 CREATE TABLE clockgrove.timelines (
     tenant_id text NOT NULL,
     world_id text NOT NULL,
@@ -230,8 +235,13 @@ CREATE TABLE clockgrove.timelines (
     state text DEFAULT 'active'::text NOT NULL,
     parent_timeline_id text,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    own_event_count integer DEFAULT 0 NOT NULL,
     CONSTRAINT timelines_kind_check CHECK ((kind = ANY (ARRAY['live'::text, 'branch'::text]))),
-    CONSTRAINT timelines_state_check CHECK ((state = ANY (ARRAY['active'::text, 'archived'::text])))
+    CONSTRAINT timelines_state_check CHECK ((state = ANY (ARRAY['active'::text, 'archived'::text]))),
+    CONSTRAINT timelines_own_event_count_check CHECK (
+      own_event_count BETWEEN 0 AND clockgrove.branch_event_limit()
+      AND (kind = 'branch' OR own_event_count = 0)
+    )
 );
 
 ALTER TABLE ONLY clockgrove.timelines FORCE ROW LEVEL SECURITY;
@@ -401,7 +411,11 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.tenants TO clockgrove_runt
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.timeline_partitions TO clockgrove_runtime;
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.timelines TO clockgrove_runtime;
+-- The branch counter is initialized by its default and moved only by the event trigger.
+GRANT SELECT,DELETE ON TABLE clockgrove.timelines TO clockgrove_runtime;
+GRANT INSERT (tenant_id, world_id, timeline_id, kind, state, parent_timeline_id, created_at),
+      UPDATE (tenant_id, world_id, timeline_id, kind, state, parent_timeline_id, created_at)
+  ON TABLE clockgrove.timelines TO clockgrove_runtime;
 
 GRANT SELECT ON TABLE clockgrove.world_memberships TO clockgrove_world_reader;
 

@@ -12,6 +12,7 @@ import type {
   StoredJournalOutcome,
 } from "@clockgrove/application";
 import {
+  BranchRefusedError,
   JournalAuthorityDecisionMismatchError,
   JournalEventIdCollisionError,
   JournalPreviewEffectRefusedError,
@@ -291,6 +292,12 @@ export function mapDatabaseError(error: unknown, request: JournalExecuteRequest)
       return new PartitionStateIntegrityError("schedule-mismatch");
     case "CG012":
       return new JournalPreviewEffectRefusedError(request.command.commandId);
+    case "CG031":
+      return new BranchRefusedError("branch_event_limit");
+    case "CG032":
+      return new BranchRefusedError("branch_archived");
+    case "CG033":
+      return new BranchRefusedError("timeline_other_world");
     case "55P03":
       return new JournalTimeoutError("lock");
     case "57014":

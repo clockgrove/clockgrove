@@ -97,6 +97,8 @@ import {
 } from "./types.js";
 
 export interface WorldCommandInput {
+  /** Set by the captured observation workflow; the public transport decoder excludes it. */
+  readonly capturedWeather?: true;
   /** Verified credential client; set only by the trusted MCP composition, never the HTTP decoder. */
   readonly mcpClientId?: string;
   readonly clockCommand?: ClockCommand;
@@ -159,6 +161,9 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
   if (PURCHASE_COMMAND_TYPES.includes(command.type) || isPurchaseCommandId(command.commandId))
     throw new ContractDecodeError("command", "reserved for purchases");
   if (isRuleControlCommand(command.type)) decodeRuleControl(command.type, command.payload);
+  // Tell speaks in an actor's name. Only the actor capability route can supply that identity.
+  if (command.type === "social.tell")
+    throw new ContractDecodeError("command", "reserved for actor capability proposals");
   return {
     scope,
     epochs: {
@@ -259,6 +264,7 @@ export function worldCommandBytes(input: WorldCommandInput, principalId: string)
     command: input.command,
     principalId,
     ...(input.mcpClientId === undefined ? {} : { mcpClientId: input.mcpClientId }),
+    ...(input.capturedWeather === true ? { capturedWeather: true } : {}),
   });
 }
 
@@ -387,6 +393,10 @@ export class PostgreSqlCommandOwner {
       tenantId: input.scope.tenantId,
       principalId,
       privacyCeiling: NO_PRIVACY_CEILING,
+      ...(denial.inputs.callerKind === undefined ? {} : { callerKind: denial.inputs.callerKind }),
+      ...(denial.inputs.authentication === undefined
+        ? {}
+        : { authentication: denial.inputs.authentication }),
     };
     let canonical: Awaited<ReturnType<PostgreSqlWorldOwnerReader["route"]>>;
     try {
@@ -457,6 +467,7 @@ export class PostgreSqlCommandOwner {
         ),
         ...this.behaviorPorts(authorization, input.scope),
       },
+      { capturedWeather: input.capturedWeather === true },
     );
   }
   async submit(
@@ -573,6 +584,7 @@ export class PostgreSqlCommandOwner {
         ),
         ...this.behaviorPorts(authorization, input.scope),
       },
+      { capturedWeather: input.capturedWeather === true },
     );
   }
   /**
