@@ -249,6 +249,8 @@ const OUTPUT = z.object({
  * to fill it.
  */
 function commandFieldHint(type: string): string {
+  if (type === "social.lead")
+    return '"recipientId":<actor id>,"destinationId":<destination object>';
   if (type === "social.demonstrate")
     return '"recipientId":<actor id>,"objectId":<resource holder>,"kind":<food or water>';
   if (type === "social.teach")
@@ -283,10 +285,15 @@ export function actorSystem(
     : [];
   const offer = declared.length > 0;
   // Each declared type's own fields (issue 359): the runtime adds schemaVersion and the one unit.
-  const examples = declared.map((type) =>
-    type === "resource.offer"
-      ? '{"capability":"world.command","input":{"type":"resource.offer","objectId":<an offerable object id from the scene>,"kind":<its resource kind>}}'
-      : `{"capability":"world.command","input":{"type":"${type}",${commandFieldHint(type)}}}`,
+  const examples = declared.flatMap((type) =>
+    type === "social.lead"
+      ? [
+          `{"capability":"world.command","input":{"type":"social.lead",${commandFieldHint(type)}}}`,
+          '{"capability":"world.command","input":{"type":"social.lead","guideId":<guide actor>,"invitationId":<witnessed guide command id>}}',
+        ]
+      : type === "resource.offer"
+        ? '{"capability":"world.command","input":{"type":"resource.offer","objectId":<an offerable object id from the scene>,"kind":<its resource kind>}}'
+        : `{"capability":"world.command","input":{"type":"${type}",${commandFieldHint(type)}}}`,
   );
   const example = examples.join(" or ");
   return [
@@ -650,6 +657,7 @@ export function actorWorldCommand(
       ...call.fields,
       ...(call.type === "social.tell" ||
       call.type === "social.teach" ||
+      call.type === "social.lead" ||
       call.type === "social.demonstrate"
         ? {}
         : { quantity: 1 }),

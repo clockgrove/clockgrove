@@ -357,7 +357,10 @@ export function assertResolution(
     state.entities.some(
       (entity) => entity.objectId === id && (entity.lifecycle?.status ?? "active") === "active",
     );
-  const addressed = event.type === "social.told" || event.type === "social.taught";
+  const addressed =
+    event.type === "social.told" ||
+    event.type === "social.taught" ||
+    event.type === "social.lead-offered";
   const participants = addressed
     ? [event.targetId]
     : event.type === "social.demonstrated"
