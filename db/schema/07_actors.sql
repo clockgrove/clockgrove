@@ -358,12 +358,22 @@ BEGIN
     IF frozen IS NULL THEN
       RAISE EXCEPTION 'summary needs a frozen actor manifest' USING ERRCODE = 'CG023';
     END IF;
-    IF generated AND (document.path <> 'summaries/consolidation.md' OR recorded IS NULL
+    IF generated AND EXISTS (SELECT 1 FROM clockgrove.consolidation_jobs job
+      WHERE job.tenant_id=NEW.tenant_id AND job.consolidation_id=NEW.summary_evidence->>'consolidationId'
+        AND job.rebuild_document_id IS NOT NULL
+        AND (job.rebuild_document_id<>NEW.document_id OR job.rebuild_version<>document.current_version)) THEN
+      RAISE EXCEPTION 'rebuild target head has changed' USING ERRCODE='CG024';
+    END IF;
+    IF generated AND ((document.path <> 'summaries/consolidation.md' AND NOT EXISTS (SELECT 1 FROM clockgrove.consolidation_jobs job WHERE job.tenant_id=NEW.tenant_id AND job.consolidation_id=NEW.summary_evidence->>'consolidationId' AND job.rebuild_document_id=NEW.document_id AND job.rebuild_version=document.current_version)) OR recorded IS NULL
        OR recorded IS DISTINCT FROM jsonb_build_object('sentences',NEW.summary_evidence->'sentences')) THEN
       RAISE EXCEPTION 'generated summary must adopt its recorded proposal' USING ERRCODE = 'CG023';
     END IF;
     IF document.actor_id IS NULL AND clockgrove.valid_shared_consolidation_manifest(NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.scope_space_id,NEW.audience_kind,NEW.audience_id,frozen) IS NOT TRUE THEN
       RAISE EXCEPTION 'shared summary has unauthorized model inputs' USING ERRCODE='CG023';
+    END IF;
+    IF EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(frozen->'items','[]') || coalesce(frozen->'publicSources','[]')) item
+      WHERE NOT clockgrove.consolidation_source_available(NEW.tenant_id,NEW.world_id,NEW.timeline_id,item->>'eventId',item->>'payloadHash')) THEN
+      RAISE EXCEPTION 'summary source has been deleted or changed' USING ERRCODE='CG023';
     END IF;
     -- Installed pack resources are immutable. Decide the participant audience from canonical
     -- sources while validating this version, before any session can see its text or citations.

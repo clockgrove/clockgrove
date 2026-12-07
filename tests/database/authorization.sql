@@ -6736,6 +6736,14 @@ BEGIN
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
   END LOOP;
+  IF clockgrove.consolidation_source_available('tenant-b','world-b','timeline-b','event-b-public','hash-event-b-public')
+     OR clockgrove.consolidation_source_available('tenant-a','world-b','timeline-b','event-b-public','hash-event-b-public')
+     OR clockgrove.consolidation_source_available('tenant-a','world-a','timeline-a','missing-source','missing-hash') THEN
+    RAISE EXCEPTION 'rebuild source probe bypassed source or tenant scope';
+  END IF;
+  IF clockgrove.summary_reconstruction_state('tenant-b','foreign-summary',1)<>'non-reconstructible' THEN
+    RAISE EXCEPTION 'rebuild state exposed foreign summary metadata';
+  END IF;
   PERFORM pg_temp.act_as('tenant-a','system:world:world-a');
   BEGIN
     INSERT INTO clockgrove.actor_documents
