@@ -10,6 +10,7 @@ import {
   entityIsActive,
   replayWorldEvents,
   sameCoordinates,
+  shelterMatches,
   type WorldEvent,
   type WorldState,
   worldEventRole,
@@ -147,20 +148,31 @@ export function perceiveWorldEvent(
   source: PerceptionSourceEvent,
   policy: WorldPerceptionPolicy,
   declared: ReadonlySet<string>,
-): { readonly perceptions: RecordedPerception[]; readonly episodes: RecordedPerception[] } {
+): {
+  readonly perceptions: RecordedPerception[];
+  readonly episodes: RecordedPerception[];
+  readonly shelterVisit?: { readonly actorId: string; readonly shelterId: string };
+} {
   const perceptions: RecordedPerception[] = [];
   const formed: RecordedPerception[] = [];
-  const result = { perceptions, episodes: formed };
   const event = source.kernelEvent;
-  if (!PERCEIVABLE.has(event.type)) return result;
+  if (!PERCEIVABLE.has(event.type)) return { perceptions, episodes: formed };
   const entities = state.entities;
   const role = (name: "actor" | "target"): string | null => {
     const id = worldEventRole(event, name);
     return id !== null && entities.some((entity) => entity.objectId === id) ? id : null;
   };
   const actorId = role("actor");
-  const targetId =
-    event.type === "movement.completed" ? emptyArrivalOf(state, actorId) : role("target");
+  const arrival =
+    event.type === "movement.completed" ? observedArrivalTarget(state, actorId) : null;
+  const targetId = arrival?.objectId ?? role("target");
+  const result = {
+    perceptions,
+    episodes: formed,
+    ...(actorId !== null && arrival?.kind === "shelter"
+      ? { shelterVisit: { actorId, shelterId: arrival.objectId } }
+      : {}),
+  };
   const spaceOf = (id: string | null): string | null => {
     const entity =
       id === null ? undefined : entities.find((candidate) => candidate.objectId === id);
@@ -214,14 +226,28 @@ export function perceiveWorldEvent(
 }
 
 /**
- * The empty food holder an actor seeking food arrived at, read after its `movement.completed`: the
- * active holder its `seek-food` names, in its space, frame and coordinates. The arrival's target, so
- * the actor perceives the failed visit; null when it arrived anywhere else.
+ * The target the arriving actor experienced: a failed visit to its empty food holder or a rainy
+ * visit inside the protective cover of the shelter it sought. Unrelated arrivals have no target.
  */
-function emptyArrivalOf(state: WorldState, actorId: string | null): string | null {
+function observedArrivalTarget(
+  state: WorldState,
+  actorId: string | null,
+): { readonly kind: "shelter" | "empty-food"; readonly objectId: string } | null {
   const actor = state.entities.find((entity) => entity.objectId === actorId);
   const action = actor?.selectedAction;
-  if (actor === undefined || action?.kind !== "seek-food") return null;
+  if (actor === undefined || action === undefined) return null;
+  if (action.kind === "seek-shelter" && state.weather.rainIntensity > 0) {
+    const shelter = state.entities.find((entity) => entity.objectId === action.targetObjectId);
+    return shelter !== undefined &&
+      (shelter.shelter?.rainProtection ?? 0) > 0 &&
+      shelterMatches(actor, shelter) &&
+      actor.movement?.segment.waypoints.some(
+        (position) => !shelterMatches(actor, shelter, position),
+      )
+      ? { kind: "shelter", objectId: shelter.objectId }
+      : null;
+  }
+  if (action.kind !== "seek-food") return null;
   const holder = state.entities.find((entity) => entity.objectId === action.targetObjectId);
   return holder !== undefined &&
     entityIsActive(holder) &&
@@ -231,7 +257,7 @@ function emptyArrivalOf(state: WorldState, actorId: string | null): string | nul
     holder.pose.frameId === actor.pose.frameId &&
     holder.pose.frameVersion === actor.pose.frameVersion &&
     sameCoordinates(holder.pose.coordinates, actor.pose.coordinates)
-    ? holder.objectId
+    ? { kind: "empty-food", objectId: holder.objectId }
     : null;
 }
 
