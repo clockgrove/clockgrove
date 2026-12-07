@@ -336,7 +336,6 @@ BEGIN
         'clockgrove.compiled_policy_artifacts', 'clockgrove.actor_policy_bindings', 'clockgrove.actor_policy_retirements',
         'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.partition_cognition',
         'clockgrove.graph_nodes', 'clockgrove.graph_edges', 'clockgrove.graph_evidence',
-        'clockgrove.graph_proposals', 'clockgrove.graph_claims', 'clockgrove.graph_proposal_decisions',
         'clockgrove.snapshot_cognition', 'clockgrove.decision_cognition_reads', 'clockgrove.fork_manifests', 'clockgrove.artifact_references',
         'clockgrove.artifact_data_keys', 'clockgrove.snapshots',
         'clockgrove.delivery_consent', 'clockgrove.deliveries', 'clockgrove.delivery_sink_receipts',
@@ -6544,6 +6543,21 @@ BEGIN
 END;
 $$;
 ROLLBACK;
+
+-- Test: Populated graph attribution fixtures remain isolated under hostile tenant contexts.
+DO $$
+DECLARE table_name text; visible integer; foreign_rows integer;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a','principal-a');
+  FOREACH table_name IN ARRAY ARRAY['graph_proposals','graph_claims','graph_proposal_decisions'] LOOP
+    EXECUTE format('SELECT count(*), count(*) FILTER (WHERE tenant_id <> %L) FROM clockgrove.%I',
+      'tenant-a',table_name) INTO visible,foreign_rows;
+    IF visible <> 1 OR foreign_rows <> 0 THEN
+      RAISE EXCEPTION 'populated graph attribution fixture visibility failed for %',table_name;
+    END IF;
+  END LOOP;
+END;
+$$;
 
 -- A source claim and its immutable operator decision retain their two distinct principals.
 BEGIN;
