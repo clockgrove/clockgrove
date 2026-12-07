@@ -1008,7 +1008,9 @@ CREATE TRIGGER retrieval_source_invalidation AFTER INSERT OR UPDATE OR DELETE ON
 CREATE TRIGGER retrieval_membership_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.world_memberships
  FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
 
-CREATE FUNCTION clockgrove.turn_retrieval_candidates(t text,sid text,scope_name text,q text)
+-- Keep the source timeline of each already-authorized row in the private cache, including
+-- actor memories admitted through a fork manifest. Public lexical rows omit this lookup key.
+CREATE FUNCTION clockgrove.turn_retrieval_candidates_with_origins(t text,sid text,scope_name text,q text)
  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
  SET search_path TO 'pg_catalog','clockgrove' AS $$
 DECLARE s clockgrove.conversation_sessions%ROWTYPE; result jsonb; hashed text; auth text;
@@ -1025,7 +1027,7 @@ BEGIN
  IF can_cache THEN
   PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||s.world_id,740));
   hashed:=encode(sha256(convert_to(q,'UTF8')),'hex');
-  auth:=encode(sha256(convert_to(jsonb_build_array(sid,s.space_id,
+  auth:=encode(sha256(convert_to(jsonb_build_array('candidate-origins-v1',sid,s.space_id,
     clockgrove.runtime_principal_id(),current_setting('app.privacy_ceiling',true))::text,'UTF8')),'hex');
   SELECT candidates INTO result FROM clockgrove.retrieval_cache
    WHERE tenant_id=t AND world_id=s.world_id AND timeline_id=s.timeline_id
@@ -1035,14 +1037,16 @@ BEGIN
  END IF;
  IF scope_name='actor' THEN
   SELECT coalesce(jsonb_agg(to_jsonb(c)),'[]'::jsonb) INTO result FROM (
-   SELECT source_kind,source_id,revision,byte_length,source_hash,rank,relationship,
-    content AS disclosure_text,'actor'::text AS scope,NULL::integer AS chunk_ordinal
-   FROM clockgrove.actor_memory_candidates(t,sid,q)
+   SELECT m.source_kind,m.source_id,m.revision,m.byte_length,m.source_hash,m.rank,m.relationship,
+    m.content AS disclosure_text,'actor'::text AS scope,NULL::integer AS chunk_ordinal,
+    (SELECT i.timeline_id FROM clockgrove.cognitive_search i
+      WHERE i.tenant_id=t AND i.event_id=m.event_id) AS origin_timeline_id
+   FROM clockgrove.actor_memory_candidates(t,sid,q) m
   ) c;
  ELSE
   SELECT coalesce(jsonb_agg(to_jsonb(c)),'[]'::jsonb) INTO result FROM (
    SELECT source_kind,source_id,revision,byte_length,source_hash,rank,relationship,
-    NULL::text AS disclosure_text,scope,chunk_ordinal
+    NULL::text AS disclosure_text,scope,chunk_ordinal,s.timeline_id AS origin_timeline_id
    FROM clockgrove.turn_source_candidates(t,sid,q,ARRAY[scope_name])
   ) c;
  END IF;
@@ -1055,6 +1059,14 @@ BEGIN
   hashed,auth,result,statement_timestamp()+interval '10 minutes','system:world:'||s.world_id);
  RETURN result;
 END
+$$;
+REVOKE ALL ON FUNCTION clockgrove.turn_retrieval_candidates_with_origins(text,text,text,text) FROM PUBLIC;
+
+CREATE FUNCTION clockgrove.turn_retrieval_candidates(t text,sid text,scope_name text,q text)
+ RETURNS jsonb LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+ SELECT coalesce(jsonb_agg(value-'origin_timeline_id' ORDER BY ordinality),'[]'::jsonb)
+ FROM jsonb_array_elements(clockgrove.turn_retrieval_candidates_with_origins(t,sid,scope_name,q))
+ WITH ORDINALITY
 $$;
 REVOKE ALL ON FUNCTION clockgrove.turn_retrieval_candidates(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.turn_retrieval_candidates(text,text,text,text) TO clockgrove_runtime;
