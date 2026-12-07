@@ -521,10 +521,22 @@ it.skipIf(!isNativeWorldOwnerChild())(
               model_calls: 0,
             },
           ]);
-        } finally {
+          await client.query("COMMIT");
+        } catch (error) {
           await client.query("ROLLBACK");
+          throw error;
         }
       });
+      const answer = await owner.request(
+        "/v1/runtime/runs/inspect",
+        { version: 1, ...owner.scope, runId: "policy-evidence-run" },
+        INSPECTOR,
+      );
+      expect(answer.status).toBe(200);
+      const walk = decodeRunWalk(answer.body);
+      expect(walk.runs[0]?.steps.map((step) => step.evaluationId)).toEqual([
+        `policy-evaluation:${createHash("sha256").update('["clockgrove-canonical-v1",["string","activation-one"]]').digest("hex")}`,
+      ]);
     });
   },
   60_000,
