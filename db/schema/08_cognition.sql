@@ -1860,6 +1860,11 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.shared_consolidation_source(text,text,text,text,text,text,text,text), clockgrove.valid_shared_consolidation_manifest(text,text,text,text,text,text,jsonb), clockgrove.scoped_summary_reader(text,text,text,text,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.shared_consolidation_source(text,text,text,text,text,text,text,text), clockgrove.valid_shared_consolidation_manifest(text,text,text,text,text,text,jsonb), clockgrove.scoped_summary_reader(text,text,text,text,integer) TO clockgrove_runtime;
 
+-- The job retains both the raw model proposal and its frozen source IDs.
+CREATE POLICY shared_job_read_guard ON clockgrove.consolidation_jobs AS RESTRICTIVE FOR SELECT USING (
+  actor_id IS NOT NULL OR clockgrove.runtime_principal_id()='system:world:'||world_id
+  OR clockgrove.valid_shared_consolidation_manifest(
+    tenant_id,world_id,timeline_id,space_id,audience_kind,audience_id,manifest));
 CREATE POLICY shared_document_reader ON clockgrove.actor_documents FOR SELECT USING (actor_id IS NULL AND clockgrove.scoped_summary_reader(tenant_id,world_id,timeline_id,document_id));
 CREATE POLICY shared_version_reader ON clockgrove.actor_document_versions FOR SELECT USING (actor_id IS NULL AND clockgrove.scoped_summary_reader(tenant_id,world_id,timeline_id,document_id,version));
 CREATE POLICY shared_document_read_guard ON clockgrove.actor_documents AS RESTRICTIVE FOR SELECT USING (actor_id IS NOT NULL OR clockgrove.runtime_principal_id()='system:world:'||world_id OR clockgrove.scoped_summary_reader(tenant_id,world_id,timeline_id,document_id));

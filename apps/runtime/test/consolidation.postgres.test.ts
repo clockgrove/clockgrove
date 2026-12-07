@@ -375,6 +375,21 @@ describe("consolidation jobs over PostgreSQL", () => {
           principalId: decodeOpaqueId(auth.principalId, "PrincipalId"),
         };
       };
+      const storedWorldSummaries = (auth: ReturnType<typeof reader>) =>
+        withClientTransaction(client, { authorization: auth }, async () => {
+          const result = await client.query(
+            `SELECT summary->'sentences'->0->>'text' AS sentence FROM clockgrove.consolidation_jobs
+              WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND audience_kind='world'
+                AND state='committed' ORDER BY slot`,
+            [TENANT, WORLD, TIMELINE],
+          );
+          return result.rows;
+        });
+      const auditReader = reader("a", ["private_cognition", "public_scene"]);
+      expect(await storedWorldSummaries(auditReader)).toEqual([
+        { sentence: "The keeper is a parent." },
+      ]);
+      expect(await storedWorldSummaries(reader("a", ["private_cognition"]))).toEqual([]);
       expect(
         (await documents.scopedSummaries(reader("a", ["public_scene"]), scope)).map(
           (row) => row.content,
@@ -525,6 +540,10 @@ describe("consolidation jobs over PostgreSQL", () => {
       await database.truth(
         "UPDATE clockgrove.world_memberships SET revoked_at=now() WHERE membership_id='member-other'",
       );
+      expect(await storedWorldSummaries(auditReader)).toEqual([
+        { sentence: "The keeper is a parent." },
+        { sentence: "The keeper reports sunshine." },
+      ]);
       await withClientTransaction(client, { authorization: sharedReader }, async () => {
         expect(
           [
