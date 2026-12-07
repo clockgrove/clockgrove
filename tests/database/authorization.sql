@@ -5852,9 +5852,9 @@ DECLARE
   -- world, request, artifact, extractor, page, byte_end, content hash, principal.
   chunk_sql text := $q$INSERT INTO clockgrove.ingestion_chunks (tenant_id, world_id, timeline_id,
       request_id, ordinal, artifact_id, source_sha256, extractor, extractor_version, page, byte_start,
-      byte_end, content, content_sha256, characters, privacy_class, principal_id)
+      byte_end, content, content_sha256, characters, privacy_class, principal_id, authority_mode)
     VALUES ('tenant-a', %L, 'timeline-a', %L, 0, %L, encode(sha256(convert_to('source', 'UTF8')), 'hex'),
-      %L, '1', %s, 0, %s, 'alpha beta gamma', %L, 14, 'conversation', %L)$q$;
+      %L, '1', %s, 0, %s, 'alpha beta gamma', %L, 14, 'conversation', %L, 'unverified-artifact')$q$;
   good text := encode(sha256(convert_to('alpha beta gamma', 'UTF8')), 'hex');
   index_sql text := $q$INSERT INTO clockgrove.cognitive_search (tenant_id, world_id, timeline_id,
     event_id, source_kind, source_id, chunk_ordinal, revision, epistemic, content, byte_length,

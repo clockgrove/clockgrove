@@ -1,6 +1,6 @@
 # Context ingestion
 
-A principal hands a world a source (a text or PDF file) with a declared scope, privacy class,
+A principal hands a world a source (a text, PDF or voice memo file) with a declared scope, privacy class,
 authority mode, retention and refresh policy. The source is checked against the requester's grants,
 stored as an immutable encrypted artifact, and processed durably. Its [chunks](#chunks) trace to
 exact spans and become searchable after coverage verification and publication. Ingestion records
@@ -37,7 +37,7 @@ carries it, and no other grant implies it.
 | `retention` | `durable` or `ephemeral`; decides only whether the source is later `retired` ([ends](#ends)) |
 | `refresh` | `none` or `supersede`; decides only whether it is later `superseded` |
 | `clientRequestKey` | 1 to 128 characters of `[A-Za-z0-9._:-]` |
-| `source.mediaType` | `text/plain`, `text/markdown` (valid UTF-8) or `application/pdf` (starts `%PDF-`) |
+| `source.mediaType` | `text/plain`, `text/markdown` (valid UTF-8), `application/pdf` (starts `%PDF-`), `audio/ogg` (Opus) or `audio/mp4` (AAC) |
 
 After session verification the route reads and parses the body once. Sources can contain at most
 20 MiB decoded (20,971,520 bytes). Bodies over `INGESTION_MAX_REQUEST_BYTES` (base64 of 20 MiB plus
@@ -141,13 +141,13 @@ decision. The transitions themselves write no world event, schedule or dispatch.
     the SHA-256 of the length-framed `clockgrove-ingestion-artifact-v3`, world, timeline, space and
     class.
   - The stored class is `durable`; the stored media type is `application/pdf` for bytes starting
-    `%PDF-`, else `text/plain`. Each request keeps its own declared media type and retention.
+    `%PDF-`, the validated audio container type for a voice memo, else `text/plain`. Each request keeps its own declared media type and retention.
   - After `n` tombstones of that ID, the step stores generation `<artifact id>:<n+1>`.
   - Identical bytes and scope reuse one bucket object without another put.
   - Leaving `policy_validated` clears the staged bytes.
 - **extract** reads the stored artifact and records `extracted` with the extractor, its version and
   the extractable characters (non-whitespace code points of the extracted text).
-- **chunk** extracts again with the recorded version, splits the text ([chunks](#chunks)) and records
+- **chunk** reuses the recorded transcript for audio (documents extract again with the recorded version), splits the text ([chunks](#chunks)) and records
   `chunked` with every chunk in one transaction.
 - **index** sends missing chunk references to `cognitive-indexing` in batches of up to 100. The
   system principal indexes each request, ordinal, chunk hash and index version once. PostgreSQL
@@ -193,7 +193,8 @@ Settling never writes `failed`. When its retries run out the instance errors and
 it.
 
 A request's chunks and search rows are deleted in the transaction that moves it to `failed` or any
-end. A late Queue delivery leaves them erased.
+end. An ended request's recorded transcript is cleared in that same transaction; its receipt keeps
+only the transcript hash. A late Queue delivery leaves them erased.
 
 An artifact is tombstoned (`clockgrove.artifact_tombstones`, via
 `clockgrove.tombstone_ingestion_artifact`, by the world's system principal) once no request from
@@ -236,3 +237,33 @@ the source is available and the reader has committed membership in the requested
 (or the requested space for a world-target source),
 world and timeline, with both privacy ceilings admitting its class. Each result names its request,
 chunk ordinal, index version and chunk hash. Turn-time retrieval remains a separate path.
+
+## Voice memos
+
+Issue #546 bounds voice memos to ten minutes (600,000 ms). Before recording a request, the runtime
+uses pinned `music-metadata` 13.0.5 to parse actual bytes, validate Ogg Opus or MP4 AAC, and measure
+duration. Unknown duration, another codec, video or malformed media answers `unsupported_media_type`
+(415); audio over ten minutes answers `audio_too_long` (413). Neither refusal stores a request.
+
+Extraction calls the model gateway transcription port once: live runs use `elevenlabs/scribe-v2`
+through the pinned AI SDK 7.0.187 and Gateway 4.0.160, resolving the same `AI_GATEWAY_API_KEY` as
+decisions. The adapter requests ElevenLabs word timestamps, with speaker identification and audio
+event tagging disabled. Offline runs without the credential use explicitly named `scripted-transcription`
+version `1` (a fixed demonstration transcript); CI supplies a finite scripted transcript. These are
+scripted evidence, not a live transcription claim.
+
+The extract transaction records the transcript's words and millisecond timings on the request along
+with the transcriber model, adapter version and extractable character count. Serialized transcript
+data uses the existing 20 MiB source-payload ceiling. Chunking and workflow
+replay read that committed transcript and make no model call. Provider failures, missing timestamps or
+invalid word timing consume the workflow's existing retries, then end `failed` at `extract` with reason
+`transcription_unavailable`. The encrypted audio stays readable. Retrying with a new `clientRequestKey`
+reuses those immutable bytes and can complete when transcription recovers.
+
+Words are joined with single spaces and packed in order into spans of at most 30,000 ms or 2,000
+Unicode code points. Chunk byte ranges refer to that recorded text. Each chunk records `start_ms`,
+`end_ms`, source audio SHA-256, transcriber model and version, its own text SHA-256 and the source's
+`authority_mode`. Every word must have ordered integral timestamps within the ten-minute bound;
+an individual word beyond either chunk bound fails extraction. PostgreSQL enforces span bounds,
+hash and authority provenance. Participant testimony remains attributed testimony: a claim such as
+“the mayor is dead” can be retrieved and changes no world event, belief or graph fact.

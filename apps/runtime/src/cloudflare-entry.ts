@@ -54,6 +54,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { DecisionAdapter } from "@clockgrove/model-gateway";
+import { AiSdkTranscriptionAdapter, ScriptedTranscriber } from "@clockgrove/model-gateway";
 import {
   activationEventPage,
   activationEventSubscribers,
@@ -845,6 +846,7 @@ export function withIngestionPorts<T>(
     | "METRICS"
     | "HYPERDRIVE"
     | "COGNITIVE_INDEXING_QUEUE"
+    | "AI_GATEWAY_API_KEY"
     | "WORLD_AUTHORIZATION_DATABASE_URL"
     | "WORLD_DO"
   >,
@@ -857,6 +859,17 @@ export function withIngestionPorts<T>(
       store: new PostgreSqlIngestionStore(client),
       artifacts,
       pdf: unpdfExtractor,
+      transcription: env.AI_GATEWAY_API_KEY
+        ? new AiSdkTranscriptionAdapter((reference) =>
+            reference === "AI_GATEWAY_API_KEY" ? env.AI_GATEWAY_API_KEY : undefined,
+          )
+        : new ScriptedTranscriber([
+            {
+              model: "scripted-transcription",
+              version: "1",
+              words: [{ text: "Scripted voice memo.", startMs: 0, endMs: 1000 }],
+            },
+          ]),
       externalObservations: capturedObservationPorts(client, {
         withOwner: (callback) => withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", callback),
         worldAuthority: {

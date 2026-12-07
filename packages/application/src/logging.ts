@@ -150,6 +150,7 @@ export type RuntimeResponseCode =
   | "invalid_ingestion_request"
   | "unsupported_media_type"
   | "source_too_large"
+  | "audio_too_long"
   | "ingestion_request_conflict"
   | "world_source_limit_reached"
   | "invalid_ingestion_deletion"
