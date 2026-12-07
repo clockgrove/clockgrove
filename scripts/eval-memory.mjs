@@ -23,7 +23,11 @@ if (args[0] === "--suite" && args[1] === "vector") {
   runVectorSuite(args.slice(2));
   process.exit(0);
 }
-assert.equal(args[0], "--suite", "usage: pnpm eval:memory --suite retrieval|consolidation|vector [--out file]");
+assert.equal(
+  args[0],
+  "--suite",
+  "usage: pnpm eval:memory --suite retrieval|consolidation|vector [--out file]",
+);
 assert.equal(args[1], "retrieval", "unknown memory suite");
 assert.ok(args.length === 2 || (args.length === 4 && args[2] === "--out"));
 const root = path.resolve(import.meta.dirname, "..");
