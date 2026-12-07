@@ -335,28 +335,28 @@ export function evaluateBoundPolicy(
     status: binding.status,
   });
   const inputManifest = freezeCompiledPolicyInputs(manifest.values);
-  const evaluation = evaluateCompiledPolicy(compiled, inputManifest);
-  const outcome: BoundPolicyOutcome =
-    binding.status === "stale"
-      ? { status: "invalidated", reason: "stale" }
-      : binding.status === "expired" || binding.status === "retired"
-        ? { status: "abstained", reason: binding.status }
-        : evaluation.outcome.status === "proposed"
-          ? { ...evaluation.outcome, status: "evaluated" }
-          : evaluation.outcome;
+  const inputManifestHash = sha256Hex(canonicalBytes(inputManifest));
+  const { artifactHash, status } = retainedBinding;
+  const evaluatorVersion = COMPILED_POLICY_EVALUATOR_VERSION;
+  let outcome: BoundPolicyOutcome;
+  if (status === "stale") {
+    outcome = { status: "invalidated", reason: "stale" };
+  } else if (status === "expired" || status === "retired") {
+    outcome = { status: "abstained", reason: status };
+  } else {
+    const decision = decide(compiled.artifact, inputManifest);
+    outcome = decision.status === "proposed" ? { ...decision, status: "evaluated" } : decision;
+  }
   return Object.freeze({
-    ...evaluation,
+    schemaVersion: 1,
+    evaluatorVersion,
+    artifactHash,
+    inputManifestHash,
     binding: retainedBinding,
     inputManifest,
     outcome: Object.freeze(outcome),
     resultHash: sha256Hex(
-      canonicalBytes([
-        evaluation.artifactHash,
-        evaluation.inputManifestHash,
-        evaluation.evaluatorVersion,
-        retainedBinding,
-        outcome,
-      ]),
+      canonicalBytes([artifactHash, inputManifestHash, evaluatorVersion, retainedBinding, outcome]),
     ),
   });
 }

@@ -180,19 +180,31 @@ describe("binding-aware policy evaluation", () => {
     );
     expect(evaluateBoundPolicy(compiled, first.binding, first.inputManifest)).toEqual(first);
     const novel = freezeCompiledPolicyInputs({});
-    expect(evaluateBoundPolicy(compiled, binding, novel).outcome).toEqual({
-      status: "abstained",
-      reason: "novel",
-    });
-    expect(evaluateBoundPolicy(compiled, { ...binding, status: "stale" }, novel).outcome).toEqual({
+    const readEnvelope = vi.fn(() => compiled.artifact.inputs);
+    const observed = {
+      ...compiled,
+      artifact: {
+        ...compiled.artifact,
+        get inputs() {
+          return readEnvelope();
+        },
+      },
+    };
+    expect(evaluateBoundPolicy(observed, { ...binding, status: "stale" }, novel).outcome).toEqual({
       status: "invalidated",
       reason: "stale",
     });
     for (const status of ["expired", "retired"] as const)
-      expect(evaluateBoundPolicy(compiled, { ...binding, status }, novel).outcome).toEqual({
+      expect(evaluateBoundPolicy(observed, { ...binding, status }, novel).outcome).toEqual({
         status: "abstained",
         reason: status,
       });
+    expect(readEnvelope).not.toHaveBeenCalled();
+    expect(evaluateBoundPolicy(observed, binding, novel).outcome).toEqual({
+      status: "abstained",
+      reason: "novel",
+    });
+    expect(readEnvelope).toHaveBeenCalled();
     expect(
       evaluateBoundPolicy(compiled, { ...binding, adoptionOrdinal: 2 }, manifest).resultHash,
     ).not.toBe(first.resultHash);
