@@ -3156,6 +3156,7 @@ function runWorld(
     );
     if (scheduled !== undefined)
       reschedule(scheduled, (at + policy.decisionIntervalMs) as SimTimeMs);
+    redecideImpossible(at, new Set([actor.objectId]));
   } else if (spec.move !== undefined) {
     // A movement or portal command moves the world time to its last event. Up to each of its
     // events, the world time it passes runs as in `world.advance`, through the same systems and in

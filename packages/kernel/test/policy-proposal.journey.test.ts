@@ -60,3 +60,54 @@ it("validates a policy proposal before reusing the utility movement plan", async
     stopped.world.state.entities.find((actor) => actor.objectId === actorId)?.selectedAction,
   ).toEqual({ kind: "stay" });
 });
+
+it("brings another actor's decision forward when a policy exhausts its food", async () => {
+  const start = await utilityWorld(
+    WITH({
+      actors: [
+        ["a-weather", null],
+        ["b-weather", null],
+      ],
+      starts: [
+        [0, 0],
+        [2000, 0],
+      ],
+      items: [food("bin", [0, 0], 2)],
+    }),
+  );
+  const propose = (world: typeof start, actor: string, hash: string) => {
+    const input = commandInput(
+      world,
+      "actor.policy-propose" as "world.advance",
+      `policy-command:${hash.repeat(64)}`,
+      {
+        evaluationId: `policy-evaluation:${hash.repeat(64)}`,
+        proposal: { kind: "seek-food", targetObjectId: "bin" },
+      },
+    );
+    if (input.input.kind !== "command") throw new Error("command expected");
+    const actorId = world.state.entities.find((entity) => entity.objectId === actor)!.objectId;
+    return applyCommand(world, {
+      ...input,
+      attribution: { ...input.attribution, effectiveActorId: actorId },
+      input: {
+        kind: "command",
+        command: {
+          ...input.input.command,
+          attribution: { ...input.input.command.attribution, effectiveActorId: actorId },
+        },
+      },
+      policyProposalAuthorized: true,
+    });
+  };
+  const walking = propose(start, "b-weather", "c");
+  const due = (world: typeof start, actor: string) =>
+    world.schedules.find((item) => item.payload.objectId === actor)?.dueAt;
+  expect(due(walking.world, "b-weather")).toBe(1000n);
+  const consumed = propose(walking.world, "a-weather", "d");
+  expect(
+    consumed.world.state.entities.find((entity) => entity.objectId === "bin")?.resource?.quantity,
+  ).toBe(0);
+  expect(due(consumed.world, "b-weather")).toBe(0n);
+  expect(due(consumed.world, "a-weather")).toBe(1000n);
+});
