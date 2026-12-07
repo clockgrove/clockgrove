@@ -87,12 +87,15 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
     -- caller's private ceiling, as does the speaker's directional relationship table below.
     LEFT JOIN clockgrove.cognitive_events AS event
       ON event.tenant_id = item.tenant_id AND event.event_id = item.event_id
+     AND clockgrove.runtime_can_access(event.tenant_id,event.privacy_class)
     LEFT JOIN LATERAL (
       SELECT max(subject.rank)::integer AS rank
         FROM (
           SELECT sum(edge.magnitude) AS rank
             FROM clockgrove.actor_relationships AS edge
-           WHERE edge.tenant_id = session.tenant_id AND edge.world_id = session.world_id
+           WHERE clockgrove.runtime_can_access(edge.tenant_id,edge.privacy_class)
+             AND clockgrove.runtime_world_cognition_reader(edge.tenant_id,edge.world_id)
+             AND edge.tenant_id = session.tenant_id AND edge.world_id = session.world_id
              AND edge.timeline_id = session.timeline_id AND edge.actor_id = session.actor_id
              AND edge.to_actor_id <> session.actor_id
              AND edge.relationship_type IN ('familiarity', 'affection')

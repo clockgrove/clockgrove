@@ -115,6 +115,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'graph_edges', 'insert_update'),
   ('clockgrove', 'graph_evidence', 'append_only'),
   ('clockgrove', 'cognitive_search', 'journal_append'),
+  ('clockgrove', 'retrieval_cache', 'none'),
   ('clockgrove', 'ingestion_requests', 'ingestion'),
   ('clockgrove', 'ingestion_events', 'journal_append'),
   ('clockgrove', 'ingestion_reconcile_picks', 'none'),
@@ -5024,7 +5025,20 @@ BEGIN
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
   END LOOP;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', talk);
+  IF jsonb_array_length(clockgrove.turn_retrieval_candidates('tenant-a','session-m1','actor','snack food')) <> 3 THEN
+    RAISE EXCEPTION 'actor cache did not contain its three authorized matches';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a');
   PERFORM pg_temp.memory_index('memory-x-pending', 'system:world:world-a');
+  PERFORM pg_temp.act_as('tenant-a','principal-a',talk);
+  IF (SELECT array_agg(value->>'source_id' ORDER BY value->>'source_id')
+      FROM jsonb_array_elements(clockgrove.turn_retrieval_candidates('tenant-a','session-m1','actor','snack food')))
+       IS DISTINCT FROM ARRAY['belief-x','episode-x','memory-x-branch','memory-x-pending'] THEN
+    RAISE EXCEPTION 'actor cache survived its source index write in the same transaction';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a','system:world:world-a');
+
   IF (SELECT count(*) FROM clockgrove.cognitive_search WHERE event_id = 'memory-x-pending') <> 1 THEN
     RAISE EXCEPTION 'the world''s system principal did not index its own event';
   END IF;
@@ -5870,7 +5884,13 @@ BEGIN
   PERFORM pg_temp.act_as('tenant-a', 'principal-a', ceiling);
   PERFORM pg_temp.ingestion_decide('cmd-request');
   FOREACH request IN ARRAY ARRAY[r_text, r_short, r_waiting] LOOP
-    EXECUTE pg_temp.ingestion_request_sql(request, 'cmd-request');
+    IF request=r_waiting THEN
+      EXECUTE replace(replace(pg_temp.ingestion_request_sql(request,'cmd-request',targets=>ARRAY[]::text[]),
+        'target_space_ids, retention','target_space_ids, target_world, retention'),
+        '::text[], ''durable''','::text[], true, ''durable''');
+    ELSE
+      EXECUTE pg_temp.ingestion_request_sql(request, 'cmd-request');
+    END IF;
   END LOOP;
   -- r_text and r_short reach `extracted`: 14 and 100 extractable characters. r_waiting stays requested.
   PERFORM pg_temp.act_as('tenant-a', system_a, ceiling);
@@ -5957,7 +5977,24 @@ BEGIN
   EXECUTE pg_temp.ingestion_move_sql(r_short, 'failed', 'cmd-chunks-failed',
     ', failed_step = ''coverage'', failure_reason = ''coverage''');
   PERFORM pg_temp.ingestion_decide('cmd-chunks-available');
+  PERFORM pg_temp.act_as('tenant-a','principal-a',ceiling);
+  INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
+    VALUES ('tenant-a','session-cache-source','principal-a','persona-a');
+  INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
+    VALUES ('tenant-a','session-cache-source','world-a','timeline-a','partition-a','space-a','actor-x','cognitive');
+  IF clockgrove.turn_retrieval_candidates('tenant-a','session-cache-source','space','beta') <> '[]'::jsonb
+    OR clockgrove.turn_retrieval_candidates('tenant-a','session-cache-source','world','beta') <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'unpublished sources entered the cache';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a',system_a,ceiling);
   EXECUTE pg_temp.ingestion_move_sql(r_text, 'available', 'cmd-chunks-available');
+  PERFORM pg_temp.act_as('tenant-a','principal-a',ceiling);
+  IF clockgrove.turn_retrieval_candidates('tenant-a','session-cache-source','space','beta')->0->>'source_id'
+      IS DISTINCT FROM r_text THEN
+    RAISE EXCEPTION 'space cache survived publication in the same transaction';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a',system_a,ceiling);
+
 
   -- Listing and ranking are available only inside the target membership and both privacy ceilings.
   FOR attempt IN SELECT * FROM (VALUES
@@ -5998,6 +6035,10 @@ BEGIN
     IF (SELECT count(*) FROM clockgrove.turn_source_candidates('tenant-a', attempt.session, 'beta'))
        <> attempt.expected THEN
       RAISE EXCEPTION 'turn source scope leaked for %/%/%', attempt.tenant, attempt.principal, attempt.session;
+    END IF;
+    IF jsonb_array_length(clockgrove.turn_retrieval_candidates(
+      'tenant-a',attempt.session,'space','beta')) <> attempt.expected THEN
+      RAISE EXCEPTION 'source cache crossed session, tenant, principal or privacy authorization';
     END IF;
     IF attempt.expected = 1 AND (SELECT array_agg(scope || ':' || source_id)
       FROM clockgrove.turn_source_candidates('tenant-a', attempt.session, 'beta'))
@@ -6059,6 +6100,31 @@ BEGIN
      OR EXISTS (SELECT 1 FROM clockgrove.cognitive_search WHERE source_id = r_short) THEN
     RAISE EXCEPTION 'the failed request''s chunk was not removed alone';
   END IF;
+  -- A world-targeted publication invalidates an already cached empty world result.
+  PERFORM pg_temp.act_as('tenant-a','principal-a',ceiling);
+  IF clockgrove.turn_retrieval_candidates('tenant-a','session-cache-source','world','beta') <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'world cache was not initially empty';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a',system_a,ceiling);
+  EXECUTE pg_temp.ingestion_move_sql(r_waiting,'policy_validated','cmd-chunks-policy_validated');
+  EXECUTE pg_temp.ingestion_move_sql(r_waiting,'artifact_stored','cmd-chunks-artifact_stored',
+    ', staged_source=NULL, artifact_id=''ingestion-source:chunks''');
+  EXECUTE pg_temp.ingestion_move_sql(r_waiting,'extracted','cmd-chunks-extracted',
+    ', extractor=''clockgrove-utf8'', extractor_version=''1'', extractable_characters=14');
+  EXECUTE format(chunk_sql,'world-a',r_waiting,'ingestion-source:chunks','clockgrove-utf8','NULL',16,good,system_a);
+  EXECUTE pg_temp.ingestion_move_sql(r_waiting,'chunked','cmd-chunks-chunked');
+  EXECUTE replace(replace(format(index_sql,r_waiting,good,system_a,'{}'),
+    'principal_id, target_space_ids)','principal_id, target_space_ids, target_world)'),
+    '::text[])','::text[],true)');
+  EXECUTE pg_temp.ingestion_move_sql(r_waiting,'indexed','cmd-chunks-indexed');
+  EXECUTE pg_temp.ingestion_move_sql(r_waiting,'coverage_verified','cmd-chunks-coverage_verified');
+  EXECUTE pg_temp.ingestion_move_sql(r_waiting,'available','cmd-chunks-available');
+  PERFORM pg_temp.act_as('tenant-a','principal-a',ceiling);
+  IF clockgrove.turn_retrieval_candidates('tenant-a','session-cache-source','world','beta')->0->>'source_id'
+    IS DISTINCT FROM r_waiting THEN
+    RAISE EXCEPTION 'world cache survived publication in the same transaction';
+  END IF;
+
 END;
 $$;
 ROLLBACK;
