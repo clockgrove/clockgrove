@@ -853,7 +853,10 @@ export class TurnFibers {
         summary: "Refused before the world: not_executable",
         evidence: await evidence({ refused: "not_executable" }),
       };
-    const { type, ...fields } = decision.input as { type: string } & Record<string, string>;
+    const { type, ...fields } = decision.input as { type: string } & Record<
+      string,
+      string | readonly string[]
+    >;
     const record = await this.host.submitCommand(participant, fiber, proposal, { type, fields });
     return {
       ...record,
