@@ -128,12 +128,13 @@ it("records the manifest of a turn assembled at every configured limit and refus
           })),
           historyWindow: window,
           retrieved,
+          vectorUnavailable: true,
         },
         async (source) => (source.source === "message" ? `Line ${source.sequence}` : "Hello"),
         async (memory) => memoryText(memory),
       );
       expect(assembled.entries.length).toBe(CONTEXT_MANIFEST_MAX_ENTRIES);
-      expect(CONTEXT_MANIFEST_MAX_ENTRIES).toBe(383);
+      expect(CONTEXT_MANIFEST_MAX_ENTRIES).toBe(384);
 
       const manifests = new PostgreSqlContextManifests(client);
       const record = (runId: string, entries: ContextManifest["entries"]) =>

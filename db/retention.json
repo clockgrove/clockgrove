@@ -90,5 +90,6 @@
   "clockgrove.graph_claims": "bounded by source proposals (#559): at most 512 proposals per source, one claim and one immutable decision per proposal; retained for world lifetime with source provenance.",
   "clockgrove.graph_proposal_decisions": "bounded by source proposals (#559): at most 512 proposals per source, one claim and one immutable decision per proposal; retained for world lifetime with source provenance.",
   "clockgrove.cognitive_embeddings": "Rebuildable projection: at most one row per indexed item hash, alias and version in a world timeline; retained versions coexist until an explicit projection switch, never changing canonical records. New versions grow only through explicit rebuilds; no automatic retry or append loop.",
-  "clockgrove.embedding_routes": "One immutable route identity per tenant/world/alias/version explicitly rebuilt, retained alongside its embedding rows so a version cannot mix model identities or dimensions."
+  "clockgrove.embedding_routes": "One immutable route identity per tenant/world/alias/version explicitly rebuilt, retained alongside its embedding rows so a version cannot mix model identities or dimensions.",
+  "clockgrove.embedding_sweeps": "One recovery timestamp per scheduled ready world, removed with the world. Contains no item identities, counts or text."
 }
