@@ -358,7 +358,12 @@ export function assertResolution(
       (entity) => entity.objectId === id && (entity.lifecycle?.status ?? "active") === "active",
     );
   const addressed = event.type === "social.told" || event.type === "social.taught";
-  for (const id of addressed ? [event.targetId] : [event.actorId, event.targetId])
+  const participants = addressed
+    ? [event.targetId]
+    : event.type === "social.demonstrated"
+      ? [event.actorId]
+      : [event.actorId, event.targetId];
+  for (const id of participants)
     if (id !== null && active(id))
       check(
         actors.some((reason) => reason.observerId === id),

@@ -249,6 +249,8 @@ const OUTPUT = z.object({
  * to fill it.
  */
 function commandFieldHint(type: string): string {
+  if (type === "social.demonstrate")
+    return '"recipientId":<actor id>,"objectId":<resource holder>,"kind":<food or water>';
   if (type === "social.teach")
     return `"recipientId":<actor id>,"subjectId":<object id>,"relation":<${BELIEF_RELATIONS.join(", ")}>,"topic":<instruction topic>,"learningGoal":<learning goal>,"evidence":[<source event id>]`;
   if (type === "social.tell")
@@ -646,7 +648,11 @@ export function actorWorldCommand(
     payload: {
       schemaVersion: 1,
       ...call.fields,
-      ...(call.type === "social.tell" || call.type === "social.teach" ? {} : { quantity: 1 }),
+      ...(call.type === "social.tell" ||
+      call.type === "social.teach" ||
+      call.type === "social.demonstrate"
+        ? {}
+        : { quantity: 1 }),
     },
   } as unknown as CommandEnvelope<string, unknown>;
   return { scope, epochs, command };
