@@ -666,6 +666,8 @@ it("a world's context settings and reserved shares keep history and the summary 
     "actor@8:included",
     "caretaker@7:included",
     "caretaker@11:included",
+    "relationship@0:scope_empty",
+    "neighbourhood@0:scope_empty",
   ]);
   // The rule a manifest recorded before the shares ran under: every document against the whole
   // budget, so the working document crowds history down to one message. A reassembly tries it
@@ -761,6 +763,8 @@ it("a world's context settings and reserved shares keep history and the summary 
       "actor:included",
       "caretaker:included",
       "caretaker:included",
+      "relationship:scope_empty",
+      "neighbourhood:scope_empty",
     ],
   ]);
   // An identity and a policy that fit the whole budget are both included (1 + 2,048 + 1,500 =
@@ -786,6 +790,8 @@ it("a world's context settings and reserved shares keep history and the summary 
       "actor:token_budget",
       "caretaker:token_budget",
       "caretaker:included",
+      "relationship:scope_empty",
+      "neighbourhood:scope_empty",
     ],
   ]);
 });

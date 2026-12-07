@@ -380,6 +380,20 @@ it.skipIf(!isNativeWorldOwnerChild())(
         { ...said("message", "a1:reply", 2, "actor", REPLY), ...included("untrusted", 4) },
         { ...said("message", "a1", 1, "caretaker", REFUSED), ...included("untrusted", 3) },
         { ...said("input", "a2", 3, "caretaker", "How many acorns?"), ...included("untrusted", 5) },
+        ...(["relationship", "neighbourhood"] as const).map((scope) => ({
+          source: "retrieval",
+          sourceId: scope,
+          version: 0,
+          label: scope,
+          scope,
+          writeClass: null,
+          sessionId: null,
+          state: "active",
+          sourceHash: null,
+          tokens: 0,
+          trust: "untrusted",
+          ...excluded("scope_empty"),
+        })),
       ]);
       // Only a participant who may read the session's text gets the context assembled again.
       expect(reassembledHash).toBeNull();
@@ -590,6 +604,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
           ["c2:reply", 4, "included"],
           ["c2", 3, "included"],
           ["c4", 7, "included"],
+          ["relationship", 0, "excluded"],
+          ["neighbourhood", 0, "excluded"],
         ]);
         expect(reassembledHash).toBe(manifest.manifestHash);
       },
