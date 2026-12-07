@@ -122,3 +122,28 @@ See [development.md](development.md) for each command.
 ## Pruning
 
 Shipped unit tests outside `unitTestAreas` are removed over time. A recurring maintenance task ranks the remaining unit-test files by recent churn of their subject code and by CI time. It deletes those that guard stable code an integration test already covers.
+
+## Fixed memory retrieval evaluation
+
+Run `pnpm eval:memory --suite retrieval` on the PostgreSQL/native runtime toolchain.
+It executes synthetic native turns and checks every manifest decision, including ranked
+and excluded items, against the committed labels in `tests/evals/retrieval/corpus/`.
+The corpus SHA-256 covers the exact bytes of `corpus.json`; `sha256.txt` freezes it.
+`baseline.json` beside the corpus records the first successful run. Reports default to
+`.qualification/memory-retrieval.json`; `--out <file>` selects an evidence destination.
+
+Reports identify the corpus, lexical index version and Git candidate. Precision@k is
+micro-averaged over the returned first k labelled items; recall@k uses the literal
+expected set. An empty denominator is `null`, rather than a perfect score. Scopes
+with no authorized expected items have no recall denominator. There is no quality
+threshold pending baseline review; any unauthorized item in any manifest decision
+fails independently of quality. Full corpus execution belongs to nightly
+Qualification, with the runtime file registered as tier 2, never the per-PR suite.
+
+The corpus's `public` scope means the existing published space/world sources visible
+to authorized members, stored with `conversation` privacy. It does not mean anonymous
+access or `public_scene` ingestion (which the contract refuses). The relationship
+item is a real private relationship projection and revision fixture; current retrieval
+has no relationship source writer, so its labelled expected set is empty and recall
+is `null`. It must never appear as a candidate or manifest exclusion. Cross-tenant
+and cross-world documents reuse the keeper's actor name to exercise identity isolation.
