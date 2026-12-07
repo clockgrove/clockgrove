@@ -301,6 +301,11 @@ await withDisposableDatabase(async ({ tools, environment }) => {
   );
   const retained = await psqlQuery(tools, environment, `BEGIN; ${retention} ROLLBACK;`);
   assertStrict.ok(retained.includes("schedule_retention_ok"), "schedule retention checks failed");
+  await psql(
+    tools,
+    environment,
+    await readFile(new URL("../../tests/database/retrieval-cache.sql", import.meta.url), "utf8"),
+  );
 });
 
 async function testJournal(tools, environment) {

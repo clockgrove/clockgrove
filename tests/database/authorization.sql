@@ -2091,7 +2091,7 @@ $$;
 ROLLBACK;
 
 -- Actor documents and context manifests (0037): a model proposal never writes a protected document;
--- a participant reads no other session's summary though the candidate function lists it; versions
+-- a participant sees only actor-wide documents and its own summary; versions
 -- are immutable, sequential and hash-checked; manifests need participation or operator_evidence.
 BEGIN;
 SELECT pg_temp.act_as('tenant-a', 'principal-a3');
@@ -2099,11 +2099,13 @@ INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tena
 SELECT pg_temp.act_as('tenant-a', 'principal-a2');
 INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-a2');
 INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
-  VALUES ('tenant-a', 'session-d2', 'principal-a2', 'persona-a');
+  VALUES ('tenant-a', 'session-d2', 'principal-a2', 'persona-a'),
+         ('tenant-a', 'session-d3', 'principal-a2', 'persona-a');
 INSERT INTO clockgrove.conversation_sessions (
   tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id, voice_mode
 ) VALUES ('tenant-a', 'session-d2', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'keeper',
-          'cognitive');
+          'cognitive'),
+         ('tenant-a', 'session-d3', 'world-a', 'timeline-a', 'partition-a', 'space-a', 'keeper', 'cognitive');
 SELECT pg_temp.act_as('tenant-a', 'principal-a');
 INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
   VALUES ('tenant-a', 'session-d1', 'principal-a', 'persona-a');
@@ -2135,7 +2137,8 @@ INSERT INTO clockgrove.actor_documents (
   ('tenant-a', 'doc-policy', 'world-a', 'timeline-a', 'keeper', 'policy.md', 'policy', 'protected', NULL),
   ('tenant-a', 'doc-working', 'world-a', 'timeline-a', 'keeper', 'working-context.md', 'working_context', 'actor_writable', NULL),
   ('tenant-a', 'doc-sum-1', 'world-a', 'timeline-a', 'keeper', 'sessions/session-d1/summary.md', 'session_summary', 'actor_writable', 'session-d1'),
-  ('tenant-a', 'doc-sum-2', 'world-a', 'timeline-a', 'keeper', 'sessions/session-d2/summary.md', 'session_summary', 'actor_writable', 'session-d2');
+  ('tenant-a', 'doc-sum-2', 'world-a', 'timeline-a', 'keeper', 'sessions/session-d2/summary.md', 'session_summary', 'actor_writable', 'session-d2'),
+  ('tenant-a', 'doc-sum-3', 'world-a', 'timeline-a', 'keeper', 'sessions/session-d3/summary.md', 'session_summary', 'actor_writable', 'session-d3');
 CREATE FUNCTION pg_temp.new_version(doc text, n integer, change text, body text, session text, hash text DEFAULT NULL)
 RETURNS void LANGUAGE sql AS $$
   INSERT INTO clockgrove.actor_document_versions (
@@ -2149,6 +2152,8 @@ SELECT pg_temp.new_version('doc-identity', 1, 'cs-op', 'I am Keeper.', NULL);
 SELECT pg_temp.new_version('doc-policy', 1, 'cs-op', 'Be kind.', NULL);
 SELECT pg_temp.new_version('doc-sum-1', 1, 'cs-op', 'Talked about tea.', 'session-d1');
 SELECT pg_temp.new_version('doc-sum-2', 1, 'cs-op', 'Talked about rain.', 'session-d2');
+SELECT pg_temp.new_version('doc-sum-3', 1, 'cs-op', 'Talked about the garden.', 'session-d3');
+SELECT pg_temp.new_version('doc-sum-3', 2, 'cs-op', 'Watered the garden.', 'session-d3');
 INSERT INTO clockgrove.context_manifests (
   tenant_id, run_id, session_id, world_id, timeline_id, space_id, actor_id, input_message_id,
   input_revision, token_budget, tokens_used, manifest_hash, entries
@@ -2239,7 +2244,7 @@ BEGIN
   IF (SELECT count(*) FROM clockgrove.actor_documents WHERE kind IN ('identity', 'policy')) <> 2
      OR (SELECT count(*) FROM clockgrove.actor_documents WHERE document_id = 'doc-sum-1') <> 1
      OR (SELECT count(*) FROM clockgrove.actor_documents WHERE document_id = 'doc-sum-2') <> 0
-     OR (SELECT count(*) FROM clockgrove.actor_context_candidates('tenant-a', 'session-d1')) <> 5
+     OR (SELECT count(*) FROM clockgrove.actor_context_candidates('tenant-a', 'session-d1')) <> 4
      OR (SELECT count(*) FROM clockgrove.actor_context_candidates('tenant-a', 'session-d2')) <> 0 THEN
     RAISE EXCEPTION 'participant reads wrong documents';
   END IF;
@@ -2247,11 +2252,11 @@ BEGIN
   IF (SELECT count(*) FROM clockgrove.context_manifests) <> 2 THEN
     RAISE EXCEPTION 'participant cannot read its manifests';
   END IF;
-  -- Another session's summary is a redacted candidate: no session ID, hash or length.
-  IF (SELECT array_agg(ROW(path, session_id, source_hash, byte_length, version)::text)
-        FROM clockgrove.actor_context_candidates('tenant-a', 'session-d1') WHERE foreign_session)
-     IS DISTINCT FROM ARRAY[ROW('sessions/*/summary.md', NULL::text, NULL::text, NULL::integer, 1)::text] THEN
-    RAISE EXCEPTION 'another session''s summary metadata reaches the participant';
+  -- Even candidate metadata stays scoped. Only the participant's real summary may be returned.
+  IF (SELECT array_agg(ROW(document_id, path, session_id, version)::text)
+        FROM clockgrove.actor_context_candidates('tenant-a', 'session-d1') WHERE kind='session_summary')
+     IS DISTINCT FROM ARRAY[ROW('doc-sum-1', 'sessions/session-d1/summary.md', 'session-d1', 1)::text] THEN
+    RAISE EXCEPTION 'participant received incorrect session summary metadata';
   END IF;
   -- A principal in no session of the actor reads nothing.
   PERFORM pg_temp.act_as('tenant-a', 'principal-a3',

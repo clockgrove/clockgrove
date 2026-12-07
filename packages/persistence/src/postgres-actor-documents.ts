@@ -117,7 +117,7 @@ export class PostgreSqlActorDocuments {
     }
   }
 
-  /** Metadata of every document of the session's actor, before any text is read (0037). */
+  /** Metadata of the actor documents visible in this session, before any text is read. */
   async candidates(tenantId: string, sessionId: string): Promise<readonly DocumentCandidate[]> {
     const found = await this.client.query(
       `SELECT * FROM clockgrove.actor_context_candidates($1, $2)`,

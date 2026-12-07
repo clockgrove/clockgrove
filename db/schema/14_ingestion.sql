@@ -975,8 +975,19 @@ ALTER TABLE clockgrove.retrieval_cache FORCE ROW LEVEL SECURITY;
 
 CREATE FUNCTION clockgrove.invalidate_retrieval_cache() RETURNS trigger
  LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+DECLARE old_key bigint; new_key bigint;
 BEGIN
-  PERFORM pg_advisory_xact_lock(hashtextextended(coalesce(NEW.tenant_id,OLD.tenant_id)||':'||coalesce(NEW.world_id,OLD.world_id),740));
+  -- Eviction must see entries committed by the previous lock holder. A fixed snapshot
+  -- cannot do that, even after the advisory lock becomes available.
+  IF current_setting('transaction_isolation') IN ('repeatable read','serializable') THEN
+    RAISE EXCEPTION 'retrieval source writes need a read committed transaction' USING ERRCODE = '25000';
+  END IF;
+  IF TG_OP <> 'INSERT' THEN old_key := hashtextextended(OLD.tenant_id||':'||OLD.world_id,740); END IF;
+  IF TG_OP <> 'DELETE' THEN new_key := hashtextextended(NEW.tenant_id||':'||NEW.world_id,740); END IF;
+  -- LEAST ignores the absent side of an insert or delete. A move locks both worlds in
+  -- the same order in either direction, before evicting either world's entries.
+  PERFORM pg_advisory_xact_lock(least(old_key,new_key));
+  IF old_key <> new_key THEN PERFORM pg_advisory_xact_lock(greatest(old_key,new_key)); END IF;
   -- World eviction includes empty results and changed publication/authorization targets.
   IF TG_OP <> 'INSERT' THEN
     DELETE FROM clockgrove.retrieval_cache WHERE tenant_id=OLD.tenant_id
@@ -1001,22 +1012,27 @@ CREATE FUNCTION clockgrove.turn_retrieval_candidates(t text,sid text,scope_name 
  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
  SET search_path TO 'pg_catalog','clockgrove' AS $$
 DECLARE s clockgrove.conversation_sessions%ROWTYPE; result jsonb; hashed text; auth text;
+ can_cache boolean := current_setting('transaction_isolation') IN ('read committed','read uncommitted')
+                      AND current_setting('transaction_read_only')='off';
 BEGIN
  IF scope_name NOT IN ('actor','space','world') OR NOT clockgrove.has_runtime_context(t)
   OR NOT clockgrove.runtime_conversation_participant(t,sid) THEN RETURN '[]'::jsonb; END IF;
  SELECT * INTO s FROM clockgrove.conversation_sessions
-  WHERE tenant_id=t AND session_id=sid AND state<>'deleted';
+  WHERE tenant_id=t AND session_id=sid AND state<>'deleted'
+   AND clockgrove.runtime_can_access(tenant_id,privacy_class);
  IF NOT FOUND THEN RETURN '[]'::jsonb; END IF;
  IF scope_name<>'actor' AND NOT clockgrove.turn_source_authorized(t,sid) THEN RETURN '[]'::jsonb; END IF;
- PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||s.world_id,740));
- hashed:=encode(sha256(convert_to(q,'UTF8')),'hex');
- auth:=encode(sha256(convert_to(jsonb_build_array(sid,s.space_id,
-   clockgrove.runtime_principal_id(),current_setting('app.privacy_ceiling',true))::text,'UTF8')),'hex');
- SELECT candidates INTO result FROM clockgrove.retrieval_cache
-  WHERE tenant_id=t AND world_id=s.world_id AND timeline_id=s.timeline_id
-   AND actor_id=s.actor_id AND scope=scope_name AND query_hash=hashed
-   AND authorization_hash=auth AND expires_at>statement_timestamp();
- IF FOUND THEN RETURN result; END IF;
+ IF can_cache THEN
+  PERFORM pg_advisory_xact_lock(hashtextextended(t||':'||s.world_id,740));
+  hashed:=encode(sha256(convert_to(q,'UTF8')),'hex');
+  auth:=encode(sha256(convert_to(jsonb_build_array(sid,s.space_id,
+    clockgrove.runtime_principal_id(),current_setting('app.privacy_ceiling',true))::text,'UTF8')),'hex');
+  SELECT candidates INTO result FROM clockgrove.retrieval_cache
+   WHERE tenant_id=t AND world_id=s.world_id AND timeline_id=s.timeline_id
+    AND actor_id=s.actor_id AND scope=scope_name AND query_hash=hashed
+    AND authorization_hash=auth AND expires_at>statement_timestamp();
+  IF FOUND THEN RETURN result; END IF;
+ END IF;
  IF scope_name='actor' THEN
   SELECT coalesce(jsonb_agg(to_jsonb(c)),'[]'::jsonb) INTO result FROM (
    SELECT source_kind,source_id,revision,byte_length,source_hash,rank,relationship,
@@ -1030,6 +1046,9 @@ BEGIN
    FROM clockgrove.turn_source_candidates(t,sid,q,ARRAY[scope_name])
   ) c;
  END IF;
+ -- Read-only and fixed-snapshot callers rank against their own visible sources; they
+ -- cannot publish those results to subsequent turns.
+ IF NOT can_cache THEN RETURN result; END IF;
  DELETE FROM clockgrove.retrieval_cache WHERE tenant_id=t AND world_id=s.world_id
   AND (expires_at<=statement_timestamp() OR (timeline_id=s.timeline_id AND actor_id=s.actor_id AND scope=scope_name));
  INSERT INTO clockgrove.retrieval_cache VALUES(t,s.world_id,s.timeline_id,s.actor_id,scope_name,

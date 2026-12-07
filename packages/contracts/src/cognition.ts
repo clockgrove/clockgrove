@@ -238,7 +238,7 @@ export interface ContextManifestEntry {
   readonly writeClass: WriteClass | null;
   readonly sessionId: string | null;
   readonly state: "active" | "archived";
-  /** Another session's summary is recorded without its hash. */
+  /** Hash of an authorized candidate's text when available. */
   readonly sourceHash: string | null;
   readonly tokens: number;
   readonly decision: "included" | "excluded";
