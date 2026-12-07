@@ -30,7 +30,7 @@ import {
   validateWorldReadiness,
   validateWorldStatus,
 } from "./scene-wire.generated.js";
-import { decodeSceneWire } from "./scene-wire.js";
+import { decimalFieldForWire, decodeSceneWire } from "./scene-wire.js";
 import { metresPerUnit, SPATIAL_UNIT_NAMES } from "./spatial-units.js";
 import {
   array,
@@ -1787,6 +1787,13 @@ export function decodeWorldModeState(value: unknown, path = "worldMode"): WorldM
 
 export function decodeWorldStatus(value: unknown): WorldStatus {
   const result = parseWorldStatus(value);
-  decodeSceneWire(validateWorldStatus, value, "status");
+  if (!validateWorldStatus(value)) {
+    const status = record(value, "status");
+    // The parser above checked each feed item. Retain every original key for wire validation.
+    const feed = (status.feed as readonly unknown[]).map((item) =>
+      decimalFieldForWire(item, "simTimeMs"),
+    );
+    decodeSceneWire(validateWorldStatus, { ...status, feed }, "status");
+  }
   return result;
 }

@@ -7,6 +7,9 @@ transient-cue and operator-connection frames in its named definitions. Decimal w
 simulation times and movement times are canonical unsigned decimal **strings**, without a size
 limit; numeric JSON revisions are refused. Compatibility names exactly the current projection
 version. The SDK additionally accepts its own decoded bigint values when encoding.
+Its public decoders accept bigint feed times, including those returned by
+`WorldClient.readWorldStatus`, and Influence request and committed-receipt revisions. In JSON,
+encode these fields as decimal strings.
 
 Standard JSON Schema validation is the structural step. Consumers must also implement these
 semantic checks, which the SDK enforces after decoding:

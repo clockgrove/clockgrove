@@ -26,7 +26,7 @@ import {
   validateSayReceipt,
   validateSayRequest,
 } from "./scene-wire.generated.js";
-import { decodeSceneWire } from "./scene-wire.js";
+import { decimalFieldForWire, decodeSceneWire } from "./scene-wire.js";
 import {
   array,
   ContractDecodeError,
@@ -542,7 +542,7 @@ function boundedId(value: unknown, path: string): string {
 
 export function decodeFeedSummary(value: unknown, path = "feedSummary"): FeedSummary {
   const result = parseFeedSummary(value, path);
-  decodeSceneWire(validateFeedSummary, value, path);
+  decodeSceneWire(validateFeedSummary, decimalFieldForWire(value, "simTimeMs"), path);
   return result;
 }
 
@@ -581,13 +581,21 @@ export function decodePublicSpeech(value: unknown): PublicSpeech {
 
 export function decodeInfluenceRequest(value: unknown): InfluenceRequest {
   const result = parseInfluenceRequest(value);
-  decodeSceneWire(validateInfluenceRequest, value, "influenceRequest");
+  decodeSceneWire(
+    validateInfluenceRequest,
+    decimalFieldForWire(value, "expectedRevision"),
+    "influenceRequest",
+  );
   return result;
 }
 
 export function decodeInfluenceReceipt(value: unknown): InfluenceReceipt {
   const result = parseInfluenceReceipt(value);
-  decodeSceneWire(validateInfluenceReceipt, value, "influenceReceipt");
+  decodeSceneWire(
+    validateInfluenceReceipt,
+    decimalFieldForWire(value, "revision"),
+    "influenceReceipt",
+  );
   return result;
 }
 

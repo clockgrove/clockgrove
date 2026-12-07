@@ -637,9 +637,9 @@ Full frames, including patches and frames beyond 2^53, are in the fixture and in
 
 ## Pinned contracts
 
-Validate against the [generated scene schema](scene-connection.schema.json) and apply the
-[semantic rules and conformance examples](scene-semantic-validation.md). Each named `$defs`
-entry can be used independently.
+Validate named `$defs` independently with the [wire schema](scene-connection.schema.json).
+Apply the [semantic rules and examples](scene-semantic-validation.md). SDK feed times and Influence
+revisions also accept bigint.
 
 Regenerate with `node scripts/scene-connection-schema.mjs --generate` and refresh the
 [contract inventory](../../scripts/contracts.generated.json) with

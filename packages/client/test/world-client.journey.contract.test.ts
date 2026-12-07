@@ -1,5 +1,6 @@
 import { decodeBrowserScope, type ObjectId, type SpaceId } from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
+import { decodeWorldStatus } from "../src/index.js";
 import { ConversationTurns, memoryTurnStore } from "../src/turns.js";
 import { ApiRefusal, type WorldAccess, WorldClient } from "../src/world-client.js";
 
@@ -45,6 +46,38 @@ const signal = new AbortController().signal;
 const observer = async () => "observer";
 
 afterEach(() => vi.restoreAllMocks());
+
+it("accepts the hydrated world status returned by the public client", async () => {
+  const wire = {
+    ...scope,
+    version: 1,
+    privacyClass: "public_scene",
+    revision: "2",
+    clock: {
+      simulationTime: "1",
+      runState: "paused",
+      speed: 1,
+      dayLengthMs: null,
+      day: null,
+      timeOfDayMs: null,
+    },
+    feed: [
+      {
+        id: "e",
+        simTimeMs: "1",
+        kind: "material",
+        text: "A change.",
+        sourceEventIds: ["e"],
+        category: "resource",
+        objectId: null,
+      },
+    ],
+  };
+  const { client } = world(Response.json(wire));
+  const status = await client.readWorldStatus(observer, scope, signal);
+  expect(status.feed[0]?.simTimeMs).toBe(1n);
+  expect(decodeWorldStatus(status)).toEqual(status);
+});
 
 it("reads under the scope with exact bodies and refuses an answer about another scope or target", async () => {
   const { client, sent, points } = world(

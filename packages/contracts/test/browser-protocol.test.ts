@@ -51,6 +51,54 @@ it("decodes the observer world directory and refuses unknown or missing fields a
   expect(() => decodeWorldDirectoryRequest({})).toThrow("directoryRequest.version: missing field");
 });
 
+it("retains hydrated feed and influence decimals in the SDK while enforcing the raw wire types", async () => {
+  const { decodeFeedSummary, decodeInfluenceReceipt, decodeInfluenceRequest } = await import(
+    "../src/client.js"
+  );
+  const { validateFeedSummary, validateInfluenceRequest, validateInfluenceReceipt } = await import(
+    "../src/scene-wire.generated.js"
+  );
+  const feed = {
+    id: "e",
+    simTimeMs: "1",
+    kind: "material",
+    text: "A change.",
+    sourceEventIds: ["e"],
+  };
+  const request = {
+    version: 1,
+    ...scope,
+    intentId: "i",
+    objectId: "o",
+    resourceKind: "food",
+    expectedRevision: "1",
+  };
+  const receipt = {
+    intentId: "i",
+    commandId: "c",
+    objectId: "o",
+    attribution: { principalId: "p", personaId: null },
+    status: "committed",
+    revision: "1",
+    consequences: [],
+  };
+  const typed = decodeFeedSummary(feed);
+  expect(decodeFeedSummary(typed)).toEqual(typed);
+  expect(decodeInfluenceRequest({ ...request, expectedRevision: 1n })).toEqual(
+    decodeInfluenceRequest(request),
+  );
+  expect(decodeInfluenceReceipt({ ...receipt, revision: 1n })).toEqual(
+    decodeInfluenceReceipt(receipt),
+  );
+  expect(validateFeedSummary(typed)).toBe(false);
+  expect(validateInfluenceRequest({ ...request, expectedRevision: 1n })).toBe(false);
+  expect(validateInfluenceReceipt({ ...receipt, revision: 1n })).toBe(false);
+  expect(() => decodeFeedSummary({ ...typed, text: 1n })).toThrow();
+  expect(() => decodeFeedSummary({ ...typed, extra: undefined })).toThrow();
+  expect(() => decodeInfluenceRequest({ ...request, expectedRevision: -1n })).toThrow();
+  expect(() => decodeInfluenceReceipt({ ...receipt, commandId: 1n })).toThrow();
+});
+
 it("decodes the observer clock and material feed and refuses raw payloads, open categories and a client calendar", async () => {
   const { decodeWorldStatus, encodeWorldStatus } = await import("../src/index.js");
   const clock = {
@@ -73,6 +121,8 @@ it("decodes the observer clock and material feed and refuses raw payloads, open 
   const status = { version: 1, privacyClass: "public_scene", ...scope, revision: "3", clock };
   const decoded = decodeWorldStatus({ ...status, feed: [item] });
   expect(decoded.feed[0]?.simTimeMs).toBe(8_726_460_000n);
+  expect(decodeWorldStatus(decoded)).toEqual(decoded);
+  expect((await import("../src/scene-wire.generated.js")).validateWorldStatus(decoded)).toBe(false);
   expect(encodeWorldStatus(decoded)).toEqual({ ...status, feed: [item] });
   const calendarless = { ...clock, dayLengthMs: null, day: null, timeOfDayMs: null };
   expect(decodeWorldStatus({ ...status, clock: calendarless, feed: [] }).clock).toEqual(

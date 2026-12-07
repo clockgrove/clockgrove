@@ -23,6 +23,13 @@ export function decodeSceneWire<T>(validate: WireValidator, value: unknown, path
   throw new ContractDecodeError(field ? `${path}.${field}` : path, "invalid scene wire value");
 }
 
+/** Converts a single known SDK decimal without changing unrelated fields or the published schema. */
+export function decimalFieldForWire(value: unknown, field: string): unknown {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+  const decimal = (value as Record<string, unknown>)[field];
+  return typeof decimal === "bigint" ? { ...value, [field]: decimal.toString() } : value;
+}
+
 export function wireValue(value: unknown): unknown {
   if (typeof value === "bigint") return value.toString();
   if (Array.isArray(value)) return value.map(wireValue);
