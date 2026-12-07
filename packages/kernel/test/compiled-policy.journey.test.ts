@@ -180,31 +180,32 @@ describe("binding-aware policy evaluation", () => {
     );
     expect(evaluateBoundPolicy(compiled, first.binding, first.inputManifest)).toEqual(first);
     const novel = freezeCompiledPolicyInputs({});
-    const readEnvelope = vi.fn(() => compiled.artifact.inputs);
-    const observed = {
-      ...compiled,
-      artifact: {
-        ...compiled.artifact,
-        get inputs() {
-          return readEnvelope();
-        },
-      },
-    };
-    expect(evaluateBoundPolicy(observed, { ...binding, status: "stale" }, novel).outcome).toEqual({
-      status: "invalidated",
-      reason: "stale",
-    });
-    for (const status of ["expired", "retired"] as const)
-      expect(evaluateBoundPolicy(observed, { ...binding, status }, novel).outcome).toEqual({
-        status: "abstained",
-        reason: status,
-      });
-    expect(readEnvelope).not.toHaveBeenCalled();
-    expect(evaluateBoundPolicy(observed, binding, novel).outcome).toEqual({
+    expect(evaluateBoundPolicy(compiled, binding, novel).outcome).toEqual({
       status: "abstained",
       reason: "novel",
     });
-    expect(readEnvelope).toHaveBeenCalled();
+    expect(evaluateBoundPolicy(compiled, { ...binding, status: "stale" }, novel).outcome).toEqual({
+      status: "invalidated",
+      reason: "stale",
+    });
+    const guarded = {
+      ...compiled,
+      get artifact(): typeof compiled.artifact {
+        throw new Error("inactive binding evaluated artifact");
+      },
+    };
+    for (const status of ["stale", "expired", "retired"] as const) {
+      const recorded = evaluateBoundPolicy(guarded, { ...binding, status }, manifest);
+      expect(recorded.inputManifest).toEqual(manifest);
+      expect(evaluateBoundPolicy(guarded, recorded.binding, recorded.inputManifest)).toEqual(
+        recorded,
+      );
+    }
+    for (const status of ["expired", "retired"] as const)
+      expect(evaluateBoundPolicy(compiled, { ...binding, status }, novel).outcome).toEqual({
+        status: "abstained",
+        reason: status,
+      });
     expect(
       evaluateBoundPolicy(compiled, { ...binding, adoptionOrdinal: 2 }, manifest).resultHash,
     ).not.toBe(first.resultHash);

@@ -152,9 +152,8 @@ a session that addresses the actor reads that actor's documents, but never anoth
 Each attempt assembles context under the participant's authorization before opening a run.
 
 1. **Candidates.**
-   - `actor_context_candidates(tenant, session)` returns metadata of every document of the session's
-     actor, only to a participant. Another session's summary is redacted (`foreign_session`): path
-     `sessions/*/summary.md`, and `null` session, hash and length.
+   - `actor_context_candidates(tenant, session)` returns a participant's actor-wide documents and
+     that session's own summary. Other sessions' summaries leave no candidate or exclusion entry.
    - History: the session's newest messages at or before its input revision, up to the world's
      history window. The turn's input is a candidate too.
    - Memories: up to 20 current beliefs and `direct` episodes matching an input lexeme, scoped to
@@ -165,8 +164,8 @@ Each attempt assembles context under the participant's authorization before open
      cancellation (`57014`) records one excluded entry: `source: "retrieval"`,
      `sourceId: "actor_memory"`, `version: 0`, rule `retrieval_unavailable`. The turn goes on without
      memories.
-2. **Authorization, before any text is read.** Another session's summary is excluded
-   `other_session_private`; an archived document `document_archived`. Their text is never read.
+2. **Authorization, before any text is read.** An archived visible document records
+   `document_archived`; its text is never read.
 3. **Disclosure and budget.** The installed policy can withhold retrieved memories before
    budgeting. The manifest records `disclosure_withheld` and the matching `policyRule` ID. The
    prompt omits their text. A source over [the budget](#the-budget) is excluded `token_budget`.
@@ -253,7 +252,7 @@ Each entry has:
 | `label` | A path, a role, or the memory kind |
 | `scope` | `session`, `actor`, `relationship`, `space`, `neighbourhood` or `world` |
 | `writeClass`, `sessionId`, `state` | `null` where not applicable |
-| `sourceHash` | `null` for another session's summary; for a memory, the SHA-256 hex of its indexed text |
+| `sourceHash` | SHA-256 of the candidate text, when recorded; for a memory, its indexed text |
 | `tokens` | The estimate decided on; 0 when excluded before the budget |
 | `decision`, `rule`, `section`, `trust`, `promptOrder` | `promptOrder` from 1, `null` when excluded |
 | `rank` | Memory `{ score, relationship, position }`, position from 1 |

@@ -335,28 +335,35 @@ export function evaluateBoundPolicy(
     status: binding.status,
   });
   const inputManifest = freezeCompiledPolicyInputs(manifest.values);
-  const inputManifestHash = sha256Hex(canonicalBytes(inputManifest));
-  const { artifactHash, status } = retainedBinding;
-  const evaluatorVersion = COMPILED_POLICY_EVALUATOR_VERSION;
-  let outcome: BoundPolicyOutcome;
-  if (status === "stale") {
-    outcome = { status: "invalidated", reason: "stale" };
-  } else if (status === "expired" || status === "retired") {
-    outcome = { status: "abstained", reason: status };
-  } else {
-    const decision = decide(compiled.artifact, inputManifest);
-    outcome = decision.status === "proposed" ? { ...decision, status: "evaluated" } : decision;
+  const evaluation = {
+    schemaVersion: 1,
+    artifactHash: compiled.artifactHash,
+    inputManifestHash: sha256Hex(canonicalBytes(inputManifest)),
+    evaluatorVersion: COMPILED_POLICY_EVALUATOR_VERSION,
+  } as const;
+  const outcome: BoundPolicyOutcome =
+    binding.status === "stale"
+      ? { status: "invalidated", reason: "stale" }
+      : binding.status === "expired" || binding.status === "retired"
+        ? { status: "abstained", reason: binding.status }
+        : activeOutcome();
+  function activeOutcome(): BoundPolicyOutcome {
+    const { outcome } = evaluateCompiledPolicy(compiled, inputManifest);
+    return outcome.status === "proposed" ? { ...outcome, status: "evaluated" } : outcome;
   }
   return Object.freeze({
-    schemaVersion: 1,
-    evaluatorVersion,
-    artifactHash,
-    inputManifestHash,
+    ...evaluation,
     binding: retainedBinding,
     inputManifest,
     outcome: Object.freeze(outcome),
     resultHash: sha256Hex(
-      canonicalBytes([artifactHash, inputManifestHash, evaluatorVersion, retainedBinding, outcome]),
+      canonicalBytes([
+        evaluation.artifactHash,
+        evaluation.inputManifestHash,
+        evaluation.evaluatorVersion,
+        retainedBinding,
+        outcome,
+      ]),
     ),
   });
 }

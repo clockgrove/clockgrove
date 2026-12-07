@@ -115,11 +115,7 @@ export function sourceHash(text: string): string {
   return sha256Hex(encoder.encode(text));
 }
 
-/**
- * The metadata of one actor document, as `actor_context_candidates` (0037) returns it. Another
- * session's summary is `foreignSession` and redacted: its path is `sessions/*\/summary.md` and its
- * session, hash and token estimate are withheld (`null`).
- */
+/** Metadata admitted for the actor and session. Private candidates never enter a turn's manifest. */
 export interface DocumentCandidate {
   readonly documentId: string;
   readonly path: string;
@@ -250,10 +246,13 @@ export function documentExclusion(
   return null;
 }
 
-/** Candidate documents in prompt-candidate order: kind, then path, then document ID. */
-function ordered(documents: readonly DocumentCandidate[]): DocumentCandidate[] {
+/** Order authorized documents by kind, then path, then ID. */
+function ordered(documents: readonly DocumentCandidate[], sessionId: string): DocumentCandidate[] {
   const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-  return [...documents].sort(
+  const visible = documents.filter(
+    (document) => documentExclusion(document, sessionId) !== "other_session_private",
+  );
+  return visible.sort(
     (a, b) =>
       KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) ||
       compare(a.path, b.path) ||
@@ -290,7 +289,7 @@ export function documentDecisions(
   );
   const summaryTokens = summary?.tokens ?? 0;
   let used = inputTokens;
-  return ordered(inputs.documents).map((document) => {
+  return ordered(inputs.documents, inputs.sessionId).map((document) => {
     const rule = documentExclusion(document, inputs.sessionId);
     if (rule !== null) return { document, rule };
     const tokens = document.tokens ?? 0;

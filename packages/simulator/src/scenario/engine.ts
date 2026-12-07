@@ -15,6 +15,7 @@ import {
   type LearnedCognition,
   type NamedRandomState,
   physicalWorldState,
+  positionAt,
   type RuleDefinition,
   replayWorldEvents,
   type WorldBehaviorPack,
@@ -63,12 +64,7 @@ import {
 import { checkCapabilityCommand, type ValidatedWorldPack } from "@clockgrove/world-pack-sdk";
 import { decodeCanonicalBytes } from "../canonical-decode.js";
 import type { GenesisBundle } from "../genesis.js";
-import type {
-  RandomStreamRecord,
-  RecordList,
-  ScenarioMemoryAnswer,
-  ScenarioRun,
-} from "./bundle.js";
+import type { RandomStreamRecord, RecordList, ScenarioAnswer, ScenarioRun } from "./bundle.js";
 import { eventMatches, firingView, materialEvent } from "./compare.js";
 import type { CapabilityVia, ScenarioDocument, ScenarioStep } from "./document.js";
 import { SCENARIO_LIMITS } from "./document.js";
@@ -373,10 +369,10 @@ export async function executePlan(
   const ruleFirings = sink();
   const perceptionRecords = sink();
   const cognitive = ctx.cognition ?? null;
-  const memoryAnswers: ScenarioMemoryAnswer[] = [];
+  const answers: ScenarioAnswer[] = [];
   const questions = new Map<string, Map<string, MemoryQuestion>>();
   for (const step of steps) {
-    if (step.kind !== "ask") continue;
+    if (step.kind !== "ask" || !cognitive?.perception.actors.includes(step.actor)) continue;
     const pending = questions.get(step.actor) ?? new Map<string, MemoryQuestion>();
     pending.set(step.key, new MemoryQuestion(step));
     questions.set(step.actor, pending);
@@ -1333,17 +1329,37 @@ export async function executePlan(
   for (const [index, step] of steps.entries()) {
     const at = `${planPath}[${index}]`;
     if (step.kind === "ask") {
-      if (!cognitive?.perception.actors.includes(step.actor))
+      const target = state.entities.find((entity) => entity.objectId === step.actor);
+      if (target?.conversationMode === "interpreted") {
+        const coordinates =
+          target.movement?.status === "active"
+            ? positionAt(target.movement.segment, state.simulationTime)
+            : target.pose.coordinates;
+        answers.push({
+          mode: "interpreted",
+          step: step.key,
+          actor: step.actor,
+          question: step.question,
+          answer: `${target.objectId} is at (${coordinates.join(", ")}) in ${target.pose.frameId} of ${target.spaceId}.`,
+          cited: [],
+          withheld: [],
+        });
+        continue;
+      }
+      if (
+        target?.conversationMode === "canonical" ||
+        !cognitive?.perception.actors.includes(step.actor)
+      )
         return refuse(
           "INVALID_STEP",
           `${at}.actor`,
-          "a question names a cognitive actor in the pack",
+          "a question names a cognitive actor or an interpreted surface in the pack",
         );
       const pending = questions.get(step.actor);
       const question = pending?.get(step.key);
       if (question === undefined) throw new TypeError("the scenario question was not prepared");
       const disclosure = ctx.disclosure?.actors.find(({ actorId }) => actorId === step.actor);
-      memoryAnswers.push(question.answer(latestBeliefs.values(), disclosure));
+      answers.push(question.answer(latestBeliefs.values(), disclosure));
       pending?.delete(step.key);
       continue;
     }
@@ -1686,7 +1702,7 @@ export async function executePlan(
       cooldowns,
     },
     perception: await finish(perceptionRecords),
-    ...(memoryAnswers.length === 0 ? {} : { answers: memoryAnswers }),
+    ...(answers.length === 0 ? {} : { answers }),
     ...(cognitive === null
       ? {}
       : {
