@@ -558,3 +558,88 @@ describe("model gateway with the scripted provider", () => {
     expect(budget.spentMicrousd("tenant-a/world-a")).toBe(0);
   });
 });
+
+describe("embedding projection route", () => {
+  it("truncates and normalizes the scripted projection and rejects unavailable output", async () => {
+    const { ScriptedEmbeddingAdapter, AiSdkEmbeddingAdapter, EMBEDDING_ROUTE } = await import(
+      "../src/index.js"
+    );
+    const signal = new AbortController().signal;
+    const adapter = new ScriptedEmbeddingAdapter(() => [3, 4, ...Array(1534).fill(0), 100]);
+    const result = await adapter.embed({ text: "source", signal });
+    expect(result).toEqual({
+      ...EMBEDDING_ROUTE,
+      vector: [0.6, 0.8, ...Array(1534).fill(0)],
+      inputTokens: null,
+    });
+    await expect(
+      new ScriptedEmbeddingAdapter(() => []).embed({ text: "source", signal }),
+    ).rejects.toThrow("vector_unavailable");
+    await expect(
+      new AiSdkEmbeddingAdapter(() => undefined).embed({ text: "source", signal }),
+    ).rejects.toThrow("vector_unavailable");
+  });
+});
+
+describe("embedding SDK transport (local provider stand-in)", () => {
+  it("sends the pinned model and dimension through the real SDK", async () => {
+    const { AiSdkEmbeddingAdapter } = await import("../src/index.js");
+    let receivedBody: unknown;
+    let receivedModel: string | null = null;
+    let usage: { tokens: number } | undefined = { tokens: 7 };
+    const transport: typeof fetch = async (_url, init) => {
+      receivedBody = JSON.parse(String(init?.body));
+      receivedModel = new Headers(init?.headers).get("ai-model-id");
+      return new Response(JSON.stringify({ embeddings: [[3, 4, ...Array(1534).fill(0)]], usage }), {
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const result = await new AiSdkEmbeddingAdapter(() => "test-only", transport).embed({
+      text: "source span",
+      signal: new AbortController().signal,
+    });
+    expect(receivedModel).toBe("google/gemini-embedding-001");
+    expect(receivedBody).toMatchObject({ values: ["source span"], dimensions: 1536 });
+    expect(result.vector.slice(0, 2)).toEqual([0.6, 0.8]);
+    expect(result.inputTokens).toBe(7);
+
+    usage = undefined;
+    const unreported = await new AiSdkEmbeddingAdapter(() => "test-only", transport).embed({
+      text: "source span",
+      signal: new AbortController().signal,
+    });
+    expect(unreported.vector.slice(0, 2)).toEqual([0.6, 0.8]);
+    expect(unreported.inputTokens).toBeNull();
+  });
+});
+
+describe("embedding SDK cancellation and availability (local provider stand-in)", () => {
+  it("preserves caller cancellation and sanitizes provider failure", async () => {
+    const { AiSdkEmbeddingAdapter } = await import("../src/index.js");
+    const reason = new DOMException("caller stopped", "AbortError");
+    let calls = 0;
+    const controller = new AbortController();
+    const transport: typeof fetch = async (_url, init) => {
+      calls++;
+      controller.abort(reason);
+      init?.signal?.throwIfAborted();
+      throw new Error("provider secret");
+    };
+    const adapter = new AiSdkEmbeddingAdapter(() => "test-only", transport);
+    await expect(adapter.embed({ text: "span", signal: AbortSignal.abort(reason) })).rejects.toBe(
+      reason,
+    );
+    expect(calls).toBe(0);
+    await expect(adapter.embed({ text: "span", signal: controller.signal })).rejects.toBe(reason);
+    expect(calls).toBe(1);
+    const unavailable = new AiSdkEmbeddingAdapter(
+      () => "test-only",
+      async () => {
+        throw new Error("provider secret");
+      },
+    );
+    await expect(
+      unavailable.embed({ text: "span", signal: new AbortController().signal }),
+    ).rejects.toThrow(/^vector_unavailable$/);
+  });
+});
