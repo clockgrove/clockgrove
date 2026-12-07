@@ -1,5 +1,6 @@
 import { availableParallelism } from "node:os";
 import { defineConfig } from "vitest/config";
+import { worldOwnerWorker } from "./test/world-owner/worker-bundle.js";
 
 // pnpm test:long-run: the Journal parity of every committed Wave 1 scenario, the 30-day long runs
 // and the reference-fixture one-year run against real PostgreSQL. The qualification workflow runs it, not
@@ -27,6 +28,10 @@ export default defineConfig({
     environment: "node",
     include: ["test/**/*.long-run.test.ts"],
     exclude: ["test/load-curves.long-run.test.ts"],
-    globalSetup: ["test/journal-long-runs.ts"],
+    globalSetup: [
+      "test/journal-long-runs.ts",
+      `${import.meta.dirname}/../../packages/testkit/src/runtime.mjs`,
+    ],
+    provide: { runtimeWorker: worldOwnerWorker },
   },
 });

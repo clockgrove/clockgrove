@@ -42,6 +42,7 @@ import {
   withClient,
 } from "../world-fixture.js";
 import { recordWave5Observability } from "./wave5-observability.js";
+import { worldOwnerWorker } from "./worker-bundle.js";
 
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(
@@ -139,12 +140,7 @@ interface RuntimeBundle {
 declare module "vitest" {
   export interface ProvidedContext {
     /** The Worker the run's global setup bundles once (@clockgrove/testkit/runtime). */
-    runtimeWorker: {
-      readonly name: string;
-      readonly main: string;
-      readonly compatibilityDate: string;
-      readonly compatibilityFlags: readonly string[];
-    };
+    runtimeWorker: typeof worldOwnerWorker;
   }
 }
 /** A world of @clockgrove/testkit/runtime: its storage, its clock and its runtime while started. */
@@ -287,18 +283,10 @@ export async function runNativeWorldOwnerProcess(
     const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-owner-"));
     let bundling: Promise<RuntimeBundle> | undefined;
     try {
-      // The run's global setup bundled the Worker once (issue 723); a run without it (the long
-      // runs) bundles here, while the database is copied or built (issue 580). The bundle is
-      // awaited before the child needs it and before the directory is removed.
+      // A run without the shared bundle builds its own while preparing the database.
       const bundle: Promise<RuntimeBundle> =
         shared === undefined
-          ? bundleWorker({
-              name: "world-owner",
-              main: path.join(import.meta.dirname, "native.worker.ts"),
-              compatibilityDate: "2026-10-01",
-              compatibilityFlags: ["nodejs_compat"],
-              outdir: owner,
-            })
+          ? bundleWorker({ ...worldOwnerWorker, outdir: owner })
           : Promise.resolve(JSON.parse(shared) as RuntimeBundle);
       bundle.catch(() => {});
       bundling = bundle;
