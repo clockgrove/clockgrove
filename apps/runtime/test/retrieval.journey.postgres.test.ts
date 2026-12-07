@@ -37,13 +37,14 @@ it.skipIf(isNativeWorldOwnerChild())(
   async () => {
     await runNativeWorldOwnerProcess(FILE, "fixture/reference+disclose-all", {
       timeoutMs: 480_000,
+      queues: true,
       // The member advances the world, talks and inspects; the operator writes Keeper's documents.
       prepare: async (fixture) => {
         const { truthOf } = await import("./world-fixture.js");
         await truthOf(fixture)(
           `UPDATE clockgrove.world_memberships
               SET grants = ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-observe',
-                    'runtime:world-command', 'runtime:world-inspect'])),
+                    'runtime:world-command', 'runtime:world-inspect', 'runtime:world-ingest'])),
                   privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}';
            INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
              SELECT DISTINCT tenant_id, 'principal-outsider' FROM clockgrove.world_memberships;
@@ -55,7 +56,20 @@ it.skipIf(isNativeWorldOwnerChild())(
                     grants || ARRAY['runtime:actor-govern'],
                     '{"version":1,"allowedCategories":["public_scene","private_cognition","operator_evidence"]}',
                     now()
-               FROM clockgrove.world_memberships WHERE principal_id = 'principal-runtime'`,
+               FROM clockgrove.world_memberships WHERE principal_id = 'principal-runtime';
+           INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id,
+             principal_id, membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
+           SELECT p.tenant_id, p.world_id, p.timeline_id, p.space_id, m.principal_id,
+             'retrieval-membership:' || p.space_id, m.persona_id, m.roles, m.grants,
+             m.privacy_ceiling, now()
+           FROM clockgrove.timeline_partitions p JOIN clockgrove.world_memberships m
+             ON m.tenant_id=p.tenant_id AND m.world_id=p.world_id AND m.timeline_id=p.timeline_id
+            AND m.principal_id='principal-runtime'
+           WHERE NOT EXISTS (SELECT 1 FROM clockgrove.world_memberships present
+             WHERE present.tenant_id=p.tenant_id AND present.world_id=p.world_id
+               AND present.timeline_id=p.timeline_id AND present.space_id=p.space_id
+               AND present.principal_id=m.principal_id)
+           ON CONFLICT DO NOTHING`,
         );
       },
     });
@@ -161,17 +175,29 @@ it.skipIf(!isNativeWorldOwnerChild())(
         rank: { score: expect.any(Number), relationship: 0, position },
       });
       const retrieved = (manifest: { entries: readonly ContextManifestEntry[] }) =>
-        manifest.entries.filter((entry) =>
-          ["belief", "episode", "retrieval"].includes(entry.source),
+        manifest.entries.filter(
+          (entry) =>
+            ["belief", "episode", "retrieval"].includes(entry.source) &&
+            entry.rule !== "scope_empty",
         );
       const sources = (manifest: { entries: readonly ContextManifestEntry[] }) =>
-        manifest.entries.map((entry) => [entry.source, entry.label, entry.decision, entry.rule]);
+        manifest.entries
+          .filter((entry) => entry.rule !== "scope_empty")
+          .map((entry) => [entry.source, entry.label, entry.decision, entry.rule]);
 
       // Turn 1 has no history, so the whole budget is open: both memories are included, after the
       // documents and before the input.
       const session = await open();
       await talk(session, "s1", FOOD);
       const first = await inspect(session, 1);
+      expect(
+        first.entries
+          .filter((entry) => entry.rule === "scope_empty")
+          .map((entry) => [entry.scope, entry.sourceId, entry.decision, entry.tokens]),
+      ).toEqual([
+        ["relationship", "relationship", "excluded", 0],
+        ["neighbourhood", "neighbourhood", "excluded", 0],
+      ]);
       expect(retrieved(first)).toEqual([
         {
           ...memory("belief", BELIEF, 1),
@@ -231,6 +257,105 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ["document", "identity.md", "included", null],
         ["document", "policy.md", "included", null],
         ["input", "caretaker", "included", null],
+      ]);
+
+      // Short documents leave room to prove the complete retrieval order through a real turn.
+      expect(
+        (
+          await post(
+            "/v1/runtime/actor-documents/change",
+            {
+              actorId: KEEPER,
+              changeSetId: "cs-scope-order",
+              operations: [
+                { op: "patch", path: "identity.md", expectedVersion: 1, content: "# Keeper" },
+                {
+                  op: "patch",
+                  path: "policy.md",
+                  expectedVersion: 1,
+                  content: "Keep conversations private.",
+                },
+              ],
+            },
+            OPERATOR,
+          )
+        ).status,
+      ).toBe(200);
+      const scoped = await open();
+      await talk(
+        scoped,
+        "summary",
+        `fixture:propose sessions/${scoped}/summary.md\nThe snack dish is in the hall.`,
+      );
+      const ingest = async (text: string, world: boolean, operator = false) => {
+        const response = await post("/v1/runtime/ingestion/requests", {
+          targetSpaceIds: world ? [] : [owner.scope.spaceId],
+          ...(world ? { targetWorld: true } : {}),
+          privacyClass: operator ? "operator_evidence" : "conversation",
+          authorityMode: "participant-testimony",
+          retention: "durable",
+          refresh: "none",
+          clientRequestKey: operator ? "scope-operator" : world ? "scope-world" : "scope-space",
+          source: { mediaType: "text/plain", contentBase64: Buffer.from(text).toString("base64") },
+        });
+        expect(response.status, JSON.stringify(response.body)).toBe(202);
+        return (response.body as { requestId: string }).requestId;
+      };
+      const spaceSource = await ingest("The hall snack dish is replenished.", false);
+      const worldSource = await ingest("World reference: the hall snack dish contains food.", true);
+      const operatorSource = await ingest(
+        "Operator-only: the hall snack dish contains food.",
+        false,
+        true,
+      );
+      await expect
+        .poll(
+          async () =>
+            owner.sql(`SELECT string_agg(state || ':' || coalesce(rejection_reason, failure_reason, '-'), ',' ORDER BY request_id) FROM clockgrove.ingestion_requests
+        WHERE request_id IN ('${spaceSource}', '${worldSource}', '${operatorSource}')`),
+          { timeout: 30_000 },
+        )
+        .toBe("available:-,available:-,available:-");
+      await talk(scoped, "scope-order", FOOD);
+      const ordered = await inspect(scoped, 2);
+      expect(ordered.entries.some((entry) => entry.sourceId === operatorSource)).toBe(false);
+      expect(
+        ordered.entries
+          .filter(
+            (entry) =>
+              entry.decision === "included" &&
+              (entry.source === "source" ||
+                entry.source === "belief" ||
+                entry.source === "episode" ||
+                entry.label === `sessions/${scoped}/summary.md`),
+          )
+          .map((entry) => [entry.scope, entry.sourceId]),
+      ).toEqual([
+        ["session", expect.any(String)],
+        ["actor", ids.belief],
+        ["actor", ids.episode],
+        ["space", spaceSource],
+        ["world", worldSource],
+      ]);
+      expect(
+        ordered.entries
+          .filter((entry) => entry.source === "source")
+          .map((entry) => [
+            entry.sourceId,
+            entry.chunkOrdinal,
+            entry.sourceHash,
+            entry.decision,
+            entry.rule,
+          ]),
+      ).toEqual([
+        [spaceSource, 0, sha("The hall snack dish is replenished."), "included", null],
+        [
+          worldSource,
+          0,
+          sha("World reference: the hall snack dish contains food."),
+          "included",
+          null,
+        ],
       ]);
 
       // The search fails: the turn still answers, and its manifest records why nothing was found.

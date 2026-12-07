@@ -24,6 +24,7 @@ import { AiSdkTranscriptionAdapter, ScriptedTranscriber } from "@clockgrove/mode
 import {
   ingestionArtifactStore,
   MemoryR2Bucket,
+  PostgreSqlActorDocuments,
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
   PostgreSqlIngestionStore,
@@ -807,6 +808,61 @@ it("publishes world targets only across admitted spaces and searches within memb
       ).toEqual([
         { request_id: id, ordinal: 0, index_version: 1, content: text, content_sha256: sha(text) },
       ]);
+    await truth(`INSERT INTO clockgrove.conversation_participants
+      (tenant_id, session_id, principal_id, persona_id)
+      VALUES ('tenant-a', 'world-source-turn', 'principal-a', 'persona-a');
+      INSERT INTO clockgrove.conversation_sessions (tenant_id, session_id, world_id, timeline_id,
+        partition_id, space_id, actor_id, voice_mode)
+      VALUES ('tenant-a', 'world-source-turn', 'world-a', 'timeline-a', 'partition-a', 'space-a',
+        'actor-a', 'cognitive')`);
+    const retrieve = (
+      allowed: readonly ("conversation" | "public_scene")[],
+      scopes: readonly ("actor" | "world")[],
+    ) =>
+      withClient(cluster.fixture.environment, (client) =>
+        withClientTransaction(
+          client,
+          {
+            authorization: {
+              tenantId: decodeOpaqueId("tenant-a", "TenantId"),
+              principalId: decodeOpaqueId("principal-a", "PrincipalId"),
+              privacyCeiling: { version: 1, allowedCategories: allowed },
+            },
+          },
+          () =>
+            new PostgreSqlActorDocuments(client).retrieve(
+              "tenant-a",
+              "world-source-turn",
+              "hall",
+              (candidates) => candidates.filter((candidate) => candidate.withheldBy === undefined),
+              { actorId: "actor-a", withhold: [], retrievalScopes: scopes },
+            ),
+        ),
+      );
+    const narrowed = await retrieve(["conversation"], ["actor"]);
+    expect(narrowed).not.toBe("unavailable");
+    if (narrowed === "unavailable") throw new Error("source retrieval failed");
+    expect(
+      narrowed.candidates.map((candidate) => [
+        candidate.sourceId,
+        candidate.scope,
+        candidate.withheldBy,
+      ]),
+    ).toEqual([]);
+    expect([...narrowed.texts]).toEqual([]);
+    const admitted = await retrieve(["conversation"], ["actor", "world"]);
+    expect(admitted).not.toBe("unavailable");
+    if (admitted === "unavailable") throw new Error("source retrieval failed");
+    expect(
+      admitted.candidates.map((candidate) => [
+        candidate.sourceId,
+        candidate.scope,
+        candidate.chunkOrdinal,
+      ]),
+    ).toEqual([[id, "world", 0]]);
+    expect([...admitted.texts.values()]).toEqual([text]);
+    const broadened = await retrieve(["public_scene"], ["actor", "world"]);
+    expect(broadened).toEqual({ candidates: [], texts: new Map() });
     expect(
       (await search("tenant-a", "world-a", "timeline-a", null, ["conversation"])).rows,
     ).toEqual([]);
