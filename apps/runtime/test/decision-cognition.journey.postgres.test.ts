@@ -551,7 +551,7 @@ fixtureIt(
 );
 
 fixtureIt(
-  "withholds the chain without private cognition, refuses it without the grant, and audits each",
+  "excludes inaccessible episodes from subsequent decisions while retaining authorized inspection and auditing access",
   async () => {
     await withNativeWorldOwner(async (owner) => {
       await owner.sql(ceiling(["public_scene", "operator_evidence"]));
@@ -588,6 +588,20 @@ fixtureIt(
 
       const retained = await chainOf(owner, 3);
       const fadingEpisode = retained[2]!.episode.episodeId;
+      const episodeRead = (commandId: string) =>
+        json<boolean>(
+          owner,
+          `SELECT EXISTS (
+          SELECT 1 FROM clockgrove.decision_cognition_reads
+           WHERE command_id = '${commandId}' AND object_id = '${KEEPER}'
+             AND document::text LIKE '%learned:${fadingEpisode}%')`,
+        );
+      let beforeFade = "";
+      for (let tries = 0; tries < 20; tries += 1) {
+        beforeFade = await advance(owner);
+        if (await episodeRead(beforeFade)) break;
+      }
+      expect(await episodeRead(beforeFade)).toBe(true);
       await owner.sql(`
         CREATE TEMP TABLE fading AS SELECT * FROM clockgrove.cognitive_events
          WHERE event_type = 'EpisodeRecorded' AND payload->>'episodeId' = '${fadingEpisode}' LIMIT 1;
@@ -617,6 +631,20 @@ fixtureIt(
           ({ episode }) => episode.episodeId === fadingEpisode,
         )?.episode,
       ).toEqual({ ...retained[2]!.episode, accessibility: "inaccessible" });
+
+      let afterFade = "";
+      let decisionCount = 0;
+      for (let tries = 0; tries < 20 && decisionCount === 0; tries += 1) {
+        afterFade = await advance(owner);
+        decisionCount = await json<number>(
+          owner,
+          `SELECT count(*)::int
+          FROM clockgrove.decision_cognition_reads
+         WHERE command_id = '${afterFade}' AND object_id = '${KEEPER}'`,
+        );
+      }
+      expect(decisionCount).toBeGreaterThan(0);
+      expect(await episodeRead(afterFade)).toBe(false);
 
       // The inspector limit (300 accesses per principal and tenant an hour, migration 0028) applies.
       const rows = "SELECT count(*) FROM clockgrove.inspector_accesses";
