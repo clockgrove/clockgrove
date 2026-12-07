@@ -648,5 +648,7 @@ For a protocol change, update this document and run `node scripts/contract-drift
 The generated schema also publishes interaction commands and receipts, directory and readiness
 responses, diagnostic projection messages, HTTP observations and clock/feed status. Schema-source drift participates in `pnpm check`. Its named
 `$defs` are usable independently. SDK decoders apply these structural validators to the original
-wire object, then retain semantic checks for frame references, calendar arithmetic, distinct
+wire object and retain semantic checks for frame references, calendar arithmetic, distinct
 actions and directory entries, timestamp validity and UTF-8 limits.
+
+Interaction and browser semantic examples name their public SDK decoder explicitly.

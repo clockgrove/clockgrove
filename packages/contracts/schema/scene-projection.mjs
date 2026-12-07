@@ -16,7 +16,6 @@ const surfaceDecimal = z.string().regex(/^-?(0|[1-9][0-9]*)$/u);
 const bounded = (min, max) => integer.min(min).max(max);
 const scope = connectionSchemas.TicketRequest.shape;
 const weather = browserSchemas.LivingWeather;
-const pose = browserSchemas.LivingPose;
 const entity = browserSchemas.LivingEntity;
 const frame = browserSchemas.LivingFrame;
 const space = z.strictObject({ spaceId: id, label: text, parentSpaceId: id.optional() });
