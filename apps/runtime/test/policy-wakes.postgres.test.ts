@@ -28,6 +28,7 @@ it("answers policy wakes without model calls and records fallback and retry evid
         answer: { type: "choice", label: "seek-food:fixture.snack-dish", confidence: 1 },
       },
       { kind: "http", status: 503 },
+      { kind: "answer", answer: { type: "choice", label: "stay:", confidence: 1 } },
     ]);
     await runNativeWorldOwnerProcess(FILE, "policy-shadow", {
       prepare: async (fixture) => {
@@ -174,7 +175,7 @@ it("answers policy wakes without model calls and records fallback and retry evid
     ).toBe("1");
     expect(
       await owner.sql("SELECT model_calls_reserved FROM clockgrove.actor_activation_policies"),
-    ).toBe("1");
+    ).toBe("2");
     expect(
       await owner.sql(
         "SELECT string_agg(outcome_code,',' ORDER BY step) FROM clockgrove.run_steps WHERE kind='policy_shadow'",
@@ -212,6 +213,47 @@ it("answers policy wakes without model calls and records fallback and retry evid
         "SELECT string_agg(DISTINCT model, ',') FROM clockgrove.run_steps WHERE kind='policy_shadow'",
       ),
     ).toBe("scripted/policy-shadow");
+    expect(
+      await owner.sql("SELECT model_calls_reserved FROM clockgrove.actor_activation_policies"),
+    ).toBe("4");
+    for (const [root, policy] of [
+      ["shadow-disabled", { allowModel: false, modelBudget: 20 }],
+      ["shadow-zero", { allowModel: true, modelBudget: 0 }],
+      ["shadow-exhausted", { allowModel: true, modelBudget: 4 }],
+    ] as const) {
+      await post("configure", { configuration, policy });
+      await wake(root);
+      expect(
+        await owner.sql("SELECT model_calls_reserved FROM clockgrove.actor_activation_policies"),
+      ).toBe("4");
+    }
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_shadow' AND status='failed' AND model_calls=0 AND input_tokens=0 AND output_tokens=0 AND cost_microusd=0",
+      ),
+    ).toBe("3");
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.actor_activations WHERE causal_root IN ('shadow-disabled','shadow-zero','shadow-exhausted') AND status='completed'",
+      ),
+    ).toBe("3");
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.decision_cognition_reads WHERE command_id LIKE 'policy-command:%'",
+      ),
+    ).toBe("6");
+    await post("configure", { configuration, policy: { allowModel: true, modelBudget: 5 } });
+    await wake("shadow-last-allowance");
+    expect(
+      await owner.sql("SELECT model_calls_reserved FROM clockgrove.actor_activation_policies"),
+    ).toBe("5");
+    // The next scripted answer proves that the three denied shadows never reached the provider.
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_shadow' AND outcome_code='agreeing'",
+      ),
+    ).toBe("2");
+    await post("configure", { configuration, policy: { allowModel: true, modelBudget: 20 } });
     const patch = async (next: string, version: number) => {
       const response = await owner.request("/v1/runtime/actor-documents/change", {
         version: 1,

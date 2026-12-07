@@ -3218,9 +3218,20 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
               fiber,
               result,
               this.policyShadowModel(),
-              admittedShadowDecider(this.policyShadowDecider(fiber), () =>
-                this.admit(participant, fiber, "model_call", this.policyShadowModel()),
-              ),
+              admittedShadowDecider(this.policyShadowDecider(fiber), async () => {
+                const reserved = await withActivations(this.environment, (store) =>
+                  store.reservePolicyShadowModel(
+                    {
+                      scope: fiber.scope as ActivationAddress["scope"],
+                      participant,
+                      actorId: fiber.actorId,
+                    },
+                    fiber,
+                  ),
+                );
+                if (!reserved) return { admitted: false, cause: "activation_policy_denied" };
+                return this.admit(participant, fiber, "model_call", this.policyShadowModel());
+              }),
             ),
           );
         } catch {
