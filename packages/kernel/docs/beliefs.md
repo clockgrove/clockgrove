@@ -1,12 +1,12 @@
 # Belief update policy
 
-`packages/kernel/src/cognition/beliefs.ts` folds firsthand episodes and testimony into beliefs,
-then supplies beliefs and episodes to routine decisions. Each revision records `modelVersion` `none`.
+The kernel folds firsthand episodes and testimony into beliefs for routine decisions.
+Revisions record `modelVersion: none`.
 
 ## The policy resource
 
-A pack may install one `clockgrove.belief-policy` resource, validated by the
-[world-pack SDK](../../world-pack-sdk/docs/source-and-compatibility.md).
+The [world-pack SDK](../../world-pack-sdk/docs/source-and-compatibility.md) validates the optional,
+single `clockgrove.belief-policy` resource.
 
 | Member | Meaning | Default |
 | --- | --- | --- |
@@ -19,11 +19,11 @@ A pack may install one `clockgrove.belief-policy` resource, validated by the
 | `weakening` | confidence a contradicting episode removes | 5000 |
 | `contradictedBelow` | a weakened belief below this is `contradicted` | 3000 |
 | `episodeMemoryValue` | value of an episode's memory entry | 0 |
-| `policyShadowSampleBp` | optional compiled-policy shadow sampling in basis points | 0 |
+| `policyShadowSampleBp` | policy shadow sampling in basis points | 0 |
 | `bindingLifetime` | adopted policy lifetime in simulation milliseconds | 86400000 |
 | `assumedFreshness` | `freshness` of unseen, believed food | 10000 |
 
-Confidence and freshness use integer basis points (0–10000). `bindingLifetime` requires a positive safe integer.
+Confidence, freshness and sampling use integer basis points (0–10000). `bindingLifetime` requires a positive safe integer.
 Default and fixture policies reconsider daily.
 
 - `decodeBeliefPolicy(value, policyVersion)` throws `BeliefPolicyError` (a `RangeError` with a
@@ -36,9 +36,8 @@ Default and fixture policies reconsider daily.
 
 Why the defaults:
 
-- 7500: the confidence at which the fixture's routine weights carry the keeper to the snack dish on
-  its first hungry decision.
-- 1000: each further meal adds a tenth of certainty.
+- 7500: the fixture keeper seeks the snack dish on its first hungry decision.
+- 1000: each meal adds a tenth of certainty.
 - 5000 with 3000: one contradiction of a once-seen belief (7500 - 5000 = 2500) makes it
   `contradicted`; a reinforced one is only `weakened`.
 - 0: the episode reaches `expectation` through the belief it formed, so it is not counted twice. The
