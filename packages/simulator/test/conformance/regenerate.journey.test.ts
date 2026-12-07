@@ -68,11 +68,11 @@ it(
       await run();
       const committed = await snapshot(worlds);
       const created = "fixture/long-runs/goldens/long-run-30-days.json";
-      expect(Object.keys(committed).filter((path) => !(path in before))).toEqual([created]);
+      expect(committed).toEqual({ ...before, [created]: expect.any(String) });
       const reference = parseReference(await readFile(longRunReference));
       expect(reference?.runs.map((entry) => entry.eventBlocks?.summarised)).toEqual([true, true]);
 
-      // A stale scenario reference and a stale long-run reference are both rewritten.
+      // Restore missing and stale scenario references and the stale long-run reference together.
       await writeFile(
         longRunReference,
         (await readFile(longRunReference, "utf8")).replace(
@@ -84,10 +84,7 @@ it(
       const bytes = await readFile(golden);
       bytes[100] = bytes[100]! ^ 1;
       await writeFile(golden, bytes);
-      await run();
-      expect(await snapshot(worlds)).toEqual(committed);
-
-      await rm(golden);
+      await rm(join(worlds, "fixture", "goldens", "rule-chain.json"));
       await run();
       expect(await snapshot(worlds)).toEqual(committed);
 

@@ -8,7 +8,7 @@
 // that fails a check of scripts/ci/qualify-wave1-long-run-checks.mjs), leaves every
 // reference exactly as it was. The full outputs of the conformance runs stay under the checkout's
 // .scenario-outputs/<pack path>/<scenario>/, git-ignored, for review.
-import { execFile, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -192,8 +192,6 @@ function restore() {
   for (const [path, bytes] of before) writeFileSync(path, bytes);
 }
 
-const LONG_RUN_CONCURRENCY = 2;
-
 /** Rewrites each long-run reference whose bytes differ; returns how many changed, or throws. */
 async function regenerateLongRuns() {
   await import("../packages/simulator/cli/typescript-hooks.mjs");
@@ -211,41 +209,40 @@ async function regenerateLongRuns() {
       referenceFile: at(item.referenceFile),
     };
   }).filter((item) => existsSync(item.scenarioFile));
-  const child = join(REPO_ROOT, "scripts", "ci", "qualify-wave1-long-run-child.mjs");
+  const { readPackDirectory } = await import("../packages/simulator/cli/pack-source.ts");
+  const { runInNode } = await import("../packages/simulator/cli/runtime.ts");
+  const { fromBase64, toWireRequest } = await import("../packages/simulator/cli/wire.ts");
   const runOne = async (item) => {
-    const bundle = join(reportDirectory, `long-run-${plan.indexOf(item)}.bin`);
     const label = relative(WORLDS, item.scenarioFile);
     console.info(`goldens:regenerate: long run ${label} in Node`);
-    const report = await new Promise((done, failed) =>
-      execFile(
-        process.execPath,
-        ["--no-warnings", child, item.packDirectory, item.scenarioFile, "node", bundle],
-        { cwd: REPO_ROOT, maxBuffer: 64 * 2 ** 20 },
-        (error, stdout, stderr) =>
-          error
-            ? failed(new Error(`long run ${label} crashed: ${error.message}\n${stderr}`))
-            : done(stdout),
-      ),
+    const files = await readPackDirectory(item.packDirectory);
+    const { response } = await runInNode(
+      toWireRequest({
+        manifestBytes: files.manifest,
+        resourceBytes: files.resources,
+        scenarioBytes: new Uint8Array(readFileSync(item.scenarioFile)),
+      }),
     );
-    const result = JSON.parse(report.trim().split("\n").at(-1));
-    if (!result.ok)
-      throw new Error(`long run ${label} was refused: ${JSON.stringify(result.refusal)}`);
-    const bytes = new Uint8Array(readFileSync(bundle));
+    if (!response.ok)
+      throw new Error(
+        `long run ${label} was refused: ${JSON.stringify({
+          stage: response.stage,
+          code: response.code,
+          path: response.path,
+          message: response.message,
+        })}`,
+      );
+    const bytes = fromBase64(response.bundle);
     // The run records failed assertions and invariants in its bundle; such a bundle is no reference.
     const failed = await failedLongRunChecks(item.packDirectory, bytes);
     if (failed.length > 0)
       throw new Error(`long run ${label} failed its long-run checks: ${failed.join(", ")}`);
     return referenceBytes(scenarioReference(bytes));
   };
-  const references = new Array(plan.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < plan.length) {
-      const index = next++;
-      references[index] = await runOne(plan[index]);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(LONG_RUN_CONCURRENCY, plan.length) }, worker));
+  // Regeneration only needs the reference bytes. Qualification runs in separate processes
+  // to measure peak memory per runtime.
+  const references = [];
+  for (const item of plan) references.push(await runOne(item));
   let changed = 0;
   for (const [index, item] of plan.entries()) {
     let bytes = null;
