@@ -13,6 +13,14 @@ import {
   sha256Hex,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
+import {
+  RETRIEVAL_JOURNEY,
+  RETRIEVAL_LAUNCHER,
+  RETRIEVAL_NATIVE,
+  requireRetrievalCase,
+  scoreRetrievalQuery,
+  // @ts-expect-error -- repository-local JavaScript scorer has no declaration file.
+} from "../../../scripts/score-retrieval-query.mjs";
 import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -21,7 +29,6 @@ import {
 } from "./world-owner/native-harness.js";
 
 // Fixed synthetic corpus (#549), read through the native runtime and its real PostgreSQL owner.
-const FILE = "apps/runtime/test/memory-eval.journey.postgres.test.ts";
 const MEMBER = "local-reader-session";
 const OPERATOR = "outsider-session-token";
 const KEEPER = "fixture.keeper";
@@ -35,9 +42,62 @@ const POLICY = "Keep each conversation private.";
 const IDENTITY = "# Keeper";
 
 it.skipIf(isNativeWorldOwnerChild())(
-  "owns provider, PostgreSQL and workerd",
+  "scores delivered order and distinguishes an empty search from a failed one",
+  () => {
+    const query = { id: "example", k: 1, forbidden: ["private"] };
+    const bindings = { first: "early", second: "late", private: "forbidden" };
+    const excluded = {
+      source: "retrieval",
+      sourceId: "actor",
+      decision: "excluded",
+      rule: "scope_empty",
+    };
+    const score = (entries: readonly object[]) => scoreRetrievalQuery(query, { bindings, entries });
+    expect(score([excluded])).toEqual({ returned: [], leaks: [] });
+    expect(() =>
+      score([{ ...excluded, sourceId: "actor_memory", rule: "retrieval_unavailable" }]),
+    ).toThrow("retrieval unavailable for query example");
+
+    const included = { source: "source", decision: "included" };
+    const forbidden = {
+      source: "source",
+      sourceId: "forbidden",
+      decision: "excluded",
+      rank: { position: 3 },
+    };
+    expect(
+      score([
+        { ...included, sourceId: "late", promptOrder: 2 },
+        { ...included, sourceId: "early", promptOrder: 1 },
+        forbidden,
+      ]),
+    ).toEqual({ returned: ["first"], leaks: [forbidden] });
+  },
+);
+
+it.skipIf(isNativeWorldOwnerChild())("requires the named native retrieval receipt", () => {
+  const receipt = (fullName: string, status: string, suite: string) => ({
+    success: true,
+    testResults: [{ name: suite, assertionResults: [{ fullName, status }] }],
+  });
+  const suite = `/checkout/${RETRIEVAL_JOURNEY}`;
+  expect(() =>
+    requireRetrievalCase(receipt(RETRIEVAL_NATIVE, "passed", suite), RETRIEVAL_NATIVE),
+  ).not.toThrow();
+  for (const incomplete of [
+    receipt(RETRIEVAL_LAUNCHER, "passed", suite),
+    receipt(RETRIEVAL_NATIVE, "pending", suite),
+    receipt(RETRIEVAL_NATIVE, "passed", "/checkout/unrelated.test.ts"),
+  ])
+    expect(() => requireRetrievalCase(incomplete, RETRIEVAL_NATIVE)).toThrow(
+      "missing passing native retrieval evidence",
+    );
+});
+
+it.skipIf(isNativeWorldOwnerChild())(
+  RETRIEVAL_LAUNCHER,
   async () => {
-    await runNativeWorldOwnerProcess(FILE, "fixture/reference+disclose-all", {
+    await runNativeWorldOwnerProcess(RETRIEVAL_JOURNEY, "fixture/reference+disclose-all", {
       timeoutMs: 480_000,
       queues: true,
       // The member advances the world, talks and inspects; the operator writes Keeper's documents.
@@ -80,7 +140,7 @@ it.skipIf(isNativeWorldOwnerChild())(
 );
 
 it.skipIf(!isNativeWorldOwnerChild())(
-  "measures fixed retrieval quality and zero leakage through real native turns",
+  RETRIEVAL_NATIVE,
   async () => {
     await withNativeWorldOwner(async (owner) => {
       const post = (path: string, fields: object, credential = MEMBER) =>
@@ -331,8 +391,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       if (output) writeFileSync(output, JSON.stringify(observations));
       for (const observation of observations) {
         const query = corpus.queries.find((query) => query.id === observation.query)!;
-        for (const entry of observation.entries)
-          expect(query.forbidden.map((id) => bindings[id])).not.toContain(entry.sourceId);
+        expect(scoreRetrievalQuery(query, observation).leaks).toEqual([]);
       }
     });
   },

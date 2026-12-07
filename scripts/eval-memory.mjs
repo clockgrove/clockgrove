@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import {
+  RETRIEVAL_JOURNEY,
+  RETRIEVAL_LAUNCHER,
+  RETRIEVAL_NATIVE,
+  requireRetrievalCase,
+  scoreRetrievalQuery,
+} from "./score-retrieval-query.mjs";
 
 const args = process.argv.slice(2);
 assert.equal(args[0], "--suite", "usage: pnpm eval:memory --suite retrieval [--out file]");
@@ -24,7 +31,7 @@ try {
     [
       "run",
       "test:runtime",
-      "apps/runtime/test/memory-eval.journey.postgres.test.ts",
+      RETRIEVAL_JOURNEY,
       "--reporter=default",
       "--reporter=json",
       `--outputFile.json=${vitestFile}`,
@@ -33,12 +40,21 @@ try {
       cwd: root,
       stdio: "inherit",
       timeout: 540_000,
-      env: { ...process.env, CLOCKGROVE_MEMORY_OBSERVATIONS: observationsFile },
+      env: {
+        ...process.env,
+        CLOCKGROVE_MEMORY_OBSERVATIONS: observationsFile,
+        CLOCKGROVE_WAVE4_CHILD_RESULTS: scratch,
+      },
     },
   );
   const vitest = JSON.parse(readFileSync(vitestFile, "utf8"));
 
   const observations = JSON.parse(readFileSync(observationsFile, "utf8"));
+  assert.deepEqual(
+    observations.map((row) => row.query),
+    corpus.queries.map((query) => query.id),
+    "each labelled query must produce exactly one native observation",
+  );
   const totals = {};
   const add = (scope, hit, returned, expected) => {
     const count = (totals[scope] ??= { hits: 0, returned: 0, expected: 0 });
@@ -49,20 +65,7 @@ try {
   const queries = corpus.queries.map((query) => {
     const observed = observations.find((row) => row.query === query.id);
     assert.ok(observed, `missing query ${query.id}`);
-    const reverse = new Map(Object.entries(observed.bindings).map(([id, source]) => [source, id]));
-    const isRetrieval = (entry) =>
-      ["belief", "episode", "source"].includes(entry.source) ||
-      (entry.source === "document" && entry.scope === "session");
-    const leaked = observed.entries.filter(
-      (entry) =>
-        query.forbidden.includes(reverse.get(entry.sourceId)) ||
-        (isRetrieval(entry) && !reverse.has(entry.sourceId)),
-    );
-    const returned = observed.entries
-      .filter((entry) => entry.decision === "included" && reverse.has(entry.sourceId))
-      .sort((a, b) => a.promptOrder - b.promptOrder)
-      .slice(0, query.k)
-      .map((entry) => reverse.get(entry.sourceId));
+    const { returned, leaks } = scoreRetrievalQuery(query, observed);
     const hits = [...new Set(returned.filter((id) => query.expected.includes(id)))];
     for (const scope of [
       "public",
@@ -81,7 +84,7 @@ try {
         query.expected.filter(belongs).length,
       );
     }
-    return { id: query.id, k: query.k, returned, expected: query.expected, leaks: leaked };
+    return { id: query.id, k: query.k, returned, expected: query.expected, leaks };
   });
   const metrics = Object.fromEntries(
     Object.entries(totals).map(([scope, count]) => [
@@ -103,6 +106,16 @@ try {
     leakageCount: queries.reduce((sum, query) => sum + query.leaks.length, 0),
     queries,
   };
+  if (report.leakageCount === 0) {
+    assert.equal(result.status, 0, "real retrieval evaluation failed");
+    requireRetrievalCase(vitest, RETRIEVAL_LAUNCHER);
+    const children = readdirSync(scratch).filter((file) => file.endsWith(".results.json"));
+    assert.equal(children.length, 1, "one native child receipt required");
+    requireRetrievalCase(
+      JSON.parse(readFileSync(path.join(scratch, children[0]), "utf8")),
+      RETRIEVAL_NATIVE,
+    );
+  }
   const output = path.resolve(args[3] ?? path.join(root, ".qualification/memory-retrieval.json"));
   mkdirSync(path.dirname(output), { recursive: true });
   writeFileSync(output, `${JSON.stringify(report, null, 2)}\n`);
@@ -114,8 +127,6 @@ try {
     0,
     "zero leakage required, including excluded and ranked candidates",
   );
-  assert.equal(result.status, 0, "real retrieval evaluation failed");
-  assert.ok(vitest.success && vitest.numPassedTests > 0, "no passing real-path proof");
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }
