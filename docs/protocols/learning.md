@@ -124,3 +124,16 @@ mute does; refusals are audited with subject `actor-policy-retire`. A read grant
 The reference pack declares `bindingLifetime` as 86,400,000 simulation milliseconds: one day,
 so routine learned policy must be reconsidered daily. The engine default uses the same lifetime.
 Adoption adds this pack lifetime to its simulation timestamp and stores that exact expiry.
+
+## Binding-aware evaluation
+
+`evaluateBoundPolicy` takes the compiled artifact, the authorized caller’s derived binding
+state and a frozen input manifest. It returns `evaluated` for a proposal, `invalidated` for a
+stale binding, and `abstained` with `novel`, `expired` or `retired`. Binding state takes precedence
+over the envelope. A mismatched artifact is refused before evaluating.
+
+The returned record retains the binding ID, adoption ordinal, artifact hash, derived state and
+input manifest. Its `resultHash` hashes the canonical tuple `[artifactHash, inputManifestHash,
+evaluatorVersion, binding, outcome]`. Reproduction requires those retained inputs and the exact
+artifact; no clock, provider or model is consulted. This pure function neither selects bindings
+nor persists evaluations or commits proposals. Runtime wake integration follows separately.
