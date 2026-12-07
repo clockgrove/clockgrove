@@ -268,7 +268,7 @@ class PostgreSqlAuthorizedTransaction implements AuthorizedPersistenceTransactio
   }
 }
 
-function decodeScheduleLinkRow(value: unknown): InspectedSchedule {
+export function decodeScheduleLinkRow(value: unknown): InspectedSchedule {
   const row = columns(value, "schedule link");
   const status = row.status;
   if (status !== "pending" && status !== "done") {

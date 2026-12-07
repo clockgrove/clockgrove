@@ -1126,9 +1126,13 @@ CREATE FUNCTION clockgrove.physical_fork_members(t text, w text, tl text) RETURN
   FROM (
     SELECT m.space_id, jsonb_object_agg(m.principal_id, jsonb_build_object(
       'membership', m.membership_id, 'persona', m.persona_id, 'roles', m.roles,
+      'categories', ARRAY(SELECT category FROM jsonb_array_elements_text(
+        m.privacy_ceiling->'allowedCategories') AS category
+        WHERE category IN ('public_scene','operator_evidence') ORDER BY category),
       'grants', ARRAY(SELECT grant_ref FROM unnest(m.grants) AS grant_ref
           WHERE grant_ref IN ('runtime:world-command','runtime:world-clock',
-                              'runtime:world-repair','runtime:world-operate') ORDER BY grant_ref)
+                              'runtime:world-repair','runtime:world-operate',
+                              'runtime:world-observe','runtime:world-inspect') ORDER BY grant_ref)
     )) AS members
     FROM clockgrove.world_memberships AS m
     WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl
@@ -1136,7 +1140,8 @@ CREATE FUNCTION clockgrove.physical_fork_members(t text, w text, tl text) RETURN
       AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'
       AND NOT ('actor' = ANY(m.roles)) AND m.principal_id NOT LIKE 'system:%'
       AND m.grants && ARRAY['runtime:world-command','runtime:world-clock',
-                            'runtime:world-repair','runtime:world-operate']
+                            'runtime:world-repair','runtime:world-operate',
+                              'runtime:world-observe','runtime:world-inspect']
     GROUP BY m.space_id
   ) AS spaces
 $$;
@@ -1191,7 +1196,9 @@ GRANT EXECUTE ON FUNCTION clockgrove.physical_membership_scope_is_live() TO cloc
 -- A later addition cannot confer an earlier membership or widen the captured grant list.
 CREATE FUNCTION clockgrove.physical_branch_member(t text,w text,tl text,s text,p text) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT jsonb_set(member.facts, '{grants}', to_jsonb(ARRAY(
+  SELECT jsonb_set(jsonb_set(member.facts, '{categories}', to_jsonb(ARRAY(
+    SELECT c FROM jsonb_array_elements_text(member.facts->'categories') AS c
+     WHERE live.privacy_ceiling->'allowedCategories' ? c))), '{grants}', to_jsonb(ARRAY(
     SELECT g FROM jsonb_array_elements_text(member.facts->'grants') AS g
      WHERE g = ANY(live.grants))))
   FROM clockgrove.fork_manifests cut

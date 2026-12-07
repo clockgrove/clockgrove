@@ -6,6 +6,7 @@ import {
   type CommittedPartitionState,
   createPartitionSnapshot,
   decodePartitionState,
+  encodeCanonicalNode,
   FORK_AUTHOR_GRANT,
   type ForkManifest,
   type ForkManifestInput,
@@ -330,12 +331,6 @@ export class PostgreSqlTimelineForks {
         partitionId: scope.partitionId,
         serialized: decoded.randomState,
       });
-      scheduleHashes.push({
-        partitionId: scope.partitionId,
-        schedulesHash: scheduleQueueHash(decoded.schedules),
-        branchSchedulesHash: scheduleQueueHash(branch.schedules),
-        origins: cut.scheduleOrigins[scope.partitionId] ?? [],
-      });
       let ref: SnapshotRef | undefined;
       try {
         ref = await createPartitionSnapshot(
@@ -351,6 +346,21 @@ export class PostgreSqlTimelineForks {
           throw error;
         ref = (await snapshots.list(fork.own, scope, read.coveredPartitionSequence)).at(-1);
       }
+      scheduleHashes.push({
+        partitionId: scope.partitionId,
+        schedulesHash: scheduleQueueHash(decoded.schedules),
+        branchSchedulesHash: scheduleQueueHash(branch.schedules),
+        ...(ref?.coveredPartitionSequence === read.coveredPartitionSequence
+          ? {}
+          : {
+              readSeed: {
+                streamId: read.streamId,
+                randomState: decoded.randomState,
+                schedules: encodeCanonicalNode(branch.schedules),
+              },
+            }),
+        origins: cut.scheduleOrigins[scope.partitionId] ?? [],
+      });
       if (ref !== undefined)
         baseSnapshots.push({
           partitionId: scope.partitionId,

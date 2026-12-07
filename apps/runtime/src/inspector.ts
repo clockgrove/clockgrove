@@ -5,6 +5,8 @@ import {
   type CausalEventView,
   type CausalInspectorPorts,
   type CausalScheduleView,
+  causalEventView,
+  causalScheduleView,
   decodeCanonicalNode,
   InspectedCommandNotFoundError,
   InspectedEventNotFoundError,
@@ -45,9 +47,11 @@ import {
 } from "@clockgrove/contracts/trusted";
 import {
   type InspectorAccess,
+  type PostgreSqlBranchTimelines,
   type PostgreSqlClient,
   PostgreSqlInspectorAudit,
   PostgreSqlJournalRangeSource,
+  PostgreSqlObjectHistoryReader,
   PostgreSqlPersistenceTransactionPort,
   PostgreSqlRuntimeOperatorActions,
   PostgreSqlRuntimeStateReader,
@@ -55,6 +59,8 @@ import {
   type RuntimeOperatorActionOutcome,
   type RuntimeOperatorActionTarget,
   type RuntimeStateRecord,
+  readBranchCommandSchedules,
+  readBranchInspectionSchedule,
   type WorldReactionBacklog,
 } from "@clockgrove/persistence";
 import { now } from "./clock.js";
@@ -203,6 +209,106 @@ export function decodeRuntimeActionInput(value: unknown): RuntimeActionInput {
   return { scope, action, messageId: input.messageId };
 }
 
+type CommandEntry = { commandId: CommandId } | { eventId: EventId };
+type HistoryCut = NonNullable<Awaited<ReturnType<PostgreSqlBranchTimelines["readHistoryCut"]>>>;
+
+/** Resolve the original public event span. Only identities visible in the pinned prefix can be linked. */
+async function commandAtCut(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  ports: CausalInspectorPorts,
+  scope: RuntimeScope,
+  entry: CommandEntry,
+  cut?: HistoryCut,
+): Promise<CausalCommandView> {
+  const eventEntry = "eventId" in entry;
+  try {
+    return eventEntry
+      ? (await inspectEventCommand(authorization, entry.eventId, ports, { scope })).command
+      : await inspectCommand(authorization, entry.commandId, ports, { scope });
+  } catch (error) {
+    if (
+      !cut ||
+      !(
+        error instanceof InspectedCommandNotFoundError ||
+        error instanceof InspectedEventNotFoundError
+      )
+    )
+      throw error;
+    const reader = {
+      ...authorization,
+      privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+    };
+    if (!authorization.privacyCeiling.allowedCategories.includes("public_scene")) throw error;
+    const history = new PostgreSqlObjectHistoryReader(client, cut);
+    const partition = { ...scope, partitionId: cut.partitionId };
+    const commandId = await history.inheritedCommand(reader, partition, entry);
+    if (!commandId) throw error;
+    const view = await inspectCommand(reader, commandId, ports, {
+      scope: { ...scope, timelineId: cut.parentTimelineId },
+    });
+    if (
+      !view.events.length ||
+      !view.events.every(
+        (event) =>
+          event.timelineId === cut.parentTimelineId &&
+          event.partitionId === cut.partitionId &&
+          event.privacyClass === "public_scene" &&
+          event.partitionSequence <= cut.coveredPartitionSequence,
+      ) ||
+      (eventEntry && !view.events.some((event) => event.eventId === entry.eventId))
+    )
+      throw error;
+    const visible = async (ids: readonly CommandId[]) => {
+      const admitted: CommandId[] = [];
+      for (const id of ids)
+        if (await history.inheritedCommand(reader, partition, { commandId: id })) admitted.push(id);
+      return admitted;
+    };
+    const schedules = [];
+    const parents = new Set(await visible(view.links.parents));
+    const children = new Set(await visible(view.links.children));
+    for (const row of await readBranchCommandSchedules(client, cut, reader, scope, commandId)) {
+      const endpoint: CommandId | undefined =
+        row.scheduledBy === commandId ? row.completedBy : row.scheduledBy;
+      if (endpoint && endpoint !== commandId) {
+        if (!(await history.inheritedCommand(reader, partition, { commandId: endpoint }))) {
+          try {
+            const own = await inspectCommand(reader, endpoint, ports, { scope });
+            if (!own.events.some((event) => event.partitionId === cut.partitionId)) continue;
+          } catch (error) {
+            if (error instanceof InspectedCommandNotFoundError) continue;
+            throw error;
+          }
+        }
+        (row.scheduledBy === commandId ? children : parents).add(endpoint);
+      }
+      schedules.push(row);
+    }
+    // Parent dispatches and schedule status change after the cut. A receipt's opaque result and
+    // decision can also contain evidence outside physical scope. Original public envelopes remain intact.
+    const {
+      result: _result,
+      authorityDecisionId: _authority,
+      attribution: _attribution,
+      causationId: _cause,
+      ...receipt
+    } = view.receipt;
+    return {
+      evidence: view.evidence,
+      receipt,
+      events: view.events,
+      schedules,
+      dispatches: [],
+      ...(view.projection ? { projection: view.projection } : {}),
+      links: {
+        parents: [...parents],
+        children: [...children],
+      },
+    };
+  }
+}
+
 /**
  * One runtime connection: chain reads under the caller's authority and their audit rows. Each read
  * checks its own grant and ceiling, whatever its caller checked: no grant implies another,
@@ -210,7 +316,10 @@ export function decodeRuntimeActionInput(value: unknown): RuntimeActionInput {
  */
 export class PostgreSqlCausalInspector {
   private readonly audit: PostgreSqlInspectorAudit;
-  constructor(private readonly client: PostgreSqlClient) {
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly branches?: Pick<PostgreSqlBranchTimelines, "readHistoryCut">,
+  ) {
     this.audit = new PostgreSqlInspectorAudit(client);
   }
 
@@ -224,16 +333,47 @@ export class PostgreSqlCausalInspector {
     context: TrustedExecutionContext,
   ): Promise<CausalEntryView> {
     await this.authorize(input, context, INSPECT_GRANT, "operator_evidence");
-    return this.read<CausalEntryView>(
-      input,
-      worldAuthorization(context),
-      (authorization, ports, options) =>
-        "commandId" in input
-          ? inspectCommand(authorization, input.commandId, ports, options)
-          : "eventId" in input
-            ? inspectEvent(authorization, input.eventId, ports, options)
-            : inspectSchedule(authorization, input, ports, options),
-    );
+    const authorization = worldAuthorization(context);
+    return this.read<CausalEntryView>(input, authorization, async (reader, ports, options) => {
+      const cut = await this.branches?.readHistoryCut(reader, input.scope);
+      if (!cut || !this.branches) {
+        if ("scheduleId" in input) return inspectSchedule(reader, input, ports, options);
+        return "eventId" in input
+          ? inspectEvent(reader, input.eventId, ports, options)
+          : inspectCommand(reader, input.commandId, ports, options);
+      }
+      const loadLinked = async (id: CommandId) => {
+        try {
+          return await commandAtCut(
+            this.client,
+            reader,
+            ports,
+            input.scope,
+            { commandId: id },
+            cut,
+          );
+        } catch (error) {
+          if (error instanceof InspectedCommandNotFoundError) return undefined;
+          throw error;
+        }
+      };
+      if ("scheduleId" in input) {
+        const schedule = await readBranchInspectionSchedule(
+          this.client,
+          this.branches,
+          reader,
+          input.scope,
+          input,
+        );
+        if (!schedule) throw new InspectedScheduleNotFoundError(input.scheduleId);
+        return causalScheduleView(schedule, loadLinked);
+      }
+      const command = await commandAtCut(this.client, reader, ports, input.scope, input, cut);
+      if ("commandId" in input) return command;
+      const event = command.events.find((item) => item.eventId === input.eventId);
+      if (!event) throw new InspectedEventNotFoundError(input.eventId);
+      return causalEventView(event, command, loadLinked);
+    });
   }
 
   /**
@@ -246,7 +386,7 @@ export class PostgreSqlCausalInspector {
     input: CausalEntryInput,
     context: TrustedExecutionContext,
   ): Promise<RecordedWhy> {
-    return (await this.flashbackEvidence(input, context)).why;
+    return (await this.flashbackEvidence(input, context, this.branches)).why;
   }
 
   /**
@@ -256,6 +396,7 @@ export class PostgreSqlCausalInspector {
   async flashbackEvidence(
     input: CausalEntryInput,
     context: TrustedExecutionContext,
+    branches?: Pick<PostgreSqlBranchTimelines, "readHistoryCut">,
   ): Promise<{ readonly why: RecordedWhy; readonly events: CausalCommandView["events"] }> {
     await this.authorize(input, context, OBSERVE_GRANT);
     const narrowed = narrowTrustedExecutionContext(context, {
@@ -268,26 +409,46 @@ export class PostgreSqlCausalInspector {
       },
     });
     const authorization = worldAuthorization(narrowed);
-    // The entry access reads one command; each link is then its own access, as from a command.
-    const linked = (target: CausalChainInput) =>
-      this.read(target, authorization, (reader, ports, options) =>
-        inspectCommand(reader, target.commandId, ports, options),
+    const cut = await branches?.readHistoryCut(authorization, input.scope);
+    // Audit the requested branch. Inherited IDs must belong to the pinned public prefix, including
+    // every linked command exposed by Why. Parent schedule rows are mutable after the fork.
+    const load = (target: CausalChainInput | { scope: RuntimeScope; eventId: EventId }) =>
+      this.read(target, authorization, (reader, ports) =>
+        commandAtCut(this.client, reader, ports, target.scope, target, cut),
       );
+    const linked = (target: CausalChainInput) => load(target);
     let command: CausalCommandView;
     let entry: PublicCausalEntry;
     if ("eventId" in input) {
-      command = (
-        await this.read(input, authorization, (reader, ports, options) =>
-          inspectEventCommand(reader, input.eventId, ports, options),
-        )
-      ).command;
+      command = await load(input);
       entry = { kind: "event", eventId: input.eventId };
     } else if ("scheduleId" in input) {
-      command = (
-        await this.read(input, authorization, (reader, ports, options) =>
-          inspectScheduleCommand(reader, input, ports, options),
-        )
-      ).command;
+      command = await this.read(input, authorization, async (reader, ports, options) => {
+        if (!cut || !branches)
+          return (await inspectScheduleCommand(reader, input, ports, options)).command;
+        const schedule = await readBranchInspectionSchedule(
+          this.client,
+          branches,
+          reader,
+          input.scope,
+          input,
+        );
+        if (!schedule) throw new InspectedScheduleNotFoundError(input.scheduleId);
+        try {
+          return await commandAtCut(
+            this.client,
+            reader,
+            ports,
+            input.scope,
+            { commandId: schedule.completedBy ?? schedule.scheduledBy },
+            cut,
+          );
+        } catch (error) {
+          if (error instanceof InspectedCommandNotFoundError)
+            throw new InspectedScheduleNotFoundError(input.scheduleId);
+          throw error;
+        }
+      });
       entry = {
         kind: "scheduled-action",
         scheduleId: input.scheduleId,
@@ -575,6 +736,11 @@ export async function publicRecordedWhy(
       scheduledBy: row.scheduledBy,
       completedBy: row.completedBy ?? null,
     }));
+  const channel =
+    view.receipt.attribution?.channel ??
+    (view.receipt.target.timelineId !== input.scope.timelineId
+      ? view.events[0]?.attribution.channel
+      : undefined);
   return {
     version: 1,
     ...input.scope,
@@ -584,9 +750,7 @@ export async function publicRecordedWhy(
     commandId: view.receipt.commandId,
     actionId: view.receipt.actionId ?? null,
     receiptStatus: view.receipt.status,
-    ...(view.receipt.attribution?.channel === undefined
-      ? {}
-      : { channel: view.receipt.attribution.channel }),
+    ...(channel === undefined ? {} : { channel }),
     traces,
     ...(includeResourceCauses ? { resourceCauses: publicResourceCauses(view) } : {}),
     schedules,
@@ -711,8 +875,9 @@ export interface RuntimeStatePorts {
 export class PostgreSqlRuntimeStateInspector {
   private readonly audit: PostgreSqlInspectorAudit;
   constructor(
-    private readonly client: PostgreSqlClient,
+    client: PostgreSqlClient,
     private readonly ports: RuntimeStatePorts,
+    private readonly stateReader = new PostgreSqlRuntimeStateReader(client),
   ) {
     this.audit = new PostgreSqlInspectorAudit(client);
   }
@@ -726,10 +891,7 @@ export class PostgreSqlRuntimeStateInspector {
     await this.audit.admit(authorization);
     let reasonCode: InspectorAccess["reasonCode"] = "failed";
     try {
-      const canonical = await new PostgreSqlRuntimeStateReader(this.client).read(
-        authorization,
-        input.scope,
-      );
+      const canonical = await this.stateReader.read(authorization, input.scope);
       const { observedAt, ...owner } = await this.ports.owner(input.scope, context);
       const workflow =
         canonical.catchUp === null

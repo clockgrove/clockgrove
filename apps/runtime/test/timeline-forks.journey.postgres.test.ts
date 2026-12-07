@@ -7,6 +7,7 @@ import {
   PostgreSqlTimelineForks,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
+import { readWorldMcpTool } from "../src/world-mcp-reads.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { advanceCommand, connect } from "./world-fixture.js";
 import {
@@ -348,11 +349,50 @@ fixtureIt(
           `UPDATE clockgrove.world_memberships SET grants = ${expression}
          WHERE principal_id = 'principal-runtime' AND timeline_id = '${owner.scope.timelineId}'`,
         );
-      await changeGrant("array_remove(grants, 'runtime:world-command')");
+      await changeGrant(
+        "array_remove(array_remove(grants, 'runtime:world-observe'), 'runtime:world-command')",
+      );
       const denied = await fork(owner, "fork-before-grant");
-      await changeGrant("array_append(grants, 'runtime:world-command')");
+      await changeGrant("grants || ARRAY['runtime:world-observe', 'runtime:world-command']");
       await changeGrant("array_remove(grants, 'runtime:world-clock')");
       const allowed = await fork(owner, "fork-with-grant");
+      const read = (timelineId: typeof allowed.branchTimelineId) =>
+        owner.request("/v1/runtime/scene", { version: 1, ...owner.scope, timelineId });
+      const partitions = (timelineId: typeof allowed.branchTimelineId) =>
+        owner.sql(
+          `SELECT count(*) FROM clockgrove.timeline_partitions WHERE timeline_id='${timelineId}'`,
+        );
+      const cut = allowed.manifest.partitionHeads.find(
+        (head) => head.spaceId === owner.scope.spaceId,
+      );
+      if (!cut) throw new Error("Fixture fork lacks a space head");
+      expect((await read(denied.branchTimelineId)).status).toBe(403);
+      const scene = await read(allowed.branchTimelineId);
+      expect(scene.body).toMatchObject({
+        timelineId: allowed.branchTimelineId,
+        spaceId: owner.scope.spaceId,
+        revision: cut.stateRevision,
+        simulationTime: cut.simulationTime,
+        privacyClass: "public_scene",
+      });
+      const scope = { version: 1, ...owner.scope, timelineId: allowed.branchTimelineId };
+      expect((await owner.request("/v1/runtime/world-readiness", scope)).body).toEqual({
+        version: 1,
+        readiness: "ready",
+      });
+      const mcp = await readWorldMcpTool(
+        owner,
+        { name: "world_status", arguments: scope },
+        await owner.token(),
+      );
+      expect(mcp).toMatchObject({
+        ok: true,
+        value: { timelineId: allowed.branchTimelineId, revision: cut.stateRevision },
+      });
+      await changeGrant("array_remove(grants, 'runtime:world-observe')");
+      expect((await read(allowed.branchTimelineId)).status).toBe(403);
+      await changeGrant("array_append(grants, 'runtime:world-observe')");
+      expect(await partitions(allowed.branchTimelineId)).toBe("0");
       const move = (branch: typeof allowed, commandId: string) => {
         const { branchTimelineId: timelineId, manifest } = branch;
         const [head] = manifest.partitionHeads;

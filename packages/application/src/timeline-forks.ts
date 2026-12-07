@@ -4,6 +4,7 @@ import {
   decodeOpaqueId,
   type PartitionId,
   type SpaceId,
+  type StreamId,
   type TenantId,
   type TimelineId,
   type WorldId,
@@ -175,6 +176,12 @@ export interface ForkScheduleHash {
   readonly partitionId: PartitionId;
   readonly schedulesHash: string;
   readonly branchSchedulesHash: string;
+  /** Only a cut with an older snapshot needs its own immutable queue for hydration. */
+  readonly readSeed?: Readonly<{
+    streamId: StreamId;
+    randomState: string;
+    schedules: CanonicalNode;
+  }>;
   /** Preserves the command attribution of the pending items copied at first write. */
   readonly origins: readonly ForkScheduleOrigin[];
 }
@@ -335,6 +342,7 @@ export function buildForkManifest(input: ForkManifestInput): ForkManifest {
         partitionId: schedule.partitionId,
         schedulesHash: schedule.schedulesHash,
         branchSchedulesHash: schedule.branchSchedulesHash,
+        ...(schedule.readSeed ? { readSeed: schedule.readSeed } : {}),
         origins: sortedBy(schedule.origins, (origin) => origin.scheduleId, "schedule origins").map(
           ({ scheduleId, idempotencyKey, commandId }) => ({
             scheduleId,

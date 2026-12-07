@@ -117,8 +117,12 @@ const OWNER_DEFAULT_GRANTS = ["runtime:mcp-install", "runtime:world-purchase"] a
 /** Reads only committed participation with exact transaction-local scope and forced RLS. */
 export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPort {
   constructor(private readonly client: PostgreSqlClient) {}
-  /** Only the ordinary physical command endpoint may admit a fork participant. */
-  async resolvePhysicalWorld(principalId: PrincipalId, scope: RuntimeAuthorizationScope) {
+  /** Only physical command and read handlers may use a fork participant. */
+  async resolvePhysicalWorld(
+    principalId: PrincipalId,
+    scope: RuntimeAuthorizationScope,
+    access: "read" | "command" = "command",
+  ) {
     const current = await this.resolveWorld(principalId, scope);
     if (current !== undefined) return current;
     return read(
@@ -132,14 +136,22 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
         );
         const facts = row?.facts as Record<string, unknown> | null | undefined;
         if (facts == null) return undefined;
+        const grants = ids(facts.grants, "GrantRef").filter(
+          (grant) =>
+            (grant === "runtime:world-observe" || grant === "runtime:world-inspect") ===
+            (access === "read"),
+        );
         return {
           ...scope,
           principalId,
           membershipId: decodeOpaqueId(facts.membership, "WorldMembershipId"),
           personaId: decodeOpaqueId(facts.persona, "WorldPersonaId"),
           roles: ids(facts.roles, "RoleId"),
-          grants: ids(facts.grants, "GrantRef"),
-          privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+          grants,
+          privacyCeiling: decodePrivacyCeiling({
+            version: 1,
+            allowedCategories: access === "read" ? facts.categories : ["public_scene"],
+          }),
         };
       },
     );
@@ -238,16 +250,23 @@ export class PostgreSqlWorldDirectoryReader {
     principalId: PrincipalId,
     scope: BrowserScope,
   ): Promise<"ready" | "provisioning" | "failed" | undefined> {
-    const answer = await read(this.client, { "app.principal_id": principalId }, async () => {
-      const { rows } = await this.client.query(
-        "SELECT clockgrove.observable_world_readiness($1, $2, $3, $4) AS readiness",
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
-      );
-      const value = (rows[0] as { readiness?: unknown } | undefined)?.readiness;
-      if (value === null) return null;
-      if (value === "ready" || value === "provisioning" || value === "failed") return value;
-      throw new Error("malformed world readiness");
-    });
+    const answer = await read(
+      this.client,
+      { "app.principal_id": principalId, "app.tenant_id": scope.tenantId },
+      async () => {
+        const { rows } = await this.client.query(
+          `SELECT COALESCE(clockgrove.observable_world_readiness($1,$2,$3,$4),
+           CASE WHEN left($3,7) = 'branch:' AND
+             (clockgrove.physical_branch_member($1,$2,$3,$4,$5)->'grants') ? 'runtime:world-observe'
+             THEN 'ready' END) AS readiness`,
+          [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, principalId],
+        );
+        const value = (rows[0] as { readiness?: unknown } | undefined)?.readiness;
+        if (value === null) return null;
+        if (value === "ready" || value === "provisioning" || value === "failed") return value;
+        throw new Error("malformed world readiness");
+      },
+    );
     return answer ?? undefined;
   }
 }

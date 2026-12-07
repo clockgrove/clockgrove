@@ -26,6 +26,7 @@ export interface RuntimeAuthenticationDependencies {
   readonly workspace: WorkspaceAuthorizationPort;
   readonly world: WorldAuthorizationPort;
   readonly physicalWorld?: WorldAuthorizationPort;
+  readonly physicalReadWorld?: WorldAuthorizationPort;
   /** An existing branch decision is inspected under its own committed membership and ceiling. */
   readonly recordedDecisionWorld?: WorldAuthorizationPort;
   readonly codeVersion: string;
@@ -156,19 +157,25 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     identified: IdentifiedRuntimeRequest,
     metadata?: RuntimeRequestMetadata,
     requiredGrant = "runtime:no-op",
-    physicalCommand: boolean | "recorded-decision" = false,
+    branchUse?: "command" | "read" | "recorded-decision",
   ): Promise<TrustedExecutionContext> {
-    const world =
-      physicalCommand === "recorded-decision"
-        ? this.dependencies.recordedDecisionWorld
-        : physicalCommand && (identified.identity.callerKind ?? "person") === "person"
-          ? this.dependencies.physicalWorld
-          : undefined;
+    const person = (identified.identity.callerKind ?? "person") === "person";
+    const readers = {
+      command: person ? this.dependencies.physicalWorld : undefined,
+      read: person ? this.dependencies.physicalReadWorld : undefined,
+      "recorded-decision": this.dependencies.recordedDecisionWorld,
+    };
+    const branchWorld =
+      identified.scope.timelineId.startsWith("branch:") && branchUse !== undefined
+        ? readers[branchUse]
+        : undefined;
     const authority = await authorizeRuntimePrincipal(
       identified.identity,
       identified.principalId,
       identified.scope,
-      world === undefined ? this.dependencies : { workspace: this.dependencies.workspace, world },
+      branchWorld === undefined
+        ? this.dependencies
+        : { workspace: this.dependencies.workspace, world: branchWorld },
       requiredGrant,
     );
     return constructTrustedExecutionContext({
