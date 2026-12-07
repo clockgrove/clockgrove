@@ -5095,7 +5095,7 @@ BEGIN
       RAISE EXCEPTION 'exact authorized embedding lookup or lexical fallback failed';
     END IF;
     RESET ROLE;
-    IF pg_stat_get_xact_function_calls('clockgrove.actor_memory_candidates(text,text,text)'::regprocedure) <> before_calls+1 THEN
+    IF pg_stat_get_xact_function_calls('clockgrove.actor_memory_candidates(text,text,text)'::regprocedure) IS DISTINCT FROM before_calls+1 THEN
       RAISE EXCEPTION 'warm vector retrieval reran actor ranker';
     END IF;
     PERFORM pg_temp.act_as('tenant-b','principal-b',talk);
