@@ -12,7 +12,7 @@ import {
   TrustedRuntimeRequestAuthenticator,
 } from "./trusted-composition.js";
 import type { RuntimeScope } from "./types.js";
-import type { ClockAdvanceTarget } from "./world-commands.js";
+import { type ClockAdvanceTarget, WorldCatchingUpError } from "./world-commands.js";
 
 /** The local-only clock advance route (issue 679). */
 export const LOCAL_CLOCK_ADVANCE_ROUTE = "/v1/runtime/clock/advance";
@@ -95,6 +95,11 @@ export async function handleLocalClockAdvance(
       return Response.json({ error: "authorization_refused" }, { status: 403, headers });
     if (error instanceof JournalRouteNotFoundError)
       return Response.json({ error: "space_not_found" }, { status: 404, headers });
+    if (error instanceof WorldCatchingUpError)
+      return Response.json(
+        { error: "world_catching_up" },
+        { status: 503, headers: { ...headers, "retry-after": "1" } },
+      );
     if (error instanceof OwnerMailboxError)
       return Response.json(
         { error: error.code, retryAfterSeconds: error.retryAfterSeconds },
