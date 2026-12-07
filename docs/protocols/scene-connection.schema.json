@@ -203,7 +203,8 @@
           "type": "object",
           "properties": {
             "requestId": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "state": {
               "type": "string",
@@ -221,7 +222,8 @@
                   "const": 6
                 },
                 "resumeToken": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1
                 }
               },
               "required": [
@@ -232,7 +234,8 @@
               "additionalProperties": false
             },
             "route": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [
@@ -247,7 +250,8 @@
           "type": "object",
           "properties": {
             "requestId": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "state": {
               "type": "string",
@@ -265,7 +269,8 @@
                   "const": 6
                 },
                 "resumeToken": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1
                 }
               },
               "required": [
@@ -316,7 +321,8 @@
           "type": "object",
           "properties": {
             "requestId": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "state": {
               "type": "string",
@@ -334,7 +340,8 @@
                   "const": 6
                 },
                 "resumeToken": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1
                 }
               },
               "required": [
@@ -385,7 +392,8 @@
           "type": "object",
           "properties": {
             "requestId": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "state": {
               "type": "string",
@@ -403,7 +411,8 @@
                   "const": 6
                 },
                 "resumeToken": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1
                 }
               },
               "required": [
@@ -454,7 +463,8 @@
           "type": "object",
           "properties": {
             "requestId": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "state": {
               "type": "string",
@@ -472,7 +482,8 @@
                   "const": 6
                 },
                 "resumeToken": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1
                 }
               },
               "required": [
@@ -528,7 +539,8 @@
           "type": "object",
           "properties": {
             "requestId": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "state": {
               "type": "string",
@@ -546,7 +558,8 @@
                   "const": 6
                 },
                 "resumeToken": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1
                 }
               },
               "required": [
@@ -602,7 +615,8 @@
           "type": "object",
           "properties": {
             "requestId": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "state": {
               "type": "string",
@@ -620,7 +634,8 @@
                   "const": 6
                 },
                 "resumeToken": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1
                 }
               },
               "required": [
@@ -681,7 +696,8 @@
           "type": "object",
           "properties": {
             "requestId": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "state": {
               "type": "string",
@@ -699,7 +715,8 @@
                   "const": 6
                 },
                 "resumeToken": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1
                 }
               },
               "required": [
@@ -768,7 +785,8 @@
           "type": "object",
           "properties": {
             "requestId": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "state": {
               "type": "string",
@@ -786,7 +804,8 @@
                   "const": 6
                 },
                 "resumeToken": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1
                 }
               },
               "required": [
@@ -837,7 +856,8 @@
               "const": "presentation_refused"
             },
             "refusal": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [
