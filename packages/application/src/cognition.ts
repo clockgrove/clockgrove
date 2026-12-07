@@ -664,6 +664,7 @@ export function recordedInputs(
   const messages: MessageCandidate[] = [];
   const memories: { readonly memory: MemoryCandidate; readonly position: number }[] = [];
   let unavailable = false;
+  let emptyScopeMarkers = false;
   const excludedScopes: ContextManifestEntry["scope"][] = [];
   for (const entry of manifest.entries) {
     if (entry.source === "document") {
@@ -714,6 +715,8 @@ export function recordedInputs(
       });
     } else if (entry.source === "retrieval" && entry.rule === "scope_policy")
       excludedScopes.push(entry.scope);
+    else if (entry.source === "retrieval" && entry.rule === "scope_empty")
+      emptyScopeMarkers = true;
     else if (entry.source === "retrieval" && entry.rule === "retrieval_unavailable")
       unavailable = true;
   }
@@ -730,7 +733,7 @@ export function recordedInputs(
     ...(excludedScopes.length ? { excludedScopes } : {}),
     // The recorded history entries are the turn's window, whatever the world's window was.
     historyWindow: messages.length,
-    retrieved,
+    ...(emptyScopeMarkers && memories.length === 0 && !unavailable ? {} : { retrieved }),
   };
 }
 
