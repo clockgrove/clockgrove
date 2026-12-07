@@ -328,6 +328,7 @@ function checkOptOutActors(
 
 const BELIEF_POLICY_BASIS_POINTS = [
   "initialConfidence",
+  "testimonyConfidence",
   "reinforcement",
   "weakening",
   "contradictedBelow",

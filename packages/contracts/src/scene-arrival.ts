@@ -1,12 +1,12 @@
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
+import { validateWorldBootState } from "./scene-wire.generated.js";
+import { decodeSceneWire } from "./scene-wire.js";
 import {
   ContractDecodeError,
   exactKeys,
-  literal,
   nonNegativeInteger,
   record,
   string,
-  unsignedDecimal,
 } from "./validation.js";
 
 export interface WorldBootProgress {
@@ -63,71 +63,30 @@ export function decodeWorldBootProgress(value: unknown, path = "boot.progress"):
   });
 }
 
-/** Ordered milestones; progress counts those completed after `route_resolving`. */
-const BOOT_MILESTONES = [
-  "route_resolving",
-  "identity_resolved",
-  "membership_authorized",
-  "joining_space",
-  "snapshot_ready",
-  "critical_assets_ready",
-  "scene_ready",
-] as const;
-
 /** Decoding describes arrival and resumability; it grants no membership or navigation authority. */
 export function decodeWorldBootState(value: unknown): WorldBootState {
-  const path = "boot";
-  const v = record(value, path);
-  const state = literal(v.state, [...BOOT_MILESTONES, "text_ready"], `${path}.state`);
-  const common = {
-    requestId: string(v.requestId, `${path}.requestId`),
-    progress: decodeWorldBootProgress(v.progress),
+  let wire: Omit<WorldBootState, "projectionRevision"> & { readonly projectionRevision?: string };
+  try {
+    wire = decodeSceneWire(validateWorldBootState, value, "boot");
+  } catch (error) {
+    // Keep the published refusal-field error for clients reporting presentation failures.
+    if (
+      typeof value === "object" &&
+      value !== null &&
+      "reason" in value &&
+      value.reason === "presentation_refused" &&
+      !("refusal" in value)
+    )
+      throw new ContractDecodeError("boot.refusal", "missing field");
+    throw error;
+  }
+  const hydrated = {
+    ...wire,
+    progress: Object.freeze({ ...wire.progress }),
+    ...("scope" in wire ? { scope: decodeBrowserScope(wire.scope) } : {}),
+    ...("projectionRevision" in wire
+      ? { projectionRevision: BigInt(wire.projectionRevision!) }
+      : {}),
   };
-  // Both terminal states are complete; every other state has completed exactly its predecessors.
-  const total = BOOT_MILESTONES.length - 1;
-  const completed = state === "text_ready" ? total : BOOT_MILESTONES.indexOf(state);
-  if (common.progress.completed !== completed || common.progress.total !== total)
-    throw new ContractDecodeError(`${path}.progress`, `${state} implies ${completed}/${total}`);
-  const keys = ["requestId", "progress", "state"];
-  if (state === "route_resolving") {
-    exactKeys(v, [...keys, "route"], [], path);
-    return Object.freeze({ ...common, state, route: string(v.route, `${path}.route`) });
-  }
-  const scope = decodeBrowserScope(v.scope);
-  if (
-    state === "identity_resolved" ||
-    state === "membership_authorized" ||
-    state === "joining_space"
-  ) {
-    exactKeys(v, [...keys, "scope"], [], path);
-    return Object.freeze({ ...common, state, scope });
-  }
-  const projectionRevision = unsignedDecimal(v.projectionRevision, `${path}.projectionRevision`);
-  if (state === "snapshot_ready" || state === "critical_assets_ready") {
-    exactKeys(v, [...keys, "scope", "projectionRevision"], [], path);
-    return Object.freeze({ ...common, state, scope, projectionRevision });
-  }
-  if (v.terminal !== true)
-    throw new ContractDecodeError(`${path}.terminal`, "ready states are terminal");
-  if (state === "scene_ready") {
-    exactKeys(v, [...keys, "scope", "projectionRevision", "terminal"], [], path);
-    return Object.freeze({ ...common, state, scope, projectionRevision, terminal: true });
-  }
-  const reason = literal(
-    v.reason,
-    ["assets_unavailable", "renderer_unavailable", "presentation_refused"],
-    `${path}.reason`,
-  );
-  const ready = { ...common, state, scope, projectionRevision, terminal: true } as const;
-  if (reason === "presentation_refused") {
-    exactKeys(
-      v,
-      [...keys, "scope", "projectionRevision", "terminal", "reason", "refusal"],
-      [],
-      path,
-    );
-    return Object.freeze({ ...ready, reason, refusal: string(v.refusal, `${path}.refusal`) });
-  }
-  exactKeys(v, [...keys, "scope", "projectionRevision", "terminal", "reason"], [], path);
-  return Object.freeze({ ...ready, reason });
+  return Object.freeze(hydrated) as WorldBootState;
 }

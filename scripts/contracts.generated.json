@@ -14,7 +14,7 @@
 
     "cognition.ts": "141dd21977beb8816f6ed5639e1c5bf7915a05aa672efcdf222ada7b85a762ec",
 
-    "cognitive-events.ts": "f83b6da9dd31e0220abd1d0d7b07370537afc16e30987141a0b16069838e12f6",
+    "cognitive-events.ts": "4c25bbd0551ea5dc789f2a4529d6a8a008c59934ff7f7910f1bb868d29dbc403",
 
     "conformance.ts": "e9acbf2dd7a648754751a0678256be6ebbb596dfc63cfc73a35579f4fa10b9a1",
 
@@ -34,9 +34,11 @@
 
     "graph/index.ts": "6f9389beac4d01b0e17a8136d0d2a5004e8523918fab15c8fa3e78c81862d857",
 
+    "graph/proposals.ts": "e3f740a00cc380d4165ea1511ad62b98dc936f75621c51b1189f5910a56e17b5",
+
     "ids.ts": "3588307bfd0fa240a6b07f2a806a08cc93a766696fb5178643fd459d5ccefddb",
 
-    "index.ts": "a348484bdf7c1a302594875a27901b790df067507b9104abd261dcc33c2f10e5",
+    "index.ts": "89df4b87aeea18a537593fc1ff7c83e15450545307e0684032454df16b2f19bb",
 
     "ingestion.ts": "97b8ad988ac359a5d56ac6d9f9c0e14a12395c5c71f9b7c687682e02b0922e69",
 
@@ -60,7 +62,7 @@
 
     "runs.ts": "af10baf86102fa854111fda79fdd4f0114ee546ee738d20dbb2195abd4b209da",
 
-    "scene-arrival.ts": "a765f17649a551b8a9ae7903272ce0ae9f2739445486fecda8f91b0c09594926",
+    "scene-arrival.ts": "ca28f57e094bcbc73b422fbe2b6ced74e0141f178b2fc8c4d4e3d44744f6ca9b",
 
     "scene-connection.ts": "fa2a38ce544dce91f52260bfba045219570f77b40b34612a0bdd48aa151de70c",
 
@@ -72,7 +74,7 @@
 
     "scene-versions.ts": "fd6c5696dacc3f2f3057d21d94212fa3f5aadecb87831e722dfdbb6d86808db6",
 
-    "scene-wire.generated.ts": "52a52e38f2917bea8798110545f10adcfae3c53db998a78d38e9c8ea4dbbe0fc",
+    "scene-wire.generated.ts": "223e3b4caf6eed29853b8dc86dc5d981601d839b12cb703cfd17607bd3abf6a3",
 
     "scene-wire.ts": "3f18c751cefa91d59366ce9574845d27ac221548d7de32b490006ed434a1ee9e",
 
@@ -96,7 +98,7 @@
   },
 
   "sceneSpecification": {
-    "document": "59bbafe7e7ab3c8691b766ebd0041f3377ab6a1e02dddc92326bf9ae397731ff",
+    "document": "ebe83dbaac78157426d4cf4a776190e22ccf66ebd2bab8757bdadb895ddaaf09",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "54c8b8e39e30b2103a79b2bc797251474b38d16d7db58aced453bf1cba7e4d2f",
@@ -107,7 +109,7 @@
 
       "packages/contracts/src/scene-interactions.ts": "1eaac54c8cec6f8401a207cc76d672e447547979f0d17c1cfd676adc3bcfa84b",
 
-      "packages/contracts/src/scene-arrival.ts": "a765f17649a551b8a9ae7903272ce0ae9f2739445486fecda8f91b0c09594926",
+      "packages/contracts/src/scene-arrival.ts": "ca28f57e094bcbc73b422fbe2b6ced74e0141f178b2fc8c4d4e3d44744f6ca9b",
 
       "packages/contracts/src/scene-surfaces.ts": "2ee3526f0b23f9b9bcb7bfb58a2a26810a04e56fe8798cd2eb594b7dd5d022f6",
 
@@ -125,5 +127,5 @@
     }
   },
 
-  "successorVocabulary": "2cd9460fd3ad244a760a66f762068aed7398dee74685faa4b8034223fa36ab53"
+  "successorVocabulary": "45a5d42d3d719b00d7288ecf46f2b87f7227897410fcb1817740e4dee0653127"
 }

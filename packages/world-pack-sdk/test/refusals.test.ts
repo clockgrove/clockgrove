@@ -273,6 +273,7 @@ function addBeliefPolicy({ docs, manifest }: Context, fields: Json, path = "poli
     learning: "on",
     optOutActors: [],
     initialConfidence: 7500,
+    testimonyConfidence: 7500,
     reinforcement: 1000,
     weakening: 5000,
     contradictedBelow: 3000,
@@ -552,6 +553,11 @@ const cases: Case[] = [
     (c) => addBeliefPolicy(c, { weakening: 10001 }),
   ],
   [
+    "INVALID_POLICY",
+    "manifest.policies[2].testimonyConfidence",
+    (c) => addBeliefPolicy(c, { testimonyConfidence: 10001 }),
+  ],
+  [
     "DUPLICATE_POLICY",
     "manifest.policies[3]",
     (c) => {
@@ -682,7 +688,13 @@ describe("world pack refusals", () => {
   });
 
   it("accepts a belief policy that opts out a declared actor", async () => {
-    await built((c) => addBeliefPolicy(c, { learning: "off", optOutActors: ["unit.actor"] }));
+    await built((c) =>
+      addBeliefPolicy(c, {
+        learning: "off",
+        optOutActors: ["unit.actor"],
+        testimonyConfidence: 6000,
+      }),
+    );
   });
 
   it("accepts a relationship policy that opts out a declared actor", async () => {

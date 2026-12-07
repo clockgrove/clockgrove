@@ -35,8 +35,9 @@ export interface BeliefPolicy {
   readonly bindingLifetime: number;
   /** Unique and sorted. */
   readonly optOutActors: readonly string[];
-  /** Basis points, 0 to 10000, as are the five below. */
+  /** Confidence values are integer basis points, 0 to 10000. */
   readonly initialConfidence: number;
+  readonly testimonyConfidence: number;
   readonly reinforcement: number;
   readonly weakening: number;
   readonly contradictedBelow: number;
@@ -58,6 +59,7 @@ export class BeliefPolicyError extends RangeError {
 
 const BASIS_POINT_KEYS = [
   "initialConfidence",
+  "testimonyConfidence",
   "reinforcement",
   "weakening",
   "contradictedBelow",
@@ -114,6 +116,7 @@ export function decodeBeliefPolicy(value: unknown, policyVersion: string): Belie
     bindingLifetime: input.bindingLifetime as number,
     optOutActors: Object.freeze([...(optOut as string[])]),
     initialConfidence: points("initialConfidence"),
+    testimonyConfidence: points("testimonyConfidence"),
     reinforcement: points("reinforcement"),
     weakening: points("weakening"),
     contradictedBelow: points("contradictedBelow"),
@@ -131,6 +134,7 @@ export const DEFAULT_BELIEF_POLICY_RESOURCE = Object.freeze({
   bindingLifetime: 86_400_000,
   optOutActors: Object.freeze([] as string[]),
   initialConfidence: 7500,
+  testimonyConfidence: 7500,
   reinforcement: 1000,
   weakening: 5000,
   contradictedBelow: 3000,
@@ -457,8 +461,14 @@ export function learnedCognition(
         belief.confidence,
         belief.simulationTime,
       );
-      if (belief.status === "contradicted") contradicted.push(made);
-      else if (belief.status === "active" || belief.status === "weakened") entries.set(ref, made);
+      if (belief.status === "contradicted" || belief.evidenceStatus === "contradicted")
+        contradicted.push(made);
+      else if (
+        belief.status === "active" ||
+        belief.status === "weakened" ||
+        belief.status === "consolidated"
+      )
+        entries.set(ref, made);
     }
     for (const episode of episodes) {
       if (episode.label !== "direct" || episode.provenance.ownerActorId !== actorId) continue;
