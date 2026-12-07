@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -42,4 +43,40 @@ it("runs scenarios against an adapter process over NDJSON through the CLI", asyn
     ...only.map((name) => `pass ${name}`),
     "3 passed, 0 failed",
   ]);
+});
+
+it("validates recorded wire traffic and interaction structures with the published schema", async () => {
+  const { Ajv2020: Ajv } = await import("ajv/dist/2020.js");
+  const schema = JSON.parse(
+    await readFile(
+      new URL("../../../docs/protocols/scene-connection.schema.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const validate = new Ajv({ strictTypes: false }).compile(schema);
+  const recorded = JSON.parse(
+    await readFile(new URL("./fixtures/scene-messages.json", import.meta.url), "utf8"),
+  );
+  const visit = (value: unknown): void => {
+    if (typeof value === "string" && value.startsWith("{"))
+      expect(validate(JSON.parse(value))).toBe(true);
+    else if (Array.isArray(value)) value.forEach(visit);
+    else if (value && typeof value === "object") Object.values(value).forEach(visit);
+  };
+  visit(recorded);
+  const scenarios = JSON.parse(
+    await readFile(new URL("../conformance/scenarios.json", import.meta.url), "utf8"),
+  );
+  for (const [name, frame] of Object.entries(scenarios.frames))
+    expect(validate(JSON.parse(frame as string)), name).toBe(name !== "snapshot-0-protocol-2");
+  const scope = { tenantId: "tenant", worldId: "world", timelineId: "timeline", spaceId: "space" };
+  const command = {
+    type: "change_viewed_space",
+    requestId: "request",
+    scope,
+    targetSpaceId: "next",
+  };
+  expect(validate(command)).toBe(true);
+  expect(validate({ ...command, requestId: 1 })).toBe(false);
+  expect(validate({ ...command, unexpected: true })).toBe(false);
 });

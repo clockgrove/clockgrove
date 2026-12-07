@@ -31,6 +31,11 @@ it("journals exact-pin scoped MCP policy and rejects self-grants, stale pins and
     await applySqlFile(fixture.tools, fixture.environment, "tests/database/hostile-fixture.sql");
     await psqlQuery(
       fixture.tools,
+      fixture.environment,
+      "ALTER ROLE clockgrove_runtime SET track_functions = 'all'",
+    );
+    await psqlQuery(
+      fixture.tools,
       { ...fixture.environment, PGUSER: "clockgrove_runtime" },
       await readFile(new URL("../../../tests/database/authorization.sql", import.meta.url), "utf8"),
       { viaStdin: true },
