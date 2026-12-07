@@ -81,6 +81,9 @@ it("answers policy wakes without model calls and records fallback and retry evid
     };
     await wake("before-adoption");
     expect(
+      await owner.sql("SELECT model_calls_reserved FROM clockgrove.actor_activation_policies"),
+    ).toBe("1");
+    expect(
       await owner.sql("SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt'"),
     ).toBe("1");
     const source = await readFile(
@@ -153,6 +156,9 @@ it("answers policy wakes without model calls and records fallback and retry evid
       await owner.sql(
         "SELECT count(*) FROM clockgrove.decision_cognition_reads WHERE command_id LIKE 'policy-command:%'",
       ),
+    ).toBe("1");
+    expect(
+      await owner.sql("SELECT model_calls_reserved FROM clockgrove.actor_activation_policies"),
     ).toBe("1");
     const patch = async (next: string, version: number) => {
       const response = await owner.request("/v1/runtime/actor-documents/change", {

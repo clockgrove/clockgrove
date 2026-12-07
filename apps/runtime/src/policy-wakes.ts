@@ -59,10 +59,7 @@ export async function evaluatePolicyWake(
     return {
       evaluation,
       evaluationId: existing.evaluationId,
-      revision:
-        evaluation.outcome.status === "evaluated"
-          ? (await reader.hydrate(participant, scope)).revision
-          : 0n,
+      revision: BigInt(evaluation.worldRevision ?? "0"),
     };
   }
   const bindings = await new PostgreSqlPolicyBindings(client).read(participant, {
@@ -155,14 +152,18 @@ export async function evaluatePolicyWake(
     fiber.sessionId,
     fiber.runId,
     activationId,
-    evaluation,
+    { ...evaluation, worldRevision: revision.toString() },
   );
   const retained = await artifacts.get(participant, {
     ...locator,
     artifactId: decodeOpaqueId(receipt.artifactId, "ArtifactId"),
   });
   const recorded = decodeBytes(retained.bytes) as BoundPolicyEvaluation;
-  return { evaluation: recorded, evaluationId: receipt.evaluationId, revision };
+  return {
+    evaluation: recorded,
+    evaluationId: receipt.evaluationId,
+    revision: BigInt(recorded.worldRevision ?? "0"),
+  };
 }
 
 function decodeBytes(bytes: Uint8Array): unknown {

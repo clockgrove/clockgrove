@@ -243,6 +243,11 @@ export interface ConversationStore {
   turnInput(participant: ConversationParticipant, fiber: TurnFiber): Promise<TurnInput>;
   /** Stores the model's answer (its reply and any proposal) and checkpoints `proposal_validating`. */
   beginModelTurn?(participant: ConversationParticipant, fiber: TurnFiber): Promise<void>;
+  submitPolicyTurn?<T>(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    submit: () => Promise<T>,
+  ): Promise<T | undefined>;
   answerPolicyTurn?(
     participant: ConversationParticipant,
     fiber: TurnFiber,

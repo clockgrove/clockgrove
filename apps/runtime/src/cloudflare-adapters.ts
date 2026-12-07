@@ -3189,21 +3189,28 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
               payload: { schemaVersion: 1, evaluationId: result.evaluationId, proposal },
             },
           }),
-          { revision: true },
+          {},
         ),
     );
-    let committed = prepared.stored;
-    if (committed === undefined) {
-      if (!prepared.ready || prepared.input === undefined) throw new Error("world not ready");
-      const route = await runtimeRouteName("world", scope);
-      committed = unwrapWorldCommandRpc(
-        await callWorldOwner(() =>
-          this.environment.WORLD_DO.get(
-            this.environment.WORLD_DO.idFromName(route),
-          ).submitWorldCommand(prepared.input!, context),
-        ),
-      );
-    }
+    const committed = await this.stores()(async (store) => {
+      if (store.submitPolicyTurn === undefined) throw new Error("policy submission unavailable");
+      return store.submitPolicyTurn(participant, fiber, async () => {
+        let committed = prepared.stored;
+        if (committed === undefined) {
+          if (!prepared.ready || prepared.input === undefined) throw new Error("world not ready");
+          const route = await runtimeRouteName("world", scope);
+          committed = unwrapWorldCommandRpc(
+            await callWorldOwner(() =>
+              this.environment.WORLD_DO.get(
+                this.environment.WORLD_DO.idFromName(route),
+              ).submitWorldCommand(prepared.input!, context),
+            ),
+          );
+        }
+        return committed;
+      });
+    });
+    if (committed === undefined) return undefined;
     return {
       evaluationId: result.evaluationId,
       text:

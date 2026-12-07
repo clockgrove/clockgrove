@@ -769,6 +769,25 @@ export class PostgreSqlConversationStore implements ConversationStore {
     });
   }
 
+  async submitPolicyTurn<T>(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    submit: () => Promise<T>,
+  ): Promise<T | undefined> {
+    return this.fenced(() =>
+      this.transaction(participant, async () => {
+        const held = await this.client.query(
+          `SELECT 1 FROM clockgrove.conversation_turn_fibers
+          WHERE ${FIBER_KEY} AND lease_epoch = $4 AND phase = 'model_running'
+          FOR NO KEY UPDATE`,
+          [...fiberKey(fiber), fiber.leaseEpoch],
+        );
+        if (held.rows.length !== 1) return undefined;
+        return submit();
+      }),
+    );
+  }
+
   async answerPolicyTurn(
     participant: ConversationParticipant,
     fiber: TurnFiber,

@@ -382,7 +382,7 @@ export class PostgreSqlActivations {
             : config.sessionId);
       const messageId = prior?.messageId ?? joined?.messageId ?? `activation:${id}`;
       const input = prior?.input ?? joined?.input ?? config.input;
-      if (status === "pending" && !joined && !prior)
+      if (status === "pending" && config.compiledRoutine !== "policy" && !joined && !prior)
         await this.client.query(
           `UPDATE clockgrove.actor_activation_policies SET model_calls_reserved=model_calls_reserved+1 WHERE ${KEY}`,
           values(a),
@@ -424,7 +424,7 @@ export class PostgreSqlActivations {
           outcome,
           a.scope.spaceId,
           joined === undefined,
-          status === "pending",
+          status === "pending" && config.compiledRoutine !== "policy",
           (joined ? joined.delivery : config.delivery) === undefined
             ? null
             : JSON.stringify(joined ? joined.delivery : config.delivery),
