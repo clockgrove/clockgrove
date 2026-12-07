@@ -25,9 +25,11 @@ import {
   type ConsolidationProposal,
   type ConsolidationStep,
   type PrincipalId,
+  type SummaryProposal,
   type TenantId,
 } from "@clockgrove/contracts";
 
+import { PostgreSqlActorDocuments } from "./postgres-actor-documents.js";
 import { decodeStoredCognitiveEvent } from "./postgres-cognitive-journal.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
@@ -43,7 +45,7 @@ const RUNNING_STATES: readonly ConsolidationJobState[] = ["requested", "manifest
 const JOB_COLUMNS = `tenant_id, world_id, timeline_id, space_id, actor_id, consolidation_id,
   slot::text AS slot, simulation_time::text AS simulation_time, policy_version,
   reserved_microusd::text AS reserved_microusd, state, failed_step, reason, manifest, manifest_hash,
-  decisions, proposals, proposals_hash, committed_event_ids`;
+  decisions, proposals, proposals_hash, committed_event_ids, summary`;
 
 const utf8 = new TextEncoder();
 
@@ -105,6 +107,7 @@ function decodeJob(row: Row): ConsolidationJobRecord {
     decisions: optionalArray<ConsolidationDecision>(row, "decisions"),
     proposals: optionalArray<ConsolidationProposal>(row, "proposals"),
     proposalsHash: optionalText(row, "proposals_hash"),
+    summary: row.summary as SummaryProposal | null,
     committedEventIds: optionalArray<string>(row, "committed_event_ids"),
   };
 }
@@ -434,11 +437,12 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     decisionCount: number,
     proposals: readonly ConsolidationProposal[],
     proposalsHash: string,
+    summary?: SummaryProposal,
   ): Promise<boolean> {
     return this.transaction(job.tenantId, job.worldId, async () => {
       const result = await this.client.query(
         `UPDATE clockgrove.consolidation_jobs
-            SET state = 'decided', proposals = $5::jsonb, proposals_hash = $6,
+            SET state = 'decided', proposals = $5::jsonb, proposals_hash = $6, summary = $7::jsonb,
                 updated_at = statement_timestamp()
           WHERE tenant_id = $1 AND consolidation_id = $2 AND world_id = $3
             AND state = 'manifested' AND jsonb_array_length(decisions) = $4
@@ -450,6 +454,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           decisionCount,
           JSON.stringify(proposals),
           proposalsHash,
+          summary === undefined ? null : JSON.stringify(summary),
         ],
       );
       return result.rows.length === 1;
@@ -527,6 +532,28 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           await this.projectBelief(job, principalId, draft);
           if (draft.schemaVersion === 2) await this.indexForSearch(job.tenantId, draft.eventId);
         }
+      }
+      if (job.summary != null) {
+        const current = await this.client.query(
+          `SELECT current_version FROM clockgrove.actor_documents
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
+              AND path='summaries/consolidation.md'`,
+          [job.tenantId, job.worldId, job.timelineId, job.actorId],
+        );
+        const head = current.rows[0] as Row | undefined;
+        const adopted = await new PostgreSqlActorDocuments(this.client).summarizeInTransaction(
+          authorization,
+          {
+            ...job,
+            principalId,
+            changeSetId: `summary:${job.consolidationId}`,
+            path: "summaries/consolidation.md",
+            ...(head === undefined ? {} : { expectedVersion: Number(head.current_version) }),
+            proposal: job.summary,
+          },
+        );
+        if (adopted.status !== "committed")
+          throw new Error(`summary adoption refused: ${adopted.code}`);
       }
       await this.client.query(
         `UPDATE clockgrove.consolidation_jobs
