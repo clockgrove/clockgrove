@@ -166,3 +166,7 @@ inspector audits the actor ID and disclosure decision. This read is separate fro
 
 
 Proposals: attribution; decisions require `runtime:world-operate`.
+
+### Text extraction
+
+`GraphExtractionRecorded` stores proposals, accepted claim IDs and contradictions; replay ignores live policy. Batches fit gateway limits. PostgreSQL commits claims atomically; world facts persist.

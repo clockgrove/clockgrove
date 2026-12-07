@@ -554,7 +554,7 @@ CASE to_state
 END),
     CONSTRAINT ingestion_events_sequence_check CHECK ((sequence >= 1)),
     CONSTRAINT ingestion_events_step CHECK (((to_state = 'failed'::text) = (step IS NOT NULL))),
-    CONSTRAINT ingestion_events_step_check CHECK ((step = ANY (ARRAY['policy'::text, 'store'::text, 'extract'::text, 'chunk'::text, 'index'::text, 'coverage'::text, 'observe'::text, 'publish'::text]))),
+    CONSTRAINT ingestion_events_step_check CHECK ((step = ANY (ARRAY['policy'::text, 'store'::text, 'extract'::text, 'chunk'::text, 'index'::text, 'coverage'::text, 'observe'::text, 'publish'::text, 'graph-extract'::text]))),
     CONSTRAINT ingestion_events_to_state_check CHECK ((to_state = ANY (ARRAY['requested'::text, 'policy_validated'::text, 'artifact_stored'::text, 'extracted'::text, 'chunked'::text, 'indexed'::text, 'coverage_verified'::text, 'observation_recorded'::text, 'available'::text, 'rejected'::text, 'failed'::text, 'superseded'::text, 'retired'::text, 'deleted'::text])))
 );
 
@@ -623,7 +623,7 @@ END)),
     CONSTRAINT ingestion_requests_extractor_check CHECK (((octet_length(extractor) >= 1) AND (octet_length(extractor) <= 64) AND (octet_length(extractor_version) >= 1) AND (octet_length(extractor_version) <= 64) AND (extractable_characters >= 0))),
     CONSTRAINT ingestion_requests_failure_reason CHECK (failure_reason IS NULL OR (state = 'failed' AND ((failure_reason = 'coverage' AND failed_step = 'coverage') OR (failure_reason = 'transcription_unavailable' AND failed_step = 'extract' AND media_type IN ('audio/ogg', 'audio/mp4'))))),
     CONSTRAINT ingestion_requests_failed_step CHECK (((state = 'failed'::text) = (failed_step IS NOT NULL))),
-    CONSTRAINT ingestion_requests_failed_step_check CHECK ((failed_step = ANY (ARRAY['policy'::text, 'store'::text, 'extract'::text, 'chunk'::text, 'index'::text, 'coverage'::text, 'observe'::text, 'publish'::text]))),
+    CONSTRAINT ingestion_requests_failed_step_check CHECK ((failed_step = ANY (ARRAY['policy'::text, 'store'::text, 'extract'::text, 'chunk'::text, 'index'::text, 'coverage'::text, 'observe'::text, 'publish'::text, 'graph-extract'::text]))),
     CONSTRAINT ingestion_requests_observation CHECK (
         (state <> 'observation_recorded' OR observation IS NOT NULL)
         AND (observation IS NULL OR

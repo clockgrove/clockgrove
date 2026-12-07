@@ -128,6 +128,7 @@ import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
 import { capturedObservationPorts } from "./external-observations.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
+import { runSourceGraphExtraction } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import {
   HyperdrivePostgreSqlClient,
@@ -868,6 +869,8 @@ export function withIngestionPorts<T>(
       store: new PostgreSqlIngestionStore(client),
       artifacts,
       pdf: unpdfExtractor,
+      graphExtraction: (record, pages) =>
+        runSourceGraphExtraction(client, record, pages, env.AI_GATEWAY_API_KEY),
       audioDuration: validateIngestionAudio,
       transcription: env.AI_GATEWAY_API_KEY
         ? new AiSdkTranscriptionAdapter((reference) =>

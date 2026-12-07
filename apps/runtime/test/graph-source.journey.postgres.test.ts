@@ -1,0 +1,425 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import {
+  extractGraphProposals,
+  type IngestionPorts,
+  type IngestionWorkflowEnvelope,
+  ingestionRequestId,
+  ingestionSourceSha256,
+  ingestionSystemAuthorization,
+  JOURNAL_EVENT_REGISTRY,
+  JournalRangeReader,
+  rebuildWorldGraph,
+  runIngestionStep,
+} from "@clockgrove/application";
+import { decodeGraphExtractionProposals, decodeOpaqueId } from "@clockgrove/contracts";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import {
+  createModelGateway,
+  InMemoryModelBudget,
+  ScriptedModelProvider,
+} from "@clockgrove/model-gateway";
+import {
+  commitGraphExtraction,
+  decideGraphProposal,
+  ingestionArtifactStore,
+  MemoryR2Bucket,
+  PostgreSqlIngestionStore,
+  PostgreSqlInspectorAudit,
+  PostgreSqlJournalRangeSource,
+  PostgreSqlWorldGraphStore,
+  PostgreSqlWorldProvisioningStore,
+  WebCryptoKeyring,
+} from "@clockgrove/persistence";
+import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper.
+import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import {
+  type InstalledGraphExtractionPolicy,
+  runSourceGraphExtraction,
+} from "../src/graph-extraction.js";
+import { ingestionPort } from "../src/ingestion.js";
+import { unpdfExtractor } from "../src/ingestion-pdf.js";
+import { testPlayerCaller } from "./trusted-context.js";
+import {
+  type DatabaseFixture,
+  packWorld,
+  provisionTestWorld,
+  testWorld,
+  truthOf,
+  withClient,
+} from "./world-fixture.js";
+
+it("ingests text, gates attributed claims, journals contradictions and replays without models", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    await applyMigrations(fixture.tools, fixture.environment);
+    const sql = truthOf(fixture);
+    const policy: InstalledGraphExtractionPolicy = {
+      type: "clockgrove.graph-extraction-policy",
+      extractor: "fixture-scripted",
+      extractorVersion: "1",
+      claimConfidenceFloor: 8000,
+      identityConfidenceFloor: 9000,
+      budgetMicrousd: 100000,
+      alias: {
+        alias: "graph.extract",
+        policyVersion: "fixture@1",
+        maxInputTokens: 45000,
+        maxOutputTokens: 4096,
+        timeouts: { firstByteMs: 1000, idleMs: 1000, totalMs: 5000 },
+        routes: [
+          {
+            id: "fixture-graph",
+            provider: "vercel-ai-gateway",
+            model: "fixture",
+            credential: null,
+            priceUsdPerMTok: { input: 0, output: 0 },
+          },
+        ],
+      },
+    };
+    const resource = {
+      id: "fixture.graph-extraction",
+      path: "policies/graph-extraction.json",
+      version: 1,
+    };
+    const bytes = encodeResource(policy);
+    const base = (await testWorld("fixture/reference")).source;
+    const manifest = base.manifest as { policies: readonly unknown[] };
+    const packed = await packWorld({
+      ...base,
+      manifest: {
+        ...manifest,
+        policies: [
+          ...manifest.policies,
+          { ...resource, sha256: createHash("sha256").update(bytes).digest("hex") },
+        ],
+      },
+      resources: { ...base.resources, [resource.path]: bytes },
+    });
+    if (!packed.behavior) throw new Error("fixture requires behavior");
+    const world = await provisionTestWorld(
+      fixture,
+      { ...packed, behavior: packed.behavior },
+      "graph-operator",
+    );
+    const scope = { ...world.partition.target, spaceId: world.partition.route.spaceId };
+    await sql(
+      `INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at) VALUES ('${scope.tenantId}','${scope.worldId}','${scope.timelineId}','${scope.spaceId}','graph-operator','graph-source-member','graph-persona',ARRAY['world-member'],ARRAY['runtime:world-ingest','runtime:world-operate'],'{"version":1,"allowedCategories":["public_scene","conversation"]}',statement_timestamp())`,
+    );
+    const text = await readFile(
+      new URL("./fixtures/ingestion/graph-document.md", import.meta.url),
+      "utf8",
+    );
+    const source = new TextEncoder().encode(text);
+    const sourceHash = await ingestionSourceSha256(source);
+    const requestId = await ingestionRequestId({
+      principalId: decodeOpaqueId("graph-operator", "PrincipalId"),
+      worldId: scope.worldId,
+      sourceSha256Hex: sourceHash,
+      timelineId: scope.timelineId,
+      spaceId: scope.spaceId,
+      targetSpaceIds: [scope.spaceId],
+      clientRequestKey: "graph-document",
+    });
+    const envelope: IngestionWorkflowEnvelope = {
+      ...scope,
+      version: 1,
+      requestId,
+      privacyClass: "conversation",
+    };
+    const auth = {
+      ...world.authorization,
+      principalId: decodeOpaqueId("graph-operator", "PrincipalId"),
+      privacyCeiling: {
+        version: 1 as const,
+        allowedCategories: ["public_scene", "conversation"] as const,
+      },
+    };
+    const keyring = await WebCryptoKeyring.fromJson(
+      JSON.stringify({
+        version: 1,
+        current: "graph-test",
+        keys: { "graph-test": Buffer.alloc(32, 7).toString("base64url") },
+      }),
+    );
+    const bucket = new MemoryR2Bucket();
+    const outputs = [
+      {
+        span: { byteStart: 0, byteEnd: 31 },
+        confidence: 9500,
+        content: { kind: "claim", statement: "The snack dish is in the attic." },
+      },
+      {
+        span: { byteStart: 32, byteEnd: 41 },
+        confidence: 100,
+        content: { kind: "identity-link", mention: "The mayor", targetId: "fixture.keeper" },
+      },
+      {
+        span: { byteStart: 0, byteEnd: 30 },
+        confidence: 5000,
+        content: { kind: "claim", statement: "A tentative source claim." },
+      },
+    ];
+    const decoded = await decodeGraphExtractionProposals(outputs, {
+      sourceHash,
+      extractor: policy.extractor,
+      extractorVersion: policy.extractorVersion,
+      pageByteLengths: new Map([[undefined, source.length]]),
+    });
+    await withClient(fixture.environment, async (client) => {
+      const system = {
+        ...ingestionSystemAuthorization(envelope),
+        privacyCeiling: {
+          version: 1 as const,
+          allowedCategories: ["public_scene", "conversation"] as const,
+        },
+      };
+      const partitions = (
+        await sql(
+          `SELECT string_agg(partition_id,',') FROM clockgrove.timeline_partitions WHERE world_id='${scope.worldId}'`,
+        )
+      )
+        .split(",")
+        .map((id) => ({ partitionId: decodeOpaqueId(id, "PartitionId") }));
+      await rebuildWorldGraph(
+        system,
+        { ...scope, partitions },
+        {
+          events: new JournalRangeReader(
+            new PostgreSqlJournalRangeSource(client, system),
+            JOURNAL_EVENT_REGISTRY,
+          ),
+          birth: new PostgreSqlWorldProvisioningStore(client),
+          decodeResource,
+          store: new PostgreSqlWorldGraphStore(client),
+        },
+      );
+    });
+    await sql(`INSERT INTO clockgrove.graph_nodes
+      SELECT tenant_id,world_id,timeline_id,'fixture.large-fact-'||n,'object',first_event_id,access_class,principal_id
+      FROM (SELECT * FROM clockgrove.graph_nodes WHERE node_kind='object' ORDER BY node_id LIMIT 1) node
+      CROSS JOIN generate_series(1,513) n`);
+    await sql(`INSERT INTO clockgrove.graph_edges
+      (tenant_id,world_id,timeline_id,edge_id,edge_type,from_node,to_node,source_event_id,valid_from,recorded_from,access_class,principal_id)
+      SELECT tenant_id,world_id,timeline_id,'zz-graph-size-'||lpad(n::text,4,'0'),edge_type,
+      'fixture.large-fact-'||n,to_node,source_event_id,valid_from,recorded_from,access_class,principal_id
+      FROM (SELECT * FROM clockgrove.graph_edges WHERE edge_type='located-in' ORDER BY edge_id LIMIT 1) fact
+      CROSS JOIN generate_series(1,513) n`);
+    const factsBefore = await sql(
+      "SELECT coalesce(json_agg(e ORDER BY edge_id),'[]')::text FROM clockgrove.graph_edges e WHERE edge_type IN ('located-in','parent-of','member-of')",
+    );
+    const evidence = await sql(
+      "SELECT source_event_id FROM clockgrove.graph_edges WHERE edge_type='located-in' ORDER BY edge_id LIMIT 1",
+    );
+    const extractionProvider = new ScriptedModelProvider({
+      "fixture-graph": [
+        { kind: "reply", chunks: [JSON.stringify(outputs)], inputTokens: 10, outputTokens: 10 },
+      ],
+    });
+    const compared: string[] = [];
+    const calls: unknown[] = [];
+    const provider = {
+      calls,
+      stream(call: import("@clockgrove/model-gateway").RouteCall) {
+        calls.push(call);
+        if (call.system.startsWith("Extract attributed")) return extractionProvider.stream(call);
+        const input = JSON.parse(call.messages[0]!.text);
+        compared.push(...input.facts.map((fact: { id: string }) => fact.id));
+        const lastPage = input.facts.some(
+          (fact: { id: string }) => fact.id === "zz-graph-size-0513",
+        );
+        return new ScriptedModelProvider({
+          "fixture-graph": [
+            {
+              kind: "reply",
+              chunks: [
+                JSON.stringify(
+                  lastPage
+                    ? [{ proposalId: decoded[0]!.proposalId, evidenceEventId: evidence }]
+                    : [],
+                ),
+              ],
+              inputTokens: 10,
+              outputTokens: 10,
+            },
+          ],
+        }).stream(call);
+      },
+    };
+    const gateway = createModelGateway({
+      aliases: [policy.alias],
+      adapters: { "vercel-ai-gateway": provider },
+      budget: new InMemoryModelBudget(() => 100000),
+      accounting: { record: () => undefined },
+    });
+    let enabled = false;
+    const disabled = createModelGateway({
+      aliases: [{ ...policy.alias, routes: [] }],
+      adapters: {},
+      budget: new InMemoryModelBudget(() => 0),
+      accounting: { record: () => undefined },
+    });
+    await withClient(fixture.environment, async (client) => {
+      const store = new PostgreSqlIngestionStore(client);
+      await store.request(auth, {
+        ...scope,
+        requestId,
+        targetSpaceIds: [scope.spaceId],
+        principalId: auth.principalId,
+        sourceSha256: sourceHash,
+        mediaType: "text/plain",
+        byteLength: source.length,
+        privacyClass: "conversation",
+        authorityMode: "unverified-artifact",
+        retention: "durable",
+        refresh: "none",
+        clientRequestKey: "graph-document",
+        source,
+        correlationId: requestId,
+        membershipId: "graph-source-member",
+        personaId: "graph-persona",
+      });
+      const ports: IngestionPorts = {
+        store,
+        artifacts: ingestionArtifactStore(client, { keyring, bucket, eraser: bucket }),
+        pdf: unpdfExtractor,
+        graphExtraction: (record, pages) =>
+          runSourceGraphExtraction(client, record, pages, undefined, enabled ? gateway : disabled),
+        enqueueIndex: async (messages) => {
+          for (const message of messages)
+            await store.indexChunk(
+              ingestionSystemAuthorization(envelope),
+              envelope,
+              message.payload,
+            );
+        },
+      };
+      for (let i = 0; i < 12; i++) {
+        if ((await runIngestionStep(envelope, ports)).disposition === "done") break;
+      }
+      expect((await store.read(auth, envelope))?.state).toBe("available");
+      expect(await sql("SELECT count(*) FROM clockgrove.graph_proposals")).toBe("0");
+      expect(
+        await sql(
+          `SELECT content FROM clockgrove.ingestion_chunks WHERE request_id='${requestId}'`,
+        ),
+      ).toBe(text);
+      enabled = true;
+      const repeat = ingestionPort({
+        withStore: async (operation) => operation(store),
+        withAudit: async (operation) => operation(new PostgreSqlInspectorAudit(client)),
+        startWorkflow: async (retry) => {
+          await runIngestionStep(retry, ports);
+        },
+      });
+      const context = constructTrustedExecutionContext({
+        ...testPlayerCaller,
+        version: 1,
+        ...scope,
+        principalId: auth.principalId,
+        worldMembershipId: "graph-source-member",
+        personaId: "graph-persona",
+        roles: [],
+        grants: ["runtime:world-ingest"],
+        privacyCeiling: auth.privacyCeiling,
+        correlationId: requestId,
+        requestId,
+        codeVersion: "test",
+        protocolVersion: 1,
+      });
+      const repeatInput = {
+        scope,
+        targetSpaceIds: [scope.spaceId],
+        source,
+        mediaType: "text/plain" as const,
+        privacyClass: "conversation" as const,
+        authorityMode: "unverified-artifact" as const,
+        retention: "durable" as const,
+        refresh: "none" as const,
+        clientRequestKey: "graph-document",
+      };
+      await repeat.inspect(repeatInput, context);
+      const completedCalls = provider.calls.length;
+      await repeat.inspect(repeatInput, context);
+      expect(provider.calls.length).toBe(completedCalls);
+      expect(compared.filter((id) => id.startsWith("zz-graph-size-"))).toHaveLength(513);
+      expect(new Set(compared).size).toBe(compared.length);
+      expect(provider.calls.length).toBeGreaterThan(3);
+      expect(await sql("SELECT count(*) FROM clockgrove.graph_proposals")).toBe("3");
+      expect(await sql("SELECT statement FROM clockgrove.graph_claims")).toBe(
+        "The snack dish is in the attic.",
+      );
+      expect(
+        await sql("SELECT count(*) FROM clockgrove.graph_edges WHERE edge_type='contradicts'"),
+      ).toBe("1");
+      expect(
+        await sql(
+          "SELECT coalesce(json_agg(e ORDER BY edge_id),'[]')::text FROM clockgrove.graph_edges e WHERE edge_type IN ('located-in','parent-of','member-of')",
+        ),
+      ).toBe(factsBefore);
+      expect(await sql("SELECT count(*) FROM clockgrove.graph_proposal_decisions")).toBe("0");
+      expect(
+        await sql(
+          "SELECT byte_start||'|'||byte_end||'|'||extractor||'|'||extractor_version||'|'||confidence FROM clockgrove.graph_proposals WHERE confidence=9500",
+        ),
+      ).toBe("0|31|fixture-scripted|1|9500");
+      expect(
+        await sql("SELECT proposal_id FROM clockgrove.graph_proposals WHERE confidence=9500"),
+      ).toBe(decoded[0]!.proposalId);
+      const proposalScope = { ...scope, sourceId: requestId, accessClass: "conversation" };
+      expect(
+        await decideGraphProposal(client, auth, proposalScope, decoded[1]!.proposalId, "accept"),
+      ).toBe("accept");
+      expect(await sql("SELECT principal_id FROM clockgrove.graph_proposal_decisions")).toBe(
+        "graph-operator",
+      );
+      const recorded = JSON.parse(
+        await sql(
+          "SELECT payload::text FROM clockgrove.events WHERE event_type='GraphExtractionRecorded'",
+        ),
+      );
+      const route = JSON.parse(
+        await sql(
+          "SELECT json_build_object('partitionId',partition_id,'streamId',stream_id,'simulationTime',simulation_time::text)::text FROM clockgrove.events WHERE event_type='GraphExtractionRecorded'",
+        ),
+      );
+      const replay = await extractGraphProposals(
+        { sourceHash, pages: [{ text }] },
+        { ...policy, claimConfidenceFloor: 0 },
+        {
+          recorded: async () => recorded,
+          propose: async () => {
+            throw new Error("replay called a model");
+          },
+          commit: async () => {
+            throw new Error("replay recalculated policy");
+          },
+        },
+      );
+      await commitGraphExtraction(
+        client,
+        {
+          ...scope,
+          ...route,
+          simulationTime: BigInt(route.simulationTime),
+          privacyClass: "conversation",
+          sourceId: requestId,
+          authorization: {
+            ...ingestionSystemAuthorization(envelope),
+            privacyCeiling: { version: 1, allowedCategories: ["conversation", "public_scene"] },
+          },
+        },
+        replay,
+      );
+      expect(await sql("SELECT count(*) FROM clockgrove.graph_claims")).toBe("1");
+      expect(recorded.acceptedClaimIds).toEqual([decoded[0]!.proposalId]);
+      expect(
+        await sql(
+          "SELECT count(*) FROM clockgrove.events WHERE event_type='GraphExtractionRecorded'",
+        ),
+      ).toBe("1");
+    });
+  });
+}, 60000);
