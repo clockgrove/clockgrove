@@ -236,6 +236,15 @@ interface PackVariant {
 }
 
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
+  "policy-shadow": {
+    base: "fixture/reference",
+    rewrites: {
+      "policies/belief.json": (resource) => ({
+        ...(resource as object),
+        policyShadowSampleBp: 10000,
+      }),
+    },
+  },
   "fixture/reference+initial-goals": {
     base: "fixture/reference",
     // This available version is not the keeper placed in the world.

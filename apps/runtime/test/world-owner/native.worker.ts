@@ -496,6 +496,44 @@ export class ActorAgentDO extends ProductionActorAgentDO {
           };
     };
   }
+  protected override policyShadowModel(): string {
+    return "scripted/policy-shadow";
+  }
+
+  protected override policyShadowDecider(fiber: TurnFiber): ShadowDecider | undefined {
+    const source = (
+      this.researchEnvironment as NativeResearchEnvironment & {
+        NATIVE_POLICY_SHADOW_SCRIPT?: string;
+      }
+    ).NATIVE_POLICY_SHADOW_SCRIPT;
+    if (source === undefined) return super.policyShadowDecider(fiber);
+    return {
+      pick: async (request) => {
+        const steps = JSON.parse(source) as ScriptedDecisionStep[];
+        const count = (await this.objectState.storage.get<number>("policy-shadow-calls")) ?? 0;
+        await this.objectState.storage.put("policy-shadow-calls", count + 1);
+        const alias = decisionAlias({ alias: "policy.shadow", model: "scripted/policy-shadow" });
+        const decider = new ScriptedDecider({
+          [alias.route.id]:
+            steps[count] === undefined ? [] : [steps[count] as ScriptedDecisionStep],
+        });
+        const gateway = createModelGateway({
+          aliases: [],
+          adapters: {},
+          decisionAliases: [alias],
+          decisionAdapters: { "vercel-ai-gateway": decider },
+          budget: new InMemoryModelBudget(() => alias.maxCostMicrousd),
+          accounting: { record: () => undefined },
+        });
+        return gatewayShadowDecider(gateway, {
+          tenantId: fiber.scope.tenantId,
+          worldId: fiber.scope.worldId,
+          actorId: fiber.actorId,
+        }).pick(request);
+      },
+    };
+  }
+
   protected override triageDecider(
     policy: WakeTriagePolicy,
     fiber: TurnFiber,

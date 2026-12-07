@@ -285,3 +285,23 @@ identity. Adoption and the journal/job transition commit together or roll back t
 does not leave summaries belonging to failed jobs. Jobs without configured generation retain their
 existing belief maintenance behaviour. Cross-actor scope and deletion recovery remain subsequent
 parts of issue 553.
+
+## Fixed consolidation evaluation
+
+`pnpm eval:memory --suite consolidation [--out file]` runs the existing PostgreSQL
+recorded-summary generation and adoption path with a fixed scripted gateway reply.
+The hash-pinned synthetic corpus in `tests/evals/consolidation/corpus/` contains two
+incompatible hearsay accounts of the snack dish at noon. Both literal propositions
+and their own event citations must survive in the adopted summary. The evaluation
+reads persisted structured summary evidence, rather than scoring the provider reply.
+Replay must match, and rerunning the committed job must make no additional model call.
+
+The JSON report defaults to `.qualification/memory-consolidation.json` and records
+its corpus hash, commit, observed sentences, metrics and pass/fail evidence. A failed
+runtime or score still writes the report and exits unsuccessfully. Faithfulness is
+supported sentences divided by observed sentences plus missing expected propositions;
+citation coverage is the fraction of required event IDs attached to supported
+propositions. Dropping either account lowers both metrics and fails the evaluation.
+Wrong or missing citations and invented reconciliations also fail. These conservative
+literal labels qualify this fixed corpus and the integration path; they do not
+measure general semantic quality or the quality of a live model.

@@ -2,21 +2,21 @@
   "artifact": {
     "assetManifestHash": "b2777dc88e82fa7bf3ce0513c4eb3bcdfa9151c0ba90c288f32e6e51d3d5c3c6",
     "buildToolVersion": "clockgrove-world-pack-sdk@0.1.0",
-    "contentHash": "5194b002a4f3527d568ca58f90db1c8009d2559b579c5805f9ddaa70a8eaeecd",
+    "contentHash": "ecbd6ddc154461193a5b9cc3ed067ad35199a088004e0b6a8581201904d204ec",
     "engineCompatibility": ">=1.0.0 <2.0.0",
     "migrationSetHash": "5a49b0e503fc168120bdc07d486689582e8a65170777aeb88405676b2ba64c34",
     "packId": "clockgrove.fixture-hall",
-    "resourceManifestHash": "1778a064b9b37331e846f1a6c54e78b4acc3e847cb50ae0b460f7d85f80875b8",
+    "resourceManifestHash": "2bfa921959786eae02e2dba7805a87d945c91cc64372e0b8d56038a468582284",
     "version": "1.7.0"
   },
-  "bundleHash": "d7ddde3ecfca23c7144fc062b60b5c29f8816766dadfde01f3a1d29633ee3383",
+  "bundleHash": "03389f31b318c36099062ebcf44d3d59ad7bf7ec5c1bdf8bf4652162ed309759",
   "fields": {
-    "artifact": "e21fc8e0ad30a2941f9305f35a2f692df323afd7b73a6decbd51384aac257998",
+    "artifact": "66a38d5a8a219579d2c463d6069fac3867b7a360f54bf728c20c50f8d582f7b5",
     "assertions": "383d77a3538daca19abf71e04c6d6d339210ff612bd286cad49be82cc1a9badd",
-    "bundleHash": "dd8682afb3e0922597d472ad796e865a5975fa0772a604ce70ba730c93c5970d",
+    "bundleHash": "850c9feb788318b622daa21dde14b338ca2550f6e1cfe537c9e5d53e53d58691",
     "equivalences": "377a0f672f66d9c1f778275404da357c06dc59f7c06c3f31d82b864cd366bdb8",
-    "genesis": "1849b17812d14383b9372b8f9765dd32cf3f56310e149927e1f1683d47ad4ea3",
-    "kernel": "69c23a868bd1dabd2c3a911979af4ebf47efd98137ffd0f37c4403646c065da1",
+    "genesis": "0a7ddd742f2bfece10fa68c3b86bdcc10adef54dd3a9194a2e1633b6689c3fa9",
+    "kernel": "75817dd863d1092339c1054699d7a19c1f48100a79c9158a45dd458ec0fc0feb",
     "kind": "368de4b2874c2e3b99acf87d23ae7731e8f02a473b15fa050450467a95a50d56",
     "pack": "4ab94f8d6078d2061ea55c0339a78b6889010b85b7dacfed1deadabb2dea522e",
     "prng": "8af2bb8c1e733d319b173dcbff2e321f782152ddcd73abb2d0bddcebc5a99c07",
@@ -78,7 +78,7 @@
       }
     }
   ],
-  "sha256": "6dd1c3fd5fc23d75890ca356d458aedbcd7aa13554fd0a61b0761c90d45034b7",
-  "size": 75417,
+  "sha256": "bf97a3e0d1e321bbb8531cbba947b445d7616de01b1eff45e6a56199f906376e",
+  "size": 75665,
   "version": 1
 }

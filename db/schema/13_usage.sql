@@ -295,7 +295,7 @@ CREATE FUNCTION clockgrove.record_step_usage() RETURNS trigger
 DECLARE
   run clockgrove.agent_runs%ROWTYPE;
 BEGIN
-  IF NEW.status = 'running' OR NEW.kind NOT IN ('model_attempt', 'tool_execution')
+  IF NEW.status = 'running' OR NEW.kind NOT IN ('model_attempt', 'policy_shadow', 'tool_execution')
      OR (TG_OP = 'UPDATE' AND OLD.status <> 'running') THEN
     RETURN NULL;
   END IF;
@@ -309,14 +309,13 @@ BEGIN
   ) VALUES (
     NEW.tenant_id, 'run_step:' || NEW.run_id || ':' || NEW.step, run.world_id, run.timeline_id,
     run.space_id,
-    CASE NEW.kind WHEN 'model_attempt' THEN 'model_call' ELSE 'tool_call' END,
+    CASE WHEN NEW.kind IN ('model_attempt', 'policy_shadow') THEN 'model_call' ELSE 'tool_call' END,
     'run_step', coalesce(NEW.model, NEW.tool),
     CASE WHEN NEW.kind = 'tool_execution' AND NEW.tool_evidence->>'status' IN ('refused', 'simulated')
       THEN NEW.tool_evidence->>'status' ELSE NEW.status END,
     NEW.outcome_code, run.principal_id,
     run.persona_id, run.actor_id, NEW.session_id, NEW.run_id, run.root_run_id,
-    CASE NEW.kind
-      WHEN 'model_attempt' THEN jsonb_build_object(
+    CASE WHEN NEW.kind IN ('model_attempt', 'policy_shadow') THEN jsonb_build_object(
         'inputTokens', NEW.input_tokens, 'cachedInputTokens', NEW.cached_input_tokens,
         'cacheWriteInputTokens', NEW.cache_write_input_tokens,
         'outputTokens', NEW.output_tokens, 'reasoningTokens', NEW.reasoning_tokens,
