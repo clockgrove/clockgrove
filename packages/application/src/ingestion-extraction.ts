@@ -15,6 +15,7 @@ export interface IngestionTranscriptionPort {
   transcribe(request: {
     readonly audio: Uint8Array;
     readonly mediaType: "audio/ogg" | "audio/mp4";
+    readonly durationMs: number;
   }): Promise<{
     readonly model: string;
     readonly version: string;
@@ -93,9 +94,11 @@ export async function extractIngestionSource(
 ): Promise<IngestionExtraction> {
   if (mediaType === "audio/ogg" || mediaType === "audio/mp4") {
     if (transcription === undefined) throw new Error("transcription_unavailable");
-    const result = await transcription.transcribe({ audio: bytes, mediaType });
+    if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs <= 0)
+      throw new Error("invalid audio duration");
+    const result = await transcription.transcribe({ audio: bytes, mediaType, durationMs });
     const transcript = decodeIngestionTranscript(result.words);
-    if (durationMs === undefined || transcript.some((word) => word.endMs > durationMs))
+    if (transcript.some((word) => word.endMs > durationMs))
       throw new Error("invalid transcription timestamp");
     return {
       extractor: result.model,

@@ -54,7 +54,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { DecisionAdapter } from "@clockgrove/model-gateway";
-import { AiSdkTranscriptionAdapter, ScriptedTranscriber } from "@clockgrove/model-gateway";
+import { AiSdkTranscriptionAdapter } from "@clockgrove/model-gateway";
 import {
   activationEventPage,
   activationEventSubscribers,
@@ -135,7 +135,7 @@ import {
   withHyperdrivePostgreSqlClient,
 } from "./hyperdrive-postgres.js";
 import { ingestionDeletionPort, ingestionPort } from "./ingestion.js";
-import { validateIngestionAudio } from "./ingestion-audio.js";
+import { scriptedVoiceMemo, validateIngestionAudio } from "./ingestion-audio.js";
 import { unpdfExtractor } from "./ingestion-pdf.js";
 import {
   PostgreSqlCausalInspector,
@@ -860,21 +860,12 @@ export function withIngestionPorts<T>(
       store: new PostgreSqlIngestionStore(client),
       artifacts,
       pdf: unpdfExtractor,
-      audioDuration: (mediaType, source) =>
-        validateIngestionAudio({ mediaType, source } as Parameters<
-          typeof validateIngestionAudio
-        >[0]),
+      audioDuration: validateIngestionAudio,
       transcription: env.AI_GATEWAY_API_KEY
         ? new AiSdkTranscriptionAdapter((reference) =>
             reference === "AI_GATEWAY_API_KEY" ? env.AI_GATEWAY_API_KEY : undefined,
           )
-        : new ScriptedTranscriber([
-            {
-              model: "scripted-transcription",
-              version: "1",
-              words: [{ text: "Scripted voice memo.", startMs: 0, endMs: 1000 }],
-            },
-          ]),
+        : scriptedVoiceMemo,
       externalObservations: capturedObservationPorts(client, {
         withOwner: (callback) => withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", callback),
         worldAuthority: {

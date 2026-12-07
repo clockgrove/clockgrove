@@ -11,3 +11,6 @@ Generation: FFmpeg's `lavfi` inputs `sine=frequency=440:sample_rate=48000:durati
 (or duration 2) and `anullsrc=r=48000:cl=mono` with `-t 601`; encoders `libopus` and `aac`.
 
 - `multiple-tracks.m4a`: two synthetic silent AAC tracks at 8 kHz, first limited to 16 frames and second to 601 s; generated with FFmpeg lavfi anullsrc inputs, `-map 0:a -map 1:a -t 601 -c:a aac -b:a 8k -frames:a:0 16`.
+
+- `short.ogg`: a quarter-second synthetic 440 Hz tone encoded as Opus.
+- `two-audio-tracks.ogg`: two simultaneous quarter-second Opus audio tracks at 440 Hz and 660 Hz. Both inputs are ordinary FFmpeg sine sources at 48 kHz.

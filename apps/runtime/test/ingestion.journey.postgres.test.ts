@@ -36,6 +36,7 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { parseBuffer } from "music-metadata";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   applyMigrations,
@@ -52,7 +53,11 @@ import {
 } from "../src/cloudflare-entry.js";
 import { capturedObservationPorts } from "../src/external-observations.js";
 import { ingestionDeletionPort, ingestionPort } from "../src/ingestion.js";
-import { validateIngestionAudio } from "../src/ingestion-audio.js";
+import {
+  scriptedVoiceMemo,
+  validateIngestionAudio,
+  voiceMemoDuration,
+} from "../src/ingestion-audio.js";
 import { unpdfExtractor } from "../src/ingestion-pdf.js";
 import { ingestionIndexConsumer } from "../src/queues.js";
 import { ingestionWorkflowInstanceId } from "../src/routing.js";
@@ -88,8 +93,8 @@ const healthy = (client: PostgreSqlClient): IngestionPorts => ({
   store: new PostgreSqlIngestionStore(client),
   artifacts: ingestionArtifactStore(client, { keyring, bucket, eraser: bucket }),
   pdf: unpdfExtractor,
-  audioDuration: (mediaType, source) =>
-    validateIngestionAudio({ mediaType, source } as Parameters<typeof validateIngestionAudio>[0]),
+  audioDuration: validateIngestionAudio,
+  transcription: scriptedVoiceMemo,
   async enqueueIndex(messages) {
     await withClient(cluster.fixture.environment, async (queueClient) => {
       const store = new PostgreSqlIngestionStore(queueClient);
@@ -629,12 +634,23 @@ it("exhausts transcription retries with a typed failure, keeps the audio, and co
   }
 }, 60_000);
 
+it("bounds the local scripted transcript to a short memo's playback time", async () => {
+  const audio = fixture("short.ogg");
+  expect((await post(audioBody(audio, "short-playback"))).status).toBe(202);
+  const id = requestIdOf(audio, "short-playback");
+  expect(
+    await truth(
+      `SELECT start_ms||':'||end_ms FROM clockgrove.ingestion_chunks WHERE request_id='${id}'`,
+    ),
+  ).toBe("0:250");
+}, 60_000);
+
 it("rejects provider timestamps beyond the immutable AAC source before extraction commits", async () => {
   const transcriber = new ScriptedTranscriber([
     {
       model: "scripted-transcription",
       version: "1",
-      words: [{ text: "impossible", startMs: 0, endMs: 5000 }],
+      words: [{ text: "impossible", startMs: 0, endMs: 2010 }],
     },
   ]);
   starter = (envelope) => run(envelope, (ports) => ({ ...ports, transcription: transcriber }));
@@ -667,9 +683,25 @@ it("refuses actual audio over ten minutes and malformed audio before storing or 
     status: 415,
     body: { error: "unsupported_media_type" },
   });
+  expect(await post(audioBody(fixture("two-audio-tracks.ogg"), "two-opus-tracks"))).toEqual({
+    status: 415,
+    body: { error: "unsupported_media_type" },
+  });
   expect(
     await post(audioBody(Buffer.concat([fixture("memo.ogg"), fixture("too-long.ogg")]), "chained")),
   ).toEqual({ status: 415, body: { error: "unsupported_media_type" } });
+  // A transport can consume the entire upload while the container parser still reports an open stream.
+  const metadata = await parseBuffer(fixture("short.ogg"), "audio/ogg", { duration: true });
+  expect(() =>
+    voiceMemoDuration("audio/ogg", {
+      ...metadata,
+      quality: {
+        warnings: [
+          { message: "End-of-stream reached before reaching last page in Ogg stream serial=1" },
+        ],
+      },
+    }),
+  ).toThrow("incomplete Ogg stream");
   expect(await rows()).toBe(before);
 }, 60_000);
 

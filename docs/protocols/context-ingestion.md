@@ -223,9 +223,9 @@ chunk ordinal, index version and chunk hash. Turn-time retrieval remains a separ
 ## Voice memos
 
 Issue #546 caps voice memos at ten minutes (600,000 ms). Before recording, pinned `music-metadata`
-13.0.5 parses actual bytes, validates Ogg Opus or MP4 AAC and measures duration. Unknown duration,
-other codecs, video or malformed media answer `unsupported_media_type` (415); longer audio answers
-`audio_too_long` (413). Neither refusal stores a request.
+13.0.5 admits one complete Ogg Opus or MP4 AAC audio track. Unknown duration, other tracks and
+malformed media return `unsupported_media_type` (415). An encoded or presentation duration over
+the limit returns `audio_too_long` (413). Citations stay within playback time.
 
 Live extraction uses `elevenlabs/scribe-v2` through AI SDK 7.0.187 and Gateway 4.0.160, with the
 same `AI_GATEWAY_API_KEY` as decisions. ElevenLabs word timestamps are requested; speaker identification

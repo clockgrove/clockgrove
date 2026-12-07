@@ -73,7 +73,7 @@ export function ingestionPort(options: {
   ) => audited(input.scope, principalId, reasonCode);
   return {
     inspect: async (input, context) => {
-      await validateIngestionAudio(input);
+      await validateIngestionAudio(input.mediaType, input.source);
       let record: Awaited<ReturnType<IngestionStore["request"]>>;
       try {
         record = await options.withStore(async (store) =>
