@@ -500,7 +500,11 @@ export class PostgreSqlActorDocuments {
       await bound();
       const texts = await this.memories(tenantId, sessionId, admit(candidates));
       completed = true;
-      return { candidates, texts, ...(vectorUnavailable ? { vectorUnavailable: true } : {}) };
+      return {
+        candidates,
+        texts,
+        ...(vectorUnavailable && candidates.length > 0 ? { vectorUnavailable: true } : {}),
+      };
     } catch {
       signal.throwIfAborted();
       return "unavailable";
