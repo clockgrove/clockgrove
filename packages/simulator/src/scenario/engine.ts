@@ -8,6 +8,7 @@ import {
   decodeEpisodeRecorded,
   decodeExecutionContextRef,
   decodeOpaqueId,
+  decodePerceptionRecorded,
   decodeRuleFiringId,
   type EpisodeRecordedPayload,
 } from "@clockgrove/contracts";
@@ -441,6 +442,7 @@ export async function executePlan(
   // An edge's evidence and decay revisions are bounded by the perceptions that form it.
   const relationshipHistory = new Map<string, RelationshipHistoryRevision[]>();
   // The learned cognition the chunk being cut at firing times started with, else null.
+  const witnessedLeads = new Map<string, NonNullable<WorldKernelInput["witnessedLead"]>>();
   let heldLearned: { readonly value: LearnedCognition | undefined } | null = null;
   // The look-ahead's kernel calls, in order. The kernel is pure, so the advance that follows reuses
   // each outcome whose input it repeats exactly (same command, continuation, state, schedules, random
@@ -922,6 +924,30 @@ export async function executePlan(
     let changed = false;
     for (const { draft } of folded.perceptions) {
       maintenance?.observe(draft);
+      if (
+        draft.type === "PerceptionRecorded" &&
+        draft.payload.sourceEventType === "social.lead-offered"
+      ) {
+        const observed = decodePerceptionRecorded(draft.payload);
+        if (
+          observed.detailLevel === "full" &&
+          observed.perceived?.actorId &&
+          observed.perceived.targetId === draft.actorId
+        ) {
+          const offered = events.find(
+            (event) =>
+              event.eventId === observed.sourceEventId && event.type === "social.lead-offered",
+          );
+          if (offered?.type !== "social.lead-offered")
+            throw new Error("witnessed Lead is missing its physical offer");
+          witnessedLeads.set(commandId, {
+            movementId: offered.payload.movementId,
+            guideId: observed.perceived.actorId,
+            recipientId: draft.actorId,
+            invitationId: commandId,
+          });
+        }
+      }
       if (draft.type === "EpisodeRecorded") {
         const episode = decodeEpisodeRecorded(draft.payload);
         if (episode.provenance.epistemic === "direct") {
@@ -1037,6 +1063,15 @@ export async function executePlan(
     const { state, schedules, random } = at;
     if (behavior === null) throw new Error("a kernel call needs a behaviour policy");
     const reads = learnedReads();
+    const leadFields: unknown = command.payload;
+    const witnessed =
+      String(command.type) === "social.lead" &&
+      leadFields !== null &&
+      typeof leadFields === "object" &&
+      "invitationId" in leadFields &&
+      typeof leadFields.invitationId === "string"
+        ? witnessedLeads.get(leadFields.invitationId)
+        : undefined;
     return {
       partition: {
         schemaVersion: 1,
@@ -1067,6 +1102,7 @@ export async function executePlan(
       schedules,
       ...(continuation === undefined ? {} : { continuation }),
       ...(reads === undefined ? {} : { learnedCognition: reads }),
+      ...(witnessed ? { witnessedLead: witnessed } : {}),
     } as unknown as WorldKernelInput;
   }
 
