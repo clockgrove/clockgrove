@@ -25,6 +25,7 @@ export const SCENARIOS = [
   ["fixture/reference", "food-decay-and-conservation"],
   ["fixture/reference", "learned-snack-dish"],
   ["fixture/reference", "months-fast-forward"],
+  ["fixture/reference", "porch-testimony"],
   ["fixture/reference", "rain-shelter-comfort"],
   ["fixture/reference", "social-learning"],
   ["fixture/reference", "stale-snack-dish"],

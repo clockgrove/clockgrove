@@ -18,6 +18,7 @@ import {
   type RecordedPerception,
   type RelationshipHistoryRevision,
   type RelationshipPolicy,
+  relationshipDraftHistory,
   relationshipEvidence,
   relationshipIdOf,
   reviseWorldBeliefs,
@@ -158,6 +159,19 @@ async function withRevisions(
   end: PerceptionBatchEnd | undefined,
   store: PerceptionStorePort,
 ): Promise<RevisedBatch> {
+  const relationships = cognition.relationships;
+  const related =
+    relationships?.relationships === true && end !== undefined
+      ? await relationshipRevisions(
+          authorization,
+          scope,
+          policy,
+          perceived,
+          relationships,
+          end,
+          store,
+        )
+      : undefined;
   const batch = await withBeliefRevisions(
     authorization,
     scope,
@@ -165,19 +179,17 @@ async function withRevisions(
     cognition.beliefs,
     store,
     cognition.observeBeliefChecks === true,
+    relationships === undefined || !perceived.some(({ testimony }) => testimony !== undefined)
+      ? undefined
+      : {
+          policy: relationships,
+          history:
+            related === undefined
+              ? []
+              : [...related.history, ...relationshipDraftHistory(related.drafts, scope.timelineId)],
+        },
   );
-  const relationships = cognition.relationships;
-  if (relationships?.relationships !== true || end === undefined) return batch;
-  const revised = await relationshipRevisions(
-    authorization,
-    scope,
-    policy,
-    perceived,
-    relationships,
-    end,
-    store,
-  );
-  return { ...batch, drafts: [...batch.drafts, ...revised] };
+  return related === undefined ? batch : { ...batch, drafts: [...batch.drafts, ...related.drafts] };
 }
 
 async function withBeliefRevisions(
@@ -187,16 +199,28 @@ async function withBeliefRevisions(
   beliefs: BeliefPolicy | undefined,
   store: PerceptionStorePort,
   observe: boolean,
+  trust: Parameters<typeof reviseWorldBeliefs>[2],
 ): Promise<RevisedBatch> {
   if (beliefs === undefined)
     return { drafts: perceived.map(({ commandId, draft }) => ({ commandId, draft })) };
   const touched = new Map<string, { actorId: string; beliefId: string }>();
   const observations: { entry: PerceivedCognition; beliefId: string; episodeId: string }[] = [];
   for (const entry of perceived) {
-    const { draft, holder } = entry;
+    const { draft, holder, testimony } = entry;
     if (draft.type !== "EpisodeRecorded") continue;
     const episode = decodeEpisodeRecorded(draft.payload);
-    const evidence = episodeEvidence(episode, draft.actorId, holder);
+    const evidence =
+      testimony === undefined
+        ? episodeEvidence(episode, draft.actorId, holder)
+        : { subject: testimony.subjectId, relation: testimony.relation };
+    if (testimony !== undefined) {
+      const beliefId = beliefIdOf(scope.worldId, testimony.speakerId, {
+        subject: testimony.subjectId,
+        relation: testimony.relation,
+        object: testimony.speakerId,
+      });
+      touched.set(beliefId, { actorId: testimony.speakerId, beliefId });
+    }
     const observed =
       observe && learningOn(beliefs, draft.actorId) ? observedBelief(entry) : undefined;
     const proposition =
@@ -218,11 +242,11 @@ async function withBeliefRevisions(
     touched.size === 0
       ? []
       : await store.beliefHistory(authorization, scope, [...touched.values()]);
-  const folded = reviseWorldBeliefs(perceived, {
-    policy: beliefs,
-    scope: { worldId: scope.worldId, timelineId: scope.timelineId },
-    history,
-  });
+  const folded = reviseWorldBeliefs(
+    perceived,
+    { policy: beliefs, scope: { worldId: scope.worldId, timelineId: scope.timelineId }, history },
+    trust,
+  );
   if (observations.length === 0) return { drafts: folded.perceptions };
   const before = new Map(history.map(({ payload }) => [payload.beliefId, payload]));
   const after = new Map(folded.revisions.map(({ payload }) => [payload.episodeId, payload]));
@@ -251,10 +275,23 @@ async function relationshipRevisions(
   relationships: RelationshipPolicy,
   end: PerceptionBatchEnd,
   store: PerceptionStorePort,
-): Promise<RecordedPerception[]> {
+): Promise<{
+  readonly drafts: RecordedPerception[];
+  readonly history: readonly RelationshipHistoryRevision[];
+}> {
   const touched = new Map<string, { actorId: string; relationshipId: string }>();
   let from = end.simulationTime;
-  for (const { draft, seekingFood } of perceived) {
+  for (const { draft, seekingFood, testimony } of perceived) {
+    if (testimony !== undefined) {
+      const relationshipId = relationshipIdOf(
+        scope.worldId,
+        draft.actorId,
+        testimony.speakerId,
+        "trust",
+      );
+      touched.set(relationshipId, { actorId: draft.actorId, relationshipId });
+      from = Math.min(from, Number(draft.simulationTime));
+    }
     if (draft.type !== "PerceptionRecorded" || seekingFood === undefined) continue;
     const evidence = relationshipEvidence(decodePerceptionRecorded(draft.payload), seekingFood);
     if (evidence === undefined) continue;
@@ -275,13 +312,14 @@ async function relationshipRevisions(
     touched: [...touched.values()],
     from,
   });
-  return reviseWorldRelationships(perceived, {
+  const drafts = reviseWorldRelationships(perceived, {
     policy: relationships,
     scope: { worldId: scope.worldId, timelineId: scope.timelineId },
     history,
     decayUntil: end.simulationTime,
     decayCommandId: end.commandId,
   });
+  return { drafts, history };
 }
 
 /**
@@ -331,34 +369,33 @@ export async function rebuildActorCognition(
       seekingFood: relating !== undefined,
     });
     state = perceived.state;
+    const last = sources.at(-1);
+    const related =
+      relating === undefined || last === undefined
+        ? []
+        : reviseWorldRelationships(perceived.perceptions, {
+            policy: relating,
+            scope: foldScope,
+            history: relationshipHistory,
+            decayUntil: Number(state.simulationTime),
+            decayCommandId: last.commandId,
+          });
+    relationshipHistory.push(...relationshipDraftHistory(related, scope.timelineId));
     let folded: RecordedPerception[];
     if (beliefs === undefined)
       folded = perceived.perceptions.map(({ commandId, draft }) => ({ commandId, draft }));
     else {
-      const revised = reviseWorldBeliefs(perceived.perceptions, {
-        policy: beliefs,
-        scope: foldScope,
-        history,
-      });
+      const revised = reviseWorldBeliefs(
+        perceived.perceptions,
+        { policy: beliefs, scope: foldScope, history },
+        relationships === undefined
+          ? undefined
+          : { policy: relationships, history: relationshipHistory },
+      );
       history.push(...revised.revisions);
       folded = revised.perceptions;
     }
-    const last = sources.at(-1);
-    if (relating !== undefined && last !== undefined) {
-      const revised = reviseWorldRelationships(perceived.perceptions, {
-        policy: relating,
-        scope: foldScope,
-        history: relationshipHistory,
-        decayUntil: Number(state.simulationTime),
-        decayCommandId: last.commandId,
-      });
-      for (const { draft } of revised)
-        relationshipHistory.push({
-          timelineId: scope.timelineId,
-          payload: draft.payload as unknown as RelationshipHistoryRevision["payload"],
-        });
-      folded.push(...revised);
-    }
+    folded.push(...related);
     for (const { draft } of folded) {
       if (draft.actorId !== actorId || seen.has(draft.eventId)) continue;
       seen.add(draft.eventId);

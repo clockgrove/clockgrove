@@ -1,4 +1,5 @@
 import {
+  type BeliefRelation,
   type BeliefRevisedPayload,
   type CognitiveEventDraft,
   decodeEpisodeRecorded,
@@ -15,6 +16,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  type BeliefEvidenceInput,
   type BeliefHistoryRevision,
   type BeliefPolicy,
   type BeliefScope,
@@ -31,12 +33,14 @@ import {
   type WorldPerceptionPolicy,
 } from "./perceptions.js";
 import {
+  DEFAULT_RELATIONSHIP_POLICY,
   decayRelationship,
   type RelationshipHistoryRevision,
   type RelationshipPolicy,
   type RelationshipScope,
   relationshipEvidence,
   relationshipIdOf,
+  relationshipsOn,
   reviseRelationship,
 } from "./relationships.js";
 
@@ -61,11 +65,18 @@ export interface WorldRelationshipFold {
 }
 
 /**
- * A recorded perception or episode; an episode carries the holder it is evidence about, if any, and
- * a perception, when perceived with `seekingFood`, the food holder its observer is seeking (null when
- * it is seeking none).
+ * A recorded perception or episode. A relevant episode carries firsthand evidence or a statement's
+ * claim. With `seekingFood`, a perception carries the food holder its observer seeks (null when
+ * it seeks none).
  */
+interface Testimony {
+  readonly speakerId: string;
+  readonly subjectId: string;
+  readonly relation: BeliefRelation;
+}
+
 export interface PerceivedCognition extends RecordedPerception {
+  readonly testimony?: Testimony;
   readonly holder?: EvidenceHolder;
   readonly seekingFood?: string | null;
 }
@@ -79,8 +90,8 @@ export interface PerceiveOptions {
  * `foldWorldPerceptions` with learning: `perceiveWorldCognition` then `reviseWorldBeliefs`. After each
  * event's perceptions and episodes come the belief revisions those episodes cause, in episode order.
  * `beliefs.history` and the revisions made earlier in the fold are each belief's history; `revisions`
- * holds only the new ones. With `relationships`, `relationships` holds the relationship revisions
- * (`reviseWorldRelationships`); without, it is empty. The other members do not depend on it. Pure.
+ * holds only the new ones. The relationship argument supplies the trust history for testimony and
+ * enables relationship revisions when its policy is on. Pure.
  */
 export function foldWorldCognition(
   stateBefore: WorldState,
@@ -94,15 +105,27 @@ export function foldWorldCognition(
   readonly relationships: RecordedPerception[];
   readonly state: WorldState;
 } {
-  const perceived = perceive(stateBefore, events, perception, relationships !== undefined);
-  const revised = reviseWorldBeliefs(perceived.perceptions, beliefs);
+  const relating = relationships?.policy.relationships === true;
+  const perceived = perceive(stateBefore, events, perception, relating);
+  const related = !relating ? [] : reviseWorldRelationships(perceived.perceptions, relationships);
+  const revised = reviseWorldBeliefs(
+    perceived.perceptions,
+    beliefs,
+    relationships === undefined ||
+      !perceived.perceptions.some(({ testimony }) => testimony !== undefined)
+      ? undefined
+      : {
+          policy: relationships.policy,
+          history: [
+            ...relationships.history,
+            ...relationshipDraftHistory(related, relationships.scope.timelineId),
+          ],
+        },
+  );
   return {
     perceptions: revised.perceptions,
     revisions: revised.revisions,
-    relationships:
-      relationships === undefined
-        ? []
-        : reviseWorldRelationships(perceived.perceptions, relationships),
+    relationships: related,
     state: perceived.state,
   };
 }
@@ -143,12 +166,19 @@ function perceive(
       perceptions.push(seekingFood === undefined ? entry : { ...entry, seekingFood });
     }
     for (const entry of perceived.episodes) {
-      const holder = holderOf(
-        state,
-        decodeEpisodeRecorded(entry.draft.payload),
-        entry.draft.actorId,
-      );
-      perceptions.push(holder === undefined ? entry : { ...entry, holder });
+      const event = source.kernelEvent;
+      const speakerId = event.attribution.effectiveActorId;
+      if (event.type === "social.told" && speakerId !== undefined) {
+        const { subjectId, relation } = event.payload;
+        perceptions.push({ ...entry, testimony: { speakerId, subjectId, relation } });
+      } else {
+        const holder = holderOf(
+          state,
+          decodeEpisodeRecorded(entry.draft.payload),
+          entry.draft.actorId,
+        );
+        perceptions.push(holder === undefined ? entry : { ...entry, holder });
+      }
     }
   }
   return { perceptions, state };
@@ -245,12 +275,14 @@ export function reviseWorldRelationships(
 
 /**
  * The belief revisions the episodes in `perceived` cause, against `beliefs.history` and the revisions
- * made earlier in this call. Needs no world state. `perceptions` is `perceived` without holders, each
- * event's revisions placed after its episodes. Pure.
+ * made earlier in this call. Uses the supplied relationship history to weight testimony at the time
+ * of each statement. Needs no world state. `perceptions` gives each event's revisions after its
+ * episodes. Pure.
  */
 export function reviseWorldBeliefs(
   perceived: readonly PerceivedCognition[],
   beliefs: WorldBeliefFold,
+  trust?: TestimonyTrust,
 ): { readonly perceptions: RecordedPerception[]; readonly revisions: BeliefHistoryRevision[] } {
   const histories = new Map<string, BeliefHistoryRevision[]>();
   for (const revision of [...beliefs.history].sort(
@@ -269,7 +301,7 @@ export function reviseWorldBeliefs(
     perceptions.push(...pending);
     pending = [];
   };
-  for (const { commandId, draft, holder } of perceived) {
+  for (const { commandId, draft, holder, testimony } of perceived) {
     if (draft.type !== "EpisodeRecorded") {
       flush();
       perceptions.push({ commandId, draft });
@@ -278,7 +310,10 @@ export function reviseWorldBeliefs(
     perceptions.push({ commandId, draft });
     const episode = decodeEpisodeRecorded(draft.payload);
     const owner = draft.actorId;
-    const evidence = episodeEvidence(episode, owner, holder);
+    const evidence =
+      testimony === undefined
+        ? episodeEvidence(episode, owner, holder)
+        : testimonyEvidence(testimony, episode, owner, beliefs, histories, trust);
     if (evidence === undefined) continue;
     const beliefId = beliefIdOf(beliefs.scope.worldId, owner, {
       subject: evidence.subject,
@@ -298,6 +333,70 @@ export function reviseWorldBeliefs(
   }
   flush();
   return { perceptions, revisions };
+}
+
+interface TestimonyTrust {
+  readonly policy: RelationshipPolicy;
+  readonly history: readonly RelationshipHistoryRevision[];
+}
+
+export function relationshipDraftHistory(
+  drafts: readonly RecordedPerception[],
+  timelineId: string,
+): RelationshipHistoryRevision[] {
+  return drafts.map(({ draft }) => ({
+    timelineId,
+    payload: draft.payload as unknown as RelationshipRevisedPayload,
+  }));
+}
+
+function testimonyEvidence(
+  testimony: Testimony,
+  episode: EpisodeRecordedPayload,
+  owner: string,
+  beliefs: WorldBeliefFold,
+  histories: ReadonlyMap<string, readonly BeliefHistoryRevision[]>,
+  trust: TestimonyTrust | undefined,
+): BeliefEvidenceInput {
+  const { speakerId, subjectId, relation } = testimony;
+  const { scope } = beliefs;
+  const relationship = relationshipIdOf(scope.worldId, owner, speakerId, "trust");
+  const sourceRevision = episode.provenance.sources.find(({ kind }) => kind === "event")?.revision;
+  const policy = trust?.policy ?? DEFAULT_RELATIONSHIP_POLICY;
+  const edge = !relationshipsOn(policy, owner)
+    ? undefined
+    : trust?.history
+        .filter(
+          ({ payload }) =>
+            payload.relationshipId === relationship &&
+            payload.simulationTime <= episode.simulationTime &&
+            (payload.provenance.sources.find(({ kind }) => kind === "event")?.revision ?? 0) <
+              (sourceRevision ?? 0),
+        )
+        .sort((left, right) => right.payload.revision - left.payload.revision)[0];
+  let magnitude = policy.strangerTrust;
+  if (edge !== undefined) {
+    const steps = Math.floor(
+      (episode.simulationTime - edge.payload.simulationTime) / policy.decayIntervalMs,
+    );
+    magnitude = Math.max(0, edge.payload.magnitude - steps * policy.types.trust.decay);
+  }
+  const speakerBeliefId = beliefIdOf(scope.worldId, speakerId, {
+    subject: subjectId,
+    relation,
+    object: speakerId,
+  });
+  const speakerBelief = histories.get(speakerBeliefId)?.at(-1)?.payload;
+  const base =
+    speakerBelief?.provenance.epistemic === "hearsay"
+      ? Math.min(beliefs.policy.initialConfidence, speakerBelief.confidence)
+      : beliefs.policy.initialConfidence;
+  return {
+    relation,
+    subject: subjectId,
+    evidence: "supports",
+    testimonyConfidence: Math.floor((base * magnitude) / 10000),
+  };
 }
 
 function holderOf(

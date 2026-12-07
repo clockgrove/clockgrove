@@ -1,7 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeCanonicalNode } from "@clockgrove/application";
-import type { CommandEnvelope } from "@clockgrove/contracts";
+import {
+  type CommandEnvelope,
+  decodeConversationSession,
+  decodeTalkReceipt,
+} from "@clockgrove/contracts";
 import {
   canonicalBytes,
   executeWorldKernel,
@@ -19,11 +23,11 @@ import { parseReference, scenarioReference } from "../../../../packages/simulato
 import { REPO_ROOT } from "../../../../packages/simulator/cli/repo.js";
 import { decodeCanonicalBytes } from "../../../../packages/simulator/src/canonical-decode.js";
 import { scenarioDocument } from "../journal-parity.js";
-import type { NativeWorldOwner } from "./native-harness.js";
+import type { NativeResponse, NativeWorldOwner } from "./native-harness.js";
 
 // Native-owner parity: a committed Wave 1 scenario's plans (main and each variant) run through the
-// simulator's scenario engine with a driver that sends every command to POST /v1/runtime/commands,
-// every continuation chunk to the trusted owner RPC, and every restart step to a replaced runtime
+// simulator's scenario engine. The driver uses the command endpoint for raw commands and a real
+// actor conversation for Tell. It sends every continuation chunk to the trusted owner RPC, and every restart step to a replaced runtime
 // that has lost its local storage. The engine still steps with the pure kernel; the native side is
 // checked where it is authoritative: the final state hash PostgreSQL holds, against a pure run's.
 // In rule parity the simulator advances its own state through its own firing commands, and the
@@ -64,6 +68,7 @@ class NativeDriver implements ScenarioKernelDriver {
   readonly started = performance.now();
   ms = 0;
   private readonly answered = new Map<string, string>();
+  private readonly actorSessions = new Map<string, string>();
 
   constructor(
     private readonly owner: NativeWorldOwner,
@@ -94,7 +99,8 @@ class NativeDriver implements ScenarioKernelDriver {
       this.chunks += 1;
       return pure;
     }
-    const response = await this.owner.submit(command);
+    const response =
+      command.type === "social.tell" ? await this.tell(command) : await this.owner.submit(command);
     await this.settle();
     const body = JSON.stringify(response.body);
     const first = this.answered.get(command.commandId);
@@ -111,6 +117,40 @@ class NativeDriver implements ScenarioKernelDriver {
       );
     this.commands += 1;
     return pure;
+  }
+
+  /** Attribute Tell through the actor's real capability boundary. */
+  private async tell(command: CommandEnvelope<string, unknown>): Promise<NativeResponse> {
+    const actor = command.attribution.effectiveActorId;
+    const post = (path: string, fields: object) =>
+      this.owner.request(path, { version: 1, ...this.owner.scope, ...fields });
+    let sessionId = this.actorSessions.get(actor);
+    if (sessionId === undefined) {
+      await this.owner.sql(`
+        UPDATE clockgrove.world_memberships
+           SET grants = ARRAY(SELECT DISTINCT unnest(grants ||
+                 ARRAY['runtime:world-command', 'runtime:world-observe'])),
+               privacy_ceiling = jsonb_set(privacy_ceiling, '{allowedCategories}',
+                 (SELECT jsonb_agg(DISTINCT category)
+                    FROM jsonb_array_elements(privacy_ceiling->'allowedCategories' ||
+                          '["conversation"]'::jsonb) AS categories(category)))
+         WHERE principal_id = 'principal-runtime'
+      `);
+      const created = await post("/v1/runtime/conversations/create", { actorId: actor });
+      sessionId = decodeConversationSession(created.body).sessionId;
+      this.actorSessions.set(actor, sessionId);
+    }
+    const { schemaVersion: _version, ...fields } = command.payload as Rec;
+    const result = await post("/v1/runtime/talk", {
+      sessionId,
+      messageId: command.commandId,
+      text: `fixture:use world.command ${JSON.stringify({ type: command.type, ...fields })}`,
+    });
+    if (result.status !== 200) return result;
+    const proposal = decodeTalkReceipt(result.body).command;
+    if (proposal === undefined || proposal.commandId === null)
+      throw new Error("Tell never reached the native world validator");
+    return { status: proposal.status === "committed" ? 200 : 409, body: proposal };
   }
 
   /** Awaits native reactions before sending the next command. */
