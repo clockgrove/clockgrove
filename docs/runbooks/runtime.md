@@ -1316,8 +1316,8 @@ variable fails its step. Use fixed IDs so runs repeat.
 }
 ```
 
-`apps/runtime/test/dev-world-scenarios.journey.postgres.test.ts` (`test:db`) proves each fixture
-scenario through `@clockgrove/client`.
+`pnpm test:db` exercises each fixture scenario through `@clockgrove/client`. The approvals journey runs
+separately from the other scenarios, which start five local worlds concurrently.
 
 ## Local world clock
 

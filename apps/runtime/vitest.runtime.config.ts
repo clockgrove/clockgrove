@@ -26,7 +26,8 @@ const workers = Math.max(1, Math.floor(availableParallelism() / 2));
 // Files that take close to the per-file limit on their own run one at a time, before the rest.
 // native.postgres: 59 s to 66 s alone on the base commit in three runs (issue 586, a 24-CPU
 // loopback-mode machine), so any neighbour pushes it past 60 s.
-const alone = ["test/native.postgres.test.ts"];
+// The approvals journey starts its own world and exercises three effect outcomes before its 55 s deadline.
+const alone = ["test/native.postgres.test.ts", "test/dev-world-approvals.journey.postgres.test.ts"];
 
 // The native files run their child tests in the parent's process (issue 723), so their files share
 // a test process and its one runtime: no isolation between them. A file that declares
