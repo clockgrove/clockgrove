@@ -74,10 +74,28 @@ export function contractDigest(name, text) {
   };
   return createHash("sha256").update(serialize(file)).digest("hex");
 }
+// Inventory checks and regeneration often revisit the same sources. Compare the exact bytes so
+// edits, including ones that leave file metadata unchanged, always recompute the digest.
+const digestCache = new Map();
+const maxCachedDigests = 256;
+function cachedContractDigest(name, text, key = name) {
+  const cached = digestCache.get(key);
+  if (cached?.text === text) return cached.digest;
+  const digest = contractDigest(name, text);
+  digestCache.delete(key);
+  if (digestCache.size === maxCachedDigests) {
+    digestCache.delete(digestCache.keys().next().value);
+  }
+  digestCache.set(key, { text, digest });
+  return digest;
+}
+
 async function inventory(names, read) {
   const files = names.filter((name) => name.endsWith(".ts")).sort();
   return Object.fromEntries(
-    await Promise.all(files.map(async (name) => [name, contractDigest(name, await read(name))])),
+    await Promise.all(
+      files.map(async (name) => [name, cachedContractDigest(name, await read(name))]),
+    ),
   );
 }
 export async function contractInventory(root) {
@@ -116,7 +134,7 @@ export function successorVocabularyDigest(sources) {
           ? `${node.getText(ast).slice(0, node.body.getStart(ast) - node.getStart(ast))};`
           : node.getText(ast),
       );
-    return [name, contractDigest(name, declarations.join("\n"))];
+    return [name, cachedContractDigest(name, declarations.join("\n"), `vocabulary/${name}`)];
   });
   return createHash("sha256").update(JSON.stringify(digests)).digest("hex");
 }
@@ -159,7 +177,10 @@ async function sceneSpecification(root) {
   for (const name of PINNED_SOURCES) {
     const text = await readFile(path.join(root, name), "utf8").catch(() => undefined);
     if (text === undefined) throw new Error(`scene protocol specification: ${name} is missing`);
-    sources[name] = contractDigest(name, text);
+    sources[name] = cachedContractDigest(
+      name.startsWith(`${sourceDirectory}/`) ? name.slice(sourceDirectory.length + 1) : name,
+      text,
+    );
   }
   const document = createHash("sha256")
     .update(await readFile(path.join(root, SCENE_SPEC), "utf8"))
