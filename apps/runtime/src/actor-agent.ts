@@ -553,7 +553,11 @@ export class TurnFibers {
                         throw new Error(`model_route_${decision}`);
                       });
               } catch (error) {
-                if (this.host.research === undefined) throw error;
+                if (
+                  this.host.research === undefined &&
+                  !current.messageId.startsWith("activation:")
+                )
+                  throw error;
                 // Provider exception text can contain prompts or credentials; only a fixed state leaves.
                 response = {
                   text: "Model unavailable. I could not finish this turn.",
