@@ -75,6 +75,7 @@ COMMIT;
 --                   only while they read the space's usage (usage webhooks, 0083)
 --   ingestion       SELECT, INSERT and UPDATE: a request is inserted only by a member holding
 --                   `runtime:world-ingest` and moved only by its world's system principal (0102)
+--   graph_read      SELECT only for visible proposal evidence; canonical functions own writes.
 --   tombstone       SELECT only, under a ceiling holding the class; written only through
 --                   tombstone_ingestion_artifact (artifact tombstones, 0103)
 --   none            nothing; the attack suite proves the runtime role reads and writes nothing
@@ -87,7 +88,7 @@ CREATE TEMP TABLE attack_surface (
     CHECK (runtime_privilege IN (
       'dml', 'append_only', 'insert_update', 'insert_delete', 'journal_append', 'journal_receipt',
       'key_rewrap', 'participant', 'participant_read', 'process', 'operator_read', 'registrar',
-      'ingestion', 'tombstone', 'none'
+      'ingestion', 'tombstone', 'graph_read', 'none'
     )),
   PRIMARY KEY (schema_name, table_name)
 );
@@ -113,6 +114,9 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'graph_nodes', 'append_only'),
   ('clockgrove', 'graph_edges', 'insert_update'),
   ('clockgrove', 'graph_evidence', 'append_only'),
+  ('clockgrove', 'graph_proposals', 'journal_append'),
+  ('clockgrove', 'graph_claims', 'graph_read'),
+  ('clockgrove', 'graph_proposal_decisions', 'graph_read'),
   ('clockgrove', 'cognitive_search', 'journal_append'),
   ('clockgrove', 'ingestion_requests', 'ingestion'),
   ('clockgrove', 'ingestion_events', 'journal_append'),
@@ -330,6 +334,7 @@ BEGIN
         'clockgrove.compiled_policy_artifacts', 'clockgrove.actor_policy_bindings',
         'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.partition_cognition',
         'clockgrove.graph_nodes', 'clockgrove.graph_edges', 'clockgrove.graph_evidence',
+        'clockgrove.graph_proposals', 'clockgrove.graph_claims', 'clockgrove.graph_proposal_decisions',
         'clockgrove.snapshot_cognition', 'clockgrove.decision_cognition_reads', 'clockgrove.fork_manifests', 'clockgrove.artifact_references',
         'clockgrove.artifact_data_keys', 'clockgrove.snapshots',
         'clockgrove.delivery_consent', 'clockgrove.deliveries', 'clockgrove.delivery_sink_receipts',
@@ -6378,6 +6383,81 @@ BEGIN
   IF (SELECT count(*) FROM clockgrove.actor_policy_bindings WHERE tenant_id <> 'tenant-a') <> 0
      OR (SELECT count(*) FROM clockgrove.actor_policy_bindings WHERE actor_id = 'actor-a') <> 2 THEN
     RAISE EXCEPTION 'policy binding reads leaked or hid their world';
+  END IF;
+END;
+$$;
+ROLLBACK;
+
+-- A source claim and its immutable operator decision retain their two distinct principals.
+BEGIN;
+DO $$
+DECLARE
+  proposal text := repeat('1',64);
+  private_proposal text := repeat('2',64);
+  claim text;
+  private_claim text;
+  evidence_edge text;
+  row_count integer;
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a','system:world:world-a');
+  INSERT INTO clockgrove.graph_proposals
+    (tenant_id,world_id,timeline_id,space_id,source_id,proposal_id,source_hash,extractor,
+     extractor_version,byte_start,byte_end,confidence,content,access_class,principal_id)
+  SELECT 'tenant-a','world-a','timeline-a','space-a',src,id,repeat('a',64),
+         'scripted','1',0,8,9500,'{"kind":"claim","statement":"A source assertion"}'::jsonb,
+         category,'system:world:world-a'
+    FROM (VALUES (proposal,'public_scene','source-review'),
+                 (private_proposal,'conversation','source-review-private')) p(id,category,src);
+  claim := clockgrove.accept_graph_claim('tenant-a','world-a','timeline-a','source-review',
+                                        proposal,'event-a-public');
+  private_claim := clockgrove.accept_graph_claim('tenant-a','world-a','timeline-a','source-review-private',
+                                                 private_proposal,'event-a-private');
+  PERFORM pg_temp.act_as('tenant-a','principal-graph-reader');
+  PERFORM clockgrove.decide_graph_proposal('tenant-a','world-a','timeline-a','source-review-private',
+                                          private_proposal,'accept');
+  SELECT edge_id INTO STRICT evidence_edge FROM clockgrove.graph_edges
+    WHERE edge_type='asserted' AND to_node=private_claim;
+  IF NOT EXISTS (SELECT 1 FROM clockgrove.graph_nodes WHERE node_id=private_claim)
+     OR NOT EXISTS (SELECT 1 FROM clockgrove.graph_evidence WHERE edge_id=evidence_edge)
+     OR NOT EXISTS (SELECT 1 FROM clockgrove.graph_proposal_decisions
+                    WHERE source_id='source-review-private' AND principal_id='principal-graph-reader') THEN
+    RAISE EXCEPTION 'the scoped private reader did not receive its claim evidence';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a','principal-graph-reviewer');
+  PERFORM clockgrove.decide_graph_proposal('tenant-a','world-a','timeline-a','source-review',
+                                          proposal,'accept');
+  IF EXISTS (SELECT 1 FROM clockgrove.graph_proposals WHERE source_id='source-review-private')
+     OR EXISTS (SELECT 1 FROM clockgrove.graph_claims WHERE claim_id=private_claim)
+     OR EXISTS (SELECT 1 FROM clockgrove.graph_proposal_decisions WHERE source_id='source-review-private')
+     OR EXISTS (SELECT 1 FROM clockgrove.graph_nodes WHERE node_id IN (private_claim,'source:source-review-private'))
+     OR EXISTS (SELECT 1 FROM clockgrove.graph_edges WHERE edge_id=evidence_edge)
+     OR EXISTS (SELECT 1 FROM clockgrove.graph_evidence WHERE edge_id=evidence_edge) THEN
+    RAISE EXCEPTION 'source-space grant did not govern all private graph evidence';
+  END IF;
+  BEGIN
+    PERFORM clockgrove.decide_graph_proposal('tenant-a','world-a','timeline-a','source-review-private',
+                                            private_proposal,'accept');
+    RAISE EXCEPTION 'decision admitted outside the operator membership ceiling';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  SELECT count(*) INTO row_count
+    FROM clockgrove.graph_proposals p
+    JOIN clockgrove.graph_claims c USING (tenant_id,world_id,timeline_id,source_id,proposal_id)
+    JOIN clockgrove.graph_proposal_decisions d USING (tenant_id,world_id,timeline_id,source_id,proposal_id)
+   WHERE c.claim_id=claim AND c.statement = p.content->>'statement'
+     AND c.principal_id='system:world:world-a' AND c.access_class=p.access_class
+     AND c.source_event_id='event-a-public' AND d.decision='accept'
+     AND d.principal_id='principal-graph-reviewer';
+  IF row_count <> 1 THEN RAISE EXCEPTION 'attributed claim, source, and decision did not agree'; END IF;
+  IF has_table_privilege(current_user,'clockgrove.graph_claims','INSERT')
+     OR has_table_privilege(current_user,'clockgrove.graph_proposal_decisions','INSERT') THEN
+    RAISE EXCEPTION 'canonical evidence tables must be writable only through their functions';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-b','principal-b');
+  IF EXISTS (SELECT 1 FROM clockgrove.graph_proposals WHERE source_id='source-review')
+     OR EXISTS (SELECT 1 FROM clockgrove.graph_claims WHERE source_id='source-review')
+     OR EXISTS (SELECT 1 FROM clockgrove.graph_proposal_decisions WHERE source_id='source-review') THEN
+    RAISE EXCEPTION 'source evidence outside current tenant';
   END IF;
 END;
 $$;

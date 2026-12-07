@@ -627,3 +627,24 @@ BEGIN
   END LOOP;
 END;
 $$;
+
+-- A reviewer can decide only public proposals for this space.
+INSERT INTO clockgrove_management.principals (principal_id) VALUES ('principal-graph-reviewer');
+INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id) VALUES ('tenant-a','principal-graph-reviewer');
+INSERT INTO clockgrove.world_memberships
+  (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,
+   roles,grants,privacy_ceiling,committed_at)
+VALUES ('tenant-a','world-a','timeline-a','space-a','principal-graph-reviewer','graph-reviewer',
+  'graph-reviewer',ARRAY['member'],ARRAY['runtime:world-operate'],
+  '{"version":1,"allowedCategories":["public_scene"]}',statement_timestamp());
+
+INSERT INTO clockgrove_management.principals (principal_id) VALUES ('principal-graph-reader');
+INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id) VALUES ('tenant-a','principal-graph-reader');
+INSERT INTO clockgrove.world_memberships
+  (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,
+   roles,grants,privacy_ceiling,committed_at)
+VALUES
+  ('tenant-a','world-a','timeline-a','space-a','principal-graph-reader','graph-private-reader','graph-reader',
+    ARRAY['member'],ARRAY['runtime:world-operate'],'{"version":1,"allowedCategories":["conversation"]}',statement_timestamp()),
+  ('tenant-a','world-a','timeline-a','another-space','principal-graph-reviewer','graph-other-space','graph-reviewer',
+    ARRAY['member'],ARRAY['runtime:world-operate'],'{"version":1,"allowedCategories":["conversation"]}',statement_timestamp());

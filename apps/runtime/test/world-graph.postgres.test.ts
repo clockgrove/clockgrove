@@ -18,6 +18,7 @@ import {
 import {
   acceptGraphClaimInTransaction,
   decideGraphProposal,
+  PostgreSqlJournal,
   PostgreSqlJournalRangeSource,
   PostgreSqlWorldGraphStore,
   PostgreSqlWorldProvisioningStore,
@@ -32,6 +33,7 @@ import {
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
 import { admin, failedChecks, mismatchReview, ParityCluster } from "./journal-parity.js";
+import { journalRequest, run } from "./journal-request.js";
 import { connect, type DatabaseFixture } from "./world-fixture.js";
 
 // Issue 543: the fixture's journals, replayed through the real world-command path, project the world
@@ -169,15 +171,23 @@ describe("world facts project into an attributed, bounded graph", () => {
               "SELECT event_id FROM clockgrove.graph_evidence v JOIN clockgrove.graph_edges e USING (tenant_id,edge_id) WHERE e.edge_type='located-in' LIMIT 1",
             )
           ).rows[0] as { event_id: string };
-          expect(
-            await acceptGraphClaimInTransaction(
+          // Two occurrences of identical bytes share a portable proposal but have independent graph rows.
+          const claimProposal = proposals[0]!;
+          const otherSource = { ...scope, sourceId: "copy-of-fixture-document" };
+          await writeGraphProposalsInTransaction(client, otherSource, [claimProposal]);
+          const accept = (source: typeof scope) =>
+            acceptGraphClaimInTransaction(
               client,
-              scope,
-              proposals[0]!.proposalId,
+              source,
+              claimProposal.proposalId,
               eventId,
               evidence.event_id,
-            ),
-          ).toBe(`claim:${proposals[0]!.proposalId}`);
+            );
+          const original = await accept(scope);
+          const copy = await accept(otherSource);
+          expect(copy).not.toBe(original);
+          expect(await accept(scope)).toBe(original);
+          expect(await accept(otherSource)).toBe(copy);
         });
         await expect(
           decideGraphProposal(
@@ -224,26 +234,28 @@ describe("world facts project into an attributed, bounded graph", () => {
         ).rejects.toMatchObject({ code: "22023" });
         expect(
           await admin(fixture, "SELECT count(*) FROM clockgrove.graph_proposals", database),
-        ).toBe("3");
+        ).toBe("4");
         expect(await admin(fixture, factSql, database)).toBe(facts);
         expect(
           await admin(
             fixture,
-            "SELECT byte_start || '|' || byte_end || '|' || extractor || '|' || extractor_version || '|' || confidence FROM clockgrove.graph_proposals WHERE content->>'kind'='claim'",
+            "SELECT DISTINCT byte_start || '|' || byte_end || '|' || extractor || '|' || extractor_version || '|' || confidence FROM clockgrove.graph_proposals WHERE content->>'kind'='claim'",
             database,
           ),
         ).toBe("0|8|scripted|1|9500");
 
-        expect(await admin(fixture, "SELECT count(*) FROM clockgrove.graph_claims", database)).toBe(
-          "1",
-        );
         expect(
           await admin(
             fixture,
-            "SELECT string_agg(edge_type,',' ORDER BY edge_type) FROM clockgrove.graph_edges WHERE edge_type IN ('asserted','contradicts')",
+            `SELECT count(*) || '|' || count(DISTINCT c.claim_id) || '|' || count(DISTINCT c.proposal_id)
+               FROM clockgrove.graph_claims c
+               JOIN clockgrove.graph_edges a ON a.tenant_id=c.tenant_id AND a.edge_type='asserted'
+                 AND a.from_node='source:' || c.source_id AND a.to_node=c.claim_id
+               JOIN clockgrove.graph_edges d ON d.tenant_id=c.tenant_id AND d.edge_type='contradicts'
+                 AND d.from_node=c.claim_id AND d.to_node='evidence:' || c.contradicted_event_id`,
             database,
           ),
-        ).toBe("asserted,contradicts");
+        ).toBe("2|2|1");
         expect(
           await admin(
             fixture,
@@ -254,6 +266,185 @@ describe("world facts project into an attributed, bounded graph", () => {
             database,
           ),
         ).toBe("2");
+        const claimProposal = proposals[0]!.proposalId;
+        const [evidence, otherEvent] = (
+          await admin(
+            fixture,
+            `SELECT contradicted_event_id || '|' ||
+          (SELECT event_id FROM clockgrove.events WHERE timeline_id='${timelineId}' AND space_id='${spaceId}'
+            AND privacy_class='public_scene' AND event_id <> '${eventId}' ORDER BY journal_position LIMIT 1)
+          FROM clockgrove.graph_claims WHERE source_id='${scope.sourceId}' AND proposal_id='${claimProposal}'`,
+            database,
+          )
+        ).split("|");
+        // A confidential source in another space can cite public facts from the same world.
+        // Only the public fact endpoint retains public visibility.
+        if (!evidence) throw new Error("fixture world fact missing");
+        const privateSystem = {
+          ...system,
+          privacyCeiling: { version: 1, allowedCategories: ["public_scene", "operator_evidence"] },
+        } as const;
+        const privateRoute = {
+          partitionId: "archive-partition",
+          spaceId: "archive-space",
+          streamId: "archive-stream",
+        };
+        await admin(
+          fixture,
+          `
+          INSERT INTO clockgrove.timeline_partitions (tenant_id,world_id,timeline_id,partition_id,space_id)
+            VALUES ('${tenantId}','${worldId}','${timelineId}','archive-partition','archive-space');
+          INSERT INTO clockgrove.streams (tenant_id,world_id,timeline_id,partition_id,space_id,stream_id)
+            VALUES ('${tenantId}','${worldId}','${timelineId}','archive-partition','archive-space','archive-stream');
+        `,
+          database,
+        );
+        const privateEvent = "event-private-document";
+        const request = journalRequest(
+          "a",
+          "private-document",
+          "operator_evidence",
+          ["operator_evidence"],
+          { eventId: privateEvent },
+        );
+        const target = { tenantId, worldId, timelineId };
+        Object.assign(request.authorization, { tenantId, principalId: privateSystem.principalId });
+        Object.assign(request.command.target, target, { id: worldId });
+        Object.assign(request.authorityDecision, target);
+        request.route = privateRoute;
+        request.events = request.events.map((event) => ({ ...event, ...privateRoute }));
+        request.dispatches = [];
+        await run(new PostgreSqlJournal(client), request);
+        const privateScope = {
+          ...scope,
+          spaceId: privateRoute.spaceId,
+          sourceId: "private-fixture-document",
+          accessClass: "operator_evidence",
+        };
+        const [privateProposal] = await decodeGraphExtractionProposals(
+          [
+            {
+              span: { byteStart: 0, byteEnd: 12 },
+              confidence: 8500,
+              content: { kind: "claim", statement: "The private source puts the dish upstairs." },
+            },
+          ],
+          {
+            sourceHash: "b".repeat(64),
+            extractor: "scripted",
+            extractorVersion: "1",
+            pageByteLengths: new Map([[undefined, 12]]),
+          },
+        );
+        if (!privateProposal) throw new Error("fixture private claim missing");
+        await withClientTransaction(client, { authorization: privateSystem }, () =>
+          writeGraphProposalsInTransaction(client, privateScope, [privateProposal]),
+        );
+        const acceptPrivate = () =>
+          acceptGraphClaimInTransaction(
+            client,
+            privateScope,
+            privateProposal.proposalId,
+            privateEvent,
+            evidence,
+          );
+        const privateOnly = {
+          ...privateSystem,
+          privacyCeiling: {
+            version: 1,
+            allowedCategories: ["operator_evidence"],
+          },
+        } as const;
+        await expect(
+          withClientTransaction(client, { authorization: privateOnly }, acceptPrivate),
+        ).rejects.toMatchObject({ code: "22023" });
+        const privateClaim = await withClientTransaction(
+          client,
+          { authorization: privateSystem },
+          acceptPrivate,
+        );
+        const projected = await withClientTransaction(
+          client,
+          { authorization: privateSystem },
+          () =>
+            client.query(
+              `SELECT c.access_class AS claim, e.access_class AS edge, v.access_class AS link_evidence, n.access_class AS fact
+           FROM clockgrove.graph_claims c
+           JOIN clockgrove.graph_edges e ON (e.tenant_id,e.world_id,e.timeline_id,e.from_node)=(c.tenant_id,c.world_id,c.timeline_id,c.claim_id)
+           JOIN clockgrove.graph_evidence v ON (v.tenant_id,v.world_id,v.timeline_id,v.edge_id)=(e.tenant_id,e.world_id,e.timeline_id,e.edge_id)
+           JOIN clockgrove.graph_nodes n ON (n.tenant_id,n.world_id,n.timeline_id,n.node_id)=(e.tenant_id,e.world_id,e.timeline_id,e.to_node)
+           WHERE c.claim_id=$1 AND e.edge_type='contradicts' AND n.first_event_id=$2`,
+              [privateClaim, evidence],
+            ),
+        );
+        expect(projected.rows).toEqual([
+          {
+            claim: "operator_evidence",
+            edge: "operator_evidence",
+            link_evidence: "operator_evidence",
+            fact: "public_scene",
+          },
+        ]);
+        const publicLinks = await withClientTransaction(client, { authorization: system }, () =>
+          client.query(
+            "SELECT edge_id FROM clockgrove.graph_edges WHERE from_node=$1 OR to_node=$1",
+            [privateClaim],
+          ),
+        );
+        expect(publicLinks.rows).toEqual([]);
+        expect(await admin(fixture, factSql, database)).toBe(facts);
+        const retry = (connection: typeof client, sourceEvent = eventId) =>
+          withClientTransaction(connection, { authorization: system }, () =>
+            acceptGraphClaimInTransaction(connection, scope, claimProposal, sourceEvent, evidence),
+          );
+        const other = connect(fixture.environment, database);
+        try {
+          const [first, again] = await Promise.all([retry(client), retry(other)]);
+          expect(first).toBe(again);
+          await expect(retry(client, otherEvent)).rejects.toMatchObject({ code: "22023" });
+          await expect(
+            decideGraphProposal(client, world.authorization, scope, claimProposal, "reject"),
+          ).rejects.toMatchObject({ code: "22023" });
+          const [contested] = await decodeGraphExtractionProposals(
+            [
+              {
+                span: { byteStart: 21, byteEnd: 29 },
+                confidence: 9000,
+                content: { kind: "claim", statement: "The source describes a second dish." },
+              },
+            ],
+            {
+              sourceHash: "a".repeat(64),
+              extractor: "scripted",
+              extractorVersion: "1",
+              pageByteLengths: new Map([[undefined, 30]]),
+            },
+          );
+          if (!contested) throw new Error("fixture claim missing");
+          await withClientTransaction(client, { authorization: system }, () =>
+            writeGraphProposalsInTransaction(client, scope, [contested]),
+          );
+          const attempts = await Promise.allSettled([
+            withClientTransaction(client, { authorization: system }, () =>
+              acceptGraphClaimInTransaction(client, scope, contested.proposalId, eventId),
+            ),
+            decideGraphProposal(other, world.authorization, scope, contested.proposalId, "reject"),
+          ]);
+          expect(attempts.filter((attempt) => attempt.status === "fulfilled")).toHaveLength(1);
+          expect(attempts.find((attempt) => attempt.status === "rejected")).toMatchObject({
+            reason: { code: "22023" },
+          });
+          const decision = await admin(
+            fixture,
+            `SELECT
+            EXISTS (SELECT 1 FROM clockgrove.graph_claims WHERE source_id='${scope.sourceId}' AND proposal_id='${contested.proposalId}')::text
+            || '/' || EXISTS (SELECT 1 FROM clockgrove.graph_proposal_decisions WHERE source_id='${scope.sourceId}' AND proposal_id='${contested.proposalId}' AND decision='reject')::text`,
+            database,
+          );
+          expect(decision).toBe(attempts[0].status === "fulfilled" ? "true/false" : "false/true");
+        } finally {
+          await other.close();
+        }
       } finally {
         await client.close();
       }
