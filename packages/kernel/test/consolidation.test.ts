@@ -3,6 +3,7 @@ import {
   type ConsolidationDecision,
   ConsolidationRefusal,
   DEFAULT_CONSOLIDATION_POLICY_RESOURCE,
+  decodeBeliefRevised,
   decodeConsolidationPolicy,
   decodeConsolidationRecorded,
   type EpisodeRecordedPayload,
@@ -19,6 +20,7 @@ import {
   consolidationProposalsHash,
   DEFAULT_BELIEF_POLICY,
   freezeConsolidationManifest,
+  learnedCognition,
 } from "../src/index.js";
 
 // Issue 551: a job's proposals follow from its frozen manifest and recorded decisions alone.
@@ -181,6 +183,42 @@ it("maintenance decays quiet belief evidence and fades routine episodes without 
       simulationTime: 100 + index,
     },
   }));
+  const atLimit = revisions.slice(0, input.policy.revisionLimit);
+  const last = atLimit.length - 1;
+  const evidence = atLimit.map((item, index) =>
+    index === last
+      ? {
+          ...item,
+          payload: {
+            ...item.payload,
+            status: "contradicted" as const,
+            evidence: "contradicts" as const,
+            confidence: 2000,
+          },
+        }
+      : item,
+  );
+  const maintenance = consolidationMaintenanceDrafts({
+    ...input,
+    revisions: evidence,
+    episodes: [],
+  }).map((draft) => decodeBeliefRevised(draft.payload));
+  expect(
+    maintenance.map(({ revision, status, confidence, revisionSummary }) => [
+      revision,
+      status,
+      confidence,
+      revisionSummary?.count,
+    ]),
+  ).toEqual([
+    [17, "weakened", 1000, undefined],
+    [18, "consolidated", 1000, 17],
+  ]);
+  for (const head of maintenance) {
+    const decision = learnedCognition(ACTOR, [head], [], DEFAULT_BELIEF_POLICY);
+    expect(decision.entries).toEqual([]);
+    expect(decision.contradicted?.map(({ value }) => value)).toEqual([1000]);
+  }
   const summary = consolidationMaintenanceDrafts({
     ...input,
     simulationTime: 200,

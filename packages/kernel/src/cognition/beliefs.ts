@@ -439,7 +439,8 @@ export function learnedCognition(
         belief.confidence,
         belief.simulationTime,
       );
-      if (belief.status === "contradicted") contradicted.push(made);
+      if (belief.status === "contradicted" || belief.evidenceStatus === "contradicted")
+        contradicted.push(made);
       else if (
         belief.status === "active" ||
         belief.status === "weakened" ||

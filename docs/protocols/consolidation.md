@@ -176,6 +176,7 @@ and retains the previous head’s `episodeId` and `evidence`. It adds these memb
 | Member | Meaning |
 |---|---|
 | `consolidationId` | Optional for maintenance, required for a `consolidated` revision; names its consolidation event |
+| `evidenceStatus` | `contradicted` when decay or summary inherits a contradicted belief. The decision reads it as contradicted until new evidence changes it. |
 | `revisionSummary` | Present exactly for `consolidated`: `{count, firstRevisionId, lastRevisionId, netConfidenceChange, revisionIds}` |
 
 A consolidated revision preserves the proposition, confidence and last evidence while summarizing a

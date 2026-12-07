@@ -100,10 +100,13 @@ export function consolidationMaintenanceDrafts(
       reinforcement?.payload.simulationTime ?? history[0]?.payload.simulationTime ?? 0,
       lastDecay?.payload.simulationTime ?? 0,
     );
+    const decisionEvidence =
+      head.payload.status === "contradicted" ? { evidenceStatus: "contradicted" as const } : {};
     let previous = head;
     if (simulationTime - anchor >= policy.decayIntervalMs && head.payload.confidence > 0) {
       const payload: BeliefRevisedPayload = {
         ...head.payload,
+        ...decisionEvidence,
         provenance: provenance([
           source(head.eventId, head.payload.revision),
         ]) as BeliefRevisedPayload["provenance"],
@@ -126,13 +129,14 @@ export function consolidationMaintenanceDrafts(
     }
     const lastSummary = history.findLastIndex(({ payload }) => payload.status === "consolidated");
     const span = history.slice(lastSummary + 1);
+    if (previous !== head) span.push(previous);
     if (span.length > policy.revisionLimit) {
-      if (previous !== head) span.push(previous);
       const first = span[0];
       const last = span.at(-1);
       if (first === undefined || last === undefined) continue;
       const payload: BeliefRevisedPayload = {
         ...previous.payload,
+        ...decisionEvidence,
         provenance: provenance(
           span.map(({ eventId, payload }) => source(eventId, payload.revision)),
         ) as BeliefRevisedPayload["provenance"],
