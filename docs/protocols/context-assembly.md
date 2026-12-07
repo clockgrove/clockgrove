@@ -1,14 +1,13 @@
 # Authorized context assembly and governed actor documents
 
-Each [conversation turn](conversations.md) assembles authorized actor context and records a
-reproducible manifest: candidate versions, trust, decisions and exclusion rules. Its
-[run](runs.md) owns the evidence.
+Each [conversation run](runs.md) records the authorized context for its [turn](conversations.md):
+candidate versions, trust, decisions and exclusion rules for replay.
 
 ## Documents
 
-Documents belong to one actor/world/timeline. Each path has a stable `document-<uuid>` ID and
-immutable versions from 1: text, `byteLength`, UTF-8 SHA-256 `sourceHash` (database-checked),
-`active`/`archived` state and writing change set. Paths fix kind and write class:
+Each actor/world/timeline path has a stable `document-<uuid>` and immutable versions starting at 1.
+Versions record text, `byteLength`, database-verified UTF-8 SHA-256 `sourceHash`, state
+(`active`/`archived`) and writing change set. Paths determine kind and class.
 
 | Path | Kind | Write class |
 | --- | --- | --- |
@@ -19,21 +18,21 @@ immutable versions from 1: text, `byteLength`, UTF-8 SHA-256 `sourceHash` (datab
 | `working-context.md` | `working_context` | `actor_writable` |
 | `sessions/<sessionId>/summary.md` | `session_summary` | `actor_writable` |
 
-A skill's `<name>` matches `[a-z0-9-]{1,64}`. Paths are not normalised. `./policy.md`, `Policy.md`,
-`skills/Snack/SKILL.md` and any other path are refused `document_path_invalid`.
+Use literal paths and skill names matching `[a-z0-9-]{1,64}`. Unlisted paths, including `./policy.md`,
+`Policy.md` and `skills/Snack/SKILL.md`, receive `document_path_invalid`.
 
 ### Change sets
 
-Every write is a change set of 1 to 8 operations over one actor's documents, all or nothing:
+A change set atomically applies 1–8 operations to one actor’s documents.
 
 | Operation | Takes | Effect |
 | --- | --- | --- |
 | `create` | path, content | Version 1 |
 | `patch` | path, `expectedVersion`, whole new content | Next version |
-| `archive` | path, `expectedVersion` | A final version with the last text and state `archived`; it never changes again |
+| `archive` | path, `expectedVersion` | Final `archived` version retaining the last text |
 
 Change sets name proposer (`operator`/`model`), principal, persona, actor and model run/session.
-Each document changes once at most. Refusals write only code and offending operation (from 1).
+Each document changes at most once. Refusals record only the code and 1-based operation.
 
 Refusal codes: `document_path_invalid`, `write_class_refused`, `document_scope_refused`,
 `document_exists`, `document_not_found`, `document_archived`, `version_conflict`,
@@ -41,8 +40,7 @@ Refusal codes: `document_path_invalid`, `write_class_refused`, `document_scope_r
 `change_set_reused`, and for a model's skill ([skills](#skills)) `skill_section_missing`,
 `skill_citation_refused` and `skill_capability_not_granted`.
 
-The database guard `guard_actor_document_version` (`SECURITY DEFINER`) applies the rules to every
-writer:
+The `SECURITY DEFINER` guard `guard_actor_document_version` enforces these rules for every writer.
 
 | Rule | SQLSTATE |
 | --- | --- |
@@ -89,21 +87,17 @@ Withdrawn delivery consent stops held deliveries the same way, with `consent_req
   implies it) and a `private_cognition` ceiling. It writes any class. It answers
   `{ changeSetId, status: "committed", documents }`, each with `documentId`, `path`, `version`,
   `state` and `sourceHash`. A refusal answers `409 { error, changeSetId, operation }`.
-- **Initial goals from an installed pack:** before play, the operator sends the same change route the
-  flat scope, `actorId`, and `initialize: "pack-goals"`. The request carries the operator's usual
-  credential. The runtime reads `initialGoals` from the installed actor resource in its declared
-  space on the active live timeline and commits one governed `goals.md` create. A missing
-  declaration returns `document_not_found`; an existing independently authored goal prevents
-  initialization. The change-set ID is `pack-goals:` followed by the SHA-256 of the UTF-8 JSON
-  array `[tenantId, worldId, timelineId, actorId]`. A retry returns the original version-one
-  receipt, including after a later edit or archive. A competing ordinary create and setup
-  produce exactly one version. The losing create receives `document_exists`. If setup loses,
-  retrying setup returns its recorded refusal while the change-set evidence is retained.
-  For a pack-initialized document, the UUID is the URL-namespace UUIDv5 of
-  `urn:clockgrove:<changeSetId>`, making its citations reproducible in fresh copies of the same
-  world and timeline. Other document creates use their usual generated UUIDs.
-  The `pack-goals:` prefix is reserved for this setup request. The caller supplies an independently authorized operator credential. A local
-  fixture can initialize its actors through this route before opening their sessions.
+- **Initial goals.** Before play, an independently authorized operator posts flat scope,
+  `actorId` and `initialize: "pack-goals"` to the same route. On the active live timeline,
+  setup creates governed `goals.md` from the installed actor’s `initialGoals` in its declared
+  space. Missing declarations return `document_not_found`. Ordinary creates and setup compete
+  for one version. A create that loses or finds an existing goal receives `document_exists`. Setup retries
+  return the original version-one receipt even after editing or archiving, or the recorded
+  refusal while retained.
+  The reserved change-set ID is `pack-goals:` plus SHA-256 of the UTF-8 JSON array
+  `[tenantId, worldId, timelineId, actorId]`. URL-namespace UUIDv5 of
+  `urn:clockgrove:<changeSetId>` reproduces citations in fresh copies of that world and timeline.
+  Other creates generate UUIDs. Fixtures may initialize actors before sessions.
 - **Model:** the turn's model may return one document proposal (a path and content). The store
   creates or patches it in the turn's transaction as change set `<runId>:documents`. The run records
   a `validation` step: `succeeded`, or `failed` with the refusal code. A refused proposal does not fail
@@ -208,9 +202,8 @@ the prompt. Other prompts use `conversation`.
 
 ### The budget
 
-The turn's budget is the world's budget (4,096 estimated tokens by default,
-[world settings](#world-context-settings)), lowered when the model route leaves less room
-(`contextTokenBudget`):
+Each turn uses the [world budget](#world-context-settings) (default 4,096 estimated tokens),
+capped by the model route’s available room (`contextTokenBudget`).
 
 | Quantity | Value |
 | --- | --- |
@@ -222,18 +215,16 @@ The turn's budget is the world's budget (4,096 estimated tokens by default,
 | Scripted fixture | 4,096 |
 | Minimum limit | 311,944; a world model configuration below it is refused when read, naming alias, limit, fixed parts and minimum |
 
-The catalog uses the remainder of 65,536 minus 8,192 framing; `fittedCatalog` counts dropped
-entries. Other bounds: identity 4 KiB, labels 256 bytes, scene 8 KiB, self results 16 KiB, input 1 KiB.
+The catalog gets the 65,536 remainder after measured content and 8,192 framing.
+`fittedCatalog` counts dropped entries. Bounds: identity 4 KiB, labels 256 bytes, scene 8 KiB, self results 16 KiB, input 1 KiB.
 
 Decision order:
 
 1. The input.
-2. Documents in kind order (identity, policy, goals, skills, working context, session summaries;
-   then path and document ID), from their stored byte length.
-3. Retrieved scopes in order, each ranked (`memoryDecisions`, 20 per scope), against the
-   budget less the history reserve.
-4. History newest first, against the whole budget. After one message is excluded, all older ones
-   are too.
+2. Documents by kind (identity, policy, goals, skills, working context, session summaries), then
+   path and document ID. Use stored byte lengths.
+3. Ranked memories in scope order (`memoryDecisions`, 20 per scope), reserving room for history.
+4. History, newest first, against the full budget. Record exclusions from the first nonfitting message onward.
 
 Reserves (`CONTEXT_HISTORY_SHARE`): when the session has history, actor-writable documents leave a
 quarter of the budget to it. Every actor-writable document except the session's own summary also
@@ -272,19 +263,18 @@ Each entry has:
 | `decision`, `rule`, `section`, `trust`, `promptOrder` | `promptOrder` from 1, `null` when excluded |
 | `rank` | Memory `{ score, relationship, position }`, position from 1 |
 
-Lexical `score` is `ts_rank` in millionths. The `relationship` tie-break sums familiarity and
-affection toward the belief's subject or closest other episode participant, in basis points.
-Absent or hidden relationships score zero. Positive relationship ranks require
-`private_cognition` to read the manifest.
+Lexical `score` is `ts_rank` in millionths. Relationship rank sums familiarity and affection
+toward a belief’s subject or closest other episode participant, in basis points. Absent or hidden
+relationships score zero. Positive relationship ranks require `private_cognition` to read the manifest.
 
-Indexed memory hashes and ranks can confirm cognition by enumeration. Only readers of the cited
-`belief` or `episode` rows may read their manifest (`manifest_reader`, matching `cognitive_search_reader`).
-An `operator_evidence` inspector without access gets `404 manifest_not_found`.
+Indexed hashes and ranks can reveal cognition by enumeration. Manifest access requires access to
+the cited `belief` or `episode` rows (`manifest_reader` matches `cognitive_search_reader`).
+An `operator_evidence` inspector lacking access gets `404 manifest_not_found`.
 
-`manifestHash` is the SHA-256 of `canonicalBytes` (`@clockgrove/kernel`) over the session, input
-message, input revision, recorded `tokenBudget` and entries. A reassembly tries each rule of
-`CONTEXT_DECISION_RULES` in order (`shares`, the reserves above; then `whole_budget`, every document
-against the whole budget). It answers the first hash equal to `manifestHash`, else the `shares` hash.
+`manifestHash` hashes `canonicalBytes` (`@clockgrove/kernel`) of session, input message, input revision,
+recorded `tokenBudget` and entries with SHA-256. Reassembly tries `CONTEXT_DECISION_RULES` in order:
+`shares` (reserved budgets), then `whole_budget` (every document against the full budget).
+Return the first matching hash, or the `shares` hash if neither matches.
 
 `POST /v1/runtime/context/inspect` takes `runId`, or `sessionId` with `turn`.
 
@@ -292,10 +282,9 @@ against the whole budget). It answers the first hash equal to `manifestHash`, el
   shares the inspector rate limit.
 - **Answer:** `{ manifest, reassembledHash }`. `reassembledHash` is set only for a session
   participant whose ceiling holds `conversation`; otherwise `null`.
-- **Reassembly:** uses the entries' metadata, the cited document versions, the messages up to the
-  input revision and the stored input. Memories are not searched again: each cited row is read by
-  kind, ID and revision under RLS and checked against its hash and estimate. A reproduced context
-  has `reassembledHash` equal to `manifestHash`.
+- **Reassembly.** Use entry metadata, cited document versions, messages through the input revision
+  and stored input. Read each cited memory by kind, ID and revision under RLS and check its hash and
+  estimate without repeating the search. Matching `reassembledHash` and `manifestHash` confirm replay.
 - **Errors:** `404 manifest_not_found`. The document and context routes need `ARTIFACT_KEYRING`,
   else `503 inspector_unavailable`.
 
