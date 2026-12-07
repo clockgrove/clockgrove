@@ -53,32 +53,15 @@
     {
       "id": "snack",
       "k": 4,
-      "returned": [
-        "session",
-        "belief",
-        "episode",
-        "space"
-      ],
-      "expected": [
-        "belief",
-        "episode",
-        "session",
-        "space",
-        "world"
-      ],
+      "returned": ["session", "belief", "episode", "space"],
+      "expected": ["belief", "episode", "session", "space", "world"],
       "leaks": []
     },
     {
       "id": "acorns",
       "k": 20,
-      "returned": [
-        "session"
-      ],
-      "expected": [
-        "space",
-        "world",
-        "belief"
-      ],
+      "returned": ["session"],
+      "expected": ["space", "world", "belief"],
       "leaks": []
     }
   ]
