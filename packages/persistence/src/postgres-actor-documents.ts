@@ -21,11 +21,14 @@ import {
   type DocumentVersionView,
   MAX_CHANGE_SET_OPERATIONS,
   MAX_DOCUMENT_VERSIONS,
+  PACK_GOALS_CHANGE_PREFIX,
   resolveDocumentPath,
   withholdingRule,
 } from "@clockgrove/contracts";
+import { v5 as uuidV5 } from "uuid";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { WORLD_COMMAND_TIMEOUTS } from "./postgres-world-command.js";
+import { sha256Hex } from "./r2-bucket.js";
 
 type Row = Record<string, unknown>;
 
@@ -93,6 +96,95 @@ export class PostgreSqlActorDocuments {
     change: DocumentChange,
   ): Promise<DocumentChangeOutcome> {
     return withClientTransaction(this.client, { authorization }, () => this.apply(change));
+  }
+
+  /** Install one placed actor's pack-authored goals with the calling operator's authority. */
+  async initializePackGoals(
+    authorization: RuntimeAuthorizationContext,
+    actor: Omit<DocumentChange, "operations" | "changeSetId" | "proposer"> & {
+      readonly proposer: { readonly kind: "operator" };
+    },
+    spaceId: string,
+  ): Promise<DocumentChangeOutcome> {
+    const scope = [actor.tenantId, actor.worldId, actor.timelineId, actor.actorId];
+    const digest = await sha256Hex(new TextEncoder().encode(JSON.stringify(scope)));
+    const changeSetId = `${PACK_GOALS_CHANGE_PREFIX}${digest}`;
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const source = await this.client.query(
+        `SELECT resource.content
+           FROM clockgrove_birth.pack_installations AS installation
+           JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
+           JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id)
+          WHERE installation.tenant_id=$1 AND installation.world_id=$2
+            AND timeline.timeline_id=$3 AND timeline.kind='live' AND timeline.state='active'
+            AND resource.resource_kind='actors' AND resource.resource_id=$4`,
+        scope,
+      );
+      // Different unplaced versions can share an actor id. Only a placed definition materializes
+      // an actor at genesis; two placed definitions would leave the requested owner ambiguous.
+      const placed = source.rows
+        .map((row) => {
+          const bytes = (row as Row).content;
+          if (!(bytes instanceof Uint8Array))
+            throw new TypeError("Malformed installed actor bytes");
+          return JSON.parse(new TextDecoder().decode(bytes)) as {
+            id: string;
+            placement?: { space: { id: string } };
+            initialGoals?: string;
+          };
+        })
+        .filter((actor) => actor.placement !== undefined);
+      const definition = placed.length === 1 ? placed[0] : undefined;
+      if (
+        definition?.id !== actor.actorId ||
+        definition?.placement?.space?.id !== spaceId ||
+        typeof definition?.initialGoals !== "string"
+      )
+        return { status: "refused", changeSetId, operation: null, code: "document_not_found" };
+
+      // Concurrent setup calls serialize on the same stable change. A later edit or archive stays
+      // intact: return the immutable version-one receipt, never write the initial text a second time.
+      await this.client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [changeSetId]);
+      const existing = await this.client.query(
+        `SELECT change.status, change.refusal_code, change.refused_operation,
+                version.document_id, version.source_hash
+           FROM clockgrove.document_change_sets AS change
+           LEFT JOIN (clockgrove.actor_document_versions AS version
+                      JOIN clockgrove.actor_documents AS document USING (tenant_id, document_id))
+             ON version.tenant_id=change.tenant_id AND version.change_set_id=change.change_set_id
+            AND version.version=1 AND document.path='goals.md' AND version.content=$6
+          WHERE change.tenant_id=$1 AND change.world_id=$2 AND change.timeline_id=$3
+            AND change.actor_id=$4 AND change.change_set_id=$5`,
+        [...scope, changeSetId, definition.initialGoals],
+      );
+      const first = existing.rows[0] as Row | undefined;
+      if (first?.status === "refused")
+        return {
+          status: "refused",
+          changeSetId,
+          code: first.refusal_code as DocumentRefusalCode,
+          operation: first.refused_operation === null ? null : Number(first.refused_operation),
+        };
+      if (first?.document_id != null)
+        return {
+          status: "committed",
+          changeSetId,
+          documents: [
+            {
+              documentId: String(first.document_id),
+              path: "goals.md",
+              state: "active",
+              version: 1,
+              sourceHash: String(first.source_hash),
+            },
+          ],
+        };
+      return this.apply({
+        ...actor,
+        changeSetId,
+        operations: [{ op: "create", path: "goals.md", content: definition.initialGoals }],
+      });
+    });
   }
 
   /** Applies a change set inside the caller's transaction, or records its refusal there. */
@@ -416,12 +508,22 @@ export class PostgreSqlActorDocuments {
     let state: "active" | "archived" = "active";
     if (operation.op === "create") {
       if (existing !== undefined) throw new Refusal("document_exists", position);
-      documentId = `document-${crypto.randomUUID()}`;
-      await this.client.query(
+      // The server reserves pack-goals change IDs at ingress. A freshly provisioned copy of this
+      // authored goal has identical document citations; all ordinary creates keep generated UUIDs.
+      const id =
+        change.proposer.kind === "operator" &&
+        target.path === "goals.md" &&
+        change.changeSetId.startsWith(PACK_GOALS_CHANGE_PREFIX)
+          ? uuidV5(`urn:clockgrove:${change.changeSetId}`, uuidV5.URL)
+          : crypto.randomUUID();
+      documentId = `document-${id}`;
+      const created = await this.client.query(
         `INSERT INTO clockgrove.actor_documents (
            tenant_id, document_id, world_id, timeline_id, actor_id, path, kind, write_class,
            session_id
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (tenant_id, world_id, timeline_id, actor_id, path) DO NOTHING
+         RETURNING document_id`,
         [
           change.tenantId,
           documentId,
@@ -434,6 +536,7 @@ export class PostgreSqlActorDocuments {
           target.sessionId,
         ],
       );
+      if (created.rows.length === 0) throw new Refusal("document_exists", position);
       next = 1;
       content = operation.content;
     } else {

@@ -17,7 +17,8 @@
   "dependencies": {
     "@clockgrove/application": "workspace:*",
     "@clockgrove/contracts": "workspace:*",
-    "drizzle-orm": "0.45.4"
+    "drizzle-orm": "0.45.4",
+    "uuid": "11.1.1"
   },
   "devDependencies": {
     "vitest": "5.1.2"

@@ -109,6 +109,8 @@ export interface ActorDefinitionDocument {
   readonly capabilities: readonly DefinitionRef[];
   readonly placement: ActorPlacement | null;
   readonly lifecycle: ActorLifecycleSeed | null;
+  /** Operator-installable initial Markdown for this actor’s governed goals.md. */
+  readonly initialGoals?: string;
 }
 
 export interface PackDefinitions {
