@@ -7,6 +7,7 @@ import type {
   JournalPostCommitNotifier,
   JournalReplayScope,
   JournalRevisionConflictKind,
+  PositionedJournalEvent,
   RuntimeAuthorizationContext,
   RuntimeFailureClass,
   StoredJournalOutcome,
@@ -144,12 +145,16 @@ export class PostgreSqlJournalEventReader implements JournalEventReader {
   ) {}
 
   async *readEventBytes(scope: JournalReplayScope): AsyncIterable<Uint8Array> {
+    for await (const row of this.readPositionedEvents(scope)) yield row.bytes;
+  }
+
+  async *readPositionedEvents(scope: JournalReplayScope): AsyncIterable<PositionedJournalEvent> {
     const result = await withClientTransaction(
       this.client,
       { authorization: this.authorization },
       () =>
         this.client.query(
-          `SELECT event_bytes
+          `SELECT event_bytes, journal_position::text AS position
              FROM clockgrove.events
             WHERE tenant_id = $1 AND timeline_id = $2
             ORDER BY journal_position`,
@@ -164,7 +169,10 @@ export class PostgreSqlJournalEventReader implements JournalEventReader {
       if (!(bytes instanceof Uint8Array)) {
         throw new TypeError("PostgreSQL returned malformed event bytes");
       }
-      yield bytes;
+      if (!("position" in value) || typeof value.position !== "string") {
+        throw new TypeError("PostgreSQL returned a malformed ingestion position");
+      }
+      yield { bytes, journalPosition: BigInt(value.position) };
     }
   }
 }
@@ -225,18 +233,27 @@ export function decodeResult<TResult>(rowValue: unknown): JournalExecuteResult<T
   if ("outcome" in value && value.outcome !== "rejected") {
     throw new TypeError("PostgreSQL returned a malformed journal result");
   }
+  const versioned = "receiptVersion" in value;
+  if (versioned && value.receiptVersion !== 2) {
+    throw new TypeError("PostgreSQL returned an unsupported journal receipt version");
+  }
   return {
+    ...(versioned ? { receiptVersion: 2 as const } : {}),
     ...(value.outcome === "rejected" ? { outcome: "rejected" as const } : {}),
     value: value.value as TResult,
     projectionDelta: value.projectionDelta,
     events: value.events.map((event, index) => {
       const actorBinding = actorBindingFromEvent(event);
-      return decodeEventEnvelope(
+      const decoded = decodeEventEnvelope(
         event,
         (payload) => payload,
         actorBinding === undefined ? {} : { actorBinding },
         `journalResult.events[${index}]`,
       );
+      if (versioned !== (decoded.envelopeVersion === 3)) {
+        throw new TypeError("PostgreSQL returned an event incompatible with its receipt version");
+      }
+      return decoded;
     }),
   };
 }

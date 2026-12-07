@@ -84,7 +84,9 @@ interface HeldTransition {
   readonly nextCommandId: CommandId;
   /** Causal depth of the command that opened the continuation. */
   readonly depth: number;
-  /** Journal position of the most recent chunk with events. */
+  /** First event in the most recent nonempty chunk, scoped to this partition. */
+  readonly cutoffPartitionSequence?: bigint;
+  /** Operational cutoff in previously stored continuations. */
   readonly journalPosition?: bigint;
 }
 
@@ -312,14 +314,15 @@ export async function recordCommittedRuleFirings(
   );
   const catalog = worldRegistryIdentity().commands.map(([type, version]) => ({ type, version }));
   const declared = new Map(rules.map((rule) => [`${rule.id}@${rule.version}`, rule]));
-  const journalPosition = head?.journalPosition ?? held?.journalPosition;
+  const cutoffPartitionSequence = head?.partitionSequence ?? held?.cutoffPartitionSequence;
+  const journalPosition = head === undefined ? held?.journalPosition : undefined;
   const localControls = hostEnabled
     ? await store.controlsAt(
         authorization,
         scope,
         rules.map((rule) => rule.id),
         journalPosition,
-        covered,
+        cutoffPartitionSequence ?? covered,
       )
     : [];
   const changed = new Set(localControls.map((setting) => setting.ruleId));
@@ -452,6 +455,7 @@ export async function recordCommittedRuleFirings(
               group: heldGroup,
               nextCommandId: nextContinuationCommandId(commandId),
               depth,
+              ...(cutoffPartitionSequence === undefined ? {} : { cutoffPartitionSequence }),
               ...(journalPosition === undefined ? {} : { journalPosition }),
             }),
           }),
