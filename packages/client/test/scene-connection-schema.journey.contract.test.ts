@@ -160,6 +160,8 @@ it("validates arrival milestones and their exact progress through JSON Schema an
       { ...frame, progress: { ...frame.progress, total: 7 } },
       { ...frame, extra: true },
       { ...frame, requestId: "" },
+      { ...frame, requestId: 1n },
+      { ...frame, progress: { ...frame.progress, resumeToken: 1n } },
       { ...frame, progress: { ...frame.progress, resumeToken: "" } },
       ...(index === 0 ? [{ ...frame, route: "" }] : []),
       ...(state === "text_ready" ? [{ ...frame, refusal: "" }] : []),

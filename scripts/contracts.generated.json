@@ -76,7 +76,7 @@
 
     "scene-wire.generated.ts": "89a3eac09522cbd8ce7e38f5a401f51f68c6bd452f6ecef102f16453689caf38",
 
-    "scene-wire.ts": "e448fd671f7cefc6331cb15079e5b0b2652b98ec104d9cb326be5024a0fa6122",
+    "scene-wire.ts": "f812a9900e4dadd3d991a07de8a10085b355600edb14361d441cd45a40d2e80f",
 
     "spatial-units.ts": "09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248",
 
@@ -115,7 +115,7 @@
 
       "packages/contracts/src/scene-versions.ts": "fd6c5696dacc3f2f3057d21d94212fa3f5aadecb87831e722dfdbb6d86808db6",
 
-      "packages/contracts/src/scene-wire.ts": "e448fd671f7cefc6331cb15079e5b0b2652b98ec104d9cb326be5024a0fa6122",
+      "packages/contracts/src/scene-wire.ts": "f812a9900e4dadd3d991a07de8a10085b355600edb14361d441cd45a40d2e80f",
 
       "packages/contracts/src/browser-protocol.ts": "606d18f9ed5d809e96ce10d22fbabc5e976f13b8ef034db16336c1a818665916",
 
@@ -127,5 +127,5 @@
     }
   },
 
-  "successorVocabulary": "eb8bf8bd8b137f7daf39981b3728e2f945c4987fa4f5b071084e6123d0b59ddf"
+  "successorVocabulary": "49fc2bbc863c2da03e5aa31a06d473da3e4a3ac79246ac1ee702a8778014fdd1"
 }

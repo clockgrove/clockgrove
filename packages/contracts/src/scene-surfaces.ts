@@ -143,6 +143,7 @@ export function decodeSceneSurfaces(
   projected?: ReadonlySet<ObjectId>,
 ): SceneSurfaces {
   const v = record(value, path);
+  // Decoded SDK values also enter this boundary; only decimal bigint fields are normalized.
   decodeSceneWire(validateSceneSurfaces, wireValue(value), path);
   const seen = new Set<string>();
   const zones = array(v.zones, `${path}.zones`, (item, p) => {
