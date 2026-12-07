@@ -10,11 +10,7 @@ The world/client wire protocol: scene socket messages, controls, HTTP commands a
 
 ## Overview
 
-A world projects one space of one timeline to a client as a **scene**: a snapshot, then ordered
-patches. The world decides what the client sees; nothing the client sends grants more. Commands
-(Say, Influence, viewed space) go over HTTP.
-
-Frames are UTF-8 JSON text; a binary frame is an error.
+A **scene** projects one timeline’s space through a snapshot and ordered patches. Only the world grants visibility. Say, Influence and viewed-space commands use HTTP. Frames must be UTF-8 JSON text.
 
 ## Value conventions
 
