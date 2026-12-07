@@ -86,3 +86,50 @@ export function refusingRuntimeQueueConsumers(): RuntimeQueueConsumers {
     externalEffects: new TypedQueueConsumer("external-effects", handler),
   };
 }
+
+/** Embedding hints carry identities only; the system writer resolves their canonical indexed text. */
+export function cognitiveEmbeddingConsumer(
+  ingestion: TypedQueueConsumer,
+  index: (item: import("@clockgrove/persistence").CognitiveEmbeddingItem) => Promise<unknown>,
+): TypedQueueConsumer {
+  return new TypedQueueConsumer("cognitive-indexing", {
+    async handle(message) {
+      const payload = message.payload;
+      if (
+        typeof payload !== "object" ||
+        payload === null ||
+        !("kind" in payload) ||
+        payload.kind !== "embedding"
+      ) {
+        return ingestion.consume(message, (value) => value);
+      }
+      const item = payload as Record<string, unknown>;
+      if (
+        Object.keys(item).length !== 7 ||
+        !["source", "belief", "episode"].includes(String(item.sourceKind)) ||
+        typeof item.sourceId !== "string" ||
+        item.sourceId.length === 0 ||
+        !Number.isSafeInteger(item.revision) ||
+        Number(item.revision) < 1 ||
+        !Number.isSafeInteger(item.chunkOrdinal) ||
+        Number(item.chunkOrdinal) < 0 ||
+        typeof item.sourceHash !== "string" ||
+        !/^[0-9a-f]{64}$/.test(item.sourceHash) ||
+        item.version !== 1 ||
+        message.worldId === undefined ||
+        message.timelineId === undefined
+      )
+        throw new QueueMessageRefusedError("malformed");
+      await index({
+        tenantId: message.tenantId,
+        worldId: message.worldId,
+        timelineId: message.timelineId,
+        sourceKind: item.sourceKind as "source" | "belief" | "episode",
+        sourceId: item.sourceId,
+        revision: Number(item.revision),
+        chunkOrdinal: Number(item.chunkOrdinal),
+        sourceHash: item.sourceHash,
+      });
+    },
+  });
+}

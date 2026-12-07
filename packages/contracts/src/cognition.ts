@@ -202,6 +202,7 @@ export const CONTEXT_EXCLUSION_RULES = [
   "document_archived",
   "token_budget",
   "retrieval_unavailable",
+  "vector_unavailable",
   "disclosure_withheld",
   "scope_empty",
   "scope_policy",
@@ -226,6 +227,7 @@ export type ContextSourceKind = (typeof CONTEXT_SOURCE_KINDS)[number];
 
 /** A retrieved item's lexical score, relationship tie-break and place from 1. */
 export interface ContextRankFeatures {
+  readonly semantic?: number;
   readonly score: number;
   /** Familiarity plus affection, in basis points. Zero when no visible relationship applies. */
   readonly relationship: number;
