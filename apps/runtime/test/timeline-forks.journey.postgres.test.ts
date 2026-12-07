@@ -443,6 +443,13 @@ fixtureIt(
           roles,grants,privacy_ceiling,statement_timestamp() FROM clockgrove.world_memberships
         WHERE principal_id='principal-runtime' AND timeline_id='${owner.scope.timelineId}'`);
       const control = advanceCommand(owner.world, "not-granted-at-cut", 0n, null);
+      // submit serializes undefined as an absent outer timeline; the typed command still names its branch.
+      expect(
+        await owner.submit(
+          { ...control, target: { ...control.target, timelineId: branchId } },
+          { timelineId: undefined },
+        ),
+      ).toEqual({ status: 400, body: { error: "invalid_world_command" } });
       const deniedClock = await owner.submit(
         {
           ...control,
