@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { canonicalBytes, decodeCanonicalNode, executeWorldCommand } from "@clockgrove/application";
+import {
+  ArtifactConflictError,
+  canonicalBytes,
+  decodeCanonicalNode,
+  executeWorldCommand,
+} from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import {
   compileSkillPolicy,
@@ -114,23 +119,28 @@ it("authorizes only the recorded actor policy proposal and journals its private 
         mediaType: "application/json",
         bytes: canonicalBytes(evidence),
       });
-      const evaluations = await withClientTransaction(client, { authorization }, async () => {
-        const recorder = new PostgreSqlRunRecorder(client);
-        const recorded = [];
-        for (const wake of ["covered", "tampered", "wrong-actor"])
-          recorded.push(
-            await recorder.policyEvaluation(
-              t,
-              session.sessionId,
-              "run-policy",
-              wake,
-              artifactId,
-              "evaluated",
-              evidence,
-            ),
-          );
-        return recorded;
-      });
+      const alternate = evaluateBoundPolicy(
+        compiled,
+        evidence.binding,
+        freezeCompiledPolicyInputs({ appetite: 5500, visible: true, familiar: 9000 }),
+      );
+      expect(alternate.outcome).toMatchObject({ status: "evaluated", proposal: { kind: "stay" } });
+      const recorder = new PostgreSqlRunRecorder(client);
+      const record = (wake: string, evaluation = evidence) =>
+        recorder.recordBoundPolicyEvaluation(
+          artifacts,
+          authorization,
+          { ...scope, partitionId: provisioned.partition.route.partitionId, artifactId },
+          session.sessionId,
+          "run-policy",
+          wake,
+          evaluation,
+        );
+      await expect(record("alternate", alternate)).rejects.toBeInstanceOf(ArtifactConflictError);
+      const evaluations = [];
+      for (const wake of ["covered", "tampered", "wrong-actor"])
+        evaluations.push(await record(wake));
+      expect(await record("covered", alternate)).toEqual(evaluations[0]);
       const owner = new PostgreSqlCommandOwner(client);
       const ports = {
         journal: new PostgreSqlWorldCommandJournal(client),
@@ -214,6 +224,94 @@ it("authorizes only the recorded actor policy proposal and journals its private 
         )(`SELECT principal_id || ':' || count(*) FROM clockgrove.decision_cognition_reads
         WHERE command_id='${id.replace("policy-evaluation:", "policy-command:")}' GROUP BY principal_id`),
       ).toBe("principal-policy:1");
+      // A mis-addressed request must be refused before passing private evidence to artifact storage.
+      let writeAttempts = 0;
+      const noWrite = {
+        put: async () => {
+          writeAttempts++;
+          throw new Error("unexpected artifact write");
+        },
+        get: artifacts.get.bind(artifacts),
+      };
+      const locator = {
+        ...scope,
+        partitionId: provisioned.partition.route.partitionId,
+        artifactId,
+      };
+      for (const activation of ["covered", "new-wake"]) {
+        for (const [caller, destination, sessionId, runId] of [
+          [
+            authorization,
+            { ...locator, spaceId: decodeOpaqueId("other-space", "SpaceId") },
+            session.sessionId,
+            "run-policy",
+          ],
+          [authorization, locator, "other-session", "run-policy"],
+          [authorization, locator, session.sessionId, "absent-run"],
+          [
+            { ...authorization, principalId: decodeOpaqueId("other-principal", "PrincipalId") },
+            locator,
+            session.sessionId,
+            "run-policy",
+          ],
+        ] as const) {
+          await expect(
+            recorder.recordBoundPolicyEvaluation(
+              noWrite,
+              caller,
+              destination,
+              sessionId,
+              runId,
+              activation,
+              evidence,
+            ),
+          ).rejects.toThrow("owner's scoped run");
+        }
+      }
+      expect(
+        await recorder.recordBoundPolicyEvaluation(
+          noWrite,
+          authorization,
+          locator,
+          session.sessionId,
+          "run-policy",
+          "covered",
+          alternate,
+        ),
+      ).toEqual(evaluations[0]);
+      await truthOf(
+        fixture,
+      )(`UPDATE clockgrove.agent_runs SET status='abandoned',outcome_code='owner_lost'
+          WHERE run_id='run-policy';
+        INSERT INTO clockgrove.agent_runs
+          (tenant_id,run_id,world_id,timeline_id,partition_id,space_id,session_id,actor_id,principal_id,
+           persona_id,activation,input_message_id,root_run_id,model,prompt_version,input_revision,summary)
+        SELECT tenant_id,'retry-run',world_id,timeline_id,partition_id,space_id,session_id,actor_id,
+          principal_id,persona_id,activation,input_message_id,'retry-run',model,prompt_version,input_revision,summary
+        FROM clockgrove.agent_runs WHERE run_id='run-policy'`);
+      expect(
+        await recorder.recordBoundPolicyEvaluation(
+          noWrite,
+          authorization,
+          locator,
+          session.sessionId,
+          "retry-run",
+          "covered",
+          alternate,
+        ),
+      ).toEqual(evaluations[0]);
+      await expect(
+        recorder.recordBoundPolicyEvaluation(
+          noWrite,
+          authorization,
+          locator,
+          session.sessionId,
+          "run-policy",
+          "new-wake",
+          evidence,
+        ),
+      ).rejects.toThrow("owner's scoped run");
+      expect(writeAttempts).toBe(0);
     });
   });
 }, 60_000);
