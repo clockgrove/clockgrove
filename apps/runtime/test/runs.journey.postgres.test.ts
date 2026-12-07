@@ -237,6 +237,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         caretakerMessages: 3,
         promptVersion: "context-prompt-v1",
         manifestHash,
+        withheld: 0,
         protected: [],
         governed: [],
         untrusted: [

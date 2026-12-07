@@ -213,7 +213,8 @@ it("reserves before governed delivery, preserves private provenance and isolates
         .receipt,
     ).toMatchObject({ status: "rejected", reason: "budget_exhausted", reservedUnits: 0 });
     await expect(configure(true, 0)).rejects.toThrow();
-    await owner.sql("UPDATE clockgrove.timelines SET kind='branch'");
+    const timeline = `tenant_id='${target.scope.tenantId}' AND timeline_id='${target.scope.timelineId}'`;
+    await owner.sql(`UPDATE clockgrove.timelines SET kind='branch' WHERE ${timeline}`);
     const preview = await send(request("preview"));
     expect(preview.receipt).toMatchObject({
       status: "approved",
@@ -228,6 +229,9 @@ it("reserves before governed delivery, preserves private provenance and isolates
         "SELECT sink||':'||count(*) FROM clockgrove.delivery_sink_receipts WHERE dedupe_key NOT LIKE 'response:%' GROUP BY sink ORDER BY sink",
       ),
     ).toBe("fake:3\npreview:1");
+    // The preview marking only exercises delivery sink selection. Resume the live fixture for
+    // the ordinary world command before replaying its history.
+    await owner.sql(`UPDATE clockgrove.timelines SET kind='live' WHERE ${timeline}`);
     // Replaying the world's history after live, delayed and preview deliveries reproduces the live
     // state and adds no delivery, sink receipt, effect attempt or dispatch.
     const now = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
