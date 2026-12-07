@@ -114,12 +114,15 @@ export interface ForkManifest {
 
 export interface ForkPartitionHead {
   readonly partitionId: PartitionId;
+  /** Kernel ownership within the document, distinct from the routed journal partition. */
+  readonly statePartitionId: PartitionId;
   readonly spaceId: SpaceId;
   readonly headSequence: string;
   readonly routingEpoch: string;
   readonly stateRevision: string;
   readonly simulationTime: string;
   readonly stateHash: string;
+  readonly branchStateHash: string;
 }
 
 export interface ForkCognitiveHead {
@@ -155,6 +158,7 @@ export interface ForkRandomState {
 export interface ForkScheduleHash {
   readonly partitionId: PartitionId;
   readonly schedulesHash: string;
+  readonly branchSchedulesHash: string;
   /** Preserves the command attribution of the pending items copied at first write. */
   readonly origins: readonly ForkScheduleOrigin[];
 }
@@ -179,12 +183,14 @@ export interface ForkManifestInput {
   readonly branchTimelineId: TimelineId;
   readonly partitionHeads: readonly Readonly<{
     partitionId: PartitionId;
+    statePartitionId: PartitionId;
     spaceId: SpaceId;
     headSequence: bigint;
     routingEpoch: bigint;
     stateRevision: bigint;
     simulationTime: bigint;
     stateHash: string;
+    branchStateHash: string;
   }>[];
   readonly cognitiveHeads: readonly Readonly<{
     actorId: string;
@@ -250,12 +256,14 @@ export function buildForkManifest(input: ForkManifestInput): ForkManifest {
     partitionHeads: sortedBy(input.partitionHeads, (h) => h.partitionId, "partitionHeads").map(
       (head) => ({
         partitionId: head.partitionId,
+        statePartitionId: head.statePartitionId,
         spaceId: head.spaceId,
         headSequence: head.headSequence.toString(),
         routingEpoch: head.routingEpoch.toString(),
         stateRevision: head.stateRevision.toString(),
         simulationTime: head.simulationTime.toString(),
         stateHash: head.stateHash,
+        branchStateHash: head.branchStateHash,
       }),
     ),
     cognitiveHeads: sortedBy(input.cognitiveHeads, (h) => h.actorId, "cognitiveHeads").map(
@@ -303,6 +311,7 @@ export function buildForkManifest(input: ForkManifestInput): ForkManifest {
       (schedule) => ({
         partitionId: schedule.partitionId,
         schedulesHash: schedule.schedulesHash,
+        branchSchedulesHash: schedule.branchSchedulesHash,
         origins: sortedBy(schedule.origins, (origin) => origin.scheduleId, "schedule origins").map(
           ({ scheduleId, idempotencyKey, commandId }) => ({
             scheduleId,

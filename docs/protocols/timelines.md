@@ -79,12 +79,12 @@ they vary with load.
 | `schemaVersion` | `1` |
 | `tenantId`, `worldId`, `parentTimelineId`, `branchTimelineId`, `forkRequestId` | Identity |
 | `forkSimulationTime` | The largest partition simulation time at the cut |
-| `partitionHeads` | Per partition: space, head sequence, routing epoch, state revision, simulation time, state hash |
+| `partitionHeads` | Space, route and kernel partitions, sequence, routing epoch, revision, time, parent and branch state hashes |
 | `cognitiveHeads` | Per actor with a cognitive stream: head actor sequence, its event ID and the command it cites |
 | `beliefRevisions` | Per actor: each belief's `actor_beliefs` revision |
 | `perceptionCursors` | Per partition: the cursor's covered sequence, or `null` |
 | `randomState` | Per partition: the named random streams (algorithm, version, state, draws), validated by `validateNamedRandomState` |
-| `scheduleHashes` | Per partition: pending queue hash and each item's original scheduling command |
+| `scheduleHashes` | Parent and branch queue hashes and original scheduling commands |
 | `pack` | The installed pack's ID, version and content hash |
 | `policyVersions` | The snapshot compatibility set (kernel and registry versions) and each partition's clock policy version |
 | `baseSnapshots` | Per partition: the snapshot at the head, or the latest stored one before it when the head cannot be snapshotted (an open continuation), or none |
@@ -94,14 +94,14 @@ A world with no cognition records empty `cognitiveHeads` and `beliefRevisions`.
 ## Verifying a branch's physical state
 
 `PostgreSqlBranchTimelines.verifyReplay` requires `runtime:world-inspect`. It checks the
-`private_cognition` manifest hash, then replays `public_scene` from the pinned snapshot or
-birth through the cut and branch events. Exact mode compares the branch head hash.
-Diagnostic mode also verifies snapshot and cut hashes against replay from birth.
+`private_cognition` manifest hash and replays the physical parent cut from its snapshot or
+birth. It verifies the parent and branch baseline hashes before applying branch events.
+Exact mode compares the branch head hash. Diagnostic mode also replays the parent from birth.
 
 `materialize` requires the live space's `runtime:world-command` grant. It atomically installs
-one partition's physical state, stream heads and pending queue from a snapshot at the cut.
-Schedule origins remain attributed to their original commands. Concurrent retries reuse the
-partition. Branches stay outside automatic clock and snapshot maintenance.
+one branch-addressed state and queue from a snapshot at the cut, preserving stream heads
+and original schedule attribution. Concurrent retries reuse the partition. Branches stay
+outside automatic clock and snapshot maintenance.
 
 ## Refusals
 

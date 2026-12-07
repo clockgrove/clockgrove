@@ -16,7 +16,6 @@ import {
   type ReplayMode,
   type RuntimeAuthorizationContext,
   type SnapshotRef,
-  scheduleQueueHash,
   verifyBranchReplay,
   type WorldPartitionScope,
 } from "@clockgrove/application";
@@ -103,26 +102,20 @@ export class PostgreSqlBranchTimelines {
     );
     const authorization = publicAuthorization(context);
     const partition = { ...scope, spaceId: context.spaceId };
-    const { head, snapshot } = await branchBaseState(
+    const { head, snapshot, resumable } = await branchBaseState(
       authorization,
       partition,
       record,
       this.ports(authorization),
       { requireExactSnapshot: true },
     );
-    if (snapshot === undefined) throw new BranchRefusedError("branch_base_incomplete");
-    const stored = encodePartitionState(snapshot.document);
+    if (snapshot === undefined || resumable === undefined)
+      throw new BranchRefusedError("branch_base_incomplete");
+    const stored = encodePartitionState(resumable);
     const queue = record.manifest.scheduleHashes.find(
       (entry) => entry.partitionId === scope.partitionId,
     );
-    if (
-      queue === undefined ||
-      queue.schedulesHash !== scheduleQueueHash(snapshot.document.schedules) ||
-      stored.stateHash !== head.stateHash ||
-      stored.revision !== BigInt(head.stateRevision) ||
-      stored.simulationTime !== BigInt(head.simulationTime)
-    )
-      throw new BranchRefusedError("branch_base_mismatch");
+    if (queue === undefined) throw new BranchRefusedError("branch_base_mismatch");
     const bySchedule = new Map(queue.origins.map((origin) => [origin.scheduleId, origin]));
     if (bySchedule.size !== queue.origins.length || bySchedule.size !== stored.schedules.length)
       throw new BranchRefusedError("branch_base_mismatch");
@@ -136,7 +129,7 @@ export class PostgreSqlBranchTimelines {
     return withClientTransaction(this.client, { authorization }, async () => {
       const existing = await this.lockBranchRoute(scope, parentTimelineId, head.spaceId);
       if (existing !== undefined) return existing;
-      return this.insertPartition(scope, head, snapshot.ref, stored, schedules);
+      return this.insertPartition(scope, head, snapshot, stored, schedules);
     });
   }
 

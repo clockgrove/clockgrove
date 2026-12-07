@@ -117,8 +117,8 @@
   },
   "test/branch-replay.postgres.test.ts": {
     "tier": 0,
-    "seconds": 2.1,
-    "claim": "Replays an untouched branch and copies its pinned physical state and schedule provenance once"
+    "seconds": 3.9,
+    "claim": "Replays and installs independently hashed branch addresses while preserving physical state and schedule origins"
   },
   "test/canonical-outage.postgres.test.ts": {
     "tier": 2,

@@ -22,12 +22,14 @@ import {
   MAX_BRANCHES_PER_WORLD,
   mintAuthorityDecisionId,
   type RuntimeAuthorizationContext,
+  readdressBranchDocument,
   SnapshotLegacyStateError,
   SnapshotNotQuiescentError,
   type SnapshotRef,
   scheduleQueueHash,
   snapshotCompatibility,
   type WorldPartitionScope,
+  worldStateHash,
 } from "@clockgrove/application";
 import {
   type AttributionIntent,
@@ -81,6 +83,7 @@ interface Cut {
 interface Barrier {
   readonly cut: Cut;
   readonly partitions: readonly Readonly<{
+    head: Cut["heads"][number];
     scope: WorldPartitionScope;
     read: CommittedPartitionState;
     policyVersion: bigint;
@@ -256,7 +259,7 @@ export class PostgreSqlTimelineForks {
         const committed = await readCommittedPartition(timed, scope);
         if (committed === undefined) throw new TypeError("a live partition has no state");
         const policy = await readTimelineClockPolicy(timed, scope);
-        partitions.push({ scope, read: committed, policyVersion: policy.version });
+        partitions.push({ head, scope, read: committed, policyVersion: policy.version });
       }
       return { cut, partitions };
     });
@@ -267,12 +270,30 @@ export class PostgreSqlTimelineForks {
 
   private async manifestInput(fork: Fork, barrier: Barrier): Promise<ForkManifestInput> {
     const { cut } = barrier;
+    const branchTimelineId = decodeOpaqueId(fork.branchId, "TimelineId");
     const snapshots = new PostgreSqlSnapshotStore(this.client);
     const baseSnapshots = [];
     const randomState = [];
     const scheduleHashes = [];
-    for (const { scope, read } of barrier.partitions) {
+    const partitionHeads: ForkManifestInput["partitionHeads"][number][] = [];
+    for (const { head, scope, read } of barrier.partitions) {
       const decoded = decodePartitionState(read.stored, read.cognition);
+      const branch = readdressBranchDocument(
+        decoded,
+        { ...scope, partitionId: decoded.state.partitionId },
+        branchTimelineId,
+      );
+      partitionHeads.push({
+        partitionId: scope.partitionId,
+        statePartitionId: decoded.state.partitionId,
+        spaceId: decodeOpaqueId(head.spaceId, "SpaceId"),
+        headSequence: BigInt(head.headSequence),
+        routingEpoch: BigInt(head.routingEpoch),
+        stateRevision: BigInt(head.stateRevision),
+        simulationTime: BigInt(head.simulationTime),
+        stateHash: head.stateHash,
+        branchStateHash: worldStateHash(branch.state),
+      });
       randomState.push({
         partitionId: scope.partitionId,
         serialized: decoded.randomState,
@@ -280,6 +301,7 @@ export class PostgreSqlTimelineForks {
       scheduleHashes.push({
         partitionId: scope.partitionId,
         schedulesHash: scheduleQueueHash(decoded.schedules),
+        branchSchedulesHash: scheduleQueueHash(branch.schedules),
         origins: cut.scheduleOrigins[scope.partitionId] ?? [],
       });
       let ref: SnapshotRef | undefined;
@@ -315,16 +337,8 @@ export class PostgreSqlTimelineForks {
     }
     return {
       request: fork.request,
-      branchTimelineId: decodeOpaqueId(fork.branchId, "TimelineId"),
-      partitionHeads: cut.heads.map((head) => ({
-        partitionId: partitionId(head.partitionId),
-        spaceId: decodeOpaqueId(head.spaceId, "SpaceId"),
-        headSequence: BigInt(head.headSequence),
-        routingEpoch: BigInt(head.routingEpoch),
-        stateRevision: BigInt(head.stateRevision),
-        simulationTime: BigInt(head.simulationTime),
-        stateHash: head.stateHash,
-      })),
+      branchTimelineId,
+      partitionHeads,
       cognitiveHeads: cut.cognitiveHeads.map((head) => ({
         actorId: head.actorId,
         actorSequence: BigInt(head.actorSequence),
